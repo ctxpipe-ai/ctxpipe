@@ -2,7 +2,7 @@ import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { config } from "dotenv"
-import { eq } from "drizzle-orm"
+import { inArray } from "drizzle-orm"
 import { afterAll, beforeAll, expect, it } from "vitest"
 
 import {
@@ -19,10 +19,9 @@ import { workspaceHttpApp } from "../../test/workspace-http-fixture.js"
 import { workspaceRoutes } from "./workspaces.js"
 
 /*
- * The graph phase of the Workspace pane (CTX-1519). The graph route reads
- * the knowledge plane when the Workspace is ready on it. So a FalkorDB graph that stays
- * `pending` (CTX-1007) must not keep the pane at "Building graph" when the
- * plane has a ready head.
+ * The graph phase of the Workspace pane (CTX-1519). The knowledge plane
+ * holds the graph. The phase is ready when the plane has a ready head of the
+ * Workspace, and the graph route answers "building" until then.
  */
 
 const __dirname = fileURLToPath(new URL(".", import.meta.url))
@@ -45,18 +44,19 @@ beforeAll(async () => {
 
 afterAll(async () => {
   await withOrgDbContext(org.id, (db) =>
-    db.delete(workspaces).where(eq(workspaces.orgId, org.id)),
+    db.delete(workspaces).where(inArray(workspaces.orgId, [org.id])),
   )
-  await getSystemDb().delete(organizations).where(eq(organizations.id, org.id))
+  await getSystemDb()
+    .delete(organizations)
+    .where(inArray(organizations.id, [org.id]))
   await closeDb()
 })
 
 /**
- * A Workspace whose FalkorDB graph of the active revision is `pending`,
- * with a ready head of the knowledge plane when `planeHead` is true.
+ * A Workspace with a ready projection and index, with a ready head of the
+ * knowledge plane when `planeHead` is true.
  */
 async function seedWorkspace(
-  org: { id: string },
   name: string,
   planeHead: boolean,
 ): Promise<string> {
@@ -92,8 +92,6 @@ async function seedWorkspace(
         url,
         sha,
         revision,
-        embeddings: true,
-        graph: { revision, result: { kind: "pending" } },
         index: { revision, result: { kind: "ready" } },
       },
     })
@@ -111,10 +109,7 @@ async function seedWorkspace(
   return name
 }
 
-async function graphPhase(
-  org: { id: string; slug: string; name: string },
-  slug: string,
-) {
+async function graphPhase(slug: string) {
   const response = await workspaceHttpApp(org, workspaceRoutes).request(
     `/workspaces/${slug}`,
   )
@@ -125,14 +120,16 @@ async function graphPhase(
   return body.hydratePhases.graph.kind
 }
 
-it("with a ready plane head, the graph is ready while the FalkorDB graph is pending", async () => {
-  expect(await graphPhase(org, await seedWorkspace(org, "plane", true))).toBe(
-    "ready",
-  )
+it("with a ready plane head, the graph phase is ready", async () => {
+  expect(await graphPhase(await seedWorkspace("plane", true))).toBe("ready")
 })
 
-it("with no plane head, the pane shows the FalkorDB phase", async () => {
-  expect(
-    await graphPhase(org, await seedWorkspace(org, "no-plane", false)),
-  ).toBe("pending")
+it("with no plane head, the graph phase is pending, and the graph route answers 202 building", async () => {
+  const slug = await seedWorkspace("no-plane", false)
+  expect(await graphPhase(slug)).toBe("pending")
+  const response = await workspaceHttpApp(org, workspaceRoutes).request(
+    `/workspaces/${slug}/graph`,
+  )
+  expect(response.status).toBe(202)
+  expect(await response.json()).toEqual({ building: true })
 })

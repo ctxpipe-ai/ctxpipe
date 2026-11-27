@@ -57,9 +57,9 @@ describe("Default branch in the Workspace list (Postgres)", () => {
   })
 
   afterAll(async () => {
-    await withOrgDbContext(org.id, async (db) => {
-      await db.delete(workspaces).where(eq(workspaces.orgId, org.id))
-    })
+    await withOrgDbContext(org.id, (db) =>
+      db.delete(workspaces).where(eq(workspaces.orgId, org.id)),
+    )
     await getSystemDb()
       .delete(organizations)
       .where(eq(organizations.id, org.id))
@@ -83,5 +83,7 @@ describe("Default branch in the Workspace list (Postgres)", () => {
         body.items.map((item) => [item.slug, item.defaultBranch]),
       ),
     ).toEqual({ "trunk-based": "trunk", new: null })
+    // The knowledge plane serves each org: the list has no flag of it.
+    expect(body).not.toHaveProperty("knowledgePlane")
   })
 })

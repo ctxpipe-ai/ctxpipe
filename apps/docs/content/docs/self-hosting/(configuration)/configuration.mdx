@@ -12,9 +12,8 @@ values as production secrets.
 - A [deployment path](/docs/self-hosting#choose-a-deployment-path): Docker Compose or AWS CDK.
 - PostgreSQL with pgvector. Compose uses PostgreSQL 17. AWS CDK
   uses Aurora PostgreSQL 16.
-- A graph database. FalkorDB is in the Compose stack.
-- ClickHouse 26.10 for the new knowledge store. ClickHouse is in the Compose
-  stack. AWS CDK does not deploy it yet.
+- ClickHouse 26.10 for the knowledge store. Compose and AWS CDK both deploy
+  ClickHouse.
 - A model provider: OpenRouter, Azure OpenAI, Amazon Bedrock, or another
   OpenAI-compatible API.
 - A public HTTPS origin for auth callbacks, webhooks, MCP, and Forge.
@@ -86,39 +85,31 @@ behavior.
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
 
-## Graph database
-
-| Variable | Description |
-|---|---|
-| `GRAPH_DB_PROVIDER` | Optional. `falkordb` (default), `neo4j-enterprise`, `neo4j-community`, `memgraph`, or `neptune`. |
-| `GRAPH_DB_URI` | FalkorDB Redis URI or Bolt URI for another supported graph database. |
-| `GRAPH_DB_USER`, `GRAPH_DB_PASSWORD` | Optional credentials for providers that require them. |
-
-See [Graph databases](/docs/self-hosting/graph-databases) for provider support
-and tenancy behavior.
-
 ## Knowledge store
 
-ClickHouse holds the content of the new knowledge store: the documents, their
+ClickHouse holds the content of the knowledge store: the documents, their
 sections, and the relations between them. ctxpipe makes this content from the
-files of each Workspace repository.
+files of each Workspace repository. Knowledge search, related-item lookups, and
+the graph in the app read only from this store. ctxpipe has no separate graph
+database.
 
-Each organization uses the new knowledge store. You do not turn it on. After a deploy, the worker builds the knowledge store of
+Each organization uses the knowledge store. You do not turn it on. After a deploy, the worker builds the knowledge store of
 each Workspace (see [The switch to the new knowledge store](/docs/self-hosting/upgrades#the-switch-to-the-new-knowledge-store)).
-Until a Workspace is ready, the old knowledge store answers for it.
+Until a Workspace is ready, the knowledge tools say that its knowledge is still building.
 
-The new knowledge store needs:
+The knowledge store needs:
 
 - ClickHouse. Docker Compose and `@ctxpipe/aws-cdk` include it.
 - Model settings that reach OpenRouter: `MODEL_PROVIDER` `openrouter`, or
   `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai` (the default),
   and `MODEL_PROVIDER_API_KEY`. The decision model (Jev), the embedding model, and
-  the image model of the knowledge store are only on OpenRouter. See
+  the image model of the knowledge store are only on OpenRouter. Without these
+  settings, no Workspace becomes ready. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |
 |---|---|
-| `CLICKHOUSE_URL` | Required. The ClickHouse HTTP URL with the user, the password, and the database: `http://user:password@host:8123/database`. URL-encode special characters in the password. Each process gets a different user (see below). |
+| `CLICKHOUSE_URL` | Required for knowledge search and the graph. The ClickHouse HTTP URL with the user, the password, and the database: `http://user:password@host:8123/database`. URL-encode special characters in the password. Each process gets a different user (see below). |
 | `CLICKHOUSE_PASSWORD_FILE` | Optional. A file that holds the password of the user in `CLICKHOUSE_URL`. It replaces the password of the URL. Docker Compose sets it for the backend and the worker. |
 | `CLICKHOUSE_READER_PASSWORD` | Migrations only. The password of the user `ctxpipe_reader`. |
 | `CLICKHOUSE_WRITER_PASSWORD` | Migrations only. The password of the user `ctxpipe_writer`. |
@@ -243,7 +234,8 @@ repositories. If you lose the ClickHouse data:
    ```
 
 The next hydrate of each Workspace is a full rebuild. Until a Workspace
-completes its full rebuild, the graph database answers for it.
+completes its full rebuild, knowledge search for that Workspace returns a "not
+ready" error, and the graph in the app shows that it is building.
 
 ## Chat sandboxes
 

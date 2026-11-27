@@ -29,8 +29,8 @@ import { orgPurgeQueued } from "./knowledge-purge.js"
 /**
  * The ClickHouse projection of the knowledge plane (ADR-067), for each org
  * (CTX-1712). The hydrate queues one run after it releases the
- * Workspace hydrate lock. Thus a ClickHouse outage does not stop the old
- * stack, and both stacks stay current (ADR-069 decision 9).
+ * Workspace hydrate lock. Thus a ClickHouse outage does not stop the
+ * hydrate.
  *
  * A run applies the tip that the Workspace wants when the step starts, not
  * the SHA of its trigger. Thus queued runs merge (ADR-067 decision 3): a
