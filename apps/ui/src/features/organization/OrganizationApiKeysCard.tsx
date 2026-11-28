@@ -19,7 +19,7 @@ import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 
 import { AlertDialog } from "@/components/ui/AlertDialog"
-import { Button, buttonBoxClassName } from "@/components/ui/Button"
+import { Button } from "@/components/ui/Button"
 import {
   Card,
   CardContent,
@@ -42,6 +42,7 @@ import { Modal } from "@/components/ui/Modal"
 import { Select, SelectItem } from "@/components/ui/Select"
 import {
   Skeleton,
+  SkeletonButton,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -330,14 +331,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     <SkeletonText className="text-xs" boneClassName="w-28" />
                   </div>
                   {isOrganization ? null : (
-                    <Skeleton
-                      className={cn(
-                        buttonBoxClassName,
-                        "shrink-0 rounded-md border-transparent text-sm",
-                      )}
-                    >
-                      <span className="invisible">Organizations</span>
-                    </Skeleton>
+                    <SkeletonButton label="Organizations" />
                   )}
                   <Skeleton className="h-9 w-24 shrink-0 rounded-md" />
                 </div>

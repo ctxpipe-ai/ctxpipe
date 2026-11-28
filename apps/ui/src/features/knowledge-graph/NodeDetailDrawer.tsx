@@ -7,8 +7,10 @@ import {
   IconX,
 } from "@tabler/icons-react"
 import { type ReactNode, useMemo, useState } from "react"
+import { Button as RACButton } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
+import { focusRing } from "@/lib/react-aria-utils"
 import { cn } from "@/lib/utils"
 
 import { type ActivityBuckets, activityBuckets } from "./activity-buckets"
@@ -266,17 +268,22 @@ function NodeDetailDrawerBody({
     <>
       <div className="flex items-start gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0 flex-1">
-          <Button
-            variant="quiet"
+          {/* The title is the heading text, not a button face, so it is a raw React Aria button. */}
+          <RACButton
             onPress={onFocus}
             aria-label={`Focus ${title} on the graph`}
-            // The title is the heading text: it keeps its own size and no border.
-            className="-ml-1 h-auto max-w-full justify-start border-0 px-1 py-0 text-left"
+            className={(renderProps) =>
+              focusRing({
+                ...renderProps,
+                className:
+                  "-ml-1 inline-flex max-w-full cursor-default items-center rounded-md px-1 text-left transition hover:bg-foreground/[0.06] pressed:bg-foreground/[0.08]",
+              })
+            }
           >
             <span className="block truncate text-lg font-medium leading-tight text-foreground">
               {title}
             </span>
-          </Button>
+          </RACButton>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Tag>
               <span
@@ -425,11 +432,16 @@ function NodeDetailDrawerBody({
                 const name = nb?.name?.trim() || nid
                 return (
                   <li key={nid}>
-                    <Button
-                      variant="quiet"
+                    {/* A list row, not a button face, so it is a raw React Aria button. */}
+                    <RACButton
                       onPress={() => onNeighborSelect(nid)}
-                      // A list row: it keeps the padding of the list and no border.
-                      className="h-auto w-full justify-start gap-2 border-0 px-2 py-1.5"
+                      className={(renderProps) =>
+                        focusRing({
+                          ...renderProps,
+                          className:
+                            "inline-flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+                        })
+                      }
                     >
                       <span
                         className="inline-block size-2 shrink-0 rounded-sm"
@@ -445,7 +457,7 @@ function NodeDetailDrawerBody({
                       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                         ×{count}
                       </span>
-                    </Button>
+                    </RACButton>
                   </li>
                 )
               })}
@@ -595,11 +607,16 @@ function ClaimList({
         const key = `${c.direction}-${c.predicate}-${c.neighborId}-${i}`
         return (
           <li key={key}>
-            <Button
-              variant="quiet"
+            {/* A list row, not a button face, so it is a raw React Aria button. */}
+            <RACButton
               onPress={() => onNeighborSelect(c.neighborId)}
-              // A list row: it keeps the padding of the list and no border.
-              className="h-auto w-full flex-col items-stretch gap-0.5 rounded-md border-0 px-2 py-1.5"
+              className={(renderProps) =>
+                focusRing({
+                  ...renderProps,
+                  className:
+                    "inline-flex w-full cursor-default flex-col items-stretch gap-0.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+                })
+              }
             >
               <div className="flex items-center gap-1.5">
                 <IconArrowRight
@@ -635,7 +652,7 @@ function ClaimList({
                   {when}
                 </span>
               </div>
-            </Button>
+            </RACButton>
           </li>
         )
       })}

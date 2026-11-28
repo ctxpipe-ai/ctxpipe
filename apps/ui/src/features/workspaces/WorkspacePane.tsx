@@ -18,7 +18,14 @@ import {
 import { ClientOnly } from "@tanstack/react-router"
 import type { CSSProperties, ReactNode } from "react"
 import { lazy, useEffect, useRef } from "react"
-import { type Key, Tab, TabList, TabPanel, Tabs } from "react-aria-components"
+import {
+  type Key,
+  Button as RACButton,
+  Tab,
+  TabList,
+  TabPanel,
+  Tabs,
+} from "react-aria-components"
 
 import { OverlayNavMenuButton } from "@/components/OverlayNavButton"
 import { Button } from "@/components/ui/Button"
@@ -34,6 +41,7 @@ import {
 import { OnboardingHint } from "@/features/hints/OnboardingHint"
 import { GraphWaitState } from "@/features/knowledge-graph/GraphWaitState"
 import { focusVisibleClassName } from "@/lib/focus-styles"
+import { focusRing } from "@/lib/react-aria-utils"
 import { useMarkWorkspaceExplored } from "@/lib/useOrgGuide"
 import { useUrgentValue } from "@/lib/useUrgentValue"
 import { cn } from "@/lib/utils"
@@ -267,20 +275,24 @@ export function WorkspacePane(props: {
             <div className="mb-px flex shrink-0 self-end pb-0.5 md:hidden">
               <OverlayNavMenuButton />
             </div>
-            <Button
-              variant="quiet"
+            {/* A tab, not a button face, so it is a raw React Aria button. */}
+            <RACButton
               onPress={props.onRestoreConversation}
-              // A tab, not a button face: the tab classes set its size.
-              className={cn(
-                workspaceChromeTabIdleClassName,
-                "max-w-[min(100%,24rem)]",
-                // Maximize hides the conversation. Its title slides in here, so the user sees where it went.
-                "animate-in fade-in slide-in-from-left-1 duration-100 ease-out",
-                props.maximized ? "flex" : "hidden max-lg:flex",
-              )}
+              className={(renderProps) =>
+                focusRing({
+                  ...renderProps,
+                  className: cn(
+                    workspaceChromeTabIdleClassName,
+                    "max-w-[min(100%,24rem)]",
+                    // Maximize hides the conversation. Its title slides in here, so the user sees where it went.
+                    "animate-in fade-in slide-in-from-left-1 duration-100 ease-out",
+                    props.maximized ? "flex" : "hidden max-lg:flex",
+                  ),
+                })
+              }
             >
               <span className="truncate">{props.conversationTitle}</span>
-            </Button>
+            </RACButton>
             <TabList
               ref={fileTabListRef}
               className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"

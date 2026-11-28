@@ -8,6 +8,7 @@ import type {
 } from "react-aria-components"
 import {
   Disclosure as AriaDisclosure,
+  Button as RACButton,
   DisclosurePanel as AriaDisclosurePanel,
   composeRenderProps,
   DisclosureStateContext,
@@ -15,8 +16,7 @@ import {
 } from "react-aria-components"
 import { tv } from "tailwind-variants"
 
-import { Button } from "@/components/ui/Button"
-import { composeTailwindRenderProps } from "@/lib/react-aria-utils"
+import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
 
 const disclosure = tv({
   base: "group min-w-50 font-sans rounded-md text-foreground",
@@ -81,11 +81,16 @@ export function DisclosureHeader({
   const { isExpanded } = state
   return (
     <Heading className="m-0 text-sm font-medium text-foreground">
-      <Button
+      {/* A heading row, not a button face, so it is a raw React Aria button. */}
+      <RACButton
         slot="trigger"
-        variant="quiet"
-        // A heading row, not a button face: it keeps its own padding, border and icon size.
-        className="group flex h-auto min-h-0 w-full items-center justify-between gap-2 rounded-md border-0 px-2 py-1.5 text-left text-sm font-medium text-inherit *:[svg]:mx-0 *:[svg]:size-4"
+        className={(renderProps) =>
+          focusRing({
+            ...renderProps,
+            className:
+              "group flex w-full cursor-default items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium transition enabled:hover:bg-foreground/[0.06] enabled:hover:text-foreground pressed:bg-foreground/[0.08]",
+          })
+        }
       >
         {({ isDisabled }) => (
           <>
@@ -105,7 +110,7 @@ export function DisclosureHeader({
             )}
           </>
         )}
-      </Button>
+      </RACButton>
     </Heading>
   )
 }

@@ -13,6 +13,7 @@ import {
   useSyncExternalStore,
 } from "react"
 
+import { buttonBoxClassName } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -161,6 +162,30 @@ export function Skeleton({
       {...props}
       ref={element}
     />
+  )
+}
+
+/**
+ * The bone of a house button. It has the box of the button and the hidden
+ * label (and icon) of the loaded button, so that the bone has the width of the
+ * button in any font.
+ */
+export function SkeletonButton(props: {
+  label: string
+  icon?: ReactNode
+  className?: string
+}) {
+  return (
+    <Skeleton
+      className={cn(
+        buttonBoxClassName,
+        "shrink-0 rounded-md border-transparent text-sm *:invisible",
+        props.className,
+      )}
+    >
+      {props.icon}
+      <span>{props.label}</span>
+    </Skeleton>
   )
 }
 

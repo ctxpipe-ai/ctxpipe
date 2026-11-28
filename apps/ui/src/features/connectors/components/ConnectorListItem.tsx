@@ -48,13 +48,18 @@ function TileTrigger({
   describedBy?: string
 }) {
   return (
-    <Button
+    // A list row, not a button face, so it is a raw React Aria button.
+    <AriaButton
       ref={ref}
       aria-describedby={describedBy}
       slot="trigger"
-      variant="quiet"
-      // A list row, not a button face: it keeps its own padding and no border.
-      className="h-auto min-w-0 justify-start gap-3 rounded-md border-0 px-1.5 py-1.5 text-left"
+      className={(renderProps) =>
+        focusRing({
+          ...renderProps,
+          className:
+            "inline-flex min-w-0 cursor-default items-center gap-3 rounded-md px-1.5 py-1.5 text-left text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+        })
+      }
     >
       <span aria-hidden className="ctx-node h-9 w-9 shrink-0">
         {icon}
@@ -62,7 +67,7 @@ function TileTrigger({
       <span className="min-w-0 truncate text-sm font-medium text-foreground">
         {name}
       </span>
-    </Button>
+    </AriaButton>
   )
 }
 

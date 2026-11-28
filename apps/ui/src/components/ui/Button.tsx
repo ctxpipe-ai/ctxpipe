@@ -28,7 +28,7 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
  * space between the line box and the cap height, so that the text has
  * optically equal space on all four sides. A direct child icon is one line
  * high and sits --py from the edge, so an icon-only button is square. Do not
- * set a height here. A skeleton of a button uses this box too.
+ * set a height here. `SkeletonButton` uses this box too.
  */
 export const buttonBoxClassName =
   "inline-flex items-center justify-center [--py:0.5em] [--px:calc(var(--py)+(1lh-1cap)/2)] py-(--py) px-(--px) gap-(--px) box-border border *:[svg]:size-[1lh] *:[svg]:shrink-0 *:[svg]:mx-[calc(var(--py)-var(--px))]"

@@ -3,7 +3,6 @@
 import { cva, type VariantProps } from "class-variance-authority"
 import type * as React from "react"
 
-import { Button } from "@/components/ui/Button"
 import { Textarea } from "@/components/ui/textarea"
 import { cn } from "@/lib/utils"
 
@@ -75,21 +74,6 @@ function InputGroupAddon({
 }
 
 /**
- * A small quiet `Button` for an `InputGroupAddon`, such as the send button of
- * the chat prompt.
- */
-function InputGroupButton({
-  type = "button",
-  variant = "quiet",
-  size = "sm",
-  ...props
-}: Omit<React.ComponentProps<typeof Button>, "type"> & {
-  type?: "button" | "submit" | "reset"
-}) {
-  return <Button type={type} variant={variant} size={size} {...props} />
-}
-
-/**
  * The text area of an `InputGroup`. It has no border or ring of its own: the
  * group draws them.
  */
@@ -109,4 +93,4 @@ function InputGroupTextarea({
   )
 }
 
-export { InputGroup, InputGroupAddon, InputGroupButton, InputGroupTextarea }
+export { InputGroup, InputGroupAddon, InputGroupTextarea }

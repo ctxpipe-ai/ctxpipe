@@ -37,10 +37,10 @@ import {
   useState,
 } from "react"
 
+import { Button } from "@/components/ui/Button"
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
@@ -907,7 +907,7 @@ export const PromptInputTools = ({
 // Note: Actions that perform side-effects (like opening a file dialog)
 // are provided in opt-in modules (e.g., prompt-input-attachments).
 
-type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
+type PromptInputSubmitProps = ComponentProps<typeof Button> & {
   status?: ChatStatus
   onStop?: () => void
 }
@@ -917,8 +917,6 @@ type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
  * answer.
  */
 export const PromptInputSubmit = ({
-  className,
-  variant = "primary",
   size = "sm",
   status,
   onStop,
@@ -951,16 +949,14 @@ export const PromptInputSubmit = ({
   )
 
   return (
-    <InputGroupButton
+    <Button
       aria-label={isGenerating ? "Stop" : "Send"}
-      className={cn(className)}
       onClick={handleClick}
       size={size}
       type={isGenerating && onStop ? "button" : "submit"}
-      variant={variant}
       {...props}
     >
       {children ?? Icon}
-    </InputGroupButton>
+    </Button>
   )
 }

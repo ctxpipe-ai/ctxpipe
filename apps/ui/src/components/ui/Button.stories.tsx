@@ -28,10 +28,11 @@ function heights(canvasElement: HTMLElement) {
 }
 
 /**
- * The five faces of the house button at the default size, as in a settings
- * form footer: Save (primary), Reset (secondary), Delete (destructive, only in
- * a confirm step), Cancel (quiet) and Disconnect (outline). The play checks
- * that each face is 36px high, the quiet one too.
+ * Face gallery of the house button primitive: the five variants side by side
+ * at the default size, each with a typical label. Primary, secondary, quiet
+ * and outline are page actions; destructive is only for the confirm step of
+ * an alert dialog. The play checks that each face is 36px high, the quiet one
+ * too.
  */
 export const Variants = meta.story({
   render: () => (
