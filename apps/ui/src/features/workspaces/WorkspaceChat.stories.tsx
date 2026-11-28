@@ -11,7 +11,6 @@ import {
 } from "@/mocks/conversation-agui"
 import { signedInHandlers } from "@/mocks/handlers"
 import {
-  conversationChatHandler,
   conversationDetailHandler,
   conversationDetailLoadingHandler,
   workspaceShellHandlers,
@@ -896,8 +895,38 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   tags: ["required"],
   render: () => <ComposeHarness />,
   beforeEach: ({ msw }) => {
+    // The first turn streams the answer with the id that the server keeps.
+    const socket = installAguiWebSocket((threadId, runId, index) =>
+      index === 0
+        ? conversationAguiTextEvents({
+            threadId,
+            runId,
+            messageId: "msg_assistant_late",
+            text: lateErrorFirstAnswer,
+          })
+        : [
+            { type: "RUN_STARTED", threadId, runId },
+            { type: "RUN_ERROR", runId, message: "late failure" },
+          ],
+    )
+    // A new conversation has no transcript on the server before its first
+    // turn. The load when the chat opens can end before or after the first
+    // send starts. If it returned the answer, the thread could show it twice.
+    const messages = () =>
+      socket.runFrames.length > 0 ? lateErrorDetail.messages : []
     msw.use(
-      conversationChatHandler(lateErrorDetail.messages),
+      http.get(
+        ({ request }) =>
+          /\/api\/v1\/conversations\/[^/]+\/chat$/.test(
+            new URL(request.url).pathname,
+          ),
+        () =>
+          HttpResponse.json({
+            messages: messages(),
+            activeRun: null,
+            interrupts: null,
+          }),
+      ),
       http.get(
         ({ request }) =>
           /\/api\/v1\/conversations\/[^/]+$/.test(
@@ -911,11 +940,13 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
               ...lateErrorDetail.conversation,
               id,
             },
+            messages: messages(),
           })
         },
       ),
       ...workspaceShellHandlers(),
     )
+    return () => socket.restore()
   },
   parameters: {
     intent:
@@ -928,49 +959,32 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const socket = installAguiWebSocket((threadId, runId, index) =>
-      index === 0
-        ? conversationAguiTextEvents({
-            threadId,
-            runId,
-            messageId: "msg_first",
-            text: lateErrorFirstAnswer,
-          })
-        : [
-            { type: "RUN_STARTED", threadId, runId },
-            { type: "RUN_ERROR", runId, message: "late failure" },
-          ],
+    await userEvent.type(
+      await canvas.findByPlaceholderText(
+        /what should ctxpipe do in this workspace/i,
+      ),
+      "What is in this Workspace?",
     )
-    try {
-      await userEvent.type(
-        await canvas.findByPlaceholderText(
-          /what should ctxpipe do in this workspace/i,
-        ),
-        "What is in this Workspace?",
-      )
-      await userEvent.click(canvas.getByRole("button", { name: /send/i }))
-      await waitFor(
-        () => expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible(),
-        { timeout: SEND_WAIT_MS },
-      )
-      const followUp = await canvas.findByPlaceholderText(
-        /continue the conversation/i,
-        undefined,
-        { timeout: SEND_WAIT_MS },
-      )
-      await waitFor(
-        () => {
-          expect(canvas.getByRole("button", { name: /^send$/i })).toBeEnabled()
-        },
-        { timeout: SEND_WAIT_MS },
-      )
-      await userEvent.type(followUp, "This send should fail")
-      await userEvent.click(canvas.getByRole("button", { name: /^send$/i }))
-      await waitFor(() => canvas.getByRole("alert"), { timeout: SEND_WAIT_MS })
-      expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible()
-    } finally {
-      socket.restore()
-    }
+    await userEvent.click(canvas.getByRole("button", { name: /send/i }))
+    await waitFor(
+      () => expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible(),
+      { timeout: SEND_WAIT_MS },
+    )
+    const followUp = await canvas.findByPlaceholderText(
+      /continue the conversation/i,
+      undefined,
+      { timeout: SEND_WAIT_MS },
+    )
+    await waitFor(
+      () => {
+        expect(canvas.getByRole("button", { name: /^send$/i })).toBeEnabled()
+      },
+      { timeout: SEND_WAIT_MS },
+    )
+    await userEvent.type(followUp, "This send should fail")
+    await userEvent.click(canvas.getByRole("button", { name: /^send$/i }))
+    await waitFor(() => canvas.getByRole("alert"), { timeout: SEND_WAIT_MS })
+    expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible()
   },
 })
 
