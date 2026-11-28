@@ -869,15 +869,45 @@ function wrapProblems(root: Element): LayoutProblem[] {
   // The wrapped labels of one group of controls (a tab list, a toolbar)
   // are one problem.
   const groups = new Map<Element, { lines: number; label: string }[]>()
-  const check = (owner: Element, texts: ReturnType<typeof textRects>) => {
-    const shown = texts.filter(
-      ({ node }) => node.parentElement && visible(node.parentElement),
+  // The text of one label is the text of one block: inline markup can split
+  // it into more text nodes, and stacked blocks (a name over a path) are
+  // separate texts that do not wrap.
+  const blockOf = (element: Element) => {
+    let block = element
+    while (
+      block !== root &&
+      block.parentElement &&
+      ["inline", "contents"].includes(getComputedStyle(block).display)
     )
-    if (shown.length !== 1) return
-    const [{ node, rects }] = shown
-    const label = (node.textContent ?? "").trim()
-    const lines = new Set(rects.map((rect) => Math.round(rect.top))).size
-    if (lines < 2 || label.split(/\s+/).length > 4) return
+      block = block.parentElement
+    return block
+  }
+  const check = (owner: Element, texts: ReturnType<typeof textRects>) => {
+    const blocks = new Map<Element, ReturnType<typeof textRects>>()
+    for (const text of texts) {
+      const parent = text.node.parentElement
+      if (!parent || !visible(parent)) continue
+      const block = blockOf(parent)
+      blocks.set(block, [...(blocks.get(block) ?? []), text])
+    }
+    // A control with more than one block of text (a choice with a
+    // sentence) may wrap.
+    if (blocks.size !== 1) return
+    const [shown] = blocks.values()
+    const label = shown
+      .map(({ node }) => node.textContent ?? "")
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim()
+    // Pieces of one line (a bold word, inline code) start a few pixels
+    // apart; a new line starts lower than that.
+    const tops = shown
+      .flatMap(({ rects }) => rects.map((rect) => rect.top))
+      .sort((a, b) => a - b)
+    const lines = tops.filter(
+      (top, i) => i === 0 || top - tops[i - 1] > 4,
+    ).length
+    if (lines < 2 || label.split(" ").length > 4) return
     const group =
       owner.closest("[role=tablist], [role=radiogroup], [role=toolbar]") ??
       owner
