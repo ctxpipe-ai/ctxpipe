@@ -67,7 +67,6 @@ type PlaneUnit = {
   updatedAt: string
   body: string
   claims?: Array<{ to: string; predicate: string }>
-  validTo?: string
 }
 
 /** Write `units` to the knowledge plane as documents of one Workspace. */
@@ -91,8 +90,7 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             source: "",
             summary: unit.title,
             mime: "",
-            validFrom: null,
-            validTo: unit.validTo ? new Date(unit.validTo) : null,
+            updatedAt: observedAt,
             observedAt,
           },
           chunks: [
@@ -212,7 +210,6 @@ describe("search_knowledge through the MCP client", () => {
         kind: "Decision",
         updatedAt: "2025-01-01T00:00:00Z",
         body: "# Handbook decision\n\nThe handbook describes the old gateway.",
-        validTo: "2025-12-31T00:00:00Z",
       },
     ])
   })
