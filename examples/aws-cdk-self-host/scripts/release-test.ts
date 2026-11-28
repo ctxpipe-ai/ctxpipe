@@ -16,14 +16,15 @@
  * It writes a JSON report (`--report`) and exits 1 when a step fails.
  *
  * Usage:
- *   SELFHOST_MODEL_API_KEY=… AWS_PROFILE=… pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
+ *   AWS_PROFILE=… pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
  *     --zone-id Z… --zone-name selfhost-test.example.com \
  *     --inbox-command "factory inbox wait" --email-domain agents.example.com \
  *     [--from latest] [--to canary] [--require-checkout-match] [--keep] [--report out.json]
  *
- * SELFHOST_MODEL_API_KEY is an OpenRouter key with a spend limit: the
- * knowledge plane runs only with OpenRouter. The inbox command reads the
- * mail of `agent+<tag>@<email domain>` (see `lib/release/inbox.ts`).
+ * The install runs its models on Bedrock through the task role. Only the
+ * decisions of the knowledge plane go to OpenRouter, with the key of the
+ * keychain item DECISION_KEY_ITEM (below). The inbox command reads the mail
+ * of `agent+<tag>@<email domain>` (see `lib/release/inbox.ts`).
  */
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
@@ -147,7 +148,7 @@ function parseOptions(argv: string[]): Options {
     region:
       process.env.AWS_REGION?.trim() ||
       process.env.AWS_DEFAULT_REGION?.trim() ||
-      "us-west-2",
+      "us-east-1",
   }
 }
 
@@ -195,29 +196,32 @@ async function until<T>(
   }
 }
 
-/** OpenRouter's usage of the key in dollars (`GET /api/v1/key`). */
-async function modelUsage(apiKey: string): Promise<number | undefined> {
-  try {
-    const response = await fetch("https://openrouter.ai/api/v1/key", {
-      headers: { authorization: `Bearer ${apiKey}` },
-      signal: AbortSignal.timeout(30_000),
-    })
-    const body = (await response.json()) as { data?: { usage?: number } }
-    return body.data?.usage
-  } catch {
-    return undefined
-  }
+/**
+ * The login keychain item (macOS) that holds the OpenRouter key of the
+ * decision calls. The run reads it only to write the run's secret.
+ */
+const DECISION_KEY_ITEM = "factory-model-provider"
+
+/** The key of `DECISION_KEY_ITEM`, read from the keychain; never printed. */
+function decisionKey(): string {
+  const out = spawnSync(
+    "security",
+    ["find-generic-password", "-s", DECISION_KEY_ITEM, "-w"],
+    {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "ignore"],
+    },
+  )
+  const key = out.stdout.trim()
+  if (out.status !== 0 || !key)
+    throw new Error(`The login keychain has no item ${DECISION_KEY_ITEM}.`)
+  return key
 }
 
 async function main(): Promise<void> {
   const options = parseOptions(
     process.argv.slice(2).filter((arg) => arg !== "--"),
   )
-  const modelKey = process.env.SELFHOST_MODEL_API_KEY?.trim()
-  if (!modelKey)
-    throw new Error(
-      "Set SELFHOST_MODEL_API_KEY to an OpenRouter key with a limit.",
-    )
   process.env.AWS_REGION = options.region
   process.env.CDK_DEFAULT_REGION = options.region
 
@@ -282,16 +286,15 @@ async function main(): Promise<void> {
   console.log(
     `Run ${runId}: ${fromVersion} → ${toVersion}, stack ${stackName}, ${origin}`,
   )
-  const usageBefore = await modelUsage(modelKey)
   const appDir = mkdtempSync(join(tmpdir(), "ctxpipe-release-"))
   let secretArn: string | undefined
 
   try {
-    secretArn = await phase("model-key-secret", async () => {
+    secretArn = await phase("decision-key-secret", async () => {
       const out = await secrets.send(
         new CreateSecretCommand({
-          Name: `ctxpipe-release-test/${runId}/model-api-key`,
-          SecretString: modelKey,
+          Name: `ctxpipe-release-test/${runId}/decision-api-key`,
+          SecretString: decisionKey(),
           Tags: [{ Key: tag.key, Value: tag.value }],
         }),
       )
@@ -308,12 +311,14 @@ async function main(): Promise<void> {
       domainName,
       hostedZoneId: options.zoneId,
       size: "small",
-      modelBaseUrl: "https://openrouter.ai/api/v1",
-      modelApiKeySecretArn: secretArn ?? "",
-      modelFast: "openai/gpt-6-luna",
-      modelMedium: "openai/gpt-6-luna",
-      modelHigh: "openai/gpt-6-luna-pro",
-      modelEmbedding: "openai/text-embedding-3-large",
+      // Bedrock through the task role: the chat tiers on the US inference
+      // profile; the embedding and image models are the defaults of each
+      // version. Only the decisions of the knowledge plane go to OpenRouter.
+      modelFast: "us.openai.gpt-6-luna",
+      modelMedium: "us.openai.gpt-6-luna",
+      modelHigh: "us.openai.gpt-6-luna",
+      decisionProvider: "openrouter",
+      decisionApiKeySecretArn: secretArn ?? "",
     }
     const tags = { [tag.key]: tag.value }
 
@@ -483,7 +488,11 @@ async function main(): Promise<void> {
       })
     })
 
-    type Hits = { hits: { ref: string; served?: { sha?: string } }[] }
+    type Hits = {
+      hits: { ref: string; served?: { sha?: string } }[]
+      partial?: boolean
+      partialReason?: string
+    }
     const search = (query: string, limit: number) =>
       callTool<Hits>(origin, apiKey, "search_knowledge", {
         org: orgSlug,
@@ -503,7 +512,8 @@ async function main(): Promise<void> {
 
     for (const question of questions)
       await check(`retrieval: ${question.id}`, async () => {
-        const { hits } = await search(question.text, 10)
+        const { hits, partial, partialReason } = await search(question.text, 10)
+        if (partial) throw new Error(`The answer is partial: ${partialReason}`)
         const refs = hits.map((hit) => hit.ref)
         if (
           !refs.some((ref) => question.gold.some((gold) => ref.endsWith(gold)))
@@ -512,6 +522,29 @@ async function main(): Promise<void> {
             `No answer file in the first ${refs.length} hits: ${refs.join(", ")}`,
           )
       })
+
+    await check("get_related from an answer", async () => {
+      const seed = (await search(questions[0]?.text ?? "ADR", 1)).hits[0]?.ref
+      if (!seed) throw new Error("search_knowledge gave no seed.")
+      const related = await callTool<{
+        partial: boolean
+        partialReason?: string
+        results: { ref: string }[]
+      }>(origin, apiKey, "get_related", {
+        org: orgSlug,
+        workspace: workspace.slug,
+        branch: workspace.defaultBranch ?? "main",
+        seeds: [seed],
+      })
+      if (related.partial)
+        throw new Error(`get_related is partial: ${related.partialReason}`)
+      if (related.results.length === 0)
+        throw new Error(`get_related found nothing near ${seed}.`)
+      facts.related = {
+        seed,
+        results: related.results.map((r) => r.ref).slice(0, 5),
+      }
+    })
 
     await check("sign-up and sign-in of a new user", async () => {
       const fresh = new Session(origin)
@@ -591,17 +624,12 @@ async function main(): Promise<void> {
           throw new Error(`Left in the account: ${left.join("; ")}`)
       }).catch(() => undefined)
     }
-    const usageAfter = await modelUsage(modelKey)
     const report = {
       runId,
       stackName,
       region: options.region,
       startedAt: startedAt.toISOString(),
       minutes: Math.round((Date.now() - startedAt.getTime()) / 60_000),
-      modelSpendUsd:
-        usageBefore !== undefined && usageAfter !== undefined
-          ? Number((usageAfter - usageBefore).toFixed(4))
-          : null,
       ok: phases.length > 0 && phases.every((p) => p.ok),
       phases,
       ...facts,

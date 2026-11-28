@@ -17,10 +17,10 @@ import { S3Client } from "@aws-sdk/client-s3"
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager"
 import { SESv2Client } from "@aws-sdk/client-sesv2"
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { clientConfig } from "../aws"
 import type { StackInventory } from "../stack"
+import { setupFetchMocks } from "../test-msw"
 import { sweep } from "./sweep"
 
 /*
@@ -92,7 +92,7 @@ const byTagOr = <T extends { run?: string }>(
   )
 }
 
-const server = setupServer(
+const server = setupFetchMocks(
   http.post(
     `https://cloudformation.${region}.amazonaws.com/`,
     async ({ request }) => {
@@ -242,13 +242,13 @@ beforeAll(() => {
   process.env.AWS_SECRET_ACCESS_KEY = "test-secret"
   delete process.env.AWS_SESSION_TOKEN
   delete process.env.AWS_PROFILE
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 beforeEach(() => {
   account = empty()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
   process.env = previous
 })
 
@@ -317,8 +317,8 @@ describe("the leftover sweep", () => {
       ],
       buckets: ["cold-run", "cold-other"],
       secrets: [
-        { name: "ctxpipe-release-test/r1/model-api-key", run: "r1" },
-        { name: "ctxpipe-release-test/r2/model-api-key", run: "r2" },
+        { name: "ctxpipe-release-test/r1/decision-api-key", run: "r1" },
+        { name: "ctxpipe-release-test/r2/decision-api-key", run: "r2" },
       ],
       identities: ["selfhost-test.example.com"],
       records: [
@@ -337,7 +337,7 @@ describe("the leftover sweep", () => {
         // Neptune reads the same fake RDS API, so the Aurora snapshot is not
         // a Neptune snapshot: the inventory has no Neptune cluster.
         "S3 bucket: cold-run",
-        "Secret: ctxpipe-release-test/r1/model-api-key",
+        "Secret: ctxpipe-release-test/r1/decision-api-key",
         "SES identity: selfhost-test.example.com",
         "DNS record: r1.selfhost-test.example.com. A",
       ].sort(),

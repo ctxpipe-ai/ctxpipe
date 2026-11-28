@@ -452,7 +452,6 @@ export const prerequisites = {
     needs: ["bun"],
     prepare: () => {
       for (const name of [
-        "SELFHOST_MODEL_API_KEY",
         "SELFHOST_ZONE_ID",
         "SELFHOST_ZONE_NAME",
         "SELFHOST_INBOX_COMMAND",

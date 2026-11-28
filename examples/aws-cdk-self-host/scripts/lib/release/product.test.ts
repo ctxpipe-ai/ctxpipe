@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
+import { setupFetchMocks } from "../test-msw"
 import { Session, callTool, chatTurn } from "./product"
 
 /*
@@ -34,7 +34,7 @@ const signedIn = (email: string) => {
   )
 }
 
-const server = setupServer(
+const server = setupFetchMocks(
   http.post(`${origin}/.auth/api/v1/auth/*`, async ({ request, params }) => {
     if (request.headers.get("origin") !== origin)
       return HttpResponse.json(
@@ -125,8 +125,8 @@ const server = setupServer(
   }),
 )
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
-afterAll(() => server.close())
+beforeAll(() => server.enable())
+afterAll(() => server.disable())
 
 describe("the product over HTTP", () => {
   test("a sign-up with email verification signs in only after the link", async () => {

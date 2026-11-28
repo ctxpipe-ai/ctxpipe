@@ -112,7 +112,7 @@ A check lists its `prerequisites` by name. Before the checks run, the runner mak
 | `storybook-build` | builds Storybook; with `SKIP_STORYBOOK_BUILD=1` (CI downloads the build), verifies only that it exists |
 | `converter` | builds the file converter of the knowledge plane (`apps/backend/converter`) with Cargo; the global setup of the backend Vitest config runs it before any test file; with `SKIP_CONVERTER_BUILD=1` (the CI job restores or builds it), verifies only that it runs |
 | `previous-release` | verifies `RELEASE_TREE`, a checkout of the previous release with its dependencies |
-| `selfhost-release` | needs `bun`; verifies the values of the release test (`SELFHOST_MODEL_API_KEY`, `SELFHOST_ZONE_ID`, `SELFHOST_ZONE_NAME`, `SELFHOST_INBOX_COMMAND`, `SELFHOST_EMAIL_DOMAIN`) and AWS credentials of the test account |
+| `selfhost-release` | needs `bun`; verifies the values of the release test (`SELFHOST_ZONE_ID`, `SELFHOST_ZONE_NAME`, `SELFHOST_INBOX_COMMAND`, `SELFHOST_EMAIL_DOMAIN`) and AWS credentials of the test account |
 | `aws-cdk-image-tag`, `aws-cdk-build`, `docs-mdx` | makes the generated files that a typecheck needs |
 
 ## Cost

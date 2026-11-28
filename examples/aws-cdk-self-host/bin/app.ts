@@ -21,25 +21,24 @@ const models = {
   high: String(ctx("modelHigh") ?? ""),
   embedding: String(ctx("modelEmbedding") ?? ""),
 }
-// With `modelBaseUrl`, an OpenAI-compatible provider (for example OpenRouter)
-// whose key is in the Secrets Manager secret `modelApiKeySecretArn`.
-// Without it, Bedrock through the task role.
-const modelBaseUrl = ctx("modelBaseUrl")
-const modelProvider: CtxPipeProps["modelProvider"] =
-  typeof modelBaseUrl === "string" && modelBaseUrl.length > 0
+// Bedrock has no decision model for the knowledge plane. With
+// `decisionProvider`, the plane's decisions go to that provider, with the key
+// of the Secrets Manager secret `decisionApiKeySecretArn`.
+const decisionProvider = ctx("decisionProvider")
+const decisionModel: CtxPipeProps["decisionModel"] =
+  typeof decisionProvider === "string" && decisionProvider.length > 0
     ? {
-        kind: "openai-like",
-        baseUrl: modelBaseUrl,
+        provider: decisionProvider as "openrouter" | "openai" | "gemini",
         apiKey: cdk.SecretValue.secretsManager(
-          String(ctx("modelApiKeySecretArn") ?? ""),
+          String(ctx("decisionApiKeySecretArn") ?? ""),
         ),
-        models,
       }
-    : { kind: "bedrock", models }
+    : undefined
 
 const ctxPipeProps: CtxPipeProps = {
   size,
-  modelProvider,
+  modelProvider: { kind: "bedrock", models },
+  decisionModel,
   customDomain: {
     domainName: String(ctx("domainName") ?? ""),
     hostedZoneId: String(ctx("hostedZoneId") ?? ""),
