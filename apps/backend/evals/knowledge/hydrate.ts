@@ -151,14 +151,39 @@ export async function hydrateCorpora(input: {
 }
 
 /**
- * Make each Git process of the hydrate read with no credential of the host:
- * no global or system configuration (and thus no credential helper), no
- * configuration from the environment, no prompt, and an empty home folder
- * (no `.netrc`). The corpora are public, and a dataset must not make the
- * hydrate read a private repository with the credentials of the operator.
+ * Make each Git process of the hydrate read with no credential of the host: no
+ * global or system configuration (and thus no credential helper), no prompt,
+ * and an empty home folder (no `.netrc`). A dataset must not make the hydrate
+ * read a private repository with the credentials of the operator.
+ *
+ * Of the configuration in the environment (`GIT_CONFIG_KEY_<n>`), only the
+ * URL rewrites stay: `url.<base>.insteadOf`, where `<base>` is an http or
+ * https URL with no user and no password. A rewrite holds no credential. It
+ * lets the hydrate read a private context repo from a local server that holds a
+ * copy of it (README, "Private context repos"). Each other entry goes.
+ *
  * Call the result to restore the environment.
  */
 function isolateGit(): () => void {
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  const entries = Number.isInteger(count) && count > 0 ? count : 0
+  const indexed = Array.from({ length: entries }, (_, index) => [
+    `GIT_CONFIG_KEY_${index}`,
+    `GIT_CONFIG_VALUE_${index}`,
+  ]).flat()
+  const rewrites = Array.from({ length: entries }, (_, index) => ({
+    key: process.env[`GIT_CONFIG_KEY_${index}`] ?? "",
+    value: process.env[`GIT_CONFIG_VALUE_${index}`] ?? "",
+  })).filter(({ key }) => {
+    const base = /^url\.(.+)\.insteadof$/i.exec(key)?.[1]
+    if (!base || !URL.canParse(base)) return false
+    const url = new URL(base)
+    return (
+      ["http:", "https:"].includes(url.protocol) &&
+      !url.username &&
+      !url.password
+    )
+  })
   const home = mkdtempSync(join(tmpdir(), "knowledge-eval-git-home-"))
   const names = [
     "HOME",
@@ -169,7 +194,8 @@ function isolateGit(): () => void {
     "GIT_TERMINAL_PROMPT",
     "GIT_ASKPASS",
     "SSH_ASKPASS",
-  ] as const
+    ...indexed,
+  ]
   const before = Object.fromEntries(
     names.map((name) => [name, process.env[name]]),
   )
@@ -180,6 +206,13 @@ function isolateGit(): () => void {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
   })
+  if (rewrites.length > 0) {
+    process.env.GIT_CONFIG_COUNT = String(rewrites.length)
+    rewrites.forEach(({ key, value }, index) => {
+      process.env[`GIT_CONFIG_KEY_${index}`] = key
+      process.env[`GIT_CONFIG_VALUE_${index}`] = value
+    })
+  }
   return () => {
     for (const name of names) {
       const value = before[name]

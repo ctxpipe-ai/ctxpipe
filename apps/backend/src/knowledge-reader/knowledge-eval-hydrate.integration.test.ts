@@ -112,6 +112,8 @@ const models = setupServer(
 
 let directory: string
 let git: Awaited<ReturnType<typeof startGitHttpServer>>
+/** The Authorization header of each request that the Git server got. */
+const authorizations: string[] = []
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 let readerUrl: string
 let writerUrl: string
@@ -196,7 +198,11 @@ describe("the hydrate of the knowledge eval harness", () => {
     imagesSha = execFileSync("git", ["-C", images, "rev-parse", "HEAD"], {
       encoding: "utf8",
     }).trim()
-    git = await startGitHttpServer(directory)
+    git = await startGitHttpServer(directory, (request) => {
+      if (request.headers.authorization)
+        authorizations.push(request.headers.authorization)
+      return false
+    })
 
     clickHouse = await startClickHouse()
     const url = await clickHouse.freshDatabase()
@@ -431,6 +437,90 @@ describe("the hydrate of the knowledge eval harness", () => {
       { arm: "legacy", recall5: 1 },
       { arm: "plane", recall5: 1 },
     ])
+  })
+
+  it("reads a context repo through a credential-free URL rewrite of the environment, and run answers on it", async () => {
+    vi.stubEnv("CLICKHOUSE_URL", writerUrl)
+    const [corpus] = dataset.corpora
+    if (!corpus) throw new Error("The dataset has no corpus.")
+    // The URL of the dataset is not served: only the rewrite (as the factory
+    // gives it for a private mirror) reaches the repository.
+    const mirrored = {
+      ...dataset,
+      corpora: [
+        {
+          ...corpus,
+          id: "mirrored",
+          workspace: "mirrored-v0",
+          contextRepo: {
+            ...corpus.contextRepo,
+            url: "https://github.com/example-org/mirrored-context",
+          },
+        },
+      ],
+      questions: dataset.questions.map((question) => ({
+        ...question,
+        corpus: "mirrored",
+      })),
+    }
+    // Git takes each entry; the harness keeps only the rewrite.
+    const names = [0, 1, 2].flatMap((index) => [
+      `GIT_CONFIG_KEY_${index}`,
+      `GIT_CONFIG_VALUE_${index}`,
+    ])
+    const saved = Object.fromEntries(
+      ["GIT_CONFIG_COUNT", ...names].map((name) => [name, process.env[name]]),
+    )
+    vi.stubEnv("GIT_CONFIG_COUNT", "3")
+    vi.stubEnv(
+      "GIT_CONFIG_KEY_0",
+      `url.http://127.0.0.1:${git.port}/copy.insteadOf`,
+    )
+    vi.stubEnv(
+      "GIT_CONFIG_VALUE_0",
+      "https://github.com/example-org/mirrored-context",
+    )
+    vi.stubEnv("GIT_CONFIG_KEY_1", "http.extraHeader")
+    vi.stubEnv("GIT_CONFIG_VALUE_1", "Authorization: Basic b3BlcmF0b3I=")
+    vi.stubEnv(
+      "GIT_CONFIG_KEY_2",
+      `url.http://operator:secret@127.0.0.1:${git.port}/context.insteadOf`,
+    )
+    vi.stubEnv("GIT_CONFIG_VALUE_2", "https://github.com/example-org/")
+    const before = git.requests.length
+    try {
+      const hydrated = await hydrate(new ModelCalls(MODEL_URL, 1), mirrored)
+      vi.stubEnv("CLICKHOUSE_URL", readerUrl)
+      const report = await executeRun({
+        dataset: mirrored,
+        targets: hydrated.targets,
+        splits: ["dev"],
+        settings: {},
+        capUsd: 1,
+        now: new Date(),
+        out: join(directory, "run-mirrored"),
+        kept: null,
+        quietMs: 0,
+      })
+      expect(report.status).toBe("complete")
+      expect(
+        report.questions.map(({ arm, metrics }) => ({
+          arm,
+          recall5: metrics.recall5,
+        })),
+      ).toEqual([
+        { arm: "legacy", recall5: 1 },
+        { arm: "plane", recall5: 1 },
+      ])
+    } finally {
+      for (const [name, value] of Object.entries(saved)) vi.stubEnv(name, value)
+    }
+    const paths = git.requests
+      .slice(before)
+      .map((request) => request.url.split("/")[1])
+    expect(paths.length).toBeGreaterThan(0)
+    expect(new Set(paths)).toEqual(new Set(["copy"]))
+    expect(authorizations).toEqual([])
   })
 
   it("projects both stacks again when the root changes at the same SHA", async () => {
