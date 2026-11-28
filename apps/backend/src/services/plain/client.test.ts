@@ -10,6 +10,7 @@ import {
   vi,
 } from "vitest"
 
+import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import { PLAIN_REQUIRED_PERMISSIONS } from "../../domain/workspace-sources/providers/plain.js"
 import {
   createPlainWebhookTarget,
@@ -30,7 +31,7 @@ type Operation = {
 }
 const operations: Operation[] = []
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => {
   server.resetHandlers()
   operations.length = 0
@@ -424,7 +425,7 @@ describe("plainRequest", () => {
       },
     })
     const listed = listPlainHelpCenters("key")
-    await vi.advanceTimersByTimeAsync(2000)
+    await advanceTimersAndNetwork({ vi, server }, 2000)
     expect(await listed).toEqual([])
     expect(calls).toBe(2)
   })
@@ -451,16 +452,24 @@ describe("plainRequest", () => {
     expect(pulledBytes).toBeLessThan(40 * MiB)
   })
 
-  it("sends every request with redirect set to error, so the API key goes to one URL", async () => {
-    const redirects: string[] = []
+  it("fails on a redirect, so the API key goes to one URL", async () => {
+    let redirected = 0
     server.use(
-      http.post(API, ({ request }) => {
-        redirects.push(request.redirect)
+      http.post(
+        API,
+        () =>
+          new HttpResponse(null, {
+            status: 307,
+            headers: { location: "https://elsewhere.example/graphql" },
+          }),
+      ),
+      http.post("https://elsewhere.example/graphql", () => {
+        redirected += 1
         return HttpResponse.json({ data: { helpCenters: page([]) } })
       }),
     )
-    await listPlainHelpCenters("key")
-    expect(redirects).toEqual(["error"])
+    await expect(listPlainHelpCenters("key")).rejects.toThrow()
+    expect(redirected).toBe(0)
   })
 
   it("retries an admin request one time on a rate limit, and waits at most 5 seconds", async () => {
@@ -479,7 +488,7 @@ describe("plainRequest", () => {
     const outcome = expect(listed).rejects.toThrow(
       "Plain PlainHelpCenters failed (429)",
     )
-    await vi.advanceTimersByTimeAsync(5000)
+    await advanceTimersAndNetwork({ vi, server }, 5000)
     await outcome
     expect(calls).toBe(2)
   })
@@ -501,7 +510,7 @@ describe("plainRequest", () => {
       helpCenterId: "hc_1",
     })
     const outcome = expect(listed).rejects.toThrow("failed (429)")
-    await vi.advanceTimersByTimeAsync(4 * 60_000)
+    await advanceTimersAndNetwork({ vi, server }, 4 * 60_000)
     await outcome
     expect(calls).toBe(5)
   })

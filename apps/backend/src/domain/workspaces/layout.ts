@@ -49,6 +49,33 @@ export function isImportedKnowledgePath(path: string): boolean {
   return path.startsWith("knowledge/imported/")
 }
 
+/**
+ * True when the path ends in `.md`. With `anyCase`, the extension can have
+ * any case (`.MD`, `.Md`), as the knowledge plane reads it (CTX-1730).
+ */
+export function isMarkdownPath(
+  path: string,
+  { anyCase = false }: { anyCase?: boolean } = {},
+): boolean {
+  return (anyCase ? path.toLowerCase() : path).endsWith(".md")
+}
+
+/**
+ * True when the path holds agent instructions (`AGENTS.md`, `.agents/`).
+ * With `anyCase`, the names can have any case.
+ */
+export function isAgentInstructionPath(
+  path: string,
+  { anyCase = false }: { anyCase?: boolean } = {},
+): boolean {
+  const name = anyCase ? path.toLowerCase() : path
+  return (
+    name === (anyCase ? "agents.md" : "AGENTS.md") ||
+    name.startsWith(".agents/")
+  )
+}
+
+/** With a lowercase path, the check is without case, as the plane reads it. */
 export function isLinkedRepositoryDeclaration(path: string): boolean {
   return (
     path.startsWith(`${REPOSITORIES_DIR}/`) &&

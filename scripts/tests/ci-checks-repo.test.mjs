@@ -560,11 +560,11 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
   // volume (stack.sh up wrote this state).
   const twin = JSON.parse(
     readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
-  ).twins["zulip-v1"]
+  ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(
     join(bench, "stack", "state"),
-    `hydrated=zulip-v1 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\n`,
+    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\n`,
   )
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).
@@ -645,7 +645,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     assert.equal(stackDown.origin, "prerequisite")
     assert.match(
       stackDown.message,
-      /the stack is not ready: stack\.sh: the bench stack is not up \(running: none\); run: apps\/backend\/evals\/bench\/stack\.sh up zulip-v1/,
+      /the stack is not ready: stack\.sh: the bench stack is not up \(running: none\); run: apps\/backend\/evals\/bench\/stack\.sh up zulip-v2/,
     )
     assert.deepEqual(harborRuns(), [])
     assert.deepEqual(servers(), [])

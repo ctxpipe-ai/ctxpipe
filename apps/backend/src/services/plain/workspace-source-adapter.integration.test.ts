@@ -218,7 +218,7 @@ const blobSha = (content: string) =>
 
 describe("Plain source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_plain")
     env = parseEnv(process.env)
   })

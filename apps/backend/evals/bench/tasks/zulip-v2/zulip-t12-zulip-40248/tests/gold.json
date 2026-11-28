@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t12-zulip-40248",
+  "family": "T12",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:package.json",
+    "zulip:pnpm-workspace.yaml",
+    "zulip:version.py"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:package.json\nzulip:pnpm-workspace.yaml\nzulip:version.py\n",
+    "dump": "## Files\n\nzulip:package.json\nzulip:pnpm-workspace.yaml\nzulip:version.py\nzulip:.claude/CLAUDE.md\nzulip:.claude/skills/debug-node-coverage/SKILL.md\nzulip:.claude/skills/fetch-zulip-messages/SKILL.md\nzulip:.claude/skills/fetch-zulip-messages/fetch-zulip-web-public-messages\nzulip:.claude/skills/fix-backend-coverage/SKILL.md\nzulip:.claude/skills/fix-backend-coverage/analyze-coverage\nzulip:.claude/skills/visual-test/SKILL.md\nzulip:.claude/skills/write-changelog/SKILL.md\nzulip:.codecov.yml\nzulip:.codespellignore\nzulip:.devcontainer.json\nzulip:.editorconfig\nzulip:.gitattributes\nzulip:.github/FUNDING.yml\nzulip:.github/ISSUE_TEMPLATE/1_discussed_on_czo.md\nzulip:.github/ISSUE_TEMPLATE/2_bug_report.md\nzulip:.github/ISSUE_TEMPLATE/3_feature_request.md\nzulip:.github/ISSUE_TEMPLATE/config.yml\nzulip:.github/funding.json\nzulip:.github/pull_request_template.md\n"
+  }
+}

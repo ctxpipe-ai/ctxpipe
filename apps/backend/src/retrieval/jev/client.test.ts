@@ -1,6 +1,7 @@
 import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
+import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import { useMswServer } from "../../../test/msw.js"
 import { recordSpans } from "../../../test/spans.js"
 import { decideNoul } from "./client.js"
@@ -105,7 +106,7 @@ describe("decideNoul", () => {
       await arrived(1)
       await vi.advanceTimersByTimeAsync(699)
       expect(requests).toHaveLength(1)
-      await vi.advanceTimersByTimeAsync(1)
+      await advanceTimersAndNetwork({ vi, server }, 1)
       await arrived(2)
       expect(requests[1]?.body).toEqual(requests[0]?.body)
 
@@ -122,7 +123,7 @@ describe("decideNoul", () => {
       const { requests, arrived } = endpoint()
       const call = decide()
       await arrived(1)
-      await vi.advanceTimersByTimeAsync(700)
+      await advanceTimersAndNetwork({ vi, server }, 700)
       await arrived(2)
 
       requests[0]?.answer(yes(0.1))
@@ -138,7 +139,7 @@ describe("decideNoul", () => {
       const { requests, arrived } = endpoint()
       const call = decide()
       await arrived(1)
-      await vi.advanceTimersByTimeAsync(700)
+      await advanceTimersAndNetwork({ vi, server }, 700)
       await arrived(2)
 
       requests[1]?.answer("error")
@@ -156,7 +157,7 @@ describe("decideNoul", () => {
       await arrived(1)
       requests[0]?.answer(yes(0.7))
       await call
-      await vi.advanceTimersByTimeAsync(1_000)
+      await advanceTimersAndNetwork({ vi, server }, 1_000)
 
       expect(requests).toHaveLength(1)
       expect(spans.spanNamed("jev.decide")?.attributes["jev.hedged"]).toBe(
@@ -168,7 +169,7 @@ describe("decideNoul", () => {
       const { arrived } = endpoint()
       const call = decide(200)
       await arrived(1)
-      await vi.advanceTimersByTimeAsync(700)
+      await advanceTimersAndNetwork({ vi, server }, 700)
       await arrived(2)
 
       await expect(call).rejects.toMatchObject({

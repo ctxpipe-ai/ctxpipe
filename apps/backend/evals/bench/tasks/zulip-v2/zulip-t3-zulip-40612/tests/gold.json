@@ -1,0 +1,34 @@
+{
+  "task": "zulip-t3-zulip-40612",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/30077",
+      "aliases": ["gh:zulip#30077"]
+    }
+  ],
+  "claims": [
+    "The boolean \"Prevent users from changing their name\" setting is replaced by a group-based permission labeled \"Who can change their name\", in the same place in organization permissions.",
+    "The reason is that organizations may want to restrict which user groups can change their name (e.g. prevent guests) rather than allowing or disallowing name changes across the board.",
+    "The default is Everyone including guests.",
+    "Existing orgs are migrated: checked (prevent changes) becomes Admins; not checked becomes Everyone including guests.",
+    "The permission should use the groups-based system, not roles."
+  ],
+  "reference": "The earlier issue \"Make name change permissions more flexible\" (github/issues/zulip/zulip/30077.md) decided to replace the \"Prevent users from changing their name\" boolean with a group-based \"Who can change their name\" permission so orgs can restrict which groups (e.g. guests) change names. The default is Everyone including guests, and existing values migrate as checked -> Admins and not checked -> Everyone including guests. The permission should be stored via the groups system, not roles.",
+  "calibration": {
+    "gold": "The earlier issue \"Make name change permissions more flexible\" (github/issues/zulip/zulip/30077.md) decided to replace the \"Prevent users from changing their name\" boolean with a group-based \"Who can change their name\" permission so orgs can restrict which groups (e.g. guests) change names. The default is Everyone including guests, and existing values migrate as checked -> Admins and not checked -> Everyone including guests. The permission should be stored via the groups system, not roles.\n\n- The boolean \"Prevent users from changing their name\" setting is replaced by a group-based permission labeled \"Who can change their name\", in the same place in organization permissions.\n- The reason is that organizations may want to restrict which user groups can change their name (e.g. prevent guests) rather than allowing or disallowing name changes across the board.\n- The default is Everyone including guests.\n- Existing orgs are migrated: checked (prevent changes) becomes Admins; not checked becomes Everyone including guests.\n- The permission should use the groups-based system, not roles.\n\nSources: https://github.com/zulip/zulip/issues/30077",
+    "dump": "across admins allowing becomes board boolean change changes changing checked decided default disallowing earlier everyone existing flexible github group-based groups groups-based guests including issue issues labeled migrate migrated names organization organizations permission permissions place prevent rather reason replace replaced restrict roles setting should stored system their users values which zulip\n\nhttps://github.com/zulip/zulip/issues/30077\nhttps://github.com/zulip/zulip/pull/38596\nhttps://github.com/zulip/zulip/pull/37314\nhttps://github.com/zulip/zulip/pull/37731\nhttps://github.com/zulip/zulip/pull/37874\nhttps://github.com/zulip/zulip/pull/39556\nhttps://github.com/zulip/zulip-flutter/pull/2168"
+  }
+}

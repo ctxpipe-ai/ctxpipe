@@ -267,7 +267,7 @@ beforeAll(async () => {
   admin = await seedOrg()
   stubGithubApp()
   vi.stubEnv("SANDBOX_PROVIDER", "docker")
-  server.listen({ onUnhandledRequest: "bypass" })
+  server.listen({ onUnhandledFrame: "bypass" })
   folder = mkdtempSync(join(tmpdir(), "upgrade-reingest-"))
   remotes = join(folder, "remotes")
   const gitConfig = join(folder, "gitconfig")

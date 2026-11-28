@@ -8,10 +8,10 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { githubUsdPerSeatMonth } from "../rates"
 import { useEnv } from "../test-env"
+import { setupFetchMocks } from "../test-msw"
 import { planRows, rows } from "./github"
 
 const DAY = "2025-01-15"
@@ -29,17 +29,17 @@ const ITEM = {
   repositoryName: "octo-org/example-repo",
 }
 
-const server = setupServer()
+const server = setupFetchMocks()
 useEnv({ GITHUB_BILLING_TOKEN: "gh-token" })
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("github rows", () => {

@@ -1,0 +1,3 @@
+Previewing a message with a link whose URL contains parentheses showed the link with a truncated URL, followed by stray text. The stray text disappeared once the server rendering arrived, since the server treats parentheses inside URLs as balanced pairs. Which files of the organization's repositories must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

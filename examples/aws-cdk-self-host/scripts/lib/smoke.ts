@@ -92,11 +92,16 @@ export async function runSmoke(options: SmokeOptions): Promise<boolean> {
   try {
     const parsed: unknown = JSON.parse(stdout)
     if (Array.isArray(parsed) && parsed.every(isCheckResult)) results = parsed
-    else options.log(`validateTarget gave output of an unknown shape: ${stdout}`)
+    else
+      options.log(`validateTarget gave output of an unknown shape: ${stdout}`)
   } catch {
     options.log(stdout)
   }
   for (const result of results)
-    options.log(`${result.ok ? "PASS" : "FAIL"} ${result.name}: ${result.detail}`)
-  return code === 0 && results.length > 0 && results.every((result) => result.ok)
+    options.log(
+      `${result.ok ? "PASS" : "FAIL"} ${result.name}: ${result.detail}`,
+    )
+  return (
+    code === 0 && results.length > 0 && results.every((result) => result.ok)
+  )
 }

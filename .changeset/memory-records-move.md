@@ -2,7 +2,7 @@
 "ctxpipe": patch
 ---
 
-A repository that you set up with CLI 0.2.0 now moves its old lesson and decision records into the current memory layout. ctxpipe reads lessons and decisions only from that layout.
+fix: A repository that you set up with CLI 0.2.0 now moves its old lesson and decision records into the current memory layout. ctxpipe reads lessons and decisions only from that layout.
 
 CLI 0.2.0 kept each record as one file: `.ai/memory/lesson/<id>.md` and `.ai/memory/decision/<id>.md`. `memory init` and the repair of the old `memory hook` and `memory mcp` commands now move these records, in each repository that has `.ai/memory`:
 

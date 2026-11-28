@@ -53,7 +53,7 @@ beforeAll(async () => {
     name: "Run tokens",
     createdAt: new Date(),
   })
-  github.listen({ onUnhandledRequest: "error" })
+  github.listen({ onUnhandledFrame: "error" })
 })
 
 beforeEach(() => {

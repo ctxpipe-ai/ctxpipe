@@ -1,0 +1,3 @@
+When a channel is muted, the messages from it that are now hidden should be removed from any combined-feed message list that is already open; when it is unmuted, the message list should refetch from scratch, the same way it does when a topic gets unmuted. Which files in the organization's repositories must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

@@ -6,6 +6,7 @@ import type { OpenAPIHono } from "@hono/zod-openapi"
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process"
 import { eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
+import { HttpNetworkFrame } from "msw/experimental"
 import { setupServer } from "msw/node"
 import { BackendPostgres } from "openworkflow/postgres"
 import { expect, it } from "vitest"
@@ -530,8 +531,16 @@ it.each(["writable", "read_only", "unknown"])(
       ),
     )
     server.listen({
-      onUnhandledRequest(request, print) {
-        if (new URL(request.url).hostname !== "127.0.0.1") print.error()
+      // The app under test is on 127.0.0.1. Any other request fails: the
+      // callback's `defaults.error()` only prints, so it throws the error.
+      onUnhandledFrame({ frame, defaults }) {
+        if (
+          frame instanceof HttpNetworkFrame &&
+          new URL(frame.data.request.url).hostname === "127.0.0.1"
+        )
+          return
+        defaults.error()
+        throw HttpResponse.error()
       },
     })
     try {

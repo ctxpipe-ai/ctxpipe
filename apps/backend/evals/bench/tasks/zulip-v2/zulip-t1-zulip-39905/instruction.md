@@ -1,0 +1,3 @@
+Realm import can crash with a deadlock error during the bulk insert of UserMessage rows. The FK check takes locks on the message rows in an unsorted order, while the process that indexes the just-imported messages locks the same rows in ascending ID order, so the two can cycle and deadlock. Which files in the organization's repositories must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

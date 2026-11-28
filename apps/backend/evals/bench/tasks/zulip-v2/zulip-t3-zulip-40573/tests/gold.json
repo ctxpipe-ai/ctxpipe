@@ -1,0 +1,33 @@
+{
+  "task": "zulip-t3-zulip-40573",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/25021",
+      "aliases": ["gh:zulip#25021"]
+    }
+  ],
+  "claims": [
+    "The earlier issue proposed reworking the message_link_url/stream_message_url/pm_message_url functions to accept a Message object and read its attributes.",
+    "The reason given was that the existing functions accept a dictionary of a kind of unspecified type, and cleaning up those types was the goal.",
+    "The issue also proposed refactoring all callers of these functions to use the Message-based version.",
+    "The issue noted that the very messy code added in an earlier change would be cleaned up by this."
+  ],
+  "reference": "The issue \"Provide better URL encoding primitives\" (github/issues/zulip/zulip/25021.md) proposed replacing the dict-based message_link_url/stream_message_url/pm_message_url with functions that take a Message object and inspect its attributes. It argued that the current dictionary argument has an unspecified type. It also asked for all callers to be refactored to use the new functions, which would clean up messy code and types.",
+  "calibration": {
+    "gold": "The issue \"Provide better URL encoding primitives\" (github/issues/zulip/zulip/25021.md) proposed replacing the dict-based message_link_url/stream_message_url/pm_message_url with functions that take a Message object and inspect its attributes. It argued that the current dictionary argument has an unspecified type. It also asked for all callers to be refactored to use the new functions, which would clean up messy code and types.\n\n- The earlier issue proposed reworking the message_link_url/stream_message_url/pm_message_url functions to accept a Message object and read its attributes.\n- The reason given was that the existing functions accept a dictionary of a kind of unspecified type, and cleaning up those types was the goal.\n- The issue also proposed refactoring all callers of these functions to use the Message-based version.\n- The issue noted that the very messy code added in an earlier change would be cleaned up by this.\n\nSources: https://github.com/zulip/zulip/issues/25021",
+    "dump": "accept added argued argument asked attributes better callers change clean cleaned cleaning current dict-based dictionary earlier encoding existing functions github given inspect issue issues message message-based message_link_url messy noted object pm_message_url primitives proposed provide reason refactored refactoring replacing reworking stream_message_url these those types unspecified version which would zulip\n\nhttps://github.com/zulip/zulip/issues/25021\nhttps://github.com/zulip/zulip/pull/37059\nhttps://github.com/zulip/zulip/pull/37402\nhttps://github.com/zulip/zulip/pull/37145\nhttps://github.com/zulip/zulip/pull/37189\nhttps://github.com/zulip/zulip/pull/38162\nhttps://github.com/zulip/zulip/pull/38095"
+  }
+}

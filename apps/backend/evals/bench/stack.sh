@@ -3,7 +3,7 @@
 # host, with the twin hydrated once, and the backend of a checkout on them.
 # See README.md, "The bench stack".
 #
-#   stack.sh up [TWIN]                start the stores; hydrate TWIN (default zulip-v1) and
+#   stack.sh up [TWIN]                start the stores; hydrate TWIN (default: the twin of run.py) and
 #                                     make the org key when they are not there yet
 #   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
 #   stack.sh backend start CHECKOUT   start the backend of CHECKOUT on the stack (one at a time);
@@ -19,6 +19,8 @@ bench="$(cd "$(dirname "$0")" && pwd)"
 repo="$(cd "$bench/../../../.." && pwd)"
 state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
+# The default twin of run.py (--twin), whose tasks the smoke tier runs.
+default_twin=zulip-v2
 # The URL of the backend for the MCP proxy of a trial (a container), and the
 # environment of its spans in HyperDX (stack.yaml, the service otel).
 mcp_url="http://host.docker.internal:$port/mcp"
@@ -112,21 +114,26 @@ state_set() {
 volume_id() { docker volume inspect ctxpipe-bench_postgres --format '{{.CreatedAt}}' 2>/dev/null || true; }
 
 # The Access token telemetry-local of the collector, into otlp_id and
-# otlp_secret, after a check that otel.ctxpipe.dev takes it: without the
-# spans, each run of the CTX arm is invalid (record.py).
-otlp_token() {
+# otlp_secret, and into otlp_error the problem when otel.ctxpipe.dev does
+# not take it: without the spans, each run of the CTX arm is invalid
+# (record.py).
+otlp_check() {
+  otlp_error=""
   local fix="store the Access token telemetry-local (production Secrets Manager cloudflare/access/telemetry-local) once:
   security add-generic-password -U -s orgbench-telemetry-local -a client-id -w
   security add-generic-password -U -s orgbench-telemetry-local -a client-secret -w"
   otlp_id="${ORGBENCH_OTLP_CLIENT_ID:-$(keychain orgbench-telemetry-local client-id)}" || true
   otlp_secret="${ORGBENCH_OTLP_CLIENT_SECRET:-$(keychain orgbench-telemetry-local client-secret)}" || true
-  [ -n "$otlp_id" ] && [ -n "$otlp_secret" ] || fail "no OTLP token: $fix"
+  if [ -z "$otlp_id" ] || [ -z "$otlp_secret" ]; then
+    otlp_error="no OTLP token: $fix"
+    return
+  fi
   # The headers go to curl on a pipe, not as arguments.
   local code
   code="$(printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$otlp_id" "$otlp_secret" |
     curl -s -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
       -d '{"resourceSpans":[]}' https://otel.ctxpipe.dev/v1/traces)" || true
-  [ "$code" = 200 ] || fail "otel.ctxpipe.dev refuses the OTLP token (HTTP $code): $fix"
+  [ "$code" = 200 ] || otlp_error="otel.ctxpipe.dev refuses the OTLP token (HTTP $code): $fix"
 }
 
 migrate() {
@@ -176,9 +183,11 @@ hydrate() {
 }
 
 up() {
-  local twin="${1:-zulip-v1}"
+  local twin="${1:-$default_twin}"
   mkdir -p "$state/git"
-  otlp_token
+  # The stores and the hydrate need no token; status fails until it is there.
+  otlp_check
+  [ -z "$otlp_error" ] || echo "stack.sh: $otlp_error" >&2
   local source sha org workspace name
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
@@ -220,13 +229,14 @@ up() {
 }
 
 status() {
-  local twin="${1:-zulip-v1}" source sha org workspace served running
+  local twin="${1:-$default_twin}" source sha org workspace served running
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
-  otlp_token
+  otlp_check
+  [ -z "$otlp_error" ] || fail "$otlp_error"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
   [ "$running" = "clickhouse git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
   [ "$(state_get hydrated)" = "$twin $source $sha $(volume_id)" ] || fail "the bench stack does not hold $twin at $sha; $fix"

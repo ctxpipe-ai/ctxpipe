@@ -12,6 +12,19 @@
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
       "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3"
+    },
+    "zulip-v2": {
+      "about": "the Zulip open-source project (a team chat application)",
+      "plan": "../knowledge/fixtures/orgbench-zulip-v2.plan.json",
+      "context": {
+        "repo": "ctxpipe-ai/orgbench-zulip-context",
+        "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+        "paths": ["github", "chat"]
+      },
+      "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
+      "ctxOrg": "orgbench-zulip",
+      "ctxWorkspace": "zulip",
+      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68"
     }
   },
   "arms": {

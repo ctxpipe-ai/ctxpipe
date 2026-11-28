@@ -6,7 +6,7 @@ history. A scale size pads the repositories with distractor repositories of
 other public orgs (distractors.json), or keeps only the first repositories of
 the plan. See README.md.
 
-  python corpus.py --twin zulip-v1 [--repos N]   prints the folder to mount
+  python corpus.py --twin zulip-v2 [--repos N]   prints the folder to mount
 """
 
 import argparse
@@ -103,7 +103,7 @@ def build(twin, size=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("--twin", default="zulip-v1")
+    parser.add_argument("--twin", default="zulip-v2")
     parser.add_argument("--repos", type=int, help="the count of repositories (default: the repositories of the plan)")
     args = parser.parse_args()
     print(build(json.loads((BENCH / "arms.json").read_text())["twins"][args.twin], args.repos))
