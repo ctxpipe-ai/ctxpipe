@@ -202,6 +202,24 @@ describe("embedTexts", () => {
     )
   })
 
+  it("rejects an index or a vector of another type with the fixed message, and keeps the answer text out of it", async () => {
+    server.use(
+      http.post(EMBEDDINGS_URL, () =>
+        HttpResponse.json({
+          data: [{ index: "customer text", embedding: [] }],
+          usage: USAGE,
+        }),
+      ),
+    )
+
+    const error = await embedTexts([text(0)], config).catch(
+      (caught: unknown) => caught,
+    )
+    expect(String((error as Error).message)).toBe(
+      "Embedding response is not valid JSON of the expected shape",
+    )
+  })
+
   it("rejects an answer that gives one index twice", async () => {
     server.use(
       http.post(EMBEDDINGS_URL, () =>

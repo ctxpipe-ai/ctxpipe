@@ -2,6 +2,7 @@ import { createHash } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
 import { embed } from "@tanstack/ai"
+import { z } from "zod"
 
 import { assertNotInOrgDbContext } from "../../db/client.js"
 import { mapWithConcurrency } from "../../lib/mapWithConcurrency.js"
@@ -100,6 +101,18 @@ export const textEmbeddingConfig = {
 }
 
 type TextEmbeddingConfig = typeof textEmbeddingConfig
+
+/**
+ * The vectors of an `embed()` result. No adapter checks the answer of the
+ * provider, so this does: an index or a vector of another type gets the
+ * fixed error, which holds no text of the answer.
+ */
+const embeddingsSchema = z.array(
+  z.object({
+    vector: z.array(z.number()),
+    index: z.number().int().nonnegative(),
+  }),
+)
 
 /**
  * The embedding settings of the install's model provider:
@@ -287,8 +300,13 @@ function embedRequest(
         ...(input !== undefined ? { input } : {}),
         ...(observed.costUsd !== undefined ? { cost: observed.costUsd } : {}),
       }
+      const embeddings = embeddingsSchema.safeParse(result.embeddings)
+      if (!embeddings.success)
+        throw new EmbeddingError(
+          "Embedding response is not valid JSON of the expected shape",
+        )
       return vectorsInOrder(
-        result.embeddings.map(({ vector, index }) => ({
+        embeddings.data.map(({ vector, index }) => ({
           embedding: vector,
           index,
         })),
