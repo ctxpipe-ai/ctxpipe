@@ -1,0 +1,68 @@
+{
+  "version": "orgbench-zulip-v2",
+  "cutoff": "2026-08-01T00:00:00Z",
+  "owner": "ctxpipe-ai",
+  "prefix": "orgbench-",
+  "corpora": [
+    {
+      "id": "zulip",
+      "workspace": "zulip-orgbench-v2",
+      "repositories": [
+        {
+          "source": "zulip/zulip",
+          "sha": "f6470bb378888dc5f274aafd426ee79880550dc5",
+          "issues": 3000,
+          "pulls": 2000
+        },
+        {
+          "source": "zulip/zulip-flutter",
+          "sha": "5b88ca8a4e4d35f621fbfa086f0277e17990367a",
+          "issues": 1100,
+          "pulls": 1300
+        },
+        {
+          "source": "zulip/zulip-mobile",
+          "sha": "d7cf6da79b4b9467e240b42f24330e97390a8aff",
+          "issues": 1000,
+          "pulls": 500
+        },
+        {
+          "source": "zulip/zulip-desktop",
+          "sha": "228ac2ba2913e88512dfbcf307a6af7cc9a02b1f",
+          "issues": 750,
+          "pulls": 750
+        },
+        {
+          "source": "zulip/zulip-terminal",
+          "sha": "1ef8372fce95495492f956ba96d6e3b220ff0505",
+          "issues": 550,
+          "pulls": 950
+        },
+        {
+          "source": "zulip/python-zulip-api",
+          "sha": "b172347594a4634517f925f9e30522fe987dbb9c",
+          "issues": 200,
+          "pulls": 700
+        },
+        {
+          "source": "zulip/docker-zulip",
+          "sha": "8b8cb7643a54df18908c623186a56cd11b0f8477",
+          "issues": 400,
+          "pulls": 350
+        },
+        {
+          "source": "zulip/zulip-architecture",
+          "sha": "71020fdea3ad8d454790d6e7d41d688769a09204",
+          "issues": 0,
+          "pulls": 10
+        }
+      ],
+      "chat": {
+        "realm": "https://chat.zulip.org",
+        "since": "2026-05-01T00:00:00Z",
+        "channels": [3, 6, 9, 16, 48, 206, 378],
+        "maxMessages": 10000
+      }
+    }
+  ]
+}

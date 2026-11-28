@@ -1,0 +1,37 @@
+{
+  "task": "zulip-t3-zulip-40822",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/378/near/2470554",
+      "aliases": [
+        "czo:378/2470554",
+        "czo-msg:2470554",
+        "czo-topic:378/allow deleting items in a message's edit history"
+      ]
+    }
+  ],
+  "claims": [
+    "The original proposal was a `DELETE /messages/{message_id}/history` endpoint that stripped `prev_content` from past edits and added a `history_deleted_by` field.",
+    "A reviewer objected to using HTTP DELETE, pointing to an earlier discussion on when to use DELETE. Only the `prev_content` values are removed, and the history entries themselves remain.",
+    "The design was reworked into a POST endpoint, `/messages/{message_id}/edit_history/delete_content_revisions`.",
+    "The deletion audit fields became `revision_deleted_by` and `revision_deleted_at`, set only on content-edit entries, so move-only entries stay untouched."
+  ],
+  "reference": "The API design topic in the api design channel (chat/zulip/378/2470554.md) started with a `DELETE /messages/{message_id}/history` proposal that removed prior content versions and added `history_deleted_by`. A reviewer questioned using DELETE because only the `prev_content` values are removed while the history entries remain. That led to the redesign as a POST `delete_content_revisions` endpoint, with `revision_deleted_by` and `revision_deleted_at` recorded only on content-edit entries.",
+  "calibration": {
+    "gold": "The API design topic in the api design channel (chat/zulip/378/2470554.md) started with a `DELETE /messages/{message_id}/history` proposal that removed prior content versions and added `history_deleted_by`. A reviewer questioned using DELETE because only the `prev_content` values are removed while the history entries remain. That led to the redesign as a POST `delete_content_revisions` endpoint, with `revision_deleted_by` and `revision_deleted_at` recorded only on content-edit entries.\n\n- The original proposal was a `DELETE /messages/{message_id}/history` endpoint that stripped `prev_content` from past edits and added a `history_deleted_by` field.\n- A reviewer objected to using HTTP DELETE, pointing to an earlier discussion on when to use DELETE. Only the `prev_content` values are removed, and the history entries themselves remain.\n- The design was reworked into a POST endpoint, `/messages/{message_id}/edit_history/delete_content_revisions`.\n- The deletion audit fields became `revision_deleted_by` and `revision_deleted_at`, set only on content-edit entries, so move-only entries stay untouched.\n\nSources: https://chat.zulip.org/#narrow/channel/378/near/2470554",
+    "dump": "added audit became because channel content content-edit delete delete_content_revisions deletion design discussion earlier edit_history edits endpoint entries field fields history history_deleted_by message_id messages move-only objected original pointing prev_content prior proposal questioned recorded redesign remain removed reviewer revision_deleted_at revision_deleted_by reworked started stripped themselves topic untouched using values versions while zulip\n\nhttps://chat.zulip.org/#narrow/channel/378/near/2470554\nhttps://chat.zulip.org/#narrow/channel/378/near/2470554\nhttps://github.com/zulip/zulip/pull/37119\nhttps://github.com/zulip/zulip/pull/38596\nhttps://github.com/zulip/zulip/pull/37189\nhttps://github.com/zulip/zulip/pull/37165\nhttps://github.com/zulip/zulip/pull/39311"
+  }
+}

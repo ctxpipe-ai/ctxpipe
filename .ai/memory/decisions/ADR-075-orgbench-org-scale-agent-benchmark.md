@@ -1,6 +1,15 @@
 # ADR-075: OrgBench measures context engines with real agent harnesses on public org twins
 
-**Status:** Accepted (the CTO, 2026-11-25; nothing is built yet) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+
+## Revision (2026-11-28): snapshot v2 of the Zulip twin, the org rule and the probe tag
+
+The first task set (T = 2026-11-01) had only 9 tasks ([CTX-1664](https://linear.app/ctxpipe/issue/CTX-1664)). The lead changed these rules, with the standing direction of the CTO to decide and act. This revision replaces the parts of decisions 4, 5 and 6 that it names.
+
+- **A new T (decision 6).** The Zulip twin v2 has T = 2026-08-01T00:00:00Z. T is after the training cutoff (June 2026) of the Claude 5.5 models that we test. The window of the task events is (T, 2026-11-28]. The v1 snapshot stays frozen, as the tag `orgbench-zulip-v1` of the context repo.
+- **An accepted risk (decision 6).** The ingest and hydrate models of production were released up to 2026-10-26, after T. Their training data can hold Zulip activity after T. Thus the ingest output of the CTX arm can hold a post-T fact that the snapshot does not. The memorization probe does not test the ingest models. We accept this risk for v2. The report states it, and a later twin with a T after the release of each ingest model removes it.
+- **The org rule (replaces decision 5).** The gold evidence of a task must lie outside the code of the one repository that the task is about: in another repository, or in an issue, a pull request, a chat topic or a documentation page. One decision record, guideline page or chat topic is enough. A T12 control stays in one repository by design, and a T11 task has no gold.
+- **The probe (decision 4).** The memorization probe drops a task only when its recall of the gold is 0.5 or more. A task with a lower recall above 0 stays, with `probe_hit = true`, and the report shows that stratum.
 
 ## Context
 

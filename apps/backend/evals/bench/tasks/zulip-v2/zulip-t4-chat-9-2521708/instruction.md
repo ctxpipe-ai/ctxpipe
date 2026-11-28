@@ -1,0 +1,3 @@
+I found this weird behavior where in the browser client I had a chat window open with some incomplete message text, and left it open for about a day or so. I came back today and the same draft had been duplicated ~30 or so times with the same text. (I only found out because I kept trying to delete the text and it would re-populate, potentially with the text from another draft that hadn't been deleted.) I want to post this as a bug, but haven't been able to repro it yet. anyone else seeing this behavior?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.
