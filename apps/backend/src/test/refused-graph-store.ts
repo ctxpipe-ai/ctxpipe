@@ -5,7 +5,7 @@ import { closeGraphDb } from "../platform/graph/client.js"
 const user = "graph-refused"
 
 /**
- * Runs `fn` while the graph store refuses each graph command: GRAPH_DB_URI
+ * Runs `fn` while the graph store refuses each graph command: GRAPH_DB_USER
  * names a user of the store that may only open the connection, so each graph
  * read and write fails with NOPERM.
  *
@@ -18,22 +18,34 @@ export async function withRefusedGraphStore<T>(
 ): Promise<T> {
   const uri = process.env.GRAPH_DB_URI
   if (!uri) throw new Error("GRAPH_DB_URI is required for a refused graph")
-  const admin = await FalkorDB.connect({ url: uri })
+  const admin = await FalkorDB.connect({
+    url: uri,
+    username: process.env.GRAPH_DB_USER || undefined,
+    password: process.env.GRAPH_DB_PASSWORD || undefined,
+  })
   const store = await admin.connection
   await store.sendCommand(
     `ACL SETUSER ${user} on nopass ~* -@all +@connection +info`.split(" "),
   )
-  const refused = new URL(uri)
-  refused.username = user
-  refused.password = "unused"
+  const previous = {
+    user: process.env.GRAPH_DB_USER,
+    password: process.env.GRAPH_DB_PASSWORD,
+  }
   await closeGraphDb()
-  process.env.GRAPH_DB_URI = refused.href
+  process.env.GRAPH_DB_USER = user
+  process.env.GRAPH_DB_PASSWORD = "unused"
   try {
     return await fn()
   } finally {
     await closeGraphDb()
-    process.env.GRAPH_DB_URI = uri
+    restore("GRAPH_DB_USER", previous.user)
+    restore("GRAPH_DB_PASSWORD", previous.password)
     await store.sendCommand(["ACL", "DELUSER", user])
     await admin.close()
   }
+}
+
+function restore(name: string, value: string | undefined) {
+  if (value === undefined) delete process.env[name]
+  else process.env[name] = value
 }
