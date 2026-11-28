@@ -497,6 +497,34 @@ const definitions = () => [
         : pnpm("--filter", pkg, "build"),
     ],
   })),
+  // The release test of @ctxpipe/aws-cdk on AWS (CTX-1746): it deploys npm
+  // `latest`, upgrades it to npm `canary`, and proves the product. It costs
+  // AWS and model money, so only its input selects it (`selectBy`): the
+  // changelog changes only in a version PR. A host runs it with the values of
+  // its prerequisite and stores the pass; CI never runs it. The run checks
+  // that the canary is the code of the checkout (`--require-checkout-match`).
+  {
+    family: "build",
+    lane: "selfhost-release",
+    file: "packages/aws-cdk/CHANGELOG.md",
+    root: "examples/aws-cdk-self-host",
+    inputs: ["packages/aws-cdk/CHANGELOG.md"],
+    selectBy: "inputs",
+    prerequisites: ["selfhost-release"],
+    intent:
+      "Catches a release of @ctxpipe/aws-cdk that breaks the upgrade from npm latest or the product after it, on a real AWS stack. Run it only for a version PR; never for any other change.",
+    commands: [
+      pnpm(
+        "--filter",
+        "@ctxpipe/aws-cdk-self-host",
+        "release-test",
+        "--",
+        "--require-checkout-match",
+        "--report",
+        "../../.ci-results/checks/selfhost-release-report.json",
+      ),
+    ],
+  },
 ]
 
 export function listProjects() {
@@ -507,7 +535,8 @@ export function listProjects() {
   // and Linux.
   const portable = ({ family, lane }) =>
     ["typecheck", "lint", "policy"].includes(family) ||
-    (family === "build" && lane.startsWith("package-"))
+    (family === "build" &&
+      (lane.startsWith("package-") || lane === "selfhost-release"))
   // A check has no cache only with its reason (`uncached`): a definition
   // cannot set `cacheable` itself.
   return definitions().map(

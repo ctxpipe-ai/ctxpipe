@@ -152,6 +152,8 @@ AWS_PROFILE=<sandbox profile> SELFHOST_MODEL_API_KEY=... \
 
 A run takes about 60 to 90 minutes. Use an account that holds nothing else: the sweep reads the whole account.
 
+The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores the pass for the merge gate.
+
 ## Upgrading an existing stack
 
 Published `@ctxpipe/aws-cdk` versions are the upgrade unit. Bump the package and redeploy — no new `CtxPipe` props, no second `DATABASE_URL` in this example app, and no `psql`.
