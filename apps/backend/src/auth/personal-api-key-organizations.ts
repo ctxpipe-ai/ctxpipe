@@ -218,17 +218,22 @@ const API_KEY_SERVER_ENDPOINTS = new Set([
 ])
 
 /**
- * Better Auth before-hook. It refuses with 403 each request with `x-api-key`
- * to an endpoint that is not in {@link API_KEY_ENDPOINTS}. It runs before the
+ * For the Better Auth before hook. It refuses with 403 each request with
+ * `x-api-key` to an endpoint that is not in {@link API_KEY_ENDPOINTS}. It runs
+ * before the
  * api-key plugin makes a session from the key, so the key never acts on a
  * Better Auth endpoint such as `/api-key/create` or `/update-user`. A browser
  * session (cookie) without `x-api-key` is not changed.
  */
-export const apiKeySessionGuardHook = createAuthMiddleware(async (ctx) => {
+export function guardApiKeySession(ctx: {
+  path: string
+  headers?: Headers
+  request?: Request
+}): void {
   if (!ctx.headers?.get("x-api-key")) return
   if (API_KEY_ENDPOINTS.has(ctx.path)) return
   if (!ctx.request && API_KEY_SERVER_ENDPOINTS.has(ctx.path)) return
   throw new APIError("FORBIDDEN", {
     message: "An API key cannot call this endpoint",
   })
-})
+}

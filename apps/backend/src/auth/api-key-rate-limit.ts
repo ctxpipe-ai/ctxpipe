@@ -1,7 +1,10 @@
+import { defaultKeyHasher } from "@better-auth/api-key"
+import { APIError } from "better-auth/api"
 import { eq, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import { apiKeyRequestWindows } from "../db/schema/api_key_request_windows.js"
+import { apikeys } from "../db/schema/auth.js"
 
 /**
  * The requests that one API key can make in one hour. In the 14 days to
@@ -56,4 +59,48 @@ export async function consumeApiKeyRequest(
   const endsAt =
     (window?.windowStart.getTime() ?? now.getTime()) + limit.windowMs
   return Math.max(1, endsAt - now.getTime())
+}
+
+/**
+ * Count a request of the key with this value, before Better Auth checks the
+ * key, so that a key at its limit causes no write of the check. Gives the key
+ * id and the milliseconds until its window ends when the key is at its limit.
+ * An unknown key gets no window, and Better Auth refuses it. With
+ * `personalOnly`, an organization key does not count.
+ */
+export async function limitApiKey(
+  key: string,
+  personalOnly = false,
+): Promise<{ keyId: string; retryAfterMs: number } | undefined> {
+  const [row] = await getSystemDb()
+    .select({ id: apikeys.id, configId: apikeys.configId })
+    .from(apikeys)
+    .where(eq(apikeys.key, await defaultKeyHasher(key)))
+    .limit(1)
+  if (!row || (personalOnly && row.configId !== "default")) return undefined
+  const retryAfterMs = await consumeApiKeyRequest(row.id)
+  return retryAfterMs === undefined
+    ? undefined
+    : { keyId: row.id, retryAfterMs }
+}
+
+/**
+ * The part of the Better Auth before hook for the `x-api-key` header
+ * (CTX-1760). Better Auth checks that header on each endpoint, and it makes a
+ * session from a personal key only. It refuses an organization key in the
+ * header before any write, so that is no request of the key. A key at its
+ * limit gets the error of the Better Auth limiter.
+ */
+export async function limitApiKeyHeader(ctx: {
+  headers?: Headers
+}): Promise<void> {
+  const key = ctx.headers?.get("x-api-key")
+  if (!key) return
+  const limited = await limitApiKey(key, true)
+  if (!limited) return
+  throw new APIError("TOO_MANY_REQUESTS", {
+    message: "Rate limit exceeded.",
+    code: "RATE_LIMITED",
+    details: { tryAgainIn: limited.retryAfterMs },
+  })
 }

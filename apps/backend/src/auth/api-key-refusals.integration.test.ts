@@ -196,6 +196,18 @@ describe("API key refusal events (Postgres)", () => {
     })
   }
 
+  /** The columns that a Better Auth check of a key writes. */
+  async function keyRow(id: string) {
+    const [row] = await getSystemDb()
+      .select({
+        lastRequest: apikeys.lastRequest,
+        updatedAt: apikeys.updatedAt,
+      })
+      .from(apikeys)
+      .where(eq(apikeys.id, id))
+    return row
+  }
+
   /** A new org key, so that a test can break it without the shared seed key. */
   async function newOrgKey() {
     const created = await getAuth().api.createApiKey({
@@ -312,6 +324,31 @@ describe("API key refusal events (Postgres)", () => {
     })
 
     noSecretAnywhere(created.key)
+  })
+
+  it("refuses a key at its limit on the Better Auth get-session endpoint before the key check writes the row", async () => {
+    const created = await getAuth().api.createApiKey({
+      body: { name: "refusal-test-get-session" },
+      headers: new Headers({
+        origin: process.env.AUTH_BASE_URL ?? "http://localhost:3000",
+        cookie: s().cookie,
+      }),
+    })
+    await fillWindow(created.id)
+    const before = await keyRow(created.id)
+
+    const response = await getAuth().handler(
+      new Request(
+        new URL(
+          "/.auth/api/v1/auth/get-session",
+          process.env.AUTH_BASE_URL ?? "http://localhost:3000",
+        ),
+        { headers: { "x-api-key": created.key } },
+      ),
+    )
+
+    expect(response.status).toBe(429)
+    expect(await keyRow(created.id)).toEqual(before)
   })
 
   it("accepts a key that the Better Auth limiter counted past its limit", async () => {
