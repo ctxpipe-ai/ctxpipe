@@ -56,6 +56,10 @@ import {
   workspaceFileEditInputSchema,
 } from "./workflows/workspace-file-edit.js"
 import { workspaceGithubMirrorCleanup } from "./workflows/workspace-github-mirror-cleanup.js"
+import {
+  workspaceGithubRepositoryRename,
+  workspaceGithubRepositoryRenameInputSchema,
+} from "./workflows/workspace-github-repository-rename.js"
 import { workspaceImportKeyCleanup } from "./workflows/workspace-import-key-cleanup.js"
 import { workspaceOpsFolderList } from "./workflows/workspace-ops-folder-list.js"
 import { workspaceOwnershipMigration } from "./workflows/workspace-ownership-migration.js"
@@ -296,7 +300,8 @@ export async function enqueueWriteJob(
     input.kind === "rename_rewrite" ||
     input.kind === "connector_mirror" ||
     input.kind === "semantic_merge" ||
-    input.kind === "unlink_retraction"
+    input.kind === "unlink_retraction" ||
+    input.kind === "github_repository_rename"
   ) {
     let bound = false
     try {
@@ -515,6 +520,33 @@ export async function enqueueWriteJob(
         })
         bound = true
         await enqueueWorkflow(workspaceUnlinkRetraction.spec, command, {
+          idempotencyKey: jobId,
+        })
+        return { started: true }
+      }
+      if (input.kind === "github_repository_rename") {
+        const command = workspaceGithubRepositoryRenameInputSchema.parse({
+          orgId: input.orgId,
+          workspaceId: input.workspaceId,
+          jobId,
+          revision,
+          renameFromUrl: input.renameFromUrl,
+          renameToRepository: input.renameToRepository,
+        })
+        // The row keeps the rename before the commit can land, so that the
+        // projection of that commit finds it (CTX-1752).
+        await persistBoundWriteJob({
+          admissionStatus,
+          id: jobId,
+          kind: input.kind,
+          revision,
+          rename: {
+            fromUrl: command.renameFromUrl,
+            toRepository: command.renameToRepository,
+          },
+        })
+        bound = true
+        await enqueueWorkflow(workspaceGithubRepositoryRename.spec, command, {
           idempotencyKey: jobId,
         })
         return { started: true }

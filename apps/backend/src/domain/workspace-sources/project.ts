@@ -8,6 +8,7 @@ import {
   listWorkspaceSourceRows,
   replaceWorkspaceSourceRows,
 } from "../../models/workspace-sources.js"
+import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { SOURCE_ADAPTERS, type SourceAdapter } from "./adapter.js"
 import { unconvertedEntryIds } from "./convert-to-files.js"
 import { linkPlainGitSource } from "./first-ingestion.js"
@@ -78,6 +79,7 @@ export async function projectWorkspaceSources(input: {
       .from(workspaces)
       .where(eq(workspaces.id, input.workspaceId)),
   )
+  const renames = await listGithubRepositoryRenames(input)
   const rows = await planSourceRows({
     text,
     files: input.files,
@@ -86,6 +88,7 @@ export async function projectWorkspaceSources(input: {
     leftoverFiles: input.leftoverFiles,
     workspaceUrl: workspace?.url ?? null,
     previousRows: previous,
+    renames,
     managedPaths: (entry) =>
       adapters[entry.provider]?.managedPaths(entry.scope) ?? [],
   })
@@ -95,6 +98,7 @@ export async function projectWorkspaceSources(input: {
     revision: input.revision,
     rows,
     movedFrom: unconvertedEntryIds(input.files ?? []),
+    renames,
   })
   // A plain git source has no connection, so it has no access check. Link
   // its repository after the rows name it, so that its first ingestion

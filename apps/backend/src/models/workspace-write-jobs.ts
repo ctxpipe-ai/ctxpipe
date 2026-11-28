@@ -3,7 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { and, eq, inArray, lt, ne, type SQL, sql } from "drizzle-orm"
 
 import { requireCurrentOrgId } from "../auth/context.js"
-import { getOrgDb } from "../db/client.js"
+import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
 import { safeFailureSummary } from "../domain/upgrades/failure.js"
 import type { UnbornBootstrapBinding } from "../domain/workspaces/bootstrap-input.js"
@@ -13,6 +13,7 @@ import {
   sameWorkspaceRevision,
   type WorkspaceRevision,
 } from "../domain/workspaces/revision.js"
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import {
   type WorkspaceSemanticHandoff,
   type WorkspaceWriteJobPayload,
@@ -546,6 +547,8 @@ export async function persistBoundWriteJob(input: {
   retractRepositoryUrl?: string
   /** The removed source file of that repository (ADR-050, 2026-10-16). */
   retractSourcePath?: string
+  /** The rename of a `github_repository_rename` job (CTX-1752). */
+  rename?: { fromUrl: string; toRepository: string }
   displayName?: string
   previousSha?: string
   extraction?: Record<string, unknown>
@@ -569,6 +572,12 @@ export async function persistBoundWriteJob(input: {
         : {}),
       ...(input.retractSourcePath
         ? { retractSourcePath: input.retractSourcePath }
+        : {}),
+      ...(input.rename
+        ? {
+            renameFromUrl: input.rename.fromUrl,
+            renameToRepository: input.rename.toRepository,
+          }
         : {}),
       jobWorkspaceUrl: input.revision.remote.url,
       defaultBranch: input.revision.defaultBranch,
@@ -852,4 +861,41 @@ export async function listWriteJobStatuses(
       .where(inArray(workspaceWriteJobs.id, [...jobIds]))
     return new Map(rows.map((row) => [row.id, row.status]))
   })
+}
+
+/**
+ * The GitHub repository renames that verified webhooks reported for one
+ * Workspace (CTX-1752), as normalized URLs, oldest first. The job row of
+ * each rename keeps them from its admission, so that the projection of the
+ * rename commit reads the rename as a rename: the link keeps its pin, and no
+ * unlink retraction and no backfill start.
+ */
+export async function listGithubRepositoryRenames(input: {
+  orgId: string
+  workspaceId: string
+}): Promise<Array<{ fromUrl: string; toUrl: string }>> {
+  const rows = await withOrgDbContext(input.orgId, (db) =>
+    db
+      .select({ payload: workspaceWriteJobs.payload })
+      .from(workspaceWriteJobs)
+      .where(
+        and(
+          eq(workspaceWriteJobs.workspaceId, input.workspaceId),
+          eq(workspaceWriteJobs.kind, "github_repository_rename"),
+        ),
+      )
+      .orderBy(workspaceWriteJobs.createdAt, workspaceWriteJobs.id),
+  )
+  return rows.flatMap(({ payload }) =>
+    payload?.renameFromUrl && payload.renameToRepository
+      ? [
+          {
+            fromUrl: normalizeWorkspaceRepositoryUrl(payload.renameFromUrl),
+            toUrl: normalizeWorkspaceRepositoryUrl(
+              `https://github.com/${payload.renameToRepository}`,
+            ),
+          },
+        ]
+      : [],
+  )
 }

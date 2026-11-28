@@ -6,6 +6,7 @@ import { sql } from "drizzle-orm"
 import { withOrgIdContext } from "../../auth/withAuth.js"
 import { assertNotInOrgDbContext, getSystemDb } from "../../db/client.js"
 import {
+  isRepositoryRename,
   lastGoodTarget,
   type SourceTarget,
   sourceRowsNameRepository,
@@ -17,6 +18,7 @@ import {
   sameSource,
   type WorkspaceSourceRow,
 } from "../../models/workspace-sources.js"
+import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { log } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { enqueueWriteJob } from "../../openworkflow/enqueue-workspace-write-commit.js"
@@ -216,6 +218,11 @@ export async function enqueueSourceProjectionFollowUps(input: {
   // target. A status change (a removed connection), an entry that became
   // invalid, and a file that cannot be read keep the committed files, as the
   // remove-connector dialog says.
+  // A GitHub rename changes the repository of a source at the same path. It
+  // is not an unlink: the files of the source stay (CTX-1752).
+  const renames = input.projected.changed.length
+    ? await listGithubRepositoryRenames(input)
+    : []
   const candidates = [
     ...input.projected.removed.map((row) => ({
       sourceKey: row.sourceKey,
@@ -226,7 +233,10 @@ export async function enqueueSourceProjectionFollowUps(input: {
       return {
         sourceKey: before.sourceKey,
         target:
-          after.status !== "invalid" && target && !sameSource(target, after)
+          after.status !== "invalid" &&
+          target &&
+          !sameSource(target, after) &&
+          !isRepositoryRename(renames, target, after)
             ? target
             : null,
       }

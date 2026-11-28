@@ -55,6 +55,24 @@ export function parseSourceFile(path: string, text: string): ParsedSourceFile {
 }
 
 /**
+ * The text of a source file with the front matter value of `key` set to
+ * `value`. The other keys, their order, the comments, and the body stay as
+ * they are. Null when the text has no front matter that parses.
+ */
+export function withSourceFrontMatterValue(
+  text: string,
+  key: string,
+  value: string,
+): string | null {
+  const match = FRONT_MATTER.exec(text)
+  if (!match) return null
+  const document = YAML.parseDocument(match[1] ?? "")
+  if (document.errors.length) return null
+  document.set(key, value)
+  return `---\n${document.toString({ lineWidth: 0 })}---\n${text.slice(match[0].length)}`
+}
+
+/**
  * The text of a source file: the front matter from `source`, then `body`
  * byte for byte. ctxpipe never changes the body, which people own.
  */
