@@ -79,9 +79,7 @@ export async function projectWorkspaceSources(input: {
       .from(workspaces)
       .where(eq(workspaces.id, input.workspaceId)),
   )
-  const renames = (await listGithubRepositoryRenames(input)).map(
-    ({ fromUrl, toUrl }) => ({ fromUrl, toUrl }),
-  )
+  const renames = await listGithubRepositoryRenames(input)
   const rows = await planSourceRows({
     text,
     files: input.files,

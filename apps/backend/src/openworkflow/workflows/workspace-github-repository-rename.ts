@@ -1,9 +1,7 @@
 import { z } from "zod"
 
-import {
-  GITHUB_FULL_NAME,
-  planGithubRepositoryRename,
-} from "../../domain/workspaces/github-repository-rename.js"
+import { githubRepositoryNameSchema } from "../../domain/workspace-sources/providers/github.js"
+import { planGithubRepositoryRename } from "../../domain/workspaces/github-repository-rename.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
 import { defineReplanningHostWriteWorkflow } from "./workspace-replanning-host-write.js"
 
@@ -13,10 +11,13 @@ export const workspaceGithubRepositoryRenameInputSchema = z
     workspaceId: z.string().min(1),
     jobId: z.string().min(1),
     revision: workspaceRevisionSchema,
-    /** The URL of the repository before the rename. */
-    renameFromUrl: z.string().min(1),
+    /**
+     * The URLs of the repository before the rename: the old name of the
+     * webhook, and each earlier name whose rename did not land at admission.
+     */
+    renameFromUrls: z.array(z.string().min(1)).min(1),
     /** The `owner/name` of the repository after the rename, from GitHub. */
-    renameToRepository: z.string().regex(GITHUB_FULL_NAME),
+    renameToRepository: githubRepositoryNameSchema,
   })
   .strict()
   .refine(
@@ -43,7 +44,7 @@ export const workspaceGithubRepositoryRename =
     schema: workspaceGithubRepositoryRenameInputSchema,
     claim: (input) => ({
       rename: {
-        fromUrl: input.renameFromUrl,
+        fromUrls: input.renameFromUrls,
         toRepository: input.renameToRepository,
       },
     }),
@@ -51,7 +52,7 @@ export const workspaceGithubRepositoryRename =
       planGithubRepositoryRename({
         pack,
         read,
-        fromUrl: input.renameFromUrl,
+        fromUrls: input.renameFromUrls,
         toRepository: input.renameToRepository,
       }),
     subject:

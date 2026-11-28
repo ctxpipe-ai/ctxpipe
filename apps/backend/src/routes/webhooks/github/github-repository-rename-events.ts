@@ -5,8 +5,10 @@ import { z } from "zod"
 import { withOrgIdContext } from "../../../auth/withAuth.js"
 import { parseEnv } from "../../../config/env.js"
 import { getSystemDb } from "../../../db/client.js"
-import { GITHUB_FULL_NAME } from "../../../domain/workspaces/github-repository-rename.js"
+import { githubRepositoryNameSchema } from "../../../domain/workspace-sources/providers/github.js"
+import { earlierRepositoryUrls } from "../../../domain/workspace-sources/repository-renames.js"
 import { confirmGithubRepositoryRename } from "../../../models/github-installation.js"
+import { listGithubRepositoryRenames } from "../../../models/workspace-write-jobs.js"
 import { getLogger } from "../../../observability/logger.js"
 import { enqueueWriteJob } from "../../../openworkflow/enqueue-workspace-write-commit.js"
 import { enqueueForLinkingWorkspaces } from "./github-mirror-events.js"
@@ -29,24 +31,22 @@ const repositoryRenamePayloadSchema = z.object({
   repository: z.object({
     id: z.number().int().positive(),
     name: z.string(),
-    full_name: z.string().regex(GITHUB_FULL_NAME),
+    full_name: githubRepositoryNameSchema,
     owner: login,
   }),
   installation: z.object({ id: z.number() }),
 })
 
 /**
- * The old and the new `owner/name` of a `repository` webhook with the action
- * `renamed` or `transferred`, or null for another delivery. A rename gives
+ * The old `owner/name` and the repository id of a `repository` webhook with
+ * the action `renamed` or `transferred`, or null for another delivery or a
+ * change of case only. GitHub gives the new name in the check of the rename. A rename gives
  * the old name in `changes.repository.name.from`, and a transfer gives the
  * old owner in `changes.owner.from`.
  */
-export function githubRepositoryRename(payload: unknown): {
-  installationId: number
-  repositoryId: number
-  from: string
-  to: string
-} | null {
+export function githubRepositoryRename(
+  payload: unknown,
+): { installationId: number; repositoryId: number; from: string } | null {
   const parsed = repositoryRenamePayloadSchema.safeParse(payload)
   if (!parsed.success) return null
   const { action, changes, repository, installation } = parsed.data
@@ -60,7 +60,7 @@ export function githubRepositoryRename(payload: unknown): {
   if (!fromOwner || !fromName) return null
   const from = `${fromOwner}/${fromName}`
   if (
-    !GITHUB_FULL_NAME.test(from) ||
+    !githubRepositoryNameSchema.safeParse(from).success ||
     from.toLowerCase() === repository.full_name.toLowerCase()
   )
     return null
@@ -68,7 +68,6 @@ export function githubRepositoryRename(payload: unknown): {
     installationId: installation.id,
     repositoryId: repository.id,
     from,
-    to: repository.full_name,
   }
 }
 
@@ -102,6 +101,8 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
       installationId: rename.installationId,
       githubConnectionId: input.githubConnectionId,
       repositoryFullName: rename.from,
+      // A second rename can come before the job of the first one lands.
+      pendingRenames: true,
     },
     async (target) => {
       const key = `${target.orgId}\0${target.connectionId}`
@@ -115,7 +116,7 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
           }),
         )
       const to = await confirmed.get(key)
-      if (!to || !GITHUB_FULL_NAME.test(to)) {
+      if (!to) {
         logger.warn("GitHub did not confirm the repository rename", {
           step: "github.repository_rename.unconfirmed",
           orgId: target.orgId,
@@ -138,6 +139,19 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
         )
         .digest("hex")
         .slice(0, 32)}`
+      // A rename to the old name that did not land yet: the source file can
+      // still name the name before it.
+      const renameFromUrls = [
+        target.gitUrl,
+        ...earlierRepositoryUrls(
+          await listGithubRepositoryRenames({
+            orgId: target.orgId,
+            workspaceId: target.workspaceId,
+            pending: true,
+          }),
+          target.gitUrl,
+        ),
+      ]
       // Admission reads the Workspace in the org context.
       const { started } = await withOrgIdContext(org, () =>
         enqueueWriteJob(
@@ -146,7 +160,7 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
             workspaceId: target.workspaceId,
             kind: "github_repository_rename",
             jobId,
-            renameFromUrl: target.gitUrl,
+            renameFromUrls,
             renameToRepository: to,
           },
           {

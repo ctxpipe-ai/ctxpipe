@@ -1,6 +1,16 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, isNotNull, lt, ne, type SQL, sql } from "drizzle-orm"
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm"
 
 import { requireCurrentOrgId } from "../auth/context.js"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
@@ -549,7 +559,7 @@ export async function persistBoundWriteJob(input: {
   /** The removed source file of that repository (ADR-050, 2026-10-16). */
   retractSourcePath?: string
   /** The rename of a `github_repository_rename` job (CTX-1752). */
-  rename?: { fromUrl: string; toRepository: string }
+  rename?: { fromUrls: readonly string[]; toRepository: string }
   displayName?: string
   previousSha?: string
   extraction?: Record<string, unknown>
@@ -576,7 +586,7 @@ export async function persistBoundWriteJob(input: {
         : {}),
       ...(input.rename
         ? {
-            renameFromUrl: input.rename.fromUrl,
+            renameFromUrls: [...input.rename.fromUrls],
             renameToRepository: input.rename.toRepository,
           }
         : {}),
@@ -871,12 +881,18 @@ export async function listWriteJobStatuses(
  * projection of the rename commit, also a projection that runs before the
  * job completes, reads the rename as a rename: the link keeps its pin, and
  * no unlink retraction and no backfill start. A job that changed nothing,
- * or that lost its push, has no commit and does not count.
+ * or that lost its push, has no commit and does not count. A failed job does
+ * not count: its commit can be one that no push sent.
  */
 export async function listGithubRepositoryRenames(input: {
   orgId: string
   /** Only the renames of this Workspace; all of the org when absent. */
   workspaceId?: string
+  /**
+   * Also the jobs that did not finish yet, for the fan-out and the plan of a
+   * later rename: a second rename can come before the first one lands.
+   */
+  pending?: true
 }): Promise<Array<RepositoryRename & { workspaceId: string }>> {
   const rows = await withOrgDbContext(input.orgId, (db) =>
     db
@@ -892,22 +908,25 @@ export async function listGithubRepositoryRenames(input: {
             ? eq(workspaceWriteJobs.workspaceId, input.workspaceId)
             : undefined,
           eq(workspaceWriteJobs.kind, "github_repository_rename"),
-          isNotNull(workspaceWriteJobs.commitSha),
+          ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.failed),
+          input.pending
+            ? or(
+                isNotNull(workspaceWriteJobs.commitSha),
+                ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.completed),
+              )
+            : isNotNull(workspaceWriteJobs.commitSha),
         ),
       )
       .orderBy(workspaceWriteJobs.createdAt, workspaceWriteJobs.id),
   )
-  return rows.flatMap(({ workspaceId, payload }) =>
-    payload?.renameFromUrl && payload.renameToRepository
-      ? [
-          {
-            workspaceId,
-            fromUrl: normalizeWorkspaceRepositoryUrl(payload.renameFromUrl),
-            toUrl: normalizeWorkspaceRepositoryUrl(
-              `https://github.com/${payload.renameToRepository}`,
-            ),
-          },
-        ]
-      : [],
-  )
+  return rows.flatMap(({ workspaceId, payload }) => {
+    const to = payload?.renameToRepository
+    if (!to) return []
+    const toUrl = normalizeWorkspaceRepositoryUrl(`https://github.com/${to}`)
+    return (payload.renameFromUrls ?? []).map((fromUrl) => ({
+      workspaceId,
+      fromUrl: normalizeWorkspaceRepositoryUrl(fromUrl),
+      toUrl,
+    }))
+  })
 }

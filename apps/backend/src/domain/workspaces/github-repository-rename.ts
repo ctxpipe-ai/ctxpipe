@@ -1,3 +1,5 @@
+import type { parseDocument } from "yaml"
+
 import type { GitFileChange } from "../../services/git/file-change.js"
 import {
   type GitPack,
@@ -5,7 +7,10 @@ import {
   readGitFiles,
 } from "../../services/git/pack.js"
 import { parseYamlObject, splitFrontMatter } from "../ingestion/front-matter.js"
-import { githubSourceScopeRepositories } from "../workspace-sources/providers/github.js"
+import {
+  githubRepositoryNameSchema,
+  githubRepositoryUrls,
+} from "../workspace-sources/providers/github.js"
 import { parseSourceFile } from "../workspace-sources/source-file-text.js"
 import { readSourcesTree } from "../workspace-sources/source-tree.js"
 import { listGithubMirrorFiles } from "./github-mirror-paths.js"
@@ -15,24 +20,15 @@ import { documentTimes } from "./source-time.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
 
 /** The YAML document of a front matter that `updateKnowledgeMetadata` edits. */
-type FrontMatter = FrontMatterOf<typeof updateKnowledgeMetadata>
-type FrontMatterOf<T> = T extends (
-  raw: string,
-  edit: (document: infer D) => void,
-) => string
-  ? D
-  : never
-
-/** A GitHub `owner/name` as GitHub gives it in `full_name`. */
-export const GITHUB_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/
+type FrontMatter = ReturnType<typeof parseDocument>
 
 /**
  * The change of a GitHub repository rename or transfer in one Workspace
  * (CTX-1752; ADR-031 and ADR-050, revisions 2026-11-29), at the commit of
  * `pack`:
  *
- * 1. Each source file under `sources/github/` that names the repository
- *    `fromUrl` gets the new `repository` value. Its path, its connection, its
+ * 1. Each source file under `sources/github/` that names one of `fromUrls`
+ *    gets the new `repository` value. Its path, its connection, its
  *    other keys, and its body stay. A GitHub name is unique, so the old name
  *    is the same repository for each connection.
  * 2. When a source file changed, each pull request and issue mirror file of
@@ -49,15 +45,26 @@ export const GITHUB_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/
 export async function planGithubRepositoryRename(input: {
   pack: GitPack
   read: GitRemoteRead | null
-  /** The URL of the repository before the rename. */
-  fromUrl: string
+  /**
+   * The URLs of the repository before the rename: the old name of the
+   * webhook, and the names before it whose rename did not land yet.
+   */
+  fromUrls: readonly string[]
   /** The `owner/name` of the repository after the rename. */
   toRepository: string
 }): Promise<{ files: GitFileChange[]; deletePaths: string[] }> {
-  const fromUrl = normalizeWorkspaceRepositoryUrl(input.fromUrl)
-  const from = githubRepoFullNameFromWorkspaceUrl(fromUrl)
   const to = input.toRepository.toLowerCase()
-  if (!from || !GITHUB_FULL_NAME.test(input.toRepository) || from === to)
+  const fromUrls = new Set(input.fromUrls.map(normalizeWorkspaceRepositoryUrl))
+  const froms = new Set(
+    [...fromUrls].flatMap(
+      (url) => githubRepoFullNameFromWorkspaceUrl(url) ?? [],
+    ),
+  )
+  froms.delete(to)
+  if (
+    !froms.size ||
+    !githubRepositoryNameSchema.safeParse(input.toRepository).success
+  )
     return { files: [], deletePaths: [] }
 
   const files: GitFileChange[] = []
@@ -67,13 +74,8 @@ export async function planGithubRepositoryRename(input: {
       continue
     const parsed = parseSourceFile(file.path, file.text)
     if (!parsed.ok || parsed.source.provider !== "github") continue
-    const [named] = githubSourceScopeRepositories(parsed.source.scope)
-    if (
-      !named ||
-      normalizeWorkspaceRepositoryUrl(`https://github.com/${named.name}`) !==
-        fromUrl
-    )
-      continue
+    const [named, ...more] = githubRepositoryUrls(parsed.source)
+    if (!named || more.length || !fromUrls.has(named)) continue
     const content = withFrontMatter(file.text, (document) =>
       document.set("repository", input.toRepository),
     )
@@ -83,7 +85,7 @@ export async function planGithubRepositoryRename(input: {
 
   // Each target path of the new folder, with every copy that goes to it.
   const mirrors = (await listGithubMirrorFiles(input.pack, input.read)).filter(
-    (file) => file.repository === from || file.repository === to,
+    (file) => froms.has(file.repository) || file.repository === to,
   )
   const contents = new Map(
     (
@@ -106,7 +108,7 @@ export async function planGithubRepositoryRename(input: {
     const target = `github/${file.folder}/${to}/${file.name}`
     targets.set(target, [
       ...(targets.get(target) ?? []),
-      { path: file.path, moved: file.repository === from, content },
+      { path: file.path, moved: file.repository !== to, content },
     ])
   }
 
@@ -122,7 +124,7 @@ export async function planGithubRepositoryRename(input: {
         Number(b.path === target) - Number(a.path === target) ||
         a.path.localeCompare(b.path),
     )
-    if (!winner) continue
+    if (!winner) throw new Error("A mirror target has no copy")
     for (const copy of copies)
       if (copy.path !== target) deletePaths.push(copy.path)
     if (winner.moved || winner.path !== target)
@@ -130,7 +132,7 @@ export async function planGithubRepositoryRename(input: {
         path: target,
         content: winner.moved
           ? (withFrontMatter(winner.content, (document) =>
-              renameMirrorMetadata(document, from, input.toRepository),
+              renameMirrorMetadata(document, input.toRepository),
             ) ?? winner.content)
           : winner.content,
       })
@@ -169,24 +171,17 @@ function updatedAtOf(path: string, content: string): number {
 }
 
 /**
- * Give a mirror file of the old repository the new name in `repository` and
- * in `url`. Hydrate reads `repository` for the change edges of a pull
+ * Give a mirror file of an old name the new name in `repository` and in
+ * `url`. Hydrate reads `repository` for the change edges of a pull
  * request, so a moved file targets the repository under its new name.
  */
-function renameMirrorMetadata(
-  document: FrontMatter,
-  from: string,
-  to: string,
-): void {
+function renameMirrorMetadata(document: FrontMatter, to: string): void {
   document.set("repository", to)
   const url = document.get("url")
-  const oldPrefix = `https://github.com/${from}/`
-  if (
-    typeof url === "string" &&
-    url.toLowerCase().startsWith(oldPrefix.toLowerCase())
-  )
-    document.set(
-      "url",
-      `https://github.com/${to}/${url.slice(oldPrefix.length)}`,
-    )
+  // `https://github.com/<owner>/<repo>/<pull or issues>/<number>`
+  const match =
+    typeof url === "string"
+      ? /^https:\/\/github\.com\/[^/]+\/[^/]+\/(.+)$/i.exec(url)
+      : null
+  if (match) document.set("url", `https://github.com/${to}/${match[1]}`)
 }

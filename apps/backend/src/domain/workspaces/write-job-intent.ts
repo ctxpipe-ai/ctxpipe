@@ -123,7 +123,7 @@ export const workspaceWriteJobInputSchema = writeJobBaseSchema.extend({
   displayName: z.string().trim().min(1).optional(),
   retractRepositoryUrl: z.string().min(1).optional(),
   retractSourcePath: z.string().min(1).optional(),
-  renameFromUrl: z.string().min(1).optional(),
+  renameFromUrls: z.array(z.string().min(1)).min(1).optional(),
   renameToRepository: z.string().min(1).optional(),
   conflictParentSha: z.string().nullable().optional(),
   remoteTipSha: z.string().nullable().optional(),

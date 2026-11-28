@@ -30,9 +30,11 @@ moves its mirrors to the new name:
 - **No new backfill:** the projection reads the rename from the job row. The
   link keeps its pin, so hydrate starts no backfill for the new name, and the
   unlink retraction does not run for the old name.
-- **Before hydrate:** the fan-out of the mirror webhooks, and of a second
-  rename, also finds a Workspace whose rename job made a commit that hydrate
-  did not project yet.
+- **Before hydrate:** the fan-out of the mirror webhooks also finds a
+  Workspace whose rename job made a commit that hydrate did not project yet.
+  The fan-out of a second rename also finds a Workspace whose first rename
+  job did not run yet. The job of the second rename then matches each earlier
+  name, and its job row keeps each of them.
 - **Idempotent:** the job plans on the tree that it pushes on. When no source
   file of the Workspace names the old repository, the job changes nothing. A
   repeated or late webhook is thus a no-op.

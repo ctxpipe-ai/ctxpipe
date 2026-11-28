@@ -530,7 +530,7 @@ export async function enqueueWriteJob(
           workspaceId: input.workspaceId,
           jobId,
           revision,
-          renameFromUrl: input.renameFromUrl,
+          renameFromUrls: input.renameFromUrls,
           renameToRepository: input.renameToRepository,
         })
         // The row keeps the rename before the commit can land, so that the
@@ -541,7 +541,7 @@ export async function enqueueWriteJob(
           kind: input.kind,
           revision,
           rename: {
-            fromUrl: command.renameFromUrl,
+            fromUrls: command.renameFromUrls,
             toRepository: command.renameToRepository,
           },
         })

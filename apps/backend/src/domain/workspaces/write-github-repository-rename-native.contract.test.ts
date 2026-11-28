@@ -140,7 +140,12 @@ type Context = {
     payload: unknown,
     deliveryId: string,
     github?: { current: string; redirects: string[] },
+    wait?: false,
   ) => Promise<string[]>
+  /** Run `act` while no worker runs a job, then start the worker again. */
+  whileStopped: (act: () => Promise<void>) => Promise<void>
+  /** Wait until each job is done. */
+  waitFor: (jobIds: readonly string[]) => Promise<void>
   /** Write one pull request mirror file through the write broker. */
   mirrorWrite: (gitUrl: string, path: string) => Promise<string | undefined>
   /** Project the sources at the tip and run the follow-ups, as hydrate does. */
@@ -232,7 +237,7 @@ async function withRenameFixture(
         workspaceConnectorMirror.spec,
         workspaceConnectorMirror.fn,
       )
-      const worker = runner.newWorker({ concurrency: 1 })
+      let worker = runner.newWorker({ concurrency: 1 })
       await worker.start()
       const git = (...args: string[]) => f.git("--git-dir", f.remote, ...args)
       const tip = () => git("rev-parse", "refs/heads/main")
@@ -253,7 +258,27 @@ async function withRenameFixture(
           git,
           tip,
           show: (path) => git("show", `refs/heads/main:${ROOT}/${path}`),
-          deliver: async (payload, deliveryId, github) => {
+          whileStopped: async (act) => {
+            await worker.stop()
+            await act()
+            worker = runner.newWorker({ concurrency: 1 })
+            await worker.start()
+          },
+          waitFor: async (jobIds) => {
+            for (const id of jobIds)
+              await expect
+                .poll(
+                  () =>
+                    withOrgIdContext(
+                      f.org,
+                      async () =>
+                        (await reconcileWorkspaceWriteJob(id))?.status,
+                    ),
+                  { timeout: 60_000 },
+                )
+                .toBe("completed")
+          },
+          deliver: async (payload, deliveryId, github, wait) => {
             if (github) {
               // GitHub's answers for the check of the rename: a token for the
               // repository id, the repository by its id, and a redirect of
@@ -308,18 +333,7 @@ async function withRenameFixture(
               }),
             )
             const started = (await renameJobs()).filter((id) => !before.has(id))
-            for (const id of started)
-              await expect
-                .poll(
-                  () =>
-                    withOrgIdContext(
-                      f.org,
-                      async () =>
-                        (await reconcileWorkspaceWriteJob(id))?.status,
-                    ),
-                  { timeout: 60_000 },
-                )
-                .toBe("completed")
+            if (wait !== false) await context.waitFor(started)
             return started
           },
           projectTip: async () => {
@@ -606,6 +620,56 @@ it("follows a second rename that comes before hydrate projects the first", async
         github,
       ),
     ).toHaveLength(1)
+    expect(context.show(SOURCE)).toContain("repository: fixture/receivables")
+    expect(
+      context.git(
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "refs/heads/main",
+        `${ROOT}/github/`,
+      ),
+    ).not.toMatch(/fixture\/(billing|invoicing)\//i)
+    await expectSameLink(context, "https://github.com/fixture/receivables")
+  })
+})
+
+it("follows a second rename that comes before the first job runs", async () => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
+    const jobs: string[] = []
+    await context.whileStopped(async () => {
+      jobs.push(
+        ...(await context.deliver(
+          renameWebhook({
+            action: "renamed",
+            fromOwner: "fixture",
+            fromName: "billing",
+            to: "fixture/invoicing",
+          }),
+          "delivery-8",
+          { current: "fixture/invoicing", redirects: ["fixture/billing"] },
+          false,
+        )),
+      )
+      jobs.push(
+        ...(await context.deliver(
+          renameWebhook({
+            action: "renamed",
+            fromOwner: "fixture",
+            fromName: "invoicing",
+            to: "fixture/receivables",
+          }),
+          "delivery-9",
+          {
+            current: "fixture/receivables",
+            redirects: ["fixture/billing", "fixture/invoicing"],
+          },
+          false,
+        )),
+      )
+    })
+    expect(jobs).toHaveLength(2)
+    await context.waitFor(jobs)
     expect(context.show(SOURCE)).toContain("repository: fixture/receivables")
     expect(
       context.git(

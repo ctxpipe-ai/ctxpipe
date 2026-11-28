@@ -339,9 +339,9 @@ export const workspaceWriteJobs = pgTable.withRLS(
       retractSourcePath?: string
       /**
        * Only on rows of kind `github_repository_rename` (CTX-1752): the
-       * repository URL before the rename and the `owner/name` after it.
+       * repository URLs before the rename and the `owner/name` after it.
        */
-      renameFromUrl?: string
+      renameFromUrls?: string[]
       renameToRepository?: string
       /** Why the job failed, when it failed for a known reason. */
       failureReason?: string

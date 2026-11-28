@@ -1,6 +1,7 @@
 import { APIError } from "better-auth/api"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 import { App, Octokit, RequestError } from "octokit"
+import { z } from "zod"
 
 import { getAuth } from "../auth/config.js"
 import type { Env } from "../config/env.js"
@@ -1093,11 +1094,13 @@ export async function confirmGithubRepositoryRename(
       auth: minted.token,
       request: { retries: 0 },
     })
-    const current = (
-      await octokit.request("GET /repositories/{repository_id}", {
-        repository_id: input.repositoryId,
-      })
-    ).data as { id: number; full_name: string }
+    const current = z.object({ id: z.number(), full_name: z.string() }).parse(
+      (
+        await octokit.request("GET /repositories/{repository_id}", {
+          repository_id: input.repositoryId,
+        })
+      ).data,
+    )
     const old = (await octokit.rest.repos.get({ owner, repo })).data
     return current.id === input.repositoryId && old.id === input.repositoryId
       ? current.full_name

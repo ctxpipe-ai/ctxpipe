@@ -20,7 +20,6 @@ describe("GitHub repository rename webhook", () => {
       installationId: 7,
       repositoryId: 42,
       from: "Acme/Billing",
-      to: "Acme/invoicing",
     })
   })
 
@@ -40,7 +39,6 @@ describe("GitHub repository rename webhook", () => {
         installationId: 7,
         repositoryId: 42,
         from: "old-org/billing",
-        to: "new-org/billing",
       })
   })
 

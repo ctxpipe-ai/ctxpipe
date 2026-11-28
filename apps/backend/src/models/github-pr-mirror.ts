@@ -14,13 +14,18 @@ import { listGithubRepositoryRenames } from "./workspace-write-jobs.js"
 export async function listGithubPrMirrorWorkspaceIds(input: {
   orgId: string
   gitUrl: string
+  /** Also a rename job that did not land yet (for a second rename). */
+  pendingRenames?: true
 }): Promise<string[]> {
   // The projection stores linked URLs normalized, so equality is the URL match.
   const gitUrl = normalizeWorkspaceRepositoryUrl(input.gitUrl)
   const pins = await withOrgDbContext(input.orgId, (db) =>
     listLinkedRepositoryPins(db, { orgId: input.orgId }),
   )
-  const renames = await listGithubRepositoryRenames({ orgId: input.orgId })
+  const renames = await listGithubRepositoryRenames({
+    orgId: input.orgId,
+    ...(input.pendingRenames ? { pending: true as const } : {}),
+  })
   const names = (workspaceId: string) => [
     gitUrl,
     ...earlierRepositoryUrls(
