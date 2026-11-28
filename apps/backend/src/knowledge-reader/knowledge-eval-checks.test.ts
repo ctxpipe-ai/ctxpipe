@@ -426,7 +426,7 @@ describe("the regression checks", () => {
     expect(compact.pageBytes).toBeGreaterThan(0)
   })
 
-  it("1: counts the case copy of a Linear issue as a second copy (CTX-1754)", () => {
+  it("1: counts the case copy of a Linear issue or an authored file as a second copy (CTX-1754)", () => {
     const q = question("case")
     const id = "0c5e8b2d-4a7f-4e19-9b3c-000000000060"
     const copies = [
@@ -440,6 +440,20 @@ describe("the regression checks", () => {
       checksOf([q], [answer("legacy", q.id, { hits: copies.slice(0, 1) })])
         .duplicateSlots,
     ).toBe(0)
+    // An authored file and its case copy are one item too.
+    expect(
+      checksOf(
+        [q],
+        [
+          answer("legacy", q.id, {
+            hits: [
+              hit("knowledge/teams/platform.md", "Platform\n\nOwns delivery."),
+              hit("Knowledge/Teams/Platform.md", "Platform\n\nOwns delivery."),
+            ],
+          }),
+        ],
+      ).duplicateSlots,
+    ).toBe(1 / 2)
   })
 
   it("9: needs each expected claim with its time window in the get_related claims", () => {

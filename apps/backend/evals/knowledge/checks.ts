@@ -1,4 +1,5 @@
 import { connectorMirrorRoot } from "../../src/domain/codeIngestion/connectorMirrorPaths.js"
+import { foldPath } from "../../src/domain/workspaces/case-duplicates.js"
 import { markdownLines } from "../../src/domain/workspaces/knowledge-chunks.js"
 import { measureResult } from "../../src/mcp/framework/budget.js"
 import type { Question } from "./dataset.js"
@@ -98,16 +99,18 @@ export const CHECK_INFO: Record<
  * `linear/projects/…/<title>--<id>.md`). Thus an item of a mirror is its
  * connector and the id of its last segment with `--`. A path with no such
  * segment (a GitHub issue, `github/issues/<owner>/<repo>/<n>.md`) is one item
- * by its path.
+ * by its path. Two paths that differ only in case are one file on a checkout
+ * that ignores case (CTX-1697), so the key folds the case first.
  */
 export function itemKey(ref: string): string {
-  const root = connectorMirrorRoot(ref)
-  const named = ref
-    .replace(/\.md$/i, "")
+  const folded = foldPath(ref)
+  const root = connectorMirrorRoot(folded)
+  const named = folded
+    .replace(/\.md$/, "")
     .split("/")
     .findLast((segment) => segment.includes("--"))
   const id = named?.slice(named.lastIndexOf("--") + 2)
-  return root && id ? `${root}\0${id}` : `path\0${ref}`
+  return root && id ? `${root}\0${id}` : `path\0${folded}`
 }
 
 /**
