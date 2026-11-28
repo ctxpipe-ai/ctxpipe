@@ -68,11 +68,26 @@ auth_secret() {
   cat "$state/auth-secret"
 }
 
-# Runs a command with only the given environment: no .env file of a checkout
-# reaches it (bun --no-env-file, which the backend's own loader also
-# follows, and migrate.ts reads the .env.local of the working folder, $state).
+# Runs a command in the folder $1 with only PATH, HOME and the values before
+# `--`: `backend_env DIR NAME=value... -- COMMAND...`. Builtins set the
+# values, so that no key is in the argument list of a process. No .env file
+# of a checkout reaches the command: bun runs with --no-env-file, which the
+# loader of the backend follows too, and migrate.ts reads the .env.local of
+# the working folder ($state).
 backend_env() {
-  (cd "$state" && env -i PATH="$PATH" HOME="$HOME" "$@")
+  (
+    cd "$1"
+    shift
+    for name in $(compgen -e); do
+      case "$name" in PATH | HOME) ;; *) unset "$name" 2>/dev/null || true ;; esac
+    done
+    while [ "$1" != -- ]; do
+      export "$1"
+      shift
+    done
+    shift
+    exec "$@"
+  )
 }
 
 # The state of the stack: `name=value` lines in $state/state.
@@ -108,7 +123,7 @@ otlp_token() {
 migrate() {
   local checkout="$1" database="$2"
   shift 2
-  backend_env DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" \
+  backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
     bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate.log" 2>&1 ||
     fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
 }
@@ -139,9 +154,9 @@ hydrate() {
   echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$cap); log $out/hydrate.log" >&2
   compose --profile hydrate up --detach --wait falkordb >&2
   local started=$SECONDS status=0
-  backend_env DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
+  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
     GRAPH_DB_URI=redis://127.0.0.1:6660 AUTH_SECRET="$(auth_secret)" \
-    MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
+    MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
     bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
@@ -186,7 +201,7 @@ up() {
   if [ "$(state_get key)" != "$org $(volume_id)" ] || ! keychain orgbench-local-api-key "$USER" >/dev/null; then
     local file="$state/key-$org"
     rm -f "$file"
-    backend_env DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" \
+    backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
       bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
     printf 'add-generic-password -U -s orgbench-local-api-key -a %s -w %s\n' "$USER" "$(cat "$file")" | security -i
     rm -f "$file"
@@ -241,15 +256,23 @@ backend_start() {
   : >"$state/migrate.log"
   migrate "$checkout" bench_run
   : >"$state/backend.log"
-  (cd "$checkout/apps/backend" && exec env -i PATH="$PATH" HOME="$HOME" PORT="$port" \
+  # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
+  # and no other host reaches a backend that holds the model key.
+  backend_env "$checkout/apps/backend" PORT="$port" LISTEN_HOST=127.0.0.1 \
     DATABASE_URL="$db_app/bench_run" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" \
     AUTH_BASE_URL="http://host.docker.internal:$port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$telemetry_env" \
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
-    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs \
-    nohup bun --no-env-file src/server.ts >>"$state/backend.log" 2>&1) &
-  local pid=$!
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
+    nohup bun --no-env-file src/server.ts >>"$state/backend.log" 2>&1 &
+  # $! is the shell of backend_env; the server is its child.
+  local shell=$! pid=""
+  for _ in $(seq 1 50); do
+    pid="$(pgrep -P "$shell" | head -1)" && [ -n "$pid" ] && break
+    sleep 0.1
+  done
+  [ -n "$pid" ] || pid=$shell
   echo "$pid" >"$state/backend.pid"
   trap - EXIT
   state_set backend "$checkout"
@@ -267,6 +290,8 @@ backend_start() {
   fail "the backend of $checkout did not start: $state/backend.log"
 }
 
+# The server flushes its telemetry on SIGTERM and does not exit by itself,
+# so it gets SIGKILL after 10 seconds.
 backend_stop() {
   local pid
   if pid="$(backend_pid)"; then
