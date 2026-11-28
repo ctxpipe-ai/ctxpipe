@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import { once } from "node:events"
 import {
   existsSync,
   mkdirSync,
@@ -474,11 +475,13 @@ config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
 trial = Path(config["jobs_dir"]) / config["job_name"] / "trial-1"
 (trial / "agent").mkdir(parents=True, exist_ok=True)
 (trial / "verifier").mkdir(parents=True, exist_ok=True)
+call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "mcp__ctxpipe__search_knowledge", "input": {"query": "q"}}]}}
+answer = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "a hit"}]}}
 result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "duration_ms": 1000, "total_cost_usd": 0.0, "usage": {"input_tokens": 0, "output_tokens": 0}, "result": "stand-in"}
-(trial / "agent" / "claude-code.txt").write_text(json.dumps(result) + "\\n")
+(trial / "agent" / "claude-code.txt").write_text("\\n".join(json.dumps(e) for e in (call, answer, result)) + "\\n")
 (trial / "verifier" / "reward.txt").write_text("1.0\\n")
 (trial / "result.json").write_text("{}\\n")
-for name, body in (("MODEL_GATEWAY_OUT", {"usd": 0.0, "requests": 0, "refused": 0}), ("MCP_PROXY_OUT", {"toolCallsAnswered": 0, "statuses": {}})):
+for name, body in (("MODEL_GATEWAY_OUT", {"usd": 0.0, "requests": 0, "refused": 0}), ("MCP_PROXY_OUT", {"toolCalls": 1, "toolCallsAnswered": 1, "statuses": {"200": 1}})):
     Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
     (Path(os.environ[name]) / ("spend.json" if name == "MODEL_GATEWAY_OUT" else "calls.json")).write_text(json.dumps(body))
 keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
@@ -486,8 +489,35 @@ with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
     log.write(json.dumps(keys) + "\\n")
 `
 
-test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", () => {
+// A stand-in for the HyperDX MCP, in its own process (the test runs the
+// check synchronously): one span for each run, and no fallback log.
+const standInHyperdx = `
+const reply = (value) => JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(value) }] } })
+const row = { toolSpans: 1, tools: ["search_knowledge"], errors: [], jevCalls: 0, clickhouseSpans: 0, modelCostUsd: 0, fallbackLogs: 0 }
+require("node:http").createServer((request, response) => {
+  let body = ""
+  request.on("data", (part) => (body += part))
+  request.on("end", () => {
+    const tool = JSON.parse(body).params.name
+    response.end(reply(tool === "clickstack_list_sources" ? { connections: [{ id: "c" }] } : { result: { data: [row] } }))
+  })
+}).listen(0, "127.0.0.1", function () { console.log(this.address().port) })
+`
+
+// A stand-in for uv: it logs its arguments and changes no Python.
+const standInUv = `#!/bin/sh
+echo "$*" >> "$HOME/uv.log"
+`
+
+test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", async () => {
   const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
+  const hyperdx = spawn(process.execPath, ["-e", standInHyperdx], {
+    stdio: ["ignore", "pipe", "inherit"],
+  })
+  const [port] = await once(hyperdx.stdout, "data")
+  const tools = join(home, "tools")
+  mkdirSync(tools)
+  writeFileSync(join(tools, "uv"), standInUv, { mode: 0o755 })
   const bench = join(home, ".cache", "ctxpipe-bench")
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).
@@ -519,6 +549,11 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
         env: {
           ...env,
           HOME: home,
+          PATH: `${tools}:${env.PATH}`,
+          HYPERDX_MCP_URL: `http://127.0.0.1:${String(port).trim()}/api/mcp`,
+          HYPERDX_ACCESS_KEY: "hyperdx-key",
+          HYPERDX_CF_ACCESS_CLIENT_ID: "hyperdx-id",
+          HYPERDX_CF_ACCESS_CLIENT_SECRET: "hyperdx-secret",
           // The keys of the host, and the MCP and the model endpoint: nothing
           // listens on port 9, so no request leaves the host.
           MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
@@ -547,12 +582,28 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     assert.equal(inCi.origin, "prerequisite")
     assert.match(inCi.message, /CI does not run the smoke tier/)
     assert.deepEqual(harborRuns(), [])
+    // On a host without the HyperDX values, the check stops before a run:
+    // without the server spans, each run is invalid.
+    const [noSpans] = records(run({ HYPERDX_ACCESS_KEY: "" }))
+    assert.equal(noSpans.origin, "prerequisite")
+    assert.match(noSpans.message, /needs HYPERDX_ACCESS_KEY/)
+    // A local stack needs a key of that stack: the keychain key of
+    // production is not read.
+    const [noStackKey] = records(run({ ORGBENCH_API_KEY: "" }))
+    assert.match(noStackKey.message, /a key of the stack/)
+    assert.deepEqual(harborRuns(), [])
     // On a host, a missing verdict runs the smoke tier, which writes it.
     const [first] = records(run())
-    assert.ok(existsSync(verdictPath), first.message)
+    assert.equal(first.status, "passed", first.message)
+    assert.match(first.message, /\(run now\): pass/)
     const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
-    assert.equal(first.status, verdict.pass ? "passed" : "failed")
-    assert.match(first.message, /\(run now\)/)
+    assert.equal(verdict.pass, true)
+    assert.equal(verdict.numbers.tasksWithZeroMcpCalls, 0)
+    // The Harbor environment got exactly the pinned packages before the run.
+    assert.match(
+      readFileSync(join(home, "uv.log"), "utf8"),
+      /^pip sync --python \S+\/venv\/bin\/python --require-hashes \S+requirements\.txt$/m,
+    )
     assert.equal(verdict.mcpUrl, "http://127.0.0.1:9/mcp")
     const runs = harborRuns()
     assert.ok(runs.length > 0)
@@ -579,7 +630,9 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     assert.equal(failed.status, "failed")
     assert.match(failed.message, /own-service error/)
     assert.equal(harborRuns().length, runs.length)
+    assert.ok(!existsSync(join(bench, "smoke", `${surface.hash}.lock`)))
   } finally {
+    hyperdx.kill()
     rmSync(home, { recursive: true, force: true })
   }
 })

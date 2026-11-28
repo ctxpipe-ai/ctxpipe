@@ -72,7 +72,9 @@ def hyperdx(tool, arguments):
         "User-Agent": "orgbench-recorder/1",
     }
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
-    request = urllib.request.Request("https://hyperdx.ctxpipe.dev/api/mcp", json.dumps(body).encode(), headers)
+    # HYPERDX_MCP_URL: another endpoint of the same MCP (a stand-in in a test).
+    url = os.environ.get("HYPERDX_MCP_URL", "https://hyperdx.ctxpipe.dev/api/mcp")
+    request = urllib.request.Request(url, json.dumps(body).encode(), headers)
     with urllib.request.urlopen(request, timeout=120) as response:
         text = response.read().decode()
     data = mcp_reply(text)

@@ -237,16 +237,17 @@ The smoke tier is also a check of the check manifest: `eval:bench:apps/backend/e
 
 When the tool surface of the checkout has no verdict, the check runs the smoke tier on the host, in the same step of `factory check`. It calls `run.py --tier smoke`:
 
-- The Harbor environment is `~/.cache/ctxpipe-bench/venv`, which each worktree shares. The prerequisite `bench-smoke` makes it with `uv` when it is missing.
-- The runner reads the keys at run time: the model key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`, an OpenRouter key) and the bench key (`ORGBENCH_API_KEY`, else the login keychain item `orgbench-api-key`). It gives them only to the environment of `run.py`, never in an argument, a log or a file. `run.py` gives the model key only to the model gateway and the bench key only to the MCP proxy.
-- The MCP of the CTX arm is production. Production serves the tools of `main`, so a branch that changes the tool surface needs a local stack of the checkout: set `ORGBENCH_SMOKE_MCP_URL` and `ORGBENCH_SMOKE_TELEMETRY_ENV` (`local-<name>`) to it, and the bench key to a key of that stack.
-- The run folder is `~/.cache/ctxpipe-bench/runs/smoke-<hash>`.
+- The Harbor environment is `~/.cache/ctxpipe-bench/venv`, which each worktree shares. Before each run, the prerequisite `bench-smoke` makes it with `uv` when it is missing, and syncs it to the hash-pinned `requirements.txt` of the checkout (`uv pip sync --require-hashes`), because `run.py` gives it the keys.
+- The prerequisite also needs the three HyperDX values of an agent host (`HYPERDX_*`). Without them, each run is invalid, so the check stops before it spends.
+- The runner reads the keys at run time: the model key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`, an OpenRouter key, for the endpoint `ORGBENCH_MODEL_BASE_URL`, default `https://openrouter.ai/api`) and the bench key (`ORGBENCH_API_KEY`, else the login keychain item `orgbench-api-key`). It gives them only to the environment of `run.py`, never in an argument, a log or a file. `run.py` gives the model key only to the model gateway and the bench key only to the MCP proxy.
+- The MCP of the CTX arm is production. Production serves the tools of `main`, so a branch that changes the tool surface needs a local stack of the checkout: set `ORGBENCH_SMOKE_MCP_URL` and `ORGBENCH_SMOKE_TELEMETRY_ENV` (`local-<name>`) to it, and `ORGBENCH_API_KEY` to a key of that stack (`mint-key.ts`). With a local stack, the runner does not read the keychain key of production.
+- The run folder is `~/.cache/ctxpipe-bench/runs/smoke-<hash>`. One run at a time runs for each surface (the lock `~/.cache/ctxpipe-bench/smoke/<hash>.lock`): a second check of the same surface fails and spends nothing.
 - CI never runs the tier. With `CI` set, a missing verdict fails the prerequisite with the fix.
 
 The same run by hand:
 
 ```sh
-… CTXPIPE_API_KEY=<local key> .venv/bin/python evals/bench/run.py --tier smoke \
+… CTXPIPE_API_KEY=<local key> ~/.cache/ctxpipe-bench/venv/bin/python evals/bench/run.py --tier smoke \
   --out ~/.cache/ctxpipe-bench/runs/smoke-<date> \
   --mcp-url http://host.docker.internal:3660/mcp --telemetry-env local-<name>
 ```

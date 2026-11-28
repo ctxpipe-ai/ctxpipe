@@ -1,8 +1,14 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 // The eval checks: the smoke tier of OrgBench (lane `bench`, CTX-1665). It
@@ -92,9 +98,22 @@ export function listEvals() {
   ]
 }
 
+// Runs a command with its output on stderr (stdout of the runner carries
+// only result records). Returns null when it exits 0, else the cause.
+function quietly(command, args, options = {}) {
+  const result = spawnSync(command, args, {
+    stdio: ["ignore", 2, 2],
+    ...options,
+  })
+  if (!result.error && result.status === 0) return null
+  return result.error?.message ?? `exit ${result.status}`
+}
+
 // The `bench-smoke` prerequisite: the smoke tier has a verdict for the tool
 // surface of this checkout, or this host can run the tier. CI never runs it:
-// a paid run is only for an agent host.
+// a paid run is only for an agent host. The Harbor environment gets exactly
+// the hash-pinned packages of this checkout before each run, because run.py
+// gives it the keys.
 export function prepareSmoke() {
   const hash = surfaceHash()
   if (existsSync(smokeVerdictPath(hash))) return
@@ -102,24 +121,32 @@ export function prepareSmoke() {
     throw new Error(
       `No smoke verdict for the tool surface ${hash.slice(0, 12)} of this checkout, and CI does not run the smoke tier. Run factory check on an agent host: the check runs the tier there (at most $3 of model spend, once for each tool surface).`,
     )
-  if (existsSync(benchPython())) return
+  for (const variable of [
+    "HYPERDX_ACCESS_KEY",
+    "HYPERDX_CF_ACCESS_CLIENT_ID",
+    "HYPERDX_CF_ACCESS_CLIENT_SECRET",
+  ])
+    if (!process.env[variable])
+      throw new Error(
+        `The smoke tier needs ${variable}: the recorder reads the server spans of each run from HyperDX, and without them each run is invalid. Set the HyperDX values of an agent host (ops/observability/USING.md, "Agent hosts").`,
+      )
   const venv = join(bench(), "venv")
-  for (const args of [
-    ["venv", "--python", "3.13", venv],
+  const steps = [
+    ...(existsSync(benchPython()) ? [] : [["venv", "--python", "3.13", venv]]),
     [
       "pip",
-      "install",
+      "sync",
       "--python",
       benchPython(),
       "--require-hashes",
-      "-r",
       join(root, "apps/backend/evals/bench/requirements.txt"),
     ],
-  ]) {
-    const result = spawnSync("uv", args, { stdio: ["ignore", 2, 2] })
-    if (result.error || result.status !== 0)
+  ]
+  for (const args of steps) {
+    const cause = quietly("uv", args)
+    if (cause)
       throw new Error(
-        `uv ${args.join(" ")} failed (${result.error?.message ?? `exit ${result.status}`}). Install uv, then run the check again: it makes the Harbor environment of the smoke tier in ${venv}.`,
+        `uv ${args.join(" ")} failed (${cause}). Install uv, then run the check again: it makes the Harbor environment of the smoke tier in ${venv}.`,
       )
   }
 }
@@ -130,64 +157,96 @@ export function prepareSmoke() {
 function hostKey(variable, item) {
   if (process.env[variable]) return process.env[variable]
   try {
+    if (!item) throw new Error()
     return execFileSync("security", ["find-generic-password", "-s", item, "-w"], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "ignore"],
     }).trim()
   } catch {
     throw new Error(
-      `The smoke tier needs ${variable} or the login keychain item ${item}. Store the key once: security add-generic-password -s ${item} -a "$USER" -w`,
+      item
+        ? `The smoke tier needs ${variable} or the login keychain item ${item}. Store the key once: security add-generic-password -s ${item} -a "$USER" -w`
+        : `The smoke tier needs ${variable}: a key of the stack of ORGBENCH_SMOKE_MCP_URL (mint-key.ts), not the key of production.`,
     )
   }
 }
 
-// Runs the smoke tier of run.py for the tool surface of the checkout. It
-// writes the verdict, except when the cap stopped it or an infrastructure
-// error remained. The model key is the key of `factory eval`; the bench key
-// is the read-scope key of the bench org. run.py gives each key only to its
-// sidecar (the model gateway, the MCP proxy), never to the agent.
+// Runs the smoke tier of run.py for the tool surface of the checkout, once
+// at a time for each surface: a second check of the same surface (another
+// worktree) fails and does not spend. run.py writes the verdict, except when
+// the cap stopped it or an infrastructure error remained. The model key is
+// the key of `factory eval`; the bench key is the read-scope key of the bench
+// org. run.py gives each key only to its sidecar (the model gateway, the MCP
+// proxy), never to the agent. Returns null on exit 0, else the cause.
 function runSmokeTier(hash) {
   // The MCP of the CTX arm: production, which serves the tool surface of
-  // main, or the local stack of this checkout that the host names.
-  const { ORGBENCH_SMOKE_MCP_URL: url, ORGBENCH_SMOKE_TELEMETRY_ENV: env } =
-    process.env
-  if (url && !env)
+  // main, or the local stack of this checkout that the host names, with a
+  // key of that stack.
+  const {
+    ORGBENCH_SMOKE_MCP_URL: url,
+    ORGBENCH_SMOKE_TELEMETRY_ENV: telemetryEnv,
+  } = process.env
+  if (url && !telemetryEnv)
     throw new Error(
       "ORGBENCH_SMOKE_MCP_URL needs ORGBENCH_SMOKE_TELEMETRY_ENV, the DeploymentEnvironment of that stack (local-<name>).",
     )
-  const stack = url ? ["--mcp-url", url, "--telemetry-env", env] : []
-  const colima = join(homedir(), ".colima", "default", "docker.sock")
-  const result = spawnSync(
-    benchPython(),
-    [
-      "evals/bench/run.py",
-      "--tier",
-      "smoke",
-      "--out",
-      join(bench(), "runs", `smoke-${hash.slice(0, 12)}`),
-      ...stack,
-    ],
-    {
-      cwd: join(root, "apps/backend"),
-      // The output of run.py goes to stderr: stdout of the runner carries
-      // only result records.
-      stdio: ["ignore", 2, 2],
-      timeout: 3_600_000,
-      env: {
-        ...process.env,
-        ...(!process.env.DOCKER_HOST &&
-          existsSync(colima) && { DOCKER_HOST: `unix://${colima}` }),
-        ANTHROPIC_BASE_URL:
-          process.env.ORGBENCH_MODEL_BASE_URL ?? "https://openrouter.ai/api",
-        ANTHROPIC_AUTH_TOKEN: hostKey(
-          "MODEL_PROVIDER_API_KEY",
-          "factory-model-provider",
-        ),
-        CTXPIPE_API_KEY: hostKey("ORGBENCH_API_KEY", "orgbench-api-key"),
+  const stack = url ? ["--mcp-url", url, "--telemetry-env", telemetryEnv] : []
+  const lock = join(bench(), "smoke", `${hash}.lock`)
+  mkdirSync(dirname(lock), { recursive: true })
+  try {
+    writeFileSync(lock, `${process.pid}\n`, { flag: "wx" })
+  } catch {
+    const owner = Number(readFileSync(lock, "utf8"))
+    let alive = true
+    try {
+      process.kill(owner, 0)
+    } catch {
+      alive = false
+    }
+    if (alive)
+      throw new Error(
+        `Another smoke run of the tool surface ${hash.slice(0, 12)} runs (process ${owner}). Run the check again when it ends: it then reads that verdict.`,
+      )
+    // The run that held the lock stopped: take it over.
+    writeFileSync(lock, `${process.pid}\n`)
+  }
+  try {
+    // The run that held the lock may have written the verdict.
+    if (existsSync(smokeVerdictPath(hash))) return null
+    const colima = join(homedir(), ".colima", "default", "docker.sock")
+    return quietly(
+      benchPython(),
+      [
+        "evals/bench/run.py",
+        "--tier",
+        "smoke",
+        "--out",
+        join(bench(), "runs", `smoke-${hash.slice(0, 12)}`),
+        ...stack,
+      ],
+      {
+        cwd: join(root, "apps/backend"),
+        timeout: 3_600_000,
+        env: {
+          ...process.env,
+          ...(!process.env.DOCKER_HOST &&
+            existsSync(colima) && { DOCKER_HOST: `unix://${colima}` }),
+          ANTHROPIC_BASE_URL:
+            process.env.ORGBENCH_MODEL_BASE_URL ?? "https://openrouter.ai/api",
+          ANTHROPIC_AUTH_TOKEN: hostKey(
+            "MODEL_PROVIDER_API_KEY",
+            "factory-model-provider",
+          ),
+          CTXPIPE_API_KEY: hostKey(
+            "ORGBENCH_API_KEY",
+            url ? undefined : "orgbench-api-key",
+          ),
+        },
       },
-    },
-  )
-  return result.error?.message ?? `exit ${result.status}`
+    )
+  } finally {
+    rmSync(lock, { force: true })
+  }
 }
 
 // Runs the smoke check: the verdict of the smoke tier for the tool surface
@@ -199,7 +258,8 @@ export function runEvals(checks) {
       const hash = surfaceHash()
       const path = smokeVerdictPath(hash)
       const started = Date.now()
-      const ran = existsSync(path) ? undefined : runSmokeTier(hash)
+      const stored = existsSync(path)
+      const runCause = stored ? null : runSmokeTier(hash)
       const durationMs = Date.now() - started
       if (!existsSync(path))
         return {
@@ -207,7 +267,7 @@ export function runEvals(checks) {
           status: "failed",
           durationMs,
           cases: [],
-          message: `The smoke tier wrote no verdict for the tool surface ${hash.slice(0, 12)} (${ran}): the cap stopped it, an infrastructure error remained, or it refused the MCP. Its output is in the log of this check.`,
+          message: `The smoke tier wrote no verdict for the tool surface ${hash.slice(0, 12)} (${runCause ?? "exit 0"}): the cap stopped it, an infrastructure error remained, or it refused the MCP. Its output is in the log of this check.`,
         }
       const verdict = JSON.parse(readFileSync(path, "utf8"))
       const numbers = Object.entries(verdict.numbers ?? {})
@@ -218,7 +278,7 @@ export function runEvals(checks) {
         status: verdict.pass ? "passed" : "failed",
         durationMs,
         cases: [],
-        message: `Smoke tier for the tool surface ${hash.slice(0, 12)}${ran ? " (run now)" : " (stored verdict, no run)"}: ${verdict.pass ? "pass" : `fail (${verdict.reasons.join("; ")})`}; ${numbers}; MCP ${verdict.mcpUrl}; run folder ${verdict.runFolder}`,
+        message: `Smoke tier for the tool surface ${hash.slice(0, 12)}${stored ? " (stored verdict, no run)" : " (run now)"}: ${verdict.pass ? "pass" : `fail (${verdict.reasons.join("; ")})`}; ${numbers}; MCP ${verdict.mcpUrl}; run folder ${verdict.runFolder}`,
       }
     }),
   }
