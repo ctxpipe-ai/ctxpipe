@@ -51,7 +51,7 @@ export interface CtxPipeBedrockModelProviderProps {
  * The decision model of the knowledge plane: the model that answers its
  * yes/no questions with a probability. Omit it to use Jev on OpenRouter
  * through an `openai-like` `modelProvider` with the OpenRouter base URL.
- * Bedrock has no decision model, so a `bedrock` install must set it.
+ * Set it to use another decision provider. Bedrock has no decision model.
  */
 export interface CtxPipeDecisionModelProps {
   /** `openrouter` (Jev), `openai` (or a compatible server) or `gemini`. */

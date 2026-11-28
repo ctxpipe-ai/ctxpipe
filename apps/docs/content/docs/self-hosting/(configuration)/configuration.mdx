@@ -112,8 +112,9 @@ The new knowledge store needs:
 - ClickHouse. Docker Compose and `@ctxpipe/aws-cdk` include it.
 - Model settings that reach OpenRouter: `MODEL_PROVIDER` `openrouter`, or
   `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai` (the default),
-  and `MODEL_PROVIDER_API_KEY`. The decision model (Jev), the embedding model, and
-  the image model of the knowledge store are only on OpenRouter. See
+  and `MODEL_PROVIDER_API_KEY`. The embedding model and the image model of the
+  knowledge store are only on OpenRouter. The decision model is Jev on
+  OpenRouter by default, and you can set another one. See
   [Model configuration](/docs/self-hosting/models#the-knowledge-store).
 
 | Variable | Description |

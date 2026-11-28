@@ -31,6 +31,15 @@ it.each([
       MODEL_PROVIDER_URL: "https://openrouter.ai/api/v1",
     },
   ],
+  [
+    "openrouter, and a Gemini decision model with its key",
+    {
+      MODEL_PROVIDER: "openrouter",
+      MODEL_PROVIDER_URL: "",
+      DECISION_MODEL_PROVIDER: "gemini",
+      DECISION_MODEL_API_KEY: "decision-key",
+    },
+  ],
 ])("logs nothing with %s and a key", (_name, env) => {
   for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
@@ -48,6 +57,14 @@ it.each([
       MODEL_PROVIDER: "openai-like",
       MODEL_PROVIDER_URL: "https://api.openai.com/v1",
       MODEL_PROVIDER_API_KEY: "test-key",
+    },
+  ],
+  [
+    "openrouter, and an OpenAI decision model with no key",
+    {
+      MODEL_PROVIDER: "openrouter",
+      MODEL_PROVIDER_API_KEY: "test-key",
+      DECISION_MODEL_PROVIDER: "openai",
     },
   ],
 ])("logs one error with %s, and no key in it", (_name, env) => {

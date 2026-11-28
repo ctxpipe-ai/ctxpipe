@@ -55,7 +55,7 @@ Before deploy, enable each model ID in the [Amazon Bedrock console](https://cons
 
 ### Decision model (knowledge plane)
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. An `openai-like` install with the OpenRouter base URL can omit it: then the decision model is Jev on OpenRouter, with the key of `modelProvider`.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model. The embedding model and the image model of the knowledge store are still only on OpenRouter, so with `modelProvider.kind: "bedrock"` the new knowledge store does not start (see [Knowledge store](#knowledge-store)).
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
