@@ -509,6 +509,19 @@ const standInUv = `#!/bin/sh
 echo "$*" >> "$HOME/uv.log"
 `
 
+// A stand-in for the bench stack (stack.sh): it logs its arguments, and its
+// backend is the MCP of the other runs (nothing listens on port 9).
+const standInStack = `#!/bin/sh
+echo "$*" >> "$HOME/stack.log"
+if [ "$1" = status ] && [ -n "$STACK_DOWN" ]; then
+  echo "stack.sh: the bench stack is not up; run: apps/backend/evals/bench/stack.sh up" >&2
+  exit 1
+fi
+if [ "$1 $2" = "backend start" ]; then
+  echo '{"mcpUrl":"http://127.0.0.1:9/stack/mcp","telemetryEnv":"local-test"}'
+fi
+`
+
 test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", async () => {
   const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
   const hyperdx = spawn(process.execPath, ["-e", standInHyperdx], {
@@ -645,6 +658,46 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     assert.match(failed.message, /own-service error/)
     assert.equal(harborRuns().length, runs.length)
     assert.ok(!existsSync(join(bench, "smoke", `${surface.hash}.lock`)))
+    // Without ORGBENCH_SMOKE_MCP_URL, the tier runs on the bench stack. A
+    // stack that is not up fails the prerequisite with its fix, and nothing
+    // runs. Else the check starts the backend of this checkout on the stack
+    // for the run, and stops it after.
+    rmSync(verdictPath)
+    rmSync(join(bench, "runs"), { recursive: true, force: true })
+    rmSync(join(home, "harbor.jsonl"), { force: true })
+    writeFileSync(join(tools, "stack"), standInStack, { mode: 0o755 })
+    const onStack = (extra = {}) =>
+      run({
+        ORGBENCH_SMOKE_MCP_URL: "",
+        ORGBENCH_SMOKE_TELEMETRY_ENV: "",
+        ORGBENCH_STACK: join(tools, "stack"),
+        ...extra,
+      })
+    const stackCalls = () =>
+      readFileSync(join(home, "stack.log"), "utf8").trim().split("\n")
+    const [stackDown] = records(onStack({ STACK_DOWN: "1" }))
+    assert.equal(stackDown.origin, "prerequisite")
+    assert.match(
+      stackDown.message,
+      /not ready: stack\.sh: the bench stack is not up; run: \S+stack\.sh up/,
+    )
+    assert.deepEqual(stackCalls(), ["status"])
+    assert.deepEqual(harborRuns(), [])
+    const [onBench] = records(onStack())
+    assert.equal(onBench.status, "passed", onBench.message)
+    assert.deepEqual(stackCalls(), [
+      "status",
+      "status",
+      `backend start ${root}`,
+      "backend stop",
+    ])
+    assert.equal(harborRuns().length, runs.length)
+    for (const keys of harborRuns())
+      assert.equal(keys.MCP_PROXY_UPSTREAM, "http://127.0.0.1:9/stack/mcp")
+    assert.equal(
+      JSON.parse(readFileSync(verdictPath, "utf8")).mcpUrl,
+      "http://127.0.0.1:9/stack/mcp",
+    )
   } finally {
     hyperdx.kill()
     rmSync(home, { recursive: true, force: true })

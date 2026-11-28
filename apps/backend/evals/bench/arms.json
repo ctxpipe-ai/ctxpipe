@@ -10,7 +10,8 @@
         "paths": ["github", "chat"]
       },
       "ctxOrg": "orgbench-zulip",
-      "ctxWorkspace": "zulip"
+      "ctxWorkspace": "zulip",
+      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3"
     }
   },
   "arms": {
