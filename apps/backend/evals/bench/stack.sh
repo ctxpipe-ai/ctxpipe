@@ -94,15 +94,28 @@ migrate() {
     fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
 }
 
+# The Access token telemetry-local of the collector, into otlp_id and
+# otlp_secret, after a check that otel.ctxpipe.dev takes it: without the
+# spans, each run of the CTX arm is invalid (record.py).
+otlp_token() {
+  local fix="store the Access token telemetry-local (production Secrets Manager cloudflare/access/telemetry-local) once:
+  security add-generic-password -U -s orgbench-telemetry-local -a client-id -w
+  security add-generic-password -U -s orgbench-telemetry-local -a client-secret -w"
+  otlp_id="${ORGBENCH_OTLP_CLIENT_ID:-$(keychain orgbench-telemetry-local client-id)}" || true
+  otlp_secret="${ORGBENCH_OTLP_CLIENT_SECRET:-$(keychain orgbench-telemetry-local client-secret)}" || true
+  [ -n "$otlp_id" ] && [ -n "$otlp_secret" ] || fail "no OTLP token: $fix"
+  # The headers go to curl on a pipe, not as arguments.
+  local code
+  code="$(printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$otlp_id" "$otlp_secret" |
+    curl -s -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
+      -d '{"resourceSpans":[]}' https://otel.ctxpipe.dev/v1/traces)" || true
+  [ "$code" = 200 ] || fail "otel.ctxpipe.dev refuses the OTLP token (HTTP $code): $fix"
+}
+
 up() {
   local twin="${1:-zulip-v1}"
   mkdir -p "$state/git"
-  otlp_id="${ORGBENCH_OTLP_CLIENT_ID:-$(keychain orgbench-telemetry-local client-id)}" &&
-    otlp_secret="${ORGBENCH_OTLP_CLIENT_SECRET:-$(keychain orgbench-telemetry-local client-secret)}" &&
-    [ -n "$otlp_id" ] && [ -n "$otlp_secret" ] ||
-    fail "no OTLP token: store the Access token telemetry-local (production Secrets Manager cloudflare/access/telemetry-local) once:
-  security add-generic-password -U -s orgbench-telemetry-local -a client-id -w
-  security add-generic-password -U -s orgbench-telemetry-local -a client-secret -w"
+  otlp_token
   local source sha org workspace name
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
@@ -121,10 +134,13 @@ up() {
     fail "$source has no commit $sha (workspaceSha of $twin in arms.json)"
 
   compose up --detach --build --wait postgres clickhouse git otel >&2
-  migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
 
+  # Only a hydrate migrates the hydrated database, with the checkout of this
+  # script: a later `up` from a branch does not change it.
   local hydrated="$twin $source $sha $(volume_id)"
   if [ "$(state_get hydrated)" != "$hydrated" ]; then
+    : >"$state/migrate.log"
+    migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
     local out
     out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"
     mkdir -p "$out"
@@ -140,7 +156,7 @@ up() {
     compose --profile hydrate rm --stop --force falkordb >&2
     [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
     state_set hydrated "$hydrated"
-    echo "stack.sh: hydrated in $((SECONDS - started)) s; $(cat "$out/hydrate.json")" >&2
+    echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
   fi
 
   # The org key of the CTX arm on this stack, in the login keychain item
@@ -165,6 +181,7 @@ status() {
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
+  otlp_token
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
   [ "$running" = "clickhouse git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
   [ "$(state_get hydrated)" = "$twin $source $sha $(volume_id)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
