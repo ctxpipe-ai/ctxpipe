@@ -509,20 +509,42 @@ const standInUv = `#!/bin/sh
 echo "$*" >> "$HOME/uv.log"
 `
 
-// A stand-in for the bench stack (stack.sh): it logs its arguments, and its
-// backend is the MCP of the other runs (nothing listens on port 9).
-const standInStack = `#!/bin/sh
-echo "$*" >> "$HOME/stack.log"
-if [ "$1" = status ] && [ -n "$STACK_DOWN" ]; then
-  echo "stack.sh: the bench stack is not up; run: apps/backend/evals/bench/stack.sh up" >&2
-  exit 1
-fi
-if [ "$1 $2" = "backend start" ]; then
-  echo '{"mcpUrl":"http://127.0.0.1:9/stack/mcp","telemetryEnv":"local-test"}'
-fi
-`
+// Stand-ins for the environment of the bench stack (stack.sh): Docker, the
+// login keychain, curl and Bun. Each logs its arguments. Docker answers for a
+// stack that is up and hydrated (STACK_DOWN: one that is not), curl for an
+// OTLP token that otel.ctxpipe.dev takes, and Bun runs no migration and
+// serves no request: its server only marks itself up until it stops.
+const standInStackTools = {
+  docker: `#!/bin/sh
+echo "$*" >> "$HOME/docker.log"
+case "$*" in
+  *" ps "*) [ -n "$STACK_DOWN" ] || printf 'postgres\\nclickhouse\\ngit\\notel\\n' ;;
+  "volume inspect"*) echo volume-1 ;;
+  *"select last_sha"*) echo "$STACK_SHA" ;;
+esac
+`,
+  security: `#!/bin/sh
+echo "keychain-value"
+`,
+  curl: `#!/bin/sh
+case "$*" in
+  *otel.ctxpipe.dev*) cat >/dev/null; printf 200 ;;
+  *) [ -f "$HOME/backend-up" ] ;;
+esac
+`,
+  bun: `#!/bin/sh
+case "$*" in
+  *src/server.ts*)
+    echo "server $PWD" >> "$HOME/bun.log"
+    touch "$HOME/backend-up"
+    trap 'rm -f "$HOME/backend-up"; echo stopped >> "$HOME/bun.log"; exit 0' TERM
+    while :; do sleep 1; done ;;
+  *) echo "$*" >> "$HOME/bun.log" ;;
+esac
+`,
+}
 
-test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", async () => {
+test("the OrgBench smoke check runs the smoke tier on the bench stack when the tool surface has no verdict, and reads the verdict otherwise", async () => {
   const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
   const hyperdx = spawn(process.execPath, ["-e", standInHyperdx], {
     stdio: ["ignore", "pipe", "inherit"],
@@ -531,7 +553,19 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
   const tools = join(home, "tools")
   mkdirSync(tools)
   writeFileSync(join(tools, "uv"), standInUv, { mode: 0o755 })
+  for (const [name, body] of Object.entries(standInStackTools))
+    writeFileSync(join(tools, name), body, { mode: 0o755 })
   const bench = join(home, ".cache", "ctxpipe-bench")
+  // The bench stack holds the twin of the smoke tier and the org key of its
+  // volume (stack.sh up wrote this state).
+  const twin = JSON.parse(
+    readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
+  ).twins["zulip-v1"]
+  mkdirSync(join(bench, "stack"), { recursive: true })
+  writeFileSync(
+    join(bench, "stack", "state"),
+    `hydrated=zulip-v1 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\n`,
+  )
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).
   const bin = join(bench, "venv", "bin")
@@ -546,7 +580,7 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
       ([name]) =>
-        !/^(CI|HYPERDX_|ANTHROPIC_|MODEL_PROVIDER_|ORGBENCH_|CTXPIPE_)/.test(
+        !/^(CI|HYPERDX_|ANTHROPIC_|MODEL_PROVIDER_|ORGBENCH_|CTXPIPE_|OTEL_)/.test(
           name,
         ),
     ),
@@ -567,13 +601,12 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
           HYPERDX_ACCESS_KEY: "hyperdx-key",
           HYPERDX_CF_ACCESS_CLIENT_ID: "hyperdx-id",
           HYPERDX_CF_ACCESS_CLIENT_SECRET: "hyperdx-secret",
-          // The keys of the host, and the MCP and the model endpoint: nothing
-          // listens on port 9, so no request leaves the host.
+          STACK_SHA: twin.workspaceSha,
+          // The keys of the host, and the model endpoint: nothing listens on
+          // port 9, so no model request leaves the host.
           MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
-          ORGBENCH_API_KEY: "bench-key-of-the-host",
+          ORGBENCH_API_KEY: "org-key-of-the-stack",
           ORGBENCH_MODEL_BASE_URL: "http://127.0.0.1:9",
-          ORGBENCH_SMOKE_MCP_URL: "http://127.0.0.1:9/mcp",
-          ORGBENCH_SMOKE_TELEMETRY_ENV: "local-test",
           ...extra,
         },
       },
@@ -584,6 +617,12 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
           .trim()
           .split("\n")
           .map((line) => JSON.parse(line))
+      : []
+  const servers = () =>
+    existsSync(join(home, "bun.log"))
+      ? readFileSync(join(home, "bun.log"), "utf8")
+          .split("\n")
+          .filter((line) => /^(server|stopped)/.test(line))
       : []
   try {
     const surface = JSON.parse(node([script("evals.mjs"), "surface"]).stdout)
@@ -600,11 +639,16 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     const [noSpans] = records(run({ HYPERDX_ACCESS_KEY: "" }))
     assert.equal(noSpans.origin, "prerequisite")
     assert.match(noSpans.message, /needs HYPERDX_ACCESS_KEY/)
-    // A local stack needs a key of that stack: the keychain key of
-    // production is not read.
-    const [noStackKey] = records(run({ ORGBENCH_API_KEY: "" }))
-    assert.match(noStackKey.message, /a key of the stack/)
+    // A bench stack that is not up fails the prerequisite with the command
+    // that starts it, and nothing runs.
+    const [stackDown] = records(run({ STACK_DOWN: "1" }))
+    assert.equal(stackDown.origin, "prerequisite")
+    assert.match(
+      stackDown.message,
+      /the stack is not ready: stack\.sh: the bench stack is not up \(running: none\); run: apps\/backend\/evals\/bench\/stack\.sh up zulip-v1/,
+    )
     assert.deepEqual(harborRuns(), [])
+    assert.deepEqual(servers(), [])
     // A lock of a live process: the check fails and spends nothing.
     const lock = join(bench, "smoke", `${surface.hash}.lock`)
     mkdirSync(dirname(lock), { recursive: true })
@@ -619,19 +663,25 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
       { encoding: "utf8" },
     ).stdout.trim()
     writeFileSync(lock, `${stopped}\n`)
-    // On a host, a missing verdict runs the smoke tier, which writes it.
+    // On a host, a missing verdict runs the smoke tier on the backend of this
+    // checkout, which the check starts on the stack and stops after the run.
     const [first] = records(run())
     assert.equal(first.status, "passed", first.message)
     assert.match(first.message, /\(run now\): pass/)
+    assert.deepEqual(servers(), [
+      `server ${join(root, "apps/backend")}`,
+      "stopped",
+    ])
+    assert.ok(!existsSync(join(home, "backend-up")))
     const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
     assert.equal(verdict.pass, true)
     assert.equal(verdict.numbers.tasksWithZeroMcpCalls, 0)
+    assert.equal(verdict.mcpUrl, "http://host.docker.internal:3660/mcp")
     // The Harbor environment got exactly the pinned packages before the run.
     assert.match(
       readFileSync(join(home, "uv.log"), "utf8"),
       /^pip sync --python \S+\/venv\/bin\/python --require-hashes \S+requirements\.txt$/m,
     )
-    assert.equal(verdict.mcpUrl, "http://127.0.0.1:9/mcp")
     const runs = harborRuns()
     assert.ok(runs.length > 0)
     for (const keys of runs)
@@ -640,8 +690,8 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
         ANTHROPIC_AUTH_TOKEN: "model-gateway",
         MODEL_GATEWAY_KEY: "model-key-of-the-host",
         MODEL_GATEWAY_UPSTREAM: "http://127.0.0.1:9",
-        MCP_PROXY_KEY: "bench-key-of-the-host",
-        MCP_PROXY_UPSTREAM: "http://127.0.0.1:9/mcp",
+        MCP_PROXY_KEY: "org-key-of-the-stack",
+        MCP_PROXY_UPSTREAM: "http://host.docker.internal:3660/mcp",
         CTXPIPE_API_KEY: null,
         MODEL_PROVIDER_API_KEY: null,
       })
@@ -657,47 +707,8 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     assert.equal(failed.status, "failed")
     assert.match(failed.message, /own-service error/)
     assert.equal(harborRuns().length, runs.length)
+    assert.equal(servers().length, 2)
     assert.ok(!existsSync(join(bench, "smoke", `${surface.hash}.lock`)))
-    // Without ORGBENCH_SMOKE_MCP_URL, the tier runs on the bench stack. A
-    // stack that is not up fails the prerequisite with its fix, and nothing
-    // runs. Else the check starts the backend of this checkout on the stack
-    // for the run, and stops it after.
-    rmSync(verdictPath)
-    rmSync(join(bench, "runs"), { recursive: true, force: true })
-    rmSync(join(home, "harbor.jsonl"), { force: true })
-    writeFileSync(join(tools, "stack"), standInStack, { mode: 0o755 })
-    const onStack = (extra = {}) =>
-      run({
-        ORGBENCH_SMOKE_MCP_URL: "",
-        ORGBENCH_SMOKE_TELEMETRY_ENV: "",
-        ORGBENCH_STACK: join(tools, "stack"),
-        ...extra,
-      })
-    const stackCalls = () =>
-      readFileSync(join(home, "stack.log"), "utf8").trim().split("\n")
-    const [stackDown] = records(onStack({ STACK_DOWN: "1" }))
-    assert.equal(stackDown.origin, "prerequisite")
-    assert.match(
-      stackDown.message,
-      /not ready: stack\.sh: the bench stack is not up; run: \S+stack\.sh up/,
-    )
-    assert.deepEqual(stackCalls(), ["status"])
-    assert.deepEqual(harborRuns(), [])
-    const [onBench] = records(onStack())
-    assert.equal(onBench.status, "passed", onBench.message)
-    assert.deepEqual(stackCalls(), [
-      "status",
-      "status",
-      `backend start ${root}`,
-      "backend stop",
-    ])
-    assert.equal(harborRuns().length, runs.length)
-    for (const keys of harborRuns())
-      assert.equal(keys.MCP_PROXY_UPSTREAM, "http://127.0.0.1:9/stack/mcp")
-    assert.equal(
-      JSON.parse(readFileSync(verdictPath, "utf8")).mcpUrl,
-      "http://127.0.0.1:9/stack/mcp",
-    )
   } finally {
     hyperdx.kill()
     rmSync(home, { recursive: true, force: true })

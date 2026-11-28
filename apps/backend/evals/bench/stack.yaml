@@ -4,53 +4,36 @@
 # the stacks of other agents. Each port listens on 127.0.0.1 only. The data
 # stays in named volumes, so the hydrated twin stays for the next run.
 #
+# Each service is in the profile bench (or hydrate), which stack.sh starts.
 # stack.sh gives the values: ORGBENCH_STACK_GIT (the folder of the mirror of
 # the context repo), and ORGBENCH_OTLP_CLIENT_ID and ORGBENCH_OTLP_CLIENT_SECRET
 # (the Access token telemetry-local of otel.ctxpipe.dev).
 name: ctxpipe-bench
 
 services:
+  # The stores of the root Compose file, with their pins: here with ports on
+  # 127.0.0.1 and volumes of their own.
   postgres:
-    image: pgvector/pgvector:0.8.7-pg17-bookworm@sha256:7d0a41464797aeb9862dfdc0bbf1526b82cfd324cdd8036df19e3545f4a9ccb8
-    restart: unless-stopped
-    environment:
-      POSTGRES_USER: ctxpipe
-      POSTGRES_PASSWORD: ctxpipe
-      POSTGRES_DB: ctxpipe
-    ports: ["127.0.0.1:5660:5432"]
+    extends: { file: ../../../../docker-compose.yml, service: postgres }
+    profiles: [bench]
+    ports: !override ["127.0.0.1:5660:5432"]
     volumes:
       - postgres:/var/lib/postgresql/data
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ctxpipe"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
 
   clickhouse:
-    image: clickhouse/clickhouse-server:26.10.6.18@sha256:9c55d8d8a77e03e1fd399d59e4d0a1c7a5e42df70098ff1c5d8bd18eb1a5d106
-    restart: unless-stopped
-    environment:
-      CLICKHOUSE_USER: ctxpipe
-      CLICKHOUSE_PASSWORD: ctxpipe
-      CLICKHOUSE_DB: ctxpipe
-      CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT: "1"
-    ulimits:
-      nofile:
-        soft: 262144
-        hard: 262144
-    ports: ["127.0.0.1:8660:8123"]
-    volumes:
+    extends: { file: ../../../../docker-compose.yml, service: clickhouse }
+    profiles: [bench]
+    # No password file: the admin password is the ctxpipe of host dev.
+    depends_on: !reset {}
+    ports: !override ["127.0.0.1:8660:8123"]
+    volumes: !override
       - clickhouse:/var/lib/clickhouse
       - ../../src/knowledge-store/clickhouse-storage.xml:/etc/clickhouse-server/config.d/storage.xml:ro
-    healthcheck:
-      test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8123/ping || exit 1"]
-      interval: 5s
-      timeout: 5s
-      retries: 12
 
   # The context repo of the twin over Git smart HTTP, read only: the hydrate
   # and the backend read the Workspace repository with no credential.
   git:
+    profiles: [bench]
     build:
       dockerfile_inline: |
         FROM python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
@@ -76,13 +59,13 @@ services:
   # local-bench, whatever the backend sets: the recorder reads them there
   # (record.py). Only this container holds the Access token.
   otel:
-    image: otel/opentelemetry-collector-contrib:0.165.0@sha256:e40d61f10c9a617cca1ffd1be4d7e2b3a4b0f0001798ff07e58cabe82e618cea
-    restart: unless-stopped
-    command: ["--config", "/etc/otelcol/config.yaml"]
+    extends: { file: ../../../../docker-compose.yml, service: otel-collector }
+    profiles: [bench]
     environment:
       OTLP_CLIENT_ID: ${ORGBENCH_OTLP_CLIENT_ID:?}
       OTLP_CLIENT_SECRET: ${ORGBENCH_OTLP_CLIENT_SECRET:?}
-    ports: ["127.0.0.1:4360:4318"]
+    ports: !override ["127.0.0.1:4360:4318"]
+    volumes: !reset []
     configs:
       - source: otel
         target: /etc/otelcol/config.yaml
@@ -92,10 +75,8 @@ services:
   # and stack.sh removes it after the hydrate. Remove this service when the
   # hydrate writes only the knowledge plane (CTX-1713).
   falkordb:
+    extends: { file: ../../../../docker-compose.yml, service: falkordb }
     profiles: [hydrate]
-    image: falkordb/falkordb:v4.20.7@sha256:13996aa523f0dd283f6bd6df6620b094dcea525452417c4d6ef9bef15dc9998d
-    environment:
-      FALKORDB_ARGS: "CMD_INFO no"
     ports: ["127.0.0.1:6660:6379"]
 
 volumes:

@@ -26,6 +26,7 @@ telemetry_env=local-bench
 # The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
 # each model call of the stack goes only to these providers, as in `factory eval`.
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
+# The spend cap of the hydrate of one twin, over all its attempts.
 hydrate_cap_usd=6
 db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
 db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
@@ -36,7 +37,7 @@ fail() {
   exit 1
 }
 
-# A value of arms.json for the twin $1: `node -p` of the expression $2 over `twin`.
+# A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
 twin_value() {
   node -p "const t = require('$bench/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
 }
@@ -46,7 +47,7 @@ keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
 compose() {
   ORGBENCH_STACK_GIT="$state/git" \
     ORGBENCH_OTLP_CLIENT_ID="${otlp_id:-unset}" ORGBENCH_OTLP_CLIENT_SECRET="${otlp_secret:-unset}" \
-    docker compose -f "$bench/stack.yaml" "$@"
+    docker compose -f "$bench/stack.yaml" --profile bench "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
@@ -67,14 +68,14 @@ auth_secret() {
   cat "$state/auth-secret"
 }
 
-# Runs a command with only the given environment: a .env.local of a checkout
-# stays out (bun --no-env-file, and dotenv reads the .env.local of the
-# working folder, which is $state).
+# Runs a command with only the given environment: no .env file of a checkout
+# reaches it (bun --no-env-file, which the backend's own loader also
+# follows, and migrate.ts reads the .env.local of the working folder, $state).
 backend_env() {
   (cd "$state" && env -i PATH="$PATH" HOME="$HOME" "$@")
 }
 
-# The state of the hydrate: `key=value` lines in $state/state.
+# The state of the stack: `name=value` lines in $state/state.
 state_get() { sed -n "s/^$1=//p" "$state/state" 2>/dev/null | tail -1; }
 state_set() {
   touch "$state/state"
@@ -85,14 +86,6 @@ state_set() {
 
 # The creation time of the Postgres volume: a new volume needs a new hydrate and a new key.
 volume_id() { docker volume inspect ctxpipe-bench_postgres --format '{{.CreatedAt}}' 2>/dev/null || true; }
-
-migrate() {
-  local checkout="$1" database="$2"
-  shift 2
-  backend_env DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" \
-    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate.log" 2>&1 ||
-    fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
-}
 
 # The Access token telemetry-local of the collector, into otlp_id and
 # otlp_secret, after a check that otel.ctxpipe.dev takes it: without the
@@ -110,6 +103,52 @@ otlp_token() {
     curl -s -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
       -d '{"resourceSpans":[]}' https://otel.ctxpipe.dev/v1/traces)" || true
   [ "$code" = 200 ] || fail "otel.ctxpipe.dev refuses the OTLP token (HTTP $code): $fix"
+}
+
+migrate() {
+  local checkout="$1" database="$2"
+  shift 2
+  backend_env DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" \
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate.log" 2>&1 ||
+    fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
+}
+
+# The spend of the earlier attempts of the hydrate $1: the spend of each
+# attempt (hydrate.json), or its full cap when it stopped with no record.
+hydrate_spent() {
+  local total=0 dir
+  for dir in "$state"/hydrate/*/; do
+    [ "$(cat "$dir/target" 2>/dev/null)" = "$1" ] || continue
+    total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
+  done
+  echo "$total"
+}
+
+hydrate() {
+  local twin="$1" target="$2" source="$3" sha="$4" org="$5" workspace="$6" name="$7"
+  local cap out
+  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$target")) * 100) / 100")"
+  node -e "process.exit($cap > 0 ? 0 : 1)" ||
+    fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
+  out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"
+  mkdir -p "$out"
+  printf '%s' "$target" >"$out/target"
+  printf '%s' "$cap" >"$out/cap"
+  : >"$state/migrate.log"
+  migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
+  echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$cap); log $out/hydrate.log" >&2
+  compose --profile hydrate up --detach --wait falkordb >&2
+  local started=$SECONDS status=0
+  backend_env DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
+    GRAPH_DB_URI=redis://127.0.0.1:6660 AUTH_SECRET="$(auth_secret)" \
+    MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
+    bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
+    --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
+    >"$out/hydrate.log" 2>&1 || status=$?
+  compose --profile hydrate rm --stop --force falkordb >&2
+  [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
+  state_set hydrated "$target"
+  echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
 }
 
 up() {
@@ -137,39 +176,21 @@ up() {
 
   # Only a hydrate migrates the hydrated database, with the checkout of this
   # script: a later `up` from a branch does not change it.
-  local hydrated="$twin $source $sha $(volume_id)"
-  if [ "$(state_get hydrated)" != "$hydrated" ]; then
-    : >"$state/migrate.log"
-    migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
-    local out
-    out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"
-    mkdir -p "$out"
-    echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$hydrate_cap_usd); log $out/hydrate.log" >&2
-    compose --profile hydrate up --detach --wait falkordb >&2
-    local started=$SECONDS status=0
-    backend_env DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
-      GRAPH_DB_URI=redis://127.0.0.1:6660 AUTH_SECRET="$(auth_secret)" \
-      MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
-      bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
-      --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$hydrate_cap_usd" \
-      >"$out/hydrate.log" 2>&1 || status=$?
-    compose --profile hydrate rm --stop --force falkordb >&2
-    [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
-    state_set hydrated "$hydrated"
-    echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
-  fi
+  local target="$twin $source $sha $(volume_id)"
+  [ "$(state_get hydrated)" = "$target" ] ||
+    hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
 
   # The org key of the CTX arm on this stack, in the login keychain item
-  # orgbench-local-api-key (account: the org). mint-key.ts writes it to a
-  # file of mode 0600, and the keychain reads it from a pipe.
-  if [ "$(state_get "key-$org")" != "$(volume_id)" ] || ! keychain orgbench-local-api-key "$org" >/dev/null; then
+  # orgbench-local-api-key. mint-key.ts writes it to a file of mode 0600,
+  # and the keychain reads it from a pipe.
+  if [ "$(state_get key)" != "$org $(volume_id)" ] || ! keychain orgbench-local-api-key "$USER" >/dev/null; then
     local file="$state/key-$org"
     rm -f "$file"
     backend_env DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" \
       bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
-    printf 'add-generic-password -U -s orgbench-local-api-key -a %s -w %s\n' "$org" "$(cat "$file")" | security -i
+    printf 'add-generic-password -U -s orgbench-local-api-key -a %s -w %s\n' "$USER" "$(cat "$file")" | security -i
     rm -f "$file"
-    state_set "key-$org" "$(volume_id)"
+    state_set key "$org $(volume_id)"
   fi
   status "$twin"
 }
@@ -187,7 +208,7 @@ status() {
   [ "$(state_get hydrated)" = "$twin $source $sha $(volume_id)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d ctxpipe -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
-  { [ "$(state_get "key-$org")" = "$(volume_id)" ] && keychain orgbench-local-api-key "$org" >/dev/null; } ||
+  { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
   echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; backend $(backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
 }
@@ -209,6 +230,9 @@ backend_start() {
     (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null || fail "another backend starts now"
   fi
   trap 'rm -f "$state/backend.pid"' EXIT
+  # A server that this script did not start must not answer for the checkout.
+  ! curl -s -o /dev/null "http://127.0.0.1:$port/.status" ||
+    fail "a server that this script did not start listens on port $port; stop it first"
   otlp_id=unset otlp_secret=unset
   # Each backend reads a fresh copy of the hydrated database, with the
   # migrations of its checkout: a migration of a branch never reaches the
@@ -230,13 +254,13 @@ backend_start() {
   trap - EXIT
   state_set backend "$checkout"
   for _ in $(seq 1 90); do
-    if curl -sf "http://127.0.0.1:$port/.status" >/dev/null; then
+    kill -0 "$pid" 2>/dev/null || break
+    if curl -s -o /dev/null "http://127.0.0.1:$port/.status"; then
       echo "stack.sh: the backend of $checkout serves $mcp_url (spans: $telemetry_env); log $state/backend.log" >&2
       # For a caller (scripts/checks/evals.mjs): the MCP and the environment of its spans.
       printf '{"mcpUrl":"%s","telemetryEnv":"%s"}\n' "$mcp_url" "$telemetry_env"
       return 0
     fi
-    kill -0 "$pid" 2>/dev/null || break
     sleep 1
   done
   backend_stop
@@ -247,7 +271,10 @@ backend_stop() {
   local pid
   if pid="$(backend_pid)"; then
     kill "$pid"
-    for _ in $(seq 1 20); do kill -0 "$pid" 2>/dev/null || break; sleep 0.5; done
+    for _ in $(seq 1 20); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
     kill -9 "$pid" 2>/dev/null || true
   fi
   rm -f "$state/backend.pid"

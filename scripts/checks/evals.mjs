@@ -109,16 +109,14 @@ function quietly(command, args, options = {}) {
   return result.error?.message ?? `exit ${result.status}`
 }
 
-// The bench stack of the host (apps/backend/evals/bench/stack.sh): the
-// stores with the hydrated twin, and the backend of a checkout on them.
-// ORGBENCH_STACK: another stack command (a stand-in in a test).
-const stack = () =>
-  process.env.ORGBENCH_STACK ?? join(root, "apps/backend/evals/bench/stack.sh")
+// The bench stack of the host: the stores with the hydrated twin, and the
+// backend of a checkout on them.
+const stack = join(root, "apps/backend/evals/bench/stack.sh")
 
 // The `bench-smoke` prerequisite: the smoke tier has a verdict for the tool
 // surface of this checkout, or this host can run the tier. CI never runs it:
-// a paid run is only for an agent host. Without ORGBENCH_SMOKE_MCP_URL, the
-// tier runs on the bench stack, which must be up and hydrated. The Harbor
+// a paid run is only for an agent host. The tier runs on the bench stack,
+// which must be up and hydrated. The Harbor
 // environment gets exactly the hash-pinned packages of this checkout before
 // each run, because run.py gives it the keys.
 export function prepareSmoke() {
@@ -137,13 +135,11 @@ export function prepareSmoke() {
       throw new Error(
         `The smoke tier needs ${variable}: the recorder reads the server spans of each run from HyperDX, and without them each run is invalid. Set the HyperDX values of an agent host (ops/observability/USING.md, "Agent hosts").`,
       )
-  if (!process.env.ORGBENCH_SMOKE_MCP_URL) {
-    const status = spawnSync(stack(), ["status"], { encoding: "utf8" })
-    if (status.error || status.status !== 0)
-      throw new Error(
-        `The smoke tier runs the tools of this checkout on the bench stack of this host, and the stack is not ready: ${(status.stderr || status.error?.message || "").trim()}`,
-      )
-  }
+  const status = spawnSync(stack, ["status"], { encoding: "utf8" })
+  if (status.error || status.status !== 0)
+    throw new Error(
+      `The smoke tier runs the tools of this checkout on the bench stack of this host, and the stack is not ready: ${(status.stderr || status.error?.message || "").trim()}`,
+    )
   const venv = join(bench(), "venv")
   const steps = [
     ...(existsSync(benchPython()) ? [] : [["venv", "--python", "3.13", venv]]),
@@ -168,19 +164,12 @@ export function prepareSmoke() {
 // A key of the host for the smoke tier: the environment variable, else the
 // login keychain item. The runner reads it at run time, and only run.py gets
 // it, in its environment: not in an argument, a log or a file.
-function hostKey(variable, item, account) {
+function hostKey(variable, item, fix) {
   if (process.env[variable]) return process.env[variable]
   try {
-    if (!item) throw new Error()
     return execFileSync(
       "security",
-      [
-        "find-generic-password",
-        "-s",
-        item,
-        ...(account ? ["-a", account] : []),
-        "-w",
-      ],
+      ["find-generic-password", "-s", item, "-w"],
       {
         encoding: "utf8",
         stdio: ["ignore", "pipe", "ignore"],
@@ -188,9 +177,7 @@ function hostKey(variable, item, account) {
     ).trim()
   } catch {
     throw new Error(
-      item
-        ? `The smoke tier needs ${variable} or the login keychain item ${item}${account ? ` of ${account}` : ""}: run apps/backend/evals/bench/stack.sh up, which makes it.`
-        : `The smoke tier needs ${variable}: a key of the stack of ORGBENCH_SMOKE_MCP_URL (mint-key.ts), not the key of production.`,
+      `The smoke tier needs ${variable} or the login keychain item ${item}: ${fix}`,
     )
   }
 }
@@ -245,22 +232,13 @@ function lockSmoke(lock, hash) {
 // Runs the smoke tier of run.py for the tool surface of the checkout, once
 // at a time for each surface: a second check of the same surface (another
 // worktree) fails and does not spend. run.py writes the verdict, except when
-// the cap stopped it or an infrastructure error remained. The model key is
-// the key of `factory eval`. The MCP of the CTX arm serves the tools of this
-// checkout: the backend of the checkout on the bench stack, with the org key
-// of that stack, or the stack that ORGBENCH_SMOKE_MCP_URL names, with its key
-// in ORGBENCH_API_KEY. run.py gives each key only to its sidecar (the model
-// gateway, the MCP proxy), never to the agent. Returns null on exit 0, else
-// the cause.
+// the cap stopped it or an infrastructure error remained. The MCP of the CTX
+// arm serves the tools of this checkout: the runner starts the backend of
+// the checkout on the bench stack for the run, and stops it after. The model
+// key is the key of `factory eval`, and the org key is the key of the stack.
+// run.py gives each key only to its sidecar (the model gateway, the MCP
+// proxy), never to the agent. Returns null on exit 0, else the cause.
 function runSmokeTier(hash) {
-  const {
-    ORGBENCH_SMOKE_MCP_URL: url,
-    ORGBENCH_SMOKE_TELEMETRY_ENV: telemetryEnv,
-  } = process.env
-  if (url && !telemetryEnv)
-    throw new Error(
-      "ORGBENCH_SMOKE_MCP_URL needs ORGBENCH_SMOKE_TELEMETRY_ENV, the DeploymentEnvironment of that stack (local-<name>).",
-    )
   const lock = join(bench(), "smoke", `${hash}.lock`)
   mkdirSync(dirname(lock), { recursive: true })
   lockSmoke(lock, hash)
@@ -268,27 +246,26 @@ function runSmokeTier(hash) {
   try {
     // The run that held the lock may have written the verdict.
     if (existsSync(smokeVerdictPath(hash))) return null
-    const model = hostKey("MODEL_PROVIDER_API_KEY", "factory-model-provider")
-    let target = { mcpUrl: url, telemetryEnv }
-    let key
-    if (url) key = hostKey("ORGBENCH_API_KEY")
-    else {
-      // The org of the twin of the smoke tier (run.py --twin: zulip-v1).
-      const { ctxOrg } = JSON.parse(
-        readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
-      ).twins["zulip-v1"]
-      key = hostKey("ORGBENCH_API_KEY", "orgbench-local-api-key", ctxOrg)
-      const start = spawnSync(stack(), ["backend", "start", root], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", 2],
-      })
-      // A start that fails stops its own backend; a backend of another
-      // checkout that runs stays.
-      if (start.error || start.status !== 0)
-        return `the bench stack did not start the backend of this checkout: ${start.error?.message ?? `exit ${start.status}`}`
-      started = true
-      target = JSON.parse(start.stdout)
-    }
+    const model = hostKey(
+      "MODEL_PROVIDER_API_KEY",
+      "factory-model-provider",
+      'store the OpenRouter key of factory eval once: security add-generic-password -s factory-model-provider -a "$USER" -w',
+    )
+    const key = hostKey(
+      "ORGBENCH_API_KEY",
+      "orgbench-local-api-key",
+      "run apps/backend/evals/bench/stack.sh up, which makes it.",
+    )
+    const start = spawnSync(stack, ["backend", "start", root], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", 2],
+    })
+    // A start that fails stops its own backend; a backend of another
+    // checkout that runs stays.
+    if (start.error || start.status !== 0)
+      return `the bench stack did not start the backend of this checkout: ${start.error?.message ?? `exit ${start.status}`}`
+    started = true
+    const target = JSON.parse(start.stdout)
     const colima = join(homedir(), ".colima", "default", "docker.sock")
     return quietly(
       benchPython(),
@@ -318,7 +295,7 @@ function runSmokeTier(hash) {
       },
     )
   } finally {
-    if (started) quietly(stack(), ["backend", "stop"])
+    if (started) quietly(stack, ["backend", "stop"])
     rmSync(lock, { force: true })
   }
 }
