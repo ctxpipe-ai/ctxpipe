@@ -10,7 +10,7 @@
  * paragraph.
  *
  * Why: authors edit one section at a time, so an edit changes the hash of its
- * own chunks only, and hydrate embeds only those again. Sections with body
+ * own chunks only, and the knowledge plane embeds only those again. Sections with body
  * text do not merge, because a merge would make a chunk depend on its
  * neighbors. A heading-only section has no content of its own: alone, its
  * chunk is almost only title text, and it wins title-like searches with no

@@ -69,7 +69,7 @@ export type SearchResult = {
   partialReason?: "judge_unavailable" | "total_timeout"
 }
 
-/** One `get_related` call on one Workspace, as of `now`. */
+/** One `get_related` call on one Workspace. */
 export type RelatedRequest = {
   org: CallOrg
   workspace: { id: string; slug: string }

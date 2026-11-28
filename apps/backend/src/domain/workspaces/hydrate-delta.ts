@@ -74,8 +74,7 @@ export function partialUnitBound(storedUnits: number): number {
 }
 
 /**
- * A hash of each value that hydrate stores for a unit: the row columns and
- * the first body line.
+ * A hash of each value that hydrate stores for a unit: the row columns.
  */
 export function hydrateUnitHash(unit: HydrateUnit): string {
   return createHash("sha256")
@@ -99,7 +98,6 @@ export function hydrateUnitHash(unit: HydrateUnit): string {
           claim.source,
         ]),
         unit.updatedAt,
-        unit.bodyStartLine ?? 1,
       ]),
     )
     .digest("hex")

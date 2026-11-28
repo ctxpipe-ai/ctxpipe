@@ -14,7 +14,7 @@ import {
   requireServed,
   resolveCallWorkspace,
 } from "../framework/call-workspace.js"
-import { decodeCursorWithAnchor, encodeCursor } from "../framework/cursor.js"
+import { decodeCursor, encodeCursor } from "../framework/cursor.js"
 import {
   knowledgeNoticesSchema,
   legacyKnowledgeNotices,
@@ -61,7 +61,7 @@ export const getRelatedInputShape = {
     .max(50)
     .optional()
     .describe(
-      "Walk only edges with these predicates. Not case-sensitive. Default: the edges of the intent and the link edges, then all edges only with fewer than limit results or no answer kind (all edges for general). Only provenance or these predicates walk FROM_SOURCE.",
+      "Walk only edges with these predicates. Not case-sensitive. Default: all edges. Only provenance or these predicates walk FROM_SOURCE.",
     ),
   excludePredicates: z
     .array(name)
@@ -191,9 +191,9 @@ const claimSchema = z.discriminatedUnion("by", [
 ])
 
 /**
- * Rankings by revision, parameters and ranking time, so that page 2 needs no
+ * Rankings by the served view and the parameters, so that page 2 needs no
  * graph query. An entry ends 10 minutes after it was set. A page after that
- * ranks again as of the time in its cursor and gives the same order.
+ * ranks again.
  */
 const rankings = new Map<string, { ranking: Ranking; expires: number }>()
 
@@ -219,7 +219,7 @@ export const getRelatedTool = defineMcpReadTool({
   name: "get_related",
   title: "Get related knowledge",
   description:
-    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query. Each intent walks its own edges first and puts its answer kinds first; with few results, a second walk follows all edges. No walk of all edges follows FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
+    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query: the model judges each unit of the walk against it. The walk follows all edges, except FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
   org: "required",
   inputShape: getRelatedInputShape,
   outputSchema: z.object({
@@ -264,14 +264,9 @@ export const getRelatedTool = defineMcpReadTool({
       scope: JSON.stringify(["get_related", parameters]),
       sha: viewKey,
     }
-    const decoded = cursor ? decodeCursorWithAnchor(cursor, binding) : null
-    const offset = decoded?.offset ?? 0
-    // A page after the first ranks as of the time of the first page.
-    const now = decoded?.anchor ?? Date.now()
+    const offset = cursor ? decodeCursor(cursor, binding) : 0
     const key = createHash("sha256")
-      .update(
-        JSON.stringify([org.id, workspace.id, viewKey, rankParameters, now]),
-      )
+      .update(JSON.stringify([org.id, workspace.id, viewKey, rankParameters]))
       .digest("hex")
     let ranking = cachedRanking(key)
     if (!ranking) {
@@ -330,11 +325,7 @@ export const getRelatedTool = defineMcpReadTool({
       ...(nextOffset === null
         ? {}
         : {
-            cursor: encodeCursor({
-              ...binding,
-              offset: nextOffset,
-              anchor: now,
-            }),
+            cursor: encodeCursor({ ...binding, offset: nextOffset }),
           }),
       ...(truncated ? { truncated: true } : {}),
     }

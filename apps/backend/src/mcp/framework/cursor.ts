@@ -26,27 +26,20 @@ type CursorPayload = {
   s: string
   q: string
   o: number
-  t?: number
 }
 
 function digest(value: string): string {
   return createHash("sha256").update(value).digest("base64url").slice(0, 16)
 }
 
-/**
- * `anchor` is a time in epoch milliseconds that a tool needs again on the next
- * page. `get_related` ranks as of this time, so a page after a cache miss gives
- * the same order.
- */
 export function encodeCursor(
-  input: CursorBinding & { offset: number; anchor?: number },
+  input: CursorBinding & { offset: number },
 ): string {
   const payload: CursorPayload = {
     v: 1,
     s: digest(input.sha),
     q: scopeKey(input),
     o: input.offset,
-    ...(input.anchor === undefined ? {} : { t: input.anchor }),
   }
   return Buffer.from(JSON.stringify(payload)).toString("base64url")
 }
@@ -60,14 +53,6 @@ function invalidCursor(): McpToolError {
 
 /** Offset of a cursor from `encodeCursor` with the same binding. */
 export function decodeCursor(cursor: string, expected: CursorBinding): number {
-  return decodeCursorWithAnchor(cursor, expected).offset
-}
-
-/** Offset and anchor of a cursor from `encodeCursor` with the same binding. */
-export function decodeCursorWithAnchor(
-  cursor: string,
-  expected: CursorBinding,
-): { offset: number; anchor: number | undefined } {
   let payload: Partial<CursorPayload>
   try {
     if (!/^[A-Za-z0-9_-]+$/.test(cursor)) throw invalidCursor()
@@ -83,10 +68,7 @@ export function decodeCursorWithAnchor(
     typeof payload.q !== "string" ||
     typeof payload.o !== "number" ||
     !Number.isInteger(payload.o) ||
-    payload.o < 0 ||
-    (payload.t !== undefined &&
-      (typeof payload.t !== "number" ||
-        Number.isNaN(new Date(payload.t).getTime())))
+    payload.o < 0
   ) {
     throw invalidCursor()
   }
@@ -97,5 +79,5 @@ export function decodeCursorWithAnchor(
       "The Workspace has a new revision since this cursor. Send the call again without the cursor.",
     )
   }
-  return { offset: payload.o, anchor: payload.t }
+  return payload.o
 }

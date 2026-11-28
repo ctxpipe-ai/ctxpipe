@@ -782,9 +782,9 @@ describe("the plane reader through the MCP tools", () => {
   }, 240_000)
 
   beforeEach(() => {
-    // A new time for each test: get_related keeps a ranking for the same
-    // call at the same time.
-    clock += 31_000
+    // A time after the end of each cached ranking (10 minutes): get_related
+    // keeps a ranking for the same call.
+    clock += 11 * 60_000
     vi.setSystemTime(clock)
     // A budget of 3 s, so that a slow call of 5 s ends it. The product
     // budget is longer than 5 s.

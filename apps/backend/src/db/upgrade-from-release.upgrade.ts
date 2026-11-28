@@ -832,8 +832,7 @@ it("upgrades a database of the previous release and its Workspace with no manual
         expect(upgraded?.formatVersion).toBe(3)
         // The org is on the knowledge plane with no flag and no operator
         // step (CTX-1712): the hydrate queued the first projection of the
-        // Workspace. The old stack answered the MCP search above, because the
-        // Workspace was not ready on the plane.
+        // Workspace, and the plane served the MCP search above.
         const projections = await owner(
           async (db) =>
             (
