@@ -112,11 +112,16 @@ state_set() {
   mv "$state/state.new" "$state/state"
 }
 
-# The creation time of the Postgres volume: a new volume needs a new hydrate and a new key.
-volume_id() { docker volume inspect ctxpipe-bench_postgres --format '{{.CreatedAt}}' 2>/dev/null || true; }
-# The volumes of the code index: the published rows in Postgres, and the
-# Zoekt and SCIP files of codesearch. A new volume needs a new index.
-index_volumes() { echo "$(volume_id) $(docker volume inspect ctxpipe-bench_zoekt-index --format '{{.CreatedAt}}' 2>/dev/null || true)"; }
+# The creation time of a volume of the stack.
+volume() { docker volume inspect "ctxpipe-bench_$1" --format '{{.CreatedAt}}' 2>/dev/null || true; }
+# The Postgres volume: a new volume needs a new key.
+volume_id() { volume postgres; }
+# The volumes of the hydrate (Postgres and the knowledge plane in ClickHouse),
+# and of the code index (the published rows in Postgres, the Zoekt shards,
+# and the checkouts with the SCIP files of codesearch). A new volume needs a
+# new hydrate or a new index.
+hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
+index_volumes() { echo "$(volume postgres) $(volume zoekt-index) $(volume repo-cache)"; }
 
 migrate() {
   local checkout="$1" database="$2"
@@ -216,7 +221,7 @@ up() {
 
   # Only a hydrate migrates the hydrated database, with the checkout of this
   # script: a later `up` from a branch does not change it.
-  local target="$twin $source $sha $(volume_id)"
+  local target="$twin $source $sha $(hydrate_volumes)"
   [ "$(state_get hydrated)" = "$target" ] ||
     hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
 
@@ -255,7 +260,7 @@ status() {
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
   [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
-  [ "$(state_get hydrated)" = "$twin $source $sha $(volume_id)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
+  [ "$(state_get hydrated)" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d ctxpipe -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
   local repos indexed_repos total issues

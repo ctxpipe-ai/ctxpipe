@@ -555,7 +555,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(
     join(bench, "stack", "state"),
-    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1\n`,
+    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
   )
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).
