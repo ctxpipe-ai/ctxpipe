@@ -109,7 +109,7 @@ export function LinkAtlassianStep({
       ) : null}
       {meta.data && !useGlobalOauth && meta.data.oauthAppSaved ? (
         <div className="space-y-4">
-          <Disclosure defaultExpanded={false} className="w-full max-w-lg">
+          <Disclosure defaultExpanded={false} className="-mx-2 max-w-lg">
             <DisclosureHeader trailingPill="change">
               OAuth (3LO) app is configured
             </DisclosureHeader>

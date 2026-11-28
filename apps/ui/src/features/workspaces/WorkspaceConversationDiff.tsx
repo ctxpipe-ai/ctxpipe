@@ -74,7 +74,7 @@ export function WorkspaceConversationDiffPane(props: {
     <AriaButton
       onPress={props.onShowAll}
       className={cn(
-        "h-7 cursor-default rounded-md px-2 text-xs text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
+        "h-7 shrink-0 cursor-default whitespace-nowrap rounded-md px-2 text-xs text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
         focusVisibleClassName,
       )}
     >
@@ -103,7 +103,7 @@ export function WorkspaceConversationDiffPane(props: {
       scope={
         props.turn ? (
           <>
-            <span className="px-1 text-xs font-medium text-foreground">
+            <span className="shrink-0 whitespace-nowrap px-1 text-xs font-medium text-foreground">
               One turn
             </span>
             {showAll}

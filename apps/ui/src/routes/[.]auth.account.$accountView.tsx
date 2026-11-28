@@ -44,7 +44,7 @@ export function AccountSettingsBody(props: { accountView: string }) {
   }
 
   return (
-    <main className="mx-auto max-w-4xl px-2 py-2 text-zinc-100 sm:py-10 sm:pl-9 sm:pr-6">
+    <main className="mx-auto max-w-4xl px-2 py-2 text-zinc-100 sm:px-6 sm:py-10">
       <h1 className="mb-6 text-xl font-medium text-foreground sm:mb-8">
         User account
       </h1>

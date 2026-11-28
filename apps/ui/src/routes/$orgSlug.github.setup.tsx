@@ -94,7 +94,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
           <SkeletonRow size="catalog" lines={2} />
         </div>
         <div className="mt-6">
-          <Button variant="quiet" onPress={goBack}>
+          <Button variant="quiet" flush="start" onPress={goBack}>
             Close wizard
           </Button>
         </div>
@@ -127,7 +127,7 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
           organization. Try again, or close the wizard.
         </InlineAlert>
         <div className="mt-6">
-          <Button variant="quiet" onPress={goBack}>
+          <Button variant="quiet" flush="start" onPress={goBack}>
             Close wizard
           </Button>
         </div>

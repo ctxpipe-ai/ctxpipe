@@ -116,6 +116,7 @@ export function BuildkiteConnectionCard({
       {status?.status === "installed" && status.webhookConfigured ? (
         <Button
           variant="quiet"
+          flush="start"
           className="self-start rounded-md"
           onPress={() => onOpenSetup({ replaceWebhook: true })}
         >

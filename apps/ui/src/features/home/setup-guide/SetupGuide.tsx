@@ -310,7 +310,10 @@ function GuideRows(props: {
                   />
                 ) : null}
               </div>
-              <span className="pt-1.5 text-xs text-muted-foreground">Done</span>
+              {/* pr-1: the label of a quiet action (px-1) ends on this line. */}
+              <span className="pt-1.5 pr-1 text-xs text-muted-foreground">
+                Done
+              </span>
             </li>
           )
         }

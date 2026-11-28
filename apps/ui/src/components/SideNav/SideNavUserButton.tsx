@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils"
 import {
   sideNavAccountAvatarClassNames,
   sideNavAccountTriggerClassName,
+  sideNavAccountUserRowClassNames,
   sideNavAccountUserViewClassNames,
   sideNavTrailingSlotClassName,
 } from "./sideNavStyles"
@@ -71,7 +72,7 @@ export function SideNavUserButton({ expanded }: SideNavUserButtonProps) {
         {expanded ? (
           <>
             <UserView
-              classNames={sideNavAccountUserViewClassNames}
+              classNames={sideNavAccountUserRowClassNames}
               isPending={isPending}
               user={user}
             />

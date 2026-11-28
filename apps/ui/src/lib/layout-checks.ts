@@ -622,7 +622,8 @@ function edgeProblems(root: Element): LayoutProblem[] {
       items: Item[],
       edge: (item: Item) => number,
     ) => {
-      const hits = new Map<number, { item: Item; button: Element }[]>()
+      // The line of a quiet button is a line of its own card.
+      const hits = new Map<string, { item: Item; button: Element }[]>()
       for (const item of items) {
         const button = item.element.closest("button, [role=button]")
         if (!button || boxed(button) || item.card !== cardOf(button)) continue
@@ -634,12 +635,16 @@ function edgeProblems(root: Element): LayoutProblem[] {
         )
         const inset = Math.abs(edge(item) - side)
         if (inset < 3 || Math.abs(inset - padding) > 2) continue
-        const at = Math.round(side)
-        hits.set(at, [...(hits.get(at) ?? []), { item, button }])
+        const key = `${ids.get(item.card) ?? id(item.card)} ${Math.round(side)}`
+        hits.set(key, [...(hits.get(key) ?? []), { item, button }])
       }
-      for (const [at, labels] of hits) {
+      for (const labels of hits.values()) {
+        const card = labels[0].item.card
+        const box = labels[0].button.getBoundingClientRect()
+        const at = Math.round(what === "starts" ? box.left : box.right)
         const line = items.filter(
           (other) =>
+            other.card === card &&
             !other.element.closest("button, [role=button]") &&
             Math.abs(edge(other) - at) <= 1,
         )

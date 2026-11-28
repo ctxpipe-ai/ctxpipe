@@ -24,6 +24,7 @@ import { cn } from "@/lib/utils"
 import { SideNavOrganizationCreateDialog } from "./SideNavOrganizationCreateDialog"
 import {
   sideNavAccountAvatarClassNames,
+  sideNavAccountOrgRowClassNames,
   sideNavAccountOrgViewClassNames,
   sideNavAccountTriggerClassName,
   sideNavTrailingSlotClassName,
@@ -206,7 +207,7 @@ export function SideNavOrganizationSwitcher({
           {expanded ? (
             <>
               <OrganizationCellView
-                classNames={sideNavAccountOrgViewClassNames}
+                classNames={sideNavAccountOrgRowClassNames}
                 isPending={isPending}
                 localization={contextLocalization}
                 organization={displayedOrganization}

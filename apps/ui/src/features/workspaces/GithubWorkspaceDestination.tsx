@@ -98,7 +98,7 @@ export function GithubWorkspaceDestination({
               ))}
             </div>
           </div>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" flush="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
@@ -124,7 +124,7 @@ export function GithubWorkspaceDestination({
             Try again, or close the wizard and open a workspace from the
             sidebar.
           </InlineAlert>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" flush="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
@@ -136,7 +136,7 @@ export function GithubWorkspaceDestination({
             <IconPlus className="size-4 text-current" aria-hidden />
             Create workspace
           </Button>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" flush="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
@@ -188,7 +188,7 @@ export function GithubWorkspaceDestination({
             ))}
           </ul>
 
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" flush="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>

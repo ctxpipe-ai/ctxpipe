@@ -95,3 +95,26 @@ export const sideNavAccountUserViewClassNames = {
   subtitle:
     "mt-0.5 truncate text-xs !font-normal !leading-none text-zinc-400 opacity-100",
 }
+
+/**
+ * The org and user rows of the expanded rail. The plate is centered in the
+ * 32 px icon gutter of the rows (`mx-1`), so it shares the icon column, and
+ * the name starts on the label line of the rows above.
+ */
+const sideNavAccountRowAvatarClassNames = {
+  ...sideNavAccountAvatarClassNames,
+  base: "size-6 !mx-1 !my-0 rounded-md bg-zinc-900/60 text-zinc-500",
+  skeleton: "size-6 rounded-md bg-zinc-900/60",
+}
+
+export const sideNavAccountOrgRowClassNames = {
+  ...sideNavAccountOrgViewClassNames,
+  base: "min-w-0 flex-1 gap-0",
+  avatar: sideNavAccountRowAvatarClassNames,
+}
+
+export const sideNavAccountUserRowClassNames = {
+  ...sideNavAccountUserViewClassNames,
+  base: "min-w-0 flex-1 gap-0",
+  avatar: sideNavAccountRowAvatarClassNames,
+}

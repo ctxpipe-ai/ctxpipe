@@ -182,6 +182,7 @@ export function RepositoryCard(props: {
           <Button
             variant="quiet"
             size="sm"
+            flush="end"
             className="shrink-0"
             aria-label="Change the context repository"
             onPress={openRelink}

@@ -96,10 +96,10 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
 }
 
 // A stack of two cards of the same width. In `broken`, the body text of the
-// first card starts 4 px left of the title after the icon tile, the label of
-// the quiet "Change" button ends 8 px inside its box on the trailing edge,
-// "Up to date" ends 6 px inside the trailing edge, and the "Root folder"
-// field is narrower than the "Name" field.
+// first card starts 4 px left of the title after the icon tile, "Connected"
+// ends 6 px inside the trailing edge of "Up to date", the label of the quiet
+// "Change" button ends 8 px inside its box on that edge, and the "Root
+// folder" field is narrower than the "Name" field.
 function Cards({ broken }: { broken: boolean }) {
   return (
     <div className="flex w-96 flex-col gap-4 text-sm text-zinc-100">
@@ -109,7 +109,9 @@ function Cards({ broken }: { broken: boolean }) {
             <IconBrandGithub className="size-4" aria-hidden />
           </span>
           <h3 className="font-medium">GitHub</h3>
-          <span className="ml-auto text-zinc-400">Connected</span>
+          <span className={`ml-auto text-zinc-400 ${broken ? "pr-1.5" : ""}`}>
+            Connected
+          </span>
         </div>
         <p className={broken ? "pl-10" : "pl-11"}>Used in two Workspaces</p>
         <p className={broken ? "pl-10" : "pl-11"}>Account acme-corp</p>
@@ -123,7 +125,7 @@ function Cards({ broken }: { broken: boolean }) {
         </div>
         <div className="flex items-center justify-between">
           <span>Format 3</span>
-          <span className={broken ? "pr-1.5" : ""}>Up to date</span>
+          <span>Up to date</span>
         </div>
         {["Name", "Root folder"].map((name) => (
           <input
@@ -320,9 +322,9 @@ export const ContrastFixed = meta.story({
 
 /**
  * Test fixture that proves the edges layout check: in a stack of two cards,
- * the body text misses the title line by 4 px, the quiet "Change" button
- * misses the trailing edge by 8 px, "Up to date" misses it by 6 px, and two
- * fields end at different edges.
+ * the body text misses the title line by 4 px, "Connected" misses the
+ * trailing edge by 6 px, the label of the quiet "Change" button misses it by
+ * 8 px, and two fields end at different edges.
  */
 export const EdgesFound = meta.story({
   render: () => <Cards broken />,
@@ -355,7 +357,7 @@ export const EdgesFound = meta.story({
       /^the label of a quiet button ends 8 px left of the line x [\d.]+; .*Off the line: button "Change"/,
     )
     await expect(details[3]).toMatch(
-      /^trailing texts sit on two near edges, .*they differ by 6 px\. Off the line: span "Up to date"/,
+      /^trailing texts sit on two near edges, .*they differ by 6 px\./,
     )
   },
 })

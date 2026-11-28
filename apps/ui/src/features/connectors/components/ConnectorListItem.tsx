@@ -280,7 +280,7 @@ export function ConnectorListItem({
                 InlineAlert: the red dot in the head is the one status signal
                 (DESIGN.md status rubric), and this row gives the next step. */}
             {failed ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3 py-2.5 sm:pl-14">
+              <div className="flex flex-wrap items-center justify-between gap-2 border-t border-white/[0.06] px-3 py-2.5 sm:pl-15.5">
                 <p className="text-sm text-muted-foreground">
                   The status check of this connection failed.
                 </p>
@@ -289,7 +289,7 @@ export function ConnectorListItem({
             ) : null}
           </div>
           <DisclosurePanel>
-            <div className="space-y-4 border-t border-white/[0.06] px-3 py-4 sm:pl-14">
+            <div className="space-y-4 border-t border-white/[0.06] px-3 py-4 sm:pl-15.5">
               {children}
               {usedIn}
               <dl className="grid gap-4 text-sm sm:grid-cols-2">

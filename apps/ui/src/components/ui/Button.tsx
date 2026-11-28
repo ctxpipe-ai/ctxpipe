@@ -15,6 +15,12 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
   variant?: "primary" | "secondary" | "destructive" | "quiet" | "outline"
   /** @default 'default' */
   size?: "default" | "sm" | "icon" | "icon-sm"
+  /**
+   * A quiet button at the start or the end of a line of text: the box
+   * reaches out by its padding, so that the label sits on the edge of the
+   * text around it. The box shows only on hover.
+   */
+  flush?: "start" | "end"
   ref?: Ref<HTMLButtonElement>
   href?: string
   target?: ComponentProps<typeof RACLink>["target"]
@@ -44,6 +50,10 @@ const button = tv({
       icon: "h-9 w-9 min-w-9 shrink-0 px-0",
       "icon-sm": "h-8 w-8 min-w-8 shrink-0 px-0",
     },
+    flush: {
+      start: "-ms-3.5",
+      end: "-me-3.5",
+    },
     isDisabled: {
       true: "border-transparent bg-muted text-muted-foreground forced-colors:text-[GrayText] hover:bg-muted hover:text-muted-foreground",
     },
@@ -56,6 +66,8 @@ const button = tv({
     size: "default",
   },
   compoundVariants: [
+    { size: "sm", flush: "start", class: "-ms-2.5" },
+    { size: "sm", flush: "end", class: "-me-2.5" },
     {
       variant: "quiet",
       class:
@@ -91,6 +103,7 @@ export function Button(props: ButtonProps) {
   const {
     variant,
     size,
+    flush,
     className,
     href,
     target,
@@ -119,7 +132,7 @@ export function Button(props: ButtonProps) {
         rel={rel}
         download={download}
         className={composeRenderProps(linkClassName, (cn, renderProps) =>
-          button({ ...renderProps, variant, size, className: cn }),
+          button({ ...renderProps, variant, size, flush, className: cn }),
         )}
       >
         {children as ReactNode}
@@ -132,7 +145,7 @@ export function Button(props: ButtonProps) {
       {...rest}
       isPending={isPending}
       className={composeRenderProps(className, (cn, renderProps) =>
-        button({ ...renderProps, variant, size, className: cn }),
+        button({ ...renderProps, variant, size, flush, className: cn }),
       )}
     >
       {composeRenderProps(children, (renderedChildren, renderProps) => (

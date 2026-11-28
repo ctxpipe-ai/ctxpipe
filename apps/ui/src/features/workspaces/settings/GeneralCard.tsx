@@ -78,9 +78,11 @@ export function GeneralCard(props: {
         </>
       }
     >
+      {/* A form keeps a maximum width (DESIGN.md, density): the fields end
+          on the same edge as the Root folder field of the Repository card. */}
       <form
         id="workspace-settings"
-        className="grid items-start gap-4 @2xl:grid-cols-2"
+        className="grid max-w-md items-start gap-4"
         onSubmit={(event) => {
           event.preventDefault()
           if (dirty) saveMutation.mutate()

@@ -346,7 +346,12 @@ export function WorkspaceConversationRow(props: {
                     Try again
                   </Button>
                 )}
-                <Button size="sm" variant="quiet" onPress={remove.reset}>
+                <Button
+                  size="sm"
+                  variant="quiet"
+                  flush="start"
+                  onPress={remove.reset}
+                >
                   Dismiss
                 </Button>
               </>
