@@ -991,7 +991,7 @@ describe("the plane reader through the MCP tools", () => {
         "knowledge_plane.model_settings",
       )
     } finally {
-      vi.stubEnv("MODEL_PROVIDER", "openai-like")
+      vi.stubEnv("MODEL_PROVIDER", "openrouter")
     }
   })
 
