@@ -889,6 +889,33 @@ describe("projectKnowledgePlane", () => {
     }
   })
 
+  it("a file that ends in .MD or .Md is a knowledge file, parsed and linked as .md (CTX-1730)", async () => {
+    const remote = await Remote.create()
+    try {
+      const tip = await remote.commit({
+        "upper.MD": "# Upper\n\nSee [mixed](mixed.Md).\n",
+        "mixed.Md": "# Mixed\n",
+        "Agents.MD": "# Instructions\n",
+        "repositories/api.MD": "# A linked repository\n",
+      })
+      const workspaceId = await newWorkspace()
+      await run(remote, workspaceId, tip)
+      // Agent instructions and a linked repository declaration are not
+      // knowledge files in any case, so they have no document.
+      const paths = ["upper.MD", "mixed.Md", "Agents.MD", "repositories/api.MD"]
+      const rows = await content(workspaceId, paths)
+      expect(rows.documents.map((row) => row.doc_key).sort()).toEqual([
+        "mixed.Md",
+        "upper.MD",
+      ])
+      expect(
+        rows.relations.map((row) => [row.src_doc, row.dst_doc]),
+      ).toContainEqual(["upper.MD", "mixed.Md"])
+    } finally {
+      await remote.remove()
+    }
+  })
+
   it("an authored file that a merge changes was updated at the merge, in a delta and in a full rebuild (CTX-1710)", async () => {
     const remote = await Remote.create()
     try {
