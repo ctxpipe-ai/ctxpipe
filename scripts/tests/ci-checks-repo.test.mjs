@@ -519,7 +519,10 @@ case "$*" in
 esac
 `,
   security: `#!/bin/sh
-echo "keychain-value"
+case "$*" in
+  *orgbench-local-api-key*) echo "org-key-of-the-stack" ;;
+  *) echo "keychain-value" ;;
+esac
 `,
   curl: `#!/bin/sh
 [ -f "$HOME/backend-up" ]
@@ -594,7 +597,9 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
           // The keys of the host, and the model endpoint: nothing listens on
           // port 9, so no model request leaves the host.
           MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
-          ORGBENCH_API_KEY: "org-key-of-the-stack",
+          // A variable of the host with the production bench key: the check
+          // reads only the keychain item of the stack.
+          ORGBENCH_API_KEY: "production-bench-key",
           ORGBENCH_MODEL_BASE_URL: "http://127.0.0.1:9",
           ...extra,
         },

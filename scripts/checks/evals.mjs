@@ -153,11 +153,12 @@ export function prepareSmoke() {
   }
 }
 
-// A key of the host for the smoke tier: the environment variable, else the
-// login keychain item. The runner reads it at run time, and only run.py gets
-// it, in its environment: not in an argument, a log or a file.
+// A key of the host for the smoke tier: the environment variable (when the
+// key has one), else the login keychain item. The runner reads it at run
+// time, and only run.py gets it, in its environment: not in an argument, a
+// log or a file.
 function hostKey(variable, item, fix) {
-  if (process.env[variable]) return process.env[variable]
+  if (variable && process.env[variable]) return process.env[variable]
   try {
     return execFileSync(
       "security",
@@ -169,7 +170,7 @@ function hostKey(variable, item, fix) {
     ).trim()
   } catch {
     throw new Error(
-      `The smoke tier needs ${variable} or the login keychain item ${item}: ${fix}`,
+      `The smoke tier needs ${variable ? `${variable} or ` : ""}the login keychain item ${item}: ${fix}`,
     )
   }
 }
@@ -243,8 +244,10 @@ function runSmokeTier(hash) {
       "factory-model-provider",
       'store the OpenRouter key of factory eval once: security add-generic-password -s factory-model-provider -a "$USER" -w',
     )
+    // Only the key of the bench stack: no variable, because a variable of
+    // the host can hold the key of the production bench org.
     const key = hostKey(
-      "ORGBENCH_API_KEY",
+      null,
       "orgbench-local-api-key",
       "run apps/backend/evals/bench/stack.sh up, which makes it.",
     )
