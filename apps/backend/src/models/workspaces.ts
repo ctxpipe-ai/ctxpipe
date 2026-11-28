@@ -2318,7 +2318,9 @@ async function replaceKnowledgeChunks(
       donors.set(row.chunkHash, row)
   // Thirteen bind parameters per row; chunk text is at most a few kilobytes.
   // The embedding of a new chunk is a lookup by the full key of the old
-  // chunk, so each index of the table finds it in a few rows.
+  // chunk, so each index of the table finds it in a few rows. A lookup by the
+  // hash only is not safe: under the org policy, the planner can select the
+  // index on (org_id, workspace_id, unit_id) and read the hash as a filter.
   for (let start = 0; start < added.length; start += 1000) {
     await tx.insert(chunks).values(
       added.slice(start, start + 1000).map((row) => {
