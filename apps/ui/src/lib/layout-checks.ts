@@ -11,10 +11,11 @@
  *   their centers differ by more than 0.5 px and less than 8 px.
  * - `edges`: in one card, or in a stack of cards with the same width, the
  *   text lines or the trailing items sit on almost the same edge: two
- *   leading text lines 1 to 8 px apart, two trailing edges 1 to 12 px
- *   apart. Fields that start on one edge and end on different edges.
- * - `wrap`: the one-word or short label of a button or a tab that wraps to
- *   a second line.
+ *   leading text lines 3 to 8 px apart, two trailing edges 3 to 12 px
+ *   apart. A quiet button whose box sits on a line while its label does
+ *   not. Fields that start on one edge and end on different edges.
+ * - `wrap`: the short label of a button, a tab or a toolbar caption that
+ *   wraps to a second line.
  * - `contrast`: text below WCAG AA contrast (the axe-core rule
  *   `color-contrast`).
  *
@@ -482,8 +483,9 @@ function edgeProblems(root: Element): LayoutProblem[] {
   }
   const items = new Map<Element, Item[]>()
   // An item out of the viewport at the side (a closed drawer) is not seen.
+  // An item that a scroll box or a clip hides is not seen either.
   const add = (card: Element | null, item: Omit<Item, "card">) => {
-    if (!card || item.right <= 0 || item.left >= window.innerWidth) return
+    if (!card || !seen(item.element, item)) return
     items.set(card, [...(items.get(card) ?? []), { ...item, card }])
   }
 
@@ -608,44 +610,130 @@ function edgeProblems(root: Element): LayoutProblem[] {
               (other.right <= item.left + 1 && item.left - other.right < 24)),
         ),
     )
+    // A quiet button (no fill, no border) whose box sits on a line of the
+    // card, but whose label is inside by the padding of the button: the
+    // label misses the line that the other rows show. When the quiet
+    // labels are more than the items on the line, the labels are the line,
+    // and the edge rules below find the items that miss it.
+    const reported = new Set<string>()
+    const quiet = new Set<Item>()
+    const quietLabels = (
+      what: "starts" | "ends",
+      items: Item[],
+      edge: (item: Item) => number,
+    ) => {
+      const hits = new Map<number, { item: Item; button: Element }[]>()
+      for (const item of items) {
+        const button = item.element.closest("button, [role=button]")
+        if (!button || boxed(button) || item.card !== cardOf(button)) continue
+        const box = button.getBoundingClientRect()
+        const style = getComputedStyle(button)
+        const side = what === "starts" ? box.left : box.right
+        const padding = Number.parseFloat(
+          what === "starts" ? style.paddingLeft : style.paddingRight,
+        )
+        const inset = Math.abs(edge(item) - side)
+        if (inset < 3 || Math.abs(inset - padding) > 2) continue
+        const at = Math.round(side)
+        hits.set(at, [...(hits.get(at) ?? []), { item, button }])
+      }
+      for (const [at, labels] of hits) {
+        const line = items.filter(
+          (other) =>
+            !other.element.closest("button, [role=button]") &&
+            Math.abs(edge(other) - at) <= 1,
+        )
+        if (!line.length || labels.length > line.length) continue
+        for (const { item } of labels) quiet.add(item)
+        const [{ item, button }] = labels
+        const inset = Math.round(Math.abs(edge(item) - at))
+        problems.push({
+          rule: "edges",
+          element: describe(item.card),
+          detail: `${labels.length === 1 ? `the label of a quiet button ${what}` : `the labels of ${labels.length} quiet buttons ${what.slice(0, -1)}`} ${px(inset)} ${what === "starts" ? "right" : "left"} of the line x ${at}; the box without a fill or a border sits on that line. Off the line: ${describe(button)}. On the line: ${describe(line[0].element)}`,
+        })
+      }
+    }
+    quietLabels(
+      "starts",
+      leading.filter((item) => !item.label),
+      (item) => item.left,
+    )
+    quietLabels(
+      "ends",
+      trailing.filter((item) => item.kind !== "marker"),
+      (item) => item.right,
+    )
     const near = (
       what: string,
-      found: Item[],
+      all: Item[],
       edge: (item: Item) => number,
       most: number,
     ) => {
-      const lines = cluster(found, edge)
+      const lines = cluster(
+        all.filter((item) => !quiet.has(item)),
+        edge,
+      )
       for (let i = 1; i < lines.length; i++) {
         const [a, b] = [lines[i - 1], lines[i]]
         const apart = b.at - a.at
-        if (apart <= 1 || apart > most) continue
+        // A difference under 3 px does not show.
+        if (apart < 3 || apart > most) continue
+        // Buttons that start on one edge (a column of left-aligned
+        // buttons) end where their labels end.
+        const starts = [...a.items, ...b.items].map((item) => item.left)
+        if (
+          what.startsWith("trailing") &&
+          Math.max(...starts) - Math.min(...starts) <= 1
+        )
+          continue
         const key = `${what} ${a.at} ${b.at}`
         if (reported.has(key)) continue
         reported.add(key)
-        const [fewer, more] = a.items.length <= b.items.length ? [a, b] : [b, a]
+        // The line of more items is the line; on a tie, the line of the
+        // first row.
+        const top = (line: typeof a) =>
+          Math.min(...line.items.map((item) => item.top))
+        const [fewer, more] =
+          a.items.length !== b.items.length
+            ? a.items.length < b.items.length
+              ? [a, b]
+              : [b, a]
+            : top(a) <= top(b)
+              ? [b, a]
+              : [a, b]
         problems.push({
           rule: "edges",
-          element: describe(card),
+          element: describe(fewer.items[0].card),
           detail: `${what} sit on two near edges, x ${a.at} (${a.items.length}) and x ${b.at} (${b.items.length}): they differ by ${px(apart)}. Off the line: ${describe(fewer.items[0].element)}. On the line: ${describe(more.items[0].element)}`,
         })
       }
     }
     // The cards of a stack share the text line that starts their rows. A
-    // label after an icon shares a line only with the rows of its card.
-    const reported = new Set<string>()
+    // label after an icon shares a line only with the rows of its group in
+    // its card: a row that starts on a clearly different edge (a heading,
+    // the start of another section) begins a new group.
     near(
       "leading text lines",
       leading.filter((item) => !item.label),
       (item) => item.left,
       8,
     )
-    for (const one of new Set(leading.map((item) => item.card)))
-      near(
-        "leading text lines",
-        leading.filter((item) => item.card === one),
-        (item) => item.left,
-        8,
-      )
+    for (const one of new Set(leading.map((item) => item.card))) {
+      const groups: Item[][] = [[]]
+      for (const item of leading
+        .filter((other) => other.card === one)
+        .sort((a, b) => a.top - b.top)) {
+        const group = groups.at(-1) ?? []
+        const apart = group.every(
+          (other) => Math.abs(other.left - item.left) > 8,
+        )
+        if (group.length && !item.label && apart) groups.push([item])
+        else group.push(item)
+      }
+      for (const group of groups)
+        near("leading text lines", group, (item) => item.left, 8)
+    }
     near(
       "trailing texts",
       trailing.filter((item) => item.kind === "text"),
@@ -745,25 +833,34 @@ function wrapProblems(root: Element): LayoutProblem[] {
   // The wrapped labels of one group of controls (a tab list, a toolbar)
   // are one problem.
   const groups = new Map<Element, { lines: number; label: string }[]>()
-  for (const control of root.querySelectorAll(controls)) {
-    if (!visible(control) || control.parentElement?.closest(controls)) continue
-    const texts = textRects(control).filter(
+  const check = (owner: Element, texts: ReturnType<typeof textRects>) => {
+    const shown = texts.filter(
       ({ node }) => node.parentElement && visible(node.parentElement),
     )
-    if (texts.length !== 1) continue
-    const [{ node, rects }] = texts
+    if (shown.length !== 1) return
+    const [{ node, rects }] = shown
     const label = (node.textContent ?? "").trim()
     const lines = new Set(rects.map((rect) => Math.round(rect.top))).size
-    if (lines < 2 || label.split(/\s+/).length > 4) continue
+    if (lines < 2 || label.split(/\s+/).length > 4) return
     const group =
-      control.closest("[role=tablist], [role=radiogroup], [role=toolbar]") ??
-      control
+      owner.closest("[role=tablist], [role=radiogroup], [role=toolbar]") ??
+      owner
     groups.set(group, [...(groups.get(group) ?? []), { lines, label }])
+  }
+  for (const control of root.querySelectorAll(controls)) {
+    if (!visible(control) || control.parentElement?.closest(controls)) continue
+    check(control, textRects(control))
+  }
+  // A caption in a toolbar, outside of its controls, is one line too.
+  for (const toolbar of root.querySelectorAll("[role=toolbar]")) {
+    if (!visible(toolbar)) continue
+    for (const text of textRects(toolbar))
+      if (!text.node.parentElement?.closest(controls)) check(toolbar, [text])
   }
   return [...groups].map(([group, wrapped]) => ({
     rule: "wrap" as const,
     element: describe(group),
-    detail: `${wrapped.length === 1 ? "the label" : `${wrapped.length} labels`} of a ${px(group.getBoundingClientRect().width)} wide control wrap to two or more lines: ${wrapped.map(({ label, lines }) => `"${label}" (${lines} lines)`).join(", ")}`,
+    detail: `${wrapped.length === 1 ? "one label wraps" : `${wrapped.length} labels wrap`} to two or more lines in a ${px(group.getBoundingClientRect().width)} wide ${group.getAttribute("role") ?? "control"}: ${wrapped.map(({ label, lines }) => `"${label}" (${lines} lines)`).join(", ")}`,
   }))
 }
 

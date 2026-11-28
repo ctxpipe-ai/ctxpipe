@@ -96,9 +96,10 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
 }
 
 // A stack of two cards of the same width. In `broken`, the body text of the
-// first card starts 4 px left of the title after the icon tile, "Change" ends
-// 8 px inside the trailing edge of "Connected", and the "Root folder" field is
-// narrower than the "Name" field.
+// first card starts 4 px left of the title after the icon tile, the label of
+// the quiet "Change" button ends 8 px inside its box on the trailing edge,
+// "Up to date" ends 6 px inside the trailing edge, and the "Root folder"
+// field is narrower than the "Name" field.
 function Cards({ broken }: { broken: boolean }) {
   return (
     <div className="flex w-96 flex-col gap-4 text-sm text-zinc-100">
@@ -119,6 +120,10 @@ function Cards({ broken }: { broken: boolean }) {
           <button type="button" className={broken ? "px-2" : ""}>
             Change
           </button>
+        </div>
+        <div className="flex items-center justify-between">
+          <span>Format 3</span>
+          <span className={broken ? "pr-1.5" : ""}>Up to date</span>
         </div>
         {["Name", "Root folder"].map((name) => (
           <input
@@ -315,8 +320,9 @@ export const ContrastFixed = meta.story({
 
 /**
  * Test fixture that proves the edges layout check: in a stack of two cards,
- * the body text misses the title line by 4 px, "Change" misses the trailing
- * edge by 8 px, and two fields end at different edges.
+ * the body text misses the title line by 4 px, the quiet "Change" button
+ * misses the trailing edge by 8 px, "Up to date" misses it by 6 px, and two
+ * fields end at different edges.
  */
 export const EdgesFound = meta.story({
   render: () => <Cards broken />,
@@ -336,6 +342,7 @@ export const EdgesFound = meta.story({
       "edges",
       "edges",
       "edges",
+      "edges",
     ])
     const details = problems.map((problem) => problem.detail).sort()
     await expect(details[0]).toMatch(
@@ -345,7 +352,10 @@ export const EdgesFound = meta.story({
       /^leading text lines sit on two near edges, .*they differ by 4 px\. Off the line: h3 "GitHub"/,
     )
     await expect(details[2]).toMatch(
-      /^trailing texts sit on two near edges, .*they differ by 8 px\. Off the line: button "Change"/,
+      /^the label of a quiet button ends 8 px left of the line x [\d.]+; .*Off the line: button "Change"/,
+    )
+    await expect(details[3]).toMatch(
+      /^trailing texts sit on two near edges, .*they differ by 6 px\. Off the line: span "Up to date"/,
     )
   },
 })
@@ -389,7 +399,7 @@ export const WrapFound = meta.story({
       /^div\[role=tablist\]\[aria-label="Repository source"\]/,
     )
     await expect(problems[0].detail).toMatch(
-      /^2 labels of a [\d.]+ px wide control wrap to two or more lines: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
+      /^2 labels wrap to two or more lines in a [\d.]+ px wide tablist: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
     )
   },
 })
