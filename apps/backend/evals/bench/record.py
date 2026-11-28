@@ -285,6 +285,9 @@ def mcp_reply(text):
 
 def workspace_snapshot(mcp_url, key, org, workspace):
     """The `branch@sha` that the Workspace serves now: `list_files` of the root names it (`served`)."""
+    # The MCP proxy of a trial reaches a backend on the host as
+    # host.docker.internal; run.py, on the host, reaches it as 127.0.0.1.
+    mcp_url = mcp_url.replace("://host.docker.internal:", "://127.0.0.1:", 1)
     headers = {"x-api-key": key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "orgbench-runner/1"}
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_files", "arguments": {"org": org, "workspace": workspace, "path": "", "excludeRepositories": []}}}
     try:

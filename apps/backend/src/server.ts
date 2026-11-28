@@ -63,6 +63,7 @@ function isWorkspaceChatSocketData(
 
 export default {
   port: env.PORT,
+  hostname: env.LISTEN_HOST,
   idleTimeout: 255,
   fetch: async (request, server) => {
     if (isWorkspaceChatWebSocketRequest(request)) {

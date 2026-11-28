@@ -109,11 +109,16 @@ function quietly(command, args, options = {}) {
   return result.error?.message ?? `exit ${result.status}`
 }
 
+// The bench stack of the host: the stores with the hydrated twin, and the
+// backend of a checkout on them.
+const stack = join(root, "apps/backend/evals/bench/stack.sh")
+
 // The `bench-smoke` prerequisite: the smoke tier has a verdict for the tool
 // surface of this checkout, or this host can run the tier. CI never runs it:
-// a paid run is only for an agent host. The Harbor environment gets exactly
-// the hash-pinned packages of this checkout before each run, because run.py
-// gives it the keys.
+// a paid run is only for an agent host. The tier runs on the bench stack,
+// which must be up and hydrated. The Harbor
+// environment gets exactly the hash-pinned packages of this checkout before
+// each run, because run.py gives it the keys.
 export function prepareSmoke() {
   const hash = surfaceHash()
   if (existsSync(smokeVerdictPath(hash))) return
@@ -130,6 +135,11 @@ export function prepareSmoke() {
       throw new Error(
         `The smoke tier needs ${variable}: the recorder reads the server spans of each run from HyperDX, and without them each run is invalid. Set the HyperDX values of an agent host (ops/observability/USING.md, "Agent hosts").`,
       )
+  const status = spawnSync(stack, ["status"], { encoding: "utf8" })
+  if (status.error || status.status !== 0)
+    throw new Error(
+      `The smoke tier runs the tools of this checkout on the bench stack of this host, and the stack is not ready: ${(status.stderr || status.error?.message || "").trim()}`,
+    )
   const venv = join(bench(), "venv")
   const steps = [
     ...(existsSync(benchPython()) ? [] : [["venv", "--python", "3.13", venv]]),
@@ -154,10 +164,9 @@ export function prepareSmoke() {
 // A key of the host for the smoke tier: the environment variable, else the
 // login keychain item. The runner reads it at run time, and only run.py gets
 // it, in its environment: not in an argument, a log or a file.
-function hostKey(variable, item) {
+function hostKey(variable, item, fix) {
   if (process.env[variable]) return process.env[variable]
   try {
-    if (!item) throw new Error()
     return execFileSync(
       "security",
       ["find-generic-password", "-s", item, "-w"],
@@ -168,9 +177,7 @@ function hostKey(variable, item) {
     ).trim()
   } catch {
     throw new Error(
-      item
-        ? `The smoke tier needs ${variable} or the login keychain item ${item}. Store the key once: security add-generic-password -s ${item} -a "$USER" -w`
-        : `The smoke tier needs ${variable}: a key of the stack of ORGBENCH_SMOKE_MCP_URL (mint-key.ts), not the key of production.`,
+      `The smoke tier needs ${variable} or the login keychain item ${item}: ${fix}`,
     )
   }
 }
@@ -225,29 +232,40 @@ function lockSmoke(lock, hash) {
 // Runs the smoke tier of run.py for the tool surface of the checkout, once
 // at a time for each surface: a second check of the same surface (another
 // worktree) fails and does not spend. run.py writes the verdict, except when
-// the cap stopped it or an infrastructure error remained. The model key is
-// the key of `factory eval`; the bench key is the read-scope key of the bench
-// org. run.py gives each key only to its sidecar (the model gateway, the MCP
+// the cap stopped it or an infrastructure error remained. The MCP of the CTX
+// arm serves the tools of this checkout: the runner starts the backend of
+// the checkout on the bench stack for the run, and stops it after. The model
+// key is the key of `factory eval`, and the org key is the key of the stack.
+// run.py gives each key only to its sidecar (the model gateway, the MCP
 // proxy), never to the agent. Returns null on exit 0, else the cause.
 function runSmokeTier(hash) {
-  // The MCP of the CTX arm: production, which serves the tool surface of
-  // main, or the local stack of this checkout that the host names, with a
-  // key of that stack.
-  const {
-    ORGBENCH_SMOKE_MCP_URL: url,
-    ORGBENCH_SMOKE_TELEMETRY_ENV: telemetryEnv,
-  } = process.env
-  if (url && !telemetryEnv)
-    throw new Error(
-      "ORGBENCH_SMOKE_MCP_URL needs ORGBENCH_SMOKE_TELEMETRY_ENV, the DeploymentEnvironment of that stack (local-<name>).",
-    )
-  const stack = url ? ["--mcp-url", url, "--telemetry-env", telemetryEnv] : []
   const lock = join(bench(), "smoke", `${hash}.lock`)
   mkdirSync(dirname(lock), { recursive: true })
   lockSmoke(lock, hash)
+  let started = false
   try {
     // The run that held the lock may have written the verdict.
     if (existsSync(smokeVerdictPath(hash))) return null
+    const model = hostKey(
+      "MODEL_PROVIDER_API_KEY",
+      "factory-model-provider",
+      'store the OpenRouter key of factory eval once: security add-generic-password -s factory-model-provider -a "$USER" -w',
+    )
+    const key = hostKey(
+      "ORGBENCH_API_KEY",
+      "orgbench-local-api-key",
+      "run apps/backend/evals/bench/stack.sh up, which makes it.",
+    )
+    const start = spawnSync(stack, ["backend", "start", root], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", 2],
+    })
+    // A start that fails stops its own backend; a backend of another
+    // checkout that runs stays.
+    if (start.error || start.status !== 0)
+      return `the bench stack did not start the backend of this checkout: ${start.error?.message ?? `exit ${start.status}`}`
+    started = true
+    const target = JSON.parse(start.stdout)
     const colima = join(homedir(), ".colima", "default", "docker.sock")
     return quietly(
       benchPython(),
@@ -257,7 +275,10 @@ function runSmokeTier(hash) {
         "smoke",
         "--out",
         join(bench(), "runs", `smoke-${hash.slice(0, 12)}`),
-        ...stack,
+        "--mcp-url",
+        target.mcpUrl,
+        "--telemetry-env",
+        target.telemetryEnv,
       ],
       {
         cwd: join(root, "apps/backend"),
@@ -268,18 +289,13 @@ function runSmokeTier(hash) {
             existsSync(colima) && { DOCKER_HOST: `unix://${colima}` }),
           ANTHROPIC_BASE_URL:
             process.env.ORGBENCH_MODEL_BASE_URL ?? "https://openrouter.ai/api",
-          ANTHROPIC_AUTH_TOKEN: hostKey(
-            "MODEL_PROVIDER_API_KEY",
-            "factory-model-provider",
-          ),
-          CTXPIPE_API_KEY: hostKey(
-            "ORGBENCH_API_KEY",
-            url ? undefined : "orgbench-api-key",
-          ),
+          ANTHROPIC_AUTH_TOKEN: model,
+          CTXPIPE_API_KEY: key,
         },
       },
     )
   } finally {
+    if (started) quietly(stack, ["backend", "stop"])
     rmSync(lock, { force: true })
   }
 }
