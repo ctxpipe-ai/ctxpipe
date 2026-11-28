@@ -54,6 +54,13 @@ const corpusSchema = z.strictObject({
   }),
   /** The id of the Workspace fixture that holds the context repo. */
   workspace: id,
+  /**
+   * A context repo that this folder holds as files (CTX-1754): the path of
+   * its commits manifest, from `evals/knowledge/`. The hydrate builds the
+   * repo (`corpus build`) and reads it at `contextRepo.url` through a URL
+   * rewrite to the built folder, so the URL needs no server.
+   */
+  fixture: path.optional(),
 })
 
 /**

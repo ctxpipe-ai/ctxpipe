@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { and, eq, sql } from "drizzle-orm"
 import { OpenWorkflow } from "openworkflow"
@@ -20,6 +21,7 @@ import { openWorkflowNamespaceId } from "../../src/openworkflow/namespace.js"
 import { connectOpenWorkflowBackend } from "../../src/openworkflow/storable-backend.js"
 import { knowledgeProjection } from "../../src/openworkflow/workflows/knowledge-projection.js"
 import { workspaceHydrate } from "../../src/openworkflow/workflows/workspace-hydrate.js"
+import { buildFixtureRepo } from "./corpus.js"
 import type { Corpus, Dataset } from "./dataset.js"
 import { EVAL_NAMESPACE } from "./eval-namespace.js"
 import type { ModelCalls } from "./model-calls.js"
@@ -82,6 +84,9 @@ export async function hydrateCorpora(input: {
         `The context repo of ${corpus.id} must have a URL in normal form (${url.href}), with no . or .. segment.`,
       )
   }
+  // Before any store or workflow: a fixture that does not give the frozen
+  // SHA stops the hydrate at once.
+  const fixtures = await buildFixtures(input.dataset)
   await getSystemDb()
     .insert(organizations)
     .values({ ...org, createdAt: new Date() })
@@ -91,7 +96,7 @@ export async function hydrateCorpora(input: {
   runner.implementWorkflow(workspaceHydrate.spec, workspaceHydrate.fn)
   runner.implementWorkflow(knowledgeProjection.spec, knowledgeProjection.fn)
   const worker = runner.newWorker({ concurrency: 2 })
-  const restoreGit = isolateGit()
+  const restoreGit = isolateGit(fixtures.rewrites)
   await worker.start()
   const targets: Targets = {}
   const failedDocuments: Record<string, number> = {}
@@ -154,8 +159,49 @@ export async function hydrateCorpora(input: {
     )
     await backend.stop()
     restoreGit()
+    fixtures.remove()
   }
   return { targets, failedDocuments }
+}
+
+/**
+ * Build the context repo of each corpus with a `fixture` into a temporary
+ * folder, and give a URL rewrite from the URL of the corpus to it. Throws
+ * when the files do not give the frozen SHA of the corpus. Call `remove`
+ * after the hydrate.
+ */
+async function buildFixtures(dataset: Dataset): Promise<{
+  rewrites: { key: string; value: string }[]
+  remove: () => void
+}> {
+  const corpora = dataset.corpora.filter((corpus) => corpus.fixture)
+  if (corpora.length === 0) return { rewrites: [], remove: () => {} }
+  const folder = mkdtempSync(join(tmpdir(), "knowledge-eval-fixtures-"))
+  try {
+    const rewrites = []
+    for (const corpus of corpora) {
+      const repo = join(folder, `${corpus.id}.git`)
+      const manifest = fileURLToPath(
+        new URL(corpus.fixture ?? "", import.meta.url),
+      )
+      const sha = await buildFixtureRepo(manifest, repo)
+      if (sha !== corpus.contextRepo.sha)
+        throw new Error(
+          `The fixture of ${corpus.id} gives the SHA ${sha}, and the dataset pins ${corpus.contextRepo.sha}.`,
+        )
+      rewrites.push({
+        key: `url.${repo}.insteadOf`,
+        value: corpus.contextRepo.url,
+      })
+    }
+    return {
+      rewrites,
+      remove: () => rmSync(folder, { recursive: true, force: true }),
+    }
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true })
+    throw error
+  }
 }
 
 /**
@@ -168,11 +214,13 @@ export async function hydrateCorpora(input: {
  * URL rewrites to a local folder stay: `url.<absolute path>.insteadOf`. Such
  * a rewrite holds no credential. It lets the hydrate read a private context
  * repo from a local copy (README, "Private context repos"). Each other entry
- * goes.
+ * goes. The rewrites to the built fixture repos (`buildFixtures`) are added.
  *
  * Call the result to restore the environment.
  */
-function isolateGit(): () => void {
+function isolateGit(
+  fixtureRewrites: readonly { key: string; value: string }[],
+): () => void {
   const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
   const entries = Array.from(
     { length: Number.isInteger(count) && count > 0 ? count : 0 },
@@ -187,6 +235,7 @@ function isolateGit(): () => void {
       value: process.env[valueName] ?? "",
     }))
     .filter(({ key }) => /^url\.\/.+\.insteadof$/i.test(key))
+    .concat(fixtureRewrites)
   const home = mkdtempSync(join(tmpdir(), "knowledge-eval-git-home-"))
   const names = [
     "HOME",
