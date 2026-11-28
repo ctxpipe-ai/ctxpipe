@@ -55,7 +55,7 @@ Before deploy, enable each model ID in the [Amazon Bedrock console](https://cons
 
 ### Decision model (knowledge plane)
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model. The embedding model and the image model of the knowledge store are still only on OpenRouter, so with `modelProvider.kind: "bedrock"` the new knowledge store does not start (see [Knowledge store](#knowledge-store)).
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Titan Text Embeddings V2) and its image reading (GPT-6.1 Terra) stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
@@ -211,7 +211,7 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 
 ## Knowledge store
 
-`CtxPipe` always deploys ClickHouse 26.10 for the new knowledge store (ADR-066). The new knowledge store is on for every organization. After a deploy, the worker indexes each Workspace in ClickHouse, and Neptune answers for a Workspace until its index is complete. The new knowledge store needs model settings that reach OpenRouter (`modelProvider.kind: "openai-like"` with the OpenRouter URL and key). With `modelProvider.kind: "bedrock"`, Neptune continues to answer.
+`CtxPipe` always deploys ClickHouse 26.10 for the new knowledge store (ADR-066). The new knowledge store is on for every organization. After a deploy, the worker indexes each Workspace in ClickHouse, and Neptune answers for a Workspace until its index is complete. The new knowledge store needs model settings that can serve it: `modelProvider.kind: "openai-like"` with its key, or `modelProvider.kind: "bedrock"` with a `decisionModel`. With other settings, Neptune continues to answer.
 
 - One Graviton EC2 host in an Auto Scaling group of one, in the first private subnet. ClickHouse runs in Docker on the host network, from the same pinned image as Docker Compose.
 - An encrypted gp3 EBS volume for the new parts and the cache of the old parts. The host attaches it when it boots, so a replacement host keeps the data. A stack delete keeps a snapshot.

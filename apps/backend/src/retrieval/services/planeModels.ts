@@ -1,0 +1,302 @@
+// The model provider of the knowledge plane's text embeddings and image
+// reading (ADR-068 decisions 5 to 7, amendment of CTX-1721). The calls go
+// through the `embed()` and `chat()` activities of TanStack AI, with the
+// adapter of the install's model provider:
+// - `openrouter`: `MODEL_PROVIDER` `openrouter`, or `openai-like` with a URL
+//   on openrouter.ai (hosted). The OpenAI-compatible adapters go to the
+//   OpenRouter base URL, and each request carries the ZDR provider block.
+// - `openai`: `openai-like` with another URL (OpenAI, or a compatible server).
+// - `bedrock`: `MODEL_PROVIDER` `bedrock`, with SigV4 credentials of the
+//   default AWS chain (an ECS task role).
+// Azure has no route: the plane needs OpenRouter, OpenAI-compatible or
+// Bedrock settings (`knowledgePlaneSettingsProblem`).
+import type { AnyEmbeddingAdapter, AnyTextAdapter } from "@tanstack/ai"
+import { BedrockTextAdapter, bedrockEmbedding } from "@tanstack/ai-bedrock"
+
+// The adapter types list only the model ids of their own vendor. OpenRouter,
+// a compatible server and a Bedrock inference profile take others, so a
+// model id of the settings goes in as the type of its adapter.
+type BedrockEmbeddingModel = Parameters<typeof bedrockEmbedding>[0]
+type OpenAIEmbeddingModel = Parameters<typeof createOpenaiEmbedding>[0]
+type OpenAIChatModel = ConstructorParameters<
+  typeof OpenAIChatCompletionsTextAdapter
+>[1]
+type BedrockChatModel = ConstructorParameters<typeof BedrockTextAdapter>[1]
+import {
+  createOpenaiEmbedding,
+  OpenAIChatCompletionsTextAdapter,
+} from "@tanstack/ai-openai"
+
+import { gatewayCost } from "../../observability/gatewayCost.js"
+import { openRouterSettings } from "./modelProvider.js"
+import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
+import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
+
+/** Where the plane's embedding and image calls go. */
+export type PlaneModelRoute =
+  | { kind: "openrouter" | "openai"; baseUrl: string; apiKey: string }
+  | { kind: "bedrock"; region: string }
+
+/** The route of the backend model settings, or null when they have none. */
+export function planeModelRoute(): PlaneModelRoute | null {
+  const kind = process.env.MODEL_PROVIDER?.trim() || "openai-like"
+  if (kind === "bedrock") {
+    try {
+      return { kind, region: resolveBedrockRegion(process.env) }
+    } catch {
+      return null
+    }
+  }
+  const settings = openRouterSettings()
+  if (!settings) return null
+  return {
+    kind: isOpenRouterCall(kind, process.env.MODEL_PROVIDER_URL)
+      ? "openrouter"
+      : "openai",
+    baseUrl: settings.base,
+    apiKey: settings.apiKey,
+  }
+}
+
+/**
+ * The plane embedding model of each route. Each gives 1024 dimensions. A
+ * route with another model is another vector space: the model is part of
+ * the projection version (ADR-067), so the vectors of one route never mix
+ * with those of another.
+ * - OpenRouter and OpenAI: text-embedding-3-large (ADR-068 decision 5).
+ * - Bedrock: Titan Text Embeddings V2, the 1024-dimension text model that the
+ *   Bedrock adapter of TanStack AI supports (it has no Cohere Embed v4).
+ *   It takes one text for each call, so a batch is small.
+ */
+export function planeEmbeddingModel(route: PlaneModelRoute | null): {
+  model: string
+  maxBatchInputs: number
+} {
+  switch (route?.kind) {
+    case "openai":
+      return { model: "text-embedding-3-large", maxBatchInputs: 2048 }
+    case "bedrock":
+      return { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 64 }
+    default:
+      return { model: "openai/text-embedding-3-large", maxBatchInputs: 2048 }
+  }
+}
+
+/**
+ * The default vision model of each route, when `MODEL_VISION_NAME` is not
+ * set: GPT-6.1 Terra, the choice of the vision eval, with the model id of
+ * the route.
+ */
+export function defaultVisionModel(route: PlaneModelRoute | null): string {
+  switch (route?.kind) {
+    case "openai":
+      return "gpt-6.1-terra"
+    case "bedrock":
+      return "global.openai.gpt-6.1-terra"
+    default:
+      return "openai/gpt-6.1-terra"
+  }
+}
+
+/**
+ * What the answer of one call reports: its usage (with the OpenRouter cost)
+ * and the upstream provider that answered. Bedrock reports neither.
+ */
+export type ObservedAnswer = { costUsd?: number; provider?: string }
+
+/**
+ * A fetch that reads the usage and the provider of a JSON answer, for the
+ * span and the cost count. The adapters keep only the token counts. It
+ * reads the global fetch at each call, so the recorder of the evals sees
+ * the request.
+ */
+function observingFetch(observed: ObservedAnswer): typeof fetch {
+  const observe = async (
+    input: Parameters<typeof fetch>[0],
+    init?: Parameters<typeof fetch>[1],
+  ) => {
+    const response = await globalThis.fetch(input, init)
+    if (response.ok) {
+      const answer: unknown = await response
+        .clone()
+        .json()
+        .catch(() => undefined)
+      if (answer && typeof answer === "object") {
+        const { usage, provider } = answer as {
+          usage?: unknown
+          provider?: unknown
+        }
+        const cost = gatewayCost(usage)
+        if (cost !== undefined) observed.costUsd = cost
+        if (typeof provider === "string") observed.provider = provider
+      }
+    }
+    return response
+  }
+  return observe as typeof fetch
+}
+
+/**
+ * The `embed()` adapter and model options of one embedding request. No
+ * adapter retries: `embedTexts` retries an ingest batch, and a query does
+ * not retry.
+ */
+export function planeEmbeddingAdapter(
+  route: PlaneModelRoute,
+  model: string,
+  observed: ObservedAnswer,
+  sort?: "latency",
+): { adapter: AnyEmbeddingAdapter; modelOptions?: Record<string, unknown> } {
+  if (route.kind === "bedrock")
+    return {
+      // The AWS SDK retries a throttled call itself; the adapter has no
+      // setting for it.
+      adapter: bedrockEmbedding(model as BedrockEmbeddingModel, {
+        region: route.region,
+        auth: "sigv4",
+      }),
+      modelOptions: { normalize: true },
+    }
+  const adapter = createOpenaiEmbedding(
+    model as OpenAIEmbeddingModel,
+    route.apiKey,
+    {
+      baseURL: route.baseUrl,
+      maxRetries: 0,
+      fetch: observingFetch(observed),
+    },
+  )
+  if (route.kind === "openai") return { adapter }
+  // ZDR endpoints only (ADR-068 decision 7), and for a query the endpoint
+  // with the lowest latency first.
+  return {
+    adapter,
+    modelOptions: {
+      provider: { ...openRouterProvider(), ...(sort ? { sort } : {}) },
+    },
+  }
+}
+
+// The image reading is one non-streaming request with the JSON schema
+// (`structuredOutput`, `stream: false`), as before CTX-1733: one answer
+// holds the usage, the cost and the provider for the span and the cost
+// count. `chat()` sends that request only when the adapter does not combine
+// the schema with its stream and has no `structuredOutputStream`. The
+// adapters of TanStack AI have both, so these subclasses turn them off.
+function oneStructuredRequest(adapter: object): void {
+  Object.defineProperty(adapter, "structuredOutputStream", { value: undefined })
+}
+class PlaneVisionChatAdapter extends OpenAIChatCompletionsTextAdapter<OpenAIChatModel> {
+  constructor(
+    config: ConstructorParameters<typeof OpenAIChatCompletionsTextAdapter>[0],
+    model: OpenAIChatModel,
+  ) {
+    super(config, model)
+    oneStructuredRequest(this)
+  }
+  override supportsCombinedToolsAndSchema(): boolean {
+    return false
+  }
+}
+class PlaneVisionBedrockAdapter extends BedrockTextAdapter<BedrockChatModel> {
+  constructor(
+    config: ConstructorParameters<typeof BedrockTextAdapter>[0],
+    model: BedrockChatModel,
+  ) {
+    super(config, model)
+    oneStructuredRequest(this)
+  }
+  override supportsCombinedToolsAndSchema(): boolean {
+    return false
+  }
+}
+
+/**
+ * The `chat()` adapter and model options of one image reading. The adapter
+ * does not retry (`readImage` retries), and each attempt stops after
+ * `timeoutMs`.
+ */
+export function planeVisionAdapter(
+  route: PlaneModelRoute,
+  model: string,
+  observed: ObservedAnswer,
+  timeoutMs: number,
+): { adapter: AnyTextAdapter; modelOptions?: Record<string, unknown> } {
+  if (route.kind === "bedrock")
+    return {
+      adapter: new PlaneVisionBedrockAdapter(
+        {
+          region: route.region,
+          auth: "sigv4",
+          maxRetries: 0,
+          timeout: timeoutMs,
+        },
+        model as BedrockChatModel,
+      ),
+    }
+  const adapter = new PlaneVisionChatAdapter(
+    {
+      apiKey: route.apiKey,
+      baseURL: route.baseUrl,
+      maxRetries: 0,
+      timeout: timeoutMs,
+      fetch: observingFetch(observed),
+    },
+    model as OpenAIChatModel,
+  )
+  if (route.kind === "openai") return { adapter }
+  // Each ZDR endpoint of the model that takes the JSON schema can answer.
+  return {
+    adapter,
+    modelOptions: {
+      provider: { ...openRouterProvider(), require_parameters: true },
+    },
+  }
+}
+
+/**
+ * The HTTP status and the error body of a failed adapter call, also through
+ * the `cause` chain of an error of `chat()`. The OpenAI-compatible adapters
+ * give `status` and `error`; the AWS SDK gives `$metadata.httpStatusCode`.
+ */
+export function adapterFailure(error: unknown): {
+  status?: number
+  body?: string
+  /** No answer: a connection error, or no answer within the time limit. */
+  noAnswer?: "network" | "timeout"
+} {
+  for (let e: unknown = error, depth = 0; e && depth < 5; depth++) {
+    if (typeof e !== "object") break
+    const record = e as {
+      name?: unknown
+      status?: unknown
+      error?: unknown
+      $metadata?: { httpStatusCode?: unknown }
+      cause?: unknown
+    }
+    if (
+      record.name === "APIConnectionTimeoutError" ||
+      record.name === "TimeoutError"
+    )
+      return { noAnswer: "timeout" }
+    if (record.name === "APIConnectionError") return { noAnswer: "network" }
+    const status =
+      typeof record.status === "number"
+        ? record.status
+        : typeof record.$metadata?.httpStatusCode === "number"
+          ? record.$metadata.httpStatusCode
+          : undefined
+    // Status 0: the HTTP client of the adapter got no answer at all.
+    if (status === 0) return { noAnswer: "network" }
+    if (status !== undefined)
+      return {
+        status,
+        body:
+          record.error !== undefined
+            ? JSON.stringify({ error: record.error })
+            : undefined,
+      }
+    e = record.cause
+  }
+  return {}
+}

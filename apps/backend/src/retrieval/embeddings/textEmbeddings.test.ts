@@ -13,6 +13,8 @@ import {
 
 const EMBEDDINGS_URL = "https://gateway.test/api/v1/embeddings"
 const server = useMswServer()
+// Each embeddings answer of OpenRouter and OpenAI has a usage block.
+const USAGE = { prompt_tokens: 7, total_tokens: 7 }
 const spans = recordSpans()
 
 const config = {
@@ -70,7 +72,8 @@ function echoHandler(bodies: Body[]) {
 describe("embedTexts", () => {
   beforeEach(() => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the OpenRouter route.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://gateway.test/api/v1/")
   })
   afterEach(() => {
@@ -96,6 +99,7 @@ describe("embedTexts", () => {
               embedding: vector(Number(/chunk (\d)/.exec(input)?.[1])),
             }))
             .reverse(),
+          usage: USAGE,
         })
       }),
     )
@@ -186,7 +190,10 @@ describe("embedTexts", () => {
   it("rejects an answer with fewer vectors than inputs", async () => {
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: vector(0) }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: vector(0) }],
+          usage: USAGE,
+        }),
       ),
     )
 
@@ -203,6 +210,7 @@ describe("embedTexts", () => {
             { index: 1, embedding: vector(0) },
             { index: 1, embedding: vector(1) },
           ],
+          usage: USAGE,
         }),
       ),
     )
@@ -244,6 +252,7 @@ describe("embedTexts", () => {
         }
         return HttpResponse.json({
           data: body.input.map((_, index) => ({ index, embedding: vector(1) })),
+          usage: USAGE,
         })
       }),
     )
@@ -262,7 +271,10 @@ describe("embedTexts", () => {
     ]
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: values }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: values }],
+          usage: USAGE,
+        }),
       ),
     )
 
@@ -272,7 +284,10 @@ describe("embedTexts", () => {
   it("rejects a vector with the wrong dimension", async () => {
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: [1, 2, 3] }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: [1, 2, 3] }],
+          usage: USAGE,
+        }),
       ),
     )
 
@@ -491,7 +506,8 @@ describe("embedTexts", () => {
 describe("embedQuery", () => {
   beforeEach(() => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the OpenRouter route.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://gateway.test/api/v1/")
   })
   afterEach(() => {

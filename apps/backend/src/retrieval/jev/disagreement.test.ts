@@ -37,6 +37,8 @@ const server = useMswServer()
 
 beforeEach(() => {
   requests.length = 0
+  // A gateway in front of OpenRouter.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://jev-gateway.test/api/v1")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
 })

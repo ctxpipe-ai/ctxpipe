@@ -48,6 +48,24 @@ it.each([
     },
   ],
   [
+    "Bedrock with a region, and a Gemini decision model",
+    {
+      MODEL_PROVIDER: "bedrock",
+      MODEL_BEDROCK_AWS_REGION: "us-east-1",
+      DECISION_MODEL_PROVIDER: "gemini",
+      DECISION_MODEL_API_KEY: "decision-key",
+    },
+  ],
+  [
+    "an OpenAI-compatible API, and an OpenAI decision model",
+    {
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "https://api.openai.com/v1",
+      DECISION_MODEL_PROVIDER: "openai",
+      DECISION_MODEL_API_KEY: "decision-key",
+    },
+  ],
+  [
     "an allowlist without the provider of Jev, and a Gemini decision model",
     {
       MODEL_PROVIDER: "openrouter",

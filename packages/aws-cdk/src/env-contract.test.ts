@@ -33,6 +33,13 @@ function taskEnvironments(
       domainName: "app.example.com",
       hostedZoneId: "Z0123456789ABCDEF",
     },
+    // Bedrock has no decision model, so its install sets one.
+    ...(modelKind === "bedrock" && {
+      decisionModel: {
+        provider: "gemini" as const,
+        apiKey: secret("decision-key"),
+      },
+    }),
     modelProvider:
       modelKind === "bedrock"
         ? { kind: "bedrock", models: { fast: "openai.gpt-5.5" } }

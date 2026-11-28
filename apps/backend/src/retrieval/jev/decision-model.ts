@@ -10,12 +10,12 @@ import { createOpenRouterDecider } from "@tanstack/ai-openrouter"
 import { z } from "zod"
 
 import { JEV_PROVIDER } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
-import { openRouterSettings } from "../services/modelProvider.js"
 import {
   decisionModelShape,
   dropEmptyEnvValues,
 } from "../services/modelTierSpecs.js"
 import { openRouterProvider } from "../services/openRouterProvider.js"
+import { planeModelRoute } from "../services/planeModels.js"
 
 /** The Jev model of the OpenRouter Decisions API, the default decision model. */
 export const JEV_MODEL = `${JEV_PROVIDER}/jev-1.14`
@@ -39,10 +39,10 @@ const decisionEnvSchema = z.preprocess(
  * cannot reach one. `DECISION_MODEL_PROVIDER` (default `openrouter`) and
  * `DECISION_MODEL_NAME` (default: the model of the provider) select the
  * model. `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY` give the
- * endpoint. For OpenRouter with no `DECISION_MODEL_API_KEY`, the model
- * settings give the URL and the key (`openRouterSettings`). A Bedrock or
- * Azure install must set a decision key of its own: no decision model is on
- * Bedrock or Azure.
+ * endpoint. For OpenRouter with no `DECISION_MODEL_API_KEY`, model settings
+ * that go to OpenRouter give the URL and the key (`planeModelRoute`). Each
+ * other install (OpenAI-compatible, Bedrock, Azure) must set a decision key
+ * of its own: no decision model is on Bedrock or Azure.
  */
 export function decisionModelSettings(): DecisionModel | null {
   const env = decisionEnvSchema.safeParse(process.env)
@@ -54,13 +54,14 @@ export function decisionModelSettings(): DecisionModel | null {
   const baseUrl = env.data.DECISION_MODEL_URL
   if (apiKey) return { provider, model, apiKey, baseUrl }
   if (provider !== "openrouter") return null
-  const modelSettings = openRouterSettings()
-  if (!modelSettings) return null
+  // Jev with the key of the model settings: only when they go to OpenRouter.
+  const route = planeModelRoute()
+  if (route?.kind !== "openrouter") return null
   return {
     provider,
     model,
-    apiKey: modelSettings.apiKey,
-    baseUrl: baseUrl ?? modelSettings.base,
+    apiKey: route.apiKey,
+    baseUrl: baseUrl ?? route.baseUrl,
   }
 }
 

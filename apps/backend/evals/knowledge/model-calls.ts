@@ -149,14 +149,15 @@ const isDecisionPath = (path: string) => path.endsWith("/decisions")
 
 /**
  * The kind of a call to the origin of the model provider, from its path
- * and its body. A chat call of the vision client (`readImage`) names its JSON schema
+ * and its body. A chat call of the vision client (`readImage`) sends an
+ * image (`image_url`); before CTX-1733 it also named its JSON schema
  * `image_reading`.
  */
 function kindOf(path: string, body: string): CallKind | null {
   if (isDecisionPath(path)) return "jev"
   if (path.endsWith("/embeddings")) return "embedding"
   if (path.endsWith("/chat/completions"))
-    return body.includes('"name":"image_reading"') ? "vision" : "chat"
+    return body.includes('"image_url"') ? "vision" : "chat"
   return null
 }
 
@@ -165,15 +166,30 @@ function kindOf(path: string, body: string): CallKind | null {
  * (ZDR, data collection, the provider allowlist, the sort): it does not
  * change the answer of the model. Thus the key leaves it out, and a
  * recording from before a change of the routing still replays (CTX-1450
- * added `only`). `body` is the parsed JSON body, or the text of a body that
- * is not JSON.
+ * added `only`). The order of the fields does not change the key either.
+ * `body` is the parsed JSON body, or the text of a body that is not JSON.
  */
 function replayKeyOf(kind: CallKind, body: unknown): string {
   const answerFields =
     body && typeof body === "object" && !Array.isArray(body)
-      ? JSON.stringify({ ...body, provider: undefined })
+      ? sortedJson({ ...body, provider: undefined })
       : String(body)
   return createHash("sha256").update(`${kind}\n${answerFields}`).digest("hex")
+}
+
+/**
+ * JSON text with the keys of each object in order. The adapters of TanStack
+ * AI (CTX-1733) write the fields of a request in another order than the
+ * clients before them, so a recording keeps its key across that change.
+ */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_, item: unknown) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : item,
+  )
 }
 
 const unavailable = (reason: string) =>

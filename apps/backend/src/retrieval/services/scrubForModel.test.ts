@@ -522,7 +522,8 @@ describe("the model clients", () => {
   afterEach(() => vi.unstubAllEnvs())
 
   const settings = () => {
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-key")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://models.test/api/v1")
     vi.stubEnv("MODEL_FAST_NAME", "fast")
@@ -555,6 +556,7 @@ describe("the model clients", () => {
         }
         return HttpResponse.json({
           data: vectors(body.input.length, body.dimensions),
+          usage: { prompt_tokens: 1, total_tokens: 1 },
         })
       }),
       http.post("https://models.test/api/alpha/decisions", async (c) => {
@@ -732,12 +734,16 @@ describe("the one scrub point", () => {
         source: readFileSync(path, "utf8"),
       }))
       // A file that names a model endpoint and sends a request, or that
-      // calls the `decide()` activity of TanStack AI.
+      // calls the `decide()` or `embed()` activity of TanStack AI, or
+      // `chat()` with a plane adapter. Each other `chat()` call has an
+      // adapter of `getModel`, and HostTextAdapter scrubs its request.
       .filter(
         ({ source }) =>
           (MODEL_REQUEST.test(source) &&
             /\b(?:fetch|doFetch|forwardToUpstream)\(|\.send\(/.test(source)) ||
-          /\bdecide\(\{/.test(source),
+          /\b(?:decide|embed)\(\{|(?<!function )\bplaneVisionAdapter\(/.test(
+            source,
+          ),
       )
     // The detector finds the known clients, so an empty list is no pass.
     expect(clients.map(({ file }) => file)).toEqual(
@@ -745,6 +751,7 @@ describe("the one scrub point", () => {
         "src/retrieval/services/providers/openAiHostAdapter.ts",
         "src/retrieval/services/providers/bedrockModelProvider.ts",
         "src/retrieval/embeddings/textEmbeddings.ts",
+        "src/knowledge-plane/image-text.ts",
         "src/retrieval/jev/client.ts",
         "src/routes/v1/openai.ts",
         "evals/knowledge/chat.ts",

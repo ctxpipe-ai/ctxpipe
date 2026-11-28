@@ -330,20 +330,19 @@ On our hosted service, the first index run of a Workspace took about
 worker runs other jobs at the same time. A Workspace with no commit yet gets
 its index run after its first hydrate.
 
-The index runs and the searches send content to three models on OpenRouter:
-the text of each Workspace file to the embedding model
-`openai/text-embedding-3-large`, each image to the image model
+The index runs and the searches send content to three models: the text of
+each Workspace file to the embedding model, each image to the image model
 (`MODEL_VISION_NAME`), and the questions and candidate text to the decision
 model (Jev by default; see
-[Decision model](/docs/self-hosting/models#decision-model)). Each call to
-OpenRouter asks for an endpoint with zero data retention. On
+[Model configuration](/docs/self-hosting/models#the-knowledge-store)). Each
+call to OpenRouter asks for an endpoint with zero data retention. On
 Docker Compose, set `MODEL_PROVIDER_ALLOWLIST` before the deploy to limit the
 upstream providers that OpenRouter can use (see
 [Model configuration](/docs/self-hosting/models)).
 
 Before you deploy, make sure that:
 
-- the model settings reach OpenRouter
+- the model settings can serve the new knowledge store
   ([Model configuration](/docs/self-hosting/models#the-knowledge-store)). If
   they do not, the worker logs `knowledge_plane.model_settings`, and the old
   knowledge store continues to answer;

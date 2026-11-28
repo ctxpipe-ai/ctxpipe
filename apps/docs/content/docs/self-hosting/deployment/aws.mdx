@@ -116,7 +116,7 @@ new CtxPipe(stack, "CtxPipe", {
 
 #### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model. The embedding model and the image model of the knowledge store are still only on OpenRouter, so with `modelProvider.kind: "bedrock"` the new knowledge store does not start yet.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Titan Text Embeddings V2) and its image reading (GPT-6.1 Terra) stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
@@ -216,7 +216,7 @@ pipeline.
 | `otel` | Optional OTLP export. Omit it and the tasks export nothing. The construct does not deploy a collector or ClickStack. |
 | `sandboxHost` | The [chat sandbox host](#chat-sandbox-host): `instanceType`, `dockerVolumeSizeGiB` (a whole number, at least 20), `agentVaultNetworkAllowlist` for a [private git server](#private-git-servers), and `enabled`. The host is on by default. `enabled: false` creates no host, and turns chat off. |
 | `connectorSecrets` | Deployment-wide connector credentials. See [Optional connector secrets](#optional-connector-secrets). |
-| `decisionModel` | The decision model of the knowledge plane: `provider`, `apiKey`, and optional `model` and `baseUrl`. See [Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane). |
+| `decisionModel` | The decision model of the knowledge plane: `provider`, `apiKey`, and optional `model` and `baseUrl`. A Bedrock install must set it. See [Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane). |
 
 ### `modelProvider` union
 

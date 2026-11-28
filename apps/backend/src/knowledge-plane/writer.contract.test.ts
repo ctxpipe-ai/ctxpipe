@@ -265,7 +265,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-  vi.stubEnv("MODEL_PROVIDER", "openai-like")
+  // A gateway in front of OpenRouter: the route of hosted.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://embeddings.test/api/v1")
   embeddings.requests = 0
   embeddings.failAt = 0

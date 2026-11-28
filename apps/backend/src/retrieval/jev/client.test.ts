@@ -22,7 +22,8 @@ beforeEach(() => {
     "MODEL_PROVIDER_ALLOWLIST",
   ])
     vi.stubEnv(name, "")
-  vi.stubEnv("MODEL_PROVIDER", "")
+  // A gateway in front of OpenRouter.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://jev-gateway.test/api/v1")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
 })
@@ -452,6 +453,16 @@ describe("decideNoul", () => {
         kind: "http",
         status: 400,
         message: "The decision model answered HTTP 400.",
+      })
+    })
+
+    it("throws a config JevError for an OpenAI-compatible model provider with no decision key: Jev is only on OpenRouter", async () => {
+      vi.stubEnv("MODEL_PROVIDER", "openai-like")
+      vi.stubEnv("MODEL_PROVIDER_URL", "https://api.openai.test/v1")
+
+      await expect(ask()).rejects.toMatchObject({
+        name: "JevError",
+        kind: "config",
       })
     })
 

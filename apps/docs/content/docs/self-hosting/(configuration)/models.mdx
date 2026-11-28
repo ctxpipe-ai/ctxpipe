@@ -29,19 +29,32 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
 ## The knowledge store
 
 The [new knowledge store](/docs/self-hosting/configuration#knowledge-store)
-calls three models: the embedding model `openai/text-embedding-3-large`, the
-image model (`MODEL_VISION_NAME`), and the decision model. The embedding model
-and the image model are only on OpenRouter. You cannot change the embedding
-model of the knowledge store: `MODEL_EMBEDDING_NAME` sets the embedding model
-of the old knowledge store only. These calls use `MODEL_PROVIDER_URL` and
-`MODEL_PROVIDER_API_KEY`. Thus the knowledge store needs `MODEL_PROVIDER`
-`openrouter`, or `openai-like` with a `MODEL_PROVIDER_URL` on `openrouter.ai`
-(the default), and a key. The decision model is Jev on OpenRouter by default,
-and you can set another one (see [Decision model](#decision-model)).
+calls three models: an embedding model, an image model, and a decision model.
+The embedding model and the image model are on your model provider:
 
-With `azure`, `bedrock`, an `openai-like` URL of another API, or no key, the
-worker does not index a Workspace in the new knowledge store, and it logs the
-error
+| `MODEL_PROVIDER` | Embedding model (1024 dimensions) | Default image model (`MODEL_VISION_NAME`) |
+| ---------------- | --------------------------------- | ----------------------------------------- |
+| `openrouter`, or `openai-like` on `openrouter.ai` | `openai/text-embedding-3-large` | `openai/gpt-6.1-terra` |
+| `openai-like` on another URL (OpenAI or a compatible server) | `text-embedding-3-large` | `gpt-6.1-terra` |
+| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `global.openai.gpt-6.1-terra` |
+
+You cannot change the embedding model of the knowledge store:
+`MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
+only. Each model provider is its own vector space: a change of the model
+provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
+model of your model provider. It must take image input and a JSON schema.
+
+On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
+another model provider, the data terms of that provider apply.
+
+The decision model is Jev on OpenRouter by default. Only OpenRouter serves
+Jev, so with another model provider you must set a decision model (see
+[Decision model](#decision-model)). On Bedrock, enable Titan Text Embeddings
+V2 and the image model in the Amazon Bedrock console for your region.
+
+With `azure`, `openrouter` or `openai-like` with no key, `bedrock` with no AWS
+region, or no reachable decision model, the worker does not index a Workspace
+in the new knowledge store, and it logs the error
 `knowledge_plane.model_settings` at start. No Workspace becomes ready in the
 new knowledge store, and the old knowledge store answers.
 
@@ -95,9 +108,9 @@ ctxpipe supports three decision providers:
 | `DECISION_MODEL_URL`      | No       | The endpoint of the provider | The base URL, for example of an OpenAI-compatible server. |
 | `DECISION_MODEL_API_KEY`  | Yes\*    | - | The API key of the decision provider. |
 
-\*When you do not set `DECISION_MODEL_API_KEY`, the decision model is Jev on OpenRouter, with `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`. This works only when `MODEL_PROVIDER` is `openrouter` or `openai-like`.
+\*When you do not set `DECISION_MODEL_API_KEY`, the decision model is Jev on OpenRouter, with `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`. This works only when `MODEL_PROVIDER` is `openrouter`, or `openai-like` on `openrouter.ai`.
 
-Bedrock and Azure have no decision model. With `MODEL_PROVIDER=bedrock` or `azure`, set a decision provider and its key. The embedding model and the image model of the knowledge store are still only on OpenRouter (see [The knowledge store](#the-knowledge-store)), so with `MODEL_PROVIDER=bedrock` or `azure` the new knowledge store does not start yet.
+Bedrock has no decision model. With `MODEL_PROVIDER=bedrock`, set a decision provider and its key. Your embedding and image calls stay on Bedrock (see [The knowledge store](#the-knowledge-store)).
 
 ```bash
 MODEL_PROVIDER=bedrock

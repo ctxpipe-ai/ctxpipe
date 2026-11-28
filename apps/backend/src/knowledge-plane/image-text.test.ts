@@ -247,8 +247,8 @@ describe("readImage", () => {
     ).rejects.toMatchObject({ kind: "invalid-answer" })
   })
 
-  it("refuses a deployment whose model provider is not OpenRouter", async () => {
-    vi.stubEnv("MODEL_PROVIDER", "bedrock")
+  it("refuses a model provider with no plane models (Azure)", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "azure")
     await expect(
       readImage(image, { model: "vendor/model-a" }),
     ).rejects.toMatchObject({ kind: "config" })
