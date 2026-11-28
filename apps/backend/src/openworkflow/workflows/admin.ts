@@ -9,6 +9,7 @@ import {
   removeMember,
   setMemberRole,
 } from "../../domain/organization-admin.js"
+import { isKnownOrgFeature, setOrgFeature } from "../../models/org-features.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
 
 /*
@@ -16,7 +17,8 @@ import { defineWorkflow } from "../defineObservedWorkflow.js"
  * INSERT on `openworkflow.workflow_runs` only for `admin.*` runs
  * (`db/provision-console-role.ts`), with `requestId` as the idempotency key.
  * Each input names who asked and who approved. The output and the logs hold
- * ids only, never a name or an email of a user.
+ * ids only, never a name or an email of a user. Only the audit entry
+ * `org_features.set` names the operator who asked and approved.
  */
 
 function adminInput<P extends z.ZodRawShape>(params: P) {
@@ -169,5 +171,38 @@ export const adminDeleteOrganization = defineAdminWorkflow(
       throw new AdminRefusal(`Organization ${organizationId} not found`)
     await run("delete", () => deleteOrganization(organizationId))
     return { ok: true as const, organizationId }
+  },
+)
+
+/**
+ * The fast path to `off` of an org feature (ADR-069 decision 9, CTX-1646).
+ * The value holds against the hosted config until the config names `off`
+ * too. The job sets only `off`: a value that enables a feature goes through
+ * the reviewed config. The input refuses a feature that is not known: no
+ * feature is known now (CTX-1712).
+ */
+export const adminSetOrgFeature = defineAdminWorkflow(
+  "admin.set-org-feature",
+  {
+    organizationId: id,
+    feature: z.string().refine(isKnownOrgFeature, {
+      message: "is not a known feature",
+    }),
+    value: z.literal("off"),
+  },
+  async ({ organizationId, feature, value }, run, request) => {
+    const { previous, changed } = await run("set", async () => {
+      if (!(await organizationExists(organizationId)))
+        throw new AdminRefusal(`Organization ${organizationId} not found`)
+      return setOrgFeature(organizationId, feature, value, request)
+    })
+    return {
+      ok: true as const,
+      organizationId,
+      feature,
+      previous,
+      value,
+      changed,
+    }
   },
 )
