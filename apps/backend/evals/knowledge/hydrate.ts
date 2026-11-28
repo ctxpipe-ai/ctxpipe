@@ -157,10 +157,10 @@ export async function hydrateCorpora(input: {
  * read a private repository with the credentials of the operator.
  *
  * Of the configuration in the environment (`GIT_CONFIG_KEY_<n>`), only the
- * URL rewrites stay: `url.<base>.insteadOf`, where `<base>` is an http or
- * https URL with no user and no password. A rewrite holds no credential. It
- * lets the hydrate read a private context repo from a local server that holds a
- * copy of it (README, "Private context repos"). Each other entry goes.
+ * URL rewrites stay: `url.<base>.insteadOf`, where `<base>` is an absolute
+ * path, or an http or https URL with no user and no password. Such a rewrite
+ * holds no credential. It lets the hydrate read a private context repo from a
+ * local copy (README, "Private context repos"). Each other entry goes.
  *
  * Call the result to restore the environment.
  */
@@ -176,6 +176,7 @@ function isolateGit(): () => void {
     value: process.env[`GIT_CONFIG_VALUE_${index}`] ?? "",
   })).filter(({ key }) => {
     const base = /^url\.(.+)\.insteadof$/i.exec(key)?.[1]
+    if (base?.startsWith("/")) return true
     if (!base || !URL.canParse(base)) return false
     const url = new URL(base)
     return (

@@ -443,8 +443,15 @@ describe("the hydrate of the knowledge eval harness", () => {
     vi.stubEnv("CLICKHOUSE_URL", writerUrl)
     const [corpus] = dataset.corpora
     if (!corpus) throw new Error("The dataset has no corpus.")
-    // The URL of the dataset is not served: only the rewrite (as the factory
-    // gives it for a private mirror) reaches the repository.
+    // The URL of the dataset is not served: only the rewrite reaches the
+    // repository, a bare copy in a local folder (as the factory gives it).
+    execFileSync("git", [
+      "clone",
+      "--quiet",
+      "--bare",
+      join(directory, "context"),
+      join(directory, "mirrors", "example-org", "mirrored-context"),
+    ])
     const mirrored = {
       ...dataset,
       corpora: [
@@ -474,19 +481,21 @@ describe("the hydrate of the knowledge eval harness", () => {
     vi.stubEnv("GIT_CONFIG_COUNT", "3")
     vi.stubEnv(
       "GIT_CONFIG_KEY_0",
-      `url.http://127.0.0.1:${git.port}/copy.insteadOf`,
+      `url.${join(directory, "mirrors", "example-org")}/.insteadOf`,
     )
-    vi.stubEnv(
-      "GIT_CONFIG_VALUE_0",
-      "https://github.com/example-org/mirrored-context",
-    )
+    vi.stubEnv("GIT_CONFIG_VALUE_0", "https://github.com/example-org/")
     vi.stubEnv("GIT_CONFIG_KEY_1", "http.extraHeader")
     vi.stubEnv("GIT_CONFIG_VALUE_1", "Authorization: Basic b3BlcmF0b3I=")
+    // A longer match than the first rewrite: Git would take it if the
+    // harness kept it, and send the credential to the server.
     vi.stubEnv(
       "GIT_CONFIG_KEY_2",
-      `url.http://operator:secret@127.0.0.1:${git.port}/context.insteadOf`,
+      `url.http://operator:secret@127.0.0.1:${git.port}/copy.insteadOf`,
     )
-    vi.stubEnv("GIT_CONFIG_VALUE_2", "https://github.com/example-org/")
+    vi.stubEnv(
+      "GIT_CONFIG_VALUE_2",
+      "https://github.com/example-org/mirrored-context",
+    )
     const before = git.requests.length
     try {
       const hydrated = await hydrate(new ModelCalls(MODEL_URL, 1), mirrored)
@@ -515,11 +524,7 @@ describe("the hydrate of the knowledge eval harness", () => {
     } finally {
       for (const [name, value] of Object.entries(saved)) vi.stubEnv(name, value)
     }
-    const paths = git.requests
-      .slice(before)
-      .map((request) => request.url.split("/")[1])
-    expect(paths.length).toBeGreaterThan(0)
-    expect(new Set(paths)).toEqual(new Set(["copy"]))
+    expect(git.requests.slice(before)).toEqual([])
     expect(authorizations).toEqual([])
   })
 
