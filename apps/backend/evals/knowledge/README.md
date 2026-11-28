@@ -351,7 +351,7 @@ factory eval knowledge:latency --repo CTXPIPE-CHECKOUT --out "$TMPDIR/knowledge-
 bun --env-file=.env.local evals/knowledge/cli.ts latency --out "$TMPDIR/knowledge-latency" [--runs 50] [--cap-usd 2]
 ```
 
-The time budget of a plane search (`timeBudgetMs`) must fit the latency of its model calls. This command measures them for a decision on the budget. It sends one fixed public question, and one call at a time, so that each latency is the latency of one request. The Jev measure goes through the real client: a Jev call with no answer after 700 ms sends a second copy of its request, as in production ([CTX-1590](https://linear.app/ctxpipe/issue/CTX-1590)). Each call goes only to a ZDR endpoint of a provider of the allowlist (ADR-068 decision 7, ADR-070). It measures only the endpoints of the allowed providers.
+The time budget of a plane search (`timeBudgetMs`) must fit the latency of its model calls. This command measures them for a decision on the budget. It sends one fixed public question, and one call at a time, so that each latency is the latency of one request. The decision-model measure goes through the real client, with the decision model of the settings (Jev on OpenRouter by default): a decision call with no answer after 700 ms sends a second copy of its request, as in production ([CTX-1590](https://linear.app/ctxpipe/issue/CTX-1590)). Each call to OpenRouter goes only to a ZDR endpoint of a provider of the allowlist (ADR-068 decision 7, ADR-070), and it measures only the endpoints of the allowed providers. A call to another decision provider (OpenAI or Gemini) gets no OpenRouter routing.
 
 | Measure | What it sends |
 | --- | --- |
@@ -359,7 +359,7 @@ The time budget of a plane search (`timeBudgetMs`) must fit the latency of its m
 | Plane query embedding, production request | The query embedding of the real client (`embedQuery`), with no pin, as production sends it: sorted by latency, in one attempt. |
 | Plane query embedding, pinned | The same request, pinned to one ZDR endpoint tag of the model (no fallback, one attempt), for each ZDR endpoint. The pin is for the measurement only: production pins no provider. |
 | Query embedding, other model | Each other text embedding model with a ZDR endpoint, with no pin, and pinned to each of its ZDR endpoints. |
-| Jev, layer judge | The request of the layer judge with 10 made-up candidates (at most 30 calls). |
+| Decision model, layer judge | The request of the layer judge with 10 made-up candidates (at most 30 calls), to the decision model of the settings. |
 
 It writes `latency.md` (for each measure: the calls, the errors, p50, p95, the maximum, the price of 1M input tokens, and the providers that answered) and `latency.json` (each sample) to `--out`. The default spend cap is $2. Exit codes: 0 done, 3 the spend cap stopped a call.
 

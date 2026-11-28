@@ -29,6 +29,8 @@ trustPolicyExclude:
 allowBuilds:
   '@ast-grep/cli': false
   '@forge/cli': false
+  '@google/genai': false
+  '@openrouter/sdk': false
   '@parcel/watcher': false
   cloudflared: false
   core-js: false
@@ -60,6 +62,9 @@ patchedDependencies:
   # a union of statuses (publishWhenNoTurnRuns) checks against each response. Upstream 1.6 infers the
   # request and response schemas itself, so the older inference hunks and the zod-to-openapi patch are gone.
   '@hono/zod-openapi@1.6.3': patches/@hono__zod-openapi@1.6.3.patch
+  # CTX-1733. The embedding adapter reads `usage` of each answer, and an OpenAI-compatible server (for example
+  # vLLM or LiteLLM) can send none: then it counts 0 tokens and keeps the vectors, instead of a TypeError.
+  '@tanstack/ai-openai@1.2.0': patches/@tanstack__ai-openai@1.2.0.patch
   # Temporary (ADR-044). Ticket 01, upstream PR pending: SSE readiness and completion, abort on dispose.
   # CTX-1061: resolve a prompt only at the session idle after its reply, because a late message update can show the reply finished before its text.
   # CTX-1322: beforePrompt, the caller's setup that runs while the server starts, and its system prompts.
@@ -67,6 +72,12 @@ patchedDependencies:
   # Upstream in 1.0, so no longer patched: assistant-only parts and the "pending" tool part (CTX-576), and the 1 s
   # teardown step (ticket 15, https://github.com/TanStack/ai/issues/1638, fixed in https://github.com/TanStack/ai/pull/1773).
   '@tanstack/ai-opencode@1.0.1': patches/@tanstack__ai-opencode@1.0.1.patch
+  # Permanent (CTX-1721; the CTO chose no upstream PR, 2026-11-26). Apply it again on each version bump.
+  # The decision adapter sends `modelOptions` (the OpenRouter routing block: ZDR, ADR-068 decision 7),
+  # uses `baseURL` (MODEL_PROVIDER_URL), and keeps the error body only on the error (`body`), not in its
+  # message: the message stays free of content, and only a fixed routing message reaches a span. It keeps `is_byok` of the usage
+  # (`isByok`), so that the cost of a bring-your-own-key call holds the provider charge (`gatewayCost`).
+  '@tanstack/ai-openrouter@1.1.2': patches/@tanstack__ai-openrouter@1.1.2.patch
   # @tanstack/ai 1.x imports fast-json-patch. Its package ships index.ts beside index.js, without the src/ that
   # index.ts imports, and tsx loads index.ts: every tsx run that reaches @tanstack/ai (src/db/migrate.ts in CI and
   # db:migrate, the tests that spawn `--import tsx`) fails with "Cannot find module './src/core'". The patch

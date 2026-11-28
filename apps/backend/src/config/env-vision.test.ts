@@ -9,11 +9,11 @@ const base = {
 }
 
 describe("parseEnv MODEL_VISION_NAME", () => {
-  it("gives the default vision model when the variable is unset or empty", () => {
-    expect(parseEnv(base).MODEL_VISION_NAME).toBe("openai/gpt-6.1-terra")
-    expect(parseEnv({ ...base, MODEL_VISION_NAME: "" }).MODEL_VISION_NAME).toBe(
-      "openai/gpt-6.1-terra",
-    )
+  it("gives no model when the variable is unset or empty: the model provider gives the default (imageTextModel)", () => {
+    expect(parseEnv(base).MODEL_VISION_NAME).toBeUndefined()
+    expect(
+      parseEnv({ ...base, MODEL_VISION_NAME: "" }).MODEL_VISION_NAME,
+    ).toBeUndefined()
   })
 
   it("gives the model of the variable, trimmed", () => {
@@ -25,7 +25,7 @@ describe("parseEnv MODEL_VISION_NAME", () => {
 
   it("refuses a value of only spaces", () => {
     expect(() => parseEnv({ ...base, MODEL_VISION_NAME: "   " })).toThrow(
-      "MODEL_VISION_NAME must name one OpenRouter model",
+      "MODEL_VISION_NAME must name one vision model",
     )
   })
 })
