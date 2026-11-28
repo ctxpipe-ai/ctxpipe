@@ -11,7 +11,7 @@ import { changesetProblem } from "../release/check-changeset-kinds.mjs"
 
 const root = fileURLToPath(new URL("../..", import.meta.url))
 
-// A workspace with one package and the repo's changeset config, changelog
+// A workspace with one package and the repo's changeset config, regroup
 // module and `ci:version` script. Then the real `changeset version` runs.
 function changelogAfterVersion(changesets, changelog = "# @fixture/a\n") {
   const dir = mkdtempSync(join(tmpdir(), "changelog-kinds-"))
@@ -59,7 +59,8 @@ test("changeset version writes the entries of a version in groups by kind, break
       "### Improvements",
       "",
       "- **Breaking:** Remove the `z` prop.",
-      "",
+      // The default changelog of Changesets indents a blank line too.
+      "  ",
       "  Upgrade: use `x`.",
       "",
       "- Synth is faster.",
@@ -90,6 +91,13 @@ test("a major bump is breaking, the older versions stay as they are, and a chang
 test("regroup keeps a published version of a package that the release does not bump", () => {
   const published = "# ctxpipe\n\n## 0.5.2\n\n### Patch Changes\n\n- abc1234: The CLI works.\n"
   assert.equal(regroup(published), published)
+})
+
+test("regroup keeps the commit of an entry and reads the tag after it", () => {
+  assert.equal(
+    regroup("# a\n\n## 1.0.1\n\n### Patch Changes\n\n- abc1234: fix!: The default changes.\n- def5678: feature: Add `x`.\n"),
+    "# a\n\n## 1.0.1\n\n### Features\n\n- def5678: Add `x`.\n\n### Bug fixes\n\n- **Breaking:** abc1234: The default changes.\n",
+  )
 })
 
 test("the guard rejects a changeset that names a package and has no kind", () => {

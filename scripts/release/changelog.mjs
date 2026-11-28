@@ -4,12 +4,12 @@
 // `feature: `, `improvement: ` or `fix: `. A `!` before the colon marks a
 // breaking change (`fix!: `), and a major bump is breaking too.
 //
-// Changesets calls the changelog functions below for each entry, and it puts
-// the entries under the headings of the bump (Major, Minor and Patch Changes).
-// The functions keep the kind in a comment on the entry. Then `regroup`
-// (run by `pnpm ci:version` after `changeset version`) puts the entries of the
-// newest version of each CHANGELOG.md in the groups Features, Improvements and
-// Bug fixes, with the breaking entries first.
+// The default changelog of Changesets writes each entry as
+// `- <commit>: <summary>` under the heading of its bump (Major, Minor and Patch
+// Changes). Then `regroup` (run by `pnpm ci:version` after `changeset version`)
+// reads the tag and the heading of each entry of the newest version of each
+// CHANGELOG.md. It puts the entries in the groups Features, Improvements and
+// Bug fixes, with the breaking entries first, and removes the tags.
 
 import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
@@ -30,69 +30,39 @@ export function parseKind(summary) {
   return { kind: match[1], breaking: match[2] === "!", text: summary.slice(match[0].length) }
 }
 
-// The comment that keeps the kind of an entry until `regroup` reads it.
-const markerPattern = /^- <!-- kind:(\w+)( breaking)? -->/
-
-function marker(kind, breaking) {
-  return `<!-- kind:${kind}${breaking ? " breaking" : ""} -->`
-}
-
-function entry(prefix, text) {
-  const [first, ...rest] = text.split("\n").map((line) => line.trimEnd())
-  return [`- ${prefix}${first}`, ...rest.map((line) => (line ? `  ${line}` : ""))].join("\n")
-}
-
-const changelogFunctions = {
-  getReleaseLine(changeset, type) {
-    // When the guard does not stop a changeset with no kind, its entry goes
-    // to "Other changes", so that it does not stop a release.
-    const parsed = parseKind(changeset.summary)
-    const commit = changeset.commit ? `${changeset.commit.slice(0, 7)}: ` : ""
-    if (!parsed) return entry(commit, changeset.summary)
-    return entry(`${marker(parsed.kind, parsed.breaking || type === "major")}${commit}`, parsed.text)
-  },
-  getDependencyReleaseLine(changesets, dependenciesUpdated) {
-    if (dependenciesUpdated.length === 0) return ""
-    return [
-      `- ${marker("improvement", false)}Updated dependencies`,
-      ...dependenciesUpdated.map((dependency) => `  - ${dependency.name}@${dependency.newVersion}`),
-    ].join("\n")
-  },
-}
-
-export default changelogFunctions
-
 // Puts the entries of the newest version of a CHANGELOG in the groups of their
-// kind. A version with no kind comment stays as it is: a published version, a
-// version that is grouped already, or a package that this release does not
-// bump. Thus a second run changes nothing.
+// kind. A version stays as it is when it has no bump heading (it is grouped
+// already) or no entry with a tag (a published version of a package that this
+// release does not bump). Thus a second run changes nothing.
 export function regroup(changelog) {
   const start = changelog.search(/^## /m)
   if (start === -1) return changelog
-  const nextVersion = changelog.slice(start + 3).search(/^## /m)
-  const end = nextVersion === -1 ? changelog.length : start + 3 + nextVersion
+  const nextVersion = changelog.slice(start + "## ".length).search(/^## /m)
+  const end = nextVersion === -1 ? changelog.length : start + "## ".length + nextVersion
   const lines = changelog.slice(start, end).trimEnd().split("\n")
-  if (!lines.some((line) => markerPattern.test(line))) return changelog
 
   const entries = []
+  let bump = null
   for (const line of lines.slice(1)) {
-    if (line.startsWith("- ")) entries.push([line])
-    else if (!line.startsWith("### ") && entries.length > 0) entries.at(-1).push(line)
+    const heading = /^### (Major|Minor|Patch) Changes$/.exec(line)
+    if (heading) bump = heading[1]
+    else if (line.startsWith("- ")) entries.push({ bump, lines: [line] })
+    else if (entries.length > 0) entries.at(-1).lines.push(line)
   }
-  const byKind = new Map([...groups.map(([kind]) => [kind, []]), ["other", []]])
+  const byKind = new Map([...groups, ["other"]].map(([kind]) => [kind, []]))
   for (const item of entries) {
-    const text = item.join("\n").trimEnd()
-    const match = markerPattern.exec(text)
-    if (!match) {
+    const text = item.lines.join("\n").trimEnd()
+    // The default changelog writes the short commit before the summary.
+    const [, commit = "", summary] = /^- ([0-9a-f]{7,40}: )?([\s\S]*)$/.exec(text)
+    const parsed = parseKind(summary)
+    if (!parsed) {
       byKind.get("other").push({ breaking: false, text })
       continue
     }
-    const body = text.slice(match[0].length)
-    byKind.get(match[1]).push({
-      breaking: Boolean(match[2]),
-      text: `- ${match[2] ? "**Breaking:** " : ""}${body}`,
-    })
+    const breaking = parsed.breaking || item.bump === "Major"
+    byKind.get(parsed.kind).push({ breaking, text: `- ${breaking ? "**Breaking:** " : ""}${commit}${parsed.text}` })
   }
+  if (!entries.some((item) => item.bump) || byKind.get("other").length === entries.length) return changelog
 
   const sections = [...groups, ["other", "Other changes"]]
     .map(([kind, heading]) => {

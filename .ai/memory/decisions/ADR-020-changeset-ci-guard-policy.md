@@ -34,7 +34,8 @@ Changesets’ `status` command only fails when **versionable workspace packages*
    - The tag is in the summary because Changesets keeps the summary text as it is. The front matter holds only package names and bump levels. With `pnpm changeset`, type the tag at the start of the summary prompt.
    - An empty changeset (item 5) has no kind.
    - The changeset guard runs [`scripts/release/check-changeset-kinds.mjs`](../../scripts/release/check-changeset-kinds.mjs) on each changeset that the PR adds or changes. It fails for a changeset that names a package and has no kind.
-   - The changelog function [`scripts/release/changelog.mjs`](../../scripts/release/changelog.mjs) (in `.changeset/config.json`) keeps the kind of each entry. Changesets puts the entries under the headings of the bump, so `pnpm ci:version` runs `changeset version` and then the regroup step of the same module. That step writes the newest version of each package CHANGELOG in the three groups. An entry with no kind goes to "Other changes", so that it does not stop a release.
+   - The default changelog of Changesets writes each entry with its tag under the heading of its bump. Thus `pnpm ci:version` runs `changeset version` and then the regroup step [`scripts/release/changelog.mjs`](../../scripts/release/changelog.mjs). That step reads the tag and the bump heading of each entry, and writes the newest version of each package CHANGELOG in the three groups, with no tags. An entry with no kind goes to "Other changes", so that it does not stop a release.
+   - The snapshot release (`ci:prerelease`) does not regroup. Its CHANGELOG is not committed, and the npm packages do not hold CHANGELOG.md (`files` in `package.json`).
 
 ## Consequences
 
@@ -49,6 +50,7 @@ Changesets’ `status` command only fails when **versionable workspace packages*
 - **`privatePackages.version: false` + always run `status`** — Rejected; app-only PRs would pass without any changeset.
 - **Changeset bot only** — Rejected as sole gate; team wanted a hard CI failure on `main` PRs.
 - **Kind in the front matter** (item 7) — Rejected. Changesets reads each front matter line as a package and a bump level, and it fails on another key.
+- **A custom changelog function** (item 7) — Rejected. Changesets calls it for one entry at a time under the fixed bump headings, so a regroup step is necessary anyway. A second format for the kind gives no value.
 - **Kind from the bump level** (item 7) — Rejected. A patch can be a feature or a fix, so the bump level does not give the kind.
 
 ## Notes
