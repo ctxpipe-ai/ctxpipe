@@ -3,7 +3,6 @@ import { readFile } from "node:fs/promises"
 import { z } from "zod"
 
 import { workspaceRootPathSchema } from "../../src/domain/workspaces/root-path.js"
-import { POSITION_STATUSES } from "../../src/retrieval/jev/disagreement.js"
 
 /*
  * The question set of the knowledge-plane evals (ADR-069 decision 5),
@@ -57,6 +56,18 @@ const corpusSchema = z.strictObject({
   workspace: id,
 })
 
+/**
+ * The status of an expected position: a label of the data, for the metric
+ * of the disagreements shown. The product gives no status (ADR-068
+ * decision 4).
+ */
+export const POSITION_STATUSES = [
+  "current",
+  "superseded",
+  "disputed",
+  "scoped",
+] as const
+
 const positionSchema = z.strictObject({
   refs: z.array(path).min(1),
   status: z.enum(POSITION_STATUSES),
@@ -76,8 +87,6 @@ export const questionSchema = z.strictObject({
    * the traversal recall and, with `positions`, the positions.
    */
   seeds: z.array(path).min(1).max(10).optional(),
-  /** The time of the question, for a `time` question. */
-  validAt: z.iso.datetime({ offset: true }).optional(),
   /** The expected positions of a `disagreement` question. */
   positions: z.array(positionSchema).optional(),
   /**

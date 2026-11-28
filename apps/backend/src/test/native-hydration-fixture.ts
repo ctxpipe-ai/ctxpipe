@@ -38,6 +38,8 @@ import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
 import { knowledgeProjection } from "../openworkflow/workflows/knowledge-projection.js"
 import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { repositoryIndex } from "../openworkflow/workflows/repository-index.js"
+import { workspaceCaseMerge } from "../openworkflow/workflows/workspace-case-merge.js"
+import { workspaceCaseRepair } from "../openworkflow/workflows/workspace-case-repair.js"
 import { workspaceHydrate } from "../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceIndex } from "../openworkflow/workflows/workspace-index.js"
 import { workspaceTipCheck } from "../openworkflow/workflows/workspace-tip-check.js"
@@ -72,6 +74,13 @@ type NativeHydrationOptions = {
         }) => { text: string } | { tool: string; args: Record<string, unknown> }
       }
   count?: number
+  /**
+   * The units that the hydrate makes, when it is not one for each file: two
+   * paths that differ only in case give one unit (CTX-1697).
+   */
+  units?: number
+  /** The files that the hydrate skips, for example front matter that is not valid. */
+  skipped?: number
   /** The Workspace root folder (CTX-709); the repository root when absent. */
   rootPath?: string
   traceGitCommands?: boolean
@@ -721,6 +730,10 @@ async function createNativeHydrationFixture(
   if (options.knowledgePlane) {
     runner.implementWorkflow(knowledgeProjection.spec, knowledgeProjection.fn)
     runner.implementWorkflow(knowledgePurge.spec, knowledgePurge.fn)
+    // The tip check queues the case duplicate repair (CTX-1697) in the
+    // namespace of the app, which is the namespace of this worker here.
+    runner.implementWorkflow(workspaceCaseRepair.spec, workspaceCaseRepair.fn)
+    runner.implementWorkflow(workspaceCaseMerge.spec, workspaceCaseMerge.fn)
   }
   const worker = runner.newWorker({ concurrency: 2 })
   const gitTrace = join(tmpdir(), `ctxpipe-hydration-trace-${id}.jsonl`)
@@ -766,6 +779,15 @@ async function createNativeHydrationFixture(
     })())
   try {
     git("init", "-b", "main")
+    // The bare remote and the git config of the fixture live in this work
+    // tree. Without the exclude, each `git add -A` of a test walks the bare
+    // remote, and commits its object files. A push to the remote can start a
+    // detached `git gc --auto`, which deletes loose objects while such a walk
+    // runs ("unable to stat 'remote.git/objects/...'").
+    writeFileSync(
+      join(directory, ".git", "info", "exclude"),
+      "/remote.git/\n/fixture-git-config\n",
+    )
     git("config", "user.name", "Contract")
     git("config", "user.email", "contract@example.test")
     const expected =
@@ -998,8 +1020,8 @@ async function createNativeHydrationFixture(
         // The 7,000-file tree takes about 30 s on a laptop and more on a CI runner.
         expect(await handle.result({ timeoutMs: 120_000 })).toMatchObject({
           hydrated: true,
-          units: count,
-          skipped: 0,
+          units: options.units ?? count,
+          skipped: options.skipped ?? 0,
         })
         const run = await backend.getWorkflowRun({
           workflowRunId: handle.workflowRun.id,

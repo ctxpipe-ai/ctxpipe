@@ -27,7 +27,6 @@ import {
   readyKnowledgeHeads,
 } from "../../src/models/knowledge-state.js"
 import { getWorkspaceById } from "../../src/models/workspaces.js"
-import { POSITION_STATUSES } from "../../src/retrieval/jev/disagreement.js"
 import { type Dataset, datasetSchema, type Question } from "./dataset.js"
 import {
   callCountsSchema,
@@ -49,7 +48,8 @@ import {
 /**
  * The two arms (a CTO decision): the baseline, which is the old stack, and
  * the knowledge plane. Only the plane has Jev's p(answers) as its score and
- * gives positions. The old stack is gone (CTX-1713): the baseline arm comes
+ * gives the claims between the top results. The old stack is gone
+ * (CTX-1713): the baseline arm comes
  * only from the stored answers of an earlier run (`--baseline-from`), and a
  * run with none has the plane only.
  */
@@ -168,11 +168,18 @@ const armAnswerSchema = z.object({
          * CTX-1518.
          */
         hubs: z.array(z.string()).optional(),
-        positions: z
+        /**
+         * The claims between the top results (ADR-068 decision 4). Absent
+         * in a run from before CTX-1720, which gave positions.
+         */
+        claims: z
           .array(
             z.object({
-              refs: z.array(z.string()),
-              status: z.enum(POSITION_STATUSES),
+              from: z.string(),
+              to: z.string(),
+              predicate: z.string(),
+              by: z.enum(["edge", "reading"]),
+              confidence: z.number(),
             }),
           )
           .optional(),
@@ -376,7 +383,6 @@ export async function runEval(input: {
   questions: readonly Question[]
   targets: Targets
   calls: ModelCalls
-  now: Date
   /** The quiet time before the first call of each kind of each arm. */
   quietMs: number
   /** The stored answers of the old stack, by question id. */
@@ -385,7 +391,7 @@ export async function runEval(input: {
   answers: ArmAnswer[]
   projectionVersions: Record<string, string>
 }> {
-  const { calls, now } = input
+  const { calls } = input
   const workspaces = await resolveWorkspaces(input.dataset, input.targets)
   const projectionVersions = Object.fromEntries(
     [...workspaces].map(([corpus, target]) => [
@@ -404,7 +410,7 @@ export async function runEval(input: {
       heads: new Map([[target.workspace.id, target.head]]),
     })
     calls.begin("plane", question.id)
-    const answer = await ask(reader, question, target, now, quiet)
+    const answer = await ask(reader, question, target, quiet)
     await calls.settle()
     const counts = calls.end()
     if (calls.stopped) return { answers, projectionVersions }
@@ -453,10 +459,8 @@ async function ask(
   reader: ReturnType<typeof planeKnowledgeReader>,
   question: Question,
   target: EvalTarget,
-  now: Date,
   quiet: ReturnType<typeof quietTimer>,
 ): Promise<Pick<ArmAnswer, "search" | "related">> {
-  const validAt = question.validAt ? new Date(question.validAt) : undefined
   let quietBefore = await quiet.before("plane search")
   let started = performance.now()
   let search: ArmAnswer["search"]
@@ -467,8 +471,6 @@ async function ask(
       query: question.text,
       // The most that a search gives: search recall@50 reads all of it.
       limit: 50,
-      ...(validAt ? { validAt } : {}),
-      now,
     })
     const latencyMs = performance.now() - started
     quiet.after()
@@ -508,12 +510,10 @@ async function ask(
         workspace: target.workspace.slug,
         seeds: question.seeds,
         query: question.text,
-        validAt: (validAt ?? now).toISOString(),
         // A seed can hold one of the positions. The traversal recall
         // counts only the gold documents that are not seeds.
         includeSeeds: true,
       }),
-      now,
     })
     const latencyMs = performance.now() - started
     quiet.after()
@@ -523,12 +523,17 @@ async function ask(
       hubs: ranking.results
         .map((result) => result.ref)
         .filter((ref) => target.hubs.has(ref)),
-      ...(ranking.positions
+      ...(ranking.claims
         ? {
-            positions: ranking.positions.map(({ refs, status }) => ({
-              refs,
-              status,
-            })),
+            claims: ranking.claims.map(
+              ({ from, to, predicate, by, confidence }) => ({
+                from,
+                to,
+                predicate,
+                by,
+                confidence,
+              }),
+            ),
           }
         : {}),
       ...(ranking.partialReason

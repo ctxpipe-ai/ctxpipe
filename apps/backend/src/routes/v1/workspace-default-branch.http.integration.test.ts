@@ -83,7 +83,5 @@ describe("Default branch in the Workspace list (Postgres)", () => {
         body.items.map((item) => [item.slug, item.defaultBranch]),
       ),
     ).toEqual({ "trunk-based": "trunk", new: null })
-    // The knowledge plane serves each org: the list has no flag of it.
-    expect(body).not.toHaveProperty("knowledgePlane")
   })
 })

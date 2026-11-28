@@ -5,6 +5,7 @@ exports[`the knowledge reader seam > the output of both tools keeps its shape 1`
   "hits": [
     {
       "claims": "string",
+      "createdAt": "string",
       "endLine": "number",
       "kind": "string",
       "ref": "string",
@@ -27,31 +28,23 @@ exports[`the knowledge reader seam > the output of both tools keeps its shape 1`
 
 exports[`the knowledge reader seam > the output of both tools keeps its shape 2`] = `
 {
+  "claims": [
+    {
+      "by": "string",
+      "confidence": "number",
+      "from": "string",
+      "predicate": "string",
+      "to": "string",
+    },
+  ],
   "explored": {
     "edges": "number",
     "nodes": "number",
   },
   "partial": "boolean",
-  "positions": [
-    {
-      "against": [
-        {
-          "label": "string",
-          "position": "number",
-        },
-      ],
-      "reason": {
-        "by": "string",
-        "rule": "string",
-      },
-      "refs": [
-        "string",
-      ],
-      "status": "string",
-    },
-  ],
   "results": [
     {
+      "createdAt": "string",
       "depth": "number",
       "kind": "string",
       "path": [
@@ -65,6 +58,7 @@ exports[`the knowledge reader seam > the output of both tools keeps its shape 2`
       "ref": "string",
       "score": "number",
       "source": "string",
+      "sourceType": "string",
       "summary": "string",
       "title": "string",
       "updatedAt": "string",

@@ -36,6 +36,7 @@ import {
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
 import { workspaceHttpApp } from "../../test/workspace-http-fixture.js"
+import { hydrateUnitsToProjectionClaims } from "./hydrate.js"
 
 it(
   "hydrates 0 committed native Git files without reading uncommitted replacements",
@@ -75,6 +76,94 @@ it(
         )
       })
     }),
+)
+
+it(
+  "hydrates one unit for two paths that differ only in case, and a link to the other copy goes to it (CTX-1697)",
+  { timeout: 60_000 },
+  async () =>
+    withNativeHydrationFixture(
+      {
+        files: [
+          {
+            path: "knowledge/services/Billing.md",
+            body: "# Billing\n\nThe mixed-case copy.\n",
+          },
+          {
+            path: "knowledge/services/billing.md",
+            body: "# Billing\n\nThe canonical copy.\n",
+          },
+          {
+            path: "knowledge/guides/deploy.md",
+            body: "# Deploy\n\nDeploy [billing](../services/Billing.md) first.\n",
+          },
+        ],
+        units: 2,
+      },
+      async (f) => {
+        await f.publish()
+        await withOrgIdContext(f.org, async () => {
+          const { units } = await listWorkspaceKnowledgeUnits(f.workspaceId)
+          // One commit gives both copies the same time: the canonical
+          // lowercase path wins.
+          expect(units.map((unit) => unit.path)).toEqual([
+            "knowledge/guides/deploy.md",
+            "knowledge/services/billing.md",
+          ])
+          const billing = units.find(
+            (unit) => unit.path === "knowledge/services/billing.md",
+          )
+          expect(
+            hydrateUnitsToProjectionClaims(
+              units.map((unit) => ({
+                ...unit,
+                title: null,
+                source: "authored",
+                updatedAt: null,
+              })),
+            ).map((claim) => claim.objectId),
+          ).toEqual([billing?.servingId])
+        })
+      },
+    ),
+)
+
+it(
+  "shows the valid copy when the other copy of a path that differs only in case has front matter that is not valid (CTX-1697)",
+  { timeout: 60_000 },
+  async () =>
+    withNativeHydrationFixture(
+      {
+        files: [
+          {
+            path: "knowledge/services/billing.md",
+            body: "---\nkind: [\n---\n# Billing\n",
+          },
+          {
+            path: "knowledge/services/Billing.md",
+            body: "# Billing\n\nThe valid copy.\n",
+          },
+        ],
+        units: 1,
+        skipped: 1,
+      },
+      async (f) => {
+        await f.publish()
+        await withOrgIdContext(f.org, async () => {
+          expect(
+            (await listWorkspaceKnowledgeUnits(f.workspaceId)).units.map(
+              (unit) => unit.path,
+            ),
+          ).toEqual(["knowledge/services/Billing.md"])
+          // The skip is the front matter. A hidden copy is no skip.
+          expect(
+            (await getWorkspaceById(f.workspaceId))?.hydratePhases?.skipped,
+          ).toEqual([
+            { path: "knowledge/services/billing.md", reason: "malformed" },
+          ])
+        })
+      },
+    ),
 )
 
 it(

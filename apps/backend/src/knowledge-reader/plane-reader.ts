@@ -3,6 +3,7 @@ import {
   CONNECTOR_MIRROR_ROOTS,
   connectorMirrorRoot,
 } from "../domain/codeIngestion/connectorMirrorPaths.js"
+import { foldPath } from "../domain/workspaces/case-duplicates.js"
 import {
   FROM_SOURCE_PREDICATE,
   kindKey,
@@ -11,7 +12,7 @@ import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
 import {
   RANKED_LIMIT,
   type Ranking,
-  type RelatedPosition,
+  type RelatedClaim,
   type RelatedResult,
   round,
   unknownRefError,
@@ -27,12 +28,12 @@ import {
   type FrontierRelation,
   type KnowledgeDocument,
   type KnowledgeReadScope,
-  type KnowledgeRelation,
   type KnowledgeStore,
 } from "../knowledge-store/knowledge-store.js"
 import { isRetryableFetchFailure } from "../lib/withTransientHttpRetry.js"
 import { truncateText } from "../mcp/framework/budget.js"
 import { checkPath } from "../mcp/framework/refs.js"
+import { documentTimesOutput } from "../mcp/framework/schemas.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { embedQuery } from "../retrieval/embeddings/textEmbeddings.js"
@@ -41,8 +42,7 @@ import {
   askDisagreementFacts,
   type DisagreementFacts,
   type EvidenceItem,
-  isValidAt,
-  resolveDisagreements,
+  readDisagreements,
 } from "../retrieval/jev/disagreement.js"
 import { BudgetSpentError } from "./failure.js"
 import type {
@@ -60,7 +60,6 @@ import {
   callTimeLimitMs,
   evidenceText,
   isBudgetSpent,
-  jevMeta,
   judge,
   ORCHESTRATOR_DEFAULTS,
   retrievalDeadline,
@@ -116,9 +115,7 @@ export function planeKnowledgeReader(input: {
         // a 429, a 5xx or a network error ends the budget, and the call
         // returns partial, as when the budget ends.
         if (isRetryableFetchFailure(error))
-          throw new BudgetSpentError("The query embedding failed", {
-            cause: error,
-          })
+          throw new BudgetSpentError("The query embedding failed")
         throw error
       }
     })
@@ -216,9 +213,9 @@ function queryTerms(query: string): string[] {
 
 /**
  * `search_knowledge` and the chat search: the hybrid search, then layer 0
- * (Jev orders the hits by p(answers)). A hit that is not valid at `validAt`
- * (or now) comes after the valid hits. When Jev fails, the hits keep the
- * search order and the result says `judge_unavailable`. When the time
+ * (Jev orders the hits by p(answers)). No time filters or orders the hits:
+ * an agent sees the times of each hit and judges them (CTX-1710). When Jev
+ * fails, the hits keep the search order and the result says `judge_unavailable`. When the time
  * budget ends during the judge, they keep the search order and the result
  * says `total_timeout`; when it ends before the search ends, there are no
  * hits.
@@ -231,7 +228,6 @@ async function search(
 ): Promise<SearchResult> {
   const query = request.query.trim()
   if (!query || request.workspaceIds.length === 0) return { hits: [] }
-  const queryTime = request.validAt ?? request.now ?? new Date()
   const deadline = retrievalDeadline()
   const store = knowledgeStore()
   // The store applies each filter before it cuts the candidates. With no
@@ -253,8 +249,7 @@ async function search(
           kinds: request.kinds ? [...request.kinds] : undefined,
           pathPrefix: request.pathPrefix,
           sources: request.sources ? [...request.sources] : undefined,
-          observedAfter: request.updatedAfter ?? null,
-          validAt: request.validAt ?? null,
+          updatedAfter: request.updatedAfter ?? null,
           chunksPerDocument: ORCHESTRATOR_DEFAULTS.evidenceChunks,
           neighbors: {
             from: ORCHESTRATOR_DEFAULTS.searchNeighborsFrom,
@@ -290,7 +285,6 @@ async function search(
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
-        request.validAt ?? null,
         "out",
       ),
     ).catch((error: unknown) => {
@@ -300,21 +294,22 @@ async function search(
   ])
   const claimsOf = claimsByDocument(relations)
   const hits = found.flatMap(
-    (hit, index): (KnowledgeHit & { order: number; valid: boolean })[] => {
+    (hit, index): (KnowledgeHit & { order: number })[] => {
       const chunk = hit.chunks[0]
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
       return [
         {
           order: index,
-          valid: isValidAt(hit.document, queryTime),
           workspaceId: hit.workspaceId,
           unitId: hit.document.docKey,
           path: hit.document.path,
           kind: hit.document.kind || null,
           title: hit.document.title || null,
           source: sourceOf(hit.document),
-          updatedAt: hit.document.observedAt,
+          createdAt: hit.document.createdAt,
+          updatedAt: hit.document.updatedAt,
+          expiresAt: hit.document.expiresAt,
           projectionSha: sha,
           startLine: chunk.startLine,
           endLine: chunk.endLine,
@@ -325,19 +320,10 @@ async function search(
       ]
     },
   )
-  // The valid hits first: the validity reaches the order through code, not
-  // through Jev. Then Jev's order, with the search order between equal
-  // probabilities.
-  hits.sort(
-    (a, b) =>
-      Number(b.valid) - Number(a.valid) ||
-      b.score - a.score ||
-      a.order - b.order,
-  )
+  // Jev's order, with the search order between equal probabilities.
+  hits.sort((a, b) => b.score - a.score || a.order - b.order)
   return {
-    hits: hits
-      .slice(0, limit)
-      .map(({ order: _order, valid: _valid, ...hit }) => hit),
+    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
 }
@@ -373,13 +359,13 @@ function claimsByDocument(
  * setting (a seed only with `includeSeeds`), or a step: a document on the
  * "why" path of such a result, or one with p(explore) of at least the
  * `exploreAt` setting (not a seed); p(answers) is its score. Then the
- * disagreement step gives the positions of the top results that answer
- * (ADR-068 decision 4). When the time budget ends, the result is partial,
- * with `total_timeout` and no positions. When Jev fails, the call fails
- * with `judge_unavailable`.
+ * claims between the top results that answer: their stored relations, and
+ * the readings of the disagreement step (ADR-068 decision 4). When the time
+ * budget ends, the result is partial, with `total_timeout` and no claims.
+ * When Jev fails, the call fails with `judge_unavailable`.
  */
 async function related(
-  { workspace, input, now }: RelatedRequest,
+  { workspace, input }: RelatedRequest,
   scope: KnowledgeReadScope,
   embed: (orgId: string, text: string) => Promise<number[]>,
 ): Promise<Ranking> {
@@ -406,20 +392,11 @@ async function related(
     ),
     minConfidence: input.minConfidence,
     maxFanOut: input.maxFanOut,
-    validAt: input.validBetween ? null : new Date(input.validAt ?? Date.now()),
-    ...(input.validBetween
-      ? {
-          validBetween: {
-            from: new Date(input.validBetween.from),
-            to: new Date(input.validBetween.to),
-          },
-        }
-      : {}),
   }
   // The seeds are the first frontier, so their relations need no vector and
   // no judge: the read starts with the query embedding (CTX-1535).
   const seedRelations = beforeDeadline(deadline, () =>
-    store.readFrontier(scope, seedRefs, walk.validAt),
+    store.readFrontier(scope, seedRefs),
   )
   // The traversal awaits it; a call that ends before (an unknown seed, the
   // end of the budget) must not leave an unhandled rejection.
@@ -452,22 +429,29 @@ async function related(
     }
   }
   const seeds = evidence.filter((item) => item.document.status === "active")
+  // A seed of a copy that the view hides reads as the copy that it shows,
+  // whose path differs only in case (CTX-1697).
   const unknown = paths.filter(
-    (path) => !seeds.some((seed) => seed.document.path === path),
+    (path) =>
+      !seeds.some((seed) => foldPath(seed.document.path) === foldPath(path)),
   )
   if (unknown.length > 0) throw unknownRefError(unknown)
   let traversal: Awaited<ReturnType<typeof traverse>>
   let results: TraversalNode[]
-  let positions: RelatedPosition[] | undefined
+  let claims: RelatedClaim[] | undefined
   const keepsKind = kindFilter(input)
   // A document that can be a result: not a seed (unless `includeSeeds`),
   // and of a kind that the call keeps.
   const canAnswer = (node: TraversalNode) =>
     (node.depth > 0 || input.includeSeeds) && keepsKind(node)
   const { disagreementItems } = ORCHESTRATOR_DEFAULTS
-  // The facts of the disagreement step, asked with the judge of the last
-  // layer: see `onLastLayer` below.
+  // The facts of the disagreement step and the relations between the top
+  // results, asked with the judge of the last layer: see `onLastLayer`
+  // below.
   let earlyFacts: Promise<DisagreementFacts> | undefined
+  let earlyRelations: Promise<FrontierRelation[]> | undefined
+  const readRelations = (nodes: readonly TraversalNode[]) =>
+    relationsBetween(store, scope, nodes, deadline)
   try {
     traversal = await traverse({
       store,
@@ -497,23 +481,23 @@ async function related(
           ...answerNodes(judged, canAnswer).slice(0, disagreementItems),
           ...pending.filter(canAnswer),
         ]
-        if (possible.length > 0 && possible.length <= disagreementItems)
+        if (possible.length > 0 && possible.length <= disagreementItems) {
           earlyFacts = askFacts(question, possible, deadline)
+          earlyRelations = readRelations(possible)
+        }
       },
     })
     const answers = answerNodes(traversal.nodes, canAnswer)
     results = withSteps(answers, traversal.nodes, keepsKind)
     const top = answers.slice(0, disagreementItems)
     if (top.length > 0 && !traversal.partialReason)
-      positions = await disagreementPositions(
-        question,
+      claims = await topClaims(
         top,
-        traversal.relations,
-        now,
         deadline,
         earlyFacts ?? askFacts(question, top, deadline),
+        earlyRelations ?? readRelations(top),
       ).catch((error: unknown) => {
-        // The end of the budget gives the ranking with no positions.
+        // The end of the budget gives the ranking with no claims.
         if (!isBudgetSpent(error, deadline)) throw error
         traversal.partialReason = "total_timeout"
         return undefined
@@ -528,7 +512,7 @@ async function related(
   }
   return {
     results: results.map(relatedResult),
-    ...(positions ? { positions } : {}),
+    ...(claims ? { claims } : {}),
     explored: traversal.explored,
     partial: traversal.partialReason !== undefined,
     ...(traversal.partialReason
@@ -546,27 +530,19 @@ async function related(
  * no relation to the code or the design that it is about, and a code
  * document has no relation to the issues about it. The search of the store
  * with no query terms orders only by vector, and it needs no model call.
- * The bridge follows no relation, so a walk of named predicates, of one
- * direction or of a time window has no bridge.
+ * The bridge follows no relation, so a walk of named predicates or of one
+ * direction has no bridge.
  */
 function bridgeDocuments(
   store: KnowledgeStore,
   scope: KnowledgeReadScope,
   vector: number[],
   seeds: readonly string[],
-  walk: Pick<
-    WalkFilter,
-    "direction" | "predicates" | "validAt" | "validBetween"
-  >,
+  walk: Pick<WalkFilter, "direction" | "predicates">,
   deadline: number,
 ): Promise<{ ref: DocumentRef; document: KnowledgeDocument }[]> {
   const items = ORCHESTRATOR_DEFAULTS.bridgeItems
-  if (
-    items <= 0 ||
-    walk.direction !== "both" ||
-    walk.predicates ||
-    walk.validBetween
-  )
+  if (items <= 0 || walk.direction !== "both" || walk.predicates)
     return Promise.resolve([])
   const seedSources = new Set(seeds.map((path) => sourceOf({ path })))
   const sources = [...CONNECTOR_MIRROR_ROOTS, AUTHORED].filter(
@@ -579,7 +555,6 @@ function bridgeDocuments(
       vector,
       terms: [],
       sources,
-      validAt: walk.validAt,
       chunksPerDocument: 1,
     }),
   ).then((hits) =>
@@ -678,13 +653,12 @@ function byScore(a: TraversalNode, b: TraversalNode): number {
   )
 }
 
-/** A judged document as an item of the disagreement step. */
-function evidenceItem({ ref, document, text }: TraversalNode): EvidenceItem {
-  return {
-    id: documentId(ref),
-    passage: text,
-    meta: { ...jevMeta(document), documentKey: document.docKey },
-  }
+/**
+ * A judged document as an item of the disagreement step. Its path is its
+ * id: the documents of one call are in one Workspace.
+ */
+function evidenceItem({ document, text }: TraversalNode): EvidenceItem {
+  return { id: document.path, passage: text }
 }
 
 /**
@@ -709,54 +683,83 @@ function askFacts(
 }
 
 /**
- * The disagreement step of ADR-068 decision 4 on the top results: the
- * positions, each with its refs, its status, the reason of the status, and
- * the positions that it contradicts or updates. `facts` are the facts of a
- * set of documents that holds the top results (`askFacts`). A Jev failure
- * throws its `JevError`.
+ * The out-relations of `nodes`, read before `deadline`. No time filters
+ * them: each claim shows its `validFrom` and `validTo` (CTX-1710). Each relation between two of the nodes is an
+ * out-relation of one of them, so fewer than two nodes need no read. The
+ * caller awaits the result later, so a failure is not an unhandled
+ * rejection until then.
  */
-async function disagreementPositions(
-  question: string,
+function relationsBetween(
+  store: KnowledgeStore,
+  scope: KnowledgeReadScope,
+  nodes: readonly TraversalNode[],
+  deadline: number,
+): Promise<FrontierRelation[]> {
+  if (nodes.length < 2) return Promise.resolve([])
+  const relations = beforeDeadline(deadline, () =>
+    store.readFrontier(
+      scope,
+      nodes.map(({ ref }) => ref),
+      "out",
+    ),
+  )
+  relations.catch(() => {})
+  return relations
+}
+
+/**
+ * The claims between the `top` results (ADR-068 decision 4): each stored
+ * relation from one top result to another, then the readings of the
+ * disagreement step. `facts` are the facts, and `relations` the
+ * out-relations, of a set of documents that holds the top results
+ * (`askFacts`, `relationsBetween`). A Jev failure throws its `JevError`.
+ */
+async function topClaims(
   top: readonly TraversalNode[],
-  relations: readonly KnowledgeRelation[],
-  queryTime: Date,
   deadline: number,
   facts: Promise<DisagreementFacts>,
-): Promise<RelatedPosition[]> {
+  relations: Promise<readonly FrontierRelation[]>,
+): Promise<RelatedClaim[]> {
   const { sameAt, disagreeAt, replacesAt, scopedAt } = ORCHESTRATOR_DEFAULTS
-  const items = top.map(evidenceItem)
   const pathOf = new Map(
-    items.map((item, index) => [item.id, top[index]?.document.path ?? ""]),
+    top.map(({ document }) => [document.docKey, document.path]),
   )
-  const resolution = await beforeDeadline(deadline, async () =>
-    resolveDisagreements({
-      question,
-      queryTime,
-      thresholds: { sameAt, disagreeAt, replacesAt, scopedAt },
-      items,
-      facts: await facts,
-      relations,
-    }),
-  )
-  return resolution.positions.map((position, index) => ({
-    refs: position.itemIds.map((id) => pathOf.get(id) ?? ""),
-    status: position.status,
-    reason: position.reason,
-    against: resolution.pairs
-      .flatMap(({ positions: [a, b], label }) => {
-        if (label !== "contradicts" && label !== "updates") return []
-        if (a === index) return [{ position: b, label }]
-        if (b === index) return [{ position: a, label }]
-        return []
-      })
-      .filter(
-        (entry, at, all) =>
-          all.findIndex(
-            (other) =>
-              other.position === entry.position && other.label === entry.label,
-          ) === at,
-      ),
-  }))
+  // A frontier read can give one relation more than one time (one row for
+  // each chunk), so equal claims are kept once.
+  const edges = new Map<string, RelatedClaim>()
+  for (const { relation, statedConfidence } of await beforeDeadline(
+    deadline,
+    () => relations,
+  )) {
+    const from = pathOf.get(relation.srcDoc)
+    const to = pathOf.get(relation.dstDoc)
+    if (from === undefined || to === undefined || from === to) continue
+    const claim: RelatedClaim = {
+      from,
+      to,
+      predicate: relation.predicate,
+      by: "edge",
+      source: relation.source,
+      validFrom: relation.validFrom?.toISOString() ?? null,
+      validTo: relation.validTo?.toISOString() ?? null,
+      // The confidence of the file, not the weight of the walk (CTX-1720).
+      confidence: round(statedConfidence),
+    }
+    edges.set(JSON.stringify(claim), claim)
+  }
+  const readings = readDisagreements({
+    items: top.map(evidenceItem),
+    facts: await beforeDeadline(deadline, () => facts),
+    thresholds: { sameAt, disagreeAt, replacesAt, scopedAt },
+  })
+  return [
+    ...edges.values(),
+    ...readings.map((reading): RelatedClaim => ({
+      ...reading,
+      by: "reading",
+      confidence: round(reading.confidence),
+    })),
+  ]
 }
 
 /** One result, with its "why" path: the parent chain from a seed. */
@@ -775,7 +778,8 @@ function relatedResult(node: TraversalNode): RelatedResult {
     title: document.title || null,
     kind: document.kind || null,
     source: sourceOf(document),
-    updatedAt: document.observedAt.toISOString(),
+    ...(document.sourceType ? { sourceType: document.sourceType } : {}),
+    ...documentTimesOutput(document),
     ...(document.summary
       ? { summary: truncateText(document.summary, 200) }
       : {}),
@@ -825,7 +829,6 @@ async function expand(
     const relations = await store.readFrontier(
       scope,
       frontier.map((docKey) => ({ workspaceId, docKey })),
-      new Date(),
     )
     const next: string[] = []
     for (const docKey of frontier) {

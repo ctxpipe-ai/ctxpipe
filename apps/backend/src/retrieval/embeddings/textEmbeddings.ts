@@ -29,21 +29,16 @@ import { scrubForModel } from "../services/scrubForModel.js"
  */
 
 /**
- * A failure of the embedding call: an error status (`status`), an answer of
- * the wrong shape, or model settings that cannot reach OpenRouter. The
+ * A failure of the embedding call: an error status, an answer of the wrong
+ * shape, or model settings that cannot reach OpenRouter. The
  * client throws it for each failure that does not retry. A 429, a 5xx and a
  * network error are `TransientHttpError`s and fetch errors, so that
- * `embedTexts` retries them. The query path does not retry. The message
- * holds no input text.
+ * `embedTexts` retries them. The query path does not retry: for a 429, a
+ * 5xx or a network error, the plane reader ends the time budget. The
+ * message holds no input text.
  */
 class EmbeddingError extends Error {
   override readonly name = "EmbeddingError"
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-  }
 }
 
 /**
@@ -284,7 +279,7 @@ function embedRequest(
         if (res.status === 429 || res.status >= 500)
           // The message holds only the status, never the body.
           throw new TransientHttpError(message, res.status)
-        throw new EmbeddingError(message, res.status)
+        throw new EmbeddingError(message)
       }
       // A parse error can quote the body, and the provider can echo the input
       // in it. Keep it out of the error, as for a failed status.

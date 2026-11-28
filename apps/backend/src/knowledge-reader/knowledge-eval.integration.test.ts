@@ -209,6 +209,8 @@ async function projectPlane(of: string, version = projectionAt(of)) {
     baseBranch: null,
     projectionVersion: version,
     failedCount: 0,
+    caseDuplicateRows: 0,
+    caseDuplicates: 0,
   })
 }
 
@@ -475,7 +477,7 @@ describe("the knowledge eval harness", () => {
             searchRecall50: 1,
             traversalRecall: 1,
             noAnswer: 0,
-            positions: null,
+            disagreements: null,
           },
           plane: {
             recall5: 1,
@@ -483,7 +485,7 @@ describe("the knowledge eval harness", () => {
             searchRecall50: 1,
             traversalRecall: 1,
             noAnswer: 1,
-            positions: 1,
+            disagreements: 1,
           },
         },
         holdout: {
@@ -493,7 +495,7 @@ describe("the knowledge eval harness", () => {
             searchRecall50: 1,
             traversalRecall: 1,
             noAnswer: 0,
-            positions: null,
+            disagreements: null,
           },
           plane: {
             recall5: 1,
@@ -501,7 +503,7 @@ describe("the knowledge eval harness", () => {
             searchRecall50: 1,
             traversalRecall: 1,
             noAnswer: 1,
-            positions: 1,
+            disagreements: 1,
           },
         },
       },
@@ -532,7 +534,7 @@ describe("the knowledge eval harness", () => {
           arm: "plane",
           split: "dev",
           jev: 2.25,
-          jevQuestions: 36.75,
+          jevQuestions: 39.375,
           embedding: 1,
           errors: 0,
           partial: 0,
@@ -540,16 +542,16 @@ describe("the knowledge eval harness", () => {
         {
           arm: "plane",
           split: "holdout",
-          jev: 3,
-          jevQuestions: 49,
+          jev: 3.25,
+          jevQuestions: 54.75,
           embedding: 1,
           errors: 0,
           partial: 0,
         },
       ],
-      // 30 Jev calls at $0.001, and 12 embedding calls of the plane with no
+      // 31 Jev calls at $0.001, and 12 embedding calls of the plane with no
       // cost in the answer, at the upper estimate of $0.001.
-      costUsd: 0.042,
+      costUsd: 0.043,
     })
     const markdown = await readFile(join(folder, "live", "report.md"), "utf8")
     const firstTable = markdown.slice(markdown.indexOf("\n## "))
@@ -592,7 +594,9 @@ describe("the knowledge eval harness", () => {
     for (const ms of quiet) expect(ms).toBeGreaterThanOrEqual(200)
     // The raw Jev answers and the vectors are in the run folder.
     const jev = kept.calls.filter((call) => call.kind === "jev")
-    expect(jev).toHaveLength(30)
+    // No time filters the walk (CTX-1710), so get_related judges the
+    // documents of ended relations too.
+    expect(jev).toHaveLength(31)
     expect(JSON.parse(jev[0]?.response ?? "{}")).toHaveProperty("answers")
     expect(kept.calls.filter((call) => call.kind === "embedding")).toHaveLength(
       12,
@@ -901,11 +905,10 @@ describe("the knowledge eval harness", () => {
     // At a keepAt of 0.95, Jev keeps no hit of the plane (it gave 0.9).
     // Thus each plane search says "no answer", and the retrieval metrics
     // score it as an empty result (CTX-1562): each answerable question gets
-    // worse, with recall@5 0. No fact of a disagreement has a position, so
-    // the positions get worse too. A gold
-    // document of get_related stays a step, because Jev gave it a
-    // p(explore) of 0.9 (CTX-1534), so traversal recall stays. A no-answer
-    // stays correct.
+    // worse, with recall@5 0. No answer has a claim, so the disagreements
+    // shown get worse too. A gold document of get_related stays a step,
+    // because Jev gave it a p(explore) of 0.9 (CTX-1534), so traversal
+    // recall stays. A no-answer stays correct.
     const answerable = rescored.questions.filter(
       (question) =>
         question.arm === "plane" && question.category !== "no-answer",
@@ -943,8 +946,8 @@ describe("the knowledge eval harness", () => {
       )?.metrics.noAnswer,
     ).toBe(1)
     // The keep-or-revert rule reads the plane against the kept run: the
-    // retrieval metrics and the positions of the hold-out set get worse, and
-    // a replay gives no latency guard.
+    // retrieval metrics and the disagreements shown of the hold-out set get
+    // worse, and a replay gives no latency guard.
     const round = (values: Record<string, number | null>) =>
       Object.fromEntries(
         Object.entries(values).map(([key, value]) => [
@@ -960,25 +963,25 @@ describe("the knowledge eval harness", () => {
         {
           "category": "all",
           "change": {
+            "disagreements": -1,
             "ndcg10": -1,
             "noAnswer": 0,
-            "positions": -1,
             "recall5": -1,
             "searchRecall50": -1,
             "traversalRecall": 0,
           },
           "kept": {
+            "disagreements": 1,
             "ndcg10": 1,
             "noAnswer": 1,
-            "positions": 1,
             "recall5": 1,
             "searchRecall50": 1,
             "traversalRecall": 1,
           },
           "now": {
+            "disagreements": 0,
             "ndcg10": 0,
             "noAnswer": 1,
-            "positions": 0,
             "recall5": 0,
             "searchRecall50": 0,
             "traversalRecall": 1,
@@ -1006,7 +1009,7 @@ describe("the knowledge eval harness", () => {
         kept: {
           ...latency,
           jevCallsPerQuestion: 2.25,
-          jevQuestionsPerQuestion: 36.75,
+          jevQuestionsPerQuestion: 39.375,
           costPerQuestionUsd: 0.003,
           hedged: 0,
           errors: 0,
@@ -1015,7 +1018,7 @@ describe("the knowledge eval harness", () => {
           searchP95Ms: null,
           relatedP95Ms: null,
           jevCallsPerQuestion: 2,
-          jevQuestionsPerQuestion: 32.5,
+          jevQuestionsPerQuestion: 34.125,
           costPerQuestionUsd: 0.002,
           hedged: 0,
           errors: 0,
@@ -1026,17 +1029,19 @@ describe("the knowledge eval harness", () => {
         questions: 4,
         kept: {
           ...latency,
-          jevCallsPerQuestion: 3,
-          jevQuestionsPerQuestion: 49,
+          jevCallsPerQuestion: 3.25,
+          jevQuestionsPerQuestion: 54.75,
           costPerQuestionUsd: 0.004,
           hedged: 0,
           errors: 0,
         },
+        // A walk with one possible top result asks no disagreement fact:
+        // one item has no pair, so it has no reading.
         now: {
           searchP95Ms: null,
           relatedP95Ms: null,
-          jevCallsPerQuestion: 3,
-          jevQuestionsPerQuestion: 35.75,
+          jevCallsPerQuestion: 2.75,
+          jevQuestionsPerQuestion: 38.25,
           costPerQuestionUsd: 0.003,
           hedged: 0,
           errors: 0,
@@ -1049,18 +1054,18 @@ describe("the knowledge eval harness", () => {
     )
     expect(markdown).toContain("## The plane against the kept run")
     expect(markdown).toContain(
-      "| holdout | all | 4 | positions correct | 1.000 | 0.000 | -1.000 |",
+      "| holdout | all | 4 | disagreements shown | 1.000 | 0.000 | -1.000 |",
     )
     expect(markdown).toContain(
-      "| holdout | 4 | Jev questions / question | 49.000 | 35.750 | -13.250 |",
+      "| holdout | 4 | Jev questions / question | 54.750 | 38.250 | -16.500 |",
     )
   })
 
   it("scores a change of a fact threshold again from the kept calls, with no model call", async () => {
     const before = { ...requests }
     const recorded = await readRun(join(folder, "live"))
-    // At 0.95, no item changes or replaces another, so each pair
-    // contradicts. The rows tie on each rule, so each position is disputed.
+    // At 0.95, no item changes or replaces another, so each pair of the
+    // disagreement has the reading CONTRADICTS, which shows it too.
     const rescored = await run("rescore-facts", {
       settings: { replacesAt: 0.95 },
       capUsd: 0,
@@ -1071,15 +1076,15 @@ describe("the knowledge eval harness", () => {
     expect(rescored.incomplete).toEqual([])
     expect(
       rescored.questions
-        .filter((question) => question.metrics.positions !== null)
+        .filter((question) => question.metrics.disagreements !== null)
         .map(({ question, metrics }) => ({
           question,
-          positions: metrics.positions,
+          disagreements: metrics.disagreements,
         })),
     ).toEqual([
-      { question: "local-dev-infra", positions: 0 },
-      { question: "agent-memory", positions: 0 },
-      { question: "ops-observability", positions: 0 },
+      { question: "local-dev-infra", disagreements: 1 },
+      { question: "agent-memory", disagreements: 1 },
+      { question: "ops-observability", disagreements: 1 },
     ])
   })
 

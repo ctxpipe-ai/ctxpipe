@@ -2,7 +2,6 @@ import { createHash } from "node:crypto"
 
 import { z } from "zod"
 
-import { POSITION_STATUSES } from "../../src/retrieval/jev/disagreement.js"
 import { scrubForModel } from "../../src/retrieval/services/scrubForModel.js"
 import {
   askJson,
@@ -12,7 +11,12 @@ import {
   RefusedError,
   refusalRecordSchema,
 } from "./chat.js"
-import { CATEGORIES, type Corpus, type Question } from "./dataset.js"
+import {
+  CATEGORIES,
+  type Corpus,
+  POSITION_STATUSES,
+  type Question,
+} from "./dataset.js"
 import { questionProblems, questionSchema } from "./dataset.js"
 import { type CorpusDocument, termIndex } from "./documents.js"
 
@@ -512,9 +516,8 @@ function questionOf(
     text: draft.text.trim(),
     gold: category === "no-answer" ? [] : [...new Set(draft.gold)],
     ...(seeds && seeds.length > 0 ? { seeds } : {}),
-    // The date stays in the question text, and no `validAt` goes out (the
-    // lead, 2026-11-22): each claim of the corpora has the date of the
-    // ingest as its `valid_from`, so an earlier `validAt` hides the corpus.
+    // The date stays in the question text: the tools take no time
+    // (CTX-1710).
     ...(positions ? { positions } : {}),
     keyFacts: category === "no-answer" ? [] : draft.keyFacts,
   }

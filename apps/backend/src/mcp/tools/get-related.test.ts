@@ -7,22 +7,6 @@ const schema = z.object(getRelatedInputShape)
 const base = { workspace: "handbook", seeds: ["knowledge/a.md"] }
 
 describe("get_related arguments", () => {
-  it("rejects a validity window that ends before it starts", () => {
-    const window = {
-      from: "2026-09-02T00:00:00Z",
-      to: "2026-09-01T00:00:00Z",
-    }
-    expect(schema.safeParse({ ...base, validBetween: window }).success).toBe(
-      false,
-    )
-    expect(
-      schema.safeParse({
-        ...base,
-        validBetween: { from: window.to, to: window.from },
-      }).success,
-    ).toBe(true)
-  })
-
   it("bounds the expansion and the page as the design says", () => {
     const rejects = (extra: Record<string, unknown>) =>
       schema.safeParse({ ...base, ...extra }).success

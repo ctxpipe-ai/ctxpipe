@@ -240,6 +240,7 @@ type FixtureUnit = {
     predicate: string
     confidence: number
     validFrom?: string
+    validTo?: string
   }>
 }
 
@@ -365,6 +366,45 @@ const wideUnits: FixtureUnit[] = [
 ]
 
 /**
+ * A Workspace for the claims between the top results (CTX-1720). The seed
+ * mentions two plans that answer. The new plan states that it supersedes the
+ * old plan. The walk of one layer reads no relation of the two plans.
+ */
+const claimUnits: FixtureUnit[] = [
+  {
+    path: "claims/seed.md",
+    kind: "Note",
+    title: "Claims seed",
+    text: "The start.",
+    claims: [
+      { to: "claims/new.md", predicate: "MENTIONS", confidence: 0.8 },
+      { to: "claims/old.md", predicate: "MENTIONS", confidence: 0.8 },
+    ],
+  },
+  {
+    path: "claims/new.md",
+    kind: "Decision",
+    title: "New plan",
+    text: "The new plan. answer",
+    claims: [
+      {
+        to: "claims/old.md",
+        predicate: "SUPERSEDES",
+        confidence: 0.7,
+        validFrom: "2026-03-01T00:00:00Z",
+        validTo: "2100-01-01T00:00:00Z",
+      },
+    ],
+  },
+  {
+    path: "claims/old.md",
+    kind: "Decision",
+    title: "Old plan",
+    text: "The old plan. answer",
+  },
+]
+
+/**
  * A Workspace for the steps of CTX-1534. Two paths of the same length go
  * from the seed to the answer, each through a middle document that is only
  * a hub. The dead end is a hub with no answer after it. The aside is
@@ -484,6 +524,8 @@ function planeRows(
 ): PlaneDocument[] {
   const key = (path: string) => servingIdForKnowledgePath(workspaceId, path)
   const observedAt = new Date("2026-11-01T00:00:00Z")
+  // The times of the tree rows: the commit that added each file.
+  const committedAt = new Date("2026-10-01T00:00:00Z")
   return list.map((unit) => ({
     document: {
       docKey: key(unit.path),
@@ -494,8 +536,9 @@ function planeRows(
       source: "",
       summary: unit.title ?? "",
       mime: "",
-      validFrom: null,
-      validTo: null,
+      createdAt: committedAt,
+      updatedAt: committedAt,
+      expiresAt: null,
       observedAt,
     },
     chunks: [
@@ -513,8 +556,8 @@ function planeRows(
       dstDoc: key(claim.to),
       confidence: claim.confidence,
       validFrom: claim.validFrom ? new Date(claim.validFrom) : null,
-      validTo: null,
-      source: "",
+      validTo: claim.validTo ? new Date(claim.validTo) : null,
+      source: "git",
       altText: "",
       observedAt,
     })),
@@ -574,6 +617,8 @@ async function markBranchReady(
     baseBranch: "main",
     projectionVersion: "test",
     failedCount: 0,
+    caseDuplicateRows: 0,
+    caseDuplicates: 0,
   })
 }
 
@@ -592,8 +637,9 @@ const branchPlaneDocument = (
     source: "",
     summary: title,
     mime: "",
-    validFrom: null,
-    validTo: null,
+    createdAt: null,
+    updatedAt: null,
+    expiresAt: null,
     observedAt: new Date("2026-11-01T00:00:00Z"),
   },
   chunks: [
@@ -630,9 +676,9 @@ const relatedCall = (args: Record<string, unknown>) =>
  * The shape of a value: the keys and the types, with the union of the keys
  * of the items of an array.
  */
-function shapeOf(value: unknown): unknown {
+function shapeOf(value: unknown, omit = ["cursor"]): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(shapeOf)
+    const items = value.map((item) => shapeOf(item, omit))
     const merged: Record<string, unknown> = {}
     for (const item of items)
       if (item && typeof item === "object") Object.assign(merged, item)
@@ -642,9 +688,9 @@ function shapeOf(value: unknown): unknown {
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => key !== "cursor")
+        .filter(([key]) => !omit.includes(key))
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, shapeOf(item)]),
+        .map(([key, item]) => [key, shapeOf(item, omit)]),
     )
   return typeof value
 }
@@ -716,12 +762,14 @@ describe("the knowledge reader seam", () => {
     await planeOnly("diamond", diamondUnits)
     await planeOnly("bridge", bridgeUnits)
     await planeOnly("named", namedUnits)
+    await planeOnly("claims", claimUnits)
     await markReady(ids.ready as string)
     await markReady(ids.paging as string)
     await markReady(ids.wide as string)
     await markReady(ids.diamond as string)
     await markReady(ids.bridge as string)
     await markReady(ids.named as string)
+    await markReady(ids.claims as string)
     // A first run that has not ended: not ready.
     await beginKnowledgeRun({
       orgId: seed.orgId,
@@ -964,7 +1012,7 @@ describe("the knowledge reader seam", () => {
   it("the output of both tools keeps its shape", async () => {
     const search = structured(await searchCall({ workspaces: ["ready"] }))
     const ranked = structured(await relatedCall({ maxDepth: 2 }))
-    expect(ranked.positions).toEqual(expect.any(Array))
+    expect(ranked.claims).toEqual(expect.any(Array))
     expect(shapeOf(search)).toMatchSnapshot()
     expect(shapeOf(ranked)).toMatchSnapshot()
   })
@@ -1033,7 +1081,7 @@ describe("the knowledge reader seam", () => {
       { candidates: 1 },
     ])
     // The disagreement step: one call with the facts of the pair and of
-    // each item. Code gives the status.
+    // each item. Code reads them as readings.
     expect(disagreementRequests).toEqual([
       [
         "same.1.2",
@@ -1044,18 +1092,14 @@ describe("the knowledge reader seam", () => {
         "scoped.2",
       ],
     ])
-    expect(content.positions).toEqual([
+    // A reading of the model, as a claim with no verdict on a result.
+    expect(content.claims).toEqual([
       {
-        refs: ["knowledge/teams/payments.md"],
-        status: "current",
-        reason: { by: "tie-break", rule: "updates" },
-        against: [{ position: 1, label: "updates" }],
-      },
-      {
-        refs: ["knowledge/decisions/adr-7.md"],
-        status: "superseded",
-        reason: { by: "tie-break", rule: "updates" },
-        against: [{ position: 0, label: "updates" }],
+        from: "knowledge/teams/payments.md",
+        to: "knowledge/decisions/adr-7.md",
+        predicate: "REPLACES",
+        by: "reading",
+        confidence: 0.9,
       },
     ])
   })
@@ -1153,30 +1197,154 @@ describe("the knowledge reader seam", () => {
     expect(named.results).toEqual([])
   })
 
-  it("get_related tells agents about the positions in its description and output schema", async () => {
+  it("the tools take no validity time, and describe the times of each result (CTX-1710)", async () => {
+    const [searchTools, relatedTools] = await Promise.all([
+      search.listTools(),
+      related.listTools(),
+    ])
+    const tool = (name: string) =>
+      [...searchTools.tools, ...relatedTools.tools].find(
+        (item) => item.name === name,
+      )
+    const inputs = (name: string) =>
+      Object.keys(tool(name)?.inputSchema.properties ?? {})
+    expect(inputs("search_knowledge")).toContain("updatedAfter")
+    expect(inputs("search_knowledge")).not.toContain("validAt")
+    expect(inputs("get_related")).not.toContain("validAt")
+    expect(inputs("get_related")).not.toContain("validBetween")
+    const outputs = (tool("search_knowledge")?.outputSchema?.properties ??
+      {}) as Record<
+      string,
+      { items: { properties: Record<string, { description?: string }> } }
+    >
+    const hit = outputs.hits?.items.properties
+    for (const time of ["createdAt", "updatedAt", "expiresAt"])
+      expect(hit?.[time]?.description, time).toEqual(expect.any(String))
+  })
+
+  it("get_related tells agents about the claims, with no verdict, in its description and output schema", async () => {
     const { tools } = await related.listTools()
     const tool = tools.find((item) => item.name === "get_related")
-    expect(tool?.description).toContain(
-      "status (current, superseded, disputed, scoped)",
-    )
+    expect(tool?.description).toContain("A claim is evidence, not a verdict")
+    expect(tool?.description).not.toMatch(/prefer a current|superseded/i)
     const properties = tool?.outputSchema?.properties as Record<
       string,
-      { description?: string; items: { properties: Record<string, unknown> } }
+      {
+        description?: string
+        items: { oneOf?: { properties: Record<string, unknown> }[] }
+      }
     >
-    const positions = properties.positions
-    if (!positions) throw new Error("get_related has no positions output")
-    expect(positions.description).toBe(
-      "The disagreement positions of the top results.",
+    const claims = properties.claims
+    if (!claims) throw new Error("get_related has no claims output")
+    expect(claims.description).toBe(
+      "The claims between the top results whose later end is on this page.",
     )
-    expect(positions.items.properties.status).toMatchObject({
-      enum: ["current", "superseded", "disputed", "scoped"],
-      description: expect.stringContaining("superseded: replaced"),
-    })
-    expect(Object.keys(positions.items.properties).sort()).toEqual([
-      "against",
-      "reason",
-      "refs",
-      "status",
+    expect(
+      claims.items.oneOf?.map(({ properties }) =>
+        Object.keys(properties).sort(),
+      ),
+    ).toEqual([
+      [
+        "by",
+        "confidence",
+        "from",
+        "predicate",
+        "source",
+        "to",
+        "validFrom",
+        "validTo",
+      ],
+      ["by", "confidence", "from", "predicate", "to"],
+    ])
+    expect(properties.positions).toBeUndefined()
+  })
+
+  it("get_related shows a stored relation between two top results as a claim, with its source, times and confidence", async () => {
+    const content = structured(
+      await relatedCall({
+        workspace: "claims",
+        seeds: ["claims/seed.md"],
+        maxDepth: 1,
+      }),
+    )
+    expect(
+      (content.results as { ref: string; sourceType?: string }[]).map(
+        ({ ref, sourceType }) => ({ ref, sourceType }),
+      ),
+    ).toEqual([
+      { ref: "claims/new.md", sourceType: "docs" },
+      { ref: "claims/old.md", sourceType: "docs" },
+    ])
+    // The walk of one layer reads no relation of the plans, so the claims
+    // read them. The SUPERSEDES is a claim like each other relation, and
+    // the reading of the model comes after it.
+    expect(content.claims).toEqual([
+      {
+        from: "claims/new.md",
+        to: "claims/old.md",
+        predicate: "SUPERSEDES",
+        by: "edge",
+        source: "git",
+        validFrom: "2026-03-01T00:00:00.000Z",
+        validTo: "2100-01-01T00:00:00.000Z",
+        confidence: 0.7,
+      },
+      {
+        from: "claims/new.md",
+        to: "claims/old.md",
+        predicate: "REPLACES",
+        by: "reading",
+        confidence: 0.9,
+      },
+    ])
+    // With one result for each page, the claims come on the page of their
+    // later end: the second page.
+    const pageCall = (cursor?: string) =>
+      relatedCall({
+        workspace: "claims",
+        seeds: ["claims/seed.md"],
+        maxDepth: 1,
+        limit: 1,
+        ...(cursor ? { cursor } : {}),
+      })
+    const firstPage = structured(await pageCall())
+    expect(
+      (firstPage.results as { ref: string }[]).map(({ ref }) => ref),
+    ).toEqual(["claims/new.md"])
+    expect(firstPage.claims).toEqual([])
+    const secondPage = structured(await pageCall(firstPage.cursor as string))
+    expect(
+      (secondPage.results as { ref: string }[]).map(({ ref }) => ref),
+    ).toEqual(["claims/old.md"])
+    expect(secondPage.claims).toEqual(content.claims)
+  })
+
+  it("get_related shows each stored relation between top results with its validFrom and validTo, and filters none by time (CTX-1710)", async () => {
+    const claims = (
+      structured(
+        await relatedCall({
+          workspace: "claims",
+          seeds: ["claims/seed.md"],
+          maxDepth: 1,
+        }),
+      ).claims as {
+        predicate: string
+        by: string
+        validFrom?: string | null
+        validTo?: string | null
+      }[]
+    ).map(({ predicate, by, validFrom, validTo }) =>
+      by === "edge" ? { predicate, by, validFrom, validTo } : { predicate, by },
+    )
+    // The SUPERSEDES holds from March 2026. The agent judges the time.
+    expect(claims).toEqual([
+      {
+        predicate: "SUPERSEDES",
+        by: "edge",
+        validFrom: "2026-03-01T00:00:00.000Z",
+        validTo: "2100-01-01T00:00:00.000Z",
+      },
+      { predicate: "REPLACES", by: "reading" },
     ])
   })
 
@@ -1244,7 +1412,7 @@ describe("the knowledge reader seam", () => {
       "knowledge/decisions/adr-7.md",
       "knowledge/databases/ledger.md",
     ])
-    // The same request, and the same positions, as the walk of three layers
+    // The same request, and the same claims, as the walk of three layers
     // that ends after layer 2 and asks the facts after the walk.
     expect(disagreementRequests).toEqual([
       [
@@ -1256,18 +1424,14 @@ describe("the knowledge reader seam", () => {
         "scoped.2",
       ],
     ])
-    expect(content.positions).toEqual([
+    // A reading of the model, as a claim with no verdict on a result.
+    expect(content.claims).toEqual([
       {
-        refs: ["knowledge/teams/payments.md"],
-        status: "current",
-        reason: { by: "tie-break", rule: "updates" },
-        against: [{ position: 1, label: "updates" }],
-      },
-      {
-        refs: ["knowledge/decisions/adr-7.md"],
-        status: "superseded",
-        reason: { by: "tie-break", rule: "updates" },
-        against: [{ position: 0, label: "updates" }],
+        from: "knowledge/teams/payments.md",
+        to: "knowledge/decisions/adr-7.md",
+        predicate: "REPLACES",
+        by: "reading",
+        confidence: 0.9,
       },
     ])
   })
@@ -1284,7 +1448,7 @@ describe("the knowledge reader seam", () => {
         }),
       )
       expect(content.partial).toBe(false)
-      expect(content.positions).toBeDefined()
+      expect(content.claims).toBeDefined()
     } finally {
       ORCHESTRATOR_DEFAULTS.timeBudgetMs = before
     }
@@ -1353,28 +1517,6 @@ describe("the knowledge reader seam", () => {
     ])
   })
 
-  it("validBetween follows only relations valid in the window", async () => {
-    const refs = async (validBetween: { from: string; to: string }) =>
-      (
-        structured(await relatedCall({ maxDepth: 3, validBetween }))
-          .results as {
-          ref: string
-        }[]
-      ).map((result) => result.ref)
-    // GOVERNED_BY is valid from 2026-01-01. The ledger is a step (a hub)
-    // in both windows.
-    expect(
-      await refs({ from: "2025-01-01T00:00:00Z", to: "2025-06-01T00:00:00Z" }),
-    ).toEqual(["knowledge/teams/payments.md", "knowledge/databases/ledger.md"])
-    expect(
-      await refs({ from: "2026-02-01T00:00:00Z", to: "2026-03-01T00:00:00Z" }),
-    ).toEqual([
-      "knowledge/teams/payments.md",
-      "knowledge/decisions/adr-7.md",
-      "knowledge/databases/ledger.md",
-    ])
-  })
-
   it("search_knowledge filters the sources in the store", async () => {
     const content = structured(
       await searchCall({ workspaces: ["ready"], sources: ["linear"] }),
@@ -1427,17 +1569,22 @@ describe("the knowledge reader seam", () => {
     expect(filtered.refs).not.toContain(mailer)
   })
 
-  it("search_knowledge puts a hit that is not valid now after the valid hits, through code", async () => {
+  it("search_knowledge gives the times of each hit, keeps an expired hit in Jev's order, and filters updatedAfter on the source time (CTX-1710)", async () => {
     const { workspaceId } = await seedServedWorkspace({
       seed,
       slug: "history",
       sha: planeSha,
     })
     const key = (path: string) => servingIdForKnowledgePath(workspaceId, path)
-    const observedAt = new Date("2026-11-01T00:00:00Z")
+    // The projection ran after both changes: its time is no document time.
+    const observedAt = new Date("2026-11-25T00:00:00Z")
     // Jev gives the expired document a high p(answers) ("answer"), and the
-    // valid one a low p(answers).
-    const document = (path: string, text: string, validTo: Date | null) => ({
+    // other one a low p(answers).
+    const document = (
+      path: string,
+      text: string,
+      times: { createdAt: Date; updatedAt: Date; expiresAt: Date | null },
+    ) => ({
       document: {
         docKey: key(path),
         kind: "Note",
@@ -1447,8 +1594,7 @@ describe("the knowledge reader seam", () => {
         source: "",
         summary: "",
         mime: "",
-        validFrom: null,
-        validTo,
+        ...times,
         observedAt,
       },
       chunks: [
@@ -1465,12 +1611,16 @@ describe("the knowledge reader seam", () => {
     const writer = createKnowledgeStore(knowledgeUrl)
     try {
       await writePlaneDocuments(writer, { orgId: seed.orgId, workspaceId }, [
-        document(
-          "knowledge/old.md",
-          "Checkout owner. answer",
-          new Date("2020-01-01T00:00:00Z"),
-        ),
-        document("knowledge/new.md", "Checkout owner.", null),
+        document("knowledge/old.md", "Checkout owner. answer", {
+          createdAt: new Date("2019-05-01T00:00:00Z"),
+          updatedAt: new Date("2019-06-01T00:00:00Z"),
+          expiresAt: new Date("2020-01-01T00:00:00Z"),
+        }),
+        document("knowledge/new.md", "Checkout owner.", {
+          createdAt: new Date("2026-03-01T00:00:00Z"),
+          updatedAt: new Date("2026-04-01T00:00:00Z"),
+          expiresAt: null,
+        }),
       ])
     } finally {
       await writer.close()
@@ -1479,12 +1629,39 @@ describe("the knowledge reader seam", () => {
 
     const content = structured(await searchCall({ workspaces: ["history"] }))
     expect(
-      (content.hits as { ref: string; score: number }[]).map(
-        ({ ref, score }) => [ref, score],
+      (content.hits as Record<string, unknown>[]).map(
+        ({ ref, score, createdAt, updatedAt, expiresAt }) => ({
+          ref,
+          score,
+          createdAt,
+          updatedAt,
+          expiresAt,
+        }),
       ),
     ).toEqual([
-      ["knowledge/new.md", 0.1],
-      ["knowledge/old.md", 0.9],
+      {
+        ref: "knowledge/old.md",
+        score: 0.9,
+        createdAt: "2019-05-01T00:00:00.000Z",
+        updatedAt: "2019-06-01T00:00:00.000Z",
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+      {
+        ref: "knowledge/new.md",
+        score: 0.1,
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+        expiresAt: undefined,
+      },
+    ])
+    const changed = structured(
+      await searchCall({
+        workspaces: ["history"],
+        updatedAfter: "2026-01-01T00:00:00Z",
+      }),
+    )
+    expect((changed.hits as { ref: string }[]).map(({ ref }) => ref)).toEqual([
+      "knowledge/new.md",
     ])
   })
 
@@ -1557,7 +1734,7 @@ describe("the knowledge reader seam", () => {
     expect(
       (content.results as { ref: string }[]).map((result) => result.ref),
     ).toEqual(["knowledge/teams/payments.md", "knowledge/databases/ledger.md"])
-    expect(content.positions).toBeUndefined()
+    expect(content.claims).toBeUndefined()
   }, 15_000)
 
   it("with no time budget (0, the evals), get_related waits for a slow Jev call and returns the full ranking", async () => {
@@ -1576,14 +1753,18 @@ describe("the knowledge reader seam", () => {
         "knowledge/decisions/adr-7.md",
         "knowledge/databases/ledger.md",
       ])
-      // The ledger is a step, not an answer, so no position holds it.
-      expect(content.positions).toHaveLength(2)
+      // The ledger is a step, not an answer, so no claim names it.
+      expect(
+        (content.claims as { from: string; to: string }[]).flatMap(
+          ({ from, to }) => [from, to],
+        ),
+      ).not.toContain("knowledge/databases/ledger.md")
     } finally {
       ORCHESTRATOR_DEFAULTS.timeBudgetMs = before
     }
   }, 15_000)
 
-  it("when the time budget ends in the disagreement step, get_related has the results and no positions", async () => {
+  it("when the time budget ends in the disagreement step, get_related has the results and no claims", async () => {
     // Calls 1 to 3 are the layers, call 4 the pairs.
     slowJevCall = 4
     const content = structured(await relatedCall({ maxDepth: 3 }))
@@ -1593,7 +1774,7 @@ describe("the knowledge reader seam", () => {
     })
     // The two results that answer, and the ledger, the step to the decision.
     expect((content.results as unknown[]).length).toBe(3)
-    expect(content.positions).toBeUndefined()
+    expect(content.claims).toBeUndefined()
   }, 15_000)
 
   it("when Jev fails in the disagreement step, get_related fails with judge_unavailable", async () => {
@@ -1608,6 +1789,30 @@ describe("the knowledge reader seam", () => {
     const result = await relatedCall({ seeds: ["knowledge/missing.md"] })
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result.content)).toContain("unknown_ref")
+  })
+
+  it("a seed of the copy that the view hides reads as the copy that it shows (CTX-1697)", async () => {
+    const workspaceId = ids.ready as string
+    // An overlay always folds: a copy of the default branch file in another
+    // case. The view hides one of the two copies.
+    await markBranchReady(workspaceId, "cased", [
+      branchPlaneDocument(
+        workspaceId,
+        "knowledge/services/Checkout.md",
+        "Checkout copy",
+      ),
+    ])
+    for (const seed of [
+      "knowledge/services/checkout.md",
+      "knowledge/services/Checkout.md",
+    ]) {
+      const result = await relatedCall({
+        branch: "cased",
+        seeds: [seed],
+        maxDepth: 1,
+      })
+      expect(result.isError, seed).toBeFalsy()
+    }
   })
 
   it("when Jev fails, search_knowledge gives the search order with a flag", async () => {
@@ -1702,8 +1907,9 @@ describe("the knowledge reader seam", () => {
         source: "",
         summary: "",
         mime: "image/png",
-        validFrom: null,
-        validTo: null,
+        createdAt: null,
+        updatedAt: null,
+        expiresAt: null,
         observedAt,
       },
       chunks: [

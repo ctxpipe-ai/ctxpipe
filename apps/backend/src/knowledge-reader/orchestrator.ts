@@ -3,7 +3,6 @@ import {
   documentId,
   type FrontierRelation,
   type KnowledgeDocument,
-  type KnowledgeRelation,
   type KnowledgeReadScope,
   type KnowledgeStore,
 } from "../knowledge-store/knowledge-store.js"
@@ -174,13 +173,13 @@ export type JudgeInput = {
 type Judgment = { pAnswers: number; pExplore: number }
 
 /** The metadata of a document that Jev reads with its text. */
-export function jevMeta(document: KnowledgeDocument): CandidateMeta {
+function jevMeta(document: KnowledgeDocument): CandidateMeta {
   return {
     status: document.status,
     sourceType: document.sourceType,
-    observedAt: document.observedAt.toISOString(),
-    validFrom: document.validFrom?.toISOString() ?? null,
-    validTo: document.validTo?.toISOString() ?? null,
+    createdAt: document.createdAt?.toISOString() ?? null,
+    updatedAt: document.updatedAt?.toISOString() ?? null,
+    expiresAt: document.expiresAt?.toISOString() ?? null,
     confidence: null,
   }
 }
@@ -269,17 +268,11 @@ export type WalkFilter = {
   minConfidence: number
   /** The relations of one frontier document that the loop follows. */
   maxFanOut: number
-  /** Only relations and documents valid at this time (the store filters). */
-  validAt: Date | null
-  /** Only relations and documents valid at some time in this window. */
-  validBetween?: { from: Date; to: Date }
 }
 
 type Traversal = {
   /** Each judged document, the seeds first, in the order of the layers. */
   nodes: TraversalNode[]
-  /** Each relation that the layers read. */
-  relations: KnowledgeRelation[]
   explored: { nodes: number; edges: number }
   partialReason?: "total_timeout"
   /** Frontier documents with more relations than `maxFanOut`. */
@@ -319,7 +312,7 @@ export async function traverse(input: {
   intent: string
   vector: number[]
   seeds: readonly JudgeInput[]
-  /** The relations of the seeds (`readFrontier` at `walk.validAt`). */
+  /** The relations of the seeds (`readFrontier`). */
   seedRelations: Promise<FrontierRelation[]>
   /**
    * The documents that layer 1 adds with no relation, after the documents
@@ -339,7 +332,8 @@ export async function traverse(input: {
   const nodes: TraversalNode[] = []
   const visited = new Set(input.seeds.map((seed) => documentId(seed.ref)))
   const cappedHubs: KnowledgeDocument[] = []
-  const read: KnowledgeRelation[] = []
+  /** The relations of the frontiers that the layers read. */
+  let edges = 0
   let partialReason: Traversal["partialReason"]
   let seedsJudged = false
   // The judgments of the seeds come with layer 1. Until then, a seed node
@@ -378,7 +372,7 @@ export async function traverse(input: {
       const own = (await beforeDeadline(deadline, () => relations)).filter(
         (item) => byKey.has(frontierKey(item)),
       )
-      read.push(...own.map((item) => item.relation))
+      edges += own.length
       const candidates = layerCandidates(own, byKey, visited, input.walk)
       cappedHubs.push(...candidates.capped.map((node) => node.document))
       const layer: Candidate[] = candidates.picked.slice(0, settings.fanOut)
@@ -400,7 +394,7 @@ export async function traverse(input: {
       relations =
         depth < maxDepth
           ? beforeDeadline(deadline, () =>
-              input.store.readFrontier(input.scope, refs, input.walk.validAt),
+              input.store.readFrontier(input.scope, refs),
             )
           : Promise.resolve([])
       // Each await of `relations` comes later; until then, a failure must
@@ -479,8 +473,7 @@ export async function traverse(input: {
   if (seedsJudged) nodes.unshift(...seeds)
   return {
     nodes,
-    relations: read,
-    explored: { nodes: visited.size, edges: read.length },
+    explored: { nodes: visited.size, edges },
     ...(partialReason ? { partialReason } : {}),
     cappedHubs,
   }
@@ -520,17 +513,6 @@ type Candidate = Omit<JudgeInput, "text"> & {
 /** A document that a relation of the frontier reaches. */
 type Reached = Candidate & { parent: NonNullable<TraversalNode["parent"]> }
 
-/** True when the validity of a row overlaps the window (open ends count). */
-function overlaps(
-  row: { validFrom: Date | null; validTo: Date | null },
-  window: { from: Date; to: Date },
-): boolean {
-  return (
-    (!row.validFrom || row.validFrom <= window.to) &&
-    (!row.validTo || row.validTo >= window.from)
-  )
-}
-
 /**
  * The new documents that the relations of a frontier reach. A document that
  * two relations reach keeps the one with the higher confidence. The
@@ -557,9 +539,6 @@ function layerCandidates(
       (walk.predicates
         ? !walk.predicates.has(predicate)
         : walk.skipUnlessNamed.has(predicate)) ||
-      (walk.validBetween &&
-        (!overlaps(relation, walk.validBetween) ||
-          !overlaps(neighbor, walk.validBetween))) ||
       visited.has(
         documentId({ workspaceId: item.workspaceId, docKey: neighbor.docKey }),
       )

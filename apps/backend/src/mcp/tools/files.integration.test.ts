@@ -110,7 +110,7 @@ const FRONT_MATTER_UNIT = {
   bodyStartLine: 6,
 }
 /** The time that the knowledge plane holds for the front matter unit. */
-const FRONT_MATTER_OBSERVED_AT = new Date("2026-09-01T00:00:00Z")
+const FRONT_MATTER_UPDATED_AT = new Date("2026-09-01T00:00:00Z")
 
 /** A unit with a long title and long claim strings in its front matter. */
 function longFrontMatterFile(body: string, claimCount: number): string {
@@ -436,9 +436,8 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
               source: "",
               summary: "",
               mime: "",
-              validFrom: null,
-              validTo: null,
-              observedAt: FRONT_MATTER_OBSERVED_AT,
+              updatedAt: FRONT_MATTER_UPDATED_AT,
+              observedAt: FRONT_MATTER_UPDATED_AT,
             },
             chunks: [],
             relations: [],
@@ -502,10 +501,12 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       expect(result.structuredContent).toEqual({
         ref: "knowledge/services/payments-api.md",
         served: { branch: "main", sha: served[paymentsId] },
+        // The plane holds no document of this unit, so it has no times.
         frontMatter: {
           title: "Payments API",
           source: "authored",
-          updatedAt: expect.any(String),
+          createdAt: null,
+          updatedAt: null,
         },
         content: "# Payments API\n\nOwns card charges.\nCalls the ledger.",
         startLine: 1,
@@ -694,7 +695,8 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
           kind: "Standard",
           title: "Rate limits",
           source: "authored",
-          updatedAt: FRONT_MATTER_OBSERVED_AT.toISOString(),
+          createdAt: null,
+          updatedAt: FRONT_MATTER_UPDATED_AT.toISOString(),
           claims: [
             {
               to: "services/gateway.md",

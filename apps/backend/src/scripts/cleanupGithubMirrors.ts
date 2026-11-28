@@ -14,10 +14,9 @@
  *   bun run src/scripts/cleanupGithubMirrors.ts --org <orgId> --workspace <workspaceId> [--apply]
  *
  * Production: a run is an ops action that a human approves. The hosted stack
- * (factory `machines/hosted`) runs it as a one-off task (`OneOffTask`), as it
- * runs `src/db/set-org-feature.ts`. The ids are in the private hosted config,
- * never in this repository, and the reviewed config change is the audit
- * trail. The task uses the backend image, the environment and the secrets of
+ * (factory `machines/hosted`) runs it as a one-off task (`OneOffTask`). The
+ * ids are in the private hosted config, never in this repository, and the
+ * reviewed config change is the audit trail. The task uses the backend image, the environment and the secrets of
  * the backend service, because the dry run reads the Workspace repository
  * through the GitHub App, and the apply checks the write access:
  *

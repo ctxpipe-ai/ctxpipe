@@ -192,7 +192,6 @@ export async function executeRun(input: {
       questions,
       targets: input.targets,
       calls,
-      now,
       quietMs: input.quietMs,
       ...(baseline ? { baseline } : {}),
     })

@@ -38,6 +38,10 @@ describe("get_related arguments and readiness through the MCP client", () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     // No ClickHouse: a call that reaches the plane fails.
     vi.stubEnv("CLICKHOUSE_URL", undefined)
+    // Model settings that reach OpenRouter: a Workspace with no projection
+    // is still building, not blocked by its settings.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
     seed = await seedOrg()
     const { workspaceId } = await seedServedWorkspace({
       seed,
@@ -73,19 +77,6 @@ describe("get_related arguments and readiness through the MCP client", () => {
         }),
       ),
     ).toBe("org_not_found")
-    expect(
-      errorCode(
-        await related({
-          workspace: "payments",
-          seeds: [checkout],
-          validAt: "2026-10-14T00:00:00Z",
-          validBetween: {
-            from: "2026-06-15T00:00:00Z",
-            to: "2026-06-20T00:00:00Z",
-          },
-        }),
-      ),
-    ).toBe("invalid_argument")
   })
 
   it("refuses an option that is out of range", async () => {

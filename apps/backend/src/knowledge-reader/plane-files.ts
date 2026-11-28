@@ -8,6 +8,7 @@ import {
   SOURCES_TREE_READ,
   splitSourcesTree,
 } from "../domain/workspace-sources/source-tree.js"
+import { foldPath } from "../domain/workspaces/case-duplicates.js"
 import {
   type HydrateUnit,
   hydrateKnowledgeTree,
@@ -19,6 +20,7 @@ import {
   workspaceRepositoryPath,
   workspaceRootPath,
 } from "../domain/workspaces/root-path.js"
+import type { DocumentTimes } from "../domain/workspaces/source-time.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
@@ -93,9 +95,9 @@ const scopeOf = (orgId: string, workspaceId: string, head: KnowledgeHead) => ({
 /**
  * The unit at `path` in the view of `head`, from the Workspace Git at the tip
  * that the view takes the file from, or null when the file is not there or
- * is not a unit. `updatedAt` is the time that the plane observed the
- * document, as in the other results of the plane; without a document row it
- * is the time of the read. `sha` is the tip of the read.
+ * is not a unit. `times` are the times of its tree row (CTX-1710), as in
+ * the other results of the plane; without a row they are null. `sha` is the
+ * tip of the read.
  */
 export async function readPlaneUnit(input: {
   orgId: string
@@ -104,9 +106,22 @@ export async function readPlaneUnit(input: {
   head: KnowledgeHead
   /** The path from the Workspace root. */
   path: string
-}): Promise<{ unit: HydrateUnit; updatedAt: Date; sha: string } | null> {
-  const { orgId, workspaceId, head, path } = input
+}): Promise<{
+  unit: HydrateUnit
+  times: DocumentTimes<Date>
+  sha: string
+} | null> {
+  const { orgId, workspaceId, head } = input
   const scope = scopeOf(orgId, workspaceId, head)
+  // A path that differs from another only in case reads the copy that the
+  // view shows (CTX-1697).
+  const [document] = await knowledgeStore().readDocuments(scope, [
+    { workspaceId, docKey: servingIdForKnowledgePath(workspaceId, input.path) },
+  ])
+  const path =
+    document && foldPath(document.document.path) === foldPath(input.path)
+      ? document.document.path
+      : input.path
   let sha = head.sha
   if (head.base) {
     const row = (await knowledgeStore().listViewFiles(scope, path)).find(
@@ -154,17 +169,21 @@ export async function readPlaneUnit(input: {
     sourceFiles: sources.sourceFiles,
   }).units.find((parsed) => parsed.path === path)
   if (!unit) return null
-  const [document] = await knowledgeStore().readDocuments(scope, [
-    { workspaceId, docKey: servingIdForKnowledgePath(workspaceId, path) },
-  ])
-  return { unit, updatedAt: document?.document.observedAt ?? new Date(), sha }
+  return {
+    unit,
+    times: {
+      createdAt: document?.document.createdAt ?? null,
+      updatedAt: document?.document.updatedAt ?? null,
+      expiresAt: document?.document.expiresAt ?? null,
+    },
+    sha,
+  }
 }
 
 /**
- * The unit files below `folder` (`""` is the root) in the view of `head`.
- * For the default branch, the units of the Workspace Git at its tip. For an
- * overlay, the files of the view, each from the units at the tip that the
- * view takes it from.
+ * The unit files below `folder` (`""` is the root) in the view of `head`:
+ * the files of the view, each from the units at the tip that the view takes
+ * it from. The view shows one path of the paths that differ only in case.
  */
 export async function listPlaneUnitFiles(input: {
   orgId: string
@@ -191,8 +210,11 @@ export async function listPlaneUnitFiles(input: {
       size: Buffer.byteLength(unit.body),
     }))
   }
+  // The paths of the view: one path for paths that differ only in case
+  // (CTX-1697), and for an overlay the files of both branches. A default
+  // branch with no case duplicate lists its tip.
   const { base } = head
-  if (!base) return unitsAt(head.sha)
+  if (!base && head.caseDuplicateRows === 0) return unitsAt(head.sha)
   const view = await knowledgeStore().listViewFiles(
     scopeOf(orgId, workspaceId, head),
     folder ? `${folder}/` : "",
@@ -205,6 +227,6 @@ export async function listPlaneUnitFiles(input: {
     )
     return paths.size > 0 ? unitsAt(tip.sha, paths) : []
   }
-  const [own, below] = await Promise.all([from(head), from(base)])
+  const [own, below] = await Promise.all([from(head), base ? from(base) : []])
   return [...own, ...below].sort((a, b) => a.path.localeCompare(b.path))
 }

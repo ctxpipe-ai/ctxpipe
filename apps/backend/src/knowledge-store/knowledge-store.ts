@@ -10,6 +10,7 @@ import {
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { CONNECTOR_MIRROR_ROOTS } from "../domain/codeIngestion/connectorMirrorPaths.js"
+import { LINEAR_ID_KEY_PREFIX } from "../domain/codeIngestion/referenceResolver.js"
 
 /**
  * The per-query custom setting that holds the org of a statement. The row
@@ -83,8 +84,18 @@ export type KnowledgeDocument = {
   source: string
   summary: string
   mime: string
-  validFrom: Date | null
-  validTo: Date | null
+  /**
+   * The times of the document (`DocumentTimes`, CTX-1710). On a file
+   * version, the times that the file states; on a read, the times of the
+   * tree row, with the Git times of the path (`withGitTimes`).
+   */
+  createdAt: Date | null
+  updatedAt: Date | null
+  expiresAt: Date | null
+  /**
+   * The start of the projection run that first wrote the file version. It
+   * is internal: no agent sees it, and no ranking uses it (CTX-1710).
+   */
   observedAt: Date
 }
 
@@ -136,6 +147,12 @@ export type WorkspaceHead = TreeHead & {
    * decision 5).
    */
   base?: TreeHead
+  /**
+   * The count of the tree rows of the head after the first row of their
+   * folded path (CTX-1697). A read of a default branch with 0 does not
+   * fold. Absent or null: not known, so the read folds.
+   */
+  caseDuplicateRows?: number | null
 }
 
 /**
@@ -147,9 +164,8 @@ export type FileVersionKey = { docKey: string; version: string }
 /**
  * The fields of a document that the content of its file gives. The tree
  * gives the status of the path and `deletedAt` (ADR-071 decision 3).
- * `validFrom` is the source's own time of the file (`sourceTime`), or null
- * when it states none: the `validFrom` of the tree row is this time, else
- * the time of the commit that introduced the file on the branch.
+ * Its times are the times that the file states (`documentTimes`): the tree
+ * row adds the Git times of the path on its branch (`withGitTimes`).
  */
 export type FileDocument = Omit<
   KnowledgeDocument,
@@ -189,20 +205,21 @@ export type StoredFileVersion = {
   status: "active" | "failed"
   kind: string
   observedAt: Date
-  /** The source time of the file (`FileDocument.validFrom`). */
-  validFrom: Date | null
-  validTo: Date | null
+  /** The times that the file states (`FileDocument`). */
+  createdAt: Date | null
+  updatedAt: Date | null
+  expiresAt: Date | null
 }
 
 /**
  * One tree row (ADR-071 decision 3): the file version of a path on a
  * branch, or a tombstone (`deletedAt` is set) that keeps the last file
- * version of the path.
+ * version of the path. Its times are the times of the file version with the
+ * Git times of the path on the branch (`withGitTimes`).
  */
 export type TreeEntry = FileVersionKey &
   StoredFileVersion & {
     path: string
-    validFrom: Date | null
     deletedAt: Date | null
     /**
      * An overlay row that takes the path out of the overlay: the view of
@@ -244,10 +261,8 @@ export type SearchQuery = {
    * outside the mirror roots. Empty or absent: all.
    */
   sources?: string[]
-  /** Only documents observed after this time. */
-  observedAfter?: Date | null
-  /** Only documents that are valid at this time. */
-  validAt?: Date | null
+  /** Only documents with an `updatedAt` after this time. */
+  updatedAfter?: Date | null
   /** The best chunks of each found document that the hit holds, at most. */
   chunksPerDocument: number
   /**
@@ -285,6 +300,12 @@ export type FrontierRelation = {
   direction: "out" | "in"
   workspaceId: string
   relation: KnowledgeRelation
+  /**
+   * The confidence that the file states for the relation. It is the
+   * confidence of `relation`, except for a `MENTIONS` of a reference key:
+   * the read weighs that one by its key (ADR-066 decision 5).
+   */
+  statedConfidence: number
   neighbor: KnowledgeDocument
 }
 
@@ -473,9 +494,9 @@ export type KnowledgeStore = {
   /**
    * Each relation target that is a reference key with no document of the
    * view (`ref:<key>`), with each document that states it. Such a key has
-   * no row: it is a missing link of its own kind. A `MENTIONS` key is not
-   * in the list: a mention that names no document is not a broken link
-   * (CTX-1502).
+   * no row: it is a missing link of its own kind. A `MENTIONS` key and a
+   * Linear id key are not in the list: a mention (CTX-1502) or a Linear id
+   * (CTX-1716) that names no document is not a broken link.
    */
   listUnresolvedReferences(
     scope: KnowledgeReadScope,
@@ -489,7 +510,6 @@ export type KnowledgeStore = {
   readFrontier(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
-    validAt?: Date | null,
     direction?: "out" | "both",
   ): Promise<FrontierRelation[]>
   /**
@@ -601,8 +621,8 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
     listUnresolvedReferences: (scope) =>
       listUnresolvedReferences(client, scope),
     search: (scope, query) => search(client, scope, query),
-    readFrontier: (scope, refs, validAt, direction) =>
-      readFrontier(client, scope, refs, validAt, direction),
+    readFrontier: (scope, refs, direction) =>
+      readFrontier(client, scope, refs, direction),
     readDocuments: (scope, refs) => readDocuments(client, scope, refs),
     listViewFiles: (scope, prefix) =>
       selectIn<{ workspaceId: string; path: string; branch: string }>(
@@ -784,8 +804,9 @@ type StoredVersionRecord = FileVersionKey & {
   status: "active" | "failed"
   kind: string
   observedAt: string
-  validFrom: string | null
-  validTo: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  expiresAt: string | null
 }
 
 async function findFileVersions(
@@ -799,8 +820,8 @@ async function findFileVersions(
       client,
       scope,
       `SELECT doc_key AS docKey, version, status, kind,
-         observed_at AS observedAt, valid_from AS validFrom,
-         valid_to AS validTo
+         observed_at AS observedAt, created_at AS createdAt,
+         updated_at AS updatedAt, expires_at AS expiresAt
        FROM documents
        WHERE ${scoped}
          AND (doc_key, version) IN {keys:Array(Tuple(String, String))}`,
@@ -810,8 +831,9 @@ async function findFileVersions(
         status: row.status,
         kind: row.kind,
         observedAt: new Date(row.observedAt),
-        validFrom: toDate(row.validFrom),
-        validTo: toDate(row.validTo),
+        createdAt: toDate(row.createdAt),
+        updatedAt: toDate(row.updatedAt),
+        expiresAt: toDate(row.expiresAt),
       })
   return found
 }
@@ -883,8 +905,9 @@ type TableRows = {
     source: string
     summary: string
     mime: string
-    valid_from: string | null
-    valid_to: string | null
+    created_at: string | null
+    updated_at: string | null
+    expires_at: string | null
     observed_at: string
   }
   chunks: ScopeColumns & {
@@ -910,8 +933,9 @@ type TableRows = {
     status: "active" | "failed"
     doc_kind: string
     observed_at: string
-    valid_from: string | null
-    valid_to: string | null
+    created_at: string | null
+    updated_at: string | null
+    expires_at: string | null
     deleted_at: string | null
   }
 }
@@ -1022,8 +1046,9 @@ async function insertRows(
       source: document.source,
       summary: document.summary,
       mime: document.mime,
-      valid_from: isoOrNull(document.validFrom),
-      valid_to: isoOrNull(document.validTo),
+      created_at: isoOrNull(document.createdAt),
+      updated_at: isoOrNull(document.updatedAt),
+      expires_at: isoOrNull(document.expiresAt),
       observed_at: document.observedAt.toISOString(),
     })),
   )
@@ -1058,8 +1083,9 @@ async function writeTree(
       status: entry.status,
       doc_kind: entry.kind,
       observed_at: entry.observedAt.toISOString(),
-      valid_from: isoOrNull(entry.validFrom),
-      valid_to: isoOrNull(entry.validTo),
+      created_at: isoOrNull(entry.createdAt),
+      updated_at: isoOrNull(entry.updatedAt),
+      expires_at: isoOrNull(entry.expiresAt),
       deleted_at: isoOrNull(entry.deletedAt),
     })),
   )
@@ -1071,8 +1097,9 @@ type TreeRecord = FileVersionKey & {
   status: "active" | "failed"
   kind: string
   observedAt: string
-  validFrom: string | null
-  validTo: string | null
+  createdAt: string | null
+  updatedAt: string | null
+  expiresAt: string | null
   deletedAt: string | null
 }
 
@@ -1091,8 +1118,9 @@ async function readTree(
     "tree",
     // The rows of the tree itself, with its `inherit` rows: no view.
     `SELECT doc_key AS docKey, version, path, status,
-       doc_kind AS kind, observed_at AS observedAt, valid_from AS validFrom,
-       valid_to AS validTo, deleted_at AS deletedAt,
+       doc_kind AS kind, observed_at AS observedAt, created_at AS createdAt,
+       updated_at AS updatedAt, expires_at AS expiresAt,
+       deleted_at AS deletedAt,
        kind = 'inherit' AS inherit
      FROM (${newestRows("treeBranches", "treeVersions")}) ORDER BY docKey`,
     {},
@@ -1100,8 +1128,9 @@ async function readTree(
   return rows.map((row) => ({
     ...row,
     observedAt: new Date(row.observedAt),
-    validFrom: toDate(row.validFrom),
-    validTo: toDate(row.validTo),
+    createdAt: toDate(row.createdAt),
+    updatedAt: toDate(row.updatedAt),
+    expiresAt: toDate(row.expiresAt),
     deletedAt: toDate(row.deletedAt),
   }))
 }
@@ -1501,7 +1530,11 @@ async function runSelectIn<T>(
     const result = await client.query({
       query,
       query_params: {
+        // No hidden copies, unless the read gives them (`copyParams`).
+        hiddenKeys: [],
+        shownKeys: [],
         ...params,
+        foldCase: foldsCase(scope),
         orgId: scope.orgId,
         workspaceIds: scope.heads.map((head) => head.workspaceId),
         // The full tree of each Workspace: the base of an overlay, else the
@@ -1576,7 +1609,8 @@ const inWorkspaces =
 
 /** The columns of a row of the tree view. */
 const treeColumns = `workspace_id, branch, doc_key, kind, path, version,
-  status, doc_kind, observed_at, valid_from, valid_to, deleted_at`
+  status, doc_kind, observed_at, created_at, updated_at, expires_at,
+  deleted_at`
 
 /**
  * The newest tree row of each document key of the branches `branches` at
@@ -1594,7 +1628,8 @@ const newestRows = (branches: string, versions: string) =>
    LIMIT 1 BY workspace_id, doc_key`
 
 /**
- * The tree view of the heads of a read (ADR-071 decisions 4 and 5). The
+ * The tree rows of the heads of a read, one for each path (ADR-071
+ * decisions 4 and 5), before the case fold of {@link treeView}. The
  * view of the default branch is its tree. The view of another branch B is
  * the view of the default branch, minus each path of the overlay of B, plus
  * the overlay rows of B: an overlay row wins (layer 1), and an `inherit`
@@ -1603,11 +1638,8 @@ const newestRows = (branches: string, versions: string) =>
  * A read with no overlay has no layer 1. A full tree can keep an `inherit`
  * row from the time when it was an overlay (a branch that became the
  * default branch): its path is not in the tree, so the view drops it too.
- *
- * This is the one place of the tree rule. Each read of the view starts with
- * `WITH tree_view AS (${treeView})`.
  */
-const treeView = `SELECT ${treeColumns} FROM (
+const treePaths = `SELECT ${treeColumns} FROM (
     SELECT ${treeColumns}, 1 AS layer FROM (
       ${newestRows("overlayBranches", "overlayVersions")}
     ) WHERE kind != 'inherit'
@@ -1619,8 +1651,114 @@ const treeView = `SELECT ${treeColumns} FROM (
   ORDER BY workspace_id, doc_key, layer
   LIMIT 1 BY workspace_id, doc_key`
 
+/** The folded form of `path`: NFC, then lowercase (`foldPath`). */
+const foldedPath = "lowerUTF8(normalizeUTF8NFC(path))"
+
+/**
+ * The order of the rows of one folded path, the row that the view shows
+ * first (CTX-1697): a file before a tombstone, then the order of
+ * `compareCopies` in `domain/workspaces/case-duplicates.ts`: the newest
+ * `updated_at` (the time that an agent sees, CTX-1710: the time that the
+ * file states, else the last commit that changed the path), then the
+ * canonical path, then the byte order.
+ */
+const caseOrder = `kind != 'file', updated_at DESC NULLS LAST,
+  path != ${foldedPath}, path`
+
+/**
+ * The tree view of the heads of a read (ADR-071 decision 5): the rows of
+ * {@link treePaths}, with one row for each path that is equal after case
+ * folding when the parameter `foldCase` is true (CTX-1697). Git can hold
+ * two such paths, and they are one file on a checkout that ignores case.
+ * With `foldCase` false, each path keeps its row. The fold sorts the whole
+ * view (25 ms on 100k paths), so a read folds only when a head can show a
+ * case duplicate ({@link foldsCase}).
+ *
+ * This is the one place of the tree rule. Each read of the view starts with
+ * `WITH tree_view AS (${treeView})`.
+ */
+const treeView = `SELECT ${treeColumns} FROM (${treePaths})
+  ORDER BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key),
+    ${caseOrder}
+  LIMIT 1 BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key)`
+
+/**
+ * True when the view of a head can hold two rows whose paths are equal
+ * after case folding: the tree of a default branch has such rows (also a
+ * tombstone, which a link can name), or their count is not known. The
+ * view of an overlay holds the newer files of the default branch beside the
+ * rows of the branch, so no count of one tree shows them: it always folds.
+ */
+const foldsCase = (scope: KnowledgeReadScope) =>
+  scope.heads.some((head) => head.base || head.caseDuplicateRows !== 0)
+
+/**
+ * The document key of each path that the view hides because it shows
+ * another path that is equal after case folding, to the document key that
+ * it shows (CTX-1697). A document key holds its Workspace, so one map
+ * serves a read of many Workspaces. Empty when the read does not fold.
+ */
+type HiddenCopies = ReadonlyMap<string, string>
+
+async function readHiddenCopies(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+): Promise<HiddenCopies> {
+  if (!foldsCase(scope)) return new Map()
+  const rows = await selectIn<{ hidden: string; shown: string }>(
+    client,
+    scope,
+    "hidden_copies",
+    `SELECT doc_key AS hidden, shown FROM (
+       SELECT doc_key, first_value(doc_key) OVER (
+         PARTITION BY workspace_id, ${foldedPath} ORDER BY ${caseOrder}
+       ) AS shown
+       FROM (${treePaths})
+     ) WHERE doc_key != shown`,
+    {},
+  )
+  return new Map(rows.map((row) => [row.hidden, row.shown]))
+}
+
+/**
+ * The query parameters of {@link relationsOf} for `copies`: a relation to
+ * a hidden copy goes to the copy that the view shows.
+ */
+const copyParams = (copies: HiddenCopies) => ({
+  hiddenKeys: [...copies.keys()],
+  shownKeys: [...copies.values()],
+})
+
+/** `refs` with each hidden copy as the copy that the view shows, one time each. */
+function shownRefs(refs: DocumentRef[], copies: HiddenCopies): DocumentRef[] {
+  if (copies.size === 0) return refs
+  const shown = new Map<string, DocumentRef>()
+  for (const ref of refs) {
+    const docKey = copies.get(ref.docKey) ?? ref.docKey
+    shown.set(documentId({ ...ref, docKey }), { ...ref, docKey })
+  }
+  return [...shown.values()]
+}
+
+/**
+ * The refs of {@link shownRefs}, then the hidden copies of each of them, so
+ * that a query also finds the in-relations to a hidden copy.
+ */
+function shownRefsAndCopies(
+  refs: DocumentRef[],
+  copies: HiddenCopies,
+): DocumentRef[] {
+  const shown = shownRefs(refs, copies)
+  const byKey = new Map(shown.map((ref) => [ref.docKey, ref]))
+  const hidden = [...copies].flatMap(([docKey, shownKey]) => {
+    const ref = byKey.get(shownKey)
+    return ref ? [{ ...ref, docKey }] : []
+  })
+  return [...shown, ...hidden]
+}
+
 /** The tree rows of the view that hold a file version (not a tombstone). */
-const viewFiles = `SELECT workspace_id, doc_key, version, valid_from
+const viewFiles = `SELECT workspace_id, doc_key, version, created_at
   FROM tree_view WHERE kind = 'file'`
 
 /**
@@ -1649,19 +1787,30 @@ const viewDocumentColumns = `v.doc_key AS docKey, v.doc_kind AS kind,
   v.deleted_at AS deletedAt, if(v.kind = 'deleted', '', d.error) AS error,
   d.title AS title, v.path AS path, d.source_type AS sourceType,
   d.source AS source, d.summary AS summary, d.mime AS mime,
-  v.valid_from AS validFrom, v.valid_to AS validTo,
-  v.observed_at AS observedAt`
+  v.created_at AS createdAt, v.updated_at AS updatedAt,
+  v.expires_at AS expiresAt, v.observed_at AS observedAt`
+
+/** The target of the relation `r`, as the copy that the view shows. */
+const shownTarget = `transform(r.dst_doc, {hiddenKeys:Array(String)},
+  {shownKeys:Array(String)}, r.dst_doc)`
 
 /**
  * The relations of the file versions of `sources` (a subquery with the
  * columns of {@link viewFiles}), with the columns of a relation. A relation
- * with `valid_from_introduced` takes `valid_from` of its source row.
+ * with `valid_from_introduced` takes as its `valid_from` the `created_at`
+ * of its source row: the claim holds from the time that the document began.
+ *
+ * A relation to a hidden copy (the parameters of {@link copyParams}) goes
+ * to the copy that the view shows, and a relation of a document to its own
+ * hidden copy is not returned (CTX-1697). The conditions that a caller adds
+ * on `r.dst_doc` see the stored target.
  */
 const relationsOf = (table: "relations" | "relations_in", sources: string) =>
   `SELECT r.workspace_id AS workspace_id, r.src_doc AS src_doc,
-     r.src_chunk AS src_chunk, r.predicate AS predicate, r.dst_doc AS dst_doc,
+     r.src_chunk AS src_chunk, r.predicate AS predicate,
+     ${shownTarget} AS dst_doc,
      r.confidence AS confidence,
-     if(r.valid_from_introduced, s.valid_from, r.valid_from) AS valid_from,
+     if(r.valid_from_introduced, s.created_at, r.valid_from) AS valid_from,
      r.valid_to AS valid_to, r.source AS source, r.alt_text AS alt_text,
      r.observed_at AS observed_at
    FROM ${table} AS r
@@ -1669,24 +1818,13 @@ const relationsOf = (table: "relations" | "relations_in", sources: string) =>
      ON s.workspace_id = r.workspace_id AND s.doc_key = r.src_doc
      AND s.version = r.src_version
    WHERE r.org_id = {orgId:String}
-     AND r.workspace_id IN {workspaceIds:Array(String)}`
+     AND r.workspace_id IN {workspaceIds:Array(String)}
+     AND NOT (has({hiddenKeys:Array(String)}, r.dst_doc)
+       AND ${shownTarget} = r.src_doc)`
 
 /** A time in the text form of a `DateTime64(3, 'UTC')` parameter. */
 const clickHouseTime = (time: Date) =>
   time.toISOString().slice(0, 23).replace("T", " ")
-
-/**
- * True for a row with no `validAt`, or with `validAt` in its validity:
- * `from` to `to`, by default the columns of `alias`.
- */
-const validDuring = (
-  alias = "",
-  from = `${alias}valid_from`,
-  to = `${alias}valid_to`,
-) =>
-  `({validAt:Nullable(DateTime64(3, 'UTC'))} IS NULL OR (
-    (${from} IS NULL OR ${from} <= {validAt:Nullable(DateTime64(3, 'UTC'))})
-    AND (${to} IS NULL OR ${to} > {validAt:Nullable(DateTime64(3, 'UTC'))})))`
 
 /** The binary form of a vector, as hex: the same bits as `embedding_bits`. */
 function vectorBits(vector: number[]): string {
@@ -1751,8 +1889,7 @@ async function search(
     kinds = [],
     pathPrefix = "",
     sources = [],
-    observedAfter = null,
-    validAt = null,
+    updatedAfter = null,
     chunksPerDocument,
     neighbors,
   }: SearchQuery,
@@ -1773,8 +1910,7 @@ async function search(
     pathPrefix,
     sources,
     mirrorRoots: CONNECTOR_MIRROR_ROOTS,
-    observedAfter: observedAfter && clickHouseTime(observedAfter),
-    validAt: validAt && clickHouseTime(validAt),
+    updatedAfter: updatedAfter && clickHouseTime(updatedAfter),
   }
   const params = {
     ...filters,
@@ -1787,9 +1923,8 @@ async function search(
     AND (empty({sources:Array(String)}) OR has({sources:Array(String)},
       ifNull(arrayFirst(root -> path = root OR startsWith(path, concat(root, '/')),
         {mirrorRoots:Array(Nullable(String))}), 'authored')))
-    AND ({observedAfter:Nullable(DateTime64(3, 'UTC'))} IS NULL
-      OR observed_at > {observedAfter:Nullable(DateTime64(3, 'UTC'))})
-    AND ${validDuring()}`
+    AND ({updatedAfter:Nullable(DateTime64(3, 'UTC'))} IS NULL
+      OR updated_at > {updatedAfter:Nullable(DateTime64(3, 'UTC'))})`
   const inSearchable = `(workspace_id, doc_key, version) IN (
     SELECT workspace_id, doc_key, version FROM tree_view WHERE ${searchable})`
   // For each term, at most 1000 chunks of searchable documents: the cap
@@ -2106,6 +2241,9 @@ async function searchNeighbors(
     )
   const seedVersions =
     "(workspace_id, doc_key, version) IN {seeds:Array(Tuple(String, String, String))}"
+  // A relation to a hidden copy of a seed or of a neighbor counts as a
+  // relation to the copy that the view shows (CTX-1697).
+  const copies = await readHiddenCopies(client, scope)
   // `exact`: the neighbor must be in the view at `version`. A relation to a
   // document key names no version.
   const neighbors = await selectIn<
@@ -2117,11 +2255,12 @@ async function searchNeighbors(
         | "status"
         | "path"
         | "deletedAt"
-        | "validFrom"
-        | "validTo"
+        | "createdAt"
+        | "updatedAt"
+        | "expiresAt"
         | "observedAt"
       >,
-      "deletedAt" | "validFrom" | "validTo" | "observedAt"
+      "deletedAt" | "createdAt" | "updatedAt" | "expiresAt" | "observedAt"
     > & { workspaceId: string; version: string }
   >(
     client,
@@ -2131,13 +2270,10 @@ async function searchNeighbors(
      candidates AS (
        SELECT o.workspace_id AS workspace_id,
          if(empty(keys.doc_key), o.dst_doc, keys.doc_key) AS doc_key,
-         keys.version AS version, NOT empty(keys.doc_key) AS exact,
-         false AS introduced, NULL AS valid_from, NULL AS valid_to
+         keys.version AS version, NOT empty(keys.doc_key) AS exact
        FROM (
-         SELECT workspace_id, dst_doc FROM (
-           ${relationsOf("relations", `${viewFiles} AND ${seedVersions}`)}
-             AND r.predicate != {fromSource:String}
-         ) WHERE ${validDuring()}
+         ${relationsOf("relations", `${viewFiles} AND ${seedVersions}`)}
+           AND r.predicate != {fromSource:String}
        ) AS o
        LEFT JOIN (
          SELECT workspace_id, concat({prefix:String}, ref_key) AS target,
@@ -2146,8 +2282,7 @@ async function searchNeighbors(
        ) AS keys
          ON keys.workspace_id = o.workspace_id AND keys.target = o.dst_doc
        UNION ALL
-       SELECT workspace_id, src_doc, src_version, true, valid_from_introduced,
-         valid_from, valid_to
+       SELECT workspace_id, src_doc, src_version, true
        FROM relations_in
        WHERE ${inWorkspaces} AND predicate != {fromSource:String} AND (
          (workspace_id, dst_doc) IN {seedDocs:Array(Tuple(String, String))}
@@ -2158,19 +2293,19 @@ async function searchNeighbors(
      SELECT DISTINCT v.workspace_id AS workspaceId, v.doc_key AS docKey,
        v.version AS version, v.doc_kind AS kind,
        toString(v.status) AS status, v.deleted_at AS deletedAt,
-       v.path AS path, v.valid_from AS validFrom, v.valid_to AS validTo,
-       v.observed_at AS observedAt
+       v.path AS path, v.created_at AS createdAt, v.updated_at AS updatedAt,
+       v.expires_at AS expiresAt, v.observed_at AS observedAt
      FROM candidates AS c
      INNER JOIN (
        SELECT * FROM tree_view WHERE ${input.searchable}
          AND (workspace_id, doc_key) NOT IN {hits:Array(Tuple(String, String))}
      ) AS v ON v.workspace_id = c.workspace_id AND v.doc_key = c.doc_key
-     WHERE (NOT c.exact OR c.version = v.version)
-       AND ${validDuring("", "if(c.introduced, v.valid_from, c.valid_from)", "c.valid_to")}`,
+     WHERE NOT c.exact OR c.version = v.version`,
     {
       ...input.filters,
       seeds: versions(input.seeds),
-      seedDocs: refTuples(input.seeds),
+      seedDocs: refTuples(shownRefsAndCopies(input.seeds, copies)),
+      ...copyParams(copies),
       hits: refTuples(input.hits),
       prefix: REFERENCE_TARGET_PREFIX,
       fromSource: "FROM_SOURCE",
@@ -2281,8 +2416,8 @@ const resolvedTarget = (alias: string) =>
  * (sorted by `dst_doc`). Only the relations of the file versions of the view
  * count. Each relation has the document of its neighbor in the view, or a
  * `missing` document when the view has no row for it (ADR-071 decision 5).
- * With `validAt`, a relation or a neighbor that is not valid at that time is
- * not returned.
+ * No time filters the relations: each relation shows its `validFrom` and
+ * `validTo`, and the agent judges them (CTX-1710).
  *
  * A relation to a reference key resolves through `doc_refs` (ADR-066
  * decision 5): an out-relation comes one time for each document of the key,
@@ -2295,7 +2430,9 @@ const resolvedTarget = (alias: string) =>
  * link. Each other one gets the confidence of {@link mentionConfidence}, so
  * a key that many files mention (the name of the whole project) is weak.
  * The mentions of one target by one file give one relation, with the
- * chunk and the confidence of the strongest.
+ * chunk and the confidence of the strongest. A Linear id key with no
+ * document is not returned either (CTX-1716): a mirror with a project scope
+ * does not write the team and the labels of its issues.
  *
  * With `direction` `out`, the query reads no in-relations (CTX-1688). The
  * claims of the search hits are out-relations only. For a hub document,
@@ -2306,11 +2443,13 @@ async function readFrontier(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
   refs: DocumentRef[],
-  validAtTime: Date | null = null,
   direction: "out" | "both" = "both",
 ): Promise<FrontierRelation[]> {
   assertReadScope(scope)
   if (refs.length === 0) return []
+  // A frontier document is the copy that the view shows; its hidden copies
+  // find the in-relations to them (CTX-1697).
+  const copies = await readHiddenCopies(client, scope)
   const edgeColumns = `workspace_id, src_doc, src_chunk, predicate, dst_doc,
     confidence, valid_from, valid_to, source, alt_text, observed_at`
   const isKey = (column: string) => `startsWith(${column}, {prefix:String})`
@@ -2324,12 +2463,10 @@ async function readFrontier(
          SELECT workspace_id, doc_key, version FROM frontier)
      ),
      in_edges AS (
-       SELECT * FROM (
-         ${relationsOf("relations_in", viewFiles)}
-           AND (${inRefs("r.workspace_id, r.dst_doc")}
-             OR (r.workspace_id, r.dst_doc) IN (
-               SELECT workspace_id, target FROM own_keys))
-       ) WHERE ${validDuring()}
+       ${relationsOf("relations_in", viewFiles)}
+         AND (${inRefs("r.workspace_id, r.dst_doc")}
+           OR (r.workspace_id, r.dst_doc) IN (
+             SELECT workspace_id, target FROM own_keys))
      ),`
   const inBranches = `UNION ALL
        SELECT 'in', src_doc, '', ${edgeColumns}
@@ -2357,10 +2494,8 @@ async function readFrontier(
        ${viewFiles} AND ${inRefs("workspace_id, doc_key")}
      ),
      out_edges AS (
-       SELECT * FROM (
-         ${relationsOf("relations", "SELECT * FROM frontier")}
-           AND ${inRefs("r.workspace_id, r.src_doc")}
-       ) WHERE ${validDuring()}
+       ${relationsOf("relations", "SELECT * FROM frontier")}
+         AND ${inRefs("r.workspace_id, r.src_doc")}
      ),
 ${direction === "out" ? "" : inCtes}     edges AS (
        SELECT 'out' AS direction, dst_doc AS neighbor_doc, '' AS via_key,
@@ -2379,7 +2514,7 @@ ${direction === "out" ? "" : inCtes}     edges AS (
        ) AS keys
          ON keys.workspace_id = o.workspace_id AND keys.target = o.dst_doc
        WHERE ${isKey("o.dst_doc")}
-         AND NOT (o.predicate = 'MENTIONS' AND empty(keys.doc_key))
+         AND NOT (${optionalTarget("o")} AND empty(keys.doc_key))
 ${direction === "out" ? "" : inBranches}
      )
      SELECT DISTINCT direction, via_key AS viaKey,
@@ -2391,9 +2526,9 @@ ${direction === "out" ? "" : inBranches}
      FROM edges
      ORDER BY direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc`,
     {
-      refs: refTuples(refs),
-      validAt: validAtTime && clickHouseTime(validAtTime),
+      refs: refTuples(shownRefsAndCopies(refs, copies)),
       prefix: REFERENCE_TARGET_PREFIX,
+      ...copyParams(copies),
     },
   )
   // The neighbor documents and the mention counts are two more queries, in
@@ -2409,7 +2544,7 @@ ${direction === "out" ? "" : inBranches}
     neighborRefs.set(documentId(ref), ref)
   }
   const [neighbors, stats] = await Promise.all([
-    readDocuments(client, scope, [...neighborRefs.values()]),
+    readDocuments(client, scope, [...neighborRefs.values()], copies),
     readMentionStats(client, scope, [...mentionKeys.values()]),
   ])
   const neighborOf = new Map(
@@ -2423,16 +2558,6 @@ ${direction === "out" ? "" : inBranches}
     const neighbor = neighborOf.get(
       documentId({ workspaceId, docKey: neighborDoc }),
     )
-    // A neighbor that is not valid at `validAt` leaves its relation out, as
-    // `validDuring` in SQL (open ends count). A target with no row in the
-    // view is `missing`, and it stays.
-    if (
-      neighbor &&
-      validAtTime &&
-      ((neighbor.validFrom && neighbor.validFrom > validAtTime) ||
-        (neighbor.validTo && neighbor.validTo <= validAtTime))
-    )
-      continue
     const relation = toRelation(row)
     const counts = viaKey && stats.get(keyId(workspaceId, viaKey))
     if (counts) relation.confidence = mentionConfidence(row.confidence, counts)
@@ -2453,6 +2578,7 @@ ${direction === "out" ? "" : inBranches}
       direction,
       workspaceId,
       relation,
+      statedConfidence: row.confidence,
       // The view has no row for the target, so it is `missing`.
       neighbor:
         neighbor ?? missingDocument(relation.dstDoc, relation.observedAt),
@@ -2464,6 +2590,14 @@ ${direction === "out" ? "" : inBranches}
 /** The id of a (Workspace, key target) pair of a mention. */
 const keyId = (workspaceId: string, target: string) =>
   JSON.stringify([workspaceId, target])
+
+/**
+ * True for the relation `alias` when a key target of it that names no
+ * document is no relation and no broken link: a `MENTIONS` key (CTX-1502)
+ * or a Linear id key (CTX-1716).
+ */
+const optionalTarget = (alias: string) =>
+  `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
 
 /**
  * The key target of the `MENTIONS` relation `alias`, else `''`. Only a
@@ -2589,8 +2723,9 @@ const missingDocument = (
   source: "",
   summary: "",
   mime: "",
-  validFrom: null,
-  validTo: null,
+  createdAt: null,
+  updatedAt: null,
+  expiresAt: null,
   observedAt,
 })
 
@@ -2606,9 +2741,16 @@ const missingDocument = (
 async function readDocuments(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
-  refs: DocumentRef[],
+  requested: DocumentRef[],
+  /** The hidden copies, when the caller read them. */
+  known?: HiddenCopies,
 ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]> {
   assertReadScope(scope)
+  // A hidden copy reads as the copy that the view shows (CTX-1697).
+  const refs = shownRefs(
+    requested,
+    known ?? (await readHiddenCopies(client, scope)),
+  )
   // The length of a string of a query parameter in the URL: the client
   // escapes a backslash and a quote, then the URL encodes the text.
   const urlLength = (value: string) =>
@@ -2672,7 +2814,7 @@ async function readEvidence(
   assertReadScope(scope)
   if (refs.length === 0) return []
   const params = {
-    refs: refTuples(refs),
+    refs: refTuples(shownRefs(refs, await readHiddenCopies(client, scope))),
     queryVector: vector,
     chunksPerDocument,
   }
@@ -2726,7 +2868,11 @@ async function readGraph(
   limit: number,
 ): Promise<KnowledgeGraph> {
   assertReadScope(scope)
-  const params = { limit: limit + 1, prefix: REFERENCE_TARGET_PREFIX }
+  const params = {
+    limit: limit + 1,
+    prefix: REFERENCE_TARGET_PREFIX,
+    ...copyParams(await readHiddenCopies(client, scope)),
+  }
   const [documents, relations] = await Promise.all([
     selectIn<DocumentRecord>(
       client,
@@ -2739,9 +2885,10 @@ async function readGraph(
     ),
     // A relation to a reference key gets the documents of the key
     // (ADR-066 decision 5). Two keys of one target give one relation when
-    // all its fields are the same. A `MENTIONS` key with no document is no
-    // relation. The view shows the confidence of the rule of a mention, not
-    // the weight of `readFrontier`: the graph view does not rank.
+    // all its fields are the same. A `MENTIONS` key or a Linear id key with
+    // no document is no relation. The view shows the confidence of the rule
+    // of a mention, not the weight of `readFrontier`: the graph view does
+    // not rank.
     selectIn<RelationRecord>(
       client,
       scope,
@@ -2755,7 +2902,7 @@ async function readGraph(
        FROM (${relationsOf("relations", viewFiles)}) AS rel
        LEFT JOIN (${keyTargets("1")}) AS keys
          ON keys.workspace_id = rel.workspace_id AND keys.target = rel.dst_doc
-       WHERE NOT (rel.predicate = 'MENTIONS'
+       WHERE NOT (${optionalTarget("rel")}
          AND startsWith(rel.dst_doc, {prefix:String}) AND empty(keys.doc_key))
        ORDER BY srcDoc, srcChunk, predicate, dstDoc
        LIMIT {limit:UInt32}`,
@@ -2769,7 +2916,7 @@ async function readGraph(
   }
 }
 
-const listDocumentStatuses = (
+const listDocumentStatuses = async (
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
 ) =>
@@ -2792,7 +2939,11 @@ const listDocumentStatuses = (
            SELECT workspace_id, doc_key FROM tree_view)
      )
      ORDER BY docKey`,
-    { prefix: REFERENCE_TARGET_PREFIX },
+    // A relation to a hidden copy is not a missing target (CTX-1697).
+    {
+      prefix: REFERENCE_TARGET_PREFIX,
+      ...copyParams(await readHiddenCopies(client, scope)),
+    },
   )
 
 const listUnresolvedReferences = (
@@ -2807,7 +2958,7 @@ const listUnresolvedReferences = (
      SELECT DISTINCT rel.src_doc AS srcDoc, rel.dst_doc AS dstDoc
      FROM (${relationsOf("relations", viewFiles)}) AS rel
      WHERE startsWith(rel.dst_doc, {prefix:String})
-       AND rel.predicate != 'MENTIONS'
+       AND NOT ${optionalTarget("rel")}
        AND (rel.workspace_id, rel.dst_doc) NOT IN (
          SELECT workspace_id, target FROM (${keyTargets("1")}))
      ORDER BY srcDoc, dstDoc`,
@@ -2820,7 +2971,7 @@ type WithDateStrings<T, K extends keyof T> = Omit<T, K> & {
 }
 type DocumentRecord = WithDateStrings<
   KnowledgeDocument,
-  "deletedAt" | "validFrom" | "validTo" | "observedAt"
+  "deletedAt" | "createdAt" | "updatedAt" | "expiresAt" | "observedAt"
 >
 type RelationRecord = WithDateStrings<
   KnowledgeRelation,
@@ -2832,8 +2983,9 @@ const toDate = (value: string | null) => (value ? new Date(value) : null)
 const toDocument = (record: DocumentRecord): KnowledgeDocument => ({
   ...record,
   deletedAt: toDate(record.deletedAt),
-  validFrom: toDate(record.validFrom),
-  validTo: toDate(record.validTo),
+  createdAt: toDate(record.createdAt),
+  updatedAt: toDate(record.updatedAt),
+  expiresAt: toDate(record.expiresAt),
   observedAt: new Date(record.observedAt),
 })
 

@@ -907,17 +907,18 @@ it("upgrades a database of the previous release and its Workspace with no manual
   )
 
   phase("read with the previous release after the upgrade")
-  // The contract step of the major: the knowledge chunk tables of the old stack are gone.
+  // The contract step of the major: the knowledge chunk tables of the old stack and the
+  // org feature table, which has no feature now, are gone.
   expect(
     await owner(
       async (db) =>
         (
           await db.query(
-            `SELECT to_regclass('workspace_knowledge_chunks') AS chunks, to_regclass('workspace_knowledge_chunk_search') AS search`,
+            `SELECT to_regclass('workspace_knowledge_chunks') AS chunks, to_regclass('workspace_knowledge_chunk_search') AS search, to_regclass('org_features') AS features`,
           )
         ).rows,
     ),
-  ).toEqual([{ chunks: null, search: null }])
+  ).toEqual([{ chunks: null, search: null, features: null }])
   // 4. Rollback: the code of the previous release reads the tables that the major keeps as it
   // read the database of the previous release.
   expect(await readWithRelease()).toEqual(releaseRead)

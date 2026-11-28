@@ -4,10 +4,11 @@ import { z } from "zod"
 
 import { RELEVANCE_INTENTS } from "../../domain/workspaces/graph-relevance.js"
 import type { Ranking } from "../../domain/workspaces/related-ranking.js"
+import { SOURCE_TYPES } from "../../knowledge-plane/rows.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import { planeKnowledgeReader } from "../../knowledge-reader/plane-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
-import { STATUS_RULES } from "../../retrieval/jev/disagreement.js"
+import { READINGS } from "../../retrieval/jev/disagreement.js"
 import { fitPage } from "../framework/budget.js"
 import {
   requireServed,
@@ -21,13 +22,13 @@ import {
 } from "../framework/legacy-knowledge.js"
 import {
   branchArgument,
+  documentTimesShape,
   servedSchema,
   workspaceArgument,
 } from "../framework/schemas.js"
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
 
-const instant = z.iso.datetime({ offset: true })
 const name = z.string().min(1).max(64)
 
 /** The arguments of `get_related`, with their bounds (ADR-051 §6). */
@@ -108,18 +109,6 @@ export const getRelatedInputShape = {
     .max(1)
     .default(0.2)
     .describe("Stored confidence below which an edge is not walked."),
-  validAt: instant
-    .optional()
-    .describe("Only edges valid at this time (ISO 8601). Default now."),
-  validBetween: z
-    .object({ from: instant, to: instant })
-    .refine((window) => Date.parse(window.from) <= Date.parse(window.to), {
-      message: "validBetween must end after it starts.",
-    })
-    .optional()
-    .describe(
-      "Instead of validAt: edges valid at some time in this window, ended edges included.",
-    ),
   explain: z
     .boolean()
     .default(true)
@@ -161,7 +150,11 @@ const resultSchema = z.object({
   title: z.string().nullable(),
   kind: z.string().nullable(),
   source: z.string(),
-  updatedAt: z.string(),
+  sourceType: z
+    .string()
+    .optional()
+    .describe(`The kind of source: ${SOURCE_TYPES.join(", ")}.`),
+  ...documentTimesShape,
   summary: z.string().optional(),
   score: z.number(),
   depth: z.number().int(),
@@ -169,27 +162,33 @@ const resultSchema = z.object({
 })
 type RelatedResult = z.infer<typeof resultSchema>
 
-const positionSchema = z.object({
-  refs: z.array(z.string()).describe("The results that make one claim."),
-  status: z
-    .enum(["current", "superseded", "disputed", "scoped"])
+const claimSchema = z.discriminatedUnion("by", [
+  z
+    .object({
+      from: z.string(),
+      to: z.string(),
+      predicate: z.string(),
+      by: z.literal("edge"),
+      source: z
+        .string()
+        .describe("Where the relation comes from. Empty when unknown."),
+      validFrom: z.string().nullable(),
+      validTo: z.string().nullable(),
+      confidence: z.number(),
+    })
+    .describe("A relation that the store holds, stated by the from document."),
+  z
+    .object({
+      from: z.string(),
+      to: z.string(),
+      predicate: z.enum(READINGS),
+      by: z.literal("reading"),
+      confidence: z.number(),
+    })
     .describe(
-      "current: true now. superseded: replaced, or not valid now. disputed: contradicted, and no side wins. scoped: true only for a part of the question.",
+      "A reading of the model. REPLACES: from changes or replaces the claim of to. CONTRADICTS: the claims disagree. PARTLY_CONTRADICTS: they disagree, and the claim of from applies only to a part of the question. confidence: the lowest p(yes) of the model facts.",
     ),
-  reason: z
-    .object({ by: z.literal("tie-break"), rule: z.enum(STATUS_RULES) })
-    .describe("The rule of the disagreement step that gave the status."),
-  against: z
-    .array(
-      z.object({
-        position: z.number().int(),
-        label: z.enum(["contradicts", "updates"]),
-      }),
-    )
-    .describe(
-      "The positions (index in positions) that this one contradicts or updates.",
-    ),
-})
+])
 
 /**
  * Rankings by revision, parameters and ranking time, so that page 2 needs no
@@ -220,7 +219,7 @@ export const getRelatedTool = defineMcpReadTool({
   name: "get_related",
   title: "Get related knowledge",
   description:
-    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query. Each intent walks its own edges first and puts its answer kinds first; with few results, a second walk follows all edges. No walk of all edges follows FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. With positions, the top results are grouped by the claim they make, each with a status (current, superseded, disputed, scoped) and the positions it contradicts or updates: prefer a current position. Without positions, compare the updatedAt of the results and read the newest source. Filter by predicates, kinds, direction, depth and time. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
+    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query,: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query. Each intent walks its own edges first and puts its answer kinds first; with few results, a second walk follows all edges. No walk of all edges follows FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
   org: "required",
   inputShape: getRelatedInputShape,
   outputSchema: z.object({
@@ -231,22 +230,18 @@ export const getRelatedTool = defineMcpReadTool({
     partialReason: z.string().optional(),
     cappedHubs: z.array(z.string()).optional(),
     results: z.array(resultSchema),
-    positions: z
-      .array(positionSchema)
+    claims: z
+      .array(claimSchema)
       .optional()
-      .describe("The disagreement positions of the top results."),
+      .describe(
+        "The claims between the top results whose later end is on this page.",
+      ),
     cursor: z.string().optional(),
     truncated: z.boolean().optional(),
     notices: knowledgeNoticesSchema,
   }),
   describeResult: ({ results }) => scoredResult(results),
   async run(input, { org }) {
-    if (input.validAt && input.validBetween) {
-      throw new McpToolError(
-        "invalid_argument",
-        "Give validAt or validBetween, not both.",
-      )
-    }
     const workspace = await resolveCallWorkspace(org, input.workspace)
     const published = requireServed(workspace)
     const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
@@ -285,7 +280,6 @@ export const getRelatedTool = defineMcpReadTool({
           org,
           workspace,
           input,
-          now: new Date(now),
         })
       } catch (error) {
         // A seed can be a main-era unit that the plane does not hold.
@@ -299,6 +293,21 @@ export const getRelatedTool = defineMcpReadTool({
     const items: RelatedResult[] = explain
       ? results
       : results.map(({ path: _path, ...rest }) => rest)
+    // A page shows each claim whose later end is on it: one end on the
+    // page, and the other on it or on an earlier page. Thus each claim is
+    // on one page, and it fits the budget of that page with its results.
+    const earlier = new Set(items.slice(0, offset).map(({ ref }) => ref))
+    const claimsOf = (
+      claims: NonNullable<Ranking["claims"]>,
+      page: RelatedResult[],
+    ) => {
+      const onPage = new Set(page.map(({ ref }) => ref))
+      return claims.filter(
+        ({ from, to }) =>
+          (onPage.has(from) || onPage.has(to)) &&
+          [from, to].every((ref) => onPage.has(ref) || earlier.has(ref)),
+      )
+    }
     const build = (page: RelatedResult[]) => ({
       workspace: workspace.slug,
       served,
@@ -307,7 +316,7 @@ export const getRelatedTool = defineMcpReadTool({
       ...(header.partialReason ? { partialReason: header.partialReason } : {}),
       ...(header.cappedHubs.length ? { cappedHubs: header.cappedHubs } : {}),
       results: page,
-      ...(header.positions ? { positions: header.positions } : {}),
+      ...(header.claims ? { claims: claimsOf(header.claims, page) } : {}),
       ...(notices.length ? { notices } : {}),
     })
     const { page, nextOffset, truncated } = fitPage(items, {

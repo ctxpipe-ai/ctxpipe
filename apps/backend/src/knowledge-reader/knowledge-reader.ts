@@ -26,19 +26,8 @@ export type SearchRequest = {
   /** Connector mirror roots, or `authored`. */
   sources?: readonly string[]
   updatedAfter?: Date
-  /**
-   * A unit matches when it has no claim with a validity window, or when at
-   * least one such claim covers this time (`validFrom` ≤ T < `validTo`).
-   */
-  validAt?: Date
   /** Default 10, at most 50. */
   limit?: number
-  /**
-   * The query time when `validAt` is not given: a hit that is not valid then
-   * comes after the valid hits. Now by default; an eval replay gives the
-   * recorded time.
-   */
-  now?: Date
 }
 
 /** The best chunk of one unit. */
@@ -49,7 +38,14 @@ export type KnowledgeHit = {
   kind: string | null
   title: string | null
   source: string
-  updatedAt: Date
+  /**
+   * The times of the unit (CTX-1710): when it began and when it last
+   * changed in its source, and the author's hint that it is stale after a
+   * time. Null: unknown or not set.
+   */
+  createdAt: Date | null
+  updatedAt: Date | null
+  expiresAt: Date | null
   /** The SHA that the plane serves for the Workspace. */
   projectionSha: string
   /** 1-based file lines of the chunk, inclusive. */
@@ -78,7 +74,6 @@ export type RelatedRequest = {
   org: CallOrg
   workspace: { id: string; slug: string }
   input: RelatedInput
-  now: Date
 }
 
 /** A bounded walk from seed documents (the chat graph tools). */
