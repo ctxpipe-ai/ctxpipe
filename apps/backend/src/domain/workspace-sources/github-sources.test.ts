@@ -159,6 +159,43 @@ describe("githubSourceRepositories", () => {
       },
     ])
   })
+
+  it("links a source that follows a GitHub rename, and refuses another change of the repository (CTX-1752)", () => {
+    const file = {
+      path: "sources/github/acme/billing.md",
+      text: "---\nprovider: github\nconnection: con_github1\nrepository: acme/invoicing\n---\n",
+    }
+    const previousRows = [
+      {
+        sourceKey: file.path,
+        provider: "github",
+        connectionId: "con_github1",
+        scope: { repository: "acme/billing" },
+        status: "ok",
+      },
+    ]
+    expect(
+      githubSourceRepositories(null, connections, [file], {
+        previousRows,
+        renames: [
+          {
+            fromUrl: "https://github.com/acme/billing",
+            toUrl: "https://github.com/acme/invoicing",
+          },
+        ],
+      }),
+    ).toEqual([
+      {
+        gitUrl: "https://github.com/acme/invoicing",
+        ref: null,
+        connectionId: "con_github1",
+        path: file.path,
+      },
+    ])
+    expect(
+      githubSourceRepositories(null, connections, [file], { previousRows }),
+    ).toEqual([])
+  })
 })
 
 describe("githubSourcePathOf", () => {

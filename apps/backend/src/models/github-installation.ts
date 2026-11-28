@@ -1,6 +1,7 @@
 import { APIError } from "better-auth/api"
 import { and, desc, eq, inArray, sql } from "drizzle-orm"
 import { App, Octokit, RequestError } from "octokit"
+import { z } from "zod"
 
 import { getAuth } from "../auth/config.js"
 import type { Env } from "../config/env.js"
@@ -1044,6 +1045,97 @@ export async function resolveRepoReadCoverage(
       error: error instanceof Error ? error.name : String(error),
     })
     return "unknown"
+  }
+}
+
+/**
+ * GitHub's confirmation of a rename (CTX-1752): the current `owner/name` of
+ * the repository `repositoryId`, and each old name of `from` that GitHub
+ * redirects to that repository. Null when the installation of the connection
+ * cannot read the repository, or when GitHub does not redirect the first
+ * name of `from` (the old name of the webhook) to it. A webhook signature
+ * proves only that the payload came from a holder of the webhook secret, so
+ * a rename changes a source file only after this check, and only for a
+ * confirmed old name: a name that a later repository reuses is not one.
+ *
+ * The check mints a new read token for the repository id, reads the
+ * repository by its id, and reads each old name with the token. The current
+ * name, not the name in the payload, is the result, so a late webhook of an
+ * earlier rename goes to the current name too. A 404 or a 422 of the token
+ * or of the repository gives null; of another old name, it drops that name.
+ * Another error throws, so that the webhook answers 5xx and GitHub delivers
+ * it again.
+ */
+export async function confirmGithubRepositoryRename(
+  orgId: string,
+  env: Env,
+  input: {
+    githubConnectionId: string
+    repositoryId: number
+    from: readonly [string, ...string[]]
+  },
+): Promise<{ current: string; from: string[] } | null> {
+  const installation = await getGithubInstallationByConnectionId(
+    orgId,
+    input.githubConnectionId,
+  )
+  const row = await loadGithubConnectionRow(orgId, input.githubConnectionId)
+  if (!installation || installation.installationId == null || !row) return null
+  try {
+    // A new token, not the cache: a cached token can outlive its access.
+    const { data: minted } = await buildAppForConnection(
+      row,
+      env,
+    ).octokit.request(
+      "POST /app/installations/{installation_id}/access_tokens",
+      {
+        installation_id: installation.installationId,
+        repository_ids: [input.repositoryId],
+        permissions: { metadata: "read" },
+        request: { retries: 0 },
+      },
+    )
+    if (!minted.repositories?.some((r) => r.id === input.repositoryId))
+      return null
+    const octokit = new Octokit({
+      auth: minted.token,
+      request: { retries: 0 },
+    })
+    const current = z.object({ id: z.number(), full_name: z.string() }).parse(
+      (
+        await octokit.request("GET /repositories/{repository_id}", {
+          repository_id: input.repositoryId,
+        })
+      ).data,
+    )
+    if (current.id !== input.repositoryId) return null
+    const confirmed: string[] = []
+    for (const name of input.from) {
+      const [owner, repo, ...rest] = name.split("/")
+      if (!owner || !repo || rest.length) continue
+      const old = await octokit.rest.repos.get({ owner, repo }).then(
+        ({ data }) => data,
+        (error: unknown) => {
+          if (
+            error instanceof RequestError &&
+            (error.status === 422 || error.status === 404)
+          )
+            return null
+          throw error
+        },
+      )
+      if (old?.id === input.repositoryId) confirmed.push(name)
+    }
+    return confirmed[0] === input.from[0]
+      ? { current: current.full_name, from: confirmed }
+      : null
+  } catch (error) {
+    if (
+      error instanceof RequestError &&
+      (error.status === 422 || error.status === 404)
+    )
+      return null
+    throw error
   }
 }
 

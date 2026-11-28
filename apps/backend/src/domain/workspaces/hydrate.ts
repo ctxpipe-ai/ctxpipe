@@ -8,6 +8,7 @@ import type {
   PreviousSourceRow,
   SourceFileBlob,
 } from "../workspace-sources/projection-plan.js"
+import type { RepositoryRename } from "../workspace-sources/repository-renames.js"
 import { SOURCES_FOLDER_PREFIX } from "../workspace-sources/source-tree.js"
 import { FROM_SOURCE_PREDICATE } from "./graph-relevance.js"
 import { effectiveValidFrom } from "./hydrate-phases.js"
@@ -209,6 +210,11 @@ export function hydrateKnowledgeTree(input: {
    */
   previousSourceRows?: ReadonlyArray<PreviousSourceRow>
   /**
+   * The GitHub repository renames of the Workspace (CTX-1752): a source
+   * that follows a rename links the same repository, as in the projection.
+   */
+  repositoryRenames?: readonly RepositoryRename[]
+  /**
    * Hosts of the org's Confluence connections. A Confluence URL on another
    * host makes no edge.
    */
@@ -342,6 +348,7 @@ export function hydrateKnowledgeTree(input: {
     {
       previousRows: input.previousSourceRows,
       workspaceUrl: input.workspaceUrl,
+      renames: input.repositoryRenames,
     },
   )
   const changes = pullRequestChangedClaims(
