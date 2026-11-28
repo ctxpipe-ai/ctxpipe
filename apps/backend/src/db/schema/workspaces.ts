@@ -343,6 +343,8 @@ export const workspaceWriteJobs = pgTable.withRLS(
        */
       renameFromUrls?: string[]
       renameToRepository?: string
+      /** The GitHub id of the renamed repository. */
+      renameRepositoryId?: number
       /** Why the job failed, when it failed for a known reason. */
       failureReason?: string
       displayName?: string

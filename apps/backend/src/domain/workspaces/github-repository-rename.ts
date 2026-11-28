@@ -1,3 +1,5 @@
+import { isDeepStrictEqual } from "node:util"
+
 import type { parseDocument } from "yaml"
 
 import type { GitFileChange } from "../../services/git/file-change.js"
@@ -54,13 +56,17 @@ export async function planGithubRepositoryRename(input: {
   toRepository: string
 }): Promise<{ files: GitFileChange[]; deletePaths: string[] }> {
   const to = input.toRepository.toLowerCase()
-  const fromUrls = new Set(input.fromUrls.map(normalizeWorkspaceRepositoryUrl))
+  const toUrl = normalizeWorkspaceRepositoryUrl(`https://github.com/${to}`)
+  const fromUrls = new Set(
+    input.fromUrls
+      .map(normalizeWorkspaceRepositoryUrl)
+      .filter((url) => url !== toUrl),
+  )
   const froms = new Set(
     [...fromUrls].flatMap(
       (url) => githubRepoFullNameFromWorkspaceUrl(url) ?? [],
     ),
   )
-  froms.delete(to)
   if (
     !froms.size ||
     !githubRepositoryNameSchema.safeParse(input.toRepository).success
@@ -79,7 +85,21 @@ export async function planGithubRepositoryRename(input: {
     const content = withFrontMatter(file.text, (document) =>
       document.set("repository", input.toRepository),
     )
-    if (content !== null) files.push({ path: file.path, content })
+    // Only `repository` may change: a YAML anchor can share its value with
+    // another key, and the edit must not change that key too.
+    const after = content === null ? null : parseSourceFile(file.path, content)
+    if (
+      after?.ok &&
+      isDeepStrictEqual(
+        { ...after.source, scope: { ...after.source.scope, repository: null } },
+        {
+          ...parsed.source,
+          scope: { ...parsed.source.scope, repository: null },
+        },
+      ) &&
+      after.source.scope.repository === input.toRepository
+    )
+      files.push({ path: file.path, content: content ?? "" })
   }
   if (!files.length) return { files: [], deletePaths: [] }
 

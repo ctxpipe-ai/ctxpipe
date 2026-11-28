@@ -1049,25 +1049,32 @@ export async function resolveRepoReadCoverage(
 }
 
 /**
- * The current `owner/name` of the repository `repositoryId` when GitHub
- * confirms that its old name was `from` and that the installation of the
- * connection can read it, else null (CTX-1752). A webhook signature proves
- * only that the payload came from a holder of the webhook secret, so a
- * rename changes a source file only after this check. The check mints a new
- * read token for the repository id, reads the repository by its id, and
- * reads `from` with the token: GitHub redirects an old name to the
- * repository, so the read of `from` gives the same id. The current name, not
- * the name in the payload, is the result, so a late webhook of an earlier
- * rename goes to the current name too. A 404 or a 422 gives null. Another
- * error throws, so that the webhook answers 5xx and GitHub delivers it again.
+ * GitHub's confirmation of a rename (CTX-1752): the current `owner/name` of
+ * the repository `repositoryId`, and each old name of `from` that GitHub
+ * redirects to that repository. Null when the installation of the connection
+ * cannot read the repository, or when GitHub does not redirect the first
+ * name of `from` (the old name of the webhook) to it. A webhook signature
+ * proves only that the payload came from a holder of the webhook secret, so
+ * a rename changes a source file only after this check, and only for a
+ * confirmed old name: a name that a later repository reuses is not one.
+ *
+ * The check mints a new read token for the repository id, reads the
+ * repository by its id, and reads each old name with the token. The current
+ * name, not the name in the payload, is the result, so a late webhook of an
+ * earlier rename goes to the current name too. A 404 or a 422 of the token
+ * or of the repository gives null; of another old name, it drops that name.
+ * Another error throws, so that the webhook answers 5xx and GitHub delivers
+ * it again.
  */
 export async function confirmGithubRepositoryRename(
   orgId: string,
   env: Env,
-  input: { githubConnectionId: string; repositoryId: number; from: string },
-): Promise<string | null> {
-  const [owner, repo, ...rest] = input.from.split("/")
-  if (!owner || !repo || rest.length) return null
+  input: {
+    githubConnectionId: string
+    repositoryId: number
+    from: readonly [string, ...string[]]
+  },
+): Promise<{ current: string; from: string[] } | null> {
   const installation = await getGithubInstallationByConnectionId(
     orgId,
     input.githubConnectionId,
@@ -1101,9 +1108,26 @@ export async function confirmGithubRepositoryRename(
         })
       ).data,
     )
-    const old = (await octokit.rest.repos.get({ owner, repo })).data
-    return current.id === input.repositoryId && old.id === input.repositoryId
-      ? current.full_name
+    if (current.id !== input.repositoryId) return null
+    const confirmed: string[] = []
+    for (const name of input.from) {
+      const [owner, repo, ...rest] = name.split("/")
+      if (!owner || !repo || rest.length) continue
+      const old = await octokit.rest.repos.get({ owner, repo }).then(
+        ({ data }) => data,
+        (error: unknown) => {
+          if (
+            error instanceof RequestError &&
+            (error.status === 422 || error.status === 404)
+          )
+            return null
+          throw error
+        },
+      )
+      if (old?.id === input.repositoryId) confirmed.push(name)
+    }
+    return confirmed[0] === input.from[0]
+      ? { current: current.full_name, from: confirmed }
       : null
   } catch (error) {
     if (

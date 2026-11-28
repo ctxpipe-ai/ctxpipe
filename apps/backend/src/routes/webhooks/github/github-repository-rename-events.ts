@@ -7,6 +7,8 @@ import { parseEnv } from "../../../config/env.js"
 import { getSystemDb } from "../../../db/client.js"
 import { githubRepositoryNameSchema } from "../../../domain/workspace-sources/providers/github.js"
 import { earlierRepositoryUrls } from "../../../domain/workspace-sources/repository-renames.js"
+import { normalizeWorkspaceRepositoryUrl } from "../../../domain/workspaces/slug.js"
+import { githubRepoFullNameFromWorkspaceUrl } from "../../../domain/workspaces/write-status.js"
 import { confirmGithubRepositoryRename } from "../../../models/github-installation.js"
 import { listGithubRepositoryRenames } from "../../../models/workspace-write-jobs.js"
 import { getLogger } from "../../../observability/logger.js"
@@ -93,9 +95,11 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
   if (!rename) return
   const logger = getLogger()
   const env = parseEnv(process.env as Record<string, string | undefined>)
-  // The current name of the repository, as GitHub gives it to each
-  // installation connection.
-  const confirmed = new Map<string, Promise<string | null>>()
+  // GitHub's answer for each installation connection and list of old names.
+  const confirmed = new Map<
+    string,
+    ReturnType<typeof confirmGithubRepositoryRename>
+  >()
   await enqueueForLinkingWorkspaces(
     {
       installationId: rename.installationId,
@@ -105,18 +109,32 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
       pendingRenames: true,
     },
     async (target) => {
-      const key = `${target.orgId}\0${target.connectionId}`
+      // The old names: the name of the webhook, and each name before it
+      // whose rename did not land yet, so that the source file can still
+      // name it. GitHub must confirm each one.
+      const from: [string, ...string[]] = [
+        rename.from,
+        ...earlierRepositoryUrls(
+          await listGithubRepositoryRenames({
+            orgId: target.orgId,
+            workspaceId: target.workspaceId,
+            pending: true,
+          }),
+          target.gitUrl,
+        ).flatMap((url) => githubRepoFullNameFromWorkspaceUrl(url) ?? []),
+      ]
+      const key = [target.orgId, target.connectionId, ...from].join("\0")
       if (!confirmed.has(key))
         confirmed.set(
           key,
           confirmGithubRepositoryRename(target.orgId, env, {
             githubConnectionId: target.connectionId,
             repositoryId: rename.repositoryId,
-            from: rename.from,
+            from,
           }),
         )
-      const to = await confirmed.get(key)
-      if (!to) {
+      const confirmation = await confirmed.get(key)
+      if (!confirmation) {
         logger.warn("GitHub did not confirm the repository rename", {
           step: "github.repository_rename.unconfirmed",
           orgId: target.orgId,
@@ -124,6 +142,10 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
         })
         return
       }
+      const to = confirmation.current
+      const renameFromUrls = confirmation.from.map((name) =>
+        normalizeWorkspaceRepositoryUrl(`https://github.com/${name}`),
+      )
       const org = await getSystemDb().query.organizations.findFirst({
         where: { id: { eq: target.orgId } },
       })
@@ -139,19 +161,6 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
         )
         .digest("hex")
         .slice(0, 32)}`
-      // A rename to the old name that did not land yet: the source file can
-      // still name the name before it.
-      const renameFromUrls = [
-        target.gitUrl,
-        ...earlierRepositoryUrls(
-          await listGithubRepositoryRenames({
-            orgId: target.orgId,
-            workspaceId: target.workspaceId,
-            pending: true,
-          }),
-          target.gitUrl,
-        ),
-      ]
       // Admission reads the Workspace in the org context.
       const { started } = await withOrgIdContext(org, () =>
         enqueueWriteJob(
@@ -162,6 +171,7 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
             jobId,
             renameFromUrls,
             renameToRepository: to,
+            renameRepositoryId: rename.repositoryId,
           },
           {
             error: (error) =>

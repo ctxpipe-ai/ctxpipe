@@ -559,7 +559,11 @@ export async function persistBoundWriteJob(input: {
   /** The removed source file of that repository (ADR-050, 2026-10-16). */
   retractSourcePath?: string
   /** The rename of a `github_repository_rename` job (CTX-1752). */
-  rename?: { fromUrls: readonly string[]; toRepository: string }
+  rename?: {
+    fromUrls: readonly string[]
+    toRepository: string
+    repositoryId: number
+  }
   displayName?: string
   previousSha?: string
   extraction?: Record<string, unknown>
@@ -588,6 +592,7 @@ export async function persistBoundWriteJob(input: {
         ? {
             renameFromUrls: [...input.rename.fromUrls],
             renameToRepository: input.rename.toRepository,
+            renameRepositoryId: input.rename.repositoryId,
           }
         : {}),
       jobWorkspaceUrl: input.revision.remote.url,
@@ -637,7 +642,13 @@ export async function persistBoundWriteJob(input: {
       row.payload?.previousSha !== input.previousSha ||
       row.payload?.displayName !== input.displayName ||
       row.payload?.retractRepositoryUrl !== input.retractRepositoryUrl ||
-      row.payload?.retractSourcePath !== input.retractSourcePath
+      row.payload?.retractSourcePath !== input.retractSourcePath ||
+      !isDeepStrictEqual(
+        row.payload?.renameFromUrls,
+        input.rename && [...input.rename.fromUrls],
+      ) ||
+      row.payload?.renameToRepository !== input.rename?.toRepository ||
+      row.payload?.renameRepositoryId !== input.rename?.repositoryId
     )
       throw new Error("Write job id belongs to a different file command")
     if (!input.workflowRunId && row.payload?.revision) {
@@ -929,4 +940,35 @@ export async function listGithubRepositoryRenames(input: {
       toUrl,
     }))
   })
+}
+
+/**
+ * True when a newer `github_repository_rename` job of the same repository
+ * exists for the Workspace, and did not fail (CTX-1752). GitHub gave that job
+ * a newer current name, so the older job changes nothing: else a job of an
+ * old rename that runs last moves the source to an obsolete name.
+ */
+export async function hasNewerGithubRepositoryRename(input: {
+  orgId: string
+  workspaceId: string
+  jobId: string
+  repositoryId: number
+}): Promise<boolean> {
+  const [row] = await withOrgDbContext(input.orgId, (db) =>
+    db
+      .select({ id: workspaceWriteJobs.id })
+      .from(workspaceWriteJobs)
+      .where(
+        and(
+          eq(workspaceWriteJobs.workspaceId, input.workspaceId),
+          eq(workspaceWriteJobs.kind, "github_repository_rename"),
+          ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.failed),
+          ne(workspaceWriteJobs.id, input.jobId),
+          sql`${workspaceWriteJobs.payload}->>'renameRepositoryId' = ${String(input.repositoryId)}`,
+          sql`(${workspaceWriteJobs.createdAt}, ${workspaceWriteJobs.id}) > (select created_at, id from workspace_write_jobs where id = ${input.jobId})`,
+        ),
+      )
+      .limit(1),
+  )
+  return row !== undefined
 }

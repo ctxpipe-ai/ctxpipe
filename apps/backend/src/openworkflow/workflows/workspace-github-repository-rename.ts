@@ -3,6 +3,7 @@ import { z } from "zod"
 import { githubRepositoryNameSchema } from "../../domain/workspace-sources/providers/github.js"
 import { planGithubRepositoryRename } from "../../domain/workspaces/github-repository-rename.js"
 import { workspaceRevisionSchema } from "../../domain/workspaces/revision.js"
+import { hasNewerGithubRepositoryRename } from "../../models/workspace-write-jobs.js"
 import { defineReplanningHostWriteWorkflow } from "./workspace-replanning-host-write.js"
 
 export const workspaceGithubRepositoryRenameInputSchema = z
@@ -18,6 +19,8 @@ export const workspaceGithubRepositoryRenameInputSchema = z
     renameFromUrls: z.array(z.string().min(1)).min(1),
     /** The `owner/name` of the repository after the rename, from GitHub. */
     renameToRepository: githubRepositoryNameSchema,
+    /** The GitHub id of the repository. */
+    renameRepositoryId: z.number().int().positive(),
   })
   .strict()
   .refine(
@@ -46,15 +49,24 @@ export const workspaceGithubRepositoryRename =
       rename: {
         fromUrls: input.renameFromUrls,
         toRepository: input.renameToRepository,
+        repositoryId: input.renameRepositoryId,
       },
     }),
-    change: (input, { pack, read }) =>
-      planGithubRepositoryRename({
-        pack,
-        read,
-        fromUrls: input.renameFromUrls,
-        toRepository: input.renameToRepository,
-      }),
+    change: async (input, { pack, read }) =>
+      // A newer rename of the repository has the newer current name.
+      (await hasNewerGithubRepositoryRename({
+        orgId: input.orgId,
+        workspaceId: input.workspaceId,
+        jobId: input.jobId,
+        repositoryId: input.renameRepositoryId,
+      }))
+        ? { files: [], deletePaths: [] }
+        : planGithubRepositoryRename({
+            pack,
+            read,
+            fromUrls: input.renameFromUrls,
+            toRepository: input.renameToRepository,
+          }),
     subject:
       "ctxpipe - Follow a GitHub repository rename in its source and mirrors",
   })

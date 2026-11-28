@@ -125,6 +125,7 @@ export const workspaceWriteJobInputSchema = writeJobBaseSchema.extend({
   retractSourcePath: z.string().min(1).optional(),
   renameFromUrls: z.array(z.string().min(1)).min(1).optional(),
   renameToRepository: z.string().min(1).optional(),
+  renameRepositoryId: z.number().int().positive().optional(),
   conflictParentSha: z.string().nullable().optional(),
   remoteTipSha: z.string().nullable().optional(),
   mergeFiles: z.array(gitFileChangeSchema).optional(),

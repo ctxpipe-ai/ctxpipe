@@ -1,3 +1,8 @@
+import { execFileSync } from "node:child_process"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+
 import { eq } from "drizzle-orm"
 import { HttpResponse, http } from "msw"
 import { expect, it } from "vitest"
@@ -146,6 +151,8 @@ type Context = {
   whileStopped: (act: () => Promise<void>) => Promise<void>
   /** Wait until each job is done. */
   waitFor: (jobIds: readonly string[]) => Promise<void>
+  /** A person pushes a commit; paths are below the root folder. */
+  humanPush: (files: Record<string, string>) => void
   /** Write one pull request mirror file through the write broker. */
   mirrorWrite: (gitUrl: string, path: string) => Promise<string | undefined>
   /** Project the sources at the tip and run the follow-ups, as hydrate does. */
@@ -160,6 +167,8 @@ async function withRenameFixture(
     billing: string
     /** The source names another GitHub connection of the org. */
     otherConnection?: true
+    /** The text of the source file, in place of the default. */
+    source?: string
   },
   check: (context: Context) => Promise<void>,
 ) {
@@ -173,6 +182,10 @@ async function withRenameFixture(
       files: files(
         options.billing,
         options.otherConnection ? otherConnectionId : undefined,
+      ).map((file) =>
+        options.source && file.path === `${ROOT}/${SOURCE}`
+          ? { ...file, body: options.source }
+          : file,
       ),
     },
     async (f) => {
@@ -191,19 +204,21 @@ async function withRenameFixture(
             },
           }),
         )
+      }
+      // An owner outside the installation: GitHub does not find it. The
+      // installation of the old owner (when the source names it) lost the
+      // repository.
+      const baseHandlers = () =>
         f.server.use(
+          http.get("https://api.github.com/repos/elsewhere/:repo", () =>
+            HttpResponse.json({ message: "Not Found" }, { status: 404 }),
+          ),
           http.post(
             "https://api.github.com/app/installations/555/access_tokens",
             () => HttpResponse.json({ message: "Not Found" }, { status: 404 }),
           ),
         )
-      }
-      // An owner outside the installation: GitHub does not find it.
-      f.server.use(
-        http.get("https://api.github.com/repos/elsewhere/:repo", () =>
-          HttpResponse.json({ message: "Not Found" }, { status: 404 }),
-        ),
-      )
+      baseHandlers()
       // The webhook finds the connection of its installation in the
       // directory, as for a connection that the GitHub setup made.
       const [connection] = await withOrgDbContext(f.org.id, (db) =>
@@ -279,6 +294,9 @@ async function withRenameFixture(
                 .toBe("completed")
           },
           deliver: async (payload, deliveryId, github, wait) => {
+            // GitHub's answers of an earlier delivery do not stay.
+            f.server.resetHandlers()
+            baseHandlers()
             if (github) {
               // GitHub's answers for the check of the rename: a token for the
               // repository id, the repository by its id, and a redirect of
@@ -370,6 +388,37 @@ async function withRenameFixture(
             })
           },
           retractions: () => runsOf("workspace-write-unlink-retraction"),
+          humanPush: (changes) => {
+            const dir = mkdtempSync(join(tmpdir(), "repository-rename-"))
+            const run = (...args: string[]) =>
+              execFileSync("git", args, {
+                cwd: dir,
+                encoding: "utf8",
+                env: {
+                  ...process.env,
+                  GIT_AUTHOR_NAME: "Person",
+                  GIT_AUTHOR_EMAIL: "person@example.com",
+                  GIT_COMMITTER_NAME: "Person",
+                  GIT_COMMITTER_EMAIL: "person@example.com",
+                },
+              })
+            try {
+              run("clone", "--quiet", f.remote, ".")
+              for (const [path, content] of Object.entries(changes)) {
+                const full = join(dir, ROOT, path)
+                mkdirSync(dirname(full), { recursive: true })
+                writeFileSync(
+                  full,
+                  content.replaceAll("{{connectionId}}", f.connectionId),
+                )
+              }
+              run("add", "-A")
+              run("commit", "--quiet", "-m", "A change of a person")
+              run("push", "--quiet", "origin", "HEAD:refs/heads/main")
+            } finally {
+              rmSync(dir, { recursive: true, force: true })
+            }
+          },
           mirrorWrite: async (gitUrl, path) => {
             const jobId = `wjob_mirror_${Date.now()}`
             const { started } = await withOrgIdContext(f.org, () =>
@@ -682,6 +731,113 @@ it("follows a second rename that comes before the first job runs", async () => {
     ).not.toMatch(/fixture\/(billing|invoicing)\//i)
     await expectSameLink(context, "https://github.com/fixture/receivables")
   })
+})
+
+it("follows the last rename when a repository gets its old name back before the jobs run", async () => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
+    const base = context.tip()
+    const jobs: string[] = []
+    await context.whileStopped(async () => {
+      jobs.push(
+        ...(await context.deliver(
+          renameWebhook({
+            action: "renamed",
+            fromOwner: "fixture",
+            fromName: "billing",
+            to: "fixture/invoicing",
+          }),
+          "delivery-10",
+          { current: "fixture/invoicing", redirects: ["fixture/billing"] },
+          false,
+        )),
+      )
+      // Now GitHub has the old name again, and redirects the second name.
+      jobs.push(
+        ...(await context.deliver(
+          renameWebhook({
+            action: "renamed",
+            fromOwner: "fixture",
+            fromName: "invoicing",
+            to: "fixture/billing",
+          }),
+          "delivery-11",
+          {
+            current: "fixture/billing",
+            redirects: ["fixture/billing", "fixture/invoicing"],
+          },
+          false,
+        )),
+      )
+    })
+    expect(jobs).toHaveLength(2)
+    await context.waitFor(jobs)
+    // The first job is older than the second, so it changes nothing.
+    expect(context.tip()).toBe(base)
+  })
+})
+
+it("does not rewrite a source of a repository that reuses an old name", async () => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
+    await context.deliver(
+      renameWebhook({
+        action: "renamed",
+        fromOwner: "fixture",
+        fromName: "billing",
+        to: "fixture/invoicing",
+      }),
+      "delivery-12",
+      { current: "fixture/invoicing", redirects: ["fixture/billing"] },
+    )
+    await context.projectTip()
+    // A person links a new repository with the old name.
+    const reused = "sources/github/fixture/billing-new.md"
+    context.humanPush({ [reused]: sourceFile("fixture/billing") })
+    await context.projectTip()
+    // The renamed repository gets another name. GitHub does not redirect
+    // the reused name to it.
+    const before = context.show(reused)
+    expect(
+      await context.deliver(
+        renameWebhook({
+          action: "renamed",
+          fromOwner: "fixture",
+          fromName: "invoicing",
+          to: "fixture/receivables",
+        }),
+        "delivery-13",
+        { current: "fixture/receivables", redirects: ["fixture/invoicing"] },
+      ),
+    ).toHaveLength(1)
+    expect(context.show(SOURCE)).toContain("repository: fixture/receivables")
+    expect(context.show(reused)).toBe(before)
+  })
+})
+
+it("does not change a source whose repository value is a YAML anchor", async () => {
+  await withRenameFixture(
+    {
+      billing: "fixture/billing",
+      source:
+        '---\nprovider: github\nconnection: "{{connectionId}}"\nrepository: &name fixture/billing\nref: *name\n---\n',
+    },
+    async (context) => {
+      const base = context.tip()
+      expect(
+        await context.deliver(
+          renameWebhook({
+            action: "renamed",
+            fromOwner: "fixture",
+            fromName: "billing",
+            to: "fixture/invoicing",
+          }),
+          "delivery-14",
+          { current: "fixture/invoicing", redirects: ["fixture/billing"] },
+        ),
+      ).toHaveLength(1)
+      // The edit would change `ref` too, so the job changes nothing.
+      expect(context.tip()).toBe(base)
+    },
+  )
 })
 
 it("changes nothing for a rename that GitHub does not confirm", async () => {
