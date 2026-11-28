@@ -155,7 +155,11 @@ describe("read_file and list_files on the knowledge plane", () => {
       [CHECKOUT]: checkoutFile("A"),
       [PAYMENTS]: paymentsFile,
       "sources/notes.md": "# Meeting notes\n",
+      // A `.md` extension in any case is a unit; agent instructions in any
+      // case are not (CTX-1730).
+      "sources/upper.MD": "# Upper\n",
       "AGENTS.md": "# Agent instructions\n",
+      "Agents.MD": "# Agent instructions\n",
     })
     // After the served SHA: a changed unit and a new unit.
     laterSha = await commit({
@@ -343,12 +347,18 @@ describe("read_file and list_files on the knowledge plane", () => {
           { path: "knowledge", type: "dir", units: 2 },
           { path: "knowledge/services", type: "dir", units: 1 },
           { path: "knowledge/teams", type: "dir", units: 1 },
-          { path: "sources", type: "dir", units: 1 },
+          { path: "sources", type: "dir", units: 2 },
           {
             path: "sources/notes.md",
             type: "file",
             ref: "sources/notes.md",
             size: 16,
+          },
+          {
+            path: "sources/upper.MD",
+            type: "file",
+            ref: "sources/upper.MD",
+            size: 8,
           },
         ],
       })
@@ -380,6 +390,7 @@ describe("read_file and list_files on the knowledge plane", () => {
       expect(next.entries).toMatchObject([
         { path: "sources" },
         { path: "sources/notes.md" },
+        { path: "sources/upper.MD" },
       ])
       expect(next.cursor).toBeUndefined()
     })

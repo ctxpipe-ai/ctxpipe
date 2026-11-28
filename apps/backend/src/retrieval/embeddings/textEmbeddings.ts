@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto"
 import { setTimeout as sleep } from "node:timers/promises"
 
+import { embed } from "@tanstack/ai"
 import { z } from "zod"
 
 import { assertNotInOrgDbContext } from "../../db/client.js"
@@ -9,18 +10,25 @@ import {
   isRetryableFetchFailure,
   TransientHttpError,
 } from "../../lib/withTransientHttpRetry.js"
-import { gatewayCost } from "../../observability/gatewayCost.js"
 import { gatewayRoutingError } from "../../observability/gatewayError.js"
 import { withLlmGeneration } from "../../observability/llm-spans.js"
-import { openRouterSettings } from "../services/modelProvider.js"
-import { openRouterProvider } from "../services/openRouterProvider.js"
+import {
+  adapterFailure,
+  type ObservedAnswer,
+  type PlaneModelRoute,
+  planeEmbeddingAdapter,
+  planeEmbeddingOverrides,
+  planeModelRoute,
+} from "../services/planeModels.js"
 import { scrubForModel } from "../services/scrubForModel.js"
 
 /*
  * The embedding client of the knowledge plane (ADR-068 decisions 1, 5 and 7).
  * One text model embeds every chunk and every search question in one vector
- * space. The ingest path (`embedTexts`) sends the chunks in batches to the
- * OpenRouter embeddings endpoint, with retries. The query path
+ * space. The calls go through the `embed()` activity of TanStack AI with the
+ * adapter of the install's model provider (`planeModels.ts`): OpenRouter
+ * (hosted), an OpenAI-compatible API, or Bedrock. The ingest path
+ * (`embedTexts`) sends the chunks in batches, with retries. The query path
  * (`embedQuery`) sends one question, routed by latency, in one attempt. Both
  * return the full vectors. ClickHouse stores each vector as
  * `Array(BFloat16)` and calculates its binary form (`chunks.embedding_bits`)
@@ -29,8 +37,8 @@ import { scrubForModel } from "../services/scrubForModel.js"
  */
 
 /**
- * A failure of the embedding call: an error status, an answer of the wrong
- * shape, or model settings that cannot reach OpenRouter. The
+ * A failure of the embedding call: an error status, an answer of
+ * the wrong shape, or model settings with no route to a model. The
  * client throws it for each failure that does not retry. A 429, a 5xx and a
  * network error are `TransientHttpError`s and fetch errors, so that
  * `embedTexts` retries them. The query path does not retry: for a 429, a
@@ -42,10 +50,11 @@ class EmbeddingError extends Error {
 }
 
 /**
- * The model settings of the knowledge plane. The evals of ADR-069 pick the
- * model, so all of its values are here. The model and the dimension are part
- * of the projection version (ADR-067): a change of one of them makes all
- * stored vectors stale.
+ * The model settings of the knowledge plane on OpenRouter (hosted). The
+ * evals of ADR-069 pick the model, so all of its values are here. The model
+ * and the dimension are part of the projection version (ADR-067): a change
+ * of one of them makes all stored vectors stale. `planeEmbeddingConfig`
+ * gives the settings of the install's model provider.
  */
 export const textEmbeddingConfig = {
   /**
@@ -87,6 +96,31 @@ export const textEmbeddingConfig = {
 
 type TextEmbeddingConfig = typeof textEmbeddingConfig
 
+/**
+ * The vectors of an `embed()` result. No adapter checks the answer of the
+ * provider, so this does: an index or a vector of another type gets the
+ * fixed error, which holds no text of the answer.
+ */
+const embeddingsSchema = z.array(
+  z.object({
+    vector: z.array(z.number()),
+    index: z.number().int().nonnegative(),
+  }),
+)
+
+/**
+ * The embedding settings of the install's model provider:
+ * `textEmbeddingConfig`, with the model and the batch size of its route
+ * (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
+ * `textEmbeddingConfig` as it is.
+ */
+export function planeEmbeddingConfig(): TextEmbeddingConfig {
+  return {
+    ...textEmbeddingConfig,
+    ...planeEmbeddingOverrides(planeModelRoute()),
+  }
+}
+
 /** One chunk of a document to embed. */
 export type EmbeddingInput = {
   text: string
@@ -96,19 +130,6 @@ export type EmbeddingInput = {
   chunkIndex: number
   chunkCount: number
 }
-
-const responseSchema = z.object({
-  data: z.array(
-    z.object({
-      embedding: z.array(z.number()),
-      index: z.number().int().nonnegative(),
-    }),
-  ),
-  usage: z
-    .object({ prompt_tokens: z.number().int().nonnegative().optional() })
-    .passthrough()
-    .optional(),
-})
 
 /**
  * The key of the vector of `input`: the SHA-256 (hex) of the model, the
@@ -121,7 +142,7 @@ const responseSchema = z.object({
  */
 export function embeddingKey(
   input: EmbeddingInput,
-  config: TextEmbeddingConfig = textEmbeddingConfig,
+  config: TextEmbeddingConfig = planeEmbeddingConfig(),
 ): string {
   return createHash("sha256")
     .update(
@@ -138,15 +159,15 @@ export function embeddingKey(
  * Embed the chunks of documents in the one vector space of the knowledge
  * plane (the ingest path). The result has the order of `inputs`. One request
  * holds as many inputs as `maxBatchInputs` and `maxBatchBytes` allow, and
- * at most `concurrency` requests are in flight. Every request sets
- * `provider.data_collection: "deny"` and `provider.zdr: true`, so OpenRouter
- * routes it only to a ZDR endpoint. A 429, a 5xx and a network error retry
+ * at most `concurrency` requests are in flight. On OpenRouter, every request
+ * sets `provider.data_collection: "deny"` and `provider.zdr: true`, so
+ * OpenRouter routes it only to a ZDR endpoint. A 429, a 5xx and a network error retry
  * with backoff, up to `maxAttempts`.
  * `onRequest` is called before each HTTP request, also before each retry.
  */
 export async function embedTexts(
   rawInputs: EmbeddingInput[],
-  config: TextEmbeddingConfig = textEmbeddingConfig,
+  config: TextEmbeddingConfig = planeEmbeddingConfig(),
   onRequest?: () => void,
 ): Promise<number[][]> {
   if (rawInputs.length === 0) return []
@@ -204,7 +225,7 @@ export async function embedTexts(
  */
 export async function embedQuery(
   text: string,
-  config: TextEmbeddingConfig = textEmbeddingConfig,
+  config: TextEmbeddingConfig = planeEmbeddingConfig(),
 ): Promise<number[]> {
   // Scrubbed whole before the cut, as in `embedTexts`.
   const [vector] = await embedRequest(
@@ -218,8 +239,9 @@ export async function embedQuery(
 }
 
 /**
- * One HTTP request with `texts`, in one span. The provider block has the ZDR
- * fields, and `sort` when it is set. The span holds counts, never content.
+ * One `embed()` call with `texts`, in one span. On OpenRouter, the provider
+ * block has the ZDR fields, and `sort` when it is set. The span holds
+ * counts, never content.
  */
 function embedRequest(
   texts: string[],
@@ -227,12 +249,11 @@ function embedRequest(
   sort?: "latency",
 ): Promise<number[][]> {
   assertNotInOrgDbContext()
-  // The model and the provider block are of OpenRouter. A deployment whose
-  // model settings do not point at OpenRouter sends no content to it.
-  const settings = openRouterSettings()
-  if (!settings)
+  // With no route, no content goes to a model.
+  const route = planeModelRoute()
+  if (!route)
     throw new EmbeddingError(
-      "The knowledge embeddings need MODEL_PROVIDER openrouter or openai-like, an OpenRouter MODEL_PROVIDER_URL, and MODEL_PROVIDER_API_KEY.",
+      "The knowledge embeddings need MODEL_PROVIDER openrouter or openai-like with MODEL_PROVIDER_API_KEY, or bedrock with an AWS region.",
     )
   const count = texts.length
   let usage: { input?: number; cost?: number } | undefined
@@ -241,7 +262,7 @@ function embedRequest(
       name: "embeddings.embedTexts",
       operation: "embeddings",
       model: config.model,
-      provider: "openrouter",
+      provider: route.kind,
       attributes: { "ctxpipe.embeddings.text_count": count },
       resultAttributes: () => ({
         "ctxpipe.embeddings.count": count,
@@ -250,55 +271,78 @@ function embedRequest(
       usageSoFar: () => usage,
     },
     async () => {
-      const res = await fetch(
-        `${settings.base.replace(/\/$/, "")}/embeddings`,
-        {
-          method: "POST",
-          headers: {
-            "Content-Type": "application/json",
-            Authorization: `Bearer ${settings.apiKey}`,
-          },
-          body: JSON.stringify({
-            model: config.model,
-            input: texts,
-            dimensions: config.dimensions,
-            encoding_format: "float",
-            provider: {
-              ...openRouterProvider(),
-              ...(sort ? { sort } : {}),
-            },
-          }),
-        },
+      const observed: ObservedAnswer = {}
+      const { adapter, modelOptions } = planeEmbeddingAdapter(
+        route,
+        config.model,
+        observed,
+        sort,
       )
-      if (!res.ok) {
-        // The provider can echo the input in the body. Keep it out of the
-        // error, because the span status copies the error message. Only a
-        // fixed routing message of the gateway stays.
-        const routing = gatewayRoutingError(await res.text(), config.model)
-        const message = `Embedding request failed: HTTP ${res.status}${routing ? `: ${routing}` : ""}`
-        if (res.status === 429 || res.status >= 500)
-          // The message holds only the status, never the body.
-          throw new TransientHttpError(message, res.status)
-        throw new EmbeddingError(message)
+      const result = await embed({
+        adapter,
+        input: texts,
+        dimensions: config.dimensions,
+        modelOptions,
+        // No log of the SDK: an error can hold response text, and that can
+        // echo the input.
+        debug: false,
+      }).catch((error: unknown) => {
+        throw embeddingErrorOf(error, config.model, route)
+      })
+      // A count that is not a whole number (for example text of a gateway)
+      // does not reach the span.
+      const input = z
+        .number()
+        .int()
+        .nonnegative()
+        .safeParse(result.usage?.promptTokens).data
+      usage = {
+        ...(input !== undefined ? { input } : {}),
+        ...(observed.costUsd !== undefined ? { cost: observed.costUsd } : {}),
       }
-      // A parse error can quote the body, and the provider can echo the input
-      // in it. Keep it out of the error, as for a failed status.
-      const parsed = responseSchema.safeParse(
-        await res.json().catch(() => undefined),
-      )
-      if (!parsed.success)
+      const embeddings = embeddingsSchema.safeParse(result.embeddings)
+      if (!embeddings.success)
         throw new EmbeddingError(
           "Embedding response is not valid JSON of the expected shape",
         )
-      const data = parsed.data
-      const input = data.usage?.prompt_tokens
-      const cost = gatewayCost(data.usage)
-      usage = {
-        ...(input !== undefined ? { input } : {}),
-        ...(cost !== undefined ? { cost } : {}),
-      }
-      return vectorsInOrder(data.data, count, config.dimensions)
+      return vectorsInOrder(
+        embeddings.data.map(({ vector, index }) => ({
+          embedding: vector,
+          index,
+        })),
+        count,
+        config.dimensions,
+      )
     },
+  )
+}
+
+/**
+ * The error of a failed `embed()` call, with no text of the request or the
+ * answer: the provider can echo the input, and the span status copies the
+ * error message. Only a fixed routing message of OpenRouter stays. A 429, a
+ * 5xx and no answer can retry (`isRetryableFetchFailure`).
+ */
+function embeddingErrorOf(
+  error: unknown,
+  model: string,
+  route: PlaneModelRoute,
+): Error {
+  const failure = adapterFailure(error)
+  if (failure.status !== undefined) {
+    const routing =
+      route.kind === "openrouter" && failure.body
+        ? gatewayRoutingError(failure.body, model)
+        : undefined
+    const message = `Embedding request failed: HTTP ${failure.status}${routing ? `: ${routing}` : ""}`
+    return failure.status === 429 || failure.status >= 500
+      ? new TransientHttpError(message, failure.status)
+      : new EmbeddingError(message)
+  }
+  if (failure.noAnswer || isRetryableFetchFailure(error))
+    return new TypeError("fetch failed: the embedding request got no answer")
+  return new EmbeddingError(
+    "Embedding response is not valid JSON of the expected shape",
   )
 }
 

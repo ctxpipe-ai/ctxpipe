@@ -20,7 +20,7 @@ import statistics
 import subprocess
 from pathlib import Path
 
-from record import task_config, tree_hash
+from record import PANEL_GRADERS, task_config, tree_hash
 
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parents[3]
@@ -65,6 +65,31 @@ def select_tasks(tasks_dir, tier_name, tier, requested):
     if outside:
         raise SystemExit(f"{', '.join(outside)}: not in the tasks of {f'the tier {tier_name}' if tier else 'a run without a tier'}")
     return requested or pool
+
+
+def release_view(tasks_dir, sealed_dir):
+    """The tasks of the release tier: a folder of links to each public task of
+    `tasks_dir` and each sealed task of `sealed_dir`, the private folder that
+    the twin of arms.json names (`sealed`). The sealed tasks stay out of the
+    public repository (ADR-075 decision 12)."""
+    if not sealed_dir.is_dir():
+        raise SystemExit(f"the release tier needs the sealed tasks in {sealed_dir} (arms.json `sealed` of the twin)")
+    tasks = {}
+    for folder, split in ((tasks_dir, None), (sealed_dir, "sealed")):
+        for task in sorted(p for p in folder.iterdir() if (p / "task.toml").is_file()):
+            if task.name in tasks:
+                raise SystemExit(f"{task.name} is in {tasks_dir} and in {sealed_dir}")
+            if split and split_of(task) != split:
+                raise SystemExit(f"{task.name} in {sealed_dir} is not a sealed task")
+            tasks[task.name] = task.resolve()
+    key = hashlib.sha256(json.dumps({k: str(v) for k, v in tasks.items()}, sort_keys=True).encode()).hexdigest()[:16]
+    view = Path.home() / ".cache" / "ctxpipe-bench" / "views" / f"tasks-{key}"
+    view.mkdir(parents=True, exist_ok=True)
+    for name, target in tasks.items():
+        link = view / name
+        if not link.is_symlink():
+            link.symlink_to(target, target_is_directory=True)
+    return view
 
 
 def surface(ref=None):
@@ -143,12 +168,17 @@ def smoke_verdict(report, verdict):
 
 
 def pick_smoke(folder, tier):
-    """The smoke list from a baseline run: the dev tasks whose CTX score is in the 30-70% band, nearest to 50% first."""
+    """The smoke list from a baseline run: the dev tasks whose CTX score is in the 30-70% band, nearest to 50% first.
+
+    A claims task (T3, T4) is not in the list: its reward needs the judge
+    panel, which the smoke tier does not have.
+    """
     report = json.loads((folder / "report.json").read_text())
+    tasks_dir = Path(json.loads((folder / "invocation.json").read_text())["tasksDir"])
     scores = {}
     for group in report["groups"]:
         for run in group.get("runs", []):
-            if run["arm"] == "ctx":
+            if run["arm"] == "ctx" and task_config(tasks_dir / run["task"])["metadata"].get("grader") not in PANEL_GRADERS:
                 scores.setdefault(run["task"], []).append(run["score"])
     band = sorted((abs(statistics.fmean(s) - 0.5), t) for t, s in scores.items() if 0.3 <= statistics.fmean(s) <= 0.7)
     return sorted(t for _, t in band[: tier["size"]])

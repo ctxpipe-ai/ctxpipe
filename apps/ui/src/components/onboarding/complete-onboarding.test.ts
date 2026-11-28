@@ -21,7 +21,7 @@ const backend = "http://backend.test"
 const server = setupServer()
 let completedAt: string | null = null
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 beforeEach(() => {
   completedAt = null
   // The org gate reads the backend origin from the environment.

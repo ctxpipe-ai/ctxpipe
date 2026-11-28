@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-import { modelNameShape } from "../retrieval/services/modelTierSpecs.js"
+import {
+  decisionModelShape,
+  modelNameShape,
+} from "../retrieval/services/modelTierSpecs.js"
 import { allowlistSettingsProblem } from "../retrieval/services/openRouterProvider.js"
 
 /**
@@ -152,13 +155,17 @@ const envSchema = z
     MODEL_HIGH_NAME: z.string().optional(),
     MODEL_EMBEDDING_NAME: z.string().optional(),
     // Validated here, so that a value of only spaces stops the backend at
-    // start. The default is in `modelNameShape`.
+    // start. The default comes from the model provider (`imageTextModel`).
     MODEL_VISION_NAME: modelNameShape.MODEL_VISION_NAME,
     // The OpenRouter providers that a model call can go to (ADR-070). The
     // check below stops the backend at start on a bad value.
     MODEL_PROVIDER_ALLOWLIST: z.string().optional(),
     /** When unset, Bedrock IAM SigV4 resolves region from MODEL_PROVIDER_URL, AWS_REGION, or AWS_DEFAULT_REGION */
     MODEL_BEDROCK_AWS_REGION: z.string().optional(),
+    // The decision model of the knowledge plane. A value of the wrong form
+    // stops the backend at start. A missing key shows at the first decision
+    // call, as a `config` JevError.
+    ...decisionModelShape,
 
     // OpenTelemetry (traces, logs, metrics)
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: z.string().url().optional(),

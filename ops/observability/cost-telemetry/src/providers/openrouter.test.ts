@@ -9,10 +9,10 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { utcDays } from "../rows"
 import { useEnv } from "../test-env"
+import { setupFetchMocks } from "../test-msw"
 import { rows } from "./openrouter"
 
 const DAY = "2025-08-24"
@@ -30,18 +30,18 @@ const ITEM = {
   usage: 0.015,
 }
 
-const server = setupServer()
+const server = setupFetchMocks()
 useEnv({ OPENROUTER_MANAGEMENT_KEY: "or-key" })
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   setSystemTime()
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("openrouter rows", () => {

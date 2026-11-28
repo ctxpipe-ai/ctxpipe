@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t10a-zulip-39868",
+  "family": "T10a",
+  "grader": "rule-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": ["docs/contributing/presenting-visual-changes.md"],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Rules\n\ndocs/contributing/presenting-visual-changes.md\n",
+    "dump": "## Rules\n\ndocs/contributing/presenting-visual-changes.md\ndocs/contributing/asking-great-questions.md\ndocs/contributing/code-reviewing.md\ndocs/contributing/code-style.md\ndocs/contributing/commit-discipline.md\ndocs/contributing/continuing-unfinished-work.md\ndocs/contributing/contributing.md\ndocs/contributing/design-discussions.md\ndocs/contributing/how-we-communicate.md\ndocs/contributing/reporting-bugs.md\ndocs/contributing/review-process.md\ndocs/contributing/reviewable-prs.md\ndocs/contributing/suggesting-features.md\n"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "task": "zulip-chat-chat-9-2504746",
+  "family": "T4",
+  "grader": "claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [
+    "Search results and Starred messages should keep each card self-contained, with the date shown on every message header.",
+    "The date-on-every-header behavior in search results was added deliberately, because each result is an independent card and repeating dates in a shared feed felt confusing.",
+    "The odd year display (a year on the first message of a new year, none on the next) comes from the separate year_changed logic, which was built for continuous feeds.",
+    "The fix keeps dates on every header: always show the year for past years and never for the current year."
+  ],
+  "reference": "Each search result should stay self-contained with the date on every header. The recipient-bar change for search results (github/issues/zulip/zulip/31958.md) added dates everywhere because each card is an independent result. The inconsistent year comes from the year_changed rollover logic added for feeds (github/issues/zulip/zulip/26673.md). The follow-up (github/issues/zulip/zulip/39859.md, chat/zulip/9/2498163.md) keeps the date on every header, shows the year only for past years, and stops passing the cross-message year_changed when always_display_date is on.",
+  "calibration": {
+    "gold": "Each search result should stay self-contained with the date on every header. The recipient-bar change for search results (github/issues/zulip/zulip/31958.md) added dates everywhere because each card is an independent result. The inconsistent year comes from the year_changed rollover logic added for feeds (github/issues/zulip/zulip/26673.md). The follow-up (github/issues/zulip/zulip/39859.md, chat/zulip/9/2498163.md) keeps the date on every header, shows the year only for past years, and stops passing the cross-message year_changed when always_display_date is on.\n\n- Search results and Starred messages should keep each card self-contained, with the date shown on every message header.\n- The date-on-every-header behavior in search results was added deliberately, because each result is an independent card and repeating dates in a shared feed felt confusing.\n- The odd year display (a year on the first message of a new year, none on the next) comes from the separate year_changed logic, which was built for continuous feeds.\n- The fix keeps dates on every header: always show the year for past years and never for the current year.\n\nSources: https://github.com/zulip/zulip/issues/31958, https://github.com/zulip/zulip/issues/26673, https://github.com/zulip/zulip/issues/39859, https://chat.zulip.org/#narrow/channel/9/near/2498163",
+    "dump": "added always always_display_date because behavior built change comes confusing continuous cross-message current date-on-every-header dates deliberately display every everywhere feeds first follow-up github header inconsistent independent issues keeps logic message messages never passing recipient-bar repeating result results rollover search self-contained separate shared should shown shows starred stops which year_changed years zulip\n\nhttps://github.com/zulip/zulip/issues/31958\nhttps://github.com/zulip/zulip/issues/26673\nhttps://github.com/zulip/zulip/issues/39859\nhttps://chat.zulip.org/#narrow/channel/9/near/2498163\nhttps://chat.zulip.org/#narrow/channel/9/near/2498163\nhttps://github.com/zulip/zulip/issues/39859\nhttps://github.com/zulip/zulip-terminal/issues/1550\nhttps://chat.zulip.org/#narrow/channel/378/near/2487546\nhttps://github.com/zulip/zulip-terminal/pull/430\nhttps://github.com/zulip/zulip-terminal/pull/1356"
+  }
+}

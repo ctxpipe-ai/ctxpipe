@@ -17,10 +17,9 @@ import { useMswServer } from "../../test/msw.js"
  */
 
 const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
-const TASKS = join(BENCH, "tasks", "zulip-v1")
-const manifest = JSON.parse(
-  readFileSync(join(TASKS, "dataset.json"), "utf8"),
-) as {
+/** The committed task sets: v1 (frozen) and v2. */
+const TWINS = ["zulip-v1", "zulip-v2"]
+type Manifest = {
   tasks: Array<
     | { id: string; family: string; split: "sealed"; sha256: string }
     | {
@@ -32,9 +31,14 @@ const manifest = JSON.parse(
       }
   >
 }
-const published = manifest.tasks.flatMap((task) =>
-  task.split === "sealed" ? [] : [task],
-)
+const manifestOf = (twin: string) =>
+  JSON.parse(
+    readFileSync(join(BENCH, "tasks", twin, "dataset.json"), "utf8"),
+  ) as Manifest
+const publishedOf = (twin: string) =>
+  manifestOf(twin).tasks.flatMap((task) =>
+    task.split === "sealed" ? [] : [task],
+  )
 
 const scratch = mkdtempSync(join(tmpdir(), "orgbench-test-"))
 /** The result of grade.py for `answer`, as the host gets it. */
@@ -89,6 +93,9 @@ describe("the verifier of an OrgBench task", () => {
     const one = { ...files, items: ["zulip:web/src/drafts.ts"] }
     expect(grade(one, "## Files\nzulip/web:src/drafts.ts\n").reward).toBe(1)
     expect(grade(one, "## Files\n- zulip/web/src/drafts.ts\n").reward).toBe(1)
+    // An ORACLE run of v2 wrote the first folder as the repository.
+    expect(grade(one, "## Files\nweb:src/drafts.ts\n").reward).toBe(1)
+    expect(grade(one, "## Files\nother:src/drafts.ts\n").reward).toBe(0)
     // A Markdown link with a line anchor names the file.
     expect(
       grade(
@@ -187,7 +194,10 @@ describe("the verifier of an OrgBench task", () => {
   })
 })
 
-describe("the committed Zulip task set", () => {
+describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
+  const TASKS = join(BENCH, "tasks", twin)
+  const manifest = manifestOf(twin)
+  const published = publishedOf(twin)
   it("has the tasks of the manifest, and no sealed task in the repository", () => {
     const folders = readdirSync(TASKS, { withFileTypes: true })
       .filter((entry) => entry.isDirectory())
@@ -208,9 +218,12 @@ describe("the committed Zulip task set", () => {
     "%s",
     (_id, task) => {
       const dir = join(TASKS, task.path)
-      expect(readFileSync(join(dir, "tests", "grade.py"), "utf8")).toBe(
-        canonical,
-      )
+      // A frozen set keeps the verifier of its build; the newest set has
+      // the verifier of the checkout.
+      if (twin === TWINS.at(-1))
+        expect(readFileSync(join(dir, "tests", "grade.py"), "utf8")).toBe(
+          canonical,
+        )
       // The task.toml as run.py reads it (tomllib).
       const toml = JSON.parse(
         execFileSync(
@@ -246,6 +259,8 @@ describe("the committed Zulip task set", () => {
       ])
         expect(fields).toHaveProperty(key)
       expect(fields.family).toBe(task.family)
+      expect(fields.twin).toBe(twin)
+      if (twin !== "zulip-v1") expect(fields).toHaveProperty("probe_hit")
       expect(toml.agent).toMatchObject({
         network_mode: "allowlist",
         allowed_hosts: [],
@@ -333,7 +348,7 @@ describe("the claims rubric of the judge panel", () => {
         "https://chat.zulip.org/#narrow/channel/378/near/2538271",
       )
       expect(body).toContain(
-        "https://github.com/zulip/zulip/blob/c803cca1ceac58fed390846d4aae5be40e06132d/zerver/models/streams.py",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/models/streams.py",
       )
       expect(body).not.toMatch(/ctxpipe|mcp__|\/app\/org/)
     }

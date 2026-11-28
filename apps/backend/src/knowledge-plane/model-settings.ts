@@ -2,10 +2,10 @@ import { knowledgePlaneSettingsProblem } from "../../../../packages/aws-cdk/src/
 import { log } from "../observability/logger.js"
 
 /**
- * True when the model settings can serve the plane: the calls of Jev, the
- * plane embeddings and the vision model go to OpenRouter, with a key, and
- * an allowlist allows the provider of Jev. These models are only on
- * OpenRouter (ADR-068 decisions 5 and 7). The rule is
+ * True when the model settings can serve the plane: the model provider
+ * serves the plane embeddings and the vision model (OpenRouter, an
+ * OpenAI-compatible API or Bedrock), and the decision settings reach a
+ * decision model. The rule is
  * `knowledgePlaneSettingsProblem`, which the deployments of
  * `@ctxpipe/aws-cdk` and Compose also pass (the env contract test). The
  * projection and the start log of the worker use it.
@@ -27,6 +27,6 @@ export function checkKnowledgePlaneModelSettings(): void {
     step: "knowledge_plane.model_settings",
     problem,
     message:
-      "The knowledge plane needs MODEL_PROVIDER openrouter, or openai-like with a MODEL_PROVIDER_URL on openrouter.ai, and MODEL_PROVIDER_API_KEY. A MODEL_PROVIDER_ALLOWLIST must include typesafe, the provider of the decision model. Without them, no Workspace becomes ready on the plane, and the knowledge tools give workspace_not_ready.",
+      "The knowledge plane needs MODEL_PROVIDER openrouter or openai-like with MODEL_PROVIDER_API_KEY, or bedrock with an AWS region (the embedding and image models), and a decision model: Jev with OpenRouter model settings, else DECISION_MODEL_PROVIDER and DECISION_MODEL_API_KEY. A MODEL_PROVIDER_ALLOWLIST must include typesafe when the decision model is Jev. Without them, no Workspace becomes ready on the plane, and the knowledge tools give workspace_not_ready.",
   })
 }

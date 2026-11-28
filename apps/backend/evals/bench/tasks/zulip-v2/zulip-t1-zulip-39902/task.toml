@@ -1,0 +1,48 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "dev"
+base_time = "2026-08-08T04:20:43Z"
+sources_needed = ["chat", "repo:zulip"]
+answerable_at_t = true
+lexical_hook = false
+probe_hit = true
+repos = ["zulip/zulip"]
+gold_context = [
+  "repos/zulip/web/src/activity_ui.ts",
+  "repos/zulip/web/src/popover_menus.ts",
+  "repos/zulip/web/src/user_card_popover.ts",
+  "repos/zulip/web/tests/activity_ui.test.cjs",
+  "chat/zulip/9/2449170.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/src/activity_ui.ts",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/src/popover_menus.ts",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/src/user_card_popover.ts",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/tests/activity_ui.test.cjs",
+  "https://chat.zulip.org/#narrow/channel/9/near/2449170",
+]
+grader = "file-set-f1"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/zulip/zulip/pull/39902"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

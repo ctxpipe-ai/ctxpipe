@@ -5,7 +5,7 @@ import { hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { verifySmokeVerdict } from "./evals.mjs"
+import { prepareSmoke } from "./evals.mjs"
 
 // The named prerequisites of checks (the `prerequisites` of a manifest
 // record). Each one makes a thing or verifies it, and throws an error with
@@ -99,10 +99,10 @@ export const prerequisites = {
   docker: {
     prepare: () => quiet("docker", ["info"], "Start Docker."),
   },
-  // The smoke check of OrgBench reads the verdict of the smoke tier for the
-  // tool surface of the checkout; the paid run is a host command (evals.mjs).
+  // The smoke check of OrgBench: a verdict of the smoke tier for the tool
+  // surface of the checkout, or a host that can run the tier (evals.mjs).
   "bench-smoke": {
-    prepare: verifySmokeVerdict,
+    prepare: prepareSmoke,
   },
   "ast-grep": {
     prepare: () =>

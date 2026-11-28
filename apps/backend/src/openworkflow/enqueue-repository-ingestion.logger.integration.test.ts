@@ -30,7 +30,7 @@ describeWithDatabase(
   "runConnectorRepositoryIngestionWorkflow logger contract",
   () => {
     beforeAll(() => {
-      codesearch.listen({ onUnhandledRequest: "error" })
+      codesearch.listen({ onUnhandledFrame: "error" })
     })
     afterEach(() => {
       codesearch.resetHandlers()

@@ -3,7 +3,10 @@ import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 
-import type { CtxPipeModelProviderProps } from "./types"
+import type {
+  CtxPipeDecisionModelProps,
+  CtxPipeModelProviderProps,
+} from "./types"
 
 const DEFAULT_BEDROCK_EMBEDDING_MODEL = "cohere.embed-v4:0"
 const BEDROCK_EMBEDDING_MODEL_PREFIX = "cohere.embed"
@@ -28,9 +31,17 @@ export interface ResolvedModelProviderConfig {
   readonly mediumModel: string
   readonly highModel: string
   readonly embeddingModel?: string
+  readonly visionModel?: string
   readonly consumerApiKey?: cdk.SecretValue
   readonly consumerApiKeyBinding?: ModelProviderSecretBinding
   readonly taskRolePolicy?: iam.PolicyStatement
+}
+
+/** The decision model settings, without the key (a secret). */
+export interface ResolvedDecisionModelConfig {
+  readonly provider: CtxPipeDecisionModelProps["provider"]
+  readonly model?: string
+  readonly baseUrl?: string
 }
 
 interface ModelContainerConfig {
@@ -121,6 +132,7 @@ export function resolveModelProvider(
       mediumModel: tiers.medium,
       highModel: tiers.high,
       embeddingModel,
+      visionModel: props.models.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }
   }
@@ -136,12 +148,29 @@ export function resolveModelProvider(
     mediumModel: tiers.medium,
     highModel: tiers.high,
     embeddingModel,
+    visionModel: props.models.vision?.trim() || undefined,
     consumerApiKey: props.apiKey,
   }
 }
 
+/** The decision model settings of `props`, checked. */
+export function resolveDecisionModel(
+  props: CtxPipeDecisionModelProps,
+): ResolvedDecisionModelConfig {
+  const model = props.model?.trim()
+  const baseUrl = props.baseUrl?.trim()
+  if (props.model !== undefined && !model)
+    throw new Error("decisionModel.model must not be blank")
+  if (props.baseUrl !== undefined && !baseUrl)
+    throw new Error("decisionModel.baseUrl must not be blank")
+  return { provider: props.provider, model, baseUrl }
+}
+
 export function buildModelContainerConfig(
   resolved: ResolvedModelProviderConfig,
+  decision?: ResolvedDecisionModelConfig & {
+    readonly apiKeyBinding: ModelProviderSecretBinding
+  },
 ): ModelContainerConfig {
   const environment: Record<string, string> = {
     MODEL_PROVIDER: resolved.provider,
@@ -158,6 +187,10 @@ export function buildModelContainerConfig(
     environment.MODEL_BEDROCK_AWS_REGION = resolved.region
   }
 
+  if (resolved.visionModel) {
+    environment.MODEL_VISION_NAME = resolved.visionModel
+  }
+
   if (resolved.embeddingModel) {
     environment.MODEL_EMBEDDING_NAME = resolved.embeddingModel
   }
@@ -168,6 +201,16 @@ export function buildModelContainerConfig(
     secrets.MODEL_PROVIDER_API_KEY = ecs.Secret.fromSecretsManager(
       resolved.consumerApiKeyBinding.secret,
       resolved.consumerApiKeyBinding.field,
+    )
+  }
+
+  if (decision) {
+    environment.DECISION_MODEL_PROVIDER = decision.provider
+    if (decision.model) environment.DECISION_MODEL_NAME = decision.model
+    if (decision.baseUrl) environment.DECISION_MODEL_URL = decision.baseUrl
+    secrets.DECISION_MODEL_API_KEY = ecs.Secret.fromSecretsManager(
+      decision.apiKeyBinding.secret,
+      decision.apiKeyBinding.field,
     )
   }
 

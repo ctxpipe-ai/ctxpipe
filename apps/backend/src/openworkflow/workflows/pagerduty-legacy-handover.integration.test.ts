@@ -74,7 +74,7 @@ describe("PagerDuty legacy workflows after the handover (Postgres)", () => {
   }
 
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("pd_legacy_handover")
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {
       runMigrations: false,

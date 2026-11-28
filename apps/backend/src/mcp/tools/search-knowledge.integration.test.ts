@@ -146,10 +146,11 @@ async function call(
 describe("search_knowledge through the MCP client", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")
-    modelServer.listen({ onUnhandledRequest: "bypass" })
+    modelServer.listen({ onUnhandledFrame: "bypass" })
     clickHouse = await startClickHouse()
     knowledgeUrl = await clickHouse.freshDatabase()
     await migrateKnowledgeStore(knowledgeUrl, {

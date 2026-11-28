@@ -77,11 +77,19 @@ describe("model proxy completion", () => {
         `${origin}/v1/chat/completions`,
         () =>
           new HttpResponse(
+            // The upstream disconnects after its first chunk, inside a
+            // chunked body (as a streamed completion is): the body fails.
+            // A body that ends at the close of the connection would just end.
             new ReadableStream({
               start(controller) {
+                controller.enqueue(new TextEncoder().encode("data: {}\n\n"))
+              },
+              async pull(controller) {
+                await new Promise((resolve) => setTimeout(resolve, 10))
                 controller.error(new Error("fixture disconnect"))
               },
             }),
+            { headers: { "transfer-encoding": "chunked" } },
           ),
       ),
     )

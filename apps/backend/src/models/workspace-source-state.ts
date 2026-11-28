@@ -14,6 +14,11 @@ import {
   sourceRepositoryUrls,
 } from "../domain/workspace-sources/providers/git.js"
 import { githubSourceScopeRepositories } from "../domain/workspace-sources/providers/github.js"
+import {
+  earlierRepositoryUrls,
+  isGithubRename,
+  type RepositoryRename,
+} from "../domain/workspace-sources/repository-renames.js"
 import type { SourceStatus } from "../domain/workspace-sources/sources-file.js"
 import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { generateObjectId } from "../lib/id.js"
@@ -267,6 +272,11 @@ export function reconcileGithubState(
   previous: readonly GithubRepositoryPin[],
   wanted: ReadonlyArray<{ gitUrl: string; ref: string | null }>,
   now: Date = new Date(),
+  /**
+   * The earlier URLs of a renamed repository whose pin it can take (CTX-1752).
+   * The pin keeps its id and SHAs and gets the new URL.
+   */
+  earlierUrls: (gitUrl: string) => readonly string[] = () => [],
 ): GithubSourceState {
   return {
     provider: "github",
@@ -275,6 +285,12 @@ export function reconcileGithubState(
         (pin) => pin.gitUrl === gitUrl && pin.ref === ref,
       )
       if (current) return current
+      for (const earlier of earlierUrls(gitUrl)) {
+        const renamed = previous.find(
+          (pin) => pin.gitUrl === earlier && pin.ref === ref,
+        )
+        if (renamed) return { ...renamed, gitUrl }
+      }
       return {
         id: generateObjectId("wlr"),
         gitUrl,
@@ -285,6 +301,38 @@ export function reconcileGithubState(
       }
     }),
   }
+}
+
+/**
+ * True when a source moved from the target `before` to `after` only because
+ * GitHub renamed its repository: the same GitHub connection and ref, and the
+ * old URL is an earlier URL of the new one (CTX-1752).
+ */
+export function isRepositoryRename(
+  renames: readonly RepositoryRename[],
+  before: SourceTarget,
+  after: {
+    provider: string | null
+    connectionId: string | null
+    scope: unknown
+  },
+): boolean {
+  if (
+    before.provider !== "github" ||
+    after.provider !== "github" ||
+    before.connectionId !== after.connectionId
+  )
+    return false
+  const from = scopeRepositories("github", before.scope)
+  const to = scopeRepositories("github", after.scope)
+  return (
+    from[0]?.ref === to[0]?.ref &&
+    isGithubRename(
+      renames,
+      from.map(({ gitUrl }) => gitUrl),
+      to.map(({ gitUrl }) => gitUrl),
+    )
+  )
 }
 
 /** A row status whose connection can read the linked repositories. */
@@ -324,6 +372,8 @@ export function planSourceStates(input: {
    * row has the old key.
    */
   movedFrom?: ReadonlyMap<string, string>
+  /** The GitHub repository renames of the Workspace (CTX-1752), oldest first. */
+  renames?: readonly RepositoryRename[]
   now?: Date
 }): Map<string, StoredSourceState> {
   const byKey = new Map(
@@ -354,6 +404,15 @@ export function planSourceStates(input: {
       ? [normalizeWorkspaceRepositoryUrl(input.workspaceUrl)]
       : [],
   )
+  const named = new Set(
+    input.planned.flatMap((planned) =>
+      isLinkingProvider(planned.provider)
+        ? scopeRepositories(planned.provider, planned.scope).map(
+            ({ gitUrl }) => gitUrl,
+          )
+        : [],
+    ),
+  )
   const states = new Map<string, StoredSourceState>()
   const linking = (status: string) =>
     (LINKING_SOURCE_STATUSES as readonly string[]).includes(status)
@@ -375,6 +434,12 @@ export function planSourceStates(input: {
       [...pool.values()],
       wanted,
       input.now,
+      // A renamed repository takes the pin of its old URL, when no source
+      // names the old URL any more.
+      (gitUrl) =>
+        earlierRepositoryUrls(input.renames ?? [], gitUrl).filter(
+          (earlier) => !named.has(earlier),
+        ),
     )
     states.set(planned.sourceKey, { provider, repositories })
   }

@@ -699,11 +699,12 @@ describe("the plane reader through the MCP tools", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     vi.useFakeTimers({ now: clock, toFake: ["Date"] })
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", MODEL_URL)
     // ClickHouse is a real server.
-    models.listen({ onUnhandledRequest: "bypass" })
+    models.listen({ onUnhandledFrame: "bypass" })
     initLogger({
       pretty: false,
       silent: true,

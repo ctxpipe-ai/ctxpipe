@@ -715,7 +715,7 @@ async function createNativeHydrationFixture(
     if (new URL(request.url).hostname === "api.github.com")
       options.onGithubRequest?.(request.method, request.url)
   })
-  listenWithDockerOutsideMsw(server, { onUnhandledRequest: "error" })
+  listenWithDockerOutsideMsw(server, { onUnhandledFrame: "error" })
   initDb(databaseUrl)
   const namespaceId =
     options.namespaceId ??

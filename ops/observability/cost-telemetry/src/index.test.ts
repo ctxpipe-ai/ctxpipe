@@ -15,11 +15,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { otlpHeaders, run } from "./index"
 import type { OtlpMetricsRequest } from "./rows"
 import { useEnv } from "./test-env"
+import { setupFetchMocks } from "./test-msw"
 
 const COLLECTOR = "http://collector.test:4318/v1/metrics"
 // 12:17 UTC: the Cost Explorer slot, so every entry runs.
@@ -35,7 +35,7 @@ const ALL = [
   "fx",
 ]
 
-const server = setupServer()
+const server = setupFetchMocks()
 useEnv({
   OTEL_EXPORTER_OTLP_ENDPOINT: "http://collector.test:4318",
   OPENROUTER_MANAGEMENT_KEY: "or-key",
@@ -57,7 +57,7 @@ let exports: OtlpMetricsRequest[] = []
 const logs: string[] = []
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 beforeEach(() => {
   // A fake Blacksmith CLI on PATH: `auth login` succeeds and `usage` prints no days.
@@ -92,7 +92,7 @@ afterEach(() => {
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("run", () => {

@@ -77,7 +77,7 @@ function agentVault(
 }
 
 const server = setupServer()
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterAll(() => server.close())
 
 const open = (address: string) =>

@@ -37,17 +37,40 @@ from pathlib import Path
 import corpus
 import tiers
 from analyze import CANDIDATE, KEPT, analyze, write_report
-from record import byok_usage, record_run, run_cost, run_key, task_config, tree_hash, workspace_snapshot
+from record import (
+    PANEL_CAP_USD,
+    PANEL_GRADERS,
+    byok_usage,
+    panel_problem,
+    record_run,
+    run_cost,
+    run_key,
+    task_config,
+    tree_hash,
+    workspace_snapshot,
+)
 
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 
 
+# Harbor gives the instruction to the agent as one environment value, and
+# Linux allows at most 128 KiB in one value: the gold context stays below.
+GOLD_CONTEXT_BYTES = 120_000
+
+
 def gold_context(task_dir, corpus_dir):
-    """The gold context of a task for the ORACLE arm: each file of `gold_context`, or its lines (`#L10-80`, `#L42`)."""
+    """The gold context of a task for the ORACLE arm: each file of `gold_context`, or its lines (`#L10-80`, `#L42`).
+
+    When the files are longer than GOLD_CONTEXT_BYTES in all, the smaller
+    files stay whole, each longer file keeps its first lines up to an equal
+    share of the rest, and a line says how many lines are cut. The path of
+    each file stays.
+    """
     root = corpus_dir.resolve()
-    parts = []
-    for ref in task_config(task_dir)["metadata"]["gold_context"]:
+    files = []
+    refs = task_config(task_dir)["metadata"]["gold_context"]
+    for ref in refs:
         path, _, lines = ref.partition("#")
         # The text goes to the model host: refuse a path (or a link) out of the corpus.
         file = (root / path).resolve()
@@ -57,7 +80,27 @@ def gold_context(task_dir, corpus_dir):
         if lines:
             start, _, end = lines.replace("L", "").partition("-")
             text = text[int(start) - 1 : int(end or start)]
-        parts.append(f'<file path="{ref}">\n' + "\n".join(text) + "\n</file>")
+        files.append((ref, text))
+    # Each file gets its size, or an equal share of the space that the
+    # smaller files leave (each file has 100 bytes for its tags).
+    sizes = [sum(len(line.encode()) + 1 for line in text) for _, text in files]
+    shares, left, open_files = {}, GOLD_CONTEXT_BYTES - 100 * len(files), sorted(range(len(files)), key=lambda i: sizes[i])
+    while open_files:
+        share = left // len(open_files)
+        index = open_files.pop(0)
+        shares[index] = min(sizes[index], share)
+        left -= shares[index]
+    parts = []
+    for index, (ref, text) in enumerate(files):
+        kept, size = [], 0
+        for line in text:
+            size += len(line.encode()) + 1
+            if size > shares[index]:
+                break
+            kept.append(line)
+        if len(kept) < len(text):
+            kept.append(f"[{len(text) - len(kept)} more lines cut]")
+        parts.append(f'<file path="{ref}">\n' + "\n".join(kept) + "\n</file>")
     return "\n\n".join(parts)
 
 
@@ -67,10 +110,6 @@ def check_task(task_dir):
     agent, verifier = config.get("agent", {}), config.get("verifier", {})
     if agent.get("network_mode") != "allowlist" or agent.get("allowed_hosts") or verifier.get("network_mode") != "no-network":
         raise SystemExit(f'{task_dir.name}: task.toml must set [agent] network_mode = "allowlist", allowed_hosts = [] and [verifier] network_mode = "no-network"')
-    # The reward of a claims task (T3, T4) needs the judge panel on the host,
-    # which the recorder does not run: the verifier writes only a part of it.
-    if config.get("metadata", {}).get("grader") in ("claims", "citations-and-claims"):
-        raise SystemExit(f"{task_dir.name}: a claims task needs the judge panel (`taskset.ts judge`), which run.py does not run yet")
 
 
 def preamble(config, twin, arm):
@@ -177,7 +216,7 @@ def interleaved(arms, index):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True, help="run folder, in a path Docker can mount")
-    parser.add_argument("--twin", default="zulip-v1")
+    parser.add_argument("--twin", default="zulip-v2")
     parser.add_argument("--tasks-dir", type=Path, help="the task folders (default: tasks/<twin>)")
     parser.add_argument("--tier", choices=["smoke", "dev", "holdout", "release"], help="the tasks of a tier of tiers.json, with its arms, models, trials and caps")
     parser.add_argument("--tasks", help="comma-separated task ids (default: each task of the tier, else each task that is not sealed)")
@@ -218,6 +257,9 @@ def main():
             raise SystemExit("--candidate-mcp-url needs the arm ctx and --candidate-telemetry-env")
         endpoints["candidate"] = {"url": args.candidate_mcp_url, "keyVar": "CTXPIPE_CANDIDATE_API_KEY", "telemetry": args.candidate_telemetry_env}
         arms = [a for a in arms if a != "ctx"] + [KEPT, CANDIDATE]
+    if args.tier == "release" and twin.get("sealed"):
+        # The sealed tasks are in a private folder (arms.json `sealed`).
+        args.tasks_dir = tiers.release_view(args.tasks_dir, Path(twin["sealed"]).expanduser())
     plan_size = len(corpus.plan_repositories(twin))
     # The CTX arm reads the production Workspace, which has the repositories
     # of the plan only: the sweep changes only the corpus of B1+.
@@ -227,6 +269,11 @@ def main():
     task_ids = tiers.select_tasks(args.tasks_dir, args.tier, tier, args.tasks.split(",") if args.tasks else None)
     for task in task_ids:
         check_task(args.tasks_dir / task)
+    # The reward of a claims task (T3, T4) needs the judge panel on the host:
+    # the verifier writes only the part that code scores (record.py).
+    panel_tasks = {task for task in task_ids if task_config(args.tasks_dir / task)["metadata"].get("grader") in PANEL_GRADERS}
+    if panel_tasks and (problem := panel_problem()):
+        raise SystemExit(f"the claims tasks: {problem}")
     sentinel = set()
     if args.candidate_mcp_url:
         sentinel = set(task_ids[: args.sentinel if args.sentinel is not None else tier_config["sentinel"]["size"]])
@@ -301,7 +348,11 @@ def main():
                             # and Jev for each search) have no dollar cap: the MCP
                             # proxy limits only their count. Thus the arm also
                             # reserves an estimate of their cost (README.md).
-                            reserve = model["runCapUsd"] + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
+                            reserve = (
+                                model["runCapUsd"]
+                                + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
+                                + (PANEL_CAP_USD if task in panel_tasks else 0)
+                            )
                             if spent + reserve > cap_usd:
                                 print(f"stop: ${spent:.3f} spent, the next run can cost ${reserve}, cap ${cap_usd}")
                                 return status or 3

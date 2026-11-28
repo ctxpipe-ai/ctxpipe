@@ -46,7 +46,7 @@ function serverLoad(headers: Record<string, string>, path: string) {
 // "Error in renderToReadableStream".
 describe("server render of a scanner path", () => {
   const server = setupServer()
-  beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+  beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
   afterEach(() => {
     server.resetHandlers()
     vi.restoreAllMocks()

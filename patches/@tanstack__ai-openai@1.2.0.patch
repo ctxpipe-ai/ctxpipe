@@ -1,0 +1,15 @@
+diff --git a/dist/esm/adapters/embedding.js b/dist/esm/adapters/embedding.js
+index 048a020a4077b8570f83117e5fcccf362f6b1c5b..8052e8d32abb5b5963a2103b95abbab04d866d4b 100644
+--- a/dist/esm/adapters/embedding.js
++++ b/dist/esm/adapters/embedding.js
+@@ -55,8 +55,8 @@ var OpenAIEmbeddingAdapter = class extends BaseEmbeddingAdapter {
+ 					vector: item.embedding,
+ 					index: start + item.index
+ 				});
+-				promptTokens += response.usage.prompt_tokens;
+-				totalTokens += response.usage.total_tokens;
++				promptTokens += response.usage?.prompt_tokens ?? 0;
++				totalTokens += response.usage?.total_tokens ?? 0;
+ 			}
+ 			const usage = {
+ 				promptTokens,

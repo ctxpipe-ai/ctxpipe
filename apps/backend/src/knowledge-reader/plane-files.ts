@@ -167,6 +167,7 @@ export async function readPlaneUnit(input: {
       ...sources.files.filter((source) => source.path !== path),
     ],
     sourceFiles: sources.sourceFiles,
+    anyCase: true,
   }).units.find((parsed) => parsed.path === path)
   if (!unit) return null
   return {
@@ -203,9 +204,14 @@ export async function listPlaneUnitFiles(input: {
         root: repository.root,
         ...(folder ? { prefix: `${folder}/` } : {}),
         ...(onlyPaths ? { onlyPaths } : {}),
+        anyCase: true,
       }),
     )
-    return hydrateKnowledgeTree({ workspaceId, files }).units.map((unit) => ({
+    return hydrateKnowledgeTree({
+      workspaceId,
+      files,
+      anyCase: true,
+    }).units.map((unit) => ({
       path: unit.path,
       size: Buffer.byteLength(unit.body),
     }))

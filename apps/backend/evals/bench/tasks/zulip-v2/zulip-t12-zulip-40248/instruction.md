@@ -1,0 +1,3 @@
+Nothing imports or runs these packages: fonteditor-core: a version pin for fontmin's dependency. The lockfile still resolves that dependency to the same version. regenerator-runtime: Babel inlines its regenerator helper, and our browser targets don't need the regenerator transform anyway. xvfb: the Puppeteer tests that used it to run headful Chrome are gone. Which files must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

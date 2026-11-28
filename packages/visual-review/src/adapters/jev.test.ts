@@ -41,7 +41,7 @@ const baseUrl = "https://openrouter.test/api/v1"
 const endpoint = "https://openrouter.test/api/alpha/decisions"
 
 const server = setupServer()
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => {
   server.resetHandlers()
   vi.unstubAllEnvs()
