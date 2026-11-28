@@ -1,9 +1,11 @@
-/** Pending graph placeholder: fetch, prepare, and lay out share this one view. */
+/**
+ * Pending graph placeholder: fetch, prepare, and lay out share this one view.
+ * The bar is the one sign of the work: the title names the step.
+ */
 export function GraphWaitState({
   title,
   detail,
   counts,
-  status,
   progress,
 }: {
   title: string
@@ -11,11 +13,6 @@ export function GraphWaitState({
   detail?: string
   /** The node and edge counts under the title, in mono (DESIGN.md). */
   counts?: string
-  /**
-   * The step under the bar. Omit it when the title already names the step:
-   * the bar is then the only sign of the work.
-   */
-  status?: string
   /** 0–100. Omit for an indeterminate bar. */
   progress?: number
 }) {
@@ -50,12 +47,6 @@ export function GraphWaitState({
           <span className="inline-loader-indeterminate absolute inset-y-0 w-1/3 bg-teal-400" />
         )}
       </div>
-      {status ? (
-        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-          <span className="ctx-indexing-dot" aria-hidden />
-          {status}
-        </p>
-      ) : null}
     </div>
   )
 }

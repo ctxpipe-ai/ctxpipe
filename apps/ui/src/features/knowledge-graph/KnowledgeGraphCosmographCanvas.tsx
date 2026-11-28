@@ -1304,17 +1304,6 @@ function ResetViewIcon() {
   )
 }
 
-/** Rotating phase labels — pure cosmetics; the real simulation doesn't expose
- * staged progress, but the rotation gives the user a "something's happening"
- * signal without lying about percentage. */
-const LAYOUT_PHASES = [
-  "Preparing layout",
-  "Placing nodes",
-  "Grouping connections",
-  "Settling",
-]
-const PHASE_ROTATION_MS = 2800
-
 function GraphPrepFailed({ message }: { message: string | null }) {
   return <GraphUnavailable title="Couldn’t prepare graph" message={message} />
 }
@@ -1336,8 +1325,8 @@ function GraphUnavailable({
   )
 }
 
-/** Thin wrapper around `GraphWaitState` that manages the elapsed timer +
- * phase rotation for the brief first-fit window. We hide only the initial
+/** Thin wrapper around `GraphWaitState` that manages the elapsed timer for
+ * the brief first-fit window. We hide only the initial
  * random scramble, then reveal while Cosmograph continues simulating. */
 function LayoutProgressOverlay({
   hidden,
@@ -1366,13 +1355,6 @@ function LayoutProgressOverlay({
 
   // Clamp at 99% so the bar never reads as "done" before the reveal fires.
   const progress = Math.min(99, (elapsed / estimatedMs) * 100)
-  const phase =
-    LAYOUT_PHASES[
-      Math.min(
-        LAYOUT_PHASES.length - 1,
-        Math.floor(elapsed / PHASE_ROTATION_MS),
-      )
-    ] ?? LAYOUT_PHASES[0]
   const counts =
     nodeCount > 0
       ? `${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`
@@ -1391,7 +1373,6 @@ function LayoutProgressOverlay({
       <GraphWaitState
         title="Laying out graph"
         counts={counts}
-        status={phase ?? "Settling"}
         progress={progress}
       />
     </div>

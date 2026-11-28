@@ -496,7 +496,6 @@ function WorkspaceGraphPaneBody(props: {
         <GraphWaitState
           title="Building graph"
           detail="The graph opens when ctxpipe finishes reading this Workspace."
-          status="Building graph"
         />
       </div>
     )

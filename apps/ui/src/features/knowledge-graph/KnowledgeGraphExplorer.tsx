@@ -583,7 +583,6 @@ export function KnowledgeGraphExplorer({
           <GraphWaitState
             title="Loading graph"
             detail="Large graphs may take a few seconds to arrive and lay out."
-            status="Fetching graph"
           />
         </div>
       ) : null}
