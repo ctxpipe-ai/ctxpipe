@@ -73,7 +73,8 @@ try {
   const pins = await withOrgDbContext(org.id, async (db) => {
     const result = await db.execute(sql`
       select r.id, r.git_url as "gitUrl", s.scope->>'commit' as sha,
-        r.last_ingested_hash = s.scope->>'commit' as published
+        r.last_ingested_hash = s.scope->>'commit' as published,
+        r.indexing_status = 'complete_with_issues' as "scipGap"
       from workspace_sources s
       join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
       where s.workspace_id = ${workspaceId} and s.provider = 'git' and s.status = 'ok'
@@ -83,12 +84,14 @@ try {
       gitUrl: string
       sha: string
       published: boolean | null
+      scipGap: boolean | null
     }[]
   })
   if (pins.length === 0)
     throw new Error(`The Workspace ${workspaceId} has no git source.`)
   for (const pin of pins) {
-    if (pin.published && !values.rebuild) {
+    // A repository with a SCIP gap is indexed again at each up.
+    if (pin.published && !pin.scipGap && !values.rebuild) {
       report(`${pin.gitUrl}@${pin.sha}: serves its pin`)
       continue
     }
@@ -107,7 +110,8 @@ try {
       orgId: org.id,
       targetHash: pin.sha,
       ingestionV2: true,
-      ...(values.rebuild ? { rebuild: true as const } : {}),
+      // A published revision is indexed again only as a rebuild.
+      ...(values.rebuild || pin.published ? { rebuild: true as const } : {}),
     })
     try {
       const result = await handle.result({ timeoutMs: 3 * 60 * 60 * 1000 })

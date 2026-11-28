@@ -230,12 +230,13 @@ up() {
     hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
 
   # A repository that serves its pin already is not indexed again, unless
-  # codesearch or Postgres has a new volume since the last index.
-  local served total _
-  read -r served total _ <<<"$(indexed "$org" "$workspace")"
+  # codesearch or Postgres has a new volume since the last index, or it has
+  # a gap in its SCIP index (then each up tries again).
+  local served total gaps
+  read -r served total gaps <<<"$(indexed "$org" "$workspace")"
   if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
     index_repos "$org" "$workspace" --rebuild
-  elif [ "$served" != "$total" ]; then
+  elif [ "$served" != "$total" ] || [ "${gaps:-0}" != 0 ]; then
     index_repos "$org" "$workspace"
   fi
   state_set indexed "$org $(index_volumes)"
