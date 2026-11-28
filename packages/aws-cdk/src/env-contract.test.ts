@@ -42,12 +42,21 @@ function taskEnvironments(
     }),
     modelProvider:
       modelKind === "bedrock"
-        ? { kind: "bedrock", models: { fast: "openai.gpt-5.5" } }
+        ? {
+            kind: "bedrock",
+            models: {
+              fast: "openai.gpt-5.5",
+              vision: "us.openai.gpt-6.1-terra",
+            },
+          }
         : {
             kind: "openai-like",
             baseUrl: "https://openrouter.ai/api/v1",
             apiKey: secret("model-key"),
-            models: { fast: "openai/gpt-6-luna" },
+            models: {
+              fast: "openai/gpt-6-luna",
+              vision: "openai/gpt-6.1-terra",
+            },
           },
     connectorSecrets: {
       githubAppId: secret("github-app-id"),

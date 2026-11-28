@@ -17,6 +17,7 @@ import {
   OpenAIChatCompletionsTextAdapter,
 } from "@tanstack/ai-openai"
 
+import { bedrockGeography } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import { gatewayCost } from "../../observability/gatewayCost.js"
 import { openRouterSettings } from "./modelProvider.js"
 import { defaultVisionModels } from "./modelTierSpecs.js"
@@ -89,10 +90,19 @@ export function planeEmbeddingOverrides(route: PlaneModelRoute | null): {
 
 /**
  * The default vision model of `route`, when `MODEL_VISION_NAME` is not set
- * (`defaultVisionModels`).
+ * (`defaultVisionModels`). On Bedrock it is the geographic inference profile
+ * of the Region (for example `us.openai.gpt-6.1-terra`), never the global
+ * one: Bedrock can process an image only in another Region of the same
+ * geography. A Region outside these geographies gets the model id of the
+ * Region itself.
  */
 export function defaultVisionModel(route: PlaneModelRoute | null): string {
-  return defaultVisionModels[route?.kind ?? "openrouter"]
+  if (route?.kind !== "bedrock")
+    return defaultVisionModels[route?.kind ?? "openrouter"]
+  const geography = bedrockGeography(route.region)
+  return geography
+    ? `${geography}.${defaultVisionModels.bedrock}`
+    : defaultVisionModels.bedrock
 }
 
 /**

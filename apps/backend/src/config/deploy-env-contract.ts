@@ -106,12 +106,11 @@ const KNOWN_GAPS: ReadonlyArray<{
   readonly findings: readonly `${Deployment} ${string}`[]
 }> = [
   {
-    // The construct sets no allowlist and no vision model.
+    // The construct sets no allowlist.
     issue: "CTX-1738",
     findings: [
       "construct backend: missing MODEL_PROVIDER_ALLOWLIST",
       "construct worker: missing MODEL_PROVIDER_ALLOWLIST",
-      "construct worker: missing MODEL_VISION_NAME",
     ],
   },
   {

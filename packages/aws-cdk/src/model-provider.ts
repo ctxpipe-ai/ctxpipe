@@ -31,6 +31,7 @@ export interface ResolvedModelProviderConfig {
   readonly mediumModel: string
   readonly highModel: string
   readonly embeddingModel?: string
+  readonly visionModel?: string
   readonly consumerApiKey?: cdk.SecretValue
   readonly consumerApiKeyBinding?: ModelProviderSecretBinding
   readonly taskRolePolicy?: iam.PolicyStatement
@@ -131,6 +132,7 @@ export function resolveModelProvider(
       mediumModel: tiers.medium,
       highModel: tiers.high,
       embeddingModel,
+      visionModel: props.models.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }
   }
@@ -146,6 +148,7 @@ export function resolveModelProvider(
     mediumModel: tiers.medium,
     highModel: tiers.high,
     embeddingModel,
+    visionModel: props.models.vision?.trim() || undefined,
     consumerApiKey: props.apiKey,
   }
 }
@@ -182,6 +185,10 @@ export function buildModelContainerConfig(
 
   if (resolved.region) {
     environment.MODEL_BEDROCK_AWS_REGION = resolved.region
+  }
+
+  if (resolved.visionModel) {
+    environment.MODEL_VISION_NAME = resolved.visionModel
   }
 
   if (resolved.embeddingModel) {

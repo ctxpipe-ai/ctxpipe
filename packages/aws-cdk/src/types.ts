@@ -11,6 +11,12 @@ export interface CtxPipeModelTiers {
   readonly medium?: string
   readonly high?: string
   readonly embedding?: string
+  /**
+   * The model that reads the images of the knowledge plane
+   * (`MODEL_VISION_NAME`). Omit it for GPT-6.1 Terra of the model provider;
+   * on Bedrock, the geographic inference profile of the Region.
+   */
+  readonly vision?: string
 }
 
 /**

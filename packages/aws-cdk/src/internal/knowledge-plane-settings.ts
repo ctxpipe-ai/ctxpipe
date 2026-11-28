@@ -23,6 +23,20 @@ export const OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1"
 export const JEV_PROVIDER = "typesafe"
 
 /**
+ * The geography of the Bedrock inference profiles of an AWS Region (the
+ * prefix of a profile id, as in `us.openai.gpt-6.1-terra`), or undefined
+ * for a Region outside these geographies. A geographic profile can process
+ * a request in another Region of the same geography only.
+ */
+export function bedrockGeography(region: string): string | undefined {
+  if (region.startsWith("us-gov-")) return "us-gov"
+  if (region.startsWith("us-")) return "us"
+  if (region.startsWith("eu-")) return "eu"
+  if (region.startsWith("ap-")) return "apac"
+  return undefined
+}
+
+/**
  * The first reason why these settings cannot serve the knowledge plane, or
  * undefined when they can:
  * - `unsupported-provider`: a `MODEL_PROVIDER` with no plane models

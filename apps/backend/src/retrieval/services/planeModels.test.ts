@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useMswServer } from "../../../test/msw.js"
 import { imageTextModel, readImage } from "../../knowledge-plane/image-text.js"
 import { embedQuery, embedTexts } from "../embeddings/textEmbeddings.js"
+import { defaultVisionModel } from "./planeModels.js"
 
 const server = useMswServer()
 
@@ -217,6 +218,17 @@ describe("an OpenAI-compatible model provider", () => {
   })
 })
 
+it("gives Bedrock the geographic inference profile of the Region, never the global one", () => {
+  const bedrock = (region: string) =>
+    defaultVisionModel({ kind: "bedrock", region })
+  expect(bedrock("us-west-2")).toBe("us.openai.gpt-6.1-terra")
+  expect(bedrock("eu-central-1")).toBe("eu.openai.gpt-6.1-terra")
+  expect(bedrock("ap-southeast-2")).toBe("apac.openai.gpt-6.1-terra")
+  expect(bedrock("us-gov-west-1")).toBe("us-gov.openai.gpt-6.1-terra")
+  // Outside these geographies: the model id of the Region itself.
+  expect(bedrock("ca-central-1")).toBe("openai.gpt-6.1-terra")
+})
+
 describe("a Bedrock model provider", () => {
   const runtime = "https://bedrock-runtime.us-east-1.amazonaws.com"
   beforeEach(() => {
@@ -246,7 +258,8 @@ describe("a Bedrock model provider", () => {
     expect(result.reading).toEqual(reading)
     expect(requests).toHaveLength(1)
     expect(requests[0]?.body).toMatchObject({
-      model: "global.openai.gpt-6.1-terra",
+      // The US geographic profile of us-east-1, not the global one.
+      model: "us.openai.gpt-6.1-terra",
       stream: false,
     })
     expect(requests[0]?.body).not.toHaveProperty("provider")

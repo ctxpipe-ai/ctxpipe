@@ -36,13 +36,15 @@ The embedding model and the image model are on your model provider:
 | ---------------- | --------------------------------- | ----------------------------------------- |
 | `openrouter`, or `openai-like` on `openrouter.ai` | `openai/text-embedding-3-large` | `openai/gpt-6.1-terra` |
 | `openai-like` on another URL (OpenAI or a compatible server) | `text-embedding-3-large` | `gpt-6.1-terra` |
-| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `global.openai.gpt-6.1-terra` |
+| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
 
 You cannot change the embedding model of the knowledge store:
 `MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
 only. Each model provider is its own vector space: a change of the model
 provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
 model of your model provider. It must take image input and a JSON schema.
+
+On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
 
 On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.

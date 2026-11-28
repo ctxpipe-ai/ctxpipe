@@ -178,6 +178,7 @@ describe("buildModelContainerConfig", () => {
           medium: "medium",
           high: "high",
           embedding: "text-embedding-3-large",
+          vision: "openai/gpt-6.1-terra",
         },
       }),
       "us-east-1",
@@ -195,6 +196,7 @@ describe("buildModelContainerConfig", () => {
       MODEL_MEDIUM_NAME: "medium",
       MODEL_HIGH_NAME: "high",
       MODEL_EMBEDDING_NAME: "text-embedding-3-large",
+      MODEL_VISION_NAME: "openai/gpt-6.1-terra",
     })
     expect(Object.keys(secrets)).toEqual(["MODEL_PROVIDER_API_KEY"])
   })
