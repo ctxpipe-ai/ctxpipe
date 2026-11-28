@@ -11,6 +11,8 @@ import {
   type S3Client,
 } from "@aws-sdk/client-s3"
 
+import { errorName } from "./aws"
+
 /*
  * The two leftovers of the ClickHouse knowledge store after a stack delete:
  * the snapshot of the data volume (RemovalPolicy.SNAPSHOT) and the cold-parts
@@ -18,14 +20,7 @@ import {
  * own resources (stack.ts), so these functions touch nothing else.
  */
 
-type Options = {
-  dryRun: boolean
-  log: (message: string) => void
-  /** The wait between two checks of a pending snapshot. */
-  pollMs?: number
-  /** The longest wait for a pending snapshot. */
-  timeoutMs?: number
-}
+type Options = { dryRun: boolean; log: (message: string) => void }
 
 /** The snapshots in this account of the given volumes. */
 export async function volumeSnapshots(
@@ -57,9 +52,9 @@ export async function volumeSnapshots(
 export async function deleteVolumeSnapshots(
   ec2: EC2Client,
   volumeIds: string[],
-  { dryRun, log, pollMs = 15_000, timeoutMs = 30 * 60_000 }: Options,
+  { dryRun, log, pollMs = 15_000 }: Options & { pollMs?: number },
 ): Promise<void> {
-  const deadline = Date.now() + timeoutMs
+  const deadline = Date.now() + 30 * 60_000
   for (;;) {
     const snapshots = await volumeSnapshots(ec2, volumeIds)
     const pending = snapshots.filter((snapshot) => snapshot.State === "pending")
@@ -77,7 +72,7 @@ export async function deleteVolumeSnapshots(
     }
     if (Date.now() > deadline)
       throw new Error(
-        `EBS snapshots still pending after ${timeoutMs / 60_000} min: ${pending.map((snapshot) => snapshot.SnapshotId).join(", ")}`,
+        `EBS snapshots still pending after 30 min: ${pending.map((snapshot) => snapshot.SnapshotId).join(", ")}`,
       )
     log(`Waiting for pending EBS snapshots: ${pending.length}`)
     await new Promise((resolve) => setTimeout(resolve, pollMs))
@@ -129,7 +124,7 @@ export async function deleteBucket(
     log(`Deleting S3 bucket ${bucket}…`)
     await s3.send(new DeleteBucketCommand({ Bucket: bucket }))
   } catch (error) {
-    if ((error as { name?: string }).name === "NoSuchBucket") {
+    if (errorName(error) === "NoSuchBucket") {
       log(`  S3 bucket already gone: ${bucket}`)
       return
     }

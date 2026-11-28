@@ -12,17 +12,21 @@ import {
  * its retained resources (the cold-parts bucket, EFS) and of the resources
  * that left a snapshot (the ClickHouse volume, Aurora, Neptune).
  */
-export type StackInventory = {
+const resourceTypes = {
+  efsIds: "AWS::EFS::FileSystem",
+  rdsClusterIds: "AWS::RDS::DBCluster",
+  neptuneClusterIds: "AWS::Neptune::DBCluster",
+  volumeIds: "AWS::EC2::Volume",
+  bucketNames: "AWS::S3::Bucket",
+  secretArns: "AWS::SecretsManager::Secret",
+  logGroupNames: "AWS::Logs::LogGroup",
+  vpcIds: "AWS::EC2::VPC",
+  ecsClusterArns: "AWS::ECS::Cluster",
+} as const
+
+export type StackInventory = { [K in keyof typeof resourceTypes]: string[] } & {
   /** The id of the live stack, if one exists. */
   liveStackId: string | undefined
-  efsIds: string[]
-  rdsClusterIds: string[]
-  neptuneClusterIds: string[]
-  volumeIds: string[]
-  bucketNames: string[]
-  secretArns: string[]
-  logGroupNames: string[]
-  vpcIds: string[]
 }
 
 export async function stackInventory(
@@ -43,9 +47,9 @@ export async function stackInventory(
     nextToken = page.NextToken
   } while (nextToken)
 
-  const ids: Record<string, Set<string>> = {}
-  const add = (key: string, id: string) =>
-    (ids[key] ??= new Set()).add(id)
+  const ids = new Map<string, Set<string>>()
+  const add = (type: string, id: string) =>
+    ids.set(type, (ids.get(type) ?? new Set()).add(id))
   for (const stack of stacks) {
     let token: string | undefined
     do {
@@ -55,38 +59,20 @@ export async function stackInventory(
       )
       for (const resource of page.StackResourceSummaries ?? []) {
         const id = resource.PhysicalResourceId
-        if (!id) continue
-        switch (resource.ResourceType) {
-          case "AWS::Lambda::Function":
-            add("AWS::Logs::LogGroup", `/aws/lambda/${id}`)
-            break
-          case "AWS::SecretsManager::Secret":
-          case "AWS::EFS::FileSystem":
-          case "AWS::RDS::DBCluster":
-          case "AWS::Neptune::DBCluster":
-          case "AWS::EC2::Volume":
-          case "AWS::S3::Bucket":
-          case "AWS::Logs::LogGroup":
-          case "AWS::EC2::VPC":
-            add(resource.ResourceType, id)
-            break
-          default:
-            break
-        }
+        if (!id || !resource.ResourceType) continue
+        // Lambda makes the log group of a function outside CloudFormation.
+        if (resource.ResourceType === "AWS::Lambda::Function")
+          add(resourceTypes.logGroupNames, `/aws/lambda/${id}`)
+        else add(resource.ResourceType, id)
       }
       token = page.NextToken
     } while (token)
   }
-  const list = (key: string) => [...(ids[key] ?? [])]
-  return {
-    liveStackId: stacks.find((stack) => stack.live)?.id,
-    efsIds: list("AWS::EFS::FileSystem"),
-    rdsClusterIds: list("AWS::RDS::DBCluster"),
-    neptuneClusterIds: list("AWS::Neptune::DBCluster"),
-    volumeIds: list("AWS::EC2::Volume"),
-    bucketNames: list("AWS::S3::Bucket"),
-    secretArns: list("AWS::SecretsManager::Secret"),
-    logGroupNames: list("AWS::Logs::LogGroup"),
-    vpcIds: list("AWS::EC2::VPC"),
-  }
+  const inventory = Object.fromEntries(
+    Object.entries(resourceTypes).map(([field, type]) => [
+      field,
+      [...(ids.get(type) ?? [])],
+    ]),
+  ) as { [K in keyof typeof resourceTypes]: string[] }
+  return { ...inventory, liveStackId: stacks.find((stack) => stack.live)?.id }
 }

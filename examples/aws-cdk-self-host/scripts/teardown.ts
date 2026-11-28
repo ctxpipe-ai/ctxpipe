@@ -4,7 +4,8 @@
  * removal policies of `CtxPipe` keep: the EFS file system (RETAIN), the final
  * Aurora and Neptune snapshots (SNAPSHOT), the snapshot of the ClickHouse
  * data volume (SNAPSHOT), the cold-parts S3 bucket (RETAIN), the secrets in
- * their recovery window, and the log groups.
+ * their recovery window, and the log groups. CloudFormation deletes the SES
+ * identity with the stack.
  *
  * The script deletes only resources of the stacks with the given name: the
  * live stack and each deleted stack that CloudFormation still lists (90
@@ -13,7 +14,6 @@
  * Usage:
  *   pnpm --filter @ctxpipe/aws-cdk-self-host teardown
  *   pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- --dry-run
- *   pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- --purge-ses
  *   pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- -c stackName=MyStack
  */
 import {
@@ -29,7 +29,6 @@ import { DescribeNatGatewaysCommand, EC2Client } from "@aws-sdk/client-ec2"
 import {
   DescribeServicesCommand,
   ECSClient,
-  ListClustersCommand,
   ListServicesCommand,
 } from "@aws-sdk/client-ecs"
 import {
@@ -57,9 +56,8 @@ import {
   DeleteSecretCommand,
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
-import { DeleteEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
 
-import { clientConfig } from "./lib/aws"
+import { clientConfig, errorName } from "./lib/aws"
 import { readContext } from "./lib/context"
 import {
   deleteBucket,
@@ -69,7 +67,6 @@ import {
 import { type StackInventory, stackInventory } from "./lib/stack"
 
 const log = (message: string): void => console.log(message)
-const errorName = (error: unknown) => (error as { name?: string }).name
 
 function region(): string {
   return (
@@ -199,36 +196,8 @@ async function deleteLogGroup(
   }
 }
 
-async function purgeSesIdentity(
-  ses: SESv2Client,
-  domainName: string | undefined,
-  dryRun: boolean,
-): Promise<void> {
-  if (!domainName) {
-    log("Skipping SES purge: no domainName configured.")
-    return
-  }
-  // The SES identity is the parent zone (example.com for app.example.com).
-  const parts = domainName.split(".")
-  const identity = parts.length > 2 ? parts.slice(1).join(".") : domainName
-  if (dryRun) {
-    log(`[dry-run] would delete SES email identity ${identity}`)
-    return
-  }
-  log(`Deleting SES email identity ${identity}…`)
-  try {
-    await ses.send(new DeleteEmailIdentityCommand({ EmailIdentity: identity }))
-  } catch (error) {
-    if (errorName(error) === "NotFoundException") return
-    throw error
-  }
-}
-
 /** The resources of the inventory that still cost money. */
-async function remainingCosts(
-  stackName: string,
-  inventory: StackInventory,
-): Promise<string[]> {
+async function remainingCosts(inventory: StackInventory): Promise<string[]> {
   const config = clientConfig(region())
   const ec2 = new EC2Client(config)
   const elbv2 = new ElasticLoadBalancingV2Client(config)
@@ -266,16 +235,11 @@ async function remainingCosts(
     }
   }
 
-  const clusters = await ecs.send(new ListClustersCommand({}))
-  for (const clusterArn of clusters.clusterArns ?? []) {
-    if (!clusterArn.includes(stackName)) continue
-    const services = await ecs.send(new ListServicesCommand({ cluster: clusterArn }))
+  for (const cluster of inventory.ecsClusterArns) {
+    const services = await ecs.send(new ListServicesCommand({ cluster }))
     if ((services.serviceArns ?? []).length === 0) continue
     const described = await ecs.send(
-      new DescribeServicesCommand({
-        cluster: clusterArn,
-        services: services.serviceArns,
-      }),
+      new DescribeServicesCommand({ cluster, services: services.serviceArns }),
     )
     for (const service of described.services ?? [])
       if ((service.desiredCount ?? 0) > 0 || (service.runningCount ?? 0) > 0)
@@ -290,7 +254,7 @@ async function main(): Promise<void> {
   // pnpm may forward a literal `--` before the script flags.
   const args = process.argv.slice(2).filter((arg) => arg !== "--")
   const dryRun = args.includes("--dry-run")
-  const { stackName, domainName } = readContext(args)
+  const { stackName } = readContext(args)
   const config = clientConfig(region())
   log(`Teardown target stack=${stackName} region=${config.region} dryRun=${dryRun}`)
 
@@ -309,9 +273,7 @@ async function main(): Promise<void> {
   log(`  Secrets: ${inventory.secretArns.length}`)
   log(`  Log groups: ${inventory.logGroupNames.length}`)
 
-  if (inventory.liveStackId && args.includes("--skip-destroy")) {
-    log("Skipping stack delete (--skip-destroy).")
-  } else if (inventory.liveStackId) {
+  if (inventory.liveStackId) {
     // DeleteStack, not `cdk destroy`: it works when the app no longer synths.
     if (dryRun) log(`[dry-run] would DeleteStack ${stackName}`)
     else {
@@ -373,22 +335,18 @@ async function main(): Promise<void> {
   const logs = new CloudWatchLogsClient(config)
   for (const name of inventory.logGroupNames) await deleteLogGroup(logs, name, dryRun)
 
-  if (args.includes("--purge-ses"))
-    await purgeSesIdentity(new SESv2Client(config), domainName, dryRun)
-  else log("Keeping SES identity (pass --purge-ses to remove).")
-
   if (dryRun) {
     log("Dry-run complete. Re-run without --dry-run to apply.")
     return
   }
-  const problems = await remainingCosts(stackName, inventory)
+  const problems = await remainingCosts(inventory)
   if (problems.length > 0) {
     for (const problem of problems) log(`VERIFY FAIL: ${problem}`)
     process.exitCode = 1
     return
   }
   log("Teardown complete. No resource of the stack is left that costs money.")
-  log("Kept: CDKToolkit bootstrap stack, Route53 hosted zone, SES identity (unless --purge-ses).")
+  log("Kept: the CDKToolkit bootstrap stack and the Route53 hosted zone.")
 }
 
 main().catch((error) => {

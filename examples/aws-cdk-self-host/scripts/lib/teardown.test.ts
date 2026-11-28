@@ -32,6 +32,7 @@ const stacks: { id: string; name: string; status: string; resources: Resource[] 
       { type: "AWS::S3::Bucket", id: "e2e-coldbucket-live" },
       { type: "AWS::Lambda::Function", id: "E2E-Handler" },
       { type: "AWS::EC2::VPC", id: "vpc-live" },
+      { type: "AWS::ECS::Cluster", id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster" },
     ],
   },
   {
@@ -50,6 +51,7 @@ const stacks: { id: string; name: string; status: string; resources: Resource[] 
     resources: [
       { type: "AWS::EC2::Volume", id: "vol-other" },
       { type: "AWS::S3::Bucket", id: "other-coldbucket" },
+      { type: "AWS::ECS::Cluster", id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Other-Cluster" },
     ],
   },
 ]
@@ -221,6 +223,9 @@ describe("teardown of the knowledge store leftovers", () => {
     ])
     expect(inventory.logGroupNames).toEqual(["/aws/lambda/E2E-Handler"])
     expect(inventory.vpcIds).toEqual(["vpc-live"])
+    expect(inventory.ecsClusterArns).toEqual([
+      "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
+    ])
     expect(listed.sort()).toEqual([stackId("E2E", 1), stackId("E2E", 2)])
   })
 

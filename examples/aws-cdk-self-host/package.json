@@ -27,7 +27,6 @@
     "@aws-sdk/client-rds": "^3.700.0",
     "@aws-sdk/client-s3": "^3.1169.0",
     "@aws-sdk/client-secrets-manager": "^3.700.0",
-    "@aws-sdk/client-sesv2": "^3.700.0",
     "@ctxpipe/aws-cdk": "workspace:*",
     "@smithy/fetch-http-handler": "^5.8.1",
     "aws-cdk-lib": "^2.260.0",

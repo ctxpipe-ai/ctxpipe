@@ -91,7 +91,7 @@ VALIDATE_API_KEY=... pnpm --filter @ctxpipe/aws-cdk-self-host smoke https://app.
 - the cold-parts S3 bucket of ClickHouse (`RETAIN`), with its objects
 - the secrets in their recovery window, and the log groups of the stack
 
-The teardown deletes only resources of the stacks with the given name: the live stack and each deleted stack that CloudFormation still lists (90 days). It gets their ids from CloudFormation, not from a name pattern. Thus it also cleans up after an earlier run with the same stack name. It uses `DeleteStack` directly, so it also works when `cdk destroy` cannot synth the app. At the end, it checks that no NAT gateway, ALB, ECS service, EBS snapshot, or bucket of the stack is left, and exits 1 if one is.
+The teardown deletes only resources of the stacks with the given name: the live stack and each deleted stack that CloudFormation still lists (90 days). It gets their ids from CloudFormation, not from a name pattern. Thus it also cleans up after an earlier run with the same stack name. It uses `DeleteStack` directly, so it also works when `cdk destroy` cannot synth the app. At the end, it checks that no NAT gateway, ALB, running ECS service, EBS snapshot, or bucket of the stack is left, and exits 1 if one is.
 
 ```bash
 # Preview first
@@ -104,11 +104,9 @@ pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- -c stackName=CtxpipeSelfHos
 | Flag | Meaning |
 | --- | --- |
 | `--dry-run` | Print actions only |
-| `--skip-destroy` | Keep the live stack; delete only the leftovers of deleted stacks |
-| `--purge-ses` | Also delete the SES email identity for the configured domain |
 | `-c stackName=…` | The stack name (default `CtxpipeSelfHostE2E`) |
 
-`teardown` keeps the CDK bootstrap stack (`CDKToolkit`), the imported Route53 hosted zone, and the SES identity (unless `--purge-ses`). `destroy` (`cdk destroy`) deletes only the stack and leaves all of the leftovers above.
+`teardown` keeps the CDK bootstrap stack (`CDKToolkit`) and the imported Route53 hosted zone. CloudFormation deletes the SES identity with the stack. `destroy` (`cdk destroy`) deletes only the stack and leaves all of the leftovers above.
 
 The scripts read `-c stackName=…` and `-c domainName=…` first, then `CDK_STACK_NAME` and `DOMAIN_NAME`, then `cdk.json`.
 
@@ -144,4 +142,4 @@ After a delete, these leftovers continue to cost storage: the EFS file system, t
 
 ## Cleanup caveats
 
-The construct uses conservative removal policies. Aurora, Neptune, and the ClickHouse data volume take a snapshot on delete (`RemovalPolicy.SNAPSHOT`). The codesearch EFS file system and the cold-parts S3 bucket stay (`RemovalPolicy.RETAIN`). Secrets Manager keeps deleted secrets in a recovery window, and the SES identity stays. `pnpm teardown` removes all of them except the SES identity.
+The construct uses conservative removal policies. Aurora, Neptune, and the ClickHouse data volume take a snapshot on delete (`RemovalPolicy.SNAPSHOT`). The codesearch EFS file system and the cold-parts S3 bucket stay (`RemovalPolicy.RETAIN`). Secrets Manager keeps deleted secrets in a recovery window. `pnpm teardown` removes all of them.

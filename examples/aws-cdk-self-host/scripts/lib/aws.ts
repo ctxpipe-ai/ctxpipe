@@ -12,7 +12,11 @@ export function clientConfig(region: string) {
       requestTimeout: 60_000,
       customFetch: (async (input, init) => {
         const response = await fetch(input, init)
-        return new Response(await response.arrayBuffer(), {
+        // Node rejects a body on these statuses (S3 DeleteBucket gives 204).
+        const body = [101, 204, 205, 304].includes(response.status)
+          ? null
+          : await response.arrayBuffer()
+        return new Response(body, {
           status: response.status,
           statusText: response.statusText,
           headers: response.headers,
@@ -21,3 +25,6 @@ export function clientConfig(region: string) {
     }),
   }
 }
+
+/** The name of an AWS SDK error, for example `NoSuchBucket`. */
+export const errorName = (error: unknown) => (error as { name?: string }).name

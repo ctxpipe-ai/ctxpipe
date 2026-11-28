@@ -28,6 +28,13 @@ type SmokeOptions = {
 
 type CheckResult = { name: string; ok: boolean; detail: string }
 
+const isCheckResult = (value: unknown): value is CheckResult =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as CheckResult).name === "string" &&
+  typeof (value as CheckResult).ok === "boolean" &&
+  typeof (value as CheckResult).detail === "string"
+
 async function statusOk(origin: string): Promise<string> {
   try {
     const response = await fetch(`${origin}/.status`, {
@@ -83,7 +90,9 @@ export async function runSmoke(options: SmokeOptions): Promise<boolean> {
   )
   let results: CheckResult[] = []
   try {
-    results = JSON.parse(stdout) as CheckResult[]
+    const parsed: unknown = JSON.parse(stdout)
+    if (Array.isArray(parsed) && parsed.every(isCheckResult)) results = parsed
+    else options.log(`validateTarget gave output of an unknown shape: ${stdout}`)
   } catch {
     options.log(stdout)
   }
