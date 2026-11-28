@@ -12,7 +12,7 @@ import { applyAttribution } from "../observability/attribution.js"
 import { backendOtelMiddleware } from "../observability/http.js"
 import { applyLogContract } from "../observability/logContract.js"
 import { runMcpToolCall } from "./correlation.js"
-import { INSTRUCTION_RULES } from "./framework/instructions.js"
+import { FIXED_INSTRUCTIONS } from "./framework/instructions.js"
 import { registerWorkspaceFileResource } from "./resources/workspace-file.js"
 import {
   handleMcpTransportRequest,
@@ -372,7 +372,7 @@ describe("MCP server instructions", () => {
 
     expect(response.status).toBe(200)
     expect(await response.text()).toContain(
-      JSON.stringify(INSTRUCTION_RULES).slice(1, -1),
+      JSON.stringify(FIXED_INSTRUCTIONS).slice(1, -1),
     )
     expect(JSON.stringify(events)).toContain("database is down")
   })

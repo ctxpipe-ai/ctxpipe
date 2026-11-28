@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   buildServerInstructions,
+  FIXED_INSTRUCTIONS,
   INSTRUCTION_RULES,
   INSTRUCTIONS_HEAD_CHARS,
   INSTRUCTIONS_MAX_CHARS,
@@ -9,6 +10,9 @@ import {
 
 describe("buildServerInstructions", () => {
   it("puts the rules first, inside the first 512 characters", () => {
+    expect(INSTRUCTION_RULES.length).toBeLessThanOrEqual(
+      INSTRUCTIONS_HEAD_CHARS,
+    )
     const text = buildServerInstructions([
       { slug: "acme", workspaces: ["payments", "platform"] },
     ])
@@ -27,7 +31,7 @@ describe("buildServerInstructions", () => {
       { slug: "acme", workspaces: ["payments"] },
     ])
     const routing = text.indexOf("\n\nWhich tool:\n")
-    expect(routing).toBeGreaterThan(text.indexOf("llms.txt"))
+    expect(routing).toBe(INSTRUCTION_RULES.length)
     expect(routing).toBeLessThan(text.indexOf("Orgs and Workspaces"))
     const lines = text.slice(routing).split("\n")
     expect(lines).toContain(
@@ -133,7 +137,7 @@ describe("buildServerInstructions", () => {
     )
   })
 
-  it("gives only the rules when the connection has no orgs", () => {
-    expect(buildServerInstructions([])).toBe(INSTRUCTION_RULES)
+  it("gives only the fixed instructions when the connection has no orgs", () => {
+    expect(buildServerInstructions([])).toBe(FIXED_INSTRUCTIONS)
   })
 })
