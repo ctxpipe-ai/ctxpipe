@@ -17,7 +17,7 @@
       "plan": "../knowledge/fixtures/orgbench-zulip-v2.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-zulip-context",
-        "sha": "e052144792e5da8a1a3113f28db8ba2245e87745",
+        "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
         "paths": ["github", "chat"]
       },
       "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",

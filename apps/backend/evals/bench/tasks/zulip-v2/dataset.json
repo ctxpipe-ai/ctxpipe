@@ -4,7 +4,7 @@
   "snapshot": "2026-08-01T00:00:00Z",
   "contextRepo": {
     "url": "https://github.com/ctxpipe-ai/orgbench-zulip-context",
-    "sha": "ff2341ed199ee08ee6036337b13c8612b4cb704c"
+    "sha": "18730e9806c0d0645d6dab63413144bc9f1fce68"
   },
   "repositories": {
     "zulip/zulip": "f6470bb378888dc5f274aafd426ee79880550dc5",
@@ -29,8 +29,8 @@
     "probe": 1.103042,
     "label": 4.139178,
     "draft": 6.335008,
-    "build": 0.14162175000000007,
-    "total": 11.718849750000002
+    "build": 0.13748174999999996,
+    "total": 11.71470975
   },
   "counts": {
     "family": {
