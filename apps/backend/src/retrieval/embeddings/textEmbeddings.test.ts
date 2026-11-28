@@ -13,6 +13,8 @@ import {
 
 const EMBEDDINGS_URL = "https://gateway.test/api/v1/embeddings"
 const server = useMswServer()
+// Each embeddings answer of OpenRouter and OpenAI has a usage block.
+const USAGE = { prompt_tokens: 7, total_tokens: 7 }
 const spans = recordSpans()
 
 const config = {
@@ -70,7 +72,8 @@ function echoHandler(bodies: Body[]) {
 describe("embedTexts", () => {
   beforeEach(() => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the OpenRouter route.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://gateway.test/api/v1/")
   })
   afterEach(() => {
@@ -96,6 +99,7 @@ describe("embedTexts", () => {
               embedding: vector(Number(/chunk (\d)/.exec(input)?.[1])),
             }))
             .reverse(),
+          usage: USAGE,
         })
       }),
     )
@@ -186,12 +190,33 @@ describe("embedTexts", () => {
   it("rejects an answer with fewer vectors than inputs", async () => {
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: vector(0) }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: vector(0) }],
+          usage: USAGE,
+        }),
       ),
     )
 
     await expect(embedTexts([text(0), text(1)], config)).rejects.toThrow(
       "Expected 2 embeddings, got 1",
+    )
+  })
+
+  it("rejects an index or a vector of another type with the fixed message, and keeps the answer text out of it", async () => {
+    server.use(
+      http.post(EMBEDDINGS_URL, () =>
+        HttpResponse.json({
+          data: [{ index: "customer text", embedding: [] }],
+          usage: USAGE,
+        }),
+      ),
+    )
+
+    const error = await embedTexts([text(0)], config).catch(
+      (caught: unknown) => caught,
+    )
+    expect(String((error as Error).message)).toBe(
+      "Embedding response is not valid JSON of the expected shape",
     )
   })
 
@@ -203,6 +228,7 @@ describe("embedTexts", () => {
             { index: 1, embedding: vector(0) },
             { index: 1, embedding: vector(1) },
           ],
+          usage: USAGE,
         }),
       ),
     )
@@ -244,6 +270,7 @@ describe("embedTexts", () => {
         }
         return HttpResponse.json({
           data: body.input.map((_, index) => ({ index, embedding: vector(1) })),
+          usage: USAGE,
         })
       }),
     )
@@ -262,7 +289,10 @@ describe("embedTexts", () => {
     ]
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: values }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: values }],
+          usage: USAGE,
+        }),
       ),
     )
 
@@ -272,7 +302,10 @@ describe("embedTexts", () => {
   it("rejects a vector with the wrong dimension", async () => {
     server.use(
       http.post(EMBEDDINGS_URL, () =>
-        HttpResponse.json({ data: [{ index: 0, embedding: [1, 2, 3] }] }),
+        HttpResponse.json({
+          data: [{ index: 0, embedding: [1, 2, 3] }],
+          usage: USAGE,
+        }),
       ),
     )
 
@@ -311,6 +344,23 @@ describe("embedTexts", () => {
     expect(attrs["gen_ai.usage.cost"]).toBe(0.002)
     expect(JSON.stringify(attrs)).not.toContain("chunk 0")
     expect(JSON.stringify(attrs)).not.toContain("Design notes")
+  })
+
+  it("keeps a token count that is not a number out of the span", async () => {
+    server.use(
+      http.post(EMBEDDINGS_URL, () =>
+        HttpResponse.json({
+          data: [{ index: 0, embedding: vector(0) }],
+          usage: { prompt_tokens: "customer text", total_tokens: 1 },
+        }),
+      ),
+    )
+
+    expect(await embedTexts([text(0)], config)).toHaveLength(1)
+
+    const attrs = spans.spanNamed("embeddings.embedTexts")?.attributes ?? {}
+    expect(attrs["gen_ai.usage.input_tokens"]).toBeUndefined()
+    expect(JSON.stringify(attrs)).not.toContain("customer text")
   })
 
   it("fails after the attempt cap, and keeps an echoed input out of the error and the spans", async () => {
@@ -491,7 +541,8 @@ describe("embedTexts", () => {
 describe("embedQuery", () => {
   beforeEach(() => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the OpenRouter route.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://gateway.test/api/v1/")
   })
   afterEach(() => {

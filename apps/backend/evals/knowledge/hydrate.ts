@@ -69,11 +69,19 @@ export async function hydrateCorpora(input: {
     throw new Error(
       `The hydrate runs only in an OpenWorkflow namespace of its own (${EVAL_NAMESPACE}…), not in "${namespace}".`,
     )
-  for (const corpus of input.dataset.corpora)
-    if (!["http:", "https:"].includes(new URL(corpus.contextRepo.url).protocol))
+  for (const corpus of input.dataset.corpora) {
+    const url = new URL(corpus.contextRepo.url)
+    if (!["http:", "https:"].includes(url.protocol))
       throw new Error(
         `The context repo of ${corpus.id} must have an http or https URL.`,
       )
+    // A URL rewrite matches a prefix of the URL, so a `..` segment after the
+    // prefix could take Git out of the local copy.
+    if (url.href !== corpus.contextRepo.url)
+      throw new Error(
+        `The context repo of ${corpus.id} must have a URL in normal form (${url.href}), with no . or .. segment.`,
+      )
+  }
   await getSystemDb()
     .insert(organizations)
     .values({ ...org, createdAt: new Date() })
@@ -151,14 +159,34 @@ export async function hydrateCorpora(input: {
 }
 
 /**
- * Make each Git process of the hydrate read with no credential of the host:
- * no global or system configuration (and thus no credential helper), no
- * configuration from the environment, no prompt, and an empty home folder
- * (no `.netrc`). The corpora are public, and a dataset must not make the
- * hydrate read a private repository with the credentials of the operator.
+ * Make each Git process of the hydrate read with no credential of the host: no
+ * global or system configuration (and thus no credential helper), no prompt,
+ * and an empty home folder (no `.netrc`). A dataset must not make the hydrate
+ * read a private repository with the credentials of the operator.
+ *
+ * Of the configuration in the environment (`GIT_CONFIG_KEY_<n>`), only the
+ * URL rewrites to a local folder stay: `url.<absolute path>.insteadOf`. Such
+ * a rewrite holds no credential. It lets the hydrate read a private context
+ * repo from a local copy (README, "Private context repos"). Each other entry
+ * goes.
+ *
  * Call the result to restore the environment.
  */
 function isolateGit(): () => void {
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  const entries = Array.from(
+    { length: Number.isInteger(count) && count > 0 ? count : 0 },
+    (_, index) => ({
+      keyName: `GIT_CONFIG_KEY_${index}`,
+      valueName: `GIT_CONFIG_VALUE_${index}`,
+    }),
+  )
+  const rewrites = entries
+    .map(({ keyName, valueName }) => ({
+      key: process.env[keyName] ?? "",
+      value: process.env[valueName] ?? "",
+    }))
+    .filter(({ key }) => /^url\.\/.+\.insteadof$/i.test(key))
   const home = mkdtempSync(join(tmpdir(), "knowledge-eval-git-home-"))
   const names = [
     "HOME",
@@ -169,7 +197,8 @@ function isolateGit(): () => void {
     "GIT_TERMINAL_PROMPT",
     "GIT_ASKPASS",
     "SSH_ASKPASS",
-  ] as const
+    ...entries.flatMap(({ keyName, valueName }) => [keyName, valueName]),
+  ]
   const before = Object.fromEntries(
     names.map((name) => [name, process.env[name]]),
   )
@@ -180,6 +209,13 @@ function isolateGit(): () => void {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
   })
+  if (rewrites.length > 0) {
+    process.env.GIT_CONFIG_COUNT = String(rewrites.length)
+    rewrites.forEach(({ key, value }, index) => {
+      process.env[`GIT_CONFIG_KEY_${index}`] = key
+      process.env[`GIT_CONFIG_VALUE_${index}`] = value
+    })
+  }
   return () => {
     for (const name of names) {
       const value = before[name]

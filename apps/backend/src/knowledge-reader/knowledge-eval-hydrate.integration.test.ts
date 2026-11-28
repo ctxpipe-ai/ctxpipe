@@ -272,6 +272,27 @@ describe("the hydrate of the knowledge eval harness", () => {
     )
   })
 
+  it("refuses a context repo URL that is not in normal form", async () => {
+    const [corpus] = dataset.corpora
+    if (!corpus) throw new Error("The dataset has no corpus.")
+    await expect(
+      hydrate(new ModelCalls(MODEL_URL, 1), {
+        ...dataset,
+        corpora: [
+          {
+            ...corpus,
+            contextRepo: {
+              ...corpus.contextRepo,
+              url: "https://github.com/example-org/mirrored-context/../../copy",
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow(
+      "The context repo of tiny must have a URL in normal form (https://github.com/copy), with no . or .. segment.",
+    )
+  })
+
   it("stops with exit code 3 when the spend cap stops a call, and writes the spend", async () => {
     vi.stubEnv("CLICKHOUSE_URL", writerUrl)
     const out = join(directory, "capped")
@@ -431,6 +452,98 @@ describe("the hydrate of the knowledge eval harness", () => {
       { arm: "legacy", recall5: 1 },
       { arm: "plane", recall5: 1 },
     ])
+  })
+
+  it("reads a context repo through a credential-free URL rewrite of the environment, and run answers on it", async () => {
+    vi.stubEnv("CLICKHOUSE_URL", writerUrl)
+    const [corpus] = dataset.corpora
+    if (!corpus) throw new Error("The dataset has no corpus.")
+    // The URL of the dataset is not served: only the rewrite reaches the
+    // repository, a bare copy in a local folder (as the factory gives it).
+    execFileSync("git", [
+      "clone",
+      "--quiet",
+      "--bare",
+      join(directory, "context"),
+      join(directory, "mirrors", "mirrored-context.git"),
+    ])
+    const mirrored = {
+      ...dataset,
+      corpora: [
+        {
+          ...corpus,
+          id: "mirrored",
+          workspace: "mirrored-v0",
+          contextRepo: {
+            ...corpus.contextRepo,
+            url: "https://github.com/example-org/mirrored-context.git",
+          },
+        },
+      ],
+      questions: dataset.questions.map((question) => ({
+        ...question,
+        corpus: "mirrored",
+      })),
+    }
+    // Git takes each entry; the harness keeps only the rewrite.
+    const names = [0, 1, 2].flatMap((index) => [
+      `GIT_CONFIG_KEY_${index}`,
+      `GIT_CONFIG_VALUE_${index}`,
+    ])
+    const saved = Object.fromEntries(
+      ["GIT_CONFIG_COUNT", ...names].map((name) => [name, process.env[name]]),
+    )
+    vi.stubEnv("GIT_CONFIG_COUNT", "3")
+    // A rewrite for one repo, as the factory gives it.
+    vi.stubEnv(
+      "GIT_CONFIG_KEY_0",
+      `url.${join(directory, "mirrors", "mirrored-context")}.insteadOf`,
+    )
+    vi.stubEnv(
+      "GIT_CONFIG_VALUE_0",
+      "https://github.com/example-org/mirrored-context",
+    )
+    vi.stubEnv("GIT_CONFIG_KEY_1", "http.extraHeader")
+    vi.stubEnv("GIT_CONFIG_VALUE_1", "Authorization: Basic b3BlcmF0b3I=")
+    // A longer match than the first rewrite: Git would take it if the
+    // harness kept it, and read the repository from the server.
+    vi.stubEnv(
+      "GIT_CONFIG_KEY_2",
+      `url.http://127.0.0.1:${git.port}/copy.insteadOf`,
+    )
+    vi.stubEnv(
+      "GIT_CONFIG_VALUE_2",
+      "https://github.com/example-org/mirrored-context.git",
+    )
+    const before = git.requests.length
+    try {
+      const hydrated = await hydrate(new ModelCalls(MODEL_URL, 1), mirrored)
+      vi.stubEnv("CLICKHOUSE_URL", readerUrl)
+      const report = await executeRun({
+        dataset: mirrored,
+        targets: hydrated.targets,
+        splits: ["dev"],
+        settings: {},
+        capUsd: 1,
+        now: new Date(),
+        out: join(directory, "run-mirrored"),
+        kept: null,
+        quietMs: 0,
+      })
+      expect(report.status).toBe("complete")
+      expect(
+        report.questions.map(({ arm, metrics }) => ({
+          arm,
+          recall5: metrics.recall5,
+        })),
+      ).toEqual([
+        { arm: "legacy", recall5: 1 },
+        { arm: "plane", recall5: 1 },
+      ])
+    } finally {
+      for (const [name, value] of Object.entries(saved)) vi.stubEnv(name, value)
+    }
+    expect(git.requests.slice(before)).toEqual([])
   })
 
   it("projects both stacks again when the root changes at the same SHA", async () => {

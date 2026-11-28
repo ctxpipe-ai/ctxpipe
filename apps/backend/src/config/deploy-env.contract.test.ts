@@ -137,6 +137,19 @@ describe("the env contract of the Compose deploy profile", () => {
       MODEL_PROVIDER_URL: "https://api.openai.com/v1",
       MODEL_PROVIDER_ALLOWLIST: "",
     })
-    expect(openAi).toContain("compose backend: plane not-openrouter")
+    // An OpenAI-compatible API serves the embeddings and the images, but
+    // not Jev: the decision model needs a key of its own.
+    expect(openAi).toContain("compose backend: plane no-decision-key")
+    const openAiWithDecisions = await composeFindings({
+      ...operatorEnv(),
+      MODEL_PROVIDER: "openai-like",
+      MODEL_PROVIDER_URL: "https://api.openai.com/v1",
+      MODEL_PROVIDER_ALLOWLIST: "",
+      DECISION_MODEL_PROVIDER: "openai",
+      DECISION_MODEL_API_KEY: "decision-key",
+    })
+    expect(
+      openAiWithDecisions.filter((finding) => finding.includes(" plane ")),
+    ).toEqual([])
   })
 })
