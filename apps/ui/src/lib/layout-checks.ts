@@ -232,8 +232,8 @@ function seen(box: Element, text: Edges): boolean {
 }
 
 /**
- * True when all of the item is in the viewport at the side and in each
- * box around it that clips its content.
+ * True when all of the text line is in the viewport at the side and in
+ * each box around it that clips its content.
  */
 function whole(element: Element, item: Edges): boolean {
   if (item.left < -1 || item.right > window.innerWidth + 1) return false
@@ -508,10 +508,17 @@ function edgeProblems(root: Element): LayoutProblem[] {
   }
   const items = new Map<Element, Item[]>()
   // An item out of the viewport at the side (a closed drawer) is not seen.
-  // An item that a scroll box or a clip hides, also in part (a line cut at
-  // the edge of a scroll box), is not seen either.
+  // An item that a scroll box or a clip hides is not seen either. A line of
+  // text must show in full (a line cut at the edge of a scroll box is not on
+  // a line); an icon or a box may be cut by a pixel or two.
   const add = (card: Element | null, item: Omit<Item, "card">) => {
-    if (!card || !whole(item.element, item)) return
+    if (
+      !card ||
+      !(item.kind === "text"
+        ? whole(item.element, item)
+        : seen(item.element, item))
+    )
+      return
     items.set(card, [...(items.get(card) ?? []), { ...item, card }])
   }
 
