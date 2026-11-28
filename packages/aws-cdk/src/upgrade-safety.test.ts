@@ -4,6 +4,7 @@ import { CtxPipe as ReleasedCtxPipe } from "@ctxpipe/aws-cdk-baseline"
 import type { CtxPipeProps as ReleasedCtxPipeProps } from "@ctxpipe/aws-cdk-baseline"
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
+import type * as neptune from "aws-cdk-lib/aws-neptune"
 import type * as rds from "aws-cdk-lib/aws-rds"
 import { describe, expect, it } from "vitest"
 
@@ -21,20 +22,25 @@ import type { CtxPipeProps } from "./types"
 // pnpm installs a version only when it is 7 days old (minimumReleaseAge in
 // pnpm-workspace.yaml).
 
-// The properties that make CloudFormation replace a resource of each type that
-// holds data: "Update requires: Replacement" in the CloudFormation template
-// reference of the type, read on 2026-11-28. A property whose text says that a
-// change replaces the resource only in some cases is in the list too, with a
-// comment. Only these types are compared.
+// The properties that make CloudFormation replace a resource of each type,
+// read on 2026-11-28. Each list holds the properties that the CloudFormation
+// template reference marks "Update requires: Replacement", and the properties
+// that the resource schema marks create-only, also only in some cases
+// (createOnlyProperties, conditionalCreateOnlyProperties). A property that
+// only the text of the reference names is in the list too, with a comment.
 const REPLACEMENT_PROPERTIES: Record<string, readonly string[]> = {
   "AWS::RDS::DBCluster": [
+    "AvailabilityZones",
     "ClusterScalabilityType",
     "DBClusterIdentifier",
     "DBSubnetGroupName",
     "DBSystemId",
     "DatabaseName",
+    "Engine",
     "EngineMode",
+    "GlobalClusterIdentifier",
     "KmsKeyId",
+    "MasterUsername",
     "PubliclyAccessible",
     "RestoreToTime",
     "RestoreType",
@@ -47,24 +53,38 @@ const REPLACEMENT_PROPERTIES: Record<string, readonly string[]> = {
     "WithExpressConfiguration",
   ],
   "AWS::RDS::DBInstance": [
+    "AutoMinorVersionUpgrade",
+    "AvailabilityZone",
+    "BackupRetentionPeriod",
     "BackupTarget",
     "CharacterSetName",
     "CustomIAMInstanceProfile",
     "DBClusterIdentifier",
+    "DBClusterSnapshotIdentifier",
     "DBInstanceIdentifier",
     "DBName",
+    "DBParameterGroupName",
+    "DBSnapshotIdentifier",
     "DBSubnetGroupName",
     "DBSystemId",
+    "Engine",
     "KmsKeyId",
     // Replacement when the instance has DBSecurityGroups.
     "LicenseModel",
     "MasterUsername",
+    "MultiAZ",
     "NcharCharacterSetName",
-    // Replacement when the value is a different KMS key.
     "PerformanceInsightsKMSKeyId",
+    "PreferredMaintenanceWindow",
+    "RestoreTime",
+    "SourceDBClusterIdentifier",
+    "SourceDBInstanceAutomatedBackupsArn",
+    "SourceDBInstanceIdentifier",
+    "SourceDbiResourceId",
     "SourceRegion",
     "StorageEncrypted",
     "Timezone",
+    "UseLatestRestorableTime",
   ],
   "AWS::Neptune::DBCluster": [
     "AvailabilityZones",
@@ -82,10 +102,14 @@ const REPLACEMENT_PROPERTIES: Record<string, readonly string[]> = {
   "AWS::Neptune::DBInstance": [
     // A change replaces the DB cluster.
     "AllowMajorVersionUpgrade",
+    "AutoMinorVersionUpgrade",
     "AvailabilityZone",
     "DBClusterIdentifier",
     "DBInstanceIdentifier",
+    "DBParameterGroupName",
+    "DBSnapshotIdentifier",
     "DBSubnetGroupName",
+    "PreferredMaintenanceWindow",
   ],
   "AWS::EFS::FileSystem": [
     "AvailabilityZoneName",
@@ -99,7 +123,23 @@ const REPLACEMENT_PROPERTIES: Record<string, readonly string[]> = {
   "AWS::S3::Bucket": ["BucketName", "BucketNamePrefix", "BucketNamespace"],
   "AWS::SecretsManager::Secret": ["Name"],
   "AWS::KMS::Key": ["KeySpec", "KeyUsage", "MultiRegion"],
+  // These hold no data, but DBSubnetGroupName of a database refers to them.
+  "AWS::RDS::DBSubnetGroup": ["DBSubnetGroupName"],
+  "AWS::Neptune::DBSubnetGroup": ["DBSubnetGroupName"],
 }
+
+// The types that hold data. The test reports only these.
+const HOLDS_DATA = new Set([
+  "AWS::RDS::DBCluster",
+  "AWS::RDS::DBInstance",
+  "AWS::Neptune::DBCluster",
+  "AWS::Neptune::DBInstance",
+  "AWS::EFS::FileSystem",
+  "AWS::EC2::Volume",
+  "AWS::S3::Bucket",
+  "AWS::SecretsManager::Secret",
+  "AWS::KMS::Key",
+])
 
 type UpgradeCase = {
   props: CtxPipeProps & ReleasedCtxPipeProps
@@ -171,28 +211,53 @@ function resources(
   return Template.fromStack(stack).toJSON().Resources
 }
 
-/** The resources of `REPLACEMENT_PROPERTIES` that the upgrade replaces or deletes. */
+/** The logical ids that a template value refers to (`Ref`, `Fn::GetAtt`). */
+function references(value: unknown): string[] {
+  if (Array.isArray(value)) return value.flatMap(references)
+  if (!value || typeof value !== "object") return []
+  return Object.entries(value).flatMap(([key, inner]) => {
+    if (key === "Ref" && typeof inner === "string") return [inner]
+    if (key === "Fn::GetAtt" && Array.isArray(inner)) return [String(inner[0])]
+    return references(inner)
+  })
+}
+
+/** The resources of `HOLDS_DATA` that the upgrade replaces or deletes. */
 function replacements(
   released: Record<string, CfnResource>,
   candidate: Record<string, CfnResource>,
 ): string[] {
-  return Object.entries(released).flatMap(([logicalId, before]) => {
-    const fields = REPLACEMENT_PROPERTIES[before.Type]
-    if (!fields) return []
+  const causes = new Map<string, string | undefined>()
+  // Why the upgrade replaces or deletes the resource; undefined when it keeps
+  // it. A replacement property that refers to a replaced resource gets a new
+  // value at deploy, so it replaces this resource too.
+  const cause = (logicalId: string): string | undefined => {
+    if (causes.has(logicalId)) return causes.get(logicalId)
+    causes.set(logicalId, undefined)
+    const before = released[logicalId]
     const after = candidate[logicalId]
-    if (!after) return [`${logicalId} (${before.Type}) is deleted`]
-    if (after.Type !== before.Type)
-      return [`${logicalId} (${before.Type}) becomes ${after.Type}`]
-    const changed = fields.filter(
-      (field) =>
-        !isDeepStrictEqual(
-          before.Properties?.[field],
-          after.Properties?.[field],
-        ),
-    )
-    return changed.length
-      ? [`${logicalId} (${before.Type}) is replaced: ${changed.join(", ")}`]
-      : []
+    if (!before) return undefined
+    let found: string | undefined
+    if (!after) found = "is deleted"
+    else if (after.Type !== before.Type) found = `becomes ${after.Type}`
+    else {
+      const changed = (REPLACEMENT_PROPERTIES[before.Type] ?? []).filter(
+        (field) => {
+          const value = before.Properties?.[field]
+          return (
+            !isDeepStrictEqual(value, after.Properties?.[field]) ||
+            references(value).some((id) => cause(id) !== undefined)
+          )
+        },
+      )
+      if (changed.length) found = `is replaced: ${changed.join(", ")}`
+    }
+    causes.set(logicalId, found)
+    return found
+  }
+  return Object.entries(released).flatMap(([logicalId, resource]) => {
+    const found = HOLDS_DATA.has(resource.Type) ? cause(logicalId) : undefined
+    return found ? [`${logicalId} (${resource.Type}) ${found}`] : []
   })
 }
 
@@ -231,13 +296,28 @@ describe("upgrade from the released construct", () => {
     )
   })
 
-  it("finds a changed property that replaces a resource that holds data", () => {
+  it("finds a changed property that replaces a resource that holds data, and the resources that refer to it", () => {
     const found = upgrade(REQUIRED_PROPS, (ctxpipe) => {
-      auroraCluster(ctxpipe).databaseName = "renamed"
+      auroraCluster(ctxpipe).masterUsername = "renamed"
     })
 
     expect(found).toEqual([
-      "CtxPipeDataPlaneDatabaseF6608C64 (AWS::RDS::DBCluster) is replaced: DatabaseName",
+      "CtxPipeDataPlaneDatabaseF6608C64 (AWS::RDS::DBCluster) is replaced: MasterUsername",
+      "CtxPipeDataPlaneDatabasewriter466CBE0A (AWS::RDS::DBInstance) is replaced: DBClusterIdentifier",
+    ])
+  })
+
+  it("finds a resource that holds data and refers to a resource that is replaced under the same logical id", () => {
+    const found = upgrade(REQUIRED_PROPS, (ctxpipe) => {
+      const subnetGroup = ctxpipe.node
+        .findChild("DataPlane")
+        .node.findChild("NeptuneSubnetGroup") as neptune.CfnDBSubnetGroup
+      subnetGroup.dbSubnetGroupName = "renamed"
+    })
+
+    expect(found).toEqual([
+      "CtxPipeDataPlaneNeptuneC72C2089 (AWS::Neptune::DBCluster) is replaced: DBSubnetGroupName",
+      "CtxPipeDataPlaneNeptuneInstance43D41827 (AWS::Neptune::DBInstance) is replaced: DBClusterIdentifier",
     ])
   })
 })
