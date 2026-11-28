@@ -1,4 +1,4 @@
-import { IconCheck, IconInfoCircle } from "@tabler/icons-react"
+import { IconBrandGithub, IconCheck, IconInfoCircle } from "@tabler/icons-react"
 import { expect } from "storybook/test"
 
 import { Card } from "@/components/ui/Card"
@@ -92,6 +92,66 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
         Nested detail
       </p>
     </dialog>
+  )
+}
+
+// A stack of two cards of the same width. In `broken`, the body text of the
+// first card starts 4 px left of the title after the icon tile, "Change" ends
+// 8 px inside the trailing edge of "Connected", and the "Root folder" field is
+// narrower than the "Name" field.
+function Cards({ broken }: { broken: boolean }) {
+  return (
+    <div className="flex w-96 flex-col gap-4 text-sm text-zinc-100">
+      <Card className="gap-2 p-4">
+        <div className="flex items-center gap-3">
+          <span className="flex size-8 items-center justify-center rounded-md border border-zinc-700">
+            <IconBrandGithub className="size-4" aria-hidden />
+          </span>
+          <h3 className="font-medium">GitHub</h3>
+          <span className="ml-auto text-zinc-400">Connected</span>
+        </div>
+        <p className={broken ? "pl-10" : "pl-11"}>Used in two Workspaces</p>
+        <p className={broken ? "pl-10" : "pl-11"}>Account acme-corp</p>
+      </Card>
+      <Card className="gap-2 p-4">
+        <div className="flex items-center justify-between">
+          <h3 className="font-medium">Repository</h3>
+          <button type="button" className={broken ? "px-2" : ""}>
+            Change
+          </button>
+        </div>
+        {["Name", "Root folder"].map((name) => (
+          <input
+            key={name}
+            aria-label={name}
+            placeholder={name}
+            className={`rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 ${broken && name === "Root folder" ? "w-72" : "w-full"}`}
+          />
+        ))}
+      </Card>
+    </div>
+  )
+}
+
+// Two tabs in a narrow tab list. In `broken`, each label wraps to two lines.
+function Tabs({ broken }: { broken: boolean }) {
+  return (
+    <div
+      role="tablist"
+      aria-label="Repository source"
+      className={`flex rounded-md bg-zinc-900 p-1 text-sm text-zinc-100 ${broken ? "w-40" : "w-80"}`}
+    >
+      {["Select GitHub", "Paste URL"].map((label, index) => (
+        <div
+          key={label}
+          role="tab"
+          aria-selected={index === 0}
+          className="flex-1 rounded-md px-3 py-1.5 aria-selected:bg-zinc-700"
+        >
+          {label}
+        </div>
+      ))}
+    </div>
   )
 }
 
@@ -248,6 +308,103 @@ export const ContrastFixed = meta.story({
     },
   },
   render: () => <Text className="text-zinc-300" />,
+  play: async ({ canvasElement }) => {
+    await expect(await problemsIn(canvasElement)).toEqual([])
+  },
+})
+
+/**
+ * Test fixture that proves the edges layout check: in a stack of two cards,
+ * the body text misses the title line by 4 px, "Change" misses the trailing
+ * edge by 8 px, and two fields end at different edges.
+ */
+export const EdgesFound = meta.story({
+  render: () => <Cards broken />,
+  parameters: {
+    visual: {
+      allow: {
+        edges: "A fixture that breaks the rule; its play proves the check.",
+      },
+    },
+    review: {
+      kind: "component",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const problems = await problemsIn(canvasElement)
+    await expect(problems.map((problem) => problem.rule)).toEqual([
+      "edges",
+      "edges",
+      "edges",
+    ])
+    const details = problems.map((problem) => problem.detail).sort()
+    await expect(details[0]).toMatch(
+      /^2 fields start at x [\d.]+ and end at 2 edges/,
+    )
+    await expect(details[1]).toMatch(
+      /^leading text lines sit on two near edges, .*they differ by 4 px\. Off the line: h3 "GitHub"/,
+    )
+    await expect(details[2]).toMatch(
+      /^trailing texts sit on two near edges, .*they differ by 8 px\. Off the line: button "Change"/,
+    )
+  },
+})
+
+/**
+ * Test fixture that proves the edges layout check: the cards share their
+ * text line, their trailing edge and the edge of their fields.
+ */
+export const EdgesFixed = meta.story({
+  parameters: {
+    review: {
+      kind: "component",
+    },
+  },
+  render: () => <Cards broken={false} />,
+  play: async ({ canvasElement }) => {
+    await expect(await problemsIn(canvasElement)).toEqual([])
+  },
+})
+
+/**
+ * Test fixture that proves the wrap layout check: the two tab labels wrap in
+ * a narrow tab list.
+ */
+export const WrapFound = meta.story({
+  render: () => <Tabs broken />,
+  parameters: {
+    visual: {
+      allow: {
+        wrap: "A fixture that breaks the rule; its play proves the check.",
+      },
+    },
+    review: {
+      kind: "component",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const problems = await problemsIn(canvasElement)
+    await expect(problems.map((problem) => problem.rule)).toEqual(["wrap"])
+    await expect(problems[0].element).toMatch(
+      /^div\[role=tablist\]\[aria-label="Repository source"\]/,
+    )
+    await expect(problems[0].detail).toMatch(
+      /^2 labels of a [\d.]+ px wide control wrap to two or more lines: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
+    )
+  },
+})
+
+/**
+ * Test fixture that proves the wrap layout check: the tab labels fit on one
+ * line.
+ */
+export const WrapFixed = meta.story({
+  parameters: {
+    review: {
+      kind: "component",
+    },
+  },
+  render: () => <Tabs broken={false} />,
   play: async ({ canvasElement }) => {
     await expect(await problemsIn(canvasElement)).toEqual([])
   },

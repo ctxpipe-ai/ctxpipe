@@ -87,7 +87,14 @@ const storySchema = z.object({
     .array(
       z.object({
         /** `error` when the checks themselves failed. */
-        rule: z.enum(["overflow", "axes", "contrast", "error"]),
+        rule: z.enum([
+          "overflow",
+          "axes",
+          "edges",
+          "wrap",
+          "contrast",
+          "error",
+        ]),
         element: z.string(),
         detail: z.string(),
       }),

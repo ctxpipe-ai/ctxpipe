@@ -160,7 +160,7 @@ export const readUnstable = () =>
 // - `viewports`: the viewports, from "desktop" and "mobile" (default
 //   desktop, and mobile too for a story with the `page` tag).
 // - `masks`: CSS selectors of content that the capture hides for the shot.
-// - `allow`: an object of layout rules (overflow, axes, contrast) that the
+// - `allow`: an object of layout rules (overflow, axes, edges, wrap, contrast) that the
 //   story accepts, each with its reason (a string). The capture does not run
 //   these layout checks (apps/ui/src/lib/layout-checks.ts) for the story.
 // Each `snapshot("<name>")` call in the play function of the story (its own,
@@ -258,12 +258,12 @@ function parameterOptions(file, name, annotations) {
         const name = rule.key?.name ?? rule.key?.value
         if (
           rule.type !== "Property" ||
-          !["overflow", "axes", "contrast"].includes(name) ||
+          !["overflow", "axes", "edges", "wrap", "contrast"].includes(name) ||
           !isString(rule.value) ||
           !rule.value.value.trim()
         )
           fail(
-            ".allow needs a layout rule (overflow, axes or contrast) and a reason (a string literal) for each entry.",
+            ".allow needs a layout rule (overflow, axes, edges, wrap or contrast) and a reason (a string literal) for each entry.",
           )
         options.allow[name] = rule.value.value
       }

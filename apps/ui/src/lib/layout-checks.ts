@@ -9,14 +9,25 @@
  * - `axes`: the leading markers (icons, checkboxes, step markers) of the
  *   rows of one dialog or list that sit on almost the same vertical axis:
  *   their centers differ by more than 0.5 px and less than 8 px.
+ * - `edges`: in one card, or in a stack of cards with the same width, the
+ *   text lines or the trailing items sit on almost the same edge: two
+ *   leading text lines 1 to 8 px apart, two trailing edges 1 to 12 px
+ *   apart. Fields that start on one edge and end on different edges.
+ * - `wrap`: the one-word or short label of a button or a tab that wraps to
+ *   a second line.
  * - `contrast`: text below WCAG AA contrast (the axe-core rule
  *   `color-contrast`).
+ *
+ * A small difference is the defect: two edges that are clearly apart (an
+ * indent, a nested group) mark different roles. The left and right edges
+ * of an icon are its ink, not the box of the `<svg>`; its center is the
+ * center of its box, where the icon set centers the glyph.
  *
  * A story can accept a rule with a reason in `parameters.visual.allow`
  * (scripts/checks/visual.mjs). The fixture stories of
  * `layout-checks.stories.tsx` prove each rule.
  */
-type LayoutRule = "overflow" | "axes" | "contrast"
+type LayoutRule = "overflow" | "axes" | "edges" | "wrap" | "contrast"
 
 type LayoutProblem = {
   rule: LayoutRule
@@ -34,6 +45,8 @@ export async function layoutProblems(
   return [
     ...(skip.includes("overflow") ? [] : overflowProblems(root)),
     ...(skip.includes("axes") ? [] : axisProblems(root)),
+    ...(skip.includes("edges") ? [] : edgeProblems(root)),
+    ...(skip.includes("wrap") ? [] : wrapProblems(root)),
     ...(skip.includes("contrast") ? [] : await contrastProblems(root)),
   ]
 }
@@ -371,6 +384,387 @@ function leadingMarkers(scope: Element): Marker[] {
         (other) => other !== marker && other.element.contains(marker.element),
       ),
   )
+}
+
+/**
+ * The drawn shape of an element. An icon is drawn inside its `<svg>` box
+ * at an inset that differs from icon to icon, so its ink is the bounds of
+ * the shape plus half of its stroke. An element that holds only one icon
+ * (an icon wrapper with no box of its own) has the ink of that icon. Other
+ * elements have their box.
+ */
+function ink(element: Element): Edges {
+  const box = element.getBoundingClientRect()
+  const svg =
+    element instanceof SVGSVGElement
+      ? element
+      : !boxed(element) && !element.textContent?.trim()
+        ? element.querySelector("svg")
+        : null
+  if (!svg || svg.querySelectorAll("svg").length) return box
+  try {
+    const shape = svg.getBBox()
+    const matrix = svg.getScreenCTM()
+    if (!matrix || !shape.width || !shape.height) return box
+    const stroked = svg.querySelector("[stroke-width]") ?? svg
+    const style = getComputedStyle(stroked)
+    const half =
+      style.stroke === "none"
+        ? 0
+        : (Number.parseFloat(style.strokeWidth) || 0) / 2
+    return {
+      left: matrix.a * (shape.x - half) + matrix.e,
+      right: matrix.a * (shape.x + shape.width + half) + matrix.e,
+      top: matrix.d * (shape.y - half) + matrix.f,
+      bottom: matrix.d * (shape.y + shape.height + half) + matrix.f,
+    }
+  } catch {
+    return box
+  }
+}
+
+const clear = (color: string) =>
+  color === "transparent" || /^rgba\(.*,\s*0\)$/.test(color)
+
+/** A box that the user sees: a fill, or a border on all four sides. */
+function boxed(element: Element): boolean {
+  const style = getComputedStyle(element)
+  if (!clear(style.backgroundColor)) return true
+  return (["Top", "Right", "Bottom", "Left"] as const).every(
+    (side) =>
+      Number.parseFloat(style[`border${side}Width`]) > 0 &&
+      !clear(style[`border${side}Color`]),
+  )
+}
+
+// A region that has its own edges even with no box: the sidebar, a pane,
+// a dialog, a menu.
+const regions = `${dialogs}, nav, aside, main, header, [role=menu], [role=listbox], [role=tabpanel]`
+
+/** An item of a card: a line of text, a marker (an icon), or a box. */
+type Item = Edges & {
+  kind: "text" | "marker" | "box"
+  element: Element
+  /** The card of the item. */
+  card: Element
+  /** A line of a text that has more than one line. */
+  wrapped?: boolean
+  /** The box of a text field. */
+  field?: boolean
+  /**
+   * The center of an icon: the center of its box. An icon set draws each
+   * glyph at the optical center of its box, so the ink can be off center.
+   */
+  center?: number
+}
+
+/**
+ * The near-miss edges in each card. A card is a visible box or a region;
+ * the items of a card are its text lines, its markers and the boxes in it
+ * (a box is a card of its own too). Cards with the same width in one
+ * parent card (a stack of cards) share their lines.
+ */
+function edgeProblems(root: Element): LayoutProblem[] {
+  // The card of an element, or null for an element of a positioned layer
+  // in its card (a label on a graph canvas, a badge on a corner): a layer
+  // has no place on the lines of the card.
+  const cardOf = (element: Element): Element | null => {
+    for (
+      let card: Element | null = element;
+      card && card !== root;
+      card = card.parentElement
+    ) {
+      if (visible(card) && (boxed(card) || card.matches(regions))) return card
+      if (["absolute", "fixed"].includes(getComputedStyle(card).position))
+        return null
+    }
+    return root
+  }
+  const items = new Map<Element, Item[]>()
+  // An item out of the viewport at the side (a closed drawer) is not seen.
+  const add = (card: Element | null, item: Omit<Item, "card">) => {
+    if (!card || item.right <= 0 || item.left >= window.innerWidth) return
+    items.set(card, [...(items.get(card) ?? []), { ...item, card }])
+  }
+
+  // A table or a grid has columns, not the lines of a card.
+  const cells = "td, th, [role=gridcell], [role=columnheader], [role=rowheader]"
+  for (const { node, rects } of textRects(root)) {
+    const parent = node.parentElement
+    if (!parent || parent.closest(`svg, ${cells}`) || !visible(parent)) continue
+    const tops = new Set(rects.map((rect) => Math.round(rect.top)))
+    for (const rect of rects)
+      add(cardOf(parent), {
+        left: rect.left,
+        right: rect.right,
+        top: rect.top,
+        bottom: rect.bottom,
+        kind: "text",
+        element: parent,
+        wrapped: tops.size > 1,
+      })
+  }
+  for (const element of root.querySelectorAll("*")) {
+    if (!visible(element) || element.parentElement?.closest(`svg, ${cells}`))
+      continue
+    const box = element.getBoundingClientRect()
+    const icon =
+      (element instanceof SVGSVGElement ||
+        element instanceof HTMLImageElement) &&
+      box.width >= 6 &&
+      box.width <= 40 &&
+      box.height <= 40
+    if (icon) {
+      add(cardOf(element.parentElement ?? root), {
+        ...ink(element),
+        center: box.left + box.width / 2,
+        kind: "marker",
+        element,
+      })
+      continue
+    }
+    if (!boxed(element) || box.height > 64 || !element.parentElement) continue
+    const field =
+      box.width >= 120 &&
+      Boolean(
+        element.matches("input, textarea, select") ||
+        element.querySelector("input, textarea, select"),
+      ) &&
+      !element.parentElement.closest("input, textarea, select")
+    add(cardOf(element.parentElement), {
+      left: box.left,
+      right: box.right,
+      top: box.top,
+      bottom: box.bottom,
+      kind: box.width <= 40 && box.height <= 40 ? "marker" : "box",
+      element,
+      field,
+    })
+  }
+
+  // A stack of cards with the same width shares its lines.
+  const scopes = new Map<string, { card: Element; items: Item[] }>()
+  const ids = new Map<Element, number>()
+  const id = (element: Element) => {
+    if (!ids.has(element)) ids.set(element, ids.size)
+    return ids.get(element)
+  }
+  for (const [card, cardItems] of items) {
+    const box = card.getBoundingClientRect()
+    const key =
+      card === root || !boxed(card)
+        ? `card ${id(card)}`
+        : `stack ${id(cardOf(card.parentElement ?? root) ?? root)} ${Math.round(box.left)} ${Math.round(box.right)}`
+    const scope = scopes.get(key) ?? { card, items: [] }
+    scope.items.push(...cardItems)
+    scopes.set(key, scope)
+  }
+
+  const problems: LayoutProblem[] = []
+  for (const { card, items: scope } of scopes.values()) {
+    const area = card.getBoundingClientRect()
+    const row = (a: Edges, b: Edges) =>
+      Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) >
+      Math.min(a.bottom - a.top, b.bottom - b.top) / 2
+    // A text line starts a row when nothing but a marker sits to its left,
+    // and when its block does not center or right-align it. The text line
+    // of the row is a label when a marker sits to its left.
+    const before = (item: Item, other: Item) =>
+      other !== item && other.right <= item.left + 1 && row(other, item)
+    // A list item with a bullet or a number starts after its marker, which
+    // is not an element.
+    const listed = (item: Item) => {
+      const entry = item.element.closest("li")
+      return Boolean(entry && getComputedStyle(entry).listStyleType !== "none")
+    }
+    const leading = scope
+      .filter(
+        (item) =>
+          item.kind === "text" &&
+          !alignment(item) &&
+          !listed(item) &&
+          !scope.some(
+            (other) => other.kind !== "marker" && before(item, other),
+          ),
+      )
+      .map((item) => ({
+        ...item,
+        label: scope.some((other) => before(item, other)),
+      }))
+    // A trailing item ends its row, starts in the right half of its card,
+    // and stands apart from the item before it: a status, a link or a
+    // button, not a line of prose or a chip in a row that wraps.
+    const trailing = scope.filter(
+      (item) =>
+        !item.wrapped &&
+        !item.field &&
+        item.left >= area.left + area.width / 2 &&
+        !(item.kind === "text" && alignment(item) === "center") &&
+        !scope.some(
+          (other) =>
+            other !== item &&
+            row(other, item) &&
+            (other.left >= item.right - 1 ||
+              (other.right <= item.left + 1 && item.left - other.right < 24)),
+        ),
+    )
+    const near = (
+      what: string,
+      found: Item[],
+      edge: (item: Item) => number,
+      most: number,
+    ) => {
+      const lines = cluster(found, edge)
+      for (let i = 1; i < lines.length; i++) {
+        const [a, b] = [lines[i - 1], lines[i]]
+        const apart = b.at - a.at
+        if (apart <= 1 || apart > most) continue
+        const key = `${what} ${a.at} ${b.at}`
+        if (reported.has(key)) continue
+        reported.add(key)
+        const [fewer, more] = a.items.length <= b.items.length ? [a, b] : [b, a]
+        problems.push({
+          rule: "edges",
+          element: describe(card),
+          detail: `${what} sit on two near edges, x ${a.at} (${a.items.length}) and x ${b.at} (${b.items.length}): they differ by ${px(apart)}. Off the line: ${describe(fewer.items[0].element)}. On the line: ${describe(more.items[0].element)}`,
+        })
+      }
+    }
+    // The cards of a stack share the text line that starts their rows. A
+    // label after an icon shares a line only with the rows of its card.
+    const reported = new Set<string>()
+    near(
+      "leading text lines",
+      leading.filter((item) => !item.label),
+      (item) => item.left,
+      8,
+    )
+    for (const one of new Set(leading.map((item) => item.card)))
+      near(
+        "leading text lines",
+        leading.filter((item) => item.card === one),
+        (item) => item.left,
+        8,
+      )
+    near(
+      "trailing texts",
+      trailing.filter((item) => item.kind === "text"),
+      (item) => item.right,
+      12,
+    )
+    near(
+      "trailing boxes",
+      trailing.filter((item) => item.kind === "box"),
+      (item) => item.right,
+      12,
+    )
+    near(
+      "trailing icons",
+      trailing.filter((item) => item.kind === "marker"),
+      (item) => item.center ?? (item.left + item.right) / 2,
+      8,
+    )
+    // Fields that start on one edge end on one edge.
+    for (const line of cluster(
+      scope.filter((item) => item.field),
+      (item) => item.left,
+    )) {
+      const ends = cluster(line.items, (item) => item.right)
+      if (ends.length < 2) continue
+      problems.push({
+        rule: "edges",
+        element: describe(card),
+        detail: `${line.items.length} fields start at x ${line.at} and end at ${ends.length} edges (x ${ends.map((end) => end.at).join(", ")}). First: ${describe(ends[0].items[0].element)}`,
+      })
+    }
+  }
+  return problems
+}
+
+/**
+ * Groups items whose edges are less than 1 px apart, from left to right.
+ * `at` is the edge of the most items of the group.
+ */
+function cluster(items: Item[], edge: (item: Item) => number) {
+  const sorted = [...items].sort((a, b) => edge(a) - edge(b))
+  const groups: { at: number; items: Item[] }[] = []
+  for (const item of sorted) {
+    const group = groups.at(-1)
+    if (group && edge(item) - edge(group.items.at(-1) ?? item) <= 1)
+      group.items.push(item)
+    else groups.push({ at: 0, items: [item] })
+  }
+  for (const group of groups) {
+    const counts = new Map<number, number>()
+    for (const item of group.items) {
+      const at = Math.round(edge(item))
+      counts.set(at, (counts.get(at) ?? 0) + 1)
+    }
+    group.at = [...counts].sort((a, b) => b[1] - a[1])[0][0]
+  }
+  return groups
+}
+
+/**
+ * How a block aligns the text line when it does not start it at the left:
+ * at the center or at the end of a box around it.
+ */
+function alignment(line: Item): "center" | "end" | undefined {
+  for (
+    let box: Element | null = line.element;
+    box && box !== document.body;
+    box = box.parentElement
+  ) {
+    const style = getComputedStyle(box)
+    if (style.display === "inline" || style.display === "contents") continue
+    const outer = box.getBoundingClientRect()
+    const left =
+      outer.left + box.clientLeft + Number.parseFloat(style.paddingLeft)
+    const right =
+      outer.left +
+      box.clientLeft +
+      box.clientWidth -
+      Number.parseFloat(style.paddingRight)
+    if (line.left - left <= 2) continue
+    if (Math.abs((line.left + line.right) / 2 - (left + right) / 2) <= 1)
+      return "center"
+    if (Math.abs(line.right - right) <= 1) return "end"
+    if (boxed(box)) return undefined
+  }
+  return undefined
+}
+
+/**
+ * The label of a button or a tab that wraps: one text of at most four
+ * words on two or more lines. A longer text (a choice with a sentence) may
+ * wrap.
+ */
+function wrapProblems(root: Element): LayoutProblem[] {
+  const controls =
+    "button, [role=button], [role=tab], [role=radio], [role=menuitem], [role=option]"
+  // The wrapped labels of one group of controls (a tab list, a toolbar)
+  // are one problem.
+  const groups = new Map<Element, { lines: number; label: string }[]>()
+  for (const control of root.querySelectorAll(controls)) {
+    if (!visible(control) || control.parentElement?.closest(controls)) continue
+    const texts = textRects(control).filter(
+      ({ node }) => node.parentElement && visible(node.parentElement),
+    )
+    if (texts.length !== 1) continue
+    const [{ node, rects }] = texts
+    const label = (node.textContent ?? "").trim()
+    const lines = new Set(rects.map((rect) => Math.round(rect.top))).size
+    if (lines < 2 || label.split(/\s+/).length > 4) continue
+    const group =
+      control.closest("[role=tablist], [role=radiogroup], [role=toolbar]") ??
+      control
+    groups.set(group, [...(groups.get(group) ?? []), { lines, label }])
+  }
+  return [...groups].map(([group, wrapped]) => ({
+    rule: "wrap" as const,
+    element: describe(group),
+    detail: `${wrapped.length === 1 ? "the label" : `${wrapped.length} labels`} of a ${px(group.getBoundingClientRect().width)} wide control wrap to two or more lines: ${wrapped.map(({ label, lines }) => `"${label}" (${lines} lines)`).join(", ")}`,
+  }))
 }
 
 async function contrastProblems(root: Element): Promise<LayoutProblem[]> {
