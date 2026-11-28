@@ -182,6 +182,15 @@ function createMockDb(input: {
         }),
       }
     }),
+    // The hourly limit of an API key counts each accepted key; no key here
+    // is at its limit (`api-key-rate-limit.ts`).
+    insert: vi.fn(() => ({
+      values: vi.fn(() => ({
+        onConflictDoUpdate: vi.fn(() => ({
+          returning: vi.fn(async () => [{ apiKeyId: "key_counted" }]),
+        })),
+      })),
+    })),
   }
 }
 

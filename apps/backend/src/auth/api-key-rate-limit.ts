@@ -20,7 +20,8 @@ export const API_KEY_RATE_LIMIT = {
  * window, also with steady traffic. One upsert counts the request and checks
  * the limit, so concurrent requests cannot go above it. Returns the
  * milliseconds until the window ends when the key is at its limit, or
- * undefined when the request can continue.
+ * undefined when the request can continue. The upsert writes one small row
+ * for each accepted request. It updates no row for a refused request.
  *
  * The `@better-auth/api-key` limiter does not do this: each request moves its
  * window, so a key gets `maxRequests` in total until it is idle for a window.
@@ -31,26 +32,26 @@ export async function consumeApiKeyRequest(
 ): Promise<number | undefined> {
   const db = getSystemDb()
   const now = new Date()
-  const t = apiKeyRequestWindows
-  const windowEnded = sql`${t.windowStart} <= ${new Date(now.getTime() - limit.windowMs).toISOString()}::timestamptz`
+  const windows = apiKeyRequestWindows
+  const windowEnded = sql`${windows.windowStart} <= ${new Date(now.getTime() - limit.windowMs).toISOString()}::timestamptz`
   const [counted] = await db
-    .insert(t)
+    .insert(windows)
     .values({ apiKeyId, windowStart: now, requestCount: 1 })
     .onConflictDoUpdate({
-      target: t.apiKeyId,
+      target: windows.apiKeyId,
       set: {
-        windowStart: sql`CASE WHEN ${windowEnded} THEN ${now.toISOString()}::timestamptz ELSE ${t.windowStart} END`,
-        requestCount: sql`CASE WHEN ${windowEnded} THEN 1 ELSE ${t.requestCount} + 1 END`,
+        windowStart: sql`CASE WHEN ${windowEnded} THEN ${now.toISOString()}::timestamptz ELSE ${windows.windowStart} END`,
+        requestCount: sql`CASE WHEN ${windowEnded} THEN 1 ELSE ${windows.requestCount} + 1 END`,
       },
-      setWhere: sql`${windowEnded} OR ${t.requestCount} < ${limit.maxRequests}`,
+      setWhere: sql`${windowEnded} OR ${windows.requestCount} < ${limit.maxRequests}`,
     })
-    .returning({ apiKeyId: t.apiKeyId })
+    .returning({ apiKeyId: windows.apiKeyId })
   if (counted) return undefined
 
   const [window] = await db
-    .select({ windowStart: t.windowStart })
-    .from(t)
-    .where(eq(t.apiKeyId, apiKeyId))
+    .select({ windowStart: windows.windowStart })
+    .from(windows)
+    .where(eq(windows.apiKeyId, apiKeyId))
     .limit(1)
   const endsAt =
     (window?.windowStart.getTime() ?? now.getTime()) + limit.windowMs
