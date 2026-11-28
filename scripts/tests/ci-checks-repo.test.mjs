@@ -7,6 +7,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -463,49 +464,121 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
     assert.ok(!selects(path), path)
 })
 
-test("the OrgBench smoke check reads the verdict of the smoke tier for the tool surface of the checkout", () => {
+// A stand-in for `harbor run --config FILE --yes`: it starts no container
+// and makes no model call. It writes the files of a run that record.py reads,
+// and logs the keys that it got from run.py.
+const standInHarbor = `#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
+trial = Path(config["jobs_dir"]) / config["job_name"] / "trial-1"
+(trial / "agent").mkdir(parents=True, exist_ok=True)
+(trial / "verifier").mkdir(parents=True, exist_ok=True)
+result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "duration_ms": 1000, "total_cost_usd": 0.0, "usage": {"input_tokens": 0, "output_tokens": 0}, "result": "stand-in"}
+(trial / "agent" / "claude-code.txt").write_text(json.dumps(result) + "\\n")
+(trial / "verifier" / "reward.txt").write_text("1.0\\n")
+(trial / "result.json").write_text("{}\\n")
+for name, body in (("MODEL_GATEWAY_OUT", {"usd": 0.0, "requests": 0, "refused": 0}), ("MCP_PROXY_OUT", {"toolCallsAnswered": 0, "statuses": {}})):
+    Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
+    (Path(os.environ[name]) / ("spend.json" if name == "MODEL_GATEWAY_OUT" else "calls.json")).write_text(json.dumps(body))
+keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
+with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
+    log.write(json.dumps(keys) + "\\n")
+`
+
+test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", () => {
   const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
-  const run = (input) =>
+  const bench = join(home, ".cache", "ctxpipe-bench")
+  // The Harbor environment of the host: a Python 3.11 or newer, and the
+  // stand-in harbor next to it (run.py starts the harbor of its Python).
+  const bin = join(bench, "venv", "bin")
+  mkdirSync(bin, { recursive: true })
+  const python = spawnSync(
+    "python3",
+    ["-c", "import sys; print(sys.executable)"],
+    { encoding: "utf8" },
+  ).stdout.trim()
+  symlinkSync(python, join(bin, "python"))
+  writeFileSync(join(bin, "harbor"), standInHarbor, { mode: 0o755 })
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !/^(CI|HYPERDX_|ANTHROPIC_|MODEL_PROVIDER_|ORGBENCH_|CTXPIPE_)/.test(
+          name,
+        ),
+    ),
+  )
+  const run = (extra = {}) =>
     spawnSync(
       process.execPath,
       [script("run.mjs"), "--logs", join(home, "logs")],
       {
         cwd: root,
         encoding: "utf8",
-        input,
-        env: { ...process.env, HOME: home },
+        input: "eval:bench:apps/backend/evals/bench/tiers.json#smoke\n",
+        env: {
+          ...env,
+          HOME: home,
+          // The keys of the host, and the MCP and the model endpoint: nothing
+          // listens on port 9, so no request leaves the host.
+          MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
+          ORGBENCH_API_KEY: "bench-key-of-the-host",
+          ORGBENCH_MODEL_BASE_URL: "http://127.0.0.1:9",
+          ORGBENCH_SMOKE_MCP_URL: "http://127.0.0.1:9/mcp",
+          ORGBENCH_SMOKE_TELEMETRY_ENV: "local-test",
+          ...extra,
+        },
       },
     )
+  const harborRuns = () =>
+    existsSync(join(home, "harbor.jsonl"))
+      ? readFileSync(join(home, "harbor.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : []
   try {
-    const id = "eval:bench:apps/backend/evals/bench/tiers.json#smoke"
     const surface = JSON.parse(node([script("evals.mjs"), "surface"]).stdout)
     assert.match(surface.hash, /^[0-9a-f]{64}$/)
-    // No verdict for this surface: the check does not run, and the fix
-    // names the smoke tier.
-    const [missing] = records(run(`${id}\n`))
-    assert.equal(missing.status, "error")
-    assert.equal(missing.origin, "prerequisite")
-    assert.match(missing.message, /No smoke verdict for the tool surface/)
-    const verdicts = join(home, ".cache", "ctxpipe-bench", "smoke")
-    mkdirSync(verdicts, { recursive: true })
-    const write = (verdict) =>
-      writeFileSync(
-        join(verdicts, `${surface.hash}.json`),
-        JSON.stringify({
-          numbers: { tasks: 2 },
-          mcpUrl: "http://host.docker.internal:3660/mcp",
-          runFolder: "/runs/smoke",
-          ...verdict,
-        }),
-      )
-    write({ pass: true, reasons: [] })
-    const [passed] = records(run(`${id}\n`))
+    const verdictPath = join(bench, "smoke", `${surface.hash}.json`)
+    // In CI, a missing verdict is a prerequisite error: CI never runs the tier.
+    const [inCi] = records(run({ CI: "true" }))
+    assert.equal(inCi.status, "error")
+    assert.equal(inCi.origin, "prerequisite")
+    assert.match(inCi.message, /CI does not run the smoke tier/)
+    assert.deepEqual(harborRuns(), [])
+    // On a host, a missing verdict runs the smoke tier, which writes it.
+    const [first] = records(run())
+    assert.ok(existsSync(verdictPath), first.message)
+    const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
+    assert.equal(first.status, verdict.pass ? "passed" : "failed")
+    assert.match(first.message, /\(run now\)/)
+    assert.equal(verdict.mcpUrl, "http://127.0.0.1:9/mcp")
+    const runs = harborRuns()
+    assert.ok(runs.length > 0)
+    for (const keys of runs)
+      // Only the sidecars get the keys; Claude Code gets a dummy token.
+      assert.deepEqual(keys, {
+        ANTHROPIC_AUTH_TOKEN: "model-gateway",
+        MODEL_GATEWAY_KEY: "model-key-of-the-host",
+        MODEL_GATEWAY_UPSTREAM: "http://127.0.0.1:9",
+        MCP_PROXY_KEY: "bench-key-of-the-host",
+        MCP_PROXY_UPSTREAM: "http://127.0.0.1:9/mcp",
+        CTXPIPE_API_KEY: null,
+        MODEL_PROVIDER_API_KEY: null,
+      })
+    // With the verdict there, the check reads it and runs nothing.
+    const writeVerdict = (fields) =>
+      writeFileSync(verdictPath, JSON.stringify({ ...verdict, ...fields }))
+    writeVerdict({ pass: true, reasons: [] })
+    const [passed] = records(run())
     assert.equal(passed.status, "passed", passed.message)
-    assert.match(passed.message, /pass; tasks 2/)
-    write({ pass: false, reasons: ["2 runs with an own-service error"] })
-    const [failed] = records(run(`${id}\n`))
+    assert.match(passed.message, /\(stored verdict, no run\): pass/)
+    writeVerdict({ pass: false, reasons: ["2 runs with an own-service error"] })
+    const [failed] = records(run({ CI: "true" }))
     assert.equal(failed.status, "failed")
     assert.match(failed.message, /own-service error/)
+    assert.equal(harborRuns().length, runs.length)
   } finally {
     rmSync(home, { recursive: true, force: true })
   }
