@@ -731,7 +731,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         {prepStage === "preparing" ? (
           <GraphWaitState
             title="Preparing graph"
-            detail={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
+            counts={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
           />
         ) : null}
         {prepStage === "error" ? <GraphPrepFailed message={prepError} /> : null}
@@ -1373,7 +1373,7 @@ function LayoutProgressOverlay({
         Math.floor(elapsed / PHASE_ROTATION_MS),
       )
     ] ?? LAYOUT_PHASES[0]
-  const detail =
+  const counts =
     nodeCount > 0
       ? `${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`
       : undefined
@@ -1390,7 +1390,7 @@ function LayoutProgressOverlay({
     >
       <GraphWaitState
         title="Laying out graph"
-        detail={detail}
+        counts={counts}
         status={phase ?? "Settling"}
         progress={progress}
       />

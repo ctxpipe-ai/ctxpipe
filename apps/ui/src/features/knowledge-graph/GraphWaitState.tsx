@@ -2,11 +2,15 @@
 export function GraphWaitState({
   title,
   detail,
+  counts,
   status,
   progress,
 }: {
   title: string
+  /** A sentence under the title. */
   detail?: string
+  /** The node and edge counts under the title, in mono (DESIGN.md). */
+  counts?: string
   /**
    * The step under the bar. Omit it when the title already names the step:
    * the bar is then the only sign of the work.
@@ -19,16 +23,23 @@ export function GraphWaitState({
   const clamped = isDeterminate ? Math.min(100, Math.max(0, progress)) : 0
 
   return (
-    <div className="flex w-full max-w-sm flex-col items-center gap-3 text-center">
+    // One column with the width of the bar: the title, the text and the bar
+    // share its left edge.
+    <div className="flex w-56 flex-col items-start gap-3 text-left">
       <div className="space-y-1">
         <p className="text-lg font-medium text-foreground">{title}</p>
         {detail ? (
-          <p className="text-sm tabular-nums text-muted-foreground">{detail}</p>
+          <p className="text-sm text-muted-foreground">{detail}</p>
+        ) : null}
+        {counts ? (
+          <p className="font-mono text-xs tabular-nums text-muted-foreground">
+            {counts}
+          </p>
         ) : null}
       </div>
       <div
         aria-hidden
-        className="relative h-1 w-56 overflow-hidden rounded-md bg-zinc-800"
+        className="relative h-1 w-full overflow-hidden rounded-md bg-zinc-800"
       >
         {isDeterminate ? (
           <div
