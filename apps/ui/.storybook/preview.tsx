@@ -1,10 +1,10 @@
 import addonA11y from "@storybook/addon-a11y"
 import addonDocs from "@storybook/addon-docs"
 import { definePreview } from "@storybook/react-vite"
-import { HttpResponse, isCommonAssetRequest, WebSocketHandler, ws } from "msw"
+import { HttpResponse, isCommonAssetRequest } from "msw"
 import addonMsw from "msw-storybook-addon"
 import { setupWorker } from "msw/browser"
-import { HttpNetworkFrame } from "msw/experimental"
+import { HttpNetworkFrame, WebSocketNetworkFrame } from "msw/experimental"
 
 import { layoutProblems } from "../src/lib/layout-checks"
 import { optIn } from "./decorators/opt-in"
@@ -29,29 +29,7 @@ import "../src/styles.css"
 // another host. An API path (`/api/`) is never an asset, also when it ends
 // in `.md` or `.json`.
 const unhandledRequests: string[] = []
-// This handler matches each socket. It records a socket that no other `ws`
-// handler matches, and closes it with an error: the code and reason that the
-// play runner and the story see. It is the only initial handler: it answers
-// no socket, and it does nothing to a socket that a story handler matches.
-// So `onUnhandledFrame` below sees requests only.
-const unhandledSocketHandler = ws
-  .link(/.*/)
-  .addEventListener("connection", ({ client }) => {
-    const handled = worker
-      .listHandlers()
-      .some(
-        (handler) =>
-          handler !== unhandledSocketHandler &&
-          handler instanceof WebSocketHandler &&
-          handler.test(client.url),
-      )
-    if (handled) return
-    unhandledRequests.push(`WS ${client.url.href}`)
-    client.close(1011, "No mock answers this socket.")
-  })
-// `addonMsw` removes the story handlers when a story closes. The reset keeps
-// this initial handler.
-const worker = setupWorker(unhandledSocketHandler)
+const worker = setupWorker()
 // The addon calls this function and uses the worker that it returns for
 // each story. A story file (`preview.meta`) adds its handlers in
 // `beforeEach({ msw })`: `addonMsw` gives `msw`, and removes the handlers of
@@ -65,6 +43,16 @@ const startWorker = () =>
       // worker there, so its stories get their mock data too.
       serviceWorker: { url: "./mockServiceWorker.js" },
       onUnhandledFrame({ frame, defaults }) {
+        // A socket that no handler matches is recorded and closed with an
+        // error: the code that the play runner and the story see. MSW
+        // errors the frame with what the callback throws, so the socket
+        // never reaches a server.
+        if (frame instanceof WebSocketNetworkFrame) {
+          const { client } = frame.data.connection
+          unhandledRequests.push(`WS ${client.url.href}`)
+          client.close(1011, "No mock answers this socket.")
+          throw new Error("No mock answers this socket.")
+        }
         if (!(frame instanceof HttpNetworkFrame)) return
         const { request } = frame.data
         const { pathname } = new URL(request.url)

@@ -4,8 +4,8 @@
 // MSW 3 answers fetch through mocked sockets, which undici keeps alive. On a
 // reused socket undici sends the next request only after a `setTimeout(0)`.
 // When a test fakes `setTimeout`, that timer runs only when the test
-// advances the clock, so a request would hang depending on the sockets that
-// earlier tests left in the pool. Node's fetch uses the global dispatcher
+// advances the clock. So a request on a socket that an earlier test left in
+// the pool would hang. Node's fetch uses the global dispatcher
 // that undici sets here.
 
 import { Agent, setGlobalDispatcher } from "undici"
