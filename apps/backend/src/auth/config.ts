@@ -101,11 +101,12 @@ const apiKeyExpiration = {
   disableCustomExpiresTime: false,
 } as const
 
-const apiKeyRateLimit = {
-  enabled: true,
-  timeWindow: 60 * 60 * 1000,
-  maxRequests: 1000,
-} as const
+/**
+ * Off: this limiter moves its window on each request, so a busy key gets its
+ * limit in total and not per hour (CTX-1760). `api-key-rate-limit.ts` limits
+ * each key that `withAuth.ts` accepts.
+ */
+const apiKeyRateLimit = { enabled: false } as const
 
 /** User (`default`) + org-owned configs passed to `apiKey()`. Keep `default` for existing rows. */
 const apiKeyPluginConfigurations = [

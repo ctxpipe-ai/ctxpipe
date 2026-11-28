@@ -25,6 +25,7 @@ import {
 } from "../observability/attribution.js"
 import { getLogger } from "../observability/logger.js"
 import { recordApiKeyEvent } from "./api-key-events.js"
+import { consumeApiKeyRequest } from "./api-key-rate-limit.js"
 import { isBanned, isOrgApiKeyMakerBanned, isTokenRevoked } from "./ban.js"
 import { callPrincipalFromContext, resolveCallOrg } from "./call-org.js"
 import { type AuthSession, type AuthUser, getAuth } from "./config.js"
@@ -379,9 +380,15 @@ export const withCookieAuth: MiddlewareHandler<AppEnv> = async (c, next) => {
   }
   const banned = refuseBannedUser(c, authSession.user)
   if (banned) return banned
-  // @better-auth/api-key 1.6.23 sets this mocked session id to the key id
-  // inside getSession, after validateApiKey has already counted the request.
-  if (apiKeyHeader) c.set("personalApiKeyId", authSession.session.id)
+  // @better-auth/api-key sets this mocked session id to the key id.
+  if (apiKeyHeader) {
+    const limited = await apiKeyRateLimitRefusal(authSession.session.id)
+    if (limited) {
+      recordApiKeyRefusal(limited)
+      return apiKeyRefusedResponse(c, limited)
+    }
+    c.set("personalApiKeyId", authSession.session.id)
+  }
   c.set("user", authSession.user)
   c.set("session", authSession.session)
   applyPrincipalAttribution(c, apiKeyHeader ? "personal_key" : "cookie")
@@ -447,7 +454,7 @@ type OrgApiKeyRefusal = {
   retryAfterSeconds?: number
 }
 
-type AuthErrorBody = { code?: unknown; details?: { tryAgainIn?: unknown } }
+type AuthErrorBody = { code?: unknown }
 
 /** Our reason for each error code of `verifyApiKey`. */
 function refusalReason(code: unknown): string {
@@ -456,7 +463,6 @@ function refusalReason(code: unknown): string {
       return "expired"
     case "KEY_DISABLED":
       return "disabled"
-    case "RATE_LIMITED":
     case "USAGE_EXCEEDED":
       return "rate_limited"
     default:
@@ -464,28 +470,37 @@ function refusalReason(code: unknown): string {
   }
 }
 
-/**
- * A refusal with the key id when the key row is still there. A rate limit
- * (not a used-up key) tells in milliseconds when the key can try again.
- */
+/** A refusal with the key id when the key row is still there. */
 async function apiKeyRefusal(
   body: AuthErrorBody | undefined,
   apiKey: string,
 ): Promise<OrgApiKeyRefusal> {
   const reason = refusalReason(body?.code)
-  const tryAgainIn =
-    body?.code === "RATE_LIMITED" ? body.details?.tryAgainIn : undefined
   return {
     reason,
     keyId:
       reason === "disabled" || reason === "rate_limited"
         ? await refusedKeyId(apiKey)
         : undefined,
-    retryAfterSeconds:
-      typeof tryAgainIn === "number" && Number.isFinite(tryAgainIn)
-        ? Math.max(1, Math.ceil(tryAgainIn / 1000))
-        : undefined,
   }
+}
+
+/**
+ * Count one request of a valid key against its hourly limit. Returns the
+ * refusal when the key is at its limit. The Better Auth limiter is off
+ * (`config.ts`), so each place that accepts a key calls this one time.
+ */
+async function apiKeyRateLimitRefusal(
+  keyId: string,
+): Promise<OrgApiKeyRefusal | undefined> {
+  const retryAfterMs = await consumeApiKeyRequest(keyId)
+  return retryAfterMs === undefined
+    ? undefined
+    : {
+        reason: "rate_limited",
+        keyId,
+        retryAfterSeconds: Math.ceil(retryAfterMs / 1000),
+      }
 }
 
 /**
@@ -559,6 +574,8 @@ async function verifyOrgApiKey(
   if (await isOrgApiKeyMakerBanned(verified.key.id)) {
     return { refusal: { reason: "maker_banned", keyId: verified.key.id } }
   }
+  const limited = await apiKeyRateLimitRefusal(verified.key.id)
+  if (limited) return { refusal: limited }
 
   return {
     orgApiKey: {
@@ -583,6 +600,8 @@ async function resolveBearerApiKeyAuth(
   try {
     const authSession = await auth.api.getSession({ headers: apiKeyHeaders })
     if (authSession?.user && authSession?.session) {
+      const limited = await apiKeyRateLimitRefusal(authSession.session.id)
+      if (limited) return { kind: "invalid", refusal: limited }
       return {
         kind: "user",
         user: authSession.user,
