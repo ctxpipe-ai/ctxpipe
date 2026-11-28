@@ -102,7 +102,8 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
 // first card starts 4 px left of the title after the icon tile, "Connected"
 // ends 6 px inside the trailing edge of "Up to date", the label of the quiet
 // "Change" button ends 10 px (its padding) inside its box on that edge, and
-// the "Root folder" field is narrower than the "Name" field.
+// the "Root folder" field is narrower than the "Name" field. The paragraph
+// that wraps with an indent is prose, which the check leaves out.
 function Cards({ broken }: { broken: boolean }) {
   return (
     <div className="flex w-96 flex-col gap-4 text-sm text-zinc-100">
@@ -118,6 +119,11 @@ function Cards({ broken }: { broken: boolean }) {
         </div>
         <p className={broken ? "pl-10" : "pl-11"}>Used in two Workspaces</p>
         <p className={broken ? "pl-10" : "pl-11"}>Account acme-corp</p>
+        {/* Prose that wraps, with a first-line indent: not on a line. */}
+        <p className="pl-11 indent-1 text-zinc-400">
+          Builds sync once a day until you add the webhook, then each build
+          syncs when it ends.
+        </p>
       </Card>
       <Card className="gap-2 p-4">
         <div className="flex items-center justify-between">

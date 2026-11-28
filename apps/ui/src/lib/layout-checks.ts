@@ -470,8 +470,6 @@ type Item = Edges & {
   card: Element
   /** A line of a text that has more than one line. */
   wrapped?: boolean
-  /** A line that starts right of the other lines of its wrapped text. */
-  indented?: boolean
   /** The box of a text field. */
   field?: boolean
   /**
@@ -525,11 +523,8 @@ function edgeProblems(root: Element): LayoutProblem[] {
     const parent = node.parentElement
     if (!parent || parent.closest(`svg, ${cells}`) || !visible(parent)) continue
     const tops = new Set(rects.map((rect) => Math.round(rect.top)))
-    const start = Math.min(...rects.map((rect) => rect.left))
     for (const rect of rects)
       add(cardOf(parent), {
-        // The first line of a paragraph with an indent is not on a line.
-        indented: tops.size > 1 && rect.left > start + 1,
         left: rect.left,
         right: rect.right,
         top: rect.top,
@@ -615,8 +610,10 @@ function edgeProblems(root: Element): LayoutProblem[] {
     const leading = scope
       .filter(
         (item) =>
+          // Prose that wraps (also with an indent) is not on a line: a
+          // heading, a label or a one-line text shows the edge.
           item.kind === "text" &&
-          !item.indented &&
+          !item.wrapped &&
           !alignment(item) &&
           !listed(item) &&
           !scope.some(
