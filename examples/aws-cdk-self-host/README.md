@@ -1,6 +1,6 @@
 # `@ctxpipe/aws-cdk-self-host`
 
-Example of how to self-host Ctxpipe on AWS using our @ctxpipe/aws-cdk
+An example that self-hosts ctxpipe on AWS with `@ctxpipe/aws-cdk`.
 
 This directory is a private workspace package; it is **not** published.
 
@@ -31,7 +31,7 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: `orgSlug`, optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). Defaults in `cdk.json` match the ctxpipe AWS sandbox (`testing-4mh`, `app.aws.ctxpipe.ai`) so `cdk bootstrap` and `cdk synth` work without extra flags.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`acme`, `app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
@@ -55,55 +55,62 @@ Do not commit secrets; pass any local overrides via `-c` only when needed.
 
 ## Manual e2e
 
-Deploy → smoke (`/health`) → destroy:
+`e2e` deploys the stack, runs the smoke, and then runs the full teardown. Each step gets the same `-c` values. The teardown also runs when the deploy or the smoke fails, so a failed run leaves no cost.
 
 ```bash
-pnpm --filter @ctxpipe/aws-cdk-self-host e2e \
+pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c orgSlug="acme" \
   -c size="small" \
   -c domainName="app.example.com" \
   -c hostedZoneId="Z0123456789ABCDEF"
 ```
 
-Keep the stack for debugging:
+To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.
+
+### Smoke
+
+`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the backend's `validateTarget` checks: the status, the UI, the OAuth metadata, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read. The smoke runs the checks with Bun (`apps/backend/src/scripts/validateTarget.ts`), so install Bun.
 
 ```bash
-pnpm --filter @ctxpipe/aws-cdk-self-host e2e:keep \
-  -c orgSlug=... -c size=small -c domainName=... -c hostedZoneId=...
+# The origin from -c domainName (or cdk.json)
+pnpm --filter @ctxpipe/aws-cdk-self-host smoke -- -c domainName=app.example.com
+
+# Any origin, with the MCP read
+VALIDATE_API_KEY=... pnpm --filter @ctxpipe/aws-cdk-self-host smoke https://app.example.com
 ```
 
-Tear down later (stack only):
+`--timeout-minutes <n>` sets the longest wait for `/.status` (default 20).
 
-```bash
-pnpm --filter @ctxpipe/aws-cdk-self-host destroy
-```
+### Teardown
 
-Full teardown (recommended): delete the CloudFormation stack **and** purge retained leftovers (EFS, DB snapshots, Secrets recovery, stack log groups). Uses `DeleteStack` directly so it still works if `cdk destroy` cannot synth (for example after model-id validation drift).
+`teardown` deletes the CloudFormation stack and then the resources that the removal policies keep:
+
+- the codesearch EFS file system (`RETAIN`)
+- the final Aurora and Neptune snapshots (`SNAPSHOT`)
+- the snapshot of the ClickHouse data volume (`SNAPSHOT`)
+- the cold-parts S3 bucket of ClickHouse (`RETAIN`), with its objects
+- the secrets in their recovery window, and the log groups of the stack
+
+The teardown deletes only resources of the stacks with the given name: the live stack and each deleted stack that CloudFormation still lists (90 days). It gets their ids from CloudFormation, not from a name pattern. Thus it also cleans up after an earlier run with the same stack name. It uses `DeleteStack` directly, so it also works when `cdk destroy` cannot synth the app. At the end, it checks that no NAT gateway, ALB, ECS service, EBS snapshot, or bucket of the stack is left, and exits 1 if one is.
 
 ```bash
 # Preview first
-pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- --dry-run
+pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- --dry-run -c stackName=CtxpipeSelfHostE2E
 
 # Apply
-pnpm --filter @ctxpipe/aws-cdk-self-host teardown
+pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- -c stackName=CtxpipeSelfHostE2E
 ```
-
-Useful flags:
 
 | Flag | Meaning |
 | --- | --- |
 | `--dry-run` | Print actions only |
-| `--skip-destroy` | Only purge orphans (stack already deleted / deleting) |
+| `--skip-destroy` | Keep the live stack; delete only the leftovers of deleted stacks |
 | `--purge-ses` | Also delete the SES email identity for the configured domain |
-| `-c stackName=…` | Override stack name (default `CtxpipeSelfHostE2E`) |
+| `-c stackName=…` | The stack name (default `CtxpipeSelfHostE2E`) |
 
-`teardown` keeps the CDK bootstrap stack (`CDKToolkit`), the imported Route53 hosted zone, and SES identity (unless `--purge-ses`).
+`teardown` keeps the CDK bootstrap stack (`CDKToolkit`), the imported Route53 hosted zone, and the SES identity (unless `--purge-ses`). `destroy` (`cdk destroy`) deletes only the stack and leaves all of the leftovers above.
 
-If you override the stack name (`-c stackName=MyStack`), set the same name for smoke:
-
-```bash
-CDK_STACK_NAME=MyStack pnpm --filter @ctxpipe/aws-cdk-self-host smoke
-```
+The scripts read `-c stackName=…` and `-c domainName=…` first, then `CDK_STACK_NAME` and `DOMAIN_NAME`, then `cdk.json`.
 
 ## Upgrading an existing stack
 
@@ -120,19 +127,21 @@ pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
 ### Expected runtime
 
 - `cdk deploy`: roughly 25–30 minutes on first run (Aurora, Neptune, SES custom resource).
-- `smoke`: polls every 15s for up to ~20 minutes (ECS and migrations).
+- `smoke`: polls `/.status` every 15 s for up to 20 minutes (ECS and migrations).
 - `cdk destroy` / `teardown`: roughly 10–15 minutes for the stack delete, plus a short orphan-purge pass.
 
 ### When smoke fails
 
 1. CloudWatch Logs for `ctxpipe-backend`, `ctxpipe-worker`, `ctxpipe-codesearch`, `ctxpipe-migrate`.
 2. ECS service events and task health.
-3. ALB target group health for `/health`.
+3. ALB target group health for `/.status`.
 
 ## Cost note
 
-While the stack runs: NAT gateway, Aurora, Neptune, ALB, and Fargate are billed continuously—often on the order of a few dollars per hour in `us-east-1`. Destroy when finished. Prefer `pnpm teardown` so retained EFS and final DB snapshots do not keep accruing storage cost after destroy.
+While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, Neptune, the ALB, the Fargate tasks, the sandbox host (EC2, `t4g.medium` at size `small`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is usually a few dollars per hour. Delete the stack when you are done.
+
+After a delete, these leftovers continue to cost storage: the EFS file system, the final Aurora and Neptune snapshots, the ClickHouse volume snapshot, and the cold-parts S3 bucket. Use `pnpm teardown`, not `cdk destroy` or the console, so that none of them stays.
 
 ## Cleanup caveats
 
-The construct uses conservative removal policies: Aurora and Neptune take final snapshots (`RemovalPolicy.SNAPSHOT`); codesearch EFS is retained (`RemovalPolicy.RETAIN`); Secrets Manager may sit in a recovery window; SES identity may remain. Use `pnpm teardown` instead of the console for those leftovers.
+The construct uses conservative removal policies. Aurora, Neptune, and the ClickHouse data volume take a snapshot on delete (`RemovalPolicy.SNAPSHOT`). The codesearch EFS file system and the cold-parts S3 bucket stay (`RemovalPolicy.RETAIN`). Secrets Manager keeps deleted secrets in a recovery window, and the SES identity stays. `pnpm teardown` removes all of them except the SES identity.

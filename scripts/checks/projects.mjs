@@ -315,12 +315,18 @@ const definitions = () => [
         ],
       }
     }),
-  // The tests of each ops package of the workspace that has a `test` script
-  // (cost-telemetry): one check for each package. Its typecheck is a project
-  // of scripts/ci/projects.json. The tests run with Bun, so a result key holds
-  // the Bun version. The lane does not start with `tests-`: the merge gate
-  // takes each `policy:tests-*` check as a test of the CI scripts (plan.mjs).
-  ...opsPackages().flatMap((directory) => {
+  // The tests of each ops package and each example of the workspace that has
+  // a `test` script (cost-telemetry, aws-cdk-self-host): one check for each
+  // package. Its typecheck is a project of scripts/ci/projects.json. The
+  // tests run with Bun, so a result key holds the Bun version. The lane does
+  // not start with `tests-`: the merge gate takes each `policy:tests-*` check
+  // as a test of the CI scripts (plan.mjs).
+  ...[
+    ...opsPackages(),
+    ...readdirSync(join(root, "examples"), { withFileTypes: true })
+      .filter((entry) => entry.isDirectory())
+      .map((entry) => `examples/${entry.name}`),
+  ].flatMap((directory) => {
     const { name, scripts = {} } = JSON.parse(
       readFileSync(join(root, directory, "package.json"), "utf8"),
     )
@@ -328,10 +334,17 @@ const definitions = () => [
     return [
       {
         family: "policy",
-        lane: `package-tests-${name}`,
+        lane: `package-tests-${name.replace(/^@[^/]+\//, "")}`,
         file: `${directory}/package.json`,
         root: directory,
-        inputs: [...shared, `${directory}/**`],
+        inputs: [
+          ...shared,
+          `${directory}/**`,
+          // The smoke test of the example runs the backend's validateTarget.
+          ...(directory === "examples/aws-cdk-self-host"
+            ? ["apps/backend/src/**", "apps/backend/package.json", "shared/**"]
+            : []),
+        ],
         runtime: "bun",
         prerequisites: ["bun"],
         intent: `Catches a failed test of the ${name} package. Run it when a file of the package or the lockfile changes; never for a change outside them.`,

@@ -705,6 +705,9 @@ importers:
       '@aws-sdk/client-rds':
         specifier: ^3.700.0
         version: 3.1169.0
+      '@aws-sdk/client-s3':
+        specifier: ^3.1169.0
+        version: 3.1169.0
       '@aws-sdk/client-secrets-manager':
         specifier: ^3.700.0
         version: 3.1169.0
@@ -714,6 +717,9 @@ importers:
       '@ctxpipe/aws-cdk':
         specifier: workspace:*
         version: link:../../packages/aws-cdk
+      '@smithy/fetch-http-handler':
+        specifier: ^5.8.1
+        version: 5.8.1
       aws-cdk-lib:
         specifier: ^2.260.0
         version: 2.277.0(constructs@10.8.1)
@@ -721,12 +727,18 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@types/bun':
+        specifier: ^1.4.4
+        version: 1.4.4
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
       aws-cdk:
         specifier: ^2.1129.0
         version: 2.1148.1
+      msw:
+        specifier: ^2.15.0
+        version: 2.15.0(@types/node@26.6.6)(typescript@6.0.3)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
