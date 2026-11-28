@@ -311,26 +311,38 @@ const definitions = () => [
         ],
       }
     }),
-  // The tests of each ops package of the workspace that has a `test` script
-  // (cost-telemetry): one check for each package. Its typecheck is a project
-  // of scripts/ci/projects.json. The tests run with Bun, so a result key holds
-  // the Bun version. The lane does not start with `tests-`: the merge gate
-  // takes each `policy:tests-*` check as a test of the CI scripts (plan.mjs).
-  ...opsPackages().flatMap((directory) => {
+  // The tests of each ops package of the workspace and of the example app
+  // that has a `test` script (cost-telemetry, aws-cdk-self-host): one check for each
+  // package. Its typecheck is a project of scripts/ci/projects.json. The
+  // tests run with Bun, so a result key holds the Bun version. The lane does
+  // not start with `tests-`: the merge gate takes each `policy:tests-*` check
+  // as a test of the CI scripts (plan.mjs).
+  ...[
+    ...opsPackages().map((directory) => [directory]),
+    // The smoke test of the example runs the backend's validateTarget CLI.
+    [
+      "examples/aws-cdk-self-host",
+      ["apps/backend/src/**", "apps/backend/package.json", "shared/**"],
+      "the backend source that its smoke test runs (validateTarget)",
+    ],
+  ].flatMap(([directory, extraInputs = [], extraReason]) => {
     const { name, scripts = {} } = JSON.parse(
       readFileSync(join(root, directory, "package.json"), "utf8"),
     )
     if (!scripts.test) return []
+    const reasons = extraReason
+      ? `a file of the package, the lockfile, or ${extraReason}`
+      : "a file of the package or the lockfile"
     return [
       {
         family: "policy",
-        lane: `package-tests-${name}`,
+        lane: `package-tests-${name.replace(/^@[^/]+\//, "")}`,
         file: `${directory}/package.json`,
         root: directory,
-        inputs: [...shared, `${directory}/**`],
+        inputs: [...shared, `${directory}/**`, ...extraInputs],
         runtime: "bun",
         prerequisites: ["bun"],
-        intent: `Catches a failed test of the ${name} package. Run it when a file of the package or the lockfile changes; never for a change outside them.`,
+        intent: `Catches a failed test of the ${name} package. Run it when ${reasons} changes; never for a change outside them.`,
         commands: [pnpm("--filter", name, "test")],
       },
     ]

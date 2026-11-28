@@ -1,6 +1,7 @@
 import { confirmAndApply, isInteractive } from "../commands.js"
 import type { Client } from "../constants.js"
 import { CLIENT_LABELS } from "../constants.js"
+import type { Operation } from "../mcp/mcp-operations.js"
 import {
   buildMemoryArtifactOperations,
   buildMemoryConfigOperation,
@@ -11,6 +12,7 @@ import {
 import { promptMemoryInitWizard } from "../prompts.js"
 import { commandExists } from "../system.js"
 import { buildMemoryHookOperations } from "./hooks.js"
+import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
 
 type MemoryInitRunOpts = {
@@ -75,7 +77,24 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     scope,
     context,
   })
-  const operations = [configOp, ...upgradeOps, ...memoryOps, ...hookOps]
+  const records = buildLegacyRecordMove(context)
+  const operations = [
+    configOp,
+    ...upgradeOps,
+    ...memoryOps,
+    ...records.operations,
+    // A 0.2.0 record that does not fit stays where it is; say so.
+    ...(records.kept.length > 0
+      ? [
+          {
+            type: "manual",
+            description: "keep the 0.2.0 records that do not fit",
+            detail: describeRecordMove(records).kept,
+          } satisfies Operation,
+        ]
+      : []),
+    ...hookOps,
+  ]
 
   const orgLine = answers.org
     ? `Organization ${answers.org}`

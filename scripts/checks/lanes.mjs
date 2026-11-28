@@ -219,6 +219,11 @@ const lanes = {
       "packages/aws-cdk/package.json",
       "packages/aws-cdk/tsconfig.json",
       "packages/aws-cdk/scripts/stamp-image-tag.mjs",
+      // Each test synths the whole construct, so a trace sample of the
+      // cheapest tests for a changed line would leave out the upgrade-safety
+      // test (src/upgrade-safety.test.ts). A change in src/ thus selects the
+      // whole lane, which runs in under a minute.
+      "packages/aws-cdk/src/**",
     ],
     portable: true,
   },

@@ -88,7 +88,7 @@
       "project": ["src/**/*.ts", "scripts/*.mjs"]
     },
     "examples/aws-cdk-self-host": {
-      "entry": ["bin/app.ts", "scripts/*.ts"],
+      "entry": ["bin/app.ts", "scripts/*.ts", "scripts/**/*.test.ts"],
       "project": ["**/*.ts"]
     },
     "ops/observability/cost-telemetry": {

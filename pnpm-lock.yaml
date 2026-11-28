@@ -649,8 +649,8 @@ importers:
         specifier: ^3.0.3
         version: 3.0.3(msw@2.15.0(@types/node@26.6.6)(typescript@6.0.3))(storybook@11.0.0-beta.3(@types/react@19.3.0)(prettier@3.9.9)(react@19.3.1))
       playwright:
-        specifier: ~1.63.0
-        version: 1.63.0
+        specifier: ~1.65.1
+        version: 1.65.1
       storybook:
         specifier: ^11.0.0-beta.3
         version: 11.0.0-beta.3(@types/react@19.3.0)(prettier@3.9.9)(react@19.3.1)
@@ -699,15 +699,18 @@ importers:
       '@aws-sdk/client-rds':
         specifier: ^3.700.0
         version: 3.1169.0
-      '@aws-sdk/client-secrets-manager':
-        specifier: ^3.700.0
+      '@aws-sdk/client-s3':
+        specifier: ^3.1169.0
         version: 3.1169.0
-      '@aws-sdk/client-sesv2':
+      '@aws-sdk/client-secrets-manager':
         specifier: ^3.700.0
         version: 3.1169.0
       '@ctxpipe/aws-cdk':
         specifier: workspace:*
         version: link:../../packages/aws-cdk
+      '@smithy/fetch-http-handler':
+        specifier: ^5.8.1
+        version: 5.8.1
       aws-cdk-lib:
         specifier: ^2.260.0
         version: 2.277.0(constructs@10.8.1)
@@ -715,12 +718,18 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@types/bun':
+        specifier: ^1.4.4
+        version: 1.4.4
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
       aws-cdk:
         specifier: ^2.1129.0
         version: 2.1148.1
+      msw:
+        specifier: ^2.15.0
+        version: 2.15.0(@types/node@26.6.6)(typescript@6.0.3)
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -762,6 +771,9 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@ctxpipe/aws-cdk-baseline':
+        specifier: npm:@ctxpipe/aws-cdk@3.2.0
+        version: '@ctxpipe/aws-cdk@3.2.0'
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
@@ -1925,6 +1937,9 @@ packages:
   '@csstools/css-tokenizer@4.0.2':
     resolution: {integrity: sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw==}
     engines: {node: '>=20.19.0'}
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    resolution: {integrity: sha512-l2DqU006YsxIB9MQrNhr9VgncrNYU5ctNJ1swhPPn/GlYk1Ki9sSRizNXBnmkqFCyMADAsIWf6MTbaXcEUQTzw==}
 
   '@daveyplate/better-auth-tanstack@1.3.6':
     resolution: {integrity: sha512-GvIGdbjRMZCEfAffU7LeWpGpie4vSli8V9jmNFCQOziZZMEFbO4cd53HBFmAushC9oEYIyhSNZBgV2ADzW94Ww==}
@@ -12522,13 +12537,13 @@ packages:
     resolution: {integrity: sha512-emEcLuomt2j03vxD54giVB4SxTjnsqkU692xZOZXHDVoYyypEm+b3jpiTcc+Cf+myooc+/Ly0z01jqeNHVgJGw==}
     engines: {node: '>=16.0.0'}
 
-  playwright-core@1.63.0:
-    resolution: {integrity: sha512-rYCsBF/M5HjUch52bbtVONEFjv6Xu8sm8h72dNlR5bzIE1fvC/bxgspzkjSfU+MweEMmPM8KJebG6nnyxo5mCg==}
+  playwright-core@1.65.1:
+    resolution: {integrity: sha512-hqPpz7blSMPxWVdoeE1yiBSzXsKiVOd2k+kjCvmUywD2GPO2Dd9HfcWnq9NN0GHbNZDFgZ9JfBFr+X5/BLo0qw==}
     engines: {node: '>=20'}
     hasBin: true
 
-  playwright@1.63.0:
-    resolution: {integrity: sha512-+7ziBLidS4NaNCdt57SUDT+wYmmd5fmiQejUic/kb+YsYSCPyOOE9sebzMjNmQrsnNpDJqd4WHvV/8lfKfUDUg==}
+  playwright@1.65.1:
+    resolution: {integrity: sha512-vJ1FuoOrNwOKHUIVEvSt3jT1L+wjjDpwhwIstKtfvTh8XIG4FG4bIFuvNdMxi81LGfAhUgUZleVFaOLY4RIUUw==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -16397,6 +16412,11 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2':
     optional: true
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    dependencies:
+      aws-cdk-lib: 2.277.0(constructs@10.8.1)
+      constructs: 10.8.1
 
   '@daveyplate/better-auth-tanstack@1.3.6(@tanstack/query-core@5.107.1)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(better-auth@1.7.25(@opentelemetry/api@1.9.1)(@tanstack/react-start@1.169.5(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.19)(rollup@4.68.3)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.105.4(esbuild@0.28.2)))(drizzle-kit@1.0.0-beta.22)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.19)(vitest@5.1.0))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
@@ -28016,11 +28036,11 @@ snapshots:
       pvutils: 1.1.5
       tslib: 2.8.1
 
-  playwright-core@1.63.0: {}
+  playwright-core@1.65.1: {}
 
-  playwright@1.63.0:
+  playwright@1.65.1:
     dependencies:
-      playwright-core: 1.63.0
+      playwright-core: 1.65.1
 
   points-on-curve@0.2.0: {}
 
