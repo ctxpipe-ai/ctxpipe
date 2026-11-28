@@ -106,6 +106,7 @@
     "@graphql-codegen/typed-document-node": "^8.0.0",
     "@graphql-codegen/typescript-operations": "^7.0.1",
     "@modelcontextprotocol/conformance": "^0.1.15",
+    "@mswjs/interceptors": "^0.45.12",
     "@opentelemetry/sdk-trace-node": "^2.12.1",
     "@smithy/eventstream-codec": "^4.5.2",
     "@tanstack/ai-client": "^1.1.1",
