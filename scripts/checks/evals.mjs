@@ -158,16 +158,67 @@ function hostKey(variable, item) {
   if (process.env[variable]) return process.env[variable]
   try {
     if (!item) throw new Error()
-    return execFileSync("security", ["find-generic-password", "-s", item, "-w"], {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim()
+    return execFileSync(
+      "security",
+      ["find-generic-password", "-s", item, "-w"],
+      {
+        encoding: "utf8",
+        stdio: ["ignore", "pipe", "ignore"],
+      },
+    ).trim()
   } catch {
     throw new Error(
       item
         ? `The smoke tier needs ${variable} or the login keychain item ${item}. Store the key once: security add-generic-password -s ${item} -a "$USER" -w`
         : `The smoke tier needs ${variable}: a key of the stack of ORGBENCH_SMOKE_MCP_URL (mint-key.ts), not the key of production.`,
     )
+  }
+}
+
+// Takes the lock of the smoke run of a surface: a file with the process id,
+// made with an exclusive create, so that only one process gets it. A lock of
+// a process that stopped is taken over through a second exclusive file, so
+// that only one process removes it.
+function lockSmoke(lock, hash) {
+  const busy = (owner) =>
+    new Error(
+      `Another smoke run of the tool surface ${hash.slice(0, 12)} runs (process ${owner}). Run the check again when it ends: it then reads that verdict.`,
+    )
+  const alive = (owner) => {
+    try {
+      process.kill(owner, 0)
+      return true
+    } catch {
+      return false
+    }
+  }
+  for (;;) {
+    try {
+      writeFileSync(lock, `${process.pid}\n`, { flag: "wx" })
+      return
+    } catch {}
+    let owner
+    try {
+      owner = Number(readFileSync(lock, "utf8"))
+    } catch {
+      continue
+    }
+    if (alive(owner)) throw busy(owner)
+    const takeover = `${lock}.takeover`
+    try {
+      writeFileSync(takeover, `${process.pid}\n`, { flag: "wx" })
+    } catch {
+      throw new Error(
+        `Another check takes over the lock of a stopped smoke run of the tool surface ${hash.slice(0, 12)}. Run the check again; if it fails again, remove ${takeover}.`,
+      )
+    }
+    try {
+      // Remove the lock only when it is still the lock of the stopped run.
+      if (Number(readFileSync(lock, "utf8")) === owner) rmSync(lock)
+    } catch {
+    } finally {
+      rmSync(takeover, { force: true })
+    }
   }
 }
 
@@ -193,23 +244,7 @@ function runSmokeTier(hash) {
   const stack = url ? ["--mcp-url", url, "--telemetry-env", telemetryEnv] : []
   const lock = join(bench(), "smoke", `${hash}.lock`)
   mkdirSync(dirname(lock), { recursive: true })
-  try {
-    writeFileSync(lock, `${process.pid}\n`, { flag: "wx" })
-  } catch {
-    const owner = Number(readFileSync(lock, "utf8"))
-    let alive = true
-    try {
-      process.kill(owner, 0)
-    } catch {
-      alive = false
-    }
-    if (alive)
-      throw new Error(
-        `Another smoke run of the tool surface ${hash.slice(0, 12)} runs (process ${owner}). Run the check again when it ends: it then reads that verdict.`,
-      )
-    // The run that held the lock stopped: take it over.
-    writeFileSync(lock, `${process.pid}\n`)
-  }
+  lockSmoke(lock, hash)
   try {
     // The run that held the lock may have written the verdict.
     if (existsSync(smokeVerdictPath(hash))) return null

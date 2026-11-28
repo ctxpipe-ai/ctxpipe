@@ -592,6 +592,20 @@ test("the OrgBench smoke check runs the smoke tier when the tool surface has no 
     const [noStackKey] = records(run({ ORGBENCH_API_KEY: "" }))
     assert.match(noStackKey.message, /a key of the stack/)
     assert.deepEqual(harborRuns(), [])
+    // A lock of a live process: the check fails and spends nothing.
+    const lock = join(bench, "smoke", `${surface.hash}.lock`)
+    mkdirSync(dirname(lock), { recursive: true })
+    writeFileSync(lock, `${process.pid}\n`)
+    const [busy] = records(run())
+    assert.match(busy.message, /Another smoke run/)
+    assert.deepEqual(harborRuns(), [])
+    // A lock of a process that stopped is taken over.
+    const stopped = spawnSync(
+      process.execPath,
+      ["-e", "console.log(process.pid)"],
+      { encoding: "utf8" },
+    ).stdout.trim()
+    writeFileSync(lock, `${stopped}\n`)
     // On a host, a missing verdict runs the smoke tier, which writes it.
     const [first] = records(run())
     assert.equal(first.status, "passed", first.message)
