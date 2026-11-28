@@ -1,4 +1,4 @@
-import type { RelatedInput } from "../domain/workspaces/related-ranking.js"
+import type { RelatedInput } from "../domain/workspaces/related-results.js"
 import { planeModelsReachable } from "../knowledge-plane/model-settings.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { CallOrg } from "../mcp/framework/tool-org.js"

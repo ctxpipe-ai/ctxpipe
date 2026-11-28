@@ -94,6 +94,5 @@ export function openrouterModelProvider(
 
   return {
     chat: openAiHostAdapter(opts, "openrouter", baseURL, fetchFn, modelKwargs),
-    fetch: fetchFn,
   }
 }

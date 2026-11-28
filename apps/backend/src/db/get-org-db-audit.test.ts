@@ -7,11 +7,7 @@ import { describe, expect, it } from "vitest"
 const SRC = fileURLToPath(new URL("..", import.meta.url))
 
 /** Production modules allowed to call getOrgDb() without wrapping themselves. */
-const ALLOWLIST = new Set([
-  "db/client.ts",
-  "db/org-sql.ts",
-  "scripts/reprojectClaimsToGraph.ts",
-])
+const ALLOWLIST = new Set(["db/client.ts", "db/org-sql.ts"])
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {

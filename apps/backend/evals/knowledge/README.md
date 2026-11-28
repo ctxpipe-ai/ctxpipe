@@ -149,7 +149,7 @@ It writes `targets.json` (the input of `run`) to `--out`, and `hydrate.json` (th
 bun --env-file=.env.local evals/knowledge/cli.ts run \
   --dataset DATASET.json --targets TARGETS.json --out "$TMPDIR/knowledge-eval/RUN" \
   [--split dev|holdout] [--cap-usd 5] [--set keepAt=0.6] [--kept KEPT/report.json] \
-  --baseline-from KEPT [--reuse-from KEPT]
+  [--baseline-from KEPT] [--reuse-from KEPT]
 ```
 
 `TARGETS.json` gives the Workspace of each fixture id in this database:
@@ -325,7 +325,6 @@ Before the first org leaves `off`, this command confirms with real calls that Op
 | `vision-control-without-zdr` | The vision request of the client, sent to a vision model with no ZDR endpoint (`google/gemini-2.5-flash-lite`) and with `zdr: false`, gets HTTP 200. |
 | `vision-refused-without-zdr-endpoint` | The same request with `zdr: true` gets HTTP 404 with a no-endpoint error. This proves that the vision request enforces `zdr`. |
 | `chat <model>` | One fixed question through the real chat client (`getModel`) for each chat model in use: the model of each tier (tiers with the same model share one call) and the fixed model of the commit subjects. Each model goes out alone, with no fallback model. It gets HTTP 200 from a provider of the allowlist. |
-| `embedding-current-stack` | One fixed question through `generateEmbeddings` (the embedding model of the current stack) gets HTTP 200 and one vector from a provider of the allowlist. |
 | `allowlist-control-without-only` | The question request of the plane client, sent to an embedding model whose only ZDR endpoint is outside the allowlist (`qwen/qwen3-embedding-4b`, DeepInfra) with no `only` field, gets HTTP 200 from a provider outside the list. |
 | `allowlist-refused-outside-list` | The same request with the allowlist gets HTTP 404 with a no-endpoint error. The two requests differ only in `only`, so this proves that OpenRouter applies the allowlist with ZDR and fallback. |
 | `provider-allowlist` | The allowlist is set, and each slug is on the OpenRouter provider list (`GET /api/v1/providers`). The probe maps each slug to the provider name that an answer gives. |

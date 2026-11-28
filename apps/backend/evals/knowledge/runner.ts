@@ -37,9 +37,10 @@ import {
 
 /*
  * One eval run (ADR-069 decision 7): each question of the dataset, through
- * both arms, through the plane reader of the tools (`planeKnowledgeReader`). Both arms get
- * the same Workspace, at the frozen SHA of the corpus, the same question and
- * the same request, so the comparison is fair.
+ * the plane reader of the tools (`planeKnowledgeReader`). The baseline arm
+ * comes only from the stored answers of an earlier run, which got the same
+ * Workspace, at the frozen SHA of the corpus, the same question and the same
+ * request, so the comparison is fair.
  *
  * The agent-task level of ADR-069 decision 6 (CTX-1117) comes later. It
  * reads the answers of `answers.jsonl`, or it adds one more step to `ask`.

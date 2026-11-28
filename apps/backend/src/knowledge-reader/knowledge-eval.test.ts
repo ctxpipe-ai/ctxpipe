@@ -975,6 +975,48 @@ describe("a run with a failed call", () => {
   })
 })
 
+describe("a run with a stored baseline that stops before a plane answer", () => {
+  it("does not count a question that has only the stored baseline answer", async () => {
+    const dataset = await readDataset(datasetFile)
+    const [first] = dataset.questions
+    if (!first) throw new Error("The example has no question.")
+    const answer = (arm: "legacy" | "plane", question: string) => ({
+      arm,
+      question,
+      search: { refs: [], scores: [], latencyMs: 10 },
+      calls: {
+        jev: 1,
+        jevQuestions: 1,
+        embedding: 1,
+        costUsd: 0.001,
+        missing: 0,
+        failed: 0,
+        unrecorded: 0,
+        hedged: 0,
+      },
+    })
+    const report = buildReport({
+      manifest: {
+        datasetVersion: dataset.version,
+        splits: ["dev", "holdout"],
+        now: "2026-11-20T00:00:00.000Z",
+        settings: {},
+        loop: { ...ORCHESTRATOR_DEFAULTS },
+        mode: "live",
+        capUsd: 1,
+        spentUsd: 1,
+        stopped: true,
+      },
+      dataset: { ...dataset, questions: [first] },
+      // The spend cap stopped the first plane query, after the stored
+      // answer of the question.
+      answers: [answer("legacy", first.id)],
+      kept: null,
+    })
+    expect(report.incomplete).toEqual([first.id])
+  })
+})
+
 describe("the product time budget", () => {
   it("counts and lists each answer of a live run that is over the budget of the product", async () => {
     const dataset = await readDataset(datasetFile)

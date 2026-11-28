@@ -17,7 +17,6 @@ import {
 } from "../../src/retrieval/embeddings/textEmbeddings.js"
 import { decideNoul, JEV_MODEL } from "../../src/retrieval/jev/client.js"
 import {
-  generateEmbeddings,
   getModel,
   modelCallSettings,
 } from "../../src/retrieval/services/modelProvider.js"
@@ -441,12 +440,11 @@ async function probeChecks(
     ),
   )
 
-  // The other models in use (ADR-070): each chat model of the tiers, the
-  // fixed model of the commit subjects, and the embedding model of the
-  // current stack, through the real clients. Each chat model goes out alone,
-  // with no fallback model, so that a fallback cannot hide a model with no
-  // endpoint at an allowed provider. The answer must name a provider of the
-  // allowlist.
+  // The other models in use (ADR-070): each chat model of the tiers and the
+  // fixed model of the commit subjects, through the real clients. Each chat
+  // model goes out alone, with no fallback model, so that a fallback cannot
+  // hide a model with no endpoint at an allowed provider. The answer must
+  // name a provider of the allowlist.
   const chatModels = new Map<string, string[]>()
   const use = (model: string, by: string) =>
     chatModels.set(model, [...(chatModels.get(model) ?? []), by])
@@ -469,17 +467,6 @@ async function probeChecks(
       `HTTP 200 from ${model} with no fallback model (${uses.join(", ")})${onList.text}`,
     )
   }
-  const legacy = await observe(calls, () =>
-    generateEmbeddings(["Which squares of the checkerboard are red?"]),
-  )
-  check(
-    "embedding-current-stack",
-    legacy,
-    legacy.status === 200 &&
-      legacy.result?.length === 1 &&
-      onList.has(legacy.provider),
-    `HTTP 200 and one vector from the embedding model of the current stack${onList.text}`,
-  )
 
   // The allowlist proof: the query request of the plane client, sent to a
   // model with ZDR endpoints only outside the allowlist. With no `only`

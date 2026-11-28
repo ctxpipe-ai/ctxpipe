@@ -49,7 +49,7 @@ import { ORCHESTRATOR_DEFAULTS } from "./orchestrator.js"
 import { planeKnowledgeReader } from "./plane-reader.js"
 
 /*
- * The knowledge reader seam (ADR-069 decision 9) on the knowledge plane,
+ * The plane reader (`planeKnowledgeReader`), the only knowledge reader,
  * through the MCP tools: real Postgres and ClickHouse; msw for Jev and the
  * embedding endpoint.
  */
@@ -695,7 +695,7 @@ function shapeOf(value: unknown, omit = ["cursor"]): unknown {
   return typeof value
 }
 
-describe("the knowledge reader seam", () => {
+describe("the plane reader through the MCP tools", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     vi.useFakeTimers({ now: clock, toFake: ["Date"] })

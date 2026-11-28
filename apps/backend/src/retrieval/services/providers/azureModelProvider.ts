@@ -26,6 +26,5 @@ export function azureModelProvider(opts: ProviderCallOpts): ProviderCallResult {
   const fetchFn = azureFetch(opts.apiKey)
   return {
     chat: openAiHostAdapter(opts, "azure", baseURL, fetchFn, modelKwargs),
-    fetch: fetchFn,
   }
 }

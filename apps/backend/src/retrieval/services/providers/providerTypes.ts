@@ -9,7 +9,7 @@ export type ModelProviderKind =
 
 export type ModelTier = "fast" | "medium" | "high"
 
-/** HTTP transport for chat and embeddings. */
+/** HTTP transport for chat. */
 export type OpenAiCompatibleFetch = (
   input: string | URL | Request,
   init?: RequestInit,
@@ -19,15 +19,14 @@ export type ProviderCallEnv = Record<string, string | undefined>
 
 /**
  * Uniform inputs for provider adapters. Tier builds `[primary, ...fallbacks]` in
- * central code; each adapter uses `models[0]` for chat (and embeddings when
- * only one id is passed).
+ * central code; each adapter uses `models[0]` for chat.
  */
 export type ProviderCallOpts = {
   models: string[]
   modelParams?: ModelParams
   apiKey: string
   env: ProviderCallEnv
-  /** Passed into chat model constructors; omit or `undefined` for embeddings. */
+  /** Passed into chat model constructors. */
   temperature?: number
   /** Legacy transport setting. Host calls always use a single response. */
   streaming?: boolean
@@ -39,7 +38,4 @@ export type ProviderCallOpts = {
 
 export type ProviderCallResult = {
   chat: HostTextAdapter
-  fetch: OpenAiCompatibleFetch
-  /** Native embedding path when the provider does not use OpenAI-compatible HTTP. */
-  embed?: (text: string, signal?: AbortSignal) => Promise<number[]>
 }

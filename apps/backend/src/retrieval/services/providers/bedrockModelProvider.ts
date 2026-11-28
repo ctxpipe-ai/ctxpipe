@@ -4,25 +4,12 @@ import {
 } from "@aws-sdk/client-bedrock-runtime"
 
 import { bedrockConverseInput, withBedrockClient } from "./bedrockConverse.js"
-import { invokeBedrockEmbedding } from "./bedrockEmbeddings.js"
 import {
   HostTextAdapter,
   messageText,
   STRUCTURED_OUTPUT_TOOL,
 } from "./hostTextAdapter.js"
-import type {
-  OpenAiCompatibleFetch,
-  ProviderCallOpts,
-  ProviderCallResult,
-} from "./providerTypes.js"
-
-function bedrockFetchNotSupported(): OpenAiCompatibleFetch {
-  return async () => {
-    throw new Error(
-      "Bedrock HTTP fetch is not supported; use native Bedrock SDK paths",
-    )
-  }
-}
+import type { ProviderCallOpts, ProviderCallResult } from "./providerTypes.js"
 
 export function bedrockModelProvider(
   opts: ProviderCallOpts,
@@ -91,10 +78,5 @@ export function bedrockModelProvider(
           : undefined,
       }
     }),
-    fetch: bedrockFetchNotSupported(),
-    embed: async (text: string, signal?: AbortSignal) => {
-      const modelId = opts.models[0] ?? ""
-      return invokeBedrockEmbedding(text, modelId, opts.env, signal)
-    },
   }
 }

@@ -321,9 +321,10 @@ You do not do a step for this.
 2. The worker runs these index runs. Each run reads the files of the
    Workspace, embeds them, and writes them to ClickHouse.
 3. When the run of a Workspace is complete, chat and MCP read that Workspace
-   from the new knowledge store. Until then, the old knowledge store answers.
-   From 4.0.0, there is no old knowledge store: until then, the knowledge
-   tools give `workspace_not_ready`.
+   from the new knowledge store. Before 4.0.0, the old knowledge store
+   answers for a Workspace until its run is complete. From 4.0.0, there is
+   no old knowledge store: until the run is complete, the knowledge tools
+   give `workspace_not_ready`.
 
 On our hosted service, the first index run of a Workspace took about
 3 minutes at the median, and up to about 30 minutes for a large Workspace. The

@@ -16,7 +16,7 @@ import {
   type RelatedResult,
   round,
   unknownRefError,
-} from "../domain/workspaces/related-ranking.js"
+} from "../domain/workspaces/related-results.js"
 import {
   type WorkspaceGraphPayload,
   workspaceGraphFromSignals,

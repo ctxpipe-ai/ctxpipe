@@ -70,6 +70,5 @@ export function openAILikeModelProvider(
 
   return {
     chat: openAiHostAdapter(opts, "openai-like", baseURL, fetchFn, modelKwargs),
-    fetch: fetchFn,
   }
 }

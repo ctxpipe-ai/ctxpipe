@@ -3,7 +3,7 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 
 import { RELEVANCE_INTENTS } from "../../domain/workspaces/graph-relevance.js"
-import type { Ranking } from "../../domain/workspaces/related-ranking.js"
+import type { Ranking } from "../../domain/workspaces/related-results.js"
 import { SOURCE_TYPES } from "../../knowledge-plane/rows.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import { planeKnowledgeReader } from "../../knowledge-reader/plane-reader.js"
@@ -219,7 +219,7 @@ export const getRelatedTool = defineMcpReadTool({
   name: "get_related",
   title: "Get related knowledge",
   description:
-    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query,: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query. Each intent walks its own edges first and puts its answer kinds first; with few results, a second walk follows all edges. No walk of all edges follows FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
+    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query. Each intent walks its own edges first and puts its answer kinds first; with few results, a second walk follows all edges. No walk of all edges follows FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
   org: "required",
   inputShape: getRelatedInputShape,
   outputSchema: z.object({

@@ -360,7 +360,9 @@ function graphNeighborsTool(input: ChatGraphTool): WorkspaceChatTanstackTool {
 
 /**
  * Knowledge that the plane does not serve yet (`workspace_not_ready`) gives
- * the model a retry message, not an error.
+ * the model a message, not an error. The message keeps the cause of the
+ * error: a build that is still running, or model settings of the install
+ * that cannot serve the plane.
  */
 async function whenKnowledgeReady<T>(
   read: () => Promise<T>,
@@ -368,11 +370,10 @@ async function whenKnowledgeReady<T>(
   try {
     return await read()
   } catch (error) {
-    if (!isKnowledgeNotReady(error)) throw error
+    if (!isKnowledgeNotReady(error) || !(error instanceof Error)) throw error
     return {
-      error: "knowledge_building",
-      message:
-        "The Workspace knowledge is being built. Use the other tools now, and try the knowledge tools again in a few minutes.",
+      error: "knowledge_not_ready",
+      message: `${error.message} Use the other tools now.`,
     }
   }
 }
