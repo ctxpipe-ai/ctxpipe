@@ -172,6 +172,7 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
             renameFromUrls,
             renameToRepository: to,
             renameRepositoryId: rename.repositoryId,
+            renameConnectionId: target.connectionId,
           },
           {
             error: (error) =>

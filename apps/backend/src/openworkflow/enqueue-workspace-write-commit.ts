@@ -533,6 +533,7 @@ export async function enqueueWriteJob(
           renameFromUrls: input.renameFromUrls,
           renameToRepository: input.renameToRepository,
           renameRepositoryId: input.renameRepositoryId,
+          renameConnectionId: input.renameConnectionId,
         })
         // The row keeps the rename before the commit can land, so that the
         // projection of that commit finds it (CTX-1752).
@@ -545,6 +546,7 @@ export async function enqueueWriteJob(
             fromUrls: command.renameFromUrls,
             toRepository: command.renameToRepository,
             repositoryId: command.renameRepositoryId,
+            connectionId: command.renameConnectionId,
           },
         })
         bound = true

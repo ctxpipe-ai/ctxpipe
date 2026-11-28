@@ -345,6 +345,11 @@ export const workspaceWriteJobs = pgTable.withRLS(
       renameToRepository?: string
       /** The GitHub id of the renamed repository. */
       renameRepositoryId?: number
+      /** The GitHub connection of the installation that sent the webhook. */
+      renameConnectionId?: string
+      /** The old URLs and the new name that the plan applied. */
+      renameAppliedFromUrls?: string[]
+      renameAppliedToRepository?: string
       /** Why the job failed, when it failed for a known reason. */
       failureReason?: string
       displayName?: string

@@ -563,6 +563,7 @@ export async function persistBoundWriteJob(input: {
     fromUrls: readonly string[]
     toRepository: string
     repositoryId: number
+    connectionId: string
   }
   displayName?: string
   previousSha?: string
@@ -593,6 +594,7 @@ export async function persistBoundWriteJob(input: {
             renameFromUrls: [...input.rename.fromUrls],
             renameToRepository: input.rename.toRepository,
             renameRepositoryId: input.rename.repositoryId,
+            renameConnectionId: input.rename.connectionId,
           }
         : {}),
       jobWorkspaceUrl: input.revision.remote.url,
@@ -648,7 +650,8 @@ export async function persistBoundWriteJob(input: {
         input.rename && [...input.rename.fromUrls],
       ) ||
       row.payload?.renameToRepository !== input.rename?.toRepository ||
-      row.payload?.renameRepositoryId !== input.rename?.repositoryId
+      row.payload?.renameRepositoryId !== input.rename?.repositoryId ||
+      row.payload?.renameConnectionId !== input.rename?.connectionId
     )
       throw new Error("Write job id belongs to a different file command")
     if (!input.workflowRunId && row.payload?.revision) {
@@ -930,11 +933,17 @@ export async function listGithubRepositoryRenames(input: {
       )
       .orderBy(workspaceWriteJobs.createdAt, workspaceWriteJobs.id),
   )
+  // A job that planned has the names that it applied; a pending job has the
+  // names of its admission.
   return rows.flatMap(({ workspaceId, payload }) => {
-    const to = payload?.renameToRepository
+    const to = payload?.renameAppliedToRepository ?? payload?.renameToRepository
     if (!to) return []
     const toUrl = normalizeWorkspaceRepositoryUrl(`https://github.com/${to}`)
-    return (payload.renameFromUrls ?? []).map((fromUrl) => ({
+    return (
+      payload?.renameAppliedFromUrls ??
+      payload?.renameFromUrls ??
+      []
+    ).map((fromUrl) => ({
       workspaceId,
       fromUrl: normalizeWorkspaceRepositoryUrl(fromUrl),
       toUrl,
@@ -943,32 +952,32 @@ export async function listGithubRepositoryRenames(input: {
 }
 
 /**
- * True when a newer `github_repository_rename` job of the same repository
- * exists for the Workspace, and did not fail (CTX-1752). GitHub gave that job
- * a newer current name, so the older job changes nothing: else a job of an
- * old rename that runs last moves the source to an obsolete name.
+ * Record on a `github_repository_rename` job the old URLs and the new name
+ * that its plan applies (CTX-1752). GitHub gave them when the plan ran, so
+ * they can differ from the names at admission. The step that plans records
+ * them before its commit, so that a projection of the commit finds them.
  */
-export async function hasNewerGithubRepositoryRename(input: {
-  orgId: string
-  workspaceId: string
-  jobId: string
-  repositoryId: number
-}): Promise<boolean> {
-  const [row] = await withOrgDbContext(input.orgId, (db) =>
-    db
-      .select({ id: workspaceWriteJobs.id })
-      .from(workspaceWriteJobs)
+export async function recordGithubRepositoryRenameApplied(
+  jobId: string,
+  applied: { fromUrls: readonly string[]; toRepository: string },
+): Promise<void> {
+  await orgSql(() =>
+    getOrgDb()
+      .update(workspaceWriteJobs)
+      .set({
+        payload: sql`coalesce(${workspaceWriteJobs.payload}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            renameAppliedFromUrls: [...applied.fromUrls],
+            renameAppliedToRepository: applied.toRepository,
+          },
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
       .where(
         and(
-          eq(workspaceWriteJobs.workspaceId, input.workspaceId),
+          eq(workspaceWriteJobs.id, jobId),
           eq(workspaceWriteJobs.kind, "github_repository_rename"),
-          ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.failed),
-          ne(workspaceWriteJobs.id, input.jobId),
-          sql`${workspaceWriteJobs.payload}->>'renameRepositoryId' = ${String(input.repositoryId)}`,
-          sql`(${workspaceWriteJobs.createdAt}, ${workspaceWriteJobs.id}) > (select created_at, id from workspace_write_jobs where id = ${input.jobId})`,
         ),
-      )
-      .limit(1),
+      ),
   )
-  return row !== undefined
 }

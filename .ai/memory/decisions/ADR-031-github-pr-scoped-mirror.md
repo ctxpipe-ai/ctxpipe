@@ -12,9 +12,9 @@ moves its mirrors to the new name:
 - **Trigger:** the `repository` webhook with the action `renamed` or
   `transferred`. The fan-out finds each Workspace of the installation's orgs
   whose linked repositories hold the old name. GitHub must confirm the
-  rename and give the current name (ADR-050, revision 2026-11-29, decision
-  3). Then one `github_repository_rename` host write job starts for each
-  Workspace, to the current name.
+  rename (ADR-050, revision 2026-11-29, decision 3). Then one
+  `github_repository_rename` host write job starts for each Workspace. Its
+  plan asks GitHub again, and renames to the current name.
 - **One commit:** the job moves `github/pulls/<old>/` and
   `github/issues/<old>/` to the new name, and changes the `repository` value
   of the source file of the repository (ADR-050, revision 2026-11-29), in one

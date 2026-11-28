@@ -771,8 +771,23 @@ it("follows the last rename when a repository gets its old name back before the 
     })
     expect(jobs).toHaveLength(2)
     await context.waitFor(jobs)
-    // The first job is older than the second, so it changes nothing.
-    expect(context.tip()).toBe(base)
+    // Each job renames to the current name, so the source stays. The
+    // mirrors under the middle name go back to the current name.
+    expect(context.show(SOURCE)).toBe(
+      sourceFile("fixture/billing", context.f.connectionId).trimEnd(),
+    )
+    expect(
+      context.git("diff", "--name-status", base, "refs/heads/main"),
+    ).not.toMatch(/sources\//)
+    const tree = context.git(
+      "ls-tree",
+      "-r",
+      "--name-only",
+      "refs/heads/main",
+      `${ROOT}/github/`,
+    )
+    expect(tree).not.toMatch(/fixture\/invoicing\//)
+    expect(tree).toMatch(/fixture\/billing\/4--14\.md/)
   })
 })
 
@@ -813,7 +828,7 @@ it("does not rewrite a source of a repository that reuses an old name", async ()
   })
 })
 
-it("does not change a source whose repository value is a YAML anchor", async () => {
+it("keeps the value of an alias of the repository value", async () => {
   await withRenameFixture(
     {
       billing: "fixture/billing",
@@ -834,8 +849,12 @@ it("does not change a source whose repository value is a YAML anchor", async () 
           { current: "fixture/invoicing", redirects: ["fixture/billing"] },
         ),
       ).toHaveLength(1)
-      // The edit would change `ref` too, so the job changes nothing.
-      expect(context.tip()).toBe(base)
+      expect(context.tip()).not.toBe(base)
+      // Only `repository` changes: the alias becomes a copy of the old value.
+      // The anchor stays on the new value, and nothing refers to it.
+      expect(context.show(SOURCE)).toBe(
+        `---\nprovider: github\nconnection: "${context.f.connectionId}"\nrepository: &name fixture/invoicing\nref: fixture/billing\n---`,
+      )
     },
   )
 })

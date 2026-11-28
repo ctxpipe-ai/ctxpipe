@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from "node:util"
 
-import type { parseDocument } from "yaml"
+import { type Alias, type Node, type parseDocument, visit } from "yaml"
 
 import type { GitFileChange } from "../../services/git/file-change.js"
 import {
@@ -16,7 +16,10 @@ import {
 import { parseSourceFile } from "../workspace-sources/source-file-text.js"
 import { readSourcesTree } from "../workspace-sources/source-tree.js"
 import { listGithubMirrorFiles } from "./github-mirror-paths.js"
-import { updateKnowledgeMetadata } from "./knowledge-metadata.js"
+import {
+  materializeMetadataAlias,
+  updateKnowledgeMetadata,
+} from "./knowledge-metadata.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
 import { documentTimes } from "./source-time.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
@@ -33,8 +36,9 @@ type FrontMatter = ReturnType<typeof parseDocument>
  *    gets the new `repository` value. Its path, its connection, its
  *    other keys, and its body stay. A GitHub name is unique, so the old name
  *    is the same repository for each connection.
- * 2. When a source file changed, each pull request and issue mirror file of
- *    the old repository moves to the folder of the new name. The match of
+ * 2. When a source file changed, or a source names the new name already,
+ *    each pull request and issue mirror file of an old name moves to the
+ *    folder of the new name. The match of
  *    the old folder ignores case. A moved file gets the new `repository` and
  *    `url` in its front matter.
  * 3. When the new folder has a file with the same name already, the copy
@@ -74,6 +78,8 @@ export async function planGithubRepositoryRename(input: {
     return { files: [], deletePaths: [] }
 
   const files: GitFileChange[] = []
+  // A source names the current name already: an earlier job renamed it.
+  let renamedBefore = false
   const { sourceFiles } = await readSourcesTree(input.pack, input.read)
   for (const file of sourceFiles) {
     if (!file.path.startsWith("sources/github/") || file.text === undefined)
@@ -81,12 +87,23 @@ export async function planGithubRepositoryRename(input: {
     const parsed = parseSourceFile(file.path, file.text)
     if (!parsed.ok || parsed.source.provider !== "github") continue
     const [named, ...more] = githubRepositoryUrls(parsed.source)
+    if (named === toUrl && !more.length) renamedBefore = true
     if (!named || more.length || !fromUrls.has(named)) continue
-    const content = withFrontMatter(file.text, (document) =>
-      document.set("repository", input.toRepository),
-    )
-    // Only `repository` may change: a YAML anchor can share its value with
-    // another key, and the edit must not change that key too.
+    const content = withFrontMatter(file.text, (document) => {
+      // An alias of the old value (for example `ref: *name`) keeps that
+      // value: it becomes a copy before the change.
+      const old = document.get("repository", true)
+      const copies = new Map<Alias, Node>()
+      visit(document, {
+        Alias: (_key, alias) => {
+          if (alias.resolve(document) === old)
+            copies.set(alias, materializeMetadataAlias(document, alias))
+        },
+      })
+      visit(document, { Alias: (_key, alias) => copies.get(alias) })
+      document.set("repository", input.toRepository)
+    })
+    // Only `repository` may change: check it on the parsed result.
     const after = content === null ? null : parseSourceFile(file.path, content)
     if (
       after?.ok &&
@@ -101,7 +118,8 @@ export async function planGithubRepositoryRename(input: {
     )
       files.push({ path: file.path, content: content ?? "" })
   }
-  if (!files.length) return { files: [], deletePaths: [] }
+  // The mirrors of an old name move only when a source follows the rename.
+  if (!files.length && !renamedBefore) return { files: [], deletePaths: [] }
 
   // Each target path of the new folder, with every copy that goes to it.
   const mirrors = (await listGithubMirrorFiles(input.pack, input.read)).filter(
