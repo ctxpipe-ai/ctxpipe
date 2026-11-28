@@ -432,8 +432,21 @@ it(
       const base = (await projected(f)).graph.marker
       await commit(f, { write: { "doc-02.md": "# Doc 2\nChanged.\n" } })
       await f.resolveRevision(true)
-      // The graph store refuses each connection during this run.
-      vi.stubEnv("GRAPH_DB_URI", "redis://127.0.0.1:1")
+      // The graph store refuses each graph command during this run: the run
+      // connects as a user that may only open the connection. A refused
+      // port cannot stand in: under MSW 3 a client that waits for "connect"
+      // gets it also for a port that refuses, and the client never settles.
+      const admin = await FalkorDB.connect({ url: process.env.GRAPH_DB_URI })
+      const store = await admin.connection
+      await store.sendCommand(
+        "ACL SETUSER graph-refused on nopass ~* -@all +@connection +info".split(
+          " ",
+        ),
+      )
+      const refused = new URL(process.env.GRAPH_DB_URI ?? "")
+      refused.username = "graph-refused"
+      refused.password = "unused"
+      vi.stubEnv("GRAPH_DB_URI", refused.href)
       await closeGraphDb()
       let failed: HydrateResult
       try {
@@ -441,6 +454,8 @@ it(
       } finally {
         vi.unstubAllEnvs()
         await closeGraphDb()
+        await store.sendCommand(["ACL", "DELUSER", "graph-refused"])
+        await admin.close()
       }
       expect(failed).toMatchObject({
         hydrated: true,
