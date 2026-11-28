@@ -154,12 +154,13 @@ def grade(gold: dict, text: str) -> dict:
         if grader == "file-set-f1":
             named = file_items(scope, gold["repos"], listed is not None)
             # A path with no known repository can still start with the
-            # repository name (`zulip/web/src/x.ts`, or `zulip/web:src/x.ts`).
+            # repository name (`zulip/web/src/x.ts`, or `zulip/web:src/x.ts`),
+            # or name a folder as its repository (`starlight_help:src/x.mdx`).
             matched = {
                 item for item in gold_items
                 if any(
                     path == item.split(":", 1)[1] and repo in (None, item.split(":", 1)[0])
-                    or repo is None and path.replace(":", "/") == item.replace(":", "/", 1)
+                    or repo is None and path.replace(":", "/") in (item.replace(":", "/", 1), item.split(":", 1)[1])
                     for repo, path in named
                 )
             }

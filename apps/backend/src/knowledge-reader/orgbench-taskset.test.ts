@@ -93,6 +93,9 @@ describe("the verifier of an OrgBench task", () => {
     const one = { ...files, items: ["zulip:web/src/drafts.ts"] }
     expect(grade(one, "## Files\nzulip/web:src/drafts.ts\n").reward).toBe(1)
     expect(grade(one, "## Files\n- zulip/web/src/drafts.ts\n").reward).toBe(1)
+    // An ORACLE run of v2 wrote the first folder as the repository.
+    expect(grade(one, "## Files\nweb:src/drafts.ts\n").reward).toBe(1)
+    expect(grade(one, "## Files\nother:src/drafts.ts\n").reward).toBe(0)
     // A Markdown link with a line anchor names the file.
     expect(
       grade(

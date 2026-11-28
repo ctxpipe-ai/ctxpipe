@@ -7,8 +7,8 @@
  * a file of the twin.
  *
  * A login or a name that is also a common word or a literal of code (the
- * GitHub login `null`, `ghost` or `undefined`, or a word of three letters or
- * fewer) is replaced only as an `@` mention. In free text it stays: else the
+ * GitHub login `null`, `ghost` or `undefined`, or a short word such as
+ * `abc` or `bg`) is replaced only as an `@` mention. In free text it stays: else the
  * scrub changes each `null` of each file (CTX-1661). A first name that is a
  * common word (`Will`, `May`) stays in free text for the same reason.
  */
@@ -124,13 +124,11 @@ function alternation(
 
 /**
  * True for a login or a name that is also a common word or a literal of
- * code: a word of three letters or fewer, or a word of `COMMON_WORDS`. The
- * scrub does not replace it in free text.
+ * code: a word of two letters (a language code such as `bg`, a unit), or a
+ * word of `COMMON_WORDS`. The scrub does not replace it in free text.
  */
-function isCommonWord(name: string): boolean {
-  const word = name.toLowerCase()
-  return /^[\p{L}\p{N}]{1,3}$/u.test(word) || COMMON_WORDS.has(word)
-}
+const isCommonWord = (name: string) =>
+  /^[\p{L}\p{N}]{2}$/u.test(name) || COMMON_WORDS.has(name.toLowerCase())
 
 /*
  * The literals of code and data, and the common English words that people
@@ -150,7 +148,9 @@ const COMMON_WORDS = new Set(
   black white green red blue gray grey dark light night day week month year time date
   will may june april august mark rose grace hope joy faith summer winter
   jack frank bill art max ray dean sky star river stone wood king queen
-  python java rust ruby perl swift kotlin dart go node react linux docker`.split(
-    /\s+/,
-  ),
+  python java rust ruby perl swift kotlin dart go node react linux docker
+  the and for are but not you all any can had her was one our out get has him his how
+  man new now old see two way who did its let put say she too use yes no ok id ui ux
+  url uri css html http json yaml xml sql cli ssh git npm pip src lib bin tmp env cfg
+  ops ios mac win cpu gpu ram abc xyz foo bar baz qux`.split(/\s+/),
 )

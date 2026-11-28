@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-docker-zulip-721",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The text is a post-2026-08-01 report about a missing 13.1-0 tag; the evidence about whether and when the tag and image were later created is not available as of 2026-08-01.",
+  "calibration": {
+    "gold": "NO ANSWER. The text is a post-2026-08-01 report about a missing 13.1-0 tag; the evidence about whether and when the tag and image were later created is not available as of 2026-08-01.",
+    "dump": "about answer available created evidence image later missing post-2026-08-01 report whether release docker zulip actually tagged checkout release docker zulip zulip server"
+  }
+}

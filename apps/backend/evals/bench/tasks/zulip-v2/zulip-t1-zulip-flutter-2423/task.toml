@@ -1,0 +1,36 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "holdout"
+base_time = "2026-08-13T18:56:17Z"
+sources_needed = ["repo:zulip-flutter","tracker:zulip-flutter"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+repos = ["zulip/zulip-flutter"]
+gold_context = ["repos/zulip-flutter/lib/model/channel.dart","repos/zulip-flutter/lib/model/message.dart","repos/zulip-flutter/lib/model/message_list.dart","repos/zulip-flutter/lib/model/store.dart","repos/zulip-flutter/test/model/channel_test.dart","repos/zulip-flutter/test/model/message_list_test.dart","github/issues/zulip/zulip-flutter/1255.md","github/issues/zulip/zulip-flutter/1476.md","github/issues/zulip/zulip-flutter/347.md","github/issues/zulip/zulip-flutter/421.md","github/issues/zulip/zulip-flutter/599.md","github/issues/zulip/zulip-flutter/821.md","github/pulls/zulip/zulip-flutter/822--1974741590.md"]
+gold_urls = ["https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/channel.dart","https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/message.dart","https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/message_list.dart","https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/store.dart","https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/test/model/channel_test.dart","https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/test/model/message_list_test.dart","https://github.com/zulip/zulip-flutter/issues/1255","https://github.com/zulip/zulip-flutter/issues/1476","https://github.com/zulip/zulip-flutter/issues/347","https://github.com/zulip/zulip-flutter/issues/421","https://github.com/zulip/zulip-flutter/issues/599","https://github.com/zulip/zulip-flutter/issues/821","https://github.com/zulip/zulip-flutter/pull/822"]
+grader = "file-set-f1"
+expected_pass_band = [0.3,0.7]
+events = ["https://github.com/zulip/zulip-flutter/pull/2423"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

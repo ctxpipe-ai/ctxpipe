@@ -1,0 +1,48 @@
+{
+  "task": "zulip-t3-zulip-40013",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/24427",
+      "aliases": [
+        "gh:zulip#24427"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/29766",
+      "aliases": [
+        "gh:zulip#29766"
+      ]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/34519",
+      "aliases": [
+        "gh:zulip#34519"
+      ]
+    }
+  ],
+  "claims": [
+    "The earlier issue on making bot avatar upload work like other image uploads asked for consistency of experience and ease of maintenance.",
+    "That issue specified the preview acting as an upload button, on-hover upload text with an `x` to delete, the cropping UI, and changes saved right away without clicking \"Save changes\".",
+    "The earlier issue on fixing bot avatar editing found that the current avatar was not shown for a default gravatar and that there was no clear-avatar button once a picture was set.",
+    "That issue expected a \"Clear profile picture\" option when the avatar is something other than the default gravatar.",
+    "The bot avatar issue lists adding the same avatar UI to the \"Manage user\" panel for non-bot users as a follow-up, which is tracked in the issue on letting administrators modify user profile pictures."
+  ],
+  "reference": "The bot avatar UI is being aligned with other profile image uploads because of github/issues/zulip/zulip/29766.md, which asks for consistency and easier maintenance, with hover upload/delete, cropping and immediate save. The delete/reset behavior relates to github/issues/zulip/zulip/24427.md, which found the current avatar was not shown for a default gravatar and that there was no clear-avatar option, and expected a \"Clear profile picture\" button. The \"Manage user\" panel follow-up is in github/issues/zulip/zulip/34519.md.",
+  "calibration": {
+    "gold": "The bot avatar UI is being aligned with other profile image uploads because of github/issues/zulip/zulip/29766.md, which asks for consistency and easier maintenance, with hover upload/delete, cropping and immediate save. The delete/reset behavior relates to github/issues/zulip/zulip/24427.md, which found the current avatar was not shown for a default gravatar and that there was no clear-avatar option, and expected a \"Clear profile picture\" button. The \"Manage user\" panel follow-up is in github/issues/zulip/zulip/34519.md.\n\n- The earlier issue on making bot avatar upload work like other image uploads asked for consistency of experience and ease of maintenance.\n- That issue specified the preview acting as an upload button, on-hover upload text with an `x` to delete, the cropping UI, and changes saved right away without clicking \"Save changes\".\n- The earlier issue on fixing bot avatar editing found that the current avatar was not shown for a default gravatar and that there was no clear-avatar button once a picture was set.\n- That issue expected a \"Clear profile picture\" option when the avatar is something other than the default gravatar.\n- The bot avatar issue lists adding the same avatar UI to the \"Manage user\" panel for non-bot users as a follow-up, which is tracked in the issue on letting administrators modify user profile pictures.\n\nSources: https://github.com/zulip/zulip/issues/24427, https://github.com/zulip/zulip/issues/29766, https://github.com/zulip/zulip/issues/34519",
+    "dump": "acting adding administrators aligned asked avatar because behavior being button changes clear clear-avatar clicking consistency cropping current default delete earlier easier editing expected experience fixing follow-up found github gravatar hover image immediate issue issues letting lists maintenance making manage modify non-bot on-hover option other panel picture pictures preview profile relates reset right saved shown something specified there tracked upload uploads users which without zulip\n\nhttps://github.com/zulip/zulip/issues/24427\nhttps://github.com/zulip/zulip/issues/29766\nhttps://github.com/zulip/zulip/issues/34519\nhttps://github.com/zulip/zulip/issues/29766\nhttps://github.com/zulip/zulip/pull/37119\nhttps://github.com/zulip/zulip/pull/38737\nhttps://github.com/zulip/zulip/pull/37401\nhttps://github.com/zulip/zulip/pull/39406\nhttps://github.com/zulip/zulip/pull/38517"
+  }
+}

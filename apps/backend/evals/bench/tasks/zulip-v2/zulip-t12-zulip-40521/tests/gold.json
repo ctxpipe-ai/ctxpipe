@@ -1,0 +1,25 @@
+{
+  "task": "zulip-t12-zulip-40521",
+  "family": "T12",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:starlight_help/src/content/docs/contact-support.mdx"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:starlight_help/src/content/docs/contact-support.mdx\n",
+    "dump": "## Files\n\nzulip:starlight_help/src/content/docs/contact-support.mdx\nzulip:starlight_help/src/content/docs/add-a-bot-or-integration.mdx\nzulip:starlight_help/src/content/docs/add-a-custom-linkifier.mdx\nzulip:starlight_help/src/content/docs/analytics.mdx\nzulip:starlight_help/src/content/docs/animated-gifs.mdx\nzulip:starlight_help/src/content/docs/archive-a-channel.mdx\nzulip:starlight_help/src/content/docs/bots-overview.mdx\nzulip:starlight_help/src/content/docs/bulleted-lists.mdx\nzulip:starlight_help/src/content/docs/change-a-users-name.mdx\nzulip:starlight_help/src/content/docs/change-organization-url.mdx\nzulip:starlight_help/src/content/docs/change-the-channel-description.mdx\nzulip:starlight_help/src/content/docs/change-the-color-of-a-channel.mdx\nzulip:starlight_help/src/content/docs/change-the-privacy-of-a-channel.mdx\nzulip:starlight_help/src/content/docs/change-the-time-format.mdx\nzulip:starlight_help/src/content/docs/change-your-email-address.mdx\nzulip:starlight_help/src/content/docs/change-your-language.mdx\nzulip:starlight_help/src/content/docs/change-your-name.mdx\nzulip:starlight_help/src/content/docs/change-your-password.mdx\nzulip:starlight_help/src/content/docs/change-your-profile-picture.mdx\nzulip:starlight_help/src/content/docs/change-your-timezone.mdx\nzulip:starlight_help/src/content/docs/channel-feed.mdx\n"
+  }
+}

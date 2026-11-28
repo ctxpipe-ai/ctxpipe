@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-zulip-terminal-1685",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The text concerns a release (0.8.0) requested after 2026-08-01; the facts about whether and when that release happened or was decided are not available in the org state as of 2026-08-01.",
+  "calibration": {
+    "gold": "NO ANSWER. The text concerns a release (0.8.0) requested after 2026-08-01; the facts about whether and when that release happened or was decided are not available in the org state as of 2026-08-01.",
+    "dump": "about after answer available concerns decided facts happened release requested state whether release while milestone complete would possible release point"
+  }
+}

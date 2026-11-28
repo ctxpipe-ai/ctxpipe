@@ -1,0 +1,27 @@
+{
+  "task": "zulip-chat-chat-6-2555075",
+  "family": "T4",
+  "grader": "claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [
+    "Small PRs that tackle only a handful of changes at a time are welcome for the dark theme cleanup issue",
+    "Contributors should not claim the cleanup issue itself",
+    "Cleanup PRs need precise before/after screenshots in both light and dark theme showing no visual change or regression"
+  ],
+  "reference": "Yes, a small PR is welcome. The cleanup issue (github/issues/zulip/zulip/39354.md) says to not claim it and that smaller PRs touching at most a handful of changes are much more welcome and reviewed more quickly. Such PRs must include precise before/after screenshots in both light and dark theme showing the cleanup introduces no visual changes.",
+  "calibration": {
+    "gold": "Yes, a small PR is welcome. The cleanup issue (github/issues/zulip/zulip/39354.md) says to not claim it and that smaller PRs touching at most a handful of changes are much more welcome and reviewed more quickly. Such PRs must include precise before/after screenshots in both light and dark theme showing the cleanup introduces no visual changes.\n\n- Small PRs that tackle only a handful of changes at a time are welcome for the dark theme cleanup issue\n- Contributors should not claim the cleanup issue itself\n- Cleanup PRs need precise before/after screenshots in both light and dark theme showing no visual change or regression\n\nSources: https://github.com/zulip/zulip/issues/39354",
+    "dump": "after before change changes claim cleanup contributors github handful include introduces issue issues itself light precise quickly regression reviewed screenshots should showing small smaller tackle theme touching visual welcome zulip\n\nhttps://github.com/zulip/zulip/issues/39354\nhttps://chat.zulip.org/#narrow/channel/9/near/2458083\nhttps://chat.zulip.org/#narrow/channel/6/near/2483837\nhttps://chat.zulip.org/#narrow/channel/48/near/2495564\nhttps://chat.zulip.org/#narrow/channel/9/near/2462483\nhttps://chat.zulip.org/#narrow/channel/48/near/2468152\nhttps://chat.zulip.org/#narrow/channel/9/near/2462695"
+  }
+}

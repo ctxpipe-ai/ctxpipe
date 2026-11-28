@@ -1,0 +1,25 @@
+{
+  "task": "zulip-t1-zulip-39905",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:zerver/lib/user_message.py"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:zerver/lib/user_message.py\n",
+    "dump": "## Files\n\nzulip:zerver/lib/user_message.py\nzulip:zerver/lib/__init__.py\nzulip:zerver/lib/addressee.py\nzulip:zerver/lib/alert_words.py\nzulip:zerver/lib/async_utils.py\nzulip:zerver/lib/attachments.py\nzulip:zerver/lib/avatar.py\nzulip:zerver/lib/avatar_hash.py\nzulip:zerver/lib/bot_config.py\nzulip:zerver/lib/bot_lib.py\nzulip:zerver/lib/bot_storage.py\nzulip:zerver/lib/bulk_create.py\nzulip:zerver/lib/cache.py\nzulip:zerver/lib/cache_helpers.py\nzulip:zerver/lib/camo.py\nzulip:zerver/lib/channel_folders.py\nzulip:zerver/lib/compatibility.py\nzulip:zerver/lib/context_managers.py\nzulip:zerver/lib/create_user.py\nzulip:zerver/lib/db.py\nzulip:zerver/lib/db_connections.py\n"
+  }
+}

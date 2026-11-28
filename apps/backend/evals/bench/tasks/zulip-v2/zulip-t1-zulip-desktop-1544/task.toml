@@ -1,0 +1,36 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "dev"
+base_time = "2026-10-30T21:40:51Z"
+sources_needed = ["repo:zulip-desktop","tracker:zulip-desktop"]
+answerable_at_t = true
+lexical_hook = false
+probe_hit = true
+repos = ["zulip/zulip-desktop"]
+gold_context = ["repos/zulip-desktop/app/common/typed-ipc.ts","repos/zulip-desktop/app/main/index.ts","repos/zulip-desktop/app/main/menu.ts","repos/zulip-desktop/app/renderer/js/pages/preference/general-section.ts","repos/zulip-desktop/app/renderer/js/tray.ts","github/issues/zulip/zulip-desktop/1224.md"]
+gold_urls = ["https://github.com/zulip/zulip-desktop/blob/228ac2ba2913e88512dfbcf307a6af7cc9a02b1f/app/common/typed-ipc.ts","https://github.com/zulip/zulip-desktop/blob/228ac2ba2913e88512dfbcf307a6af7cc9a02b1f/app/main/index.ts","https://github.com/zulip/zulip-desktop/blob/228ac2ba2913e88512dfbcf307a6af7cc9a02b1f/app/main/menu.ts","https://github.com/zulip/zulip-desktop/blob/228ac2ba2913e88512dfbcf307a6af7cc9a02b1f/app/renderer/js/pages/preference/general-section.ts","https://github.com/zulip/zulip-desktop/blob/228ac2ba2913e88512dfbcf307a6af7cc9a02b1f/app/renderer/js/tray.ts","https://github.com/zulip/zulip-desktop/issues/1224"]
+grader = "file-set-f1"
+expected_pass_band = [0.3,0.7]
+events = ["https://github.com/zulip/zulip-desktop/pull/1544"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

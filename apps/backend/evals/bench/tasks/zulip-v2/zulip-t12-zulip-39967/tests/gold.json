@@ -1,0 +1,28 @@
+{
+  "task": "zulip-t12-zulip-39967",
+  "family": "T12",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:web/src/desktop_notifications.ts",
+    "zulip:web/src/navbar_alerts.ts",
+    "zulip:web/src/settings_notifications.ts",
+    "zulip:web/tests/navbar_alerts.test.cjs"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:web/src/desktop_notifications.ts\nzulip:web/src/navbar_alerts.ts\nzulip:web/src/settings_notifications.ts\nzulip:web/tests/navbar_alerts.test.cjs\n",
+    "dump": "## Files\n\nzulip:web/src/desktop_notifications.ts\nzulip:web/src/navbar_alerts.ts\nzulip:web/src/settings_notifications.ts\nzulip:web/tests/navbar_alerts.test.cjs\nzulip:web/.browserslistrc\nzulip:web/.gitignore\nzulip:web/babel.config.js\nzulip:web/debug-require-webpack-plugin.ts\nzulip:web/debug-require.cjs\nzulip:web/e2e-tests/lib/common.ts\nzulip:web/generated/README.md\nzulip:web/html/5xx-cloud.html\nzulip:web/html/5xx.html\nzulip:web/icons/README.md\nzulip:web/icons/account.svg\nzulip:web/icons/alarm-clock.svg\nzulip:web/icons/all-messages.svg\nzulip:web/icons/archive.svg\nzulip:web/icons/arrow-down.svg\nzulip:web/icons/arrow-left-circle.svg\nzulip:web/icons/arrow-left.svg\nzulip:web/icons/at-sign.svg\nzulip:web/icons/atlassian.svg\nzulip:web/icons/attachment.svg\n"
+  }
+}
