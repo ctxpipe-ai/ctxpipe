@@ -9,6 +9,7 @@ import { createOpenaiDecider } from "@tanstack/ai-openai"
 import { createOpenRouterDecider } from "@tanstack/ai-openrouter"
 import { z } from "zod"
 
+import { JEV_PROVIDER } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import { openRouterSettings } from "../services/modelProvider.js"
 import {
   decisionModelShape,
@@ -17,7 +18,7 @@ import {
 import { openRouterProvider } from "../services/openRouterProvider.js"
 
 /** The Jev model of the OpenRouter Decisions API, the default decision model. */
-export const JEV_MODEL = "typesafe/jev-1.14"
+export const JEV_MODEL = `${JEV_PROVIDER}/jev-1.14`
 
 export type DecisionModel = {
   provider: NonNullable<

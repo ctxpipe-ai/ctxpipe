@@ -11,7 +11,7 @@
     "resolveJsonModule": true,
     "skipLibCheck": true,
     "noEmit": true,
-    "types": ["node"]
+    "types": ["node", "bun"]
   },
   "include": ["bin/**/*.ts", "scripts/**/*.ts"],
   "exclude": ["node_modules", "cdk.out"]

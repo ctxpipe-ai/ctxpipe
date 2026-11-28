@@ -63,6 +63,19 @@ Rule (factory PR #762, `49c9c1b1`): when a project and one of its direct depende
 
 A bake-off on the six labeled cases (#1041, #1043, #1068, #1070, #1092, #1099; 3 runs each, threshold 0.3) kept every regression in every run. Before the rule, #1099 had recall 0 in each run. The rule changed groups only on #1099 (17 groups, 256 checks; 16 of them were already kept). On the other five cases, the counts changed only by the variance from run to run.
 
+## Revision 2026-11-29: a patch change is a change of the patched package
+
+PR #1169 (TanStack AI 1.x) changed two patch files and the `patchedDependencies` of the lockfile and of `pnpm-workspace.yaml`. The package rule read each `patchedDependencies` change as "cannot read", so it selected whole lanes: all 2,550 checks before the LLM stage, about 950 after it, with 795 screenshots, and Jev judged no group.
+
+Rule (factory PR #782, `01de6ab8`):
+
+- An added, changed or removed patch of `name@version` is a change of that package. Then the package rule selects its importers, and Jev judges them.
+- The evidence of such a group holds the diff of the old and the new patch file, in at most half of the evidence budget. A patch file that the step cannot read gives evidence `none` (fail wide).
+- A patch with no exact version, and each other section or key that the step cannot read, keeps the whole-lane rule.
+- The migration rule also names the tables of the statements in a `DO $$ ... $$` block. `EXECUTE`, a function call that can write, and a body that the step could read differently from PostgreSQL keep the whole lane.
+
+On the #1169 diff, the selection went from about 950 checks (795 screenshots) to about 210 checks (67 screenshots), and Jev judged 8 groups. A bake-off on the six labeled cases (3 runs each, threshold 0.3) kept every regression in every run. ctxpipe pins that release.
+
 ## Consequences
 
 - Some dependency updates keep more checks than before. On #1043, Jev keeps about 290 to 460 checks; the old judge kept about 65. The old judge found both regressions of that case, but by chance.

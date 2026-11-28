@@ -3,7 +3,7 @@
   "version": "0.1.0",
   "private": true,
   "license": "MIT",
-  "packageManager": "pnpm@11.28.11",
+  "packageManager": "pnpm@11.28.13",
   "engines": {
     "bun": "^1.4.4",
     "node": "^26"
@@ -34,7 +34,7 @@
     "trust": "pnpm exec portless trust",
     "changeset": "changeset",
     "ci:version": "changeset version",
-    "ci:prerelease": "changeset version --snapshot \"$SNAPSHOT_TAG\" && pnpm -r --filter \"./packages/*\" run --if-present build && pnpm -r --filter \"./packages/*\" run --if-present test && changeset publish --no-git-tag --tag \"$SNAPSHOT_TAG\"",
+    "ci:prerelease": "changeset version --snapshot \"$SNAPSHOT_TAG\" && node scripts/ci/snapshot-guard.mjs && pnpm -r --filter \"./packages/*\" run --if-present build && pnpm -r --filter \"./packages/*\" run --if-present test && changeset publish --no-git-tag --tag \"$SNAPSHOT_TAG\"",
     "release": "pnpm -r --filter \"./packages/*\" run --if-present build && pnpm -r --filter \"./packages/*\" run --if-present test && changeset publish"
   },
   "devDependencies": {
