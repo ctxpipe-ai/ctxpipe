@@ -13,7 +13,7 @@ const root = fileURLToPath(new URL("../..", import.meta.url))
 
 // A workspace with one package and the repo's changeset config, changelog
 // module and `ci:version` script. Then the real `changeset version` runs.
-function version(changesets, changelog = "# @fixture/a\n") {
+function changelogAfterVersion(changesets, changelog = "# @fixture/a\n") {
   const dir = mkdtempSync(join(tmpdir(), "changelog-kinds-"))
   const rootScripts = JSON.parse(readFileSync(join(root, "package.json"), "utf8")).scripts
   writeFileSync(
@@ -39,7 +39,7 @@ function version(changesets, changelog = "# @fixture/a\n") {
 }
 
 test("changeset version writes the entries of a version in groups by kind, breaking first", () => {
-  const changelog = version({
+  const changelog = changelogAfterVersion({
     "add-x": '---\n"@fixture/a": minor\n---\n\nfeature: Add the `x` prop.\n',
     "fix-y": '---\n"@fixture/a": patch\n---\n\nfix: The `y` prop works again.\n',
     "drop-z": '---\n"@fixture/a": patch\n---\n\nimprovement!: Remove the `z` prop.\n\nUpgrade: use `x`.\n',
@@ -74,7 +74,7 @@ test("changeset version writes the entries of a version in groups by kind, break
 
 test("a major bump is breaking, the older versions stay as they are, and a changeset with no kind is kept", () => {
   const older = "## 1.0.0\n\n### Major Changes\n\n- abc1234: First release.\n"
-  const changelog = version(
+  const changelog = changelogAfterVersion(
     {
       "big-fix": '---\n"@fixture/a": major\n---\n\nfix: The default changes.\n',
       "no-kind": '---\n"@fixture/a": patch\n---\n\nSomething old.\n',
@@ -102,6 +102,8 @@ test("the guard rejects a changeset that names a package and has no kind", () =>
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\nfix: \n'), /no kind/)
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\n  fix: Indented.\n'), /no kind/)
   assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\n \nfix: After a space line.\n'), /no kind/)
+  assert.equal(changesetProblem('---\n"ctxpipe": patch\n---\nfix: No blank line.\n'), null)
+  assert.match(changesetProblem('---\n"ctxpipe": patch\n---\n\n\nfix: Two blank lines.\n'), /no kind/)
   assert.match(changesetProblem("no front matter\n"), /no front matter/)
 })
 

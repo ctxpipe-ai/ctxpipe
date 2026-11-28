@@ -22,13 +22,12 @@ export const groups = [
 ]
 
 // The kind of a changeset summary, or null when the first line has no tag.
+// Changesets gives the summary with no blank line before it.
 export function parseKind(summary) {
   const kinds = groups.map(([kind]) => kind).join("|")
-  // Only the blank lines before the summary go, so the tag starts the line.
-  const text = summary.replace(/^(\r?\n)+/, "")
-  const match = new RegExp(`^(${kinds})(!?): +(?=\\S)`).exec(text)
+  const match = new RegExp(`^(${kinds})(!?): +(?=\\S)`).exec(summary)
   if (!match) return null
-  return { kind: match[1], breaking: match[2] === "!", text: text.slice(match[0].length) }
+  return { kind: match[1], breaking: match[2] === "!", text: summary.slice(match[0].length) }
 }
 
 // The comment that keeps the kind of an entry until `regroup` reads it.

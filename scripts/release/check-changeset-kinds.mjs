@@ -15,7 +15,8 @@ export function changesetProblem(text) {
   if (!match || match.index !== 0) return "has no front matter"
   const hasPackages = match[1].split("\n").some((line) => line.trim() !== "")
   if (!hasPackages) return null
-  if (parseKind(text.slice(match[0].length))) return null
+  // The summary starts after the end of the `---` line and one blank line.
+  if (parseKind(text.slice(match[0].length).replace(/^\r?\n(\r?\n)?/, ""))) return null
   const tags = groups.map(([kind]) => `"${kind}: "`).join(", ")
   return `names a package but has no kind. Start the summary with one of ${tags} (add "!" before the colon for a breaking change)`
 }
