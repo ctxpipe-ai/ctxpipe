@@ -17,8 +17,6 @@ import type {
   ModelTier,
 } from "../../retrieval/services/providers/providerTypes.js"
 
-export const WORKSPACE_CHAT_OPENCODE_PROVIDER_ID = "ctxpipe" as const
-
 const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
 type WorkspaceChatOpenCodeProvider = "openai-like" | "openrouter"
@@ -29,7 +27,7 @@ function isWorkspaceChatOpenCodeProvider(
   return provider === "openai-like" || provider === "openrouter"
 }
 
-export type WorkspaceChatOpenCodeContract =
+type WorkspaceChatOpenCodeContract =
   | {
       ok: true
       tier: ModelTier
@@ -61,8 +59,8 @@ function resolveProvider(raw: string | undefined): ModelProviderKind {
   return "openai-like"
 }
 
-export function workspaceChatOpenCodeModel(modelBase: string): string {
-  return `${WORKSPACE_CHAT_OPENCODE_PROVIDER_ID}/${modelBase}`
+function workspaceChatOpenCodeModel(modelBase: string): string {
+  return `ctxpipe/${modelBase}`
 }
 
 /**
@@ -147,7 +145,7 @@ export const WORKSPACE_CHAT_OPENCODE_HOME_SLUG_MAX_LENGTH = 80
 
 const PATH_SAFE_RUNTIME_ID = /^[A-Za-z0-9_-]+$/
 
-export function workspaceChatOpenCodeHomeSlug(conversationId: string): string {
+function workspaceChatOpenCodeHomeSlug(conversationId: string): string {
   if (
     PATH_SAFE_RUNTIME_ID.test(conversationId) &&
     conversationId.length > 0 &&
