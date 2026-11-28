@@ -81,33 +81,34 @@ type Family = (typeof FAMILIES)[number]
 
 /**
  * The tasks of each family (plan §4.3): the build keeps at most this many,
- * about 60 in all. T1 has 14, and T11 has 6, because a review keeps few
- * no-answer questions (README.md).
+ * about 60 in all. T1 has 24 (the plan asks for 12), because T8a, T10a and
+ * T4 keep fewer than their quota (README.md).
  */
 const QUOTAS: Record<Family, number> = {
-  T1: 14,
+  T1: 24,
   T3: 10,
   T4: 10,
   T8a: 8,
   T10a: 6,
-  T11: 6,
+  T11: 10,
   T12: 6,
 }
 /**
- * The candidates of each family that the draft reads: about three times the
- * quota, because the filters drop many (the v1 set kept 9 of 170). `chat`
+ * The candidates of each family that the draft reads: three times the quota
+ * or more, because the filters drop many (the v1 set kept 9 of 170, and the
+ * probe drops about 60% of the T1 drafts). `chat`
  * is the chat topics, from which the drafter picks T3, T4, T11 or none; T4
  * comes only from them.
  */
 const DRAFTS: Record<Family | "chat", number> = {
-  T1: 40,
+  T1: 110,
   T3: 24,
   T4: 0,
   T8a: 20,
   T10a: 16,
   T11: 16,
-  T12: 20,
-  chat: 60,
+  T12: 32,
+  chat: 130,
 }
 
 const GRADERS: Record<Family, string> = {
@@ -573,6 +574,9 @@ function draftProblems(
   if (text.trim().length < 20) problems.push("the task is empty")
   if (/#\d{2,}|https?:\/\/|github\.com|chat\.zulip\.org/.test(text))
     problems.push("the task holds a number or a link")
+  // A commit hash names the change, as a number does.
+  if (/\b(?=[0-9a-f]*\d)(?=[0-9a-f]*[a-f])[0-9a-f]{7,40}\b/.test(text))
+    problems.push("the task holds a commit hash")
   if (
     /\[person\]|person-\d{4}|@\w|[\w.+-]+@[\w-]+\.\w/.test(
       [text, draft.reference, ...draft.claims].join("\n"),
@@ -906,8 +910,21 @@ async function labelStep(values: Values): Promise<number> {
     spentUsd: { ...input.spentUsd },
   }
   let stopped = false
+  // The panel labels each family up to three times its quota, in the draft
+  // order: the chat topics give many more T11 drafts than a set keeps.
+  const seen: Partial<Record<Family, number>> = {}
+  const toLabel = input.tasks.filter((task) => {
+    seen[task.family] = (seen[task.family] ?? 0) + 1
+    if ((seen[task.family] ?? 0) <= 3 * QUOTAS[task.family]) return true
+    out.dropped.push({
+      id: task.id,
+      filter: "quota",
+      reason: `more than ${3 * QUOTAS[task.family]} ${task.family} drafts to label`,
+    })
+    return false
+  })
   await withCalls(values.capUsd, async (calls) => {
-    for (const task of input.tasks) {
+    for (const task of toLabel) {
       // T12 is the control of one repository, and T11 has no gold.
       if (
         task.family !== "T12" &&
@@ -1108,8 +1125,10 @@ function triadAnswers(task: Task) {
         .concat(task.task.toLowerCase().match(/[a-z]{5,}/g) ?? [])
         .join(" "),
     }
+  // The gold answer states each claim: the reference of the drafter can
+  // leave out a part of one.
   return {
-    gold: `${task.reference}\n\nSources: ${urls(task.goldContext).join(", ")}`,
+    gold: `${task.reference}\n\n${task.claims.map((claim) => `- ${claim}`).join("\n")}\n\nSources: ${urls(task.goldContext).join(", ")}`,
     dump: `${keywords.join(" ")}\n\n${urls([...task.goldContext, ...task.nearby]).join("\n")}`,
   }
 }

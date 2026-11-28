@@ -67,6 +67,31 @@ def select_tasks(tasks_dir, tier_name, tier, requested):
     return requested or pool
 
 
+def release_view(tasks_dir, sealed_dir):
+    """The tasks of the release tier: a folder of links to each public task of
+    `tasks_dir` and each sealed task of `sealed_dir`, the private folder that
+    the twin of arms.json names (`sealed`). The sealed tasks stay out of the
+    public repository (ADR-075 decision 12)."""
+    if not sealed_dir.is_dir():
+        raise SystemExit(f"the release tier needs the sealed tasks in {sealed_dir} (arms.json `sealed` of the twin)")
+    tasks = {}
+    for folder, split in ((tasks_dir, None), (sealed_dir, "sealed")):
+        for task in sorted(p for p in folder.iterdir() if (p / "task.toml").is_file()):
+            if task.name in tasks:
+                raise SystemExit(f"{task.name} is in {tasks_dir} and in {sealed_dir}")
+            if split and split_of(task) != split:
+                raise SystemExit(f"{task.name} in {sealed_dir} is not a sealed task")
+            tasks[task.name] = task.resolve()
+    key = hashlib.sha256(json.dumps({k: str(v) for k, v in tasks.items()}, sort_keys=True).encode()).hexdigest()[:16]
+    view = Path.home() / ".cache" / "ctxpipe-bench" / "views" / f"tasks-{key}"
+    view.mkdir(parents=True, exist_ok=True)
+    for name, target in tasks.items():
+        link = view / name
+        if not link.is_symlink():
+            link.symlink_to(target, target_is_directory=True)
+    return view
+
+
 def surface(ref=None):
     """The tool surface of the checkout, or of a revision: its files and their hash, as the smoke check lists them (scripts/checks/evals.mjs)."""
     output = subprocess.run(["node", str(REPO / "scripts/checks/evals.mjs"), "surface", *([ref] if ref else [])], check=True, capture_output=True, text=True).stdout

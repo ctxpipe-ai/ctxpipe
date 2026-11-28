@@ -380,7 +380,7 @@ def main():
         body = body_of(item)
         messages = "\n".join(c["commit"]["message"] for c in commits)
         closed = [issue(repo, n) for n in closing_issues(body + "\n" + messages)]
-        closed = [c for c in closed if c and "pull_request" not in c]
+        closed = [c for c in closed if c.get("created_at") and "pull_request" not in c]
         asked = [c for c in closed if in_window(c["created_at"])]
         if not asked and not in_window(item["created_at"]):
             continue

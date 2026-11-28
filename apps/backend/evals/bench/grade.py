@@ -98,7 +98,7 @@ def rule_items(text: str) -> set[str]:
     items = set()
     for page in re.findall(r"readthedocs\.io/en/[\w.-]+/([\w/.-]+?)\.html", text):
         items.add(f"docs/{page}.md")
-    for page in re.findall(r"(?<![\w/])(?:docs/)?((?:contributing|git|production|subsystems|tutorials|testing|documentation|development|overview|webhooks)/[\w.-]+?)(?:\.md|\.html)?(?=[\s)`#,;:]|$)", text, re.M):
+    for page in re.findall(r"(?<![\w/])(?:docs/)?((?:contributing|git|production|subsystems|tutorials|testing|documentation|development|overview|webhooks|processes|organization|outreach|translating)/[\w.-]+?)(?:\.md|\.html)?(?=[\s)`#,;:]|$)", text, re.M):
         items.add(f"docs/{page}.md")
     return items
 

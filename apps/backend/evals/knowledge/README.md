@@ -301,6 +301,16 @@ bun --no-env-file evals/knowledge/cli.ts corpus chat --plan PLAN.json --out "$TM
 - **Chat:** a modest slice (the CTO, 2026-11-26): the 3 months before T (from 2026-08-01) of the main development channels of `chat.zulip.org`: backend, frontend, issues, desktop, mobile, zulip-terminal and api design. The plan caps the slice at 10,000 messages (`maxMessages`). The `commits` channel is not there, because it repeats the Git history.
 - **Permission:** the `llms.txt` of `chat.zulip.org` asks for the permission of its administrators before a bulk download. Before a larger chat slice, get that permission.
 
+#### The twin v2
+
+`fixtures/orgbench-zulip-v2.plan.json` is the second snapshot of the same twin (CTX-1661, the lead, 2026-11-28): T = 2026-08-01T00:00:00Z, so that the window of the task events, (T, 2026-11-28], is four months long. The v1 set had only 9 tasks.
+
+- **T and an accepted risk:** T is after the June 2026 cutoff of the Claude 5.5 models that OrgBench tests. The ingest and hydrate models above were released up to 2026-10-26, after T, so their training data can hold Zulip activity after T. The risk is accepted for v2 ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-11-28).
+- **Repositories:** the same 8 repositories at their last commit up to T, with the same counts of issues and pull requests. The pins of `zulip-mobile`, `python-zulip-api` and `zulip-architecture` did not change.
+- **Chat:** the same 7 channels from 2026-05-01 to T, at most 10,000 messages.
+- **One context repo:** v2 replaces v1 on the `main` branch of `ctxpipe-ai/orgbench-zulip-context`, in one fast-forward commit whose tree is exactly the v2 tree. v1 stays as the tag `orgbench-zulip-v1`. A fast-forward and not a new branch, because the bench Workspace reads the default branch, and its hydrate and plane work on the tree: they drop the documents of each deleted path. After the push, start a reindex of each repository whose pin did not change (`POST /{org}/api/v1/repositories/{id}/reindex`), because the commit also deletes the old ingest output.
+- The steps ran from a local bare repository (`gitBase` `file://…`) with the GitHub replies cached, and then the commit went to GitHub.
+
 ### Probe the provider settings
 
 ```sh

@@ -54,11 +54,22 @@ BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 
 
+# Harbor gives the instruction to the agent as one environment value, and
+# Linux allows at most 128 KiB in one value: the gold context stays below.
+GOLD_CONTEXT_BYTES = 120_000
+
+
 def gold_context(task_dir, corpus_dir):
-    """The gold context of a task for the ORACLE arm: each file of `gold_context`, or its lines (`#L10-80`, `#L42`)."""
+    """The gold context of a task for the ORACLE arm: each file of `gold_context`, or its lines (`#L10-80`, `#L42`).
+
+    When the files are longer than GOLD_CONTEXT_BYTES in all, each file keeps
+    its first lines up to an equal share, and a line says how many lines are
+    cut. The path of each file stays.
+    """
     root = corpus_dir.resolve()
-    parts = []
-    for ref in task_config(task_dir)["metadata"]["gold_context"]:
+    files = []
+    refs = task_config(task_dir)["metadata"]["gold_context"]
+    for ref in refs:
         path, _, lines = ref.partition("#")
         # The text goes to the model host: refuse a path (or a link) out of the corpus.
         file = (root / path).resolve()
@@ -68,7 +79,19 @@ def gold_context(task_dir, corpus_dir):
         if lines:
             start, _, end = lines.replace("L", "").partition("-")
             text = text[int(start) - 1 : int(end or start)]
-        parts.append(f'<file path="{ref}">\n' + "\n".join(text) + "\n</file>")
+        files.append((ref, text))
+    share = GOLD_CONTEXT_BYTES // max(1, len(files)) - 100
+    parts = []
+    for ref, text in files:
+        kept, size = [], 0
+        for line in text:
+            size += len(line.encode()) + 1
+            if size > share:
+                break
+            kept.append(line)
+        if len(kept) < len(text):
+            kept.append(f"[{len(text) - len(kept)} more lines cut]")
+        parts.append(f'<file path="{ref}">\n' + "\n".join(kept) + "\n</file>")
     return "\n\n".join(parts)
 
 
@@ -184,7 +207,7 @@ def interleaved(arms, index):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--out", type=Path, required=True, help="run folder, in a path Docker can mount")
-    parser.add_argument("--twin", default="zulip-v1")
+    parser.add_argument("--twin", default="zulip-v2")
     parser.add_argument("--tasks-dir", type=Path, help="the task folders (default: tasks/<twin>)")
     parser.add_argument("--tier", choices=["smoke", "dev", "holdout", "release"], help="the tasks of a tier of tiers.json, with its arms, models, trials and caps")
     parser.add_argument("--tasks", help="comma-separated task ids (default: each task of the tier, else each task that is not sealed)")
@@ -225,6 +248,9 @@ def main():
             raise SystemExit("--candidate-mcp-url needs the arm ctx and --candidate-telemetry-env")
         endpoints["candidate"] = {"url": args.candidate_mcp_url, "keyVar": "CTXPIPE_CANDIDATE_API_KEY", "telemetry": args.candidate_telemetry_env}
         arms = [a for a in arms if a != "ctx"] + [KEPT, CANDIDATE]
+    if args.tier == "release" and twin.get("sealed"):
+        # The sealed tasks are in a private folder (arms.json `sealed`).
+        args.tasks_dir = tiers.release_view(args.tasks_dir, Path(twin["sealed"]).expanduser())
     plan_size = len(corpus.plan_repositories(twin))
     # The CTX arm reads the production Workspace, which has the repositories
     # of the plan only: the sweep changes only the corpus of B1+.
