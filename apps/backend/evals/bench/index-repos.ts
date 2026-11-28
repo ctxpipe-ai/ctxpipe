@@ -27,19 +27,25 @@ import { repositoryIndex } from "../../src/openworkflow/workflows/repository-ind
  * only the codesearch steps of an ingestion (the workflow `repository-index`:
  * clone, Zoekt, SCIP) and then publishes the revision, as the native index
  * proof does (`src/test/native-index-fixture.ts`). No model call. A
- * repository that serves its pin already is skipped. Exit 0 when each
- * repository serves its pin, else 1.
+ * repository that serves its pin already is skipped, except with --rebuild.
+ * Exit 0 when each repository serves its pin, else 1.
  *
- *   bun --no-env-file evals/bench/index-repos.ts --org SLUG --workspace SLUG
+ *   bun --no-env-file evals/bench/index-repos.ts --org SLUG --workspace SLUG [--rebuild]
  */
 
 const { values } = parseArgs({
-  options: { org: { type: "string" }, workspace: { type: "string" } },
+  options: {
+    org: { type: "string" },
+    workspace: { type: "string" },
+    // Index each repository again, also one that serves its pin: codesearch
+    // has a new volume, and its index files are gone.
+    rebuild: { type: "boolean" },
+  },
 })
 const databaseUrl = process.env.DATABASE_URL
 if (!values.org || !values.workspace || !databaseUrl) {
   process.stderr.write(
-    "Usage: DATABASE_URL=… CODESEARCH_URL=… AUTH_SECRET=… index-repos.ts --org SLUG --workspace SLUG\n",
+    "Usage: DATABASE_URL=… CODESEARCH_URL=… AUTH_SECRET=… index-repos.ts --org SLUG --workspace SLUG [--rebuild]\n",
   )
   process.exit(2)
 }
@@ -82,7 +88,7 @@ try {
   if (pins.length === 0)
     throw new Error(`The Workspace ${workspaceId} has no git source.`)
   for (const pin of pins) {
-    if (pin.published) {
+    if (pin.published && !values.rebuild) {
       report(`${pin.gitUrl}@${pin.sha}: serves its pin`)
       continue
     }
@@ -101,6 +107,7 @@ try {
       orgId: org.id,
       targetHash: pin.sha,
       ingestionV2: true,
+      ...(values.rebuild ? { rebuild: true as const } : {}),
     })
     try {
       const result = await handle.result({ timeoutMs: 3 * 60 * 60 * 1000 })

@@ -466,10 +466,10 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
 
 // A stand-in for `harbor run --config FILE --yes`: it starts no container
 // and makes no model call. It writes the files of a run that record.py reads,
-// with the span of the tool call in the span file of the bench stack, and
-// logs the keys that it got from run.py.
+// with the span of the tool call and a later log record in the span files of
+// the bench stack, and logs the keys that it got from run.py.
 const standInHarbor = `#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
 trial = Path(config["jobs_dir"]) / config["job_name"] / "trial-1"
@@ -489,6 +489,10 @@ otel = Path(os.environ["HOME"]) / ".cache" / "ctxpipe-bench" / "stack" / "otel"
 otel.mkdir(parents=True, exist_ok=True)
 with open(otel / "traces.jsonl", "a") as spans:
     spans.write(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}) + "\\n")
+# The log of the snapshot request that run.py sends after the run: the
+# recorder waits for a log record after the end of the run.
+with open(otel / "logs.jsonl", "a") as logs:
+    logs.write(json.dumps({"resourceLogs": [{"scopeLogs": [{"logRecords": [{"timeUnixNano": str(int((time.time() + 60) * 1e9)), "attributes": []}]}]}]}) + "\\n")
 keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
 with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
     log.write(json.dumps(keys) + "\\n")
@@ -543,15 +547,15 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
   for (const [name, body] of Object.entries(standInStackTools))
     writeFileSync(join(tools, name), body, { mode: 0o755 })
   const bench = join(home, ".cache", "ctxpipe-bench")
-  // The bench stack holds the twin of the smoke tier and the org key of its
-  // volume (stack.sh up wrote this state).
+  // The bench stack holds the twin of the smoke tier, the org key of its
+  // volume, and the code index of its volumes (stack.sh up wrote this state).
   const twin = JSON.parse(
     readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
   ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(
     join(bench, "stack", "state"),
-    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\n`,
+    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1\n`,
   )
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).

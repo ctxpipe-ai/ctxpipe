@@ -114,6 +114,9 @@ state_set() {
 
 # The creation time of the Postgres volume: a new volume needs a new hydrate and a new key.
 volume_id() { docker volume inspect ctxpipe-bench_postgres --format '{{.CreatedAt}}' 2>/dev/null || true; }
+# The volumes of the code index: the published rows in Postgres, and the
+# Zoekt and SCIP files of codesearch. A new volume needs a new index.
+index_volumes() { echo "$(volume_id) $(docker volume inspect ctxpipe-bench_zoekt-index --format '{{.CreatedAt}}' 2>/dev/null || true)"; }
 
 migrate() {
   local checkout="$1" database="$2"
@@ -173,14 +176,15 @@ indexed() {
 
 # Index the repositories of the Workspace at their pins in codesearch, with
 # only the codesearch steps of an ingestion (index-repos.ts): no model call.
+# `--rebuild` indexes each repository again, also one that serves its pin.
 index_repos() {
-  local org="$1" workspace="$2" log
+  local org="$1" workspace="$2" rebuild="${3:-}" log
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
-    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" >"$log" 2>&1 || status=$?
+    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $rebuild >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
   echo "stack.sh: indexed in $((SECONDS - started)) s" >&2
 }
@@ -216,10 +220,16 @@ up() {
   [ "$(state_get hydrated)" = "$target" ] ||
     hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
 
-  # A repository that serves its pin already is not indexed again.
+  # A repository that serves its pin already is not indexed again, unless
+  # codesearch or Postgres has a new volume since the last index.
   local served total _
   read -r served total _ <<<"$(indexed "$org" "$workspace")"
-  [ "$served" = "$total" ] || index_repos "$org" "$workspace"
+  if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
+    index_repos "$org" "$workspace" --rebuild
+  elif [ "$served" != "$total" ]; then
+    index_repos "$org" "$workspace"
+  fi
+  state_set indexed "$org $(index_volumes)"
 
   # The org key of the CTX arm on this stack, in the login keychain item
   # orgbench-local-api-key. mint-key.ts writes it to a file of mode 0600,
@@ -251,7 +261,8 @@ status() {
   local repos indexed_repos total issues
   read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
   repos="$indexed_repos of $total repositories serve their pin in codesearch (${issues:-0} with no full SCIP index)"
-  [ "$indexed_repos" = "$total" ] || fail "$repos; $fix"
+  [ "$indexed_repos" = "$total" ] && [ "$(state_get indexed)" = "$org $(index_volumes)" ] ||
+    fail "$repos, indexed for the volumes $(state_get indexed | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
   { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
   echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; $repos; backend $(backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"

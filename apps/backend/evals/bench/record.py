@@ -198,12 +198,15 @@ def stack_telemetry(folder, conversation_id, org_slug, started, ended):
     tool_spans = [span for span in spans if span.get("name", "").startswith("mcp.tool")]
     # As in HyperDX: the fallbacks during the run.
     window = (int(started * 1e9), int(ended * 1e9))
-    fallbacks = sum(
-        1 for record in otlp_records(folder, "logs")
-        if record["attrs"].get("step") == "knowledge_plane.fallback"
-        and (record["attrs"].get("ctxpipe.org.slug") == org_slug or record.get("traceId") in traces)
-        and window[0] <= int(record.get("timeUnixNano") or record.get("observedTimeUnixNano") or 0) <= window[1]
-    )
+    fallbacks, logs_through = 0, 0
+    for record in otlp_records(folder, "logs"):
+        at = int(record.get("timeUnixNano") or record.get("observedTimeUnixNano") or 0)
+        logs_through = max(logs_through, at)
+        fallbacks += (
+            record["attrs"].get("step") == "knowledge_plane.fallback"
+            and (record["attrs"].get("ctxpipe.org.slug") == org_slug or record.get("traceId") in traces)
+            and window[0] <= at <= window[1]
+        )
     return {
         "toolSpans": len(tool_spans),
         "tools": [span["attrs"].get("ctxpipe.mcp.tool") for span in tool_spans],
@@ -212,6 +215,10 @@ def stack_telemetry(folder, conversation_id, org_slug, started, ended):
         "clickhouseSpans": sum(span["attrs"].get("db.system.name") == "clickhouse" for span in spans),
         "modelCostUsd": sum(float(span["attrs"].get("gen_ai.usage.cost") or 0) for span in spans),
         "fallbackLogs": fallbacks,
+        # The time of the newest log record: the logs of the run are in the
+        # files when a record after its end is (run.py reads the Workspace
+        # snapshot after each run, and the backend logs that request).
+        "logsThrough": logs_through / 1e9,
     }
 
 
@@ -254,10 +261,13 @@ def server_spans(conversation_id, *, env, org_slug, started, ended, expected_cal
                 spans = logs = stack_telemetry(folder, conversation_id, org_slug, started, ended)
             else:
                 spans = hyperdx_sql(spans_sql, started - 60, max(time.time(), ended) + 60)[0]
-            if int(spans["toolSpans"]) >= expected_calls or time.time() > deadline:
+            logged = not folder or spans["logsThrough"] >= ended
+            if (int(spans["toolSpans"]) >= expected_calls and logged) or time.time() > deadline:
                 break
             # The collector of the stack writes a batch within seconds.
             time.sleep(5 if folder else 20)
+        if folder and not logged:
+            raise ValueError("no log record after the end of the run, so a fallback log can be missing")
         if not folder:
             logs = hyperdx_sql(logs_sql, started, ended)[0]
     except (OSError, RuntimeError, KeyError, ValueError) as error:
