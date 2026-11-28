@@ -732,7 +732,6 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
           <GraphWaitState
             title="Preparing graph"
             detail={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
-            status="Building view"
           />
         ) : null}
         {prepStage === "error" ? <GraphPrepFailed message={prepError} /> : null}

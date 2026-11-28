@@ -7,7 +7,11 @@ export function GraphWaitState({
 }: {
   title: string
   detail?: string
-  status: string
+  /**
+   * The step under the bar. Omit it when the title already names the step:
+   * the bar is then the only sign of the work.
+   */
+  status?: string
   /** 0–100. Omit for an indeterminate bar. */
   progress?: number
 }) {
@@ -35,10 +39,12 @@ export function GraphWaitState({
           <span className="inline-loader-indeterminate absolute inset-y-0 w-1/3 bg-teal-400" />
         )}
       </div>
-      <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-        <span className="ctx-indexing-dot" aria-hidden />
-        {status}
-      </p>
+      {status ? (
+        <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+          <span className="ctx-indexing-dot" aria-hidden />
+          {status}
+        </p>
+      ) : null}
     </div>
   )
 }
