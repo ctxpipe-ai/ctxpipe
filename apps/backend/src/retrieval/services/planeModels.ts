@@ -12,6 +12,16 @@
 // Bedrock settings (`knowledgePlaneSettingsProblem`).
 import type { AnyEmbeddingAdapter, AnyTextAdapter } from "@tanstack/ai"
 import { BedrockTextAdapter, bedrockEmbedding } from "@tanstack/ai-bedrock"
+import {
+  createOpenaiEmbedding,
+  OpenAIChatCompletionsTextAdapter,
+} from "@tanstack/ai-openai"
+
+import { gatewayCost } from "../../observability/gatewayCost.js"
+import { openRouterSettings } from "./modelProvider.js"
+import { defaultVisionModels } from "./modelTierSpecs.js"
+import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
+import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
 
 // The adapter types list only the model ids of their own vendor. OpenRouter,
 // a compatible server and a Bedrock inference profile take others, so a
@@ -22,15 +32,6 @@ type OpenAIChatModel = ConstructorParameters<
   typeof OpenAIChatCompletionsTextAdapter
 >[1]
 type BedrockChatModel = ConstructorParameters<typeof BedrockTextAdapter>[1]
-import {
-  createOpenaiEmbedding,
-  OpenAIChatCompletionsTextAdapter,
-} from "@tanstack/ai-openai"
-
-import { gatewayCost } from "../../observability/gatewayCost.js"
-import { openRouterSettings } from "./modelProvider.js"
-import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
-import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
 
 /** Where the plane's embedding and image calls go. */
 export type PlaneModelRoute =
@@ -59,43 +60,39 @@ export function planeModelRoute(): PlaneModelRoute | null {
 }
 
 /**
- * The plane embedding model of each route. Each gives 1024 dimensions. A
- * route with another model is another vector space: the model is part of
- * the projection version (ADR-067), so the vectors of one route never mix
- * with those of another.
- * - OpenRouter and OpenAI: text-embedding-3-large (ADR-068 decision 5).
+ * What each route changes in the embedding settings of OpenRouter
+ * (`textEmbeddingConfig`, hosted). Each gives 1024 dimensions. A route
+ * with another model is another vector space: the model is part of the
+ * projection version (ADR-067), so the vectors of one route never mix with
+ * those of another.
+ * - OpenAI: text-embedding-3-large with its OpenAI id (ADR-068 decision 5).
  * - Bedrock: Titan Text Embeddings V2, the 1024-dimension text model that the
  *   Bedrock adapter of TanStack AI supports (it has no Cohere Embed v4).
  *   It takes one text for each call, so a batch is small.
  */
-export function planeEmbeddingModel(route: PlaneModelRoute | null): {
-  model: string
-  maxBatchInputs: number
+const EMBEDDING_OVERRIDES: Record<
+  PlaneModelRoute["kind"],
+  { model?: string; maxBatchInputs?: number }
+> = {
+  openrouter: {},
+  openai: { model: "text-embedding-3-large" },
+  bedrock: { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 64 },
+}
+
+/** The embedding settings that `route` changes (none for OpenRouter). */
+export function planeEmbeddingOverrides(route: PlaneModelRoute | null): {
+  model?: string
+  maxBatchInputs?: number
 } {
-  switch (route?.kind) {
-    case "openai":
-      return { model: "text-embedding-3-large", maxBatchInputs: 2048 }
-    case "bedrock":
-      return { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 64 }
-    default:
-      return { model: "openai/text-embedding-3-large", maxBatchInputs: 2048 }
-  }
+  return route ? EMBEDDING_OVERRIDES[route.kind] : {}
 }
 
 /**
- * The default vision model of each route, when `MODEL_VISION_NAME` is not
- * set: GPT-6.1 Terra, the choice of the vision eval, with the model id of
- * the route.
+ * The default vision model of `route`, when `MODEL_VISION_NAME` is not set
+ * (`defaultVisionModels`).
  */
 export function defaultVisionModel(route: PlaneModelRoute | null): string {
-  switch (route?.kind) {
-    case "openai":
-      return "gpt-6.1-terra"
-    case "bedrock":
-      return "global.openai.gpt-6.1-terra"
-    default:
-      return "openai/gpt-6.1-terra"
-  }
+  return defaultVisionModels[route?.kind ?? "openrouter"]
 }
 
 /**
@@ -182,33 +179,13 @@ export function planeEmbeddingAdapter(
 // holds the usage, the cost and the provider for the span and the cost
 // count. `chat()` sends that request only when the adapter does not combine
 // the schema with its stream and has no `structuredOutputStream`. The
-// adapters of TanStack AI have both, so these subclasses turn them off.
-function oneStructuredRequest(adapter: object): void {
-  Object.defineProperty(adapter, "structuredOutputStream", { value: undefined })
-}
-class PlaneVisionChatAdapter extends OpenAIChatCompletionsTextAdapter<OpenAIChatModel> {
-  constructor(
-    config: ConstructorParameters<typeof OpenAIChatCompletionsTextAdapter>[0],
-    model: OpenAIChatModel,
-  ) {
-    super(config, model)
-    oneStructuredRequest(this)
-  }
-  override supportsCombinedToolsAndSchema(): boolean {
-    return false
-  }
-}
-class PlaneVisionBedrockAdapter extends BedrockTextAdapter<BedrockChatModel> {
-  constructor(
-    config: ConstructorParameters<typeof BedrockTextAdapter>[0],
-    model: BedrockChatModel,
-  ) {
-    super(config, model)
-    oneStructuredRequest(this)
-  }
-  override supportsCombinedToolsAndSchema(): boolean {
-    return false
-  }
+// adapters of TanStack AI have both, so this turns them off on the instance.
+function oneStructuredRequest<T extends AnyTextAdapter>(adapter: T): T {
+  Object.defineProperties(adapter, {
+    structuredOutputStream: { value: undefined },
+    supportsCombinedToolsAndSchema: { value: () => false },
+  })
+  return adapter
 }
 
 /**
@@ -224,25 +201,29 @@ export function planeVisionAdapter(
 ): { adapter: AnyTextAdapter; modelOptions?: Record<string, unknown> } {
   if (route.kind === "bedrock")
     return {
-      adapter: new PlaneVisionBedrockAdapter(
-        {
-          region: route.region,
-          auth: "sigv4",
-          maxRetries: 0,
-          timeout: timeoutMs,
-        },
-        model as BedrockChatModel,
+      adapter: oneStructuredRequest(
+        new BedrockTextAdapter(
+          {
+            region: route.region,
+            auth: "sigv4",
+            maxRetries: 0,
+            timeout: timeoutMs,
+          },
+          model as BedrockChatModel,
+        ),
       ),
     }
-  const adapter = new PlaneVisionChatAdapter(
-    {
-      apiKey: route.apiKey,
-      baseURL: route.baseUrl,
-      maxRetries: 0,
-      timeout: timeoutMs,
-      fetch: observingFetch(observed),
-    },
-    model as OpenAIChatModel,
+  const adapter = oneStructuredRequest(
+    new OpenAIChatCompletionsTextAdapter(
+      {
+        apiKey: route.apiKey,
+        baseURL: route.baseUrl,
+        maxRetries: 0,
+        timeout: timeoutMs,
+        fetch: observingFetch(observed),
+      },
+      model as OpenAIChatModel,
+    ),
   )
   if (route.kind === "openai") return { adapter }
   // Each ZDR endpoint of the model that takes the JSON schema can answer.

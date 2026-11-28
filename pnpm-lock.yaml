@@ -17,7 +17,7 @@ patchedDependencies:
   '@hono/zod-openapi@1.6.3': 90d1056918522f459c2439b685cf2cc211c0c3f42a1c673eb8f37c72b9534fa9
   '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
   '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
-  '@tanstack/ai-openrouter@1.1.2': c7a3fd5fb45269eecdde46ad2381387135e9c71d2cec43356b9de693d57c71ac
+  '@tanstack/ai-openrouter@1.1.2': 61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851
   fast-json-patch@3.1.1: 25ebefa74813316903ca26f95ca6582cd57b4433beab190214c8bcfae78b265e
   opencode-ai@1.19.5: fbd7620d4152b3a7a000c2155af5372fb864fca5340d609c0ed34f9bce14c2d1
   openworkflow@0.10.1: 4c3613a15af4a7f59d91d71839d78741b7a7b4853f1f1ba8f636a628e15e5888
@@ -187,7 +187,7 @@ importers:
         version: 1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.4.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
       '@tanstack/ai-openrouter':
         specifier: ^1.1.2
-        version: 1.1.2(patch_hash=c7a3fd5fb45269eecdde46ad2381387135e9c71d2cec43356b9de693d57c71ac)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
+        version: 1.1.2(patch_hash=61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
       '@tanstack/ai-persistence':
         specifier: ^1.0.1
         version: 1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0)
@@ -21580,7 +21580,7 @@ snapshots:
       '@tanstack/ai': 1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
       '@tanstack/ai-sandbox': 1.4.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7)
 
-  '@tanstack/ai-openrouter@1.1.2(patch_hash=c7a3fd5fb45269eecdde46ad2381387135e9c71d2cec43356b9de693d57c71ac)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
+  '@tanstack/ai-openrouter@1.1.2(patch_hash=61839a1dcdc338124d0245a24b3cd5b1ad412059cd316ba4012e61957eca9851)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))':
     dependencies:
       '@openrouter/sdk': 0.13.20
       '@tanstack/ai': 1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7)

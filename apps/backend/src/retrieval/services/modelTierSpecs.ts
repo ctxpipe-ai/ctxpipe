@@ -51,6 +51,18 @@ export const decisionModelShape = {
   DECISION_MODEL_API_KEY: z.string().min(1).optional(),
 }
 
+/**
+ * The default vision model of the knowledge plane for each model provider of
+ * the plane (`planeModelRoute`), when `MODEL_VISION_NAME` is not set:
+ * GPT-6.1 Terra, the choice of the vision eval, with the model id of the
+ * provider (on Bedrock its global inference profile).
+ */
+export const defaultVisionModels = {
+  openrouter: "openai/gpt-6.1-terra",
+  openai: "gpt-6.1-terra",
+  bedrock: "global.openai.gpt-6.1-terra",
+} as const
+
 const modelNamesSchema = z.preprocess(
   dropEmptyEnvValues,
   z.object(modelNameShape),

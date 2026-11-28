@@ -86,8 +86,8 @@ For Bedrock, set `kind: "bedrock"` and the tier model IDs only. The construct gr
 
 Enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for your stack region before you use chat or embeddings.
 
-<Callout type="info" title="Bedrock embeddings (Cohere only)">
-  Bedrock embeddings currently support only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
+<Callout type="info" title="Bedrock embeddings of the old knowledge store (Cohere only)">
+  `models.embedding` sets the embedding model of the old knowledge store. The new knowledge store always uses Titan Text Embeddings V2 on Bedrock. The old knowledge store supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
 </Callout>
 
 <Callout type="warn" title="Organizations SCPs can still block Bedrock">

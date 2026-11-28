@@ -16,7 +16,7 @@ import {
   type ObservedAnswer,
   type PlaneModelRoute,
   planeEmbeddingAdapter,
-  planeEmbeddingModel,
+  planeEmbeddingOverrides,
   planeModelRoute,
 } from "../services/planeModels.js"
 import { scrubForModel } from "../services/scrubForModel.js"
@@ -102,12 +102,16 @@ export const textEmbeddingConfig = {
 type TextEmbeddingConfig = typeof textEmbeddingConfig
 
 /**
- * The embedding settings of the install's model provider: the model and the
- * batch size of its route (`planeEmbeddingModel`), with the other values of
- * `textEmbeddingConfig`. Hosted gets `textEmbeddingConfig`.
+ * The embedding settings of the install's model provider:
+ * `textEmbeddingConfig`, with the model and the batch size of its route
+ * (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
+ * `textEmbeddingConfig` as it is.
  */
 export function planeEmbeddingConfig(): TextEmbeddingConfig {
-  return { ...textEmbeddingConfig, ...planeEmbeddingModel(planeModelRoute()) }
+  return {
+    ...textEmbeddingConfig,
+    ...planeEmbeddingOverrides(planeModelRoute()),
+  }
 }
 
 /** One chunk of a document to embed. */
