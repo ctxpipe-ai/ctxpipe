@@ -346,6 +346,23 @@ describe("embedTexts", () => {
     expect(JSON.stringify(attrs)).not.toContain("Design notes")
   })
 
+  it("keeps a token count that is not a number out of the span", async () => {
+    server.use(
+      http.post(EMBEDDINGS_URL, () =>
+        HttpResponse.json({
+          data: [{ index: 0, embedding: vector(0) }],
+          usage: { prompt_tokens: "customer text", total_tokens: 1 },
+        }),
+      ),
+    )
+
+    expect(await embedTexts([text(0)], config)).toHaveLength(1)
+
+    const attrs = spans.spanNamed("embeddings.embedTexts")?.attributes ?? {}
+    expect(attrs["gen_ai.usage.input_tokens"]).toBeUndefined()
+    expect(JSON.stringify(attrs)).not.toContain("customer text")
+  })
+
   it("fails after the attempt cap, and keeps an echoed input out of the error and the spans", async () => {
     let calls = 0
     server.use(

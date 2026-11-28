@@ -295,7 +295,13 @@ function embedRequest(
       }).catch((error: unknown) => {
         throw embeddingErrorOf(error, config.model, route)
       })
-      const input = result.usage?.promptTokens
+      // A count that is not a whole number (for example text of a gateway)
+      // does not reach the span.
+      const input = z
+        .number()
+        .int()
+        .nonnegative()
+        .safeParse(result.usage?.promptTokens).data
       usage = {
         ...(input !== undefined ? { input } : {}),
         ...(observed.costUsd !== undefined ? { cost: observed.costUsd } : {}),
@@ -339,9 +345,7 @@ function embeddingErrorOf(
       ? new TransientHttpError(message, failure.status)
       : new EmbeddingError(message, failure.status)
   }
-  if (failure.noAnswer)
-    return new TypeError("fetch failed: the embedding request got no answer")
-  if (isRetryableFetchFailure(error))
+  if (failure.noAnswer || isRetryableFetchFailure(error))
     return new TypeError("fetch failed: the embedding request got no answer")
   return new EmbeddingError(
     "Embedding response is not valid JSON of the expected shape",
