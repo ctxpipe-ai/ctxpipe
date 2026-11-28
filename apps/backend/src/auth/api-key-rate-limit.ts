@@ -21,8 +21,8 @@ export const API_KEY_RATE_LIMIT = {
  * Count one request of an API key in a fixed window. The first request after
  * a window ends starts a new window. Thus a key can make `maxRequests` in each
  * window, also with steady traffic. One upsert counts the request and checks
- * the limit, so concurrent requests cannot go above it. Returns the
- * milliseconds until the window ends when the key is at its limit, or
+ * the limit, so concurrent requests cannot go above it. When the key is at
+ * its limit, it gives the milliseconds until the window ends. It gives
  * undefined when the request can continue. The upsert writes one small row
  * for each accepted request. It updates no row for a refused request.
  *
@@ -32,7 +32,7 @@ export const API_KEY_RATE_LIMIT = {
 export async function consumeApiKeyRequest(
   apiKeyId: string,
   limit = API_KEY_RATE_LIMIT,
-): Promise<number | undefined> {
+): Promise<{ retryAfterMs: number } | undefined> {
   const db = getSystemDb()
   const now = new Date()
   const windows = apiKeyRequestWindows
@@ -58,7 +58,7 @@ export async function consumeApiKeyRequest(
     .limit(1)
   const endsAt =
     (window?.windowStart.getTime() ?? now.getTime()) + limit.windowMs
-  return Math.max(1, endsAt - now.getTime())
+  return { retryAfterMs: Math.max(1, endsAt - now.getTime()) }
 }
 
 /**
@@ -78,10 +78,8 @@ export async function limitApiKey(
     .where(eq(apikeys.key, await defaultKeyHasher(key)))
     .limit(1)
   if (!row || (personalOnly && row.configId !== "default")) return undefined
-  const retryAfterMs = await consumeApiKeyRequest(row.id)
-  return retryAfterMs === undefined
-    ? undefined
-    : { keyId: row.id, retryAfterMs }
+  const refused = await consumeApiKeyRequest(row.id)
+  return refused && { keyId: row.id, retryAfterMs: refused.retryAfterMs }
 }
 
 /**

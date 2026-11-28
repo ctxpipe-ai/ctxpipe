@@ -171,15 +171,21 @@ describe("API key refusal events (Postgres)", () => {
     expect(exported).not.toContain(secret)
   }
 
-  /** A new personal key whose expiry date is in the past. */
-  async function expiredPersonalKey() {
+  /** A new personal key of the seeded user. */
+  async function newPersonalKey(name: string) {
     const created = await getAuth().api.createApiKey({
-      body: { name: "refusal-test-personal" },
+      body: { name },
       headers: new Headers({
         origin: process.env.AUTH_BASE_URL ?? "http://localhost:3000",
         cookie: s().cookie,
       }),
     })
+    return { id: created.id, key: created.key }
+  }
+
+  /** A new personal key whose expiry date is in the past. */
+  async function expiredPersonalKey() {
+    const created = await newPersonalKey("refusal-test-personal")
     await getSystemDb()
       .update(apikeys)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
@@ -306,13 +312,7 @@ describe("API key refusal events (Postgres)", () => {
   })
 
   it("gives 429 to a personal key at its hourly limit on /mcp", async () => {
-    const created = await getAuth().api.createApiKey({
-      body: { name: "refusal-test-limited" },
-      headers: new Headers({
-        origin: process.env.AUTH_BASE_URL ?? "http://localhost:3000",
-        cookie: s().cookie,
-      }),
-    })
+    const created = await newPersonalKey("refusal-test-limited")
     await fillWindow(created.id)
 
     const refused = await mcp(created.key)
@@ -327,13 +327,7 @@ describe("API key refusal events (Postgres)", () => {
   })
 
   it("refuses a key at its limit on the Better Auth get-session endpoint before the key check writes the row", async () => {
-    const created = await getAuth().api.createApiKey({
-      body: { name: "refusal-test-get-session" },
-      headers: new Headers({
-        origin: process.env.AUTH_BASE_URL ?? "http://localhost:3000",
-        cookie: s().cookie,
-      }),
-    })
+    const created = await newPersonalKey("refusal-test-get-session")
     await fillWindow(created.id)
     const before = await keyRow(created.id)
 

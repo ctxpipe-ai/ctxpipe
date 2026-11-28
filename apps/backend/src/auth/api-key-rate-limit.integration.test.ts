@@ -39,7 +39,7 @@ async function newKey(): Promise<string> {
 
 /** Send `count` requests, evenly spread over `spanMs`, and give each answer. */
 async function send(keyId: string, count: number, spanMs: number) {
-  const answers: Array<number | undefined> = []
+  const answers: Array<{ retryAfterMs: number } | undefined> = []
   for (let i = 0; i < count; i++) {
     answers.push(await consumeApiKeyRequest(keyId, limit))
     vi.advanceTimersByTime(spanMs / count)
@@ -93,19 +93,19 @@ describe("API key hourly rate limit (Postgres)", () => {
 
     expect(allowed.every((answer) => answer === undefined)).toBe(true)
     // The window started 10 minutes ago, so it ends in 50 minutes.
-    expect(refused).toBe(50 * 60 * 1000)
+    expect(refused).toEqual({ retryAfterMs: 50 * 60 * 1000 })
   })
 
   it("allows the key again when the hour of its window ends", async () => {
     const keyId = await newKey()
     await send(keyId, limit.maxRequests, 60 * 1000)
-    expect(await consumeApiKeyRequest(keyId, limit)).toBeGreaterThan(0)
+    expect(await consumeApiKeyRequest(keyId, limit)).toBeDefined()
 
     vi.setSystemTime(new Date("2026-11-29T01:00:00Z"))
 
     const answers = await send(keyId, limit.maxRequests, 60 * 1000)
     expect(answers.every((answer) => answer === undefined)).toBe(true)
-    expect(await consumeApiKeyRequest(keyId, limit)).toBeGreaterThan(0)
+    expect(await consumeApiKeyRequest(keyId, limit)).toBeDefined()
   })
 
   it("lets no more than the limit through when the requests come at the same time", async () => {
