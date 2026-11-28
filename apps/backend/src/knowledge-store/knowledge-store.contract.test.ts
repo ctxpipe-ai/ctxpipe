@@ -766,9 +766,20 @@ describe("known gap: a change in a patch part can stay hidden from reads", () =>
       )
       await run(`INSERT INTO patched (ws, src) VALUES ('x${round}', 'doc')`)
       if (round === 3) {
+        // OPTIMIZE without FINAL merges nothing when a background merge
+        // took the parts first, and SYSTEM STOP MERGES then cancels that
+        // merge. FINAL waits for the background merge and merges all parts.
         await run("SYSTEM START MERGES patched")
-        await run("OPTIMIZE TABLE patched")
+        await run("OPTIMIZE TABLE patched FINAL")
         await run("SYSTEM STOP MERGES patched")
+        // The precondition of the gap: the rows of w3 are in a merged part.
+        const dataParts = await rawRows<{ parts: number }>(
+          client,
+          `SELECT count() AS parts FROM system.parts
+           WHERE database = currentDatabase() AND table = 'patched'
+             AND active AND NOT startsWith(name, 'patch-')`,
+        )
+        expect(dataParts[0]?.parts, name).toBe(1)
       }
       await run(change.replaceAll("w3", `w${round}`))
     }
