@@ -272,8 +272,8 @@ def main():
     # The reward of a claims task (T3, T4) needs the judge panel on the host:
     # the verifier writes only the part that code scores (record.py).
     panel_tasks = {task for task in task_ids if task_config(args.tasks_dir / task)["metadata"].get("grader") in PANEL_GRADERS}
-    if panel_tasks and panel_problem():
-        raise SystemExit(f"the claims tasks: {panel_problem()}")
+    if panel_tasks and (problem := panel_problem()):
+        raise SystemExit(f"the claims tasks: {problem}")
     sentinel = set()
     if args.candidate_mcp_url:
         sentinel = set(task_ids[: args.sentinel if args.sentinel is not None else tier_config["sentinel"]["size"]])

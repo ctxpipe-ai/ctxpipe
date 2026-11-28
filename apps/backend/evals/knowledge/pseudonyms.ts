@@ -148,9 +148,9 @@ const COMMON_WORDS = new Set(
   black white green red blue gray grey dark light night day week month year time date
   will may june april august mark rose grace hope joy faith summer winter
   jack frank bill art max ray dean sky star river stone wood king queen
-  python java rust ruby perl swift kotlin dart go node react linux docker
+  python java rust ruby perl swift kotlin dart node react linux docker
   the and for are but not you all any can had her was one our out get has him his how
-  man new now old see two way who did its let put say she too use yes no ok id ui ux
+  man new now old see two way who did its let put say she too use yes
   url uri css html http json yaml xml sql cli ssh git npm pip src lib bin tmp env cfg
   ops ios mac win cpu gpu ram abc xyz foo bar baz qux`.split(/\s+/),
 )

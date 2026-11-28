@@ -996,15 +996,7 @@ async function labelStep(values: Values): Promise<number> {
   return stopped ? 3 : 0
 }
 
-/**
- * The memorization probe (ADR-075 decision 4): the model of phase 1 answers
- * from the task text alone. Its recall of the gold is the share of the gold
- * items that it names (T1, T12: a gold file in the list or by its name in
- * the prose; T8a, T10a: the gold set), or for T3 and T4 the larger of its
- * citation score and its claims score. A task is out when the recall is 0.5
- * or more; a task with a lower recall above 0 stays, with `probe_hit`, a
- * stratum of the report (the lead, 2026-11-28). T11 has no answer to name.
- */
+/** The recall of the gold in a probe answer (see `probeStep`). */
 function probeRecall(
   task: Task,
   answer: string,
@@ -1041,6 +1033,15 @@ function probeRecall(
   return named.length / gold.length
 }
 
+/**
+ * The memorization probe (ADR-075 decision 4): the model of phase 1 answers
+ * from the task text alone. Its recall of the gold is the share of the gold
+ * items that it names (T1, T12: a gold file in the list or by its name in
+ * the prose; T8a, T10a: the gold set), or for T3 and T4 the larger of its
+ * citation score and its claims score. A task is out when the recall is 0.5
+ * or more; a task with a lower recall above 0 stays, with `probe_hit`, a
+ * stratum of the report (the lead, 2026-11-28). T11 has no answer to name.
+ */
 async function probeStep(values: Values): Promise<number> {
   if (!values.labeled) throw new SetupError("probe needs --labeled.")
   const input = await readStep(values.labeled)

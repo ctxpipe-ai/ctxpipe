@@ -142,8 +142,8 @@ class GitHub:
         return data
 
 
-def in_window(time):
-    return time is not None and T < time <= END
+def in_window(moment):
+    return moment is not None and T < moment <= END
 
 
 class People:
