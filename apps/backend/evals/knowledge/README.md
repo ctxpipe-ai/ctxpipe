@@ -82,6 +82,19 @@ cd DIR && GIT_PROJECT_ROOT="$PWD" GIT_HTTP_EXPORT_ALL=1 python3 -m http.server -
 
 A change of a file of the corpus gives another SHA, and thus a new dataset version.
 
+**The baseline of `linear-0` (2026-11-29).** The first live run of the code of CTX-1754 (both arms, no kept run) is the baseline of the dataset. A `rescore` of it with no model call gave the same scores. Its run folder and the rescore folder are kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/run-linear-v0-live` and `rescore-linear-v0`). The hydrate cost $0.0003, the live run $0.0016, and the rescore $0.
+
+| Split | Questions | Metric | Old stack | Plane |
+| --- | ---: | --- | ---: | ---: |
+| dev | 4 | recall@5 | 0.875 | 1.000 |
+| dev | 4 | nDCG@10 | 0.853 | 0.976 |
+| dev | 4 | traversal recall | 0.500 | 1.000 |
+| dev | 4 | disagreements shown | n/a | 1.000 |
+| holdout | 1 | recall@5 | 0.000 | 1.000 |
+| holdout | 1 | traversal recall | 0.000 | 1.000 |
+
+Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. Both arms leave PLAT-38 out of the answer of `linear-changed-after`, and neither arm shows the second copy of PLAT-60. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
+
 The panel removed more time questions than in v0: the majority did not find that their answer depends on the time. The ingest left out two documents of the Kubernetes context repo (the instruction areas of `kubernetes/kubernetes` and the API document of `cmd/kubelet`) and the instruction areas of `rust-lang/rust` and `backstage/backstage` ([CTX-1570](https://linear.app/ctxpipe/issue/CTX-1570)). No question asks about them.
 
 ### Hill-climb by generations
@@ -126,7 +139,7 @@ The production reviews of the Falkor retrieval (CTX-1131, CTX-1114) found failur
 | 6. A weak result for a no-answer question (CTX-1164) | The AUC of the top score: the probability that the top score of a true hit (the first ref is gold) is above the top score of a `no-answer` question, with half for a tie. A search with no hit has the lowest score. 0.5 means that a client cannot use the score. The arms have scores of different scales (RRF and p(answers)), so a rank measure compares them. | Higher |
 | 7. Cold first call (CTX-1043) | The latency of the first search and of the first `get_related` of each arm. Before each of these four calls, the run waits until no call of the run has ended for 31 s, and it records that quiet time (`quietMs`) in the answer and in the manifest. 31 s is longer than the idle timeout of the Postgres pool (30 s), so the call opens its connections again, as after a quiet time in production. The caches of the stores stay warm (FalkorDB and ClickHouse keep their data in memory). In a replay, the model calls answer at once, so the value holds only the time of the stores. A run from before CTX-1518 has no quiet time, so check 7 has no value in its report. | Lower |
 | 8. Result size (CTX-1172) | The mean UTF-8 bytes of the TOON text of the first page, which a model reads. | Lower |
-| 9. Claim windows (CTX-1754) | The share of the expected claims of the questions (`claims`) that `get_related` shows as a stored claim with the same ends, predicate, `validFrom` and `validTo`. Only an arm that gives claims (the plane) has a value. A run from before CTX-1754 kept no window, so its claims do not count. | Higher |
+| 9. Claim windows (CTX-1754) | The share of the expected claims of the questions (`claims`) that `get_related` shows as a stored claim with the same ends, predicate, `validFrom` and `validTo`. The old stack gives no claims, so it has no value. A plane answer with a failed or partial walk gives no claims, so it misses each expected claim. A run from before CTX-1754 kept no window, so its claims do not count. | Higher |
 
 "The first page" is the page of `search_knowledge` with its default limit (8 hits), without the cursor. The run makes it from the hits of the search with the page function of the tool (`searchKnowledgePage`), and keeps it in `answers.jsonl`. A run from before CTX-1518 has no page and no marked hubs, so checks 1 to 4 and 8 have no value in its report. `rescore` asks the stores again, so its report has them.
 
