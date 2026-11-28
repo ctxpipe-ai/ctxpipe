@@ -237,8 +237,7 @@
   "apps/ui/src/features/knowledge-graph/KnowledgeGraphCosmographCanvas.tsx": [
     "GRAPH_SIMULATION_RESTART_ALPHA",
     "INITIAL_EXTENTS_FIT_PADDING",
-    "INITIAL_SIMULATION_AUTO_SETTLE_MS",
-    "PHASE_ROTATION_MS"
+    "INITIAL_SIMULATION_AUTO_SETTLE_MS"
   ],
   "apps/ui/src/features/knowledge-graph/KnowledgeGraphExplorer.tsx": [
     "KG_FIT_STRATEGY"
