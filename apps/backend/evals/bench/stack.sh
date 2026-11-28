@@ -48,9 +48,11 @@ twin_value() {
 
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
 
+# The project name is explicit: a COMPOSE_PROJECT_NAME of the environment
+# (host dev) must not move the stack into another project.
 compose() {
   ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
-    docker compose -f "$bench/stack.yaml" --profile bench "$@"
+    docker compose -p ctxpipe-bench -f "$bench/stack.yaml" --profile bench "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
