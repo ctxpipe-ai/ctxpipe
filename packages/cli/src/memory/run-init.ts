@@ -12,7 +12,7 @@ import {
 import { promptMemoryInitWizard } from "../prompts.js"
 import { commandExists } from "../system.js"
 import { buildMemoryHookOperations } from "./hooks.js"
-import { buildLegacyRecordMove } from "./records.js"
+import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
 
 type MemoryInitRunOpts = {
@@ -84,11 +84,15 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     ...memoryOps,
     ...records.operations,
     // A 0.2.0 record that does not fit stays where it is; say so.
-    ...records.kept.map(({ rel, reason }): Operation => ({
-      type: "manual",
-      description: `keep the 0.2.0 record ${rel}`,
-      detail: `${rel} stays where it is (${reason}). Fix it and run memory init again.`,
-    })),
+    ...(records.kept.length > 0
+      ? [
+          {
+            type: "manual",
+            description: "keep the 0.2.0 records that do not fit",
+            detail: describeRecordMove(records).kept,
+          } satisfies Operation,
+        ]
+      : []),
     ...hookOps,
   ]
 

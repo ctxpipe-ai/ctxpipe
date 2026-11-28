@@ -5,7 +5,7 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
-import { legacyRecordFiles } from "./records.js"
+import { legacyRecordCounts } from "./records.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
 
 export async function runMemoryStatus(opts: {
@@ -79,9 +79,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     memoryRootExists: existsSync(memoryRoot),
     indexExists: existsSync(join(memoryRoot, "index.md")),
     eventsDirExists: existsSync(join(memoryRoot, "events")),
-    legacyRecords: Object.fromEntries(
-      [...legacyRecordFiles(cwd)].map(([dir, files]) => [dir, files.length]),
-    ),
+    legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
     mode: "markdown-only",
   }

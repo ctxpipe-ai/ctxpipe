@@ -3,7 +3,6 @@ import {
   lstatSync,
   readdirSync,
   readFileSync,
-  realpathSync,
   statSync,
 } from "node:fs"
 import { join, relative, resolve } from "node:path"
@@ -13,6 +12,7 @@ import type {
   OperationContext,
   WriteTextOperation,
 } from "../mcp/mcp-operations.js"
+import { goesThroughSymlink } from "../system.js"
 import { DECISIONS_INDEX_SEED, LESSONS_SEED } from "./seed.js"
 
 /**
@@ -21,9 +21,9 @@ import { DECISIONS_INDEX_SEED, LESSONS_SEED } from "./seed.js"
  * decisions in `decisions/` with a row in `decisions/index.md`, and ingestion
  * reads only that layout. These are the 0.2.0 folders that the move empties.
  */
-const LEGACY_FOLDERS = { lesson: "lesson", decision: "decision" } as const
+const LEGACY_FOLDERS = ["decision", "lesson"] as const
 
-type Kind = keyof typeof LEGACY_FOLDERS
+type Kind = (typeof LEGACY_FOLDERS)[number]
 
 type LegacyRecord = {
   kind: Kind
@@ -36,26 +36,33 @@ type LegacyRecord = {
   fields: Record<string, string | string[]>
 }
 
-export type KeptRecord = { rel: string; reason: string }
+type KeptRecord = { rel: string; reason: string }
 
-export type LegacyRecordMove = {
+type LegacyRecordMove = {
   operations: Operation[]
   lessons: number
   decisions: number
   kept: KeptRecord[]
 }
 
-/** The `.md` files in each 0.2.0 record folder, by folder (relative to the repository). */
-export function legacyRecordFiles(cwd: string): Map<string, string[]> {
-  const out = new Map<string, string[]>()
+/** Each 0.2.0 record folder that is a directory, with the sorted names in it. */
+function legacyFolders(
+  cwd: string,
+): Array<{ kind: Kind; dir: string; names: string[] }> {
   const memoryRoot = resolve(cwd, ".ai", "memory")
-  for (const folder of Object.values(LEGACY_FOLDERS).sort()) {
-    const dir = join(memoryRoot, folder)
-    if (!existsSync(dir) || !statSync(dir).isDirectory()) continue
-    const files = readdirSync(dir)
-      .filter((name) => name.endsWith(".md"))
-      .sort()
-    if (files.length > 0) out.set(relative(cwd, dir), files)
+  return LEGACY_FOLDERS.flatMap((kind) => {
+    const dir = join(memoryRoot, kind)
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) return []
+    return [{ kind, dir, names: readdirSync(dir).sort() }]
+  })
+}
+
+/** The number of `.md` files in each 0.2.0 record folder that has one, by folder (relative to the repository). */
+export function legacyRecordCounts(cwd: string): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const { dir, names } of legacyFolders(cwd)) {
+    const count = names.filter((name) => name.endsWith(".md")).length
+    if (count > 0) out[relative(cwd, dir)] = count
   }
   return out
 }
@@ -66,7 +73,8 @@ export function legacyRecordFiles(cwd: string): Map<string, string[]> {
  * A record whose marker is already in the target is not written again, so a
  * run that stopped before it removed the old files does not add a record
  * twice. The old file goes after the write. A record that does not fit stays
- * where it is and is in `kept`.
+ * where it is and is in `kept`. Throws when a target path goes through a
+ * symlink, so that no caller writes a record out of the repository.
  */
 export function buildLegacyRecordMove(
   context: OperationContext,
@@ -80,24 +88,21 @@ export function buildLegacyRecordMove(
     kept: [],
   }
   const records: LegacyRecord[] = []
-  const folderDone: string[] = []
-  for (const kind of ["decision", "lesson"] as const) {
-    const dir = join(memoryRoot, LEGACY_FOLDERS[kind])
-    if (!existsSync(dir)) continue
-    const names = readdirSync(dir).sort()
+  const emptiedFolders: string[] = []
+  for (const { kind, dir, names } of legacyFolders(cwd)) {
     let keptHere = names.some((name) => !name.endsWith(".md"))
     for (const name of names.filter((n) => n.endsWith(".md"))) {
       const path = join(dir, name)
       const rel = relative(cwd, path)
-      const parsed = readRecord(cwd, path)
-      if (typeof parsed === "string") {
-        result.kept.push({ rel, reason: parsed })
+      const read = readRecord(cwd, path)
+      if ("kept" in read) {
+        result.kept.push({ rel, reason: read.kept })
         keptHere = true
         continue
       }
-      records.push({ kind, rel, path, ...parsed })
+      records.push({ kind, rel, path, ...read.record })
     }
-    if (!keptHere) folderDone.push(dir)
+    if (!keptHere) emptiedFolders.push(dir)
   }
   if (records.length === 0) return result
 
@@ -174,12 +179,17 @@ export function buildLegacyRecordMove(
       description: `remove the moved 0.2.0 record ${record.rel}`,
     })
   }
-  for (const dir of folderDone) {
+  for (const dir of emptiedFolders) {
     result.operations.push({
       type: "remove-path",
       path: dir,
       description: `remove the empty 0.2.0 folder ${relative(cwd, dir)}`,
     })
+  }
+  for (const op of result.operations) {
+    if ("path" in op && goesThroughSymlink(cwd, op.path)) {
+      throw new Error(`${relative(cwd, op.path)} goes through a symlink`)
+    }
   }
   return result
 }
@@ -294,31 +304,33 @@ function shiftHeadings(body: string, levels: number): string {
 /**
  * Reads a 0.2.0 record with the same rules as the 0.2.0 parser: frontmatter
  * with an `id`, `key: value` lines, flow lists and block lists, and no merge
- * conflict markers. Returns the reason as a string when the record does not
+ * conflict markers. Returns the reason in `kept` when the record does not
  * fit. A record that goes through a symlink does not fit, so that the move
  * never copies a file from outside the repository into it.
  */
 function readRecord(
   cwd: string,
   path: string,
-): Omit<LegacyRecord, "kind" | "rel" | "path"> | string {
-  const real = join(realpathSync(cwd), relative(cwd, path))
-  if (realpathSync(path) !== real || !lstatSync(path).isFile()) {
-    return "goes through a symlink"
+): { record: Omit<LegacyRecord, "kind" | "rel" | "path"> } | { kept: string } {
+  // lstat first: a symlink with no target does not exist for a realpath.
+  if (lstatSync(path).isSymbolicLink() || goesThroughSymlink(cwd, path)) {
+    return { kept: "goes through a symlink" }
   }
+  if (!lstatSync(path).isFile()) return { kept: "not a file" }
   const source = readFileSync(path, "utf8").replace(/\r\n/g, "\n")
-  if (/^(<{7}|={7}|>{7})( |$)/m.test(source)) return "merge conflict markers"
+  if (/^(<{7}|={7}|>{7})( |$)/m.test(source))
+    return { kept: "merge conflict markers" }
   const match = /^---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)([\s\S]*)$/.exec(
     source,
   )
-  if (!match) return "no frontmatter"
+  if (!match) return { kept: "no frontmatter" }
   const fields: Record<string, string | string[]> = {}
   const lines = (match[1] ?? "").split("\n")
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i] ?? ""
     if (!line.trim() || line.startsWith("#")) continue
     const field = /^([A-Za-z0-9_]+)\s*:\s*(.*)$/.exec(line)
-    if (!field) return "the frontmatter does not parse"
+    if (!field) return { kept: "the frontmatter does not parse" }
     const key = field[1] ?? ""
     const value = (field[2] ?? "").trim()
     if (!value) {
@@ -339,21 +351,27 @@ function readRecord(
       : value.replace(/^(["'])(.*)\1$/, "$2")
   }
   const id = fields.id
-  if (typeof id !== "string" || !id) return "the frontmatter has no id"
+  if (typeof id !== "string" || !id)
+    return { kept: "the frontmatter has no id" }
   const body = (match[2] ?? "").replace(/^\n+/, "").trimEnd()
   const title = /^#\s+(.+)$/m.exec(body.split("\n")[0] ?? "")?.[1]?.trim()
   return {
-    id,
-    title: title ?? id,
-    body: title
-      ? body.split("\n").slice(1).join("\n").replace(/^\n+/, "")
-      : body,
-    fields,
+    record: {
+      id,
+      title: title ?? id,
+      body: title
+        ? body.split("\n").slice(1).join("\n").replace(/^\n+/, "")
+        : body,
+      fields,
+    },
   }
 }
 
 /** The sentences of the move for a one-line report: what moved, and what stays. */
-export function describeRecordMove(move: LegacyRecordMove): string[] {
+export function describeRecordMove(move: LegacyRecordMove): {
+  moved: string
+  kept: string
+} {
   const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`
   const into = [
     move.lessons > 0
@@ -364,14 +382,18 @@ export function describeRecordMove(move: LegacyRecordMove): string[] {
       : "",
   ].filter(Boolean)
   const kept = move.kept.length
-  return [
-    into.length > 0 ? `Moved ${into.join(" and ")} from the 0.2.0 layout.` : "",
-    kept > 0
-      ? `Kept ${kept} 0.2.0 ${kept === 1 ? "record that does" : "records that do"} not fit: ${move.kept
-          .map(({ rel, reason }) => `${rel} (${reason})`)
-          .join(
-            ", ",
-          )}. Fix ${kept === 1 ? "it" : "them"} and run \`npx ctxpipe memory init\`.`
-      : "",
-  ].filter(Boolean)
+  return {
+    moved:
+      into.length > 0
+        ? `Moved ${into.join(" and ")} from the 0.2.0 layout.`
+        : "",
+    kept:
+      kept > 0
+        ? `Kept ${kept} 0.2.0 ${kept === 1 ? "record that does" : "records that do"} not fit: ${move.kept
+            .map(({ rel, reason }) => `${rel} (${reason})`)
+            .join(
+              ", ",
+            )}. Fix ${kept === 1 ? "it" : "them"} and run \`npx ctxpipe memory init\`.`
+        : "",
+  }
 }

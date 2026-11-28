@@ -329,6 +329,33 @@ describe("a 0.2.0 repository moves its lesson and decision records into the curr
     )
   })
 
+  it("keeps a record symlink that has no target, and moves the others", () => {
+    const { cwd, home, memory } = legacyRepo()
+    symlinkSync(join(cwd, "missing.md"), join(memory, "lesson", "dangling.md"))
+
+    const result = runHook(cwd, home)
+
+    expect(result.status).toBe(0)
+    expect(result.stderr.trim().split("\n")).toHaveLength(1)
+    expect(result.stderr).toContain(
+      "Moved 2 lessons into lessons-learned.md and 1 decision into decisions/ from the 0.2.0 layout. Kept 1 0.2.0 record that does not fit: .ai/memory/lesson/dangling.md (goes through a symlink).",
+    )
+    expect(readdirSync(join(memory, "lesson"))).toEqual(["dangling.md"])
+  })
+
+  it("`memory init` does not move a record through a symlinked lessons-learned.md", () => {
+    const { cwd, home, memory } = legacyRepo()
+    const outside = mkdtempSync(join(tmpdir(), "ctxpipe-mem-records-target-"))
+    writeFileSync(join(outside, "lessons.md"), "# Elsewhere\n")
+    symlinkSync(join(outside, "lessons.md"), join(memory, "lessons-learned.md"))
+    const before = snapshot(cwd, home, outside)
+
+    expect(() => runInit(cwd, home)).toThrow(
+      /\.ai\/memory\/lessons-learned\.md goes through a symlink/,
+    )
+    expect(snapshot(cwd, home, outside)).toEqual(before)
+  })
+
   it("does not add a lesson twice when an earlier run stopped before it removed the old file", () => {
     const { cwd, home, memory } = legacyRepo()
     runHook(cwd, home)
