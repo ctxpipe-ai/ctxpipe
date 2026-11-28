@@ -711,15 +711,18 @@ importers:
       '@aws-sdk/client-rds':
         specifier: ^3.700.0
         version: 3.1169.0
-      '@aws-sdk/client-secrets-manager':
-        specifier: ^3.700.0
+      '@aws-sdk/client-s3':
+        specifier: ^3.1169.0
         version: 3.1169.0
-      '@aws-sdk/client-sesv2':
+      '@aws-sdk/client-secrets-manager':
         specifier: ^3.700.0
         version: 3.1169.0
       '@ctxpipe/aws-cdk':
         specifier: workspace:*
         version: link:../../packages/aws-cdk
+      '@smithy/fetch-http-handler':
+        specifier: ^5.8.1
+        version: 5.8.1
       aws-cdk-lib:
         specifier: ^2.260.0
         version: 2.277.0(constructs@10.8.1)
@@ -727,12 +730,21 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@mswjs/interceptors':
+        specifier: ^0.45.12
+        version: 0.45.12(supports-color@10.2.2)
+      '@types/bun':
+        specifier: ^1.4.4
+        version: 1.4.4
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
       aws-cdk:
         specifier: ^2.1129.0
         version: 2.1148.1
+      msw:
+        specifier: ^3.0.7
+        version: 3.0.7(@types/node@26.6.6)(graphql@17.1.0)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.51.2)(tsx@4.23.15)(yaml@2.9.1))
       tsx:
         specifier: ^4.23.15
         version: 4.23.15
@@ -777,6 +789,9 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@ctxpipe/aws-cdk-baseline':
+        specifier: npm:@ctxpipe/aws-cdk@3.2.0
+        version: '@ctxpipe/aws-cdk@3.2.0'
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
@@ -1940,6 +1955,9 @@ packages:
   '@csstools/css-tokenizer@4.0.2':
     resolution: {integrity: sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw==}
     engines: {node: '>=20.19.0'}
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    resolution: {integrity: sha512-l2DqU006YsxIB9MQrNhr9VgncrNYU5ctNJ1swhPPn/GlYk1Ki9sSRizNXBnmkqFCyMADAsIWf6MTbaXcEUQTzw==}
 
   '@daveyplate/better-auth-tanstack@1.3.6':
     resolution: {integrity: sha512-GvIGdbjRMZCEfAffU7LeWpGpie4vSli8V9jmNFCQOziZZMEFbO4cd53HBFmAushC9oEYIyhSNZBgV2ADzW94Ww==}
@@ -16504,6 +16522,11 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2':
     optional: true
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    dependencies:
+      aws-cdk-lib: 2.277.0(constructs@10.8.1)
+      constructs: 10.8.1
 
   '@daveyplate/better-auth-tanstack@1.3.6(@tanstack/query-core@5.107.1)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(better-auth@1.7.25(@opentelemetry/api@1.9.1)(@tanstack/react-start@1.169.5(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.19)(rollup@4.68.3)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.105.4(esbuild@0.28.2)))(@vitest/coverage-v8@5.1.0)(drizzle-kit@1.0.0-beta.22)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(msw@3.0.7(@types/node@26.6.6)(graphql@17.1.0)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.19)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
