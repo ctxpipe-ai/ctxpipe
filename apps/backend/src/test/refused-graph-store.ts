@@ -31,10 +31,10 @@ export async function withRefusedGraphStore<T>(
     user: process.env.GRAPH_DB_USER,
     password: process.env.GRAPH_DB_PASSWORD,
   }
-  await closeGraphDb()
-  process.env.GRAPH_DB_USER = user
-  process.env.GRAPH_DB_PASSWORD = "unused"
   try {
+    await closeGraphDb()
+    process.env.GRAPH_DB_USER = user
+    process.env.GRAPH_DB_PASSWORD = "unused"
     return await fn()
   } finally {
     await closeGraphDb()
