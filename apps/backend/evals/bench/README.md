@@ -235,10 +235,19 @@ The report of a candidate batch has the keep rule of ADR-075 decision 9 for `ctx
 
 The smoke tier is also a check of the check manifest: `eval:bench:apps/backend/evals/bench/tiers.json#smoke` ([`scripts/checks/evals.mjs`](../../../../scripts/checks/evals.mjs)). `factory check` selects it only when a file of the MCP tool surface changes: each tool with its name, description and input schema (`src/mcp/tools.ts`, `src/mcp/tools/`), the tool registry and framework (`src/mcp/framework/`), and the agent guidance (`plugins/ctxpipe/skills/`), without tests. No other change selects it, and no model step adds or drops it (`selectBy: "inputs"` in the manifest).
 
-The check makes no model call. Under `factory check`, no check gets the model key. The paid run is the smoke tier on the host, against a local stack of the branch:
+When the tool surface of the checkout has no verdict, the check runs the smoke tier on the host, in the same step of `factory check`. It calls `run.py --tier smoke`:
+
+- The Harbor environment is `~/.cache/ctxpipe-bench/venv`, which each worktree shares. Before each run, the prerequisite `bench-smoke` makes it with `uv` when it is missing, and syncs it to the hash-pinned `requirements.txt` of the checkout (`uv pip sync --require-hashes`), because `run.py` gives it the keys.
+- The prerequisite also needs the three HyperDX values of an agent host (`HYPERDX_*`). Without them, each run is invalid, so the check stops before it spends.
+- The runner reads the keys at run time: the model key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`, an OpenRouter key, for the endpoint `ORGBENCH_MODEL_BASE_URL`, default `https://openrouter.ai/api`) and the bench key (`ORGBENCH_API_KEY`, else the login keychain item `orgbench-api-key`). It gives them only to the environment of `run.py`, never in an argument, a log or a file. `run.py` gives the model key only to the model gateway and the bench key only to the MCP proxy.
+- The MCP of the CTX arm is production. Production serves the tools of `main`, so a branch that changes the tool surface needs a local stack of the checkout: set `ORGBENCH_SMOKE_MCP_URL` and `ORGBENCH_SMOKE_TELEMETRY_ENV` (`local-<name>`) to it, and `ORGBENCH_API_KEY` to a key of that stack (`mint-key.ts`). With a local stack, the runner does not read the keychain key of production.
+- The run folder is `~/.cache/ctxpipe-bench/runs/smoke-<hash>`. One run at a time runs for each surface (the lock `~/.cache/ctxpipe-bench/smoke/<hash>.lock`): a second check of the same surface fails and spends nothing.
+- CI never runs the tier. With `CI` set, a missing verdict fails the prerequisite with the fix.
+
+The same run by hand:
 
 ```sh
-… CTXPIPE_API_KEY=<local key> .venv/bin/python evals/bench/run.py --tier smoke \
+… CTXPIPE_API_KEY=<local key> ~/.cache/ctxpipe-bench/venv/bin/python evals/bench/run.py --tier smoke \
   --out ~/.cache/ctxpipe-bench/runs/smoke-<date> \
   --mcp-url http://host.docker.internal:3660/mcp --telemetry-env local-<name>
 ```
@@ -249,7 +258,7 @@ The check makes no model call. Under `factory check`, no check gets the model ke
 - The `--out` folder of a smoke run holds the runs of one tool surface: a folder of another surface is refused.
 - Production serves the tools of `main`. Thus the smoke tier refuses the production MCP when the surface of the checkout is not the surface of `origin/main`: give the MCP of a local stack of the checkout. The smoke tier cannot see which tools a local stack serves; the person or agent that starts it from the checkout states it.
 - The verdict is a breakage check, not a measure: it fails on an invalid run (D5), an infrastructure error, an own-service error, an argument error rate above 0.5, more than half of the tasks with no MCP call, more than half of the runs stopped at a limit, or a score more than 0.4 below `referenceScore` (set from the first baseline; `null` until then).
-- The check reads the verdict of the tool surface of the checkout: it passes or fails as the verdict does. Without a verdict, its prerequisite `bench-smoke` fails with the fix. It is stochastic, so it has no key and `factory check` stores no pass; it reads the verdict again at no cost. No job of PR CI runs it: the merge gate lists it as `not run by PR CI`.
+- The check reads the verdict of the tool surface of the checkout: it passes or fails as the verdict does. When the tier writes no verdict, the check fails, and its log holds the output of `run.py`. It is stochastic, so it has no key and `factory check` stores no pass; it reads the verdict again at no cost. No job of PR CI runs it: the merge gate lists it as `not run by PR CI`.
 
 ## The record of a run
 
