@@ -232,13 +232,14 @@ function seen(box: Element, text: Edges): boolean {
 }
 
 /**
- * True when all of the text line is in the viewport at the side and in
- * each box around it that clips its content.
+ * True when all of the text line is in the viewport at the side, and in
+ * its element and each box around it that clips its content.
  */
 function whole(element: Element, item: Edges): boolean {
   if (item.left < -1 || item.right > window.innerWidth + 1) return false
+  // The element itself can clip its text too (`truncate`).
   for (
-    let box = element.parentElement;
+    let box: Element | null = element;
     box && box !== document.documentElement;
     box = box.parentElement
   ) {
@@ -413,21 +414,14 @@ function leadingMarkers(scope: Element): Marker[] {
 }
 
 /**
- * The drawn shape of an element. An icon is drawn inside its `<svg>` box
- * at an inset that differs from icon to icon, so its ink is the bounds of
- * the shape plus half of its stroke. An element that holds only one icon
- * (an icon wrapper with no box of its own) has the ink of that icon. Other
- * elements have their box.
+ * The drawn shape of an icon. An icon is drawn inside its `<svg>` box at an
+ * inset that differs from icon to icon, so its ink is the bounds of the
+ * shape plus half of its stroke. An image has its box.
  */
 function ink(element: Element): Edges {
   const box = element.getBoundingClientRect()
-  const svg =
-    element instanceof SVGSVGElement
-      ? element
-      : !boxed(element) && !element.textContent?.trim()
-        ? element.querySelector("svg")
-        : null
-  if (!svg || svg.querySelectorAll("svg").length) return box
+  const svg = element instanceof SVGSVGElement ? element : null
+  if (!svg || svg.querySelector("svg")) return box
   try {
     const shape = svg.getBBox()
     const matrix = svg.getScreenCTM()
@@ -475,6 +469,8 @@ type Item = Edges & {
   card: Element
   /** A line of a text that has more than one line. */
   wrapped?: boolean
+  /** A line that starts right of the other lines of its wrapped text. */
+  indented?: boolean
   /** The box of a text field. */
   field?: boolean
   /**
@@ -528,8 +524,11 @@ function edgeProblems(root: Element): LayoutProblem[] {
     const parent = node.parentElement
     if (!parent || parent.closest(`svg, ${cells}`) || !visible(parent)) continue
     const tops = new Set(rects.map((rect) => Math.round(rect.top)))
+    const start = Math.min(...rects.map((rect) => rect.left))
     for (const rect of rects)
       add(cardOf(parent), {
+        // The first line of a paragraph with an indent is not on a line.
+        indented: tops.size > 1 && rect.left > start + 1,
         left: rect.left,
         right: rect.right,
         top: rect.top,
@@ -616,6 +615,7 @@ function edgeProblems(root: Element): LayoutProblem[] {
       .filter(
         (item) =>
           item.kind === "text" &&
+          !item.indented &&
           !alignment(item) &&
           !listed(item) &&
           !scope.some(

@@ -1,8 +1,11 @@
 import { IconBrandGithub, IconCheck, IconInfoCircle } from "@tabler/icons-react"
 import { expect } from "storybook/test"
 
+import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { TextField } from "@/components/ui/TextField"
+import { Toolbar } from "@/components/ui/Toolbar"
 
 import preview from "../../.storybook/preview"
 import { layoutProblems } from "./layout-checks"
@@ -98,8 +101,8 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
 // A stack of two cards of the same width. In `broken`, the body text of the
 // first card starts 4 px left of the title after the icon tile, "Connected"
 // ends 6 px inside the trailing edge of "Up to date", the label of the quiet
-// "Change" button ends 8 px inside its box on that edge, and the "Root
-// folder" field is narrower than the "Name" field.
+// "Change" button ends 10 px (its padding) inside its box on that edge, and
+// the "Root folder" field is narrower than the "Name" field.
 function Cards({ broken }: { broken: boolean }) {
   return (
     <div className="flex w-96 flex-col gap-4 text-sm text-zinc-100">
@@ -119,20 +122,19 @@ function Cards({ broken }: { broken: boolean }) {
       <Card className="gap-2 p-4">
         <div className="flex items-center justify-between">
           <h3 className="font-medium">Repository</h3>
-          <button type="button" className={broken ? "px-2" : ""}>
+          <Button variant="quiet" size="sm" flush={broken ? undefined : "end"}>
             Change
-          </button>
+          </Button>
         </div>
         <div className="flex items-center justify-between">
           <span>Format 3</span>
           <span>Up to date</span>
         </div>
         {["Name", "Root folder"].map((name) => (
-          <input
+          <TextField
             key={name}
-            aria-label={name}
-            placeholder={name}
-            className={`rounded-md border border-zinc-700 bg-zinc-950 px-2 py-1 ${broken && name === "Root folder" ? "w-72" : "w-full"}`}
+            label={name}
+            className={broken && name === "Root folder" ? "w-72" : "w-full"}
           />
         ))}
       </Card>
@@ -140,25 +142,25 @@ function Cards({ broken }: { broken: boolean }) {
   )
 }
 
-// Two tabs in a narrow tab list. In `broken`, each label wraps to two lines.
-function Tabs({ broken }: { broken: boolean }) {
+// Two buttons in a toolbar. In `broken`, the toolbar is so narrow that each
+// label wraps to two lines. (The shared `Tab` does not wrap: its tab list
+// scrolls.)
+function NarrowToolbar({ broken }: { broken: boolean }) {
   return (
-    <div
-      role="tablist"
+    <Toolbar
       aria-label="Repository source"
-      className={`flex rounded-md bg-zinc-900 p-1 text-sm text-zinc-100 ${broken ? "w-40" : "w-80"}`}
+      className={`flex-nowrap ${broken ? "w-40" : "w-80"}`}
     >
-      {["Select GitHub", "Paste URL"].map((label, index) => (
-        <div
+      {["Select GitHub", "Paste URL"].map((label) => (
+        <Button
           key={label}
-          role="tab"
-          aria-selected={index === 0}
-          className="flex-1 rounded-md px-3 py-1.5 aria-selected:bg-zinc-700"
+          variant="secondary"
+          className="h-auto min-h-9 flex-1 py-1.5"
         >
           {label}
-        </div>
+        </Button>
       ))}
-    </div>
+    </Toolbar>
   )
 }
 
@@ -324,7 +326,7 @@ export const ContrastFixed = meta.story({
  * Test fixture that proves the edges layout check: in a stack of two cards,
  * the body text misses the title line by 4 px, "Connected" misses the
  * trailing edge by 6 px, the label of the quiet "Change" button misses it by
- * 8 px, and two fields end at different edges.
+ * 10 px, and two fields end at different edges.
  */
 export const EdgesFound = meta.story({
   render: () => <Cards broken />,
@@ -354,7 +356,7 @@ export const EdgesFound = meta.story({
       /^leading text lines sit on two near edges, .*they differ by 4 px\. Off the line: h3 "GitHub"/,
     )
     await expect(details[2]).toMatch(
-      /^the label of a quiet button ends 8 px left of the line x [\d.]+; .*Off the line: button "Change"/,
+      /^the label of a quiet button ends 10 px left of the line x [\d.]+; .*Off the line: button "Change"/,
     )
     await expect(details[3]).toMatch(
       /^trailing texts sit on two near edges, .*they differ by 6 px\./,
@@ -379,11 +381,11 @@ export const EdgesFixed = meta.story({
 })
 
 /**
- * Test fixture that proves the wrap layout check: the two tab labels wrap in
- * a narrow tab list.
+ * Test fixture that proves the wrap layout check: the two button labels wrap
+ * in a narrow toolbar.
  */
 export const WrapFound = meta.story({
-  render: () => <Tabs broken />,
+  render: () => <NarrowToolbar broken />,
   parameters: {
     visual: {
       allow: {
@@ -398,17 +400,17 @@ export const WrapFound = meta.story({
     const problems = await problemsIn(canvasElement)
     await expect(problems.map((problem) => problem.rule)).toEqual(["wrap"])
     await expect(problems[0].element).toMatch(
-      /^div\[role=tablist\]\[aria-label="Repository source"\]/,
+      /^div\[role=toolbar\]\[aria-label="Repository source"\]/,
     )
     await expect(problems[0].detail).toMatch(
-      /^2 labels wrap to two or more lines in a [\d.]+ px wide tablist: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
+      /^2 labels wrap to two or more lines in a [\d.]+ px wide toolbar: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
     )
   },
 })
 
 /**
- * Test fixture that proves the wrap layout check: the tab labels fit on one
- * line.
+ * Test fixture that proves the wrap layout check: the button labels fit on
+ * one line.
  */
 export const WrapFixed = meta.story({
   parameters: {
@@ -416,7 +418,7 @@ export const WrapFixed = meta.story({
       kind: "component",
     },
   },
-  render: () => <Tabs broken={false} />,
+  render: () => <NarrowToolbar broken={false} />,
   play: async ({ canvasElement }) => {
     await expect(await problemsIn(canvasElement)).toEqual([])
   },

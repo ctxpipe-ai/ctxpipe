@@ -349,7 +349,9 @@ export function WorkspaceConversationRow(props: {
                 <Button
                   size="sm"
                   variant="quiet"
-                  flush="start"
+                  // Flush only when Dismiss starts the row: after Try again,
+                  // its box would run into that button.
+                  flush={isTurnRunning(remove.error) ? "start" : undefined}
                   onPress={remove.reset}
                 >
                   Dismiss
