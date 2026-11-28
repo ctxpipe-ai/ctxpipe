@@ -73,6 +73,15 @@ const positionSchema = z.strictObject({
   status: z.enum(POSITION_STATUSES),
 })
 
+/** A stored claim between two documents, as `get_related` gives it. */
+const expectedClaimSchema = z.strictObject({
+  from: path,
+  to: path,
+  predicate: z.string().regex(/^[A-Z][A-Z_]*$/),
+  validFrom: z.iso.datetime().nullable(),
+  validTo: z.iso.datetime().nullable(),
+})
+
 export const questionSchema = z.strictObject({
   id,
   corpus: id,
@@ -95,6 +104,16 @@ export const questionSchema = z.strictObject({
    * first" needs a gold document before each of them in the search.
    */
   stale: z.array(path).min(1).optional(),
+  /**
+   * The `updatedAfter` filter of the search (CTX-1710): only documents whose
+   * source changed after this time. A "what changed after T" question.
+   */
+  updatedAfter: z.iso.datetime({ offset: true }).optional(),
+  /**
+   * The stored claims that `get_related` must show between gold documents,
+   * with their time window (check 9). A null bound is an open window.
+   */
+  claims: z.array(expectedClaimSchema).min(1).optional(),
   /** The facts that a correct answer holds (the agent-task level). */
   keyFacts: z.array(z.string().min(1)),
 })
@@ -102,6 +121,7 @@ export const questionSchema = z.strictObject({
 export type Corpus = z.infer<typeof corpusSchema>
 export type Question = z.infer<typeof questionSchema>
 export type Position = z.infer<typeof positionSchema>
+export type ExpectedClaim = z.infer<typeof expectedClaimSchema>
 
 /**
  * `positions` with each document one time: a document stays only in its
@@ -158,6 +178,11 @@ export function questionProblems(question: Question): string[] {
   for (const position of question.positions ?? [])
     for (const ref of position.refs)
       if (!gold.has(ref)) problems.push(`position ref ${ref} is not gold`)
+  if (question.claims && !question.seeds)
+    problems.push("a question with expected claims needs seeds for get_related")
+  for (const claim of question.claims ?? [])
+    for (const ref of [claim.from, claim.to])
+      if (!gold.has(ref)) problems.push(`claim ref ${ref} is not gold`)
   return problems
 }
 

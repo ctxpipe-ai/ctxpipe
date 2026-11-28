@@ -23,6 +23,7 @@ export const CHECKS = [
   "coldSearchMs",
   "coldRelatedMs",
   "pageBytes",
+  "claimWindows",
 ] as const
 export type Check = (typeof CHECKS)[number]
 
@@ -81,6 +82,11 @@ export const CHECK_INFO: Record<
     name: "8. bytes of the first page (mean)",
     better: "lower",
     unit: "bytes",
+  },
+  claimWindows: {
+    name: "9. expected claims that get_related shows with their time window (share)",
+    better: "higher",
+    unit: "share",
   },
 }
 
@@ -172,6 +178,44 @@ function hubSlots(
     ).length
   }
   return ratio(hubs, slots)
+}
+
+/** The same time, or both open. */
+const sameTime = (a: string | null | undefined, b: string | null) =>
+  a === b || (a != null && b !== null && Date.parse(a) === Date.parse(b))
+
+/**
+ * Check 9 (CTX-1754): the share of the expected claims of the questions
+ * (`claims`) that `get_related` shows as a stored claim with the same ends,
+ * predicate and time window. Only an answer that gives claims (the plane,
+ * after CTX-1720) is an input. The check reads no order of the results.
+ */
+function claimWindows(
+  answers: readonly { question: Question; related: ArmAnswer["related"] }[],
+): number | null {
+  let expected = 0
+  let shown = 0
+  for (const { question, related } of answers) {
+    if (!question.claims || !related || "error" in related) continue
+    const claims = related.claims
+    if (!claims) continue
+    for (const want of question.claims) {
+      expected += 1
+      if (
+        claims.some(
+          (claim) =>
+            claim.by === "edge" &&
+            claim.from === want.from &&
+            claim.to === want.to &&
+            claim.predicate === want.predicate &&
+            sameTime(claim.validFrom, want.validFrom) &&
+            sameTime(claim.validTo, want.validTo),
+        )
+      )
+        shown += 1
+    }
+  }
+  return ratio(shown, expected)
 }
 
 /**
@@ -278,6 +322,12 @@ export function regressionChecks(input: {
           0,
         ),
         pages.length,
+      ),
+      claimWindows: claimWindows(
+        scored.map(({ answer, question }) => ({
+          question,
+          related: answer.related,
+        })),
       ),
     }
   }
