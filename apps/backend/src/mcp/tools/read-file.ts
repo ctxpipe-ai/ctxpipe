@@ -470,6 +470,7 @@ export const readFileTool = defineMcpReadTool({
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",
+  aliases: { path: "ref" },
   inputShape: readFileInputShape,
   outputSchema: readFileOutputSchema,
   // One file for each call; `ctxpipe.mcp.result.bytes` gives its size.

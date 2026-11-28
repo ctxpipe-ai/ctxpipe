@@ -486,6 +486,46 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       expect(attributes?.["ctxpipe.mcp.args"]).toMatch(/(^|,)ref(,|$)/)
     })
 
+    it("forgives a call made before the client loaded the schema: no org, and path for ref (CTX-1732)", async () => {
+      const result = (await client.callTool({
+        name: "read_file",
+        arguments: {
+          workspace: "payments",
+          path: "knowledge/services/payments-api.md",
+        },
+      })) as ToolResult
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({
+        ref: "knowledge/services/payments-api.md",
+        content: "# Payments API\n\nOwns card charges.\nCalls the ledger.",
+      })
+      expect(
+        spans.spanNamed("mcp.tool read_file")?.attributes?.["ctxpipe.mcp.args"],
+      ).toBe("ref,workspace")
+      // The listing stays the same: org and ref are required.
+      const { tools } = await client.listTools()
+      expect(
+        tools.find((tool) => tool.name === "read_file")?.inputSchema.required,
+      ).toEqual(["org", "ref"])
+    })
+
+    it("states the corrected call when ref is missing, and the corrected call reads (CTX-1732)", async () => {
+      const result = (await client.callTool({
+        name: "read_file",
+        arguments: { workspace: "payments", startLine: 2 },
+      })) as ToolResult
+      expect(result._meta?.[TOOL_ERROR_META_KEY]).toEqual({
+        code: "invalid_argument",
+        message: `ref is missing. Send: read_file {"org":"${seed.orgSlug}","workspace":"payments","ref":"<ref>","startLine":2}`,
+        retryable: false,
+      })
+      const retry = await call("read_file", {
+        ref: "knowledge/services/payments-api.md",
+        startLine: 2,
+      })
+      expect(retry.isError).toBeFalsy()
+    })
+
     it("reads the unit of a path that differs only in case: the hydrate keeps one unit for both paths (CTX-1697)", async () => {
       const result = await call("read_file", {
         ref: "knowledge/services/Payments-API.md",

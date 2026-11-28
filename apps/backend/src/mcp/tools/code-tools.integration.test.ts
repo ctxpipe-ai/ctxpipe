@@ -25,6 +25,7 @@ import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.j
 import { loadOrgRepositoryHandles } from "../framework/call-workspace.js"
 import { parseRef } from "../framework/refs.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
+import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { findSymbolTool } from "./find-symbol.js"
 import { searchCodeTool } from "./search-code.js"
 
@@ -711,14 +712,20 @@ it("preserves the fan-out limit, excluded repositories, skips, and narrowing hin
   }
 })
 
-it("requires exclusions and advertises read-only schemas through tools/list", async () => {
+it("lists the essential arguments as required and advertises read-only schemas through tools/list", async () => {
   const listed = (await client.listTools()).tools
   expect(listed.map((tool) => tool.name)).toEqual([
     "search_code",
     "find_symbol",
   ])
+  expect(listed.map((tool) => tool.inputSchema.required)).toEqual([
+    ["org", "query"],
+    ["org", "symbol"],
+  ])
   for (const tool of listed) {
-    expect(tool.inputSchema.required).toContain("excludeRepositories")
+    expect(tool.inputSchema.properties?.excludeRepositories).toMatchObject({
+      default: [],
+    })
     expect(tool.annotations).toMatchObject({
       readOnlyHint: true,
       destructiveHint: false,
@@ -726,18 +733,72 @@ it("requires exclusions and advertises read-only schemas through tools/list", as
       openWorldHint: false,
     })
     expect(tool.outputSchema).toBeDefined()
-    const result = await callTool({
-      name: tool.name,
-      arguments: {
-        org: seed.orgSlug,
-        query: "charge",
-        mode: "literal",
-        symbol: "charge",
-        relation: "definition",
-      },
-    })
-    expect(result.isError).toBe(true)
   }
+})
+
+it("forgives a call made before the client loaded the schema: no org, no mode, no exclusions, alias names (CTX-1732)", async () => {
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({ Result: { Files: [] } })
+    }),
+    http.post(
+      "http://codesearch.test/:repository/graph",
+      async ({ request }) => {
+        requests.push((await request.json()) as Record<string, unknown>)
+        return HttpResponse.json({ ok: true, results: [] })
+      },
+    ),
+  )
+  // The org API key reaches one org, so the call takes it.
+  const search = await callTool({
+    name: "search_code",
+    arguments: { symbol: "charge(1)" },
+  })
+  expect(search.isError).not.toBe(true)
+  expect(search.structuredContent).toMatchObject({ files: [], excluded: [] })
+  expect(toolSpan("search_code")).toMatchObject({
+    "ctxpipe.mcp.args": "excludeRepositories,limit,mode,query",
+  })
+  const symbol = await callTool({
+    name: "find_symbol",
+    arguments: { query: "charge", rel: "references" },
+  })
+  expect(symbol.isError).not.toBe(true)
+  const lookup = await callTool({
+    name: "find_symbol",
+    arguments: { symbol: "charge" },
+  })
+  expect(lookup.isError).not.toBe(true)
+  expect(requests).toEqual([
+    expect.objectContaining({ Q: '"charge(1)"' }),
+    expect.objectContaining({ primitive: "find_references", symbol: "charge" }),
+    expect.objectContaining({ primitive: "find_symbol", symbol: "charge" }),
+  ])
+})
+
+it("states the corrected call when an essential argument is missing (CTX-1732)", async () => {
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({ Result: { Files: [] } }),
+    ),
+  )
+  const result = await callTool({
+    name: "search_code",
+    arguments: { mode: "regex", limit: 5 },
+  })
+  expect(result.isError).toBe(true)
+  expect(result._meta?.[TOOL_ERROR_META_KEY]).toEqual({
+    code: "invalid_argument",
+    message: `query is missing. Send: search_code {"org":"${seed.orgSlug}","query":"<query>","mode":"regex","limit":5}`,
+    retryable: false,
+  })
+  const retry = await callTool({
+    name: "search_code",
+    arguments: { org: seed.orgSlug, query: "charge", mode: "regex", limit: 5 },
+  })
+  expect(retry.isError).not.toBe(true)
 })
 
 it("never requests an excluded repository in any mode or relation", async () => {
