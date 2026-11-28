@@ -179,5 +179,5 @@ export function getModel(tier: ModelTier, options?: GetModelOptions) {
   if (provider === "bedrock") providerFn = bedrockModelProvider
   if (provider === "azure") providerFn = azureModelProvider
   if (provider === "openrouter") providerFn = openrouterModelProvider
-  return providerFn(callOpts).chat
+  return providerFn(callOpts)
 }

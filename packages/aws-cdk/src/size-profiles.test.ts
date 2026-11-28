@@ -122,6 +122,27 @@ describe("SIZE_PROFILES database instance classes", () => {
   })
 })
 
+describe("the deprecated orgSlug prop of 3.x", () => {
+  it("still compiles, and the stack is the same as with no orgSlug", () => {
+    const synth = (orgSlug?: string) => {
+      const app = new cdk.App()
+      const stack = new cdk.Stack(app, "TestStack", {
+        env: { account: "123456789012", region: "us-east-1" },
+      })
+      new CtxPipe(stack, "CtxPipe", {
+        ...(orgSlug ? { orgSlug } : {}),
+        customDomain: {
+          domainName: "app.example.com",
+          hostedZoneId: "Z0123456789ABCDEF",
+        },
+        modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
+      })
+      return Template.fromStack(stack).toJSON()
+    }
+    expect(synth("acme")).toEqual(synth())
+  })
+})
+
 describe("SIZE_PROFILES codesearch task size", () => {
   it.each([
     ["small", "512", "4096"],

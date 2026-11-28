@@ -140,9 +140,9 @@ After `cdk deploy` completes, open `https://<customDomain.domainName>`.
 
 ### 6) Complete onboarding
 
-Create the first organization in onboarding. Version 4.0.0 removed the
-`orgSlug` prop: no resource or setting of the stack uses it now. Remove
-`orgSlug` from your `CtxPipe` props when you upgrade.
+Create the first organization in onboarding. Since version 4.0.0, the
+`orgSlug` prop is deprecated and has no effect: no resource or setting of the
+stack uses it. You can remove it from your `CtxPipe` props.
 
 ### 7) Upgrade an existing stack
 

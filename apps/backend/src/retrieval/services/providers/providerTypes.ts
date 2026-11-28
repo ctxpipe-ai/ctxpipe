@@ -1,5 +1,4 @@
 import type { ModelParams } from "../modelParams.js"
-import type { HostTextAdapter } from "./hostTextAdapter.js"
 
 export type ModelProviderKind =
   | "openai-like"
@@ -34,8 +33,4 @@ export type ProviderCallOpts = {
   name?: string
   /** Name of the forced structured output tool. */
   outputName?: string
-}
-
-export type ProviderCallResult = {
-  chat: HostTextAdapter
 }

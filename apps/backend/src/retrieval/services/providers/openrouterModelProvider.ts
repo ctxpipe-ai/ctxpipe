@@ -1,10 +1,10 @@
 import type { ModelParams } from "../modelParams.js"
 import { DEFAULT_OPENROUTER_BASE } from "../openRouterProvider.js"
+import type { HostTextAdapter } from "./hostTextAdapter.js"
 import { openAiHostAdapter } from "./openAiHostAdapter.js"
 import type {
   OpenAiCompatibleFetch,
   ProviderCallOpts,
-  ProviderCallResult,
 } from "./providerTypes.js"
 
 function isNonEmptyRecord(value: Record<string, unknown>): boolean {
@@ -78,7 +78,7 @@ function bearerFetch(apiKey: string): OpenAiCompatibleFetch {
 
 export function openrouterModelProvider(
   opts: ProviderCallOpts,
-): ProviderCallResult {
+): HostTextAdapter {
   const baseURL = opts.env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE
   const fallbacks = opts.models.slice(1)
 
@@ -92,7 +92,5 @@ export function openrouterModelProvider(
 
   const fetchFn = bearerFetch(opts.apiKey)
 
-  return {
-    chat: openAiHostAdapter(opts, "openrouter", baseURL, fetchFn, modelKwargs),
-  }
+  return openAiHostAdapter(opts, "openrouter", baseURL, fetchFn, modelKwargs)
 }

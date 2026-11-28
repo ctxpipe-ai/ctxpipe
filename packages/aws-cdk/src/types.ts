@@ -152,6 +152,12 @@ export interface CtxPipeSandboxHostProps {
 }
 
 export interface CtxPipeProps {
+  /**
+   * @deprecated Ignored since 4.0.0: only Neptune used it, and the stack has
+   * no Neptune now. It stays optional, so that an app of 3.x compiles with
+   * no edit. Remove it from your props when you like.
+   */
+  readonly orgSlug?: string
   readonly modelProvider: CtxPipeModelProviderProps
   readonly customDomain: CtxPipeCustomDomainProps
   readonly connectorSecrets?: CtxPipeConnectorSecretsProps

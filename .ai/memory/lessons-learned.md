@@ -213,7 +213,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** product default model update
 
 ### Ingestion does not round-trip per item
-- **Rule:** Do not issue one Postgres or embedding round trip per extracted item, claim or object. Prefetch by deduplication key or claim triple in chunks, merge in memory, and write in batches. Embed with `generateEmbeddings` and chunked updates. Long steps emit progress and `flushWorkflowLog`.
+- **Rule:** Do not issue one Postgres or embedding round trip per extracted item, claim or object. Prefetch by deduplication key or claim triple in chunks, merge in memory, and write in batches. Embed in batches (`embedTexts` in `apps/backend/src/retrieval/embeddings/textEmbeddings.ts`). Long steps emit progress and `flushWorkflowLog`.
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md (two entries)

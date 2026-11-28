@@ -397,17 +397,16 @@ Before you deploy, make sure that the model settings reach OpenRouter (see
 OpenRouter key, no Workspace becomes ready, and knowledge search, related-item
 lookups, and the graph stop working.
 
-1. Remove the `orgSlug` prop from your `CtxPipe` props. The construct does not
-   have it now, so a typed CDK app does not compile with it.
-2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
-   and AWS keeps a final snapshot of the cluster.
-3. The migrate task drops the Postgres knowledge chunk tables. A rollback to
+1. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
+   and AWS keeps a final snapshot of the cluster. The `orgSlug` prop is
+   deprecated and has no effect: you can remove it from your props.
+2. The migrate task drops the Postgres knowledge chunk tables. A rollback to
    3.x after this step needs the database backup.
-4. Until the knowledge projection of a Workspace ends, its knowledge tools give
+3. Until the knowledge projection of a Workspace ends, its knowledge tools give
    `workspace_not_ready`, and the graph view shows that the graph is building.
    The knowledge from before Workspaces comes back only with the re-ingestion
    of the Workspace (see [Re-ingestion](#re-ingestion)).
-5. When the plane serves each Workspace, delete the final Neptune snapshot. It
+4. When the plane serves each Workspace, delete the final Neptune snapshot. It
    holds a copy of the old knowledge graph of each organization, also of an
    organization that you delete later, and nothing removes that copy for you.
 

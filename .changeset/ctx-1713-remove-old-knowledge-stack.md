@@ -15,4 +15,4 @@ There is no fallback to the old stack. After the deploy, the migrate step queues
 
 When you update a stack to this version, CloudFormation deletes the Neptune cluster and its instance. The cluster has a snapshot removal policy, so AWS keeps a final snapshot. Neptune held only derived data, and ClickHouse holds the knowledge, so no data is lost. Delete the final snapshot when you do not need it.
 
-The `orgSlug` prop is removed: only Neptune used it. Remove `orgSlug` from your `CtxPipe` props when you upgrade.
+The `orgSlug` prop is deprecated and has no effect: only Neptune used it. It stays optional, so your app compiles with no edit. You can remove it from your `CtxPipe` props.
