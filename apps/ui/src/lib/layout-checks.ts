@@ -231,6 +231,31 @@ function seen(box: Element, text: Edges): boolean {
   return true
 }
 
+/**
+ * True when all of the item is in the viewport at the side and in each
+ * box around it that clips its content.
+ */
+function whole(element: Element, item: Edges): boolean {
+  if (item.left < -1 || item.right > window.innerWidth + 1) return false
+  for (
+    let box = element.parentElement;
+    box && box !== document.documentElement;
+    box = box.parentElement
+  ) {
+    const style = getComputedStyle(box)
+    if (style.overflowX === "visible" && style.overflowY === "visible") continue
+    const area = box.getBoundingClientRect()
+    if (
+      item.left < area.left - 1 ||
+      item.right > area.right + 1 ||
+      item.top < area.top - 1 ||
+      item.bottom > area.bottom + 1
+    )
+      return false
+  }
+  return true
+}
+
 /** True when the text and the box have no area in common. */
 const apart = (text: Edges, box: Edges) =>
   text.right <= box.left ||
@@ -483,9 +508,10 @@ function edgeProblems(root: Element): LayoutProblem[] {
   }
   const items = new Map<Element, Item[]>()
   // An item out of the viewport at the side (a closed drawer) is not seen.
-  // An item that a scroll box or a clip hides is not seen either.
+  // An item that a scroll box or a clip hides, also in part (a line cut at
+  // the edge of a scroll box), is not seen either.
   const add = (card: Element | null, item: Omit<Item, "card">) => {
-    if (!card || !seen(item.element, item)) return
+    if (!card || !whole(item.element, item)) return
     items.set(card, [...(items.get(card) ?? []), { ...item, card }])
   }
 
