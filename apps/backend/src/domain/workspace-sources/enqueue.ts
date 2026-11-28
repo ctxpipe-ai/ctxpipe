@@ -18,7 +18,6 @@ import {
   sameSource,
   type WorkspaceSourceRow,
 } from "../../models/workspace-sources.js"
-import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { log } from "../../observability/logger.js"
 import { enqueueWorkflow } from "../../openworkflow/client.js"
 import { enqueueWriteJob } from "../../openworkflow/enqueue-workspace-write-commit.js"
@@ -32,6 +31,7 @@ import { SOURCE_ADAPTERS } from "./adapter.js"
 import { handOverLegacyBindings } from "./legacy-handover.js"
 import type { PlannedSourceRow } from "./projection-plan.js"
 import { sourceRepositoryUrls } from "./providers/git.js"
+import type { RepositoryRename } from "./repository-renames.js"
 import { checkSourcePath } from "./source-file.js"
 import { type SourceProvider, sourceProviderSchema } from "./sources-file.js"
 
@@ -205,6 +205,8 @@ export async function enqueueSourceProjectionFollowUps(input: {
     added: PlannedSourceRow[]
     changed: Array<{ before: WorkspaceSourceRow; after: PlannedSourceRow }>
     removed: WorkspaceSourceRow[]
+    /** The GitHub repository renames that the projection read (CTX-1752). */
+    renames?: readonly RepositoryRename[]
   }
   /**
    * The format in the tree of the projected revision. Only ingestion v2
@@ -220,9 +222,7 @@ export async function enqueueSourceProjectionFollowUps(input: {
   // remove-connector dialog says.
   // A GitHub rename changes the repository of a source at the same path. It
   // is not an unlink: the files of the source stay (CTX-1752).
-  const renames = input.projected.changed.length
-    ? await listGithubRepositoryRenames(input)
-    : []
+  const renames = input.projected.renames ?? []
   const candidates = [
     ...input.projected.removed.map((row) => ({
       sourceKey: row.sourceKey,

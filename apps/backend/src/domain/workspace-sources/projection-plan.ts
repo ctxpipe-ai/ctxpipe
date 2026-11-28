@@ -3,10 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { gitSourceScopeUrl, sourceRepositoryUrls } from "./providers/git.js"
 import { githubSourceScopeRepositories } from "./providers/github.js"
-import {
-  earlierRepositoryUrls,
-  type RepositoryRename,
-} from "./repository-renames.js"
+import { isGithubRename, type RepositoryRename } from "./repository-renames.js"
 import { parseSourceFile } from "./source-file-text.js"
 import {
   checkSourcePath,
@@ -529,9 +526,7 @@ function refuseRepositoryChanges(
     const named = sourceRepositoryKeys(entry)
     // A GitHub rename of the repository is the same link (CTX-1752).
     const renamed =
-      linked.length === 1 &&
-      named.length === 1 &&
-      earlierRepositoryUrls(renames, named[0] ?? "").includes(linked[0] ?? "")
+      entry.provider === "github" && isGithubRename(renames, linked, named)
     if (
       linked.length &&
       !renamed &&

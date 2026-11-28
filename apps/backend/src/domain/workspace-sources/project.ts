@@ -79,7 +79,9 @@ export async function projectWorkspaceSources(input: {
       .from(workspaces)
       .where(eq(workspaces.id, input.workspaceId)),
   )
-  const renames = await listGithubRepositoryRenames(input)
+  const renames = (await listGithubRepositoryRenames(input)).map(
+    ({ fromUrl, toUrl }) => ({ fromUrl, toUrl }),
+  )
   const rows = await planSourceRows({
     text,
     files: input.files,
@@ -113,5 +115,6 @@ export async function projectWorkspaceSources(input: {
             before.sourceKey === row.sourceKey && before.provider === "git",
         )?.scope,
       })
-  return projected
+  // The follow-ups read the same renames (CTX-1752).
+  return { ...projected, renames }
 }

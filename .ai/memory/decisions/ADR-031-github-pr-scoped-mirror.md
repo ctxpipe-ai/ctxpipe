@@ -11,8 +11,10 @@ moves its mirrors to the new name:
 
 - **Trigger:** the `repository` webhook with the action `renamed` or
   `transferred`. The fan-out finds each Workspace of the installation's orgs
-  whose linked repositories hold the old name, and starts one
-  `github_repository_rename` host write job for each Workspace.
+  whose linked repositories hold the old name. GitHub must confirm the
+  rename and give the current name (ADR-050, revision 2026-11-29, decision
+  3). Then one `github_repository_rename` host write job starts for each
+  Workspace, to the current name.
 - **One commit:** the job moves `github/pulls/<old>/` and
   `github/issues/<old>/` to the new name, and changes the `repository` value
   of the source file of the repository (ADR-050, revision 2026-11-29), in one
@@ -28,15 +30,19 @@ moves its mirrors to the new name:
 - **No new backfill:** the projection reads the rename from the job row. The
   link keeps its pin, so hydrate starts no backfill for the new name, and the
   unlink retraction does not run for the old name.
+- **Before hydrate:** the fan-out of the mirror webhooks, and of a second
+  rename, also finds a Workspace whose rename job made a commit that hydrate
+  did not project yet.
 - **Idempotent:** the job plans on the tree that it pushes on. When no source
-  file of the installation's connection names the old repository, the job
-  changes nothing. A repeated or late webhook is thus a no-op.
+  file of the Workspace names the old repository, the job changes nothing. A
+  repeated or late webhook is thus a no-op.
 - **One listing:** the job uses the mirror path listing
   (`github-mirror-paths.ts`), the same as the unlink retraction and the
   cleanup of CTX-1693.
-- **Known gap:** a webhook between the rename on GitHub and the hydrate of the
-  rename commit finds no Workspace. The mirror writes that pull request or
-  issue again at its next event.
+- **Known gap:** a webhook between the rename on GitHub and the rename commit
+  finds no Workspace. The mirror writes that pull request or issue again at
+  its next event. A transfer that also renames the repository gives an old
+  name that GitHub does not know, so it changes nothing.
 
 ## Revision (2026-11-26): the unlink retraction deletes the mirrors
 

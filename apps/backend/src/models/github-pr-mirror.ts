@@ -1,10 +1,15 @@
 import { withOrgDbContext } from "../db/client.js"
+import { earlierRepositoryUrls } from "../domain/workspace-sources/repository-renames.js"
 import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { listLinkedRepositoryPins } from "./workspace-source-state.js"
+import { listGithubRepositoryRenames } from "./workspace-write-jobs.js"
 
 /**
  * Workspaces in this org whose linked repositories include `gitUrl`. Merged
- * pull requests of that repository are mirrored into each of them.
+ * pull requests of that repository are mirrored into each of them. A
+ * Workspace whose rename commit names `gitUrl`, and whose links still have
+ * an earlier name, is in the list too: hydrate did not project the rename
+ * yet (CTX-1752).
  */
 export async function listGithubPrMirrorWorkspaceIds(input: {
   orgId: string
@@ -15,9 +20,19 @@ export async function listGithubPrMirrorWorkspaceIds(input: {
   const pins = await withOrgDbContext(input.orgId, (db) =>
     listLinkedRepositoryPins(db, { orgId: input.orgId }),
   )
+  const renames = await listGithubRepositoryRenames({ orgId: input.orgId })
+  const names = (workspaceId: string) => [
+    gitUrl,
+    ...earlierRepositoryUrls(
+      renames.filter((rename) => rename.workspaceId === workspaceId),
+      gitUrl,
+    ),
+  ]
   return [
     ...new Set(
-      pins.filter((pin) => pin.gitUrl === gitUrl).map((pin) => pin.workspaceId),
+      pins
+        .filter((pin) => names(pin.workspaceId).includes(pin.gitUrl))
+        .map((pin) => pin.workspaceId),
     ),
   ].sort()
 }

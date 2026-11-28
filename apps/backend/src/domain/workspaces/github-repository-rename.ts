@@ -1,21 +1,27 @@
-import YAML from "yaml"
-
 import type { GitFileChange } from "../../services/git/file-change.js"
 import {
   type GitPack,
   type GitRemoteRead,
   readGitFiles,
 } from "../../services/git/pack.js"
-import { splitFrontMatter } from "../ingestion/front-matter.js"
+import { parseYamlObject, splitFrontMatter } from "../ingestion/front-matter.js"
 import { githubSourceScopeRepositories } from "../workspace-sources/providers/github.js"
-import {
-  parseSourceFile,
-  withSourceFrontMatterValue,
-} from "../workspace-sources/source-file-text.js"
+import { parseSourceFile } from "../workspace-sources/source-file-text.js"
 import { readSourcesTree } from "../workspace-sources/source-tree.js"
 import { listGithubMirrorFiles } from "./github-mirror-paths.js"
+import { updateKnowledgeMetadata } from "./knowledge-metadata.js"
 import { normalizeWorkspaceRepositoryUrl } from "./slug.js"
+import { documentTimes } from "./source-time.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "./write-status.js"
+
+/** The YAML document of a front matter that `updateKnowledgeMetadata` edits. */
+type FrontMatter = FrontMatterOf<typeof updateKnowledgeMetadata>
+type FrontMatterOf<T> = T extends (
+  raw: string,
+  edit: (document: infer D) => void,
+) => string
+  ? D
+  : never
 
 /** A GitHub `owner/name` as GitHub gives it in `full_name`. */
 export const GITHUB_FULL_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/
@@ -68,10 +74,8 @@ export async function planGithubRepositoryRename(input: {
         fromUrl
     )
       continue
-    const content = withSourceFrontMatterValue(
-      file.text,
-      "repository",
-      input.toRepository,
+    const content = withFrontMatter(file.text, (document) =>
+      document.set("repository", input.toRepository),
     )
     if (content !== null) files.push({ path: file.path, content })
   }
@@ -113,7 +117,7 @@ export async function planGithubRepositoryRename(input: {
     // and then the copy at the lowercase path.
     const [winner] = [...copies].sort(
       (a, b) =>
-        updatedAtOf(b.content) - updatedAtOf(a.content) ||
+        updatedAtOf(target, b.content) - updatedAtOf(target, a.content) ||
         Number(a.moved) - Number(b.moved) ||
         Number(b.path === target) - Number(a.path === target) ||
         a.path.localeCompare(b.path),
@@ -125,37 +129,55 @@ export async function planGithubRepositoryRename(input: {
       files.push({
         path: target,
         content: winner.moved
-          ? renamedMirror(winner.content, from, input.toRepository)
+          ? (withFrontMatter(winner.content, (document) =>
+              renameMirrorMetadata(document, from, input.toRepository),
+            ) ?? winner.content)
           : winner.content,
       })
   }
   return { files, deletePaths: deletePaths.sort() }
 }
 
-/** The `updatedAt` of a mirror file in milliseconds, or 0 when it has none. */
-function updatedAtOf(content: string): number {
-  const front = splitFrontMatter(content)
-  if (!front) return 0
+/**
+ * `text` with its front matter changed by `edit`: the other keys, the
+ * comments, and the body stay as they are. Null when the front matter does
+ * not parse.
+ */
+function withFrontMatter(
+  text: string,
+  edit: (document: FrontMatter) => void,
+): string | null {
   try {
-    const value = (YAML.parse(front.yaml) as { updatedAt?: unknown } | null)
-      ?.updatedAt
-    const time = typeof value === "string" ? Date.parse(value) : Number.NaN
-    return Number.isNaN(time) ? 0 : time
+    return updateKnowledgeMetadata(text, edit)
   } catch {
-    return 0
+    return null
   }
 }
 
 /**
- * A mirror file of the old repository with the new name in `repository` and
+ * The `updatedAt` of a mirror file in milliseconds, or 0 when it has none.
+ * It is the time that agents see (`documentTimes`).
+ */
+function updatedAtOf(path: string, content: string): number {
+  const front = splitFrontMatter(content)
+  const attributes = front ? parseYamlObject(front.yaml) : null
+  const updatedAt = attributes
+    ? documentTimes({ path, attributes, body: front?.body ?? "" }).updatedAt
+    : null
+  const time = updatedAt ? Date.parse(updatedAt) : Number.NaN
+  return Number.isNaN(time) ? 0 : time
+}
+
+/**
+ * Give a mirror file of the old repository the new name in `repository` and
  * in `url`. Hydrate reads `repository` for the change edges of a pull
  * request, so a moved file targets the repository under its new name.
  */
-function renamedMirror(content: string, from: string, to: string): string {
-  const front = splitFrontMatter(content)
-  if (!front) return content
-  const document = YAML.parseDocument(front.yaml)
-  if (document.errors.length) return content
+function renameMirrorMetadata(
+  document: FrontMatter,
+  from: string,
+  to: string,
+): void {
   document.set("repository", to)
   const url = document.get("url")
   const oldPrefix = `https://github.com/${from}/`
@@ -167,5 +189,4 @@ function renamedMirror(content: string, from: string, to: string): string {
       "url",
       `https://github.com/${to}/${url.slice(oldPrefix.length)}`,
     )
-  return `---\n${document.toString()}---\n${front.body}`
 }

@@ -13,6 +13,8 @@ import { listGithubPrMirrorWorkspaceIds } from "../../models/github-pr-mirror.js
 import { githubPins } from "../../models/workspace-source-state.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
 import { reconcileWorkspaceWriteJob } from "../../models/workspace-write-jobs.js"
+import { createLogger, withLogger } from "../../observability/logger.js"
+import { enqueueWriteJob } from "../../openworkflow/enqueue-workspace-write-commit.js"
 import { openWorkflowNamespaceId } from "../../openworkflow/namespace.js"
 import { findNewGithubPrBackfillLinks } from "../../openworkflow/workflows/github-sync-pull-request.js"
 import { maybeEnqueueGithubRepositoryRename } from "../../routes/webhooks/github/github-repository-rename-events.js"
@@ -22,9 +24,6 @@ import {
 } from "../../test/native-hydration-fixture.js"
 import { enqueueSourceProjectionFollowUps } from "../workspace-sources/enqueue.js"
 import { projectWorkspaceSources } from "../workspace-sources/project.js"
-import { assertConnectorMirrorScope } from "./connector-mirror.js"
-import { workspaceGitRead } from "./resolve-revision.js"
-import { workspaceRevisionPack } from "./root-path.js"
 import {
   WORKSPACE_FORMAT_PATH,
   workspaceFormatFile,
@@ -37,8 +36,11 @@ const OTHER_SOURCE = "sources/github/fixture/ledger.md"
 const INSTALLATION_ID = 123456789
 
 /** A GitHub source file; the fixture puts in its connection id. */
-const sourceFile = (repository: string) =>
-  `---\nprovider: github\nconnection: "{{connectionId}}"\nrepository: ${repository}\n---\n\nThe billing service.\n`
+const sourceFile = (repository: string, connection = "{{connectionId}}") =>
+  `---\nprovider: github\nconnection: "${connection}"\nrepository: ${repository}\n---\n\nThe billing service.\n`
+
+/** The id that GitHub gives the renamed repository. */
+const REPOSITORY_ID = 4242
 
 /** A mirror file as the pull request or issue mirror writes it. */
 function mirror(repository: string, number: number, updatedAt: string) {
@@ -55,10 +57,10 @@ const NEW = "2026-02-01T00:00:00Z"
  * mixed-case folder from before 2026-10-20 too, and two of its pull requests
  * are under the new name already: one newer and one older copy.
  */
-function files(billing: string) {
+function files(billing: string, connection?: string) {
   return [
     { path: WORKSPACE_FORMAT_PATH, body: workspaceFormatFile(3).content },
-    { path: SOURCE, body: sourceFile(billing) },
+    { path: SOURCE, body: sourceFile(billing, connection) },
     { path: OTHER_SOURCE, body: sourceFile("fixture/ledger") },
     {
       path: "knowledge/services/billing.md",
@@ -114,7 +116,12 @@ function renameWebhook(input: {
       input.action === "renamed"
         ? { repository: { name: { from: input.fromName } } }
         : { owner: { from: { organization: { login: input.fromOwner } } } },
-    repository: { name, full_name: input.to, owner: { login: owner } },
+    repository: {
+      id: REPOSITORY_ID,
+      name,
+      full_name: input.to,
+      owner: { login: owner },
+    },
     installation: { id: INSTALLATION_ID },
   }
 }
@@ -124,8 +131,18 @@ type Context = {
   git: (...args: string[]) => string
   tip: () => string
   show: (path: string) => string
-  /** Send the webhook, and wait until each job that it starts is done. */
-  deliver: (payload: unknown, deliveryId: string) => Promise<string[]>
+  /**
+   * Send the webhook, and wait until each job that it starts is done. GitHub
+   * knows the repository as `github.current`, and redirects each old name of
+   * `github.redirects` to it.
+   */
+  deliver: (
+    payload: unknown,
+    deliveryId: string,
+    github?: { current: string; redirects: string[] },
+  ) => Promise<string[]>
+  /** Write one pull request mirror file through the write broker. */
+  mirrorWrite: (gitUrl: string, path: string) => Promise<string | undefined>
   /** Project the sources at the tip and run the follow-ups, as hydrate does. */
   projectTip: () => Promise<void>
   /** The unlink retraction runs of the Workspace. */
@@ -134,19 +151,48 @@ type Context = {
 }
 
 async function withRenameFixture(
-  billing: string,
+  options: {
+    billing: string
+    /** The source names another GitHub connection of the org. */
+    otherConnection?: true
+  },
   check: (context: Context) => Promise<void>,
 ) {
+  const otherConnectionId = `con_rename_old_owner_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`
   await withNativeHydrationFixture(
     {
       github: true,
       githubWriteView: "writable",
       writeStatus: "writable",
       rootPath: ROOT,
-      files: files(billing),
+      files: files(
+        options.billing,
+        options.otherConnection ? otherConnectionId : undefined,
+      ),
     },
     async (f) => {
       await f.handle.cancel()
+      if (options.otherConnection) {
+        // The installation of the old owner: it lost the repository.
+        await withOrgDbContext(f.org.id, (db) =>
+          db.insert(connections).values({
+            id: otherConnectionId,
+            orgId: f.org.id,
+            type: "github",
+            config: {
+              installationId: 555,
+              ingestAllRepositories: false,
+              includeFutureRepos: false,
+            },
+          }),
+        )
+        f.server.use(
+          http.post(
+            "https://api.github.com/app/installations/555/access_tokens",
+            () => HttpResponse.json({ message: "Not Found" }, { status: 404 }),
+          ),
+        )
+      }
       // An owner outside the installation: GitHub does not find it.
       f.server.use(
         http.get("https://api.github.com/repos/elsewhere/:repo", () =>
@@ -175,10 +221,16 @@ async function withRenameFixture(
         namespaceId: openWorkflowNamespaceId(),
         runMigrations: false,
       })
+      const { workspaceConnectorMirror } =
+        await import("../../openworkflow/workflows/workspace-connector-mirror.js")
       const runner = new OpenWorkflow({ backend })
       runner.implementWorkflow(
         workspaceGithubRepositoryRename.spec,
         workspaceGithubRepositoryRename.fn,
+      )
+      runner.implementWorkflow(
+        workspaceConnectorMirror.spec,
+        workspaceConnectorMirror.fn,
       )
       const worker = runner.newWorker({ concurrency: 1 })
       await worker.start()
@@ -201,13 +253,60 @@ async function withRenameFixture(
           git,
           tip,
           show: (path) => git("show", `refs/heads/main:${ROOT}/${path}`),
-          deliver: async (payload, deliveryId) => {
+          deliver: async (payload, deliveryId, github) => {
+            if (github) {
+              // GitHub's answers for the check of the rename: a token for the
+              // repository id, the repository by its id, and a redirect of
+              // each old name.
+              const repository = {
+                id: REPOSITORY_ID,
+                full_name: github.current,
+              }
+              f.server.use(
+                http.post(
+                  "https://api.github.com/app/installations/123456789/access_tokens",
+                  async ({ request }) => {
+                    const body = (await request.clone().json()) as {
+                      repository_ids?: number[]
+                    }
+                    if (!body.repository_ids) return undefined
+                    return HttpResponse.json(
+                      {
+                        token: "fixture-only-github-metadata-token",
+                        expires_at: new Date(
+                          Date.now() + 60 * 60 * 1000,
+                        ).toISOString(),
+                        permissions: { metadata: "read" },
+                        repositories: body.repository_ids.includes(
+                          REPOSITORY_ID,
+                        )
+                          ? [repository]
+                          : [],
+                      },
+                      { status: 201 },
+                    )
+                  },
+                ),
+                http.get(
+                  `https://api.github.com/repositories/${REPOSITORY_ID}`,
+                  () => HttpResponse.json(repository),
+                ),
+                ...github.redirects.map((name) =>
+                  http.get(`https://api.github.com/repos/${name}`, () =>
+                    HttpResponse.json(repository),
+                  ),
+                ),
+              )
+            }
             const before = new Set(await renameJobs())
-            await maybeEnqueueGithubRepositoryRename({
-              payload,
-              githubConnectionId: f.connectionId,
-              deliveryId,
-            })
+            // The webhook route gives the request logger.
+            await withLogger(createLogger({}), () =>
+              maybeEnqueueGithubRepositoryRename({
+                payload,
+                githubConnectionId: f.connectionId,
+                deliveryId,
+              }),
+            )
             const started = (await renameJobs()).filter((id) => !before.has(id))
             for (const id of started)
               await expect
@@ -257,6 +356,38 @@ async function withRenameFixture(
             })
           },
           retractions: () => runsOf("workspace-write-unlink-retraction"),
+          mirrorWrite: async (gitUrl, path) => {
+            const jobId = `wjob_mirror_${Date.now()}`
+            const { started } = await withOrgIdContext(f.org, () =>
+              enqueueWriteJob(
+                {
+                  orgId: f.org.id,
+                  workspaceId: f.workspaceId,
+                  jobId,
+                  kind: "connector_mirror",
+                  mirror: { provider: "github", gitUrl },
+                  mergeFiles: [{ path, content: `# ${path}\n` }],
+                },
+                { error: () => {} },
+              ),
+            )
+            expect(started).toBe(true)
+            let status: string | undefined
+            await expect
+              .poll(
+                async () => {
+                  status = await withOrgIdContext(
+                    f.org,
+                    async () =>
+                      (await reconcileWorkspaceWriteJob(jobId))?.status,
+                  )
+                  return status === "completed" || status === "failed"
+                },
+                { timeout: 60_000 },
+              )
+              .toBe(true)
+            return status
+          },
           billingPin: async () => {
             const row = (
               await listWorkspaceSourceRows({
@@ -284,7 +415,14 @@ async function withRenameFixture(
  */
 async function expectRenamed(
   context: Context,
-  input: { from: string; to: string; jobs: string[]; base: string },
+  input: {
+    from: string
+    to: string
+    jobs: string[]
+    base: string
+    /** The connection that the source file names. */
+    connection?: string
+  },
 ) {
   const { f, git, show } = context
   const newUrl = `https://github.com/${input.to}`
@@ -313,7 +451,7 @@ async function expectRenamed(
   )
   // Only the `repository` value of the source file changes.
   expect(show(SOURCE)).toBe(
-    sourceFile(input.to).replace("{{connectionId}}", f.connectionId).trimEnd(),
+    sourceFile(input.to, input.connection ?? f.connectionId).trimEnd(),
   )
   // A moved copy names the repository under its new name.
   expect(show(`github/pulls/${input.to}/1--11.md`)).toBe(
@@ -329,7 +467,15 @@ async function expectRenamed(
   expect(show("github/pulls/fixture/ledger/6--16.md")).toBe(
     mirror("fixture/ledger", 6, OLD).trimEnd(),
   )
+  await expectSameLink(context, newUrl)
+}
 
+/**
+ * The projection of the rename commit: no backfill, the same pin, no
+ * retraction. Then the next mirror write lands under the new name.
+ */
+async function expectSameLink(context: Context, newUrl: string) {
+  const { f, show } = context
   // Hydrate asks for the new links before it projects: the renamed
   // repository is not new, so it starts no backfill.
   const pin = await context.billingPin()
@@ -345,34 +491,24 @@ async function expectRenamed(
   ).toEqual([])
   await context.projectTip()
   // The link keeps its id and its SHAs under the new URL.
-  expect(await context.billingPin()).toEqual({
-    id: pin?.id,
-    gitUrl: newUrl.toLowerCase(),
-  })
+  expect(await context.billingPin()).toEqual({ id: pin?.id, gitUrl: newUrl })
   // A rename is not an unlink: no retraction of the knowledge.
   expect(await context.retractions()).toEqual([])
   expect(show("knowledge/services/billing.md")).toContain("# Billing")
 
-  // The fan-out and the mirror scope check match the new name.
+  // The fan-out finds the Workspace by the new name, and the next mirror
+  // write passes the scope check of the broker.
   expect(
     await listGithubPrMirrorWorkspaceIds({ orgId: f.org.id, gitUrl: newUrl }),
   ).toEqual([f.workspaceId])
-  const revision = await f.resolveRevision(true)
-  await expect(
-    assertConnectorMirrorScope(
-      { provider: "github", gitUrl: newUrl },
-      workspaceRevisionPack(revision),
-      workspaceGitRead({
-        orgId: f.org.id,
-        env: parseEnv(process.env),
-        remote: revision.remote,
-      }),
-    ),
-  ).resolves.toBeUndefined()
+  const folder = newUrl.slice("https://github.com/".length)
+  const next = `github/pulls/${folder}/7--17.md`
+  expect(await context.mirrorWrite(newUrl, next)).toBe("completed")
+  expect(show(next)).toBe(`# ${next}`)
 }
 
 it("moves the mirrors and changes the source file of a renamed repository in one host commit", async () => {
-  await withRenameFixture("fixture/billing", async (context) => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
     const base = context.tip()
     const webhook = renameWebhook({
       action: "renamed",
@@ -380,11 +516,17 @@ it("moves the mirrors and changes the source file of a renamed repository in one
       fromName: "billing",
       to: "fixture/invoicing",
     })
-    const jobs = await context.deliver(webhook, "delivery-1")
+    const github = {
+      current: "fixture/invoicing",
+      redirects: ["fixture/billing"],
+    }
+    const jobs = await context.deliver(webhook, "delivery-1", github)
     const renamed = context.tip()
     // A late copy of the rename before hydrate: the job plans on the renamed
     // tree, so it changes nothing.
-    expect(await context.deliver(webhook, "delivery-late")).toHaveLength(1)
+    expect(
+      await context.deliver(webhook, "delivery-late", github),
+    ).toHaveLength(1)
     expect(context.tip()).toBe(renamed)
     await expectRenamed(context, {
       from: "fixture/billing",
@@ -395,35 +537,112 @@ it("moves the mirrors and changes the source file of a renamed repository in one
 
     // After hydrate, no Workspace links the old name: a redelivery and a
     // late copy start no job.
-    expect(await context.deliver(webhook, "delivery-1")).toEqual([])
-    expect(await context.deliver(webhook, "delivery-2")).toEqual([])
-    expect(context.tip()).toBe(renamed)
+    const mirrored = context.tip()
+    expect(await context.deliver(webhook, "delivery-1", github)).toEqual([])
+    expect(await context.deliver(webhook, "delivery-2", github)).toEqual([])
+    expect(context.tip()).toBe(mirrored)
   })
 })
 
-it("follows a transfer into the installation's account", async () => {
-  await withRenameFixture("elsewhere/invoicing", async (context) => {
-    const base = context.tip()
-    const jobs = await context.deliver(
-      renameWebhook({
-        action: "transferred",
-        fromOwner: "elsewhere",
-        fromName: "invoicing",
+it("follows a transfer from an account of another installation", async () => {
+  await withRenameFixture(
+    { billing: "elsewhere/invoicing", otherConnection: true },
+    async (context) => {
+      const base = context.tip()
+      const connection = context
+        .show(SOURCE)
+        .match(/connection: "([^"]+)"/)?.[1]
+      expect(connection).not.toBe(context.f.connectionId)
+      // GitHub sends the transfer to the installation of the new owner.
+      const jobs = await context.deliver(
+        renameWebhook({
+          action: "transferred",
+          fromOwner: "elsewhere",
+          fromName: "invoicing",
+          to: "fixture/invoicing",
+        }),
+        "delivery-3",
+        { current: "fixture/invoicing", redirects: ["elsewhere/invoicing"] },
+      )
+      await expectRenamed(context, {
+        from: "elsewhere/invoicing",
         to: "fixture/invoicing",
-      }),
-      "delivery-3",
-    )
-    await expectRenamed(context, {
-      from: "elsewhere/invoicing",
-      to: "fixture/invoicing",
-      jobs,
-      base,
-    })
+        jobs,
+        base,
+        connection,
+      })
+    },
+  )
+})
+
+it("follows a second rename that comes before hydrate projects the first", async () => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
+    const github = {
+      current: "fixture/receivables",
+      redirects: ["fixture/billing", "fixture/invoicing"],
+    }
+    // GitHub gives the current name, so each webhook moves to it.
+    expect(
+      await context.deliver(
+        renameWebhook({
+          action: "renamed",
+          fromOwner: "fixture",
+          fromName: "billing",
+          to: "fixture/invoicing",
+        }),
+        "delivery-5",
+        { ...github, current: "fixture/invoicing" },
+      ),
+    ).toHaveLength(1)
+    expect(
+      await context.deliver(
+        renameWebhook({
+          action: "renamed",
+          fromOwner: "fixture",
+          fromName: "invoicing",
+          to: "fixture/receivables",
+        }),
+        "delivery-6",
+        github,
+      ),
+    ).toHaveLength(1)
+    expect(context.show(SOURCE)).toContain("repository: fixture/receivables")
+    expect(
+      context.git(
+        "ls-tree",
+        "-r",
+        "--name-only",
+        "refs/heads/main",
+        `${ROOT}/github/`,
+      ),
+    ).not.toMatch(/fixture\/(billing|invoicing)\//i)
+    await expectSameLink(context, "https://github.com/fixture/receivables")
+  })
+})
+
+it("changes nothing for a rename that GitHub does not confirm", async () => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
+    const base = context.tip()
+    // A signed payload names the linked repository, but GitHub gives another
+    // repository for the old name.
+    expect(
+      await context.deliver(
+        renameWebhook({
+          action: "renamed",
+          fromOwner: "fixture",
+          fromName: "billing",
+          to: "fixture/invoicing",
+        }),
+        "delivery-7",
+        { current: "fixture/invoicing", redirects: [] },
+      ),
+    ).toEqual([])
+    expect(context.tip()).toBe(base)
   })
 })
 
 it("changes nothing for a rename of a repository that no source names", async () => {
-  await withRenameFixture("fixture/billing", async (context) => {
+  await withRenameFixture({ billing: "fixture/billing" }, async (context) => {
     const base = context.tip()
     expect(
       await context.deliver(
@@ -434,6 +653,7 @@ it("changes nothing for a rename of a repository that no source names", async ()
           to: "fixture/invoicing",
         }),
         "delivery-4",
+        { current: "fixture/invoicing", redirects: ["fixture/payments"] },
       ),
     ).toEqual([])
     expect(context.tip()).toBe(base)

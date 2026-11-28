@@ -1,11 +1,12 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, lt, ne, type SQL, sql } from "drizzle-orm"
+import { and, eq, inArray, isNotNull, lt, ne, type SQL, sql } from "drizzle-orm"
 
 import { requireCurrentOrgId } from "../auth/context.js"
 import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
 import { safeFailureSummary } from "../domain/upgrades/failure.js"
+import type { RepositoryRename } from "../domain/workspace-sources/repository-renames.js"
 import type { UnbornBootstrapBinding } from "../domain/workspaces/bootstrap-input.js"
 import type { ConnectorMirrorSource } from "../domain/workspaces/connector-mirror.js"
 import type { IngestPublishSource } from "../domain/workspaces/extraction-source.js"
@@ -864,32 +865,43 @@ export async function listWriteJobStatuses(
 }
 
 /**
- * The GitHub repository renames that verified webhooks reported for one
- * Workspace (CTX-1752), as normalized URLs, oldest first. The job row of
- * each rename keeps them from its admission, so that the projection of the
- * rename commit reads the rename as a rename: the link keeps its pin, and no
- * unlink retraction and no backfill start.
+ * The GitHub repository renames that ctxpipe applied (CTX-1752), oldest
+ * first: each `github_repository_rename` job with a commit. GitHub confirmed
+ * each one before admission, and the job row keeps it from then on. Thus the
+ * projection of the rename commit, also a projection that runs before the
+ * job completes, reads the rename as a rename: the link keeps its pin, and
+ * no unlink retraction and no backfill start. A job that changed nothing,
+ * or that lost its push, has no commit and does not count.
  */
 export async function listGithubRepositoryRenames(input: {
   orgId: string
-  workspaceId: string
-}): Promise<Array<{ fromUrl: string; toUrl: string }>> {
+  /** Only the renames of this Workspace; all of the org when absent. */
+  workspaceId?: string
+}): Promise<Array<RepositoryRename & { workspaceId: string }>> {
   const rows = await withOrgDbContext(input.orgId, (db) =>
     db
-      .select({ payload: workspaceWriteJobs.payload })
+      .select({
+        workspaceId: workspaceWriteJobs.workspaceId,
+        payload: workspaceWriteJobs.payload,
+      })
       .from(workspaceWriteJobs)
       .where(
         and(
-          eq(workspaceWriteJobs.workspaceId, input.workspaceId),
+          eq(workspaceWriteJobs.orgId, input.orgId),
+          input.workspaceId
+            ? eq(workspaceWriteJobs.workspaceId, input.workspaceId)
+            : undefined,
           eq(workspaceWriteJobs.kind, "github_repository_rename"),
+          isNotNull(workspaceWriteJobs.commitSha),
         ),
       )
       .orderBy(workspaceWriteJobs.createdAt, workspaceWriteJobs.id),
   )
-  return rows.flatMap(({ payload }) =>
+  return rows.flatMap(({ workspaceId, payload }) =>
     payload?.renameFromUrl && payload.renameToRepository
       ? [
           {
+            workspaceId,
             fromUrl: normalizeWorkspaceRepositoryUrl(payload.renameFromUrl),
             toUrl: normalizeWorkspaceRepositoryUrl(
               `https://github.com/${payload.renameToRepository}`,

@@ -1047,6 +1047,71 @@ export async function resolveRepoReadCoverage(
   }
 }
 
+/**
+ * The current `owner/name` of the repository `repositoryId` when GitHub
+ * confirms that its old name was `from` and that the installation of the
+ * connection can read it, else null (CTX-1752). A webhook signature proves
+ * only that the payload came from a holder of the webhook secret, so a
+ * rename changes a source file only after this check. The check mints a new
+ * read token for the repository id, reads the repository by its id, and
+ * reads `from` with the token: GitHub redirects an old name to the
+ * repository, so the read of `from` gives the same id. The current name, not
+ * the name in the payload, is the result, so a late webhook of an earlier
+ * rename goes to the current name too. A 404 or a 422 gives null. Another
+ * error throws, so that the webhook answers 5xx and GitHub delivers it again.
+ */
+export async function confirmGithubRepositoryRename(
+  orgId: string,
+  env: Env,
+  input: { githubConnectionId: string; repositoryId: number; from: string },
+): Promise<string | null> {
+  const [owner, repo, ...rest] = input.from.split("/")
+  if (!owner || !repo || rest.length) return null
+  const installation = await getGithubInstallationByConnectionId(
+    orgId,
+    input.githubConnectionId,
+  )
+  const row = await loadGithubConnectionRow(orgId, input.githubConnectionId)
+  if (!installation || installation.installationId == null || !row) return null
+  try {
+    // A new token, not the cache: a cached token can outlive its access.
+    const { data: minted } = await buildAppForConnection(
+      row,
+      env,
+    ).octokit.request(
+      "POST /app/installations/{installation_id}/access_tokens",
+      {
+        installation_id: installation.installationId,
+        repository_ids: [input.repositoryId],
+        permissions: { metadata: "read" },
+        request: { retries: 0 },
+      },
+    )
+    if (!minted.repositories?.some((r) => r.id === input.repositoryId))
+      return null
+    const octokit = new Octokit({
+      auth: minted.token,
+      request: { retries: 0 },
+    })
+    const current = (
+      await octokit.request("GET /repositories/{repository_id}", {
+        repository_id: input.repositoryId,
+      })
+    ).data as { id: number; full_name: string }
+    const old = (await octokit.rest.repos.get({ owner, repo })).data
+    return current.id === input.repositoryId && old.id === input.repositoryId
+      ? current.full_name
+      : null
+  } catch (error) {
+    if (
+      error instanceof RequestError &&
+      (error.status === 422 || error.status === 404)
+    )
+      return null
+    throw error
+  }
+}
+
 /** Broker-only workspace read scope; never reuse the App's default permissions. */
 export async function getWorkspaceGithubReadToken(
   orgId: string,

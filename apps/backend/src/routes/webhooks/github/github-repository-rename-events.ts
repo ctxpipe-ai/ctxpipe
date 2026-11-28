@@ -3,9 +3,11 @@ import { createHash } from "node:crypto"
 import { z } from "zod"
 
 import { withOrgIdContext } from "../../../auth/withAuth.js"
+import { parseEnv } from "../../../config/env.js"
 import { getSystemDb } from "../../../db/client.js"
 import { GITHUB_FULL_NAME } from "../../../domain/workspaces/github-repository-rename.js"
-import { log } from "../../../observability/logger.js"
+import { confirmGithubRepositoryRename } from "../../../models/github-installation.js"
+import { getLogger } from "../../../observability/logger.js"
 import { enqueueWriteJob } from "../../../openworkflow/enqueue-workspace-write-commit.js"
 import { enqueueForLinkingWorkspaces } from "./github-mirror-events.js"
 
@@ -25,6 +27,7 @@ const repositoryRenamePayloadSchema = z.object({
       .optional(),
   }),
   repository: z.object({
+    id: z.number().int().positive(),
     name: z.string(),
     full_name: z.string().regex(GITHUB_FULL_NAME),
     owner: login,
@@ -38,9 +41,12 @@ const repositoryRenamePayloadSchema = z.object({
  * the old name in `changes.repository.name.from`, and a transfer gives the
  * old owner in `changes.owner.from`.
  */
-export function githubRepositoryRename(
-  payload: unknown,
-): { installationId: number; from: string; to: string } | null {
+export function githubRepositoryRename(payload: unknown): {
+  installationId: number
+  repositoryId: number
+  from: string
+  to: string
+} | null {
   const parsed = repositoryRenamePayloadSchema.safeParse(payload)
   if (!parsed.success) return null
   const { action, changes, repository, installation } = parsed.data
@@ -58,18 +64,26 @@ export function githubRepositoryRename(
     from.toLowerCase() === repository.full_name.toLowerCase()
   )
     return null
-  return { installationId: installation.id, from, to: repository.full_name }
+  return {
+    installationId: installation.id,
+    repositoryId: repository.id,
+    from,
+    to: repository.full_name,
+  }
 }
 
 /**
- * A verified `repository` webhook of a rename or a transfer starts one
+ * A `repository` webhook of a rename or a transfer starts one
  * `github_repository_rename` host write job for each Workspace of the
- * installation's orgs that links the old name (CTX-1752). GitHub sends a
- * transfer only to the installation of the new owner, so the job changes
- * each source file of the Workspace that names the old name. The job id
- * is fixed for the Workspace, the rename and the delivery, so a redelivery
- * starts no second job. A job that does not start makes the delivery answer
- * 5xx, so that GitHub delivers it again.
+ * installation's orgs that links the old name (CTX-1752). A signed payload
+ * is not proof of a rename, so GitHub must first confirm it with a token of
+ * the installation (`confirmGithubRepositoryRename`), once for each org. The
+ * job renames to the current name that GitHub gives.
+ * GitHub sends a transfer only to the installation of the new owner, so the
+ * job changes each source file of the Workspace that names the old name.
+ * The job id is fixed for the Workspace, the rename and the delivery, so a
+ * redelivery starts no second job. A job that does not start makes the
+ * delivery answer 5xx, so that GitHub delivers it again.
  */
 export async function maybeEnqueueGithubRepositoryRename(input: {
   payload: unknown
@@ -78,6 +92,11 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
 }): Promise<void> {
   const rename = githubRepositoryRename(input.payload)
   if (!rename) return
+  const logger = getLogger()
+  const env = parseEnv(process.env as Record<string, string | undefined>)
+  // The current name of the repository, as GitHub gives it to each
+  // installation connection.
+  const confirmed = new Map<string, Promise<string | null>>()
   await enqueueForLinkingWorkspaces(
     {
       installationId: rename.installationId,
@@ -85,6 +104,25 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
       repositoryFullName: rename.from,
     },
     async (target) => {
+      const key = `${target.orgId}\0${target.connectionId}`
+      if (!confirmed.has(key))
+        confirmed.set(
+          key,
+          confirmGithubRepositoryRename(target.orgId, env, {
+            githubConnectionId: target.connectionId,
+            repositoryId: rename.repositoryId,
+            from: rename.from,
+          }),
+        )
+      const to = await confirmed.get(key)
+      if (!to || !GITHUB_FULL_NAME.test(to)) {
+        logger.warn("GitHub did not confirm the repository rename", {
+          step: "github.repository_rename.unconfirmed",
+          orgId: target.orgId,
+          connectionId: target.connectionId,
+        })
+        return
+      }
       const org = await getSystemDb().query.organizations.findFirst({
         where: { id: { eq: target.orgId } },
       })
@@ -94,19 +132,12 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
           [
             target.workspaceId,
             target.gitUrl,
-            rename.to.toLowerCase(),
+            to.toLowerCase(),
             input.deliveryId ?? "",
           ].join("\0"),
         )
         .digest("hex")
         .slice(0, 32)}`
-      const logError = (error: Error) =>
-        log.error({
-          step: "github.repository_rename.enqueue",
-          workspaceId: target.workspaceId,
-          jobId,
-          message: error.message,
-        })
       // Admission reads the Workspace in the org context.
       const { started } = await withOrgIdContext(org, () =>
         enqueueWriteJob(
@@ -116,9 +147,16 @@ export async function maybeEnqueueGithubRepositoryRename(input: {
             kind: "github_repository_rename",
             jobId,
             renameFromUrl: target.gitUrl,
-            renameToRepository: rename.to,
+            renameToRepository: to,
           },
-          { error: logError },
+          {
+            error: (error) =>
+              logger.error(error, {
+                step: "github.repository_rename.enqueue",
+                workspaceId: target.workspaceId,
+                jobId,
+              }),
+          },
         ),
       )
       if (!started)

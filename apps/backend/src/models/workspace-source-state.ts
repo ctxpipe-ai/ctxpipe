@@ -16,6 +16,7 @@ import {
 import { githubSourceScopeRepositories } from "../domain/workspace-sources/providers/github.js"
 import {
   earlierRepositoryUrls,
+  isGithubRename,
   type RepositoryRename,
 } from "../domain/workspace-sources/repository-renames.js"
 import type { SourceStatus } from "../domain/workspace-sources/sources-file.js"
@@ -322,15 +323,15 @@ export function isRepositoryRename(
     before.connectionId !== after.connectionId
   )
     return false
-  const [from, ...moreFrom] = scopeRepositories("github", before.scope)
-  const [to, ...moreTo] = scopeRepositories("github", after.scope)
+  const from = scopeRepositories("github", before.scope)
+  const to = scopeRepositories("github", after.scope)
   return (
-    from !== undefined &&
-    to !== undefined &&
-    !moreFrom.length &&
-    !moreTo.length &&
-    from.ref === to.ref &&
-    earlierRepositoryUrls(renames, to.gitUrl).includes(from.gitUrl)
+    from[0]?.ref === to[0]?.ref &&
+    isGithubRename(
+      renames,
+      from.map(({ gitUrl }) => gitUrl),
+      to.map(({ gitUrl }) => gitUrl),
+    )
   )
 }
 

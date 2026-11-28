@@ -4,7 +4,7 @@ import { githubRepositoryRename } from "./github-repository-rename-events.js"
 
 const repository = (fullName: string) => {
   const [owner = "", name = ""] = fullName.split("/")
-  return { name, full_name: fullName, owner: { login: owner } }
+  return { id: 42, name, full_name: fullName, owner: { login: owner } }
 }
 
 describe("GitHub repository rename webhook", () => {
@@ -16,7 +16,12 @@ describe("GitHub repository rename webhook", () => {
         repository: repository("Acme/invoicing"),
         installation: { id: 7 },
       }),
-    ).toEqual({ installationId: 7, from: "Acme/Billing", to: "Acme/invoicing" })
+    ).toEqual({
+      installationId: 7,
+      repositoryId: 42,
+      from: "Acme/Billing",
+      to: "Acme/invoicing",
+    })
   })
 
   it("gives the old owner of a transfer from an organization or a user", () => {
@@ -33,6 +38,7 @@ describe("GitHub repository rename webhook", () => {
         }),
       ).toEqual({
         installationId: 7,
+        repositoryId: 42,
         from: "old-org/billing",
         to: "new-org/billing",
       })
