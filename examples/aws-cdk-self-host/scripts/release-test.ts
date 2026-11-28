@@ -1,0 +1,622 @@
+#!/usr/bin/env npx tsx
+/**
+ * The release test of `@ctxpipe/aws-cdk` (CTX-1746). It installs from npm, as
+ * a self-hoster does:
+ *
+ *  1. deploy the `--from` version (default: npm `latest`) with this example app;
+ *  2. seed it: a user, the organization, an API key, and one repository or
+ *     Workspace of a public repository;
+ *  3. upgrade the same stack to the `--to` version (default: npm `canary`);
+ *  4. check that the stateful resources and the seed are still there, run the
+ *     smoke, make a Workspace of the public fixture, wait for its hydrate and
+ *     its knowledge projection, ask the fixed retrieval questions over MCP,
+ *     sign up a second user, and run one chat turn;
+ *  5. always tear down, then sweep the account for leftovers of the run.
+ *
+ * It writes a JSON report (`--report`) and exits 1 when a step fails.
+ *
+ * Usage:
+ *   SELFHOST_MODEL_API_KEY=… AWS_PROFILE=… pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
+ *     --zone-id Z… --zone-name selfhost-test.example.com \
+ *     --inbox-command "factory inbox wait" --email-domain agents.example.com \
+ *     [--from latest] [--to canary] [--require-checkout-match] [--keep] [--report out.json]
+ *
+ * SELFHOST_MODEL_API_KEY is an OpenRouter key with a spend limit: the
+ * knowledge plane runs only with OpenRouter. The inbox command reads the
+ * mail of `agent+<tag>@<email domain>` (see `lib/release/inbox.ts`).
+ */
+import { spawnSync } from "node:child_process"
+import { randomBytes } from "node:crypto"
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
+import { EC2Client } from "@aws-sdk/client-ec2"
+import { EFSClient } from "@aws-sdk/client-efs"
+import { NeptuneClient } from "@aws-sdk/client-neptune"
+import { RDSClient } from "@aws-sdk/client-rds"
+import { Route53Client } from "@aws-sdk/client-route-53"
+import { S3Client } from "@aws-sdk/client-s3"
+import {
+  CreateSecretCommand,
+  DeleteSecretCommand,
+  SecretsManagerClient,
+} from "@aws-sdk/client-secrets-manager"
+import { SESv2Client } from "@aws-sdk/client-sesv2"
+
+import { clientConfig, errorName } from "./lib/aws"
+import {
+  deploy,
+  installedImageTag,
+  installedVersion,
+  makeApp,
+  sourceChanges,
+  upgradeApp,
+} from "./lib/release/app"
+import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
+import {
+  type Repository,
+  Session,
+  type Workspace,
+  callTool,
+  chatTurn,
+  mcpCall,
+} from "./lib/release/product"
+import { sweep } from "./lib/release/sweep"
+import { runSmoke, waitForStatus } from "./lib/smoke"
+import { stackInventory } from "./lib/stack"
+
+const repoRoot = join(__dirname, "..", "..", "..")
+const exampleRoot = join(__dirname, "..")
+
+// The fixture: the public `.ai/memory` folder of this repository and its
+// questions (apps/backend/evals/knowledge). Each question names the files
+// that answer it; a hit on one of them in the first 10 passes.
+const dataset = JSON.parse(
+  readFileSync(
+    join(
+      repoRoot,
+      "apps/backend/evals/knowledge/fixtures/ctxpipe-memory.dataset.json",
+    ),
+    "utf8",
+  ),
+) as {
+  corpora: { contextRepo: { url: string; root: string } }[]
+  questions: { id: string; text: string; gold: string[] }[]
+}
+const fixture = dataset.corpora[0]?.contextRepo
+const questionIds = [
+  "orm-dist-tag",
+  "lint-format-tools",
+  "memory-mcp",
+  "local-dev-infra",
+]
+const questions = questionIds.map((id) => {
+  const question = dataset.questions.find((q) => q.id === id)
+  if (!question || question.gold.length === 0)
+    throw new Error(`No fixture question ${id}.`)
+  return question
+})
+// 3.2.0 ingests a repository with the model; the smallest public repository
+// keeps that cheap. Its only file is a README.
+const legacyRepository = "https://github.com/octocat/Hello-World"
+
+type Options = {
+  from: string
+  to: string
+  zoneId: string
+  zoneName: string
+  inboxCommand: string
+  emailDomain: string
+  requireCheckoutMatch: boolean
+  keep: boolean
+  report: string
+  region: string
+}
+
+function parseOptions(argv: string[]): Options {
+  // A flag, else its environment variable (the host of the check sets them), else the default.
+  const value = (
+    flag: string,
+    variable?: string,
+    fallback?: string,
+  ): string => {
+    const i = argv.indexOf(flag)
+    const found = i >= 0 ? argv[i + 1] : undefined
+    if (found !== undefined && !found.startsWith("--")) return found
+    const fromEnv = variable ? process.env[variable]?.trim() : undefined
+    if (fromEnv) return fromEnv
+    if (fallback !== undefined) return fallback
+    throw new Error(`Give ${flag}${variable ? ` or set ${variable}` : ""}.`)
+  }
+  return {
+    from: value("--from", undefined, "latest"),
+    to: value("--to", undefined, "canary"),
+    zoneId: value("--zone-id", "SELFHOST_ZONE_ID"),
+    zoneName: value("--zone-name", "SELFHOST_ZONE_NAME"),
+    inboxCommand: value("--inbox-command", "SELFHOST_INBOX_COMMAND"),
+    emailDomain: value("--email-domain", "SELFHOST_EMAIL_DOMAIN"),
+    requireCheckoutMatch: argv.includes("--require-checkout-match"),
+    keep: argv.includes("--keep"),
+    report: value(
+      "--report",
+      undefined,
+      join(process.cwd(), "release-test-report.json"),
+    ),
+    region:
+      process.env.AWS_REGION?.trim() ||
+      process.env.AWS_DEFAULT_REGION?.trim() ||
+      "us-west-2",
+  }
+}
+
+type Phase = { name: string; ok: boolean; seconds: number; detail: string }
+
+const npmVersion = (spec: string): string => {
+  const out = spawnSync(
+    "npm",
+    ["view", `@ctxpipe/aws-cdk@${spec}`, "version"],
+    {
+      encoding: "utf8",
+    },
+  )
+  const version = out.stdout
+    .trim()
+    .split("\n")
+    .pop()
+    ?.replace(/^.*'(.+)'$/, "$1")
+  if (out.status !== 0 || !version)
+    throw new Error(`npm has no @ctxpipe/aws-cdk@${spec}.`)
+  return version
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Calls `probe` until it returns a value, or throws its last error at the timeout. */
+async function until<T>(
+  label: string,
+  minutes: number,
+  probe: () => Promise<T | undefined>,
+): Promise<T> {
+  const deadline = Date.now() + minutes * 60_000
+  let last = "no answer"
+  for (;;) {
+    try {
+      const value = await probe()
+      if (value !== undefined) return value
+    } catch (error) {
+      last = error instanceof Error ? error.message : String(error)
+    }
+    if (Date.now() > deadline)
+      throw new Error(`${label}: not done in ${minutes} min (${last})`)
+    console.log(`Waiting: ${label}… ${last.slice(0, 160)}`)
+    await sleep(20_000)
+  }
+}
+
+/** OpenRouter's usage of the key in dollars (`GET /api/v1/key`). */
+async function modelUsage(apiKey: string): Promise<number | undefined> {
+  try {
+    const response = await fetch("https://openrouter.ai/api/v1/key", {
+      headers: { authorization: `Bearer ${apiKey}` },
+      signal: AbortSignal.timeout(30_000),
+    })
+    const body = (await response.json()) as { data?: { usage?: number } }
+    return body.data?.usage
+  } catch {
+    return undefined
+  }
+}
+
+async function main(): Promise<void> {
+  const options = parseOptions(
+    process.argv.slice(2).filter((arg) => arg !== "--"),
+  )
+  const modelKey = process.env.SELFHOST_MODEL_API_KEY?.trim()
+  if (!modelKey)
+    throw new Error(
+      "Set SELFHOST_MODEL_API_KEY to an OpenRouter key with a limit.",
+    )
+  process.env.AWS_REGION = options.region
+  process.env.CDK_DEFAULT_REGION = options.region
+
+  const runId = `r${new Date().toISOString().slice(2, 16).replace(/[-T:]/g, "")}${randomBytes(2).toString("hex")}`
+  const stackName = `CtxpipeRelease-${runId}`
+  const domainName = `${runId}.${options.zoneName}`
+  const origin = `https://${domainName}`
+  const orgSlug = "release-test"
+  const tag = { key: "ctxpipe:release-test", value: runId }
+  const owner = {
+    name: "Release Owner",
+    email: `agent+selfhost-${runId}-owner@${options.emailDomain}`,
+    password: randomBytes(18).toString("base64url"),
+  }
+  const newcomer = {
+    name: "Release Newcomer",
+    email: `agent+selfhost-${runId}-new@${options.emailDomain}`,
+    password: randomBytes(18).toString("base64url"),
+  }
+  const config = clientConfig(options.region)
+  const secrets = new SecretsManagerClient(config)
+  const ses = new SESv2Client(config)
+  const cfn = new CloudFormationClient(config)
+  const inbox = commandInbox(options.inboxCommand)
+  const verifyPrefix = `${origin}/.auth/api/v1/auth/verify-email`
+
+  const phases: Phase[] = []
+  const facts: Record<string, unknown> = {}
+  const startedAt = new Date()
+  const phase = async <T>(name: string, body: () => Promise<T>): Promise<T> => {
+    const start = Date.now()
+    console.log(`\n== ${name}`)
+    try {
+      const result = await body()
+      phases.push({
+        name,
+        ok: true,
+        seconds: Math.round((Date.now() - start) / 1000),
+        detail: "",
+      })
+      return result
+    } catch (error) {
+      const detail = error instanceof Error ? error.message : String(error)
+      phases.push({
+        name,
+        ok: false,
+        seconds: Math.round((Date.now() - start) / 1000),
+        detail,
+      })
+      console.error(`${name} failed: ${detail}`)
+      throw error
+    }
+  }
+  // A check after the upgrade that does not stop the run: its failure is a
+  // finding, and the steps after it still run.
+  const check = (name: string, body: () => Promise<void>) =>
+    phase(name, body).catch(() => undefined)
+
+  const fromVersion = npmVersion(options.from)
+  const toVersion = npmVersion(options.to)
+  facts.versions = { from: fromVersion, to: toVersion }
+  console.log(
+    `Run ${runId}: ${fromVersion} → ${toVersion}, stack ${stackName}, ${origin}`,
+  )
+  const usageBefore = await modelUsage(modelKey)
+  const appDir = mkdtempSync(join(tmpdir(), "ctxpipe-release-"))
+  let secretArn: string | undefined
+
+  try {
+    secretArn = await phase("model-key-secret", async () => {
+      const out = await secrets.send(
+        new CreateSecretCommand({
+          Name: `ctxpipe-release-test/${runId}/model-api-key`,
+          SecretString: modelKey,
+          Tags: [{ Key: tag.key, Value: tag.value }],
+        }),
+      )
+      return out.ARN
+    })
+    await phase("verify-test-addresses", async () => {
+      for (const address of [owner.email, newcomer.email])
+        await verifyAddress(ses, inbox, address, options.region)
+    })
+
+    const context = {
+      stackName,
+      orgSlug,
+      domainName,
+      hostedZoneId: options.zoneId,
+      size: "small",
+      modelBaseUrl: "https://openrouter.ai/api/v1",
+      modelApiKeySecretArn: secretArn ?? "",
+      modelFast: "openai/gpt-6-luna",
+      modelMedium: "openai/gpt-6-luna",
+      modelHigh: "openai/gpt-6-luna-pro",
+      modelEmbedding: "openai/text-embedding-3-large",
+    }
+    const tags = { [tag.key]: tag.value }
+
+    await phase(`deploy ${fromVersion}`, async () => {
+      makeApp(appDir, fromVersion)
+      deploy(appDir, context, tags)
+      await waitForStatus({
+        baseUrl: origin,
+        timeoutMs: 20 * 60_000,
+        pollMs: 15_000,
+        log: console.log,
+      })
+    })
+
+    const ownerSession = new Session(origin)
+    const signInOwner = async (session: Session) => {
+      if (
+        (await session.signIn(owner.email, owner.password)) === "unverified"
+      ) {
+        await session.openLink(
+          await inbox.waitForLink(owner.email, verifyPrefix, 300),
+        )
+        if ((await session.signIn(owner.email, owner.password)) !== "ok")
+          throw new Error(
+            "The owner cannot sign in after the verification link.",
+          )
+      }
+    }
+    const seed = await phase(`seed ${fromVersion}`, async () => {
+      await ownerSession.signUp(owner)
+      if (!ownerSession.signedIn) await signInOwner(ownerSession)
+      const org = await ownerSession.createOrganization("Release test", orgSlug)
+      const apiKey = await ownerSession.createApiKey("release-seed", org.id)
+      // 3.2.0 has repositories and no Workspaces; a later version has both.
+      const created = await ownerSession.json<Repository>(
+        "POST",
+        `/${orgSlug}/api/v1/repositories`,
+        { gitUrl: legacyRepository, name: "hello-world" },
+      )
+      const repository = await until(
+        "the seed repository indexes",
+        30,
+        async () => {
+          const { items } = await ownerSession.json<{ items: Repository[] }>(
+            "GET",
+            `/${orgSlug}/api/v1/repositories`,
+          )
+          const row = items.find((item) => item.id === created.id)
+          if (row?.indexingStatus === "failed")
+            throw new Error(`indexing failed: ${row.indexingError}`)
+          return row &&
+            ["ready", "complete_with_issues"].includes(row.indexingStatus)
+            ? row
+            : undefined
+        },
+      )
+      const tools = (await mcpCall(
+        origin,
+        apiKey,
+        "tools/list",
+        {},
+        `?orgSlug=${orgSlug}`,
+      )) as {
+        tools: { name: string }[]
+      }
+      facts.seed = {
+        repository: repository.indexingStatus,
+        tools: tools.tools.map((tool) => tool.name),
+      }
+      return { org, apiKey, repositoryId: created.id }
+    })
+
+    const before = await stackInventory(cfn, stackName)
+
+    await phase(`upgrade to ${toVersion}`, async () => {
+      upgradeApp(appDir, toVersion)
+      if (installedVersion(appDir) !== toVersion)
+        throw new Error(
+          `npm installed ${installedVersion(appDir)}, not ${toVersion}.`,
+        )
+      const sha = installedImageTag(appDir)
+      const changes = sourceChanges(repoRoot, sha)
+      facts.candidate = { imageTag: sha, sourceChangesAgainstCheckout: changes }
+      if (options.requireCheckoutMatch && changes.length > 0)
+        throw new Error(
+          `The candidate (${sha.slice(0, 9)}) is not the code of this checkout: ${changes.join(", ")}`,
+        )
+      deploy(appDir, context, tags)
+      await waitForStatus({
+        baseUrl: origin,
+        timeoutMs: 20 * 60_000,
+        pollMs: 15_000,
+        log: console.log,
+      })
+    })
+
+    await check("stateful resources kept", async () => {
+      const after = await stackInventory(cfn, stackName)
+      const lost = (
+        [
+          "rdsClusterIds",
+          "neptuneClusterIds",
+          "efsIds",
+          "volumeIds",
+          "bucketNames",
+        ] as const
+      ).flatMap((field) =>
+        before[field]
+          .filter((id) => !after[field].includes(id))
+          .map((id) => `${field} ${id}`),
+      )
+      if (lost.length > 0)
+        throw new Error(`The upgrade replaced or deleted: ${lost.join(", ")}`)
+    })
+
+    const session = new Session(origin)
+    await check("seed kept", async () => {
+      await signInOwner(session)
+      const orgs = await session.organizations()
+      if (!orgs.some((org) => org.slug === orgSlug))
+        throw new Error("The organization is gone.")
+      const { items } = await session.json<{ items: Repository[] }>(
+        "GET",
+        `/${orgSlug}/api/v1/repositories`,
+      )
+      if (!items.some((item) => item.id === seed.repositoryId))
+        throw new Error("The seed repository is gone.")
+    })
+    await check("seed API key works on MCP", async () => {
+      await callTool(origin, seed.apiKey, "list_workspaces", {})
+    })
+
+    const apiKey = await phase("new API key", () =>
+      session.createApiKey("release-test", seed.org.id),
+    )
+    await check("smoke", async () => {
+      const ok = await runSmoke({
+        baseUrl: origin,
+        apiKey,
+        timeoutMs: 5 * 60_000,
+        pollMs: 15_000,
+        log: console.log,
+      })
+      if (!ok) throw new Error("validateTarget reported a failed check.")
+    })
+
+    const workspace = await phase("workspace hydrate", async () => {
+      if (!fixture) throw new Error("The dataset has no corpus.")
+      await session.json<Workspace>("POST", `/${orgSlug}/api/v1/workspaces`, {
+        gitUrl: fixture.url,
+        rootPath: fixture.root,
+        slug: "ctxpipe-memory",
+        displayName: "ctxpipe memory",
+      })
+      return until("the Workspace hydrates", 30, async () => {
+        const ws = await session.json<Workspace>(
+          "GET",
+          `/${orgSlug}/api/v1/workspaces/ctxpipe-memory`,
+        )
+        if (ws.hydrateStatus === "failed")
+          throw new Error(`hydrate failed: ${ws.hydrateError}`)
+        return ws.hydrateStatus === "ready" &&
+          ws.desiredSha !== null &&
+          ws.activeProjectionSha === ws.desiredSha
+          ? ws
+          : undefined
+      })
+    })
+
+    type Hits = { hits: { ref: string; served?: { sha?: string } }[] }
+    const search = (query: string, limit: number) =>
+      callTool<Hits>(origin, apiKey, "search_knowledge", {
+        org: orgSlug,
+        query,
+        workspaces: [workspace.slug],
+        // A named branch is served only by the knowledge plane.
+        branch: workspace.defaultBranch ?? "main",
+        limit,
+      })
+    await phase("knowledge plane ready", async () => {
+      await until("the knowledge projection of the Workspace", 30, async () =>
+        (await search(questions[0]?.text ?? "ADR", 1)).hits.length > 0
+          ? true
+          : undefined,
+      )
+    })
+
+    for (const question of questions)
+      await check(`retrieval: ${question.id}`, async () => {
+        const { hits } = await search(question.text, 10)
+        const refs = hits.map((hit) => hit.ref)
+        if (
+          !refs.some((ref) => question.gold.some((gold) => ref.endsWith(gold)))
+        )
+          throw new Error(
+            `No answer file in the first ${refs.length} hits: ${refs.join(", ")}`,
+          )
+      })
+
+    await check("sign-up and sign-in of a new user", async () => {
+      const fresh = new Session(origin)
+      await fresh.signUp(newcomer)
+      if (!fresh.signedIn)
+        await fresh.openLink(
+          await inbox.waitForLink(newcomer.email, verifyPrefix, 300),
+        )
+      const again = new Session(origin)
+      if ((await again.signIn(newcomer.email, newcomer.password)) !== "ok")
+        throw new Error("The new user cannot sign in.")
+    })
+
+    await check("chat turn", async () => {
+      const answer = await chatTurn(
+        session,
+        orgSlug,
+        workspace.id,
+        "In one sentence: which dist-tag of Drizzle ORM does the backend use?",
+      )
+      facts.chatAnswer = answer.slice(0, 300)
+    })
+  } catch {
+    // The phase recorded the failure; the teardown still runs.
+  } finally {
+    if (options.keep)
+      console.log(
+        `\nKeeping the stack (--keep): teardown -c stackName=${stackName}`,
+      )
+    else {
+      await phase("teardown", async () => {
+        const result = spawnSync(
+          "npx",
+          ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
+          { cwd: exampleRoot, stdio: "inherit" },
+        )
+        if (result.status !== 0)
+          throw new Error(`teardown exit ${result.status}`)
+      }).catch(() => undefined)
+      await phase("delete run secrets and identities", async () => {
+        if (secretArn)
+          await secrets
+            .send(
+              new DeleteSecretCommand({
+                SecretId: secretArn,
+                ForceDeleteWithoutRecovery: true,
+              }),
+            )
+            .catch((error) => {
+              if (errorName(error) !== "ResourceNotFoundException") throw error
+            })
+        for (const address of [owner.email, newcomer.email])
+          await deleteAddress(ses, address)
+      }).catch(() => undefined)
+      await phase("leftover sweep", async () => {
+        const left = await sweep(
+          {
+            cfn,
+            ec2: new EC2Client(config),
+            efs: new EFSClient(config),
+            rds: new RDSClient(config),
+            neptune: new NeptuneClient(config),
+            s3: new S3Client(config),
+            secrets,
+            ses,
+            route53: new Route53Client(config),
+          },
+          {
+            tag,
+            inventory: await stackInventory(cfn, stackName),
+            identities: [owner.email, newcomer.email, options.zoneName],
+            zone: { id: options.zoneId, name: options.zoneName },
+          },
+        )
+        facts.leftovers = left
+        if (left.length > 0)
+          throw new Error(`Left in the account: ${left.join("; ")}`)
+      }).catch(() => undefined)
+    }
+    const usageAfter = await modelUsage(modelKey)
+    const report = {
+      runId,
+      stackName,
+      region: options.region,
+      startedAt: startedAt.toISOString(),
+      minutes: Math.round((Date.now() - startedAt.getTime()) / 60_000),
+      modelSpendUsd:
+        usageBefore !== undefined && usageAfter !== undefined
+          ? Number((usageAfter - usageBefore).toFixed(4))
+          : null,
+      ok: phases.length > 0 && phases.every((p) => p.ok),
+      phases,
+      ...facts,
+    }
+    writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`)
+    console.log(`\nReport: ${options.report}`)
+    for (const p of phases)
+      console.log(
+        `${p.ok ? "PASS" : "FAIL"} ${p.name} (${p.seconds} s)${p.detail ? `: ${p.detail}` : ""}`,
+      )
+    process.exitCode = report.ok ? 0 : 1
+  }
+}
+
+main().catch((error) => {
+  console.error(error instanceof Error ? error.message : error)
+  process.exitCode = 1
+})

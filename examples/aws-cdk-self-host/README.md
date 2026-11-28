@@ -42,6 +42,8 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
 | `modelEmbedding` | `modelProvider.models.embedding` → `MODEL_EMBEDDING_NAME` |
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
+| `modelBaseUrl`   | optional: an `openai-like` provider at this URL, for example `https://openrouter.ai/api/v1`. Without it, Bedrock |
+| `modelApiKeySecretArn` | with `modelBaseUrl`: the ARN of the Secrets Manager secret that holds the provider's API key |
 | `stackName`      | optional stack id/name (default `CtxpipeSelfHostE2E`)      |
 
 Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-oss-120b-1:0?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
@@ -111,6 +113,44 @@ pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- -c stackName=CtxpipeSelfHos
 `teardown` keeps the CDK bootstrap stack (`CDKToolkit`) and the imported Route53 hosted zone. CloudFormation deletes the SES identity with the stack. `destroy` (`cdk destroy`) deletes only the stack and leaves all of the leftovers above.
 
 The scripts read `-c stackName=…` and `-c domainName=…` first, then `CDK_STACK_NAME` and `DOMAIN_NAME`, then `cdk.json`.
+
+## Release test
+
+`release-test` tests the upgrade that a self-hoster does. It installs `@ctxpipe/aws-cdk` from npm, not from this workspace, in a temporary folder with `bin/app.ts` and `cdk.json` of this example. The run does these steps:
+
+1. It deploys the `--from` version (default: npm `latest`) as a new stack `CtxpipeRelease-<run id>` on `r<run id>.<zone name>`.
+2. It seeds the stack: one user, the organization `release-test`, an API key, and one small public repository.
+3. It installs the `--to` version (default: npm `canary`) in the same folder, and deploys the same stack again.
+4. It checks that the upgrade kept the stateful resources (Aurora, Neptune, EFS, the ClickHouse volume, the cold-parts bucket) and the seed (the user, the organization, the repository, the API key on MCP).
+5. It runs the smoke with a new API key. It makes a Workspace of the public `.ai/memory` folder of this repository, and waits for its hydrate and its knowledge projection.
+6. It asks four questions of `apps/backend/evals/knowledge/fixtures/ctxpipe-memory.dataset.json` with `search_knowledge` over MCP. A question passes when a file that answers it is in the first 10 hits.
+7. It signs up and signs in a second user, and it runs one chat turn in the Workspace.
+8. It always runs the teardown. Then it deletes the model key secret and the SES identities of the run, and it sweeps the account. The sweep fails the run when a resource of the run is left: a stack, an instance, a volume, a snapshot, an Elastic IP, a network interface, an EFS, a bucket, a secret, an SES identity, or a DNS record in the zone.
+
+The run writes a JSON report (`--report`, default `release-test-report.json`): the versions, each step with its time and its error, the model spend of the run, and the leftovers. It exits 1 when a step fails. A failed check after the upgrade does not stop the run, so the report shows all failed checks.
+
+Give these values with a flag or an environment variable:
+
+| Flag | Variable | Value |
+| --- | --- | --- |
+| `--zone-id` | `SELFHOST_ZONE_ID` | A public Route53 hosted zone of the account that the runs share. The run adds its records and the teardown removes them |
+| `--zone-name` | `SELFHOST_ZONE_NAME` | The domain of that zone |
+| `--inbox-command` | `SELFHOST_INBOX_COMMAND` | A command that gets `<address> --link <url prefix> --timeout <seconds>` and prints the first link of the newest mail to the address that starts with the prefix (for example `factory inbox wait`) |
+| `--email-domain` | `SELFHOST_EMAIL_DOMAIN` | The domain of that inbox. The test addresses are `agent+selfhost-<run id>-<role>@<domain>` |
+| — | `SELFHOST_MODEL_API_KEY` | An OpenRouter key with a spend limit. The knowledge plane runs only with OpenRouter. The run puts the key in a Secrets Manager secret of the run |
+
+Other flags: `--from <version or tag>`, `--to <version or tag>`, `--keep` (no teardown, for debugging), and `--require-checkout-match`. With `--require-checkout-match`, the run fails when the `--to` version is not the code of the checkout: the release build stamps the commit of its images (`PINNED_SERVICE_IMAGE_TAG`), and the source of `packages/aws-cdk/src` at that commit must be the same as at HEAD. Test files do not count, because the package does not ship them.
+
+An account in the SES sandbox can send only to a verified address. Thus the run first makes each test address an SES identity, and opens the verification link of SES from the inbox.
+
+```bash
+AWS_PROFILE=<sandbox profile> SELFHOST_MODEL_API_KEY=... \
+  pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
+  --zone-id Z0123456789ABCDEF --zone-name selfhost-test.example.com \
+  --inbox-command "factory inbox wait" --email-domain agents.example.com
+```
+
+A run takes about 60 to 90 minutes. Use an account that holds nothing else: the sweep reads the whole account.
 
 ## Upgrading an existing stack
 

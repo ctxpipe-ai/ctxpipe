@@ -50,13 +50,15 @@ async function statusOk(origin: string): Promise<string> {
   }
 }
 
-/** Returns true when each check passes. */
-export async function runSmoke(options: SmokeOptions): Promise<boolean> {
+/** Waits until `/.status` of the origin answers ok; throws at the timeout. */
+export async function waitForStatus(
+  options: Pick<SmokeOptions, "baseUrl" | "timeoutMs" | "pollMs" | "log">,
+): Promise<void> {
   const origin = new URL(options.baseUrl).origin
   const deadline = Date.now() + options.timeoutMs
   for (;;) {
     const state = await statusOk(origin)
-    if (state === "ok") break
+    if (state === "ok") return
     if (Date.now() > deadline)
       throw new Error(
         `GET ${origin}/.status did not answer ok in ${Math.round(options.timeoutMs / 1000)} s: ${state}`,
@@ -64,6 +66,12 @@ export async function runSmoke(options: SmokeOptions): Promise<boolean> {
     options.log(`Waiting for ${origin}/.status… ${state}`)
     await new Promise((resolve) => setTimeout(resolve, options.pollMs))
   }
+}
+
+/** Returns true when each check passes. */
+export async function runSmoke(options: SmokeOptions): Promise<boolean> {
+  const origin = new URL(options.baseUrl).origin
+  await waitForStatus(options)
 
   const env = { ...process.env }
   delete env.VALIDATE_API_KEY

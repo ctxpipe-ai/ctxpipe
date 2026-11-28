@@ -13,6 +13,7 @@
     "smoke": "tsx scripts/smoke.ts",
     "e2e": "tsx scripts/e2e.ts",
     "e2e:keep": "tsx scripts/e2e.ts --keep",
+    "release-test": "tsx scripts/release-test.ts",
     "typecheck": "tsc --noEmit",
     "test": "bun test"
   },
@@ -25,8 +26,10 @@
     "@aws-sdk/client-elastic-load-balancing-v2": "^3.700.0",
     "@aws-sdk/client-neptune": "^3.700.0",
     "@aws-sdk/client-rds": "^3.700.0",
+    "@aws-sdk/client-route-53": "^3.1169.0",
     "@aws-sdk/client-s3": "^3.1169.0",
     "@aws-sdk/client-secrets-manager": "^3.700.0",
+    "@aws-sdk/client-sesv2": "^3.1169.0",
     "@ctxpipe/aws-cdk": "workspace:*",
     "@smithy/fetch-http-handler": "^5.8.1",
     "aws-cdk-lib": "^2.260.0",
