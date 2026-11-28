@@ -242,11 +242,14 @@ export function WorkspaceChatChrome(props: {
 
 /**
  * The CTA button: Sync, Create PR and Show PR use the primary Button variant
- * (light face, dark text, hover and pressed states). This only shrinks it to
- * 27px, centered on the 37px trigger row (5px above and below).
+ * (light face, dark text, hover and pressed states) at the small size. The
+ * 37px trigger row needs an odd height, so the button keeps a 27px height with
+ * no border: it is in the center of the row (5px above and below).
  */
-const ctaClassName =
-  "my-[5px] h-[27px] gap-1.5 border-0 px-2.5 text-xs font-normal leading-none"
+const ctaClassName = "my-[5px] h-[27px] border-0 font-normal"
+
+/** The quiet CTA has a hairline border, in the same 27px box. */
+const ctaQuietClassName = "border dark:border-white/10"
 
 /** The CTA face is the `cta` token: the primary face, a little dimmer in dark mode. */
 const ctaPrimaryClassName = "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
@@ -291,6 +294,7 @@ export function ConversationCtaActions(props: {
         >
           <Button
             variant={plan.sync === "cta" ? "primary" : "quiet"}
+            size="sm"
             isDisabled={!commitPush.enabled || commitPush.pending}
             isPending={commitPush.pending}
             onPress={commitPush.onPress}
@@ -301,10 +305,10 @@ export function ConversationCtaActions(props: {
             }
             className={cn(
               ctaClassName,
-              plan.sync === "cta" ? ctaPrimaryClassName : "border",
+              plan.sync === "cta" ? ctaPrimaryClassName : ctaQuietClassName,
             )}
           >
-            <IconCloudUpload className="size-4" stroke={1.6} aria-hidden />
+            <IconCloudUpload stroke={1.6} aria-hidden />
             {commitPush.pending ? "Syncing…" : "Sync"}
           </Button>
         </ChromeTooltip>
@@ -312,16 +316,17 @@ export function ConversationCtaActions(props: {
       {showPrLink ? (
         <Button
           variant={plan.sync === "cta" ? "quiet" : "primary"}
+          size="sm"
           href={pullRequest.href ?? undefined}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Show PR (opens in a new tab)"
           className={cn(
             ctaClassName,
-            plan.sync === "cta" ? "border" : ctaPrimaryClassName,
+            plan.sync === "cta" ? ctaQuietClassName : ctaPrimaryClassName,
           )}
         >
-          <IconGitPullRequest className="size-4" stroke={1.6} aria-hidden />
+          <IconGitPullRequest stroke={1.6} aria-hidden />
           Show PR
         </Button>
       ) : showCreatePr ? (
@@ -329,12 +334,13 @@ export function ConversationCtaActions(props: {
           <Button
             ref={createPrRef}
             variant="primary"
+            size="sm"
             isDisabled={pullRequest.pending}
             isPending={pullRequest.pending}
             onPress={pullRequest.onPress}
             className={cn(ctaClassName, ctaPrimaryClassName)}
           >
-            <IconGitPullRequest className="size-4" stroke={1.6} aria-hidden />
+            <IconGitPullRequest stroke={1.6} aria-hidden />
             {pullRequest.pending ? "Creating PR…" : "Create PR"}
           </Button>
           {props.hintOrgSlug ? (

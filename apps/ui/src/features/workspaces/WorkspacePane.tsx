@@ -270,6 +270,7 @@ export function WorkspacePane(props: {
             <Button
               variant="quiet"
               onPress={props.onRestoreConversation}
+              // A tab, not a button face: the tab classes set its size.
               className={cn(
                 workspaceChromeTabIdleClassName,
                 "max-w-[min(100%,24rem)]",

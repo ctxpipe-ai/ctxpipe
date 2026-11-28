@@ -35,8 +35,6 @@ function TreeHeaderBusy(props: { label?: string }) {
     </span>
   )
 }
-const TREE_HEADER_ICON_CLASS =
-  "size-6 min-h-6 min-w-6 p-0 leading-none [&_svg]:block"
 const ADDITIONS_COLOR = "#34d399"
 const DELETIONS_COLOR = "var(--color-red-400)"
 
@@ -215,16 +213,11 @@ function FileTreeSsrFallback(props: {
         {props.onHideTree ? (
           <Button
             variant="quiet"
-            size="icon-sm"
+            size="sm"
             aria-label="Hide tree"
             onPress={props.onHideTree}
-            className={TREE_HEADER_ICON_CLASS}
           >
-            <IconLayoutSidebarLeftCollapse
-              className="size-4"
-              stroke={1.6}
-              aria-hidden
-            />
+            <IconLayoutSidebarLeftCollapse stroke={1.6} aria-hidden />
           </Button>
         ) : null}
       </div>
@@ -445,7 +438,7 @@ function WorkspaceFileTreeClient(props: {
         {props.writable && props.onRequestCreate ? (
           <Button
             variant="quiet"
-            size="icon-sm"
+            size="sm"
             aria-label="New file"
             preventFocusOnPress
             onPress={() => {
@@ -454,14 +447,13 @@ function WorkspaceFileTreeClient(props: {
                 : null
               props.onRequestCreate?.("file", parentPath)
             }}
-            className={TREE_HEADER_ICON_CLASS}
           >
-            <IconPlus className="size-4" stroke={1.6} aria-hidden />
+            <IconPlus stroke={1.6} aria-hidden />
           </Button>
         ) : null}
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={search.isOpen ? "Close search" : "Search files"}
           aria-pressed={search.isOpen}
           preventFocusOnPress
@@ -469,26 +461,18 @@ function WorkspaceFileTreeClient(props: {
             if (search.isOpen) search.close()
             else search.open()
           }}
-          className={cn(
-            TREE_HEADER_ICON_CLASS,
-            search.isOpen && "text-teal-500",
-          )}
+          className={search.isOpen ? "text-teal-500" : undefined}
         >
-          <IconSearch className="size-4" stroke={1.6} aria-hidden />
+          <IconSearch stroke={1.6} aria-hidden />
         </Button>
         {props.onHideTree ? (
           <Button
             variant="quiet"
-            size="icon-sm"
+            size="sm"
             aria-label="Hide tree"
             onPress={props.onHideTree}
-            className={TREE_HEADER_ICON_CLASS}
           >
-            <IconLayoutSidebarLeftCollapse
-              className="size-4"
-              stroke={1.6}
-              aria-hidden
-            />
+            <IconLayoutSidebarLeftCollapse stroke={1.6} aria-hidden />
           </Button>
         ) : null}
       </div>
@@ -574,7 +558,7 @@ function WorkspaceFileTreeMenu(props: {
       >
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={`${props.item.name} actions`}
           className="sr-only"
           style={triggerStyle}

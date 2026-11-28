@@ -133,7 +133,7 @@ export function GithubWorkspaceDestination({
       {status === "ready" && empty ? (
         <div className="mt-8 flex flex-col items-start gap-4">
           <Button variant="primary" onPress={onCreateWorkspace}>
-            <IconPlus className="size-4 text-current" aria-hidden />
+            <IconPlus className="text-current" aria-hidden />
             Create workspace
           </Button>
           <Button variant="quiet" onPress={onClose}>
@@ -149,7 +149,7 @@ export function GithubWorkspaceDestination({
             className="rounded-md"
             onPress={onCreateWorkspace}
           >
-            <IconPlus className="size-4 text-current" aria-hidden />
+            <IconPlus className="text-current" aria-hidden />
             Create workspace
           </Button>
 

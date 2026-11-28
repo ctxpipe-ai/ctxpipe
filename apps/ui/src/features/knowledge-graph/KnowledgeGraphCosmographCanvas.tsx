@@ -834,7 +834,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
                       label={tipsActive ? "Hide tips" : "Show tips"}
                       onClick={onTips}
                     >
-                      <IconHelp className="size-[18px]" aria-hidden />
+                      <IconHelp aria-hidden />
                     </GraphControlButton>
                   </ToolRail>
                   {tipsActive && tipsPanel ? (
@@ -1141,7 +1141,7 @@ function GraphControlButton({
   return (
     <Button
       variant="quiet"
-      size="icon-sm"
+      size="sm"
       aria-label={label}
       aria-pressed={active}
       isDisabled={isDisabled}
@@ -1163,12 +1163,7 @@ function ToolRail({ children }: { children: ReactNode }) {
 
 function PlayIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Play layout</title>
       <path d="M8 5v14l11-7z" />
     </svg>
@@ -1177,12 +1172,7 @@ function PlayIcon() {
 
 function PauseIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Pause layout</title>
       <path d="M7 5h4v14H7z" />
       <path d="M13 5h4v14h-4z" />
@@ -1195,7 +1185,6 @@ function LassoIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1215,7 +1204,6 @@ function ClearIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1235,7 +1223,6 @@ function CameraIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1254,7 +1241,6 @@ function ZoomInIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1272,7 +1258,6 @@ function ZoomOutIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1289,7 +1274,6 @@ function ResetViewIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"

@@ -111,12 +111,12 @@ function NavListError(props: { expanded: boolean; onRetry: () => void }) {
     <li className="flex w-full justify-center">
       <Button
         variant="quiet"
-        size="icon-sm"
+        size="sm"
         aria-label="Retry loading Workspaces"
         onPress={props.onRetry}
       >
         <IconRefresh
-          className="size-4 text-muted-foreground"
+          className="text-muted-foreground"
           stroke={1.4}
           aria-hidden
         />
@@ -172,12 +172,12 @@ function WorkspaceNavListReady(props: {
           <span ref={addRef} className="inline-flex">
             <Button
               variant="quiet"
-              size="icon-sm"
+              size="sm"
               aria-label="Add Workspace"
               onPress={() => setCreateOpenOn(pathname)}
             >
               <IconPlus
-                className="size-4 text-muted-foreground"
+                className="text-muted-foreground"
                 stroke={1.4}
                 aria-hidden
               />

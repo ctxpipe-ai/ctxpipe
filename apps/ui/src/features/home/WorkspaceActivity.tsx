@@ -249,8 +249,10 @@ export function WorkspaceActivity(props: {
             {filtered ? (
               <Button
                 variant="quiet"
+                size="sm"
                 onPress={() => setSearch({ scope: search.scope })}
-                className="-my-1.5 h-7 px-2"
+                // The negative margin keeps the button on the line of the filters.
+                className="-my-1.5"
               >
                 Reset
               </Button>
@@ -279,11 +281,13 @@ export function WorkspaceActivity(props: {
                 <div className="mt-2 flex items-center gap-3 pl-6">
                   <Button
                     variant="quiet"
+                    size="sm"
                     isPending={listQuery.isFetchingNextPage}
                     onPress={() => {
                       void listQuery.fetchNextPage()
                     }}
-                    className="-my-1.5 h-7 px-2"
+                    // The negative margin keeps the row as high as a text line.
+                    className="-my-1.5"
                   >
                     Load more
                   </Button>

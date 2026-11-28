@@ -27,6 +27,7 @@ import {
   TooltipTrigger,
 } from "react-aria-components"
 
+import { Button, buttonStyles } from "@/components/ui/Button"
 import { Toolbar } from "@/components/ui/Toolbar"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
@@ -71,15 +72,9 @@ export function WorkspaceConversationDiffPane(props: {
     conversationGitDiffOptions(props.orgSlug, props.conversationId, props.turn),
   )
   const showAll = props.onShowAll ? (
-    <AriaButton
-      onPress={props.onShowAll}
-      className={cn(
-        "h-7 cursor-default rounded-md px-2 text-xs text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
-        focusVisibleClassName,
-      )}
-    >
+    <Button variant="quiet" size="sm" onPress={props.onShowAll}>
       Show all changes
-    </AriaButton>
+    </Button>
   ) : null
   if (query.data.gone) {
     return (
@@ -162,7 +157,7 @@ function ConversationDiffList(props: {
           onPress={props.onRefresh}
         >
           <IconRefresh
-            className={cn("size-4", props.refreshing && "animate-spin")}
+            className={props.refreshing ? "animate-spin" : undefined}
             aria-hidden
           />
         </ToolbarButton>
@@ -174,17 +169,17 @@ function ConversationDiffList(props: {
             )
           }
         >
-          <IconSelector className="size-4" aria-hidden />
+          <IconSelector aria-hidden />
         </ToolbarButton>
         <ToolbarToggle label="Split view" selected={split} onChange={setSplit}>
           {split ? (
-            <IconLayoutColumns className="size-4" aria-hidden />
+            <IconLayoutColumns aria-hidden />
           ) : (
-            <IconLayoutRows className="size-4" aria-hidden />
+            <IconLayoutRows aria-hidden />
           )}
         </ToolbarToggle>
         <ToolbarToggle label="Wrap lines" selected={wrap} onChange={setWrap}>
-          <IconTextWrap className="size-4" aria-hidden />
+          <IconTextWrap aria-hidden />
         </ToolbarToggle>
       </Toolbar>
       <DisclosureGroup
@@ -347,19 +342,17 @@ function ConversationDiffRow(props: {
           <ChangedFileStatusIcon status={file.status} />
           <TailTruncatedPath path={file.path} />
         </AriaButton>
-        <AriaButton
+        <Button
+          variant="quiet"
+          size="sm"
           aria-label={copied ? "Path copied" : `Copy path ${file.path}`}
           onPress={() => {
             void navigator.clipboard?.writeText(file.path)
             setCopied(true)
           }}
-          className={cn(
-            "flex size-7 shrink-0 cursor-default items-center justify-center rounded-md text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
-            focusVisibleClassName,
-          )}
         >
-          <IconCopy className="size-3.5" aria-hidden />
-        </AriaButton>
+          <IconCopy aria-hidden />
+        </Button>
         <LineCounts
           additions={file.additions}
           deletions={file.deletions}
@@ -431,11 +424,6 @@ function ConversationFileDiff(props: {
   )
 }
 
-const toolbarControlClassName = cn(
-  "inline-flex size-7 shrink-0 cursor-default items-center justify-center rounded-md text-muted-foreground outline-0 transition-colors hover:bg-foreground/[0.06] hover:text-foreground",
-  focusVisibleClassName,
-)
-
 function ToolbarTooltip(props: { label: string }) {
   return (
     <Tooltip
@@ -455,13 +443,14 @@ function ToolbarButton(props: {
 }) {
   return (
     <TooltipTrigger delay={200}>
-      <AriaButton
+      <Button
+        variant="quiet"
+        size="sm"
         aria-label={props.label}
         onPress={props.onPress}
-        className={toolbarControlClassName}
       >
         {props.children}
-      </AriaButton>
+      </Button>
       <ToolbarTooltip label={props.label} />
     </TooltipTrigger>
   )
@@ -479,11 +468,15 @@ function ToolbarToggle(props: {
         aria-label={props.label}
         isSelected={props.selected}
         onChange={props.onChange}
-        className={({ isSelected }) =>
-          cn(
-            toolbarControlClassName,
-            isSelected && "bg-foreground/[0.08] text-foreground",
-          )
+        // The house Button has no toggle, so the toggle takes its classes.
+        className={({ isSelected, isFocusVisible, isDisabled }) =>
+          buttonStyles({
+            variant: "quiet",
+            size: "sm",
+            isFocusVisible,
+            isDisabled,
+            className: isSelected && "bg-foreground/[0.08] text-foreground",
+          })
         }
       >
         {props.children}

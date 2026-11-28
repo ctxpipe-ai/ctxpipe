@@ -918,8 +918,8 @@ type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
  */
 export const PromptInputSubmit = ({
   className,
-  variant = "default",
-  size = "icon-sm",
+  variant = "primary",
+  size = "sm",
   status,
   onStop,
   onClick,
@@ -928,14 +928,14 @@ export const PromptInputSubmit = ({
 }: PromptInputSubmitProps) => {
   const isGenerating = status === "submitted" || status === "streaming"
 
-  let Icon = <CornerDownLeftIcon className="size-4" />
+  let Icon = <CornerDownLeftIcon />
 
   if (status === "submitted") {
     Icon = <Spinner />
   } else if (status === "streaming") {
-    Icon = <SquareIcon className="size-4" />
+    Icon = <SquareIcon />
   } else if (status === "error") {
-    Icon = <XIcon className="size-4" />
+    Icon = <XIcon />
   }
 
   const handleClick = useCallback(

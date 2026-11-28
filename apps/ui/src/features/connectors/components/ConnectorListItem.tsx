@@ -53,7 +53,8 @@ function TileTrigger({
       aria-describedby={describedBy}
       slot="trigger"
       variant="quiet"
-      className="h-auto min-w-0 justify-start gap-3 rounded-md px-1.5 py-1.5 text-left"
+      // A list row, not a button face: it keeps its own padding and no border.
+      className="h-auto min-w-0 justify-start gap-3 rounded-md border-0 px-1.5 py-1.5 text-left"
     >
       <span aria-hidden className="ctx-node h-9 w-9 shrink-0">
         {icon}
@@ -78,13 +79,9 @@ function ConnectorActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
-            type="button"
-            aria-label={ariaLabel}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            <IconDotsVertical className="size-4" aria-hidden />
-          </button>
+          <Button variant="quiet" size="sm" aria-label={ariaLabel}>
+            <IconDotsVertical aria-hidden />
+          </Button>
         }
       />
       <DropdownMenuContent align="end" className="min-w-40">

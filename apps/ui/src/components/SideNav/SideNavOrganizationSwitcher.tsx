@@ -11,6 +11,7 @@ import { IconPlus, IconSelector, IconSettings } from "@tabler/icons-react"
 import type { Organization } from "better-auth/plugins/organization"
 import { useCallback, useContext, useEffect, useMemo, useState } from "react"
 
+import { Button } from "@/components/ui/Button"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -50,7 +51,6 @@ export function SideNavOrganizationSwitcher({
     localization: contextLocalization,
     organization: organizationOptions,
     toast,
-    Link,
   } = useContext(AuthUIContext)
 
   const [activeOrganizationPending, setActiveOrganizationPending] =
@@ -240,16 +240,16 @@ export function SideNavOrganizationSwitcher({
               localization={contextLocalization}
             />
             {!isPending && settingsHref ? (
-              <Link href={settingsHref}>
-                <button
-                  type="button"
-                  aria-label="Organization settings"
-                  className="ml-auto inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md bg-transparent text-zinc-400 transition-colors hover:bg-zinc-800/60 hover:text-zinc-100"
-                  onClick={() => setDropdownOpen(false)}
-                >
-                  <IconSettings className="size-4" stroke={1.4} aria-hidden />
-                </button>
-              </Link>
+              <Button
+                variant="quiet"
+                size="sm"
+                href={settingsHref}
+                aria-label="Organization settings"
+                className="ml-auto cursor-pointer text-zinc-400 hover:bg-zinc-800/60 hover:text-zinc-100"
+                onPress={() => setDropdownOpen(false)}
+              >
+                <IconSettings stroke={1.4} aria-hidden />
+              </Button>
             ) : null}
           </div>
 

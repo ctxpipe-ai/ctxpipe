@@ -115,19 +115,18 @@ export function MessageInputBox(props: {
           <PromptInputFooter className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-0 bg-transparent pt-0 pr-3 pb-3 pl-4 shadow-none">
             <PromptInputTools>{tools}</PromptInputTools>
             <PromptInputSubmit
-              size="icon-sm"
               variant="primary"
               status={status}
               onStop={onStop}
               isDisabled={isDisabled && !isGenerating}
               className={cn(
-                "size-8 shrink-0 rounded-md border-0 bg-primary text-primary-foreground shadow-none",
+                "shrink-0 rounded-md dark:border-transparent bg-primary text-primary-foreground shadow-none",
                 "hover:bg-primary/90",
                 focusVisibleClassName,
               )}
             >
               {isGenerating ? undefined : (
-                <IconArrowUp aria-hidden className="size-4" stroke={1.75} />
+                <IconArrowUp aria-hidden stroke={1.75} />
               )}
             </PromptInputSubmit>
           </PromptInputFooter>
@@ -207,7 +206,7 @@ function MessageInputSuggestions(props: {
             variant="quiet"
             size="sm"
             isDisabled={props.isDisabled}
-            className="border border-white/10 px-2.5 font-normal"
+            className="border border-white/10 font-normal"
             onPress={() => {
               controller.textInput.setInput(suggestion.prompt)
               props.textareaRef.current?.focus()

@@ -2,7 +2,7 @@ import { IconPlugConnected, IconTrash } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
-import { Button } from "@/components/ui/Button"
+import { Button, buttonBoxClassName } from "@/components/ui/Button"
 import {
   Card,
   CardContent,
@@ -152,11 +152,21 @@ export function ConnectedAppsCard() {
                   {/* The two buttons of a loaded row: Edit organizations, Revoke. */}
                   <div className="flex shrink-0 items-center gap-2">
                     {/* The hidden labels give each bone the width of its button in any font. */}
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-transparent px-3.5 text-sm">
+                    <Skeleton
+                      className={cn(
+                        buttonBoxClassName,
+                        "shrink-0 rounded-md border-transparent text-sm",
+                      )}
+                    >
                       <span className="invisible">Edit organizations</span>
                     </Skeleton>
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-transparent px-3.5 text-sm">
-                      <span className="invisible size-4" />
+                    <Skeleton
+                      className={cn(
+                        buttonBoxClassName,
+                        "shrink-0 rounded-md border-transparent text-sm",
+                      )}
+                    >
+                      <IconTrash className="invisible" aria-hidden />
                       <span className="invisible">Revoke</span>
                     </Skeleton>
                   </div>
@@ -236,7 +246,7 @@ export function ConnectedAppsCard() {
                           setRevoking(app)
                         }}
                       >
-                        <IconTrash className="size-4" aria-hidden />
+                        <IconTrash aria-hidden />
                         Revoke
                       </Button>
                     </div>

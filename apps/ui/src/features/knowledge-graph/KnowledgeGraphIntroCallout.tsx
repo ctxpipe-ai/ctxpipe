@@ -35,11 +35,11 @@ export function KnowledgeGraphIntroCallout({
         </p>
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           onPress={onDismiss}
           aria-label="Close tips"
         >
-          <IconX className="size-4 text-muted-foreground" aria-hidden />
+          <IconX className="text-muted-foreground" aria-hidden />
         </Button>
       </div>
       <ul className="mt-2 list-outside list-disc space-y-1.5 pl-3.5 text-sm leading-snug text-muted-foreground marker:text-muted-foreground">

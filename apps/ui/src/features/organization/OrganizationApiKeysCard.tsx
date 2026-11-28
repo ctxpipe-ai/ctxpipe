@@ -19,7 +19,7 @@ import { Link } from "@tanstack/react-router"
 import { useState } from "react"
 
 import { AlertDialog } from "@/components/ui/AlertDialog"
-import { Button } from "@/components/ui/Button"
+import { Button, buttonBoxClassName } from "@/components/ui/Button"
 import {
   Card,
   CardContent,
@@ -330,7 +330,12 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     <SkeletonText className="text-xs" boneClassName="w-28" />
                   </div>
                   {isOrganization ? null : (
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center rounded-md border border-transparent px-3.5 text-sm">
+                    <Skeleton
+                      className={cn(
+                        buttonBoxClassName,
+                        "shrink-0 rounded-md border-transparent text-sm",
+                      )}
+                    >
                       <span className="invisible">Organizations</span>
                     </Skeleton>
                   )}
@@ -419,7 +424,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     className="rounded-md"
                     onPress={() => setKeyToRevoke(apiKey)}
                   >
-                    <IconTrash className="size-4" aria-hidden />
+                    <IconTrash aria-hidden />
                     Revoke
                   </Button>
                 </GridListItem>

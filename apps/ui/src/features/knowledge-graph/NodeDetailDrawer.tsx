@@ -270,7 +270,8 @@ function NodeDetailDrawerBody({
             variant="quiet"
             onPress={onFocus}
             aria-label={`Focus ${title} on the graph`}
-            className="-ml-1 h-auto max-w-full justify-start px-1 py-0 text-left"
+            // The title is the heading text: it keeps its own size and no border.
+            className="-ml-1 h-auto max-w-full justify-start border-0 px-1 py-0 text-left"
           >
             <span className="block truncate text-lg font-medium leading-tight text-foreground">
               {title}
@@ -308,11 +309,11 @@ function NodeDetailDrawerBody({
         </div>
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           onPress={onClose}
           aria-label="Close details"
         >
-          <IconX className="size-4 text-muted-foreground" aria-hidden />
+          <IconX className="text-muted-foreground" aria-hidden />
         </Button>
       </div>
 
@@ -327,24 +328,28 @@ function NodeDetailDrawerBody({
             </p>
             <Button
               variant="quiet"
+              size="sm"
               onPress={copyId}
               aria-label={copied ? "Path copied" : "Copy path"}
-              className="size-5 min-h-5 min-w-5 p-0"
+              // The button fits in the 20px line of the path.
+              className="size-5 p-0"
             >
               {copied ? (
-                <IconCheck className="size-3.5 text-teal-400" aria-hidden />
+                <IconCheck className="text-teal-400" aria-hidden />
               ) : (
-                <IconCopy className="size-3.5" aria-hidden />
+                <IconCopy aria-hidden />
               )}
             </Button>
             {canOpenSource ? (
               <Button
                 variant="quiet"
+                size="sm"
                 onPress={() => onOpenSource(sourcePath)}
                 aria-label="Go to definition"
-                className="size-5 min-h-5 min-w-5 p-0"
+                // The button fits in the 20px line of the path.
+                className="size-5 p-0"
               >
-                <IconArrowUpRight className="size-3.5" aria-hidden />
+                <IconArrowUpRight aria-hidden />
               </Button>
             ) : null}
           </div>
@@ -423,7 +428,8 @@ function NodeDetailDrawerBody({
                     <Button
                       variant="quiet"
                       onPress={() => onNeighborSelect(nid)}
-                      className="h-auto w-full justify-start gap-2 px-2 py-1.5"
+                      // A list row: it keeps the padding of the list and no border.
+                      className="h-auto w-full justify-start gap-2 border-0 px-2 py-1.5"
                     >
                       <span
                         className="inline-block size-2 shrink-0 rounded-sm"
@@ -458,7 +464,7 @@ function NodeDetailDrawerBody({
                     variant={active ? "secondary" : "quiet"}
                     onPress={() => setPredicateFilter(active ? null : pred)}
                     aria-pressed={active}
-                    className="h-7 px-2"
+                    size="sm"
                   >
                     <span>{pred}</span>
                     <span className="tabular-nums text-muted-foreground">
@@ -471,7 +477,7 @@ function NodeDetailDrawerBody({
                 <Button
                   variant="quiet"
                   onPress={() => setPredicateFilter(null)}
-                  className="h-7 px-2"
+                  size="sm"
                 >
                   Clear filter
                 </Button>
@@ -592,7 +598,8 @@ function ClaimList({
             <Button
               variant="quiet"
               onPress={() => onNeighborSelect(c.neighborId)}
-              className="h-auto w-full flex-col items-stretch gap-0.5 rounded-md px-2 py-1.5"
+              // A list row: it keeps the padding of the list and no border.
+              className="h-auto w-full flex-col items-stretch gap-0.5 rounded-md border-0 px-2 py-1.5"
             >
               <div className="flex items-center gap-1.5">
                 <IconArrowRight

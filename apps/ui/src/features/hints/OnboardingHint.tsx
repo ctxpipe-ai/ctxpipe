@@ -108,11 +108,7 @@ export function OnboardingHint(props: {
       <div role="dialog" aria-label="Hint" className="p-3">
         <p className="text-sm text-zinc-200">{props.children}</p>
         <div className="mt-3 flex justify-end">
-          <Button
-            variant="secondary"
-            className="h-7 px-2.5 text-xs"
-            onPress={markSeen}
-          >
+          <Button variant="secondary" size="sm" onPress={markSeen}>
             Got it
           </Button>
         </div>
