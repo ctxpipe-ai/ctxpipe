@@ -16,7 +16,7 @@ setupServer(
   http.all("https://api.github.com/*", () =>
     HttpResponse.json({ message: "Bad credentials" }, { status: 401 }),
   ),
-).listen({ onUnhandledRequest: "error" })
+).listen({ onUnhandledFrame: "error" })
 // stdout carries only the JSON result; postgres.js prints server notices with console.log.
 console.log = console.error
 const [orgId, workspaceId, jobId] = process.argv.slice(2)

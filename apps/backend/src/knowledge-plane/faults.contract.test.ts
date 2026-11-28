@@ -90,7 +90,7 @@ beforeAll(async () => {
       value: "shadow",
     }),
   )
-  msw.listen({ onUnhandledRequest: "bypass" })
+  msw.listen({ onUnhandledFrame: "bypass" })
   clickhouse = await startClickHouse()
   const adminUrl = await clickhouse.freshDatabase()
   // The writer user of the worker (ADR-066 decision 9).

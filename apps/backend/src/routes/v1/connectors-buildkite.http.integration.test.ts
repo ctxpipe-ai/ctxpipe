@@ -125,7 +125,7 @@ describe("Buildkite connector routes (Postgres + msw)", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required for this integration test")
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedOrg()
     otherSeed = await seedOrg()
   })

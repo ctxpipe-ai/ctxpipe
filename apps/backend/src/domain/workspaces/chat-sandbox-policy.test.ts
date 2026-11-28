@@ -463,7 +463,7 @@ describe("judgeChatToolWithFastModel", () => {
   })
 
   it("answers deny for a request over the cap without a model request", async () => {
-    // An unhandled request fails the test (MSW onUnhandledRequest: error).
+    // An unhandled request fails the test (MSW onUnhandledFrame: error).
     await expect(
       judgeChatToolWithFastModel("doom_loop", "x".repeat(4_001)),
     ).resolves.toBe("deny")

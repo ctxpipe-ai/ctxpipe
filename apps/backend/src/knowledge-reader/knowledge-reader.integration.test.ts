@@ -745,7 +745,7 @@ describe("the knowledge reader seam", () => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", MODEL_URL)
     // ClickHouse and FalkorDB are real servers.
-    models.listen({ onUnhandledRequest: "bypass" })
+    models.listen({ onUnhandledFrame: "bypass" })
     initLogger({
       pretty: false,
       silent: true,

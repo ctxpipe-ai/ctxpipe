@@ -242,7 +242,7 @@ describe("get_related through the MCP client on live Postgres and FalkorDB", () 
     vi.stubEnv("MODEL_PROVIDER", "openai-like")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")
-    modelServer.listen({ onUnhandledRequest: "bypass" })
+    modelServer.listen({ onUnhandledFrame: "bypass" })
     seed = await seedOrg()
     await seedRelatedWorkspace({
       seed,

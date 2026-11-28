@@ -107,7 +107,7 @@ beforeAll(async () => {
   initDb(url)
   stubGithubApp()
   // Agent Vault (localhost) and Docker pass through; GitHub is msw.
-  listenWithDockerOutsideMsw(github, { onUnhandledRequest: "bypass" })
+  listenWithDockerOutsideMsw(github, { onUnhandledFrame: "bypass" })
   await getSystemDb().insert(organizations).values({
     id: orgId,
     slug: orgId,

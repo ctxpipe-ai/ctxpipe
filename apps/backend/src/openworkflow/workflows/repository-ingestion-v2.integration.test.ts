@@ -221,7 +221,7 @@ beforeAll(async () => {
   tracerProvider.register()
   initDb(databaseUrl)
   stubGithubApp()
-  server.listen({ onUnhandledRequest: "error" })
+  server.listen({ onUnhandledFrame: "error" })
   folder = mkdtempSync(join(tmpdir(), "ingestion-v2-"))
   remotes = join(folder, "remotes")
   const gitConfig = join(folder, "gitconfig")

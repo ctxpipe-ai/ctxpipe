@@ -116,7 +116,7 @@ describeWithDatabase("codesearch checkout collection (Postgres)", () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is unset")
     vi.stubEnv("AUTH_SECRET", "ci-auth-secret-must-be-at-least-32-chars")
     vi.stubEnv("CODESEARCH_URL", codesearchUrl)
-    codesearch.listen({ onUnhandledRequest: "error" })
+    codesearch.listen({ onUnhandledFrame: "error" })
     initDb(process.env.DATABASE_URL)
     await getSystemDb()
       .insert(organizations)

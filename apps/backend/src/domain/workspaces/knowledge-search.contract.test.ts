@@ -57,7 +57,7 @@ const planScope = sql`c.workspace_id = ANY(${sql.param([small, bulk])}::text[])`
 describe("searchKnowledge on a large shared index (Postgres)", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
-    modelServer.listen({ onUnhandledRequest: "error" })
+    modelServer.listen({ onUnhandledFrame: "error" })
     vi.stubEnv("MODEL_PROVIDER", "openai-like")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")

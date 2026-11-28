@@ -4,6 +4,7 @@ import { definePreview } from "@storybook/react-vite"
 import { HttpResponse, isCommonAssetRequest, WebSocketHandler, ws } from "msw"
 import addonMsw from "msw-storybook-addon"
 import { setupWorker } from "msw/browser"
+import { HttpNetworkFrame } from "msw/experimental"
 
 import { layoutProblems } from "../src/lib/layout-checks"
 import { optIn } from "./decorators/opt-in"
@@ -28,12 +29,11 @@ import "../src/styles.css"
 // another host. An API path (`/api/`) is never an asset, also when it ends
 // in `.md` or `.json`.
 const unhandledRequests: string[] = []
-// MSW calls `onUnhandledRequest` for a WebSocket only when no `ws` handler
-// exists. When a story has one, MSW gives each socket to the `ws` handlers,
-// also a socket that no handler matches. So this handler matches each
-// socket. It records a socket that no other `ws` handler matches, and
-// closes it with an error. It is the only initial handler: it answers no
-// socket, and it does nothing to a socket that a story handler matches.
+// This handler matches each socket. It records a socket that no other `ws`
+// handler matches, and closes it with an error: the code and reason that the
+// play runner and the story see. It is the only initial handler: it answers
+// no socket, and it does nothing to a socket that a story handler matches.
+// So `onUnhandledFrame` below sees requests only.
 const unhandledSocketHandler = ws
   .link(/.*/)
   .addEventListener("connection", ({ client }) => {
@@ -64,7 +64,9 @@ const startWorker = () =>
       // https://storybook.ctxpipe.dev/commit/<sha>/) registers its own
       // worker there, so its stories get their mock data too.
       serviceWorker: { url: "./mockServiceWorker.js" },
-      onUnhandledRequest(request, print) {
+      onUnhandledFrame({ frame, defaults }) {
+        if (!(frame instanceof HttpNetworkFrame)) return
+        const { request } = frame.data
         const { pathname } = new URL(request.url)
         if (
           (isCommonAssetRequest(request) || pathname.endsWith(".wasm")) &&
@@ -72,9 +74,10 @@ const startWorker = () =>
         )
           return
         unhandledRequests.push(`${request.method} ${request.url}`)
-        print.error()
-        // MSW resolves the request with what the callback throws: a network
-        // error, so the request never reaches a server.
+        // `defaults.error()` only prints. MSW resolves the request with what
+        // the callback throws: a network error, so the request never reaches
+        // a server.
+        defaults.error()
         throw HttpResponse.error()
       },
     })

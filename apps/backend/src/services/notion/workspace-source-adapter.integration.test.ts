@@ -231,7 +231,7 @@ const blobSha = (content: string) =>
 
 describe("Notion source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     // The asset download imports https.request by name: give it the msw copy.
     syncBuiltinESMExports()
     seed = await seedSourcesOrg("wsrc_notion")

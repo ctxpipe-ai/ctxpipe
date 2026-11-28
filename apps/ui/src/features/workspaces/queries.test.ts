@@ -13,6 +13,7 @@ import {
 
 import { getApiClient } from "@/lib/api"
 
+import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import {
   clearAllConversationGitTreeSnapshots,
   readConversationGitTreeSnapshot,
@@ -145,7 +146,7 @@ describe("forgetDeletedWorkspace", () => {
 describe("workspace query HTTP helpers", () => {
   beforeAll(() => {
     installMemorySessionStorage()
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterEach(() => server.resetHandlers())
@@ -192,18 +193,16 @@ describe("workspace query HTTP helpers", () => {
       const reading = client
         .fetchQuery(conversationTurnChangesOptions("acme", "conv_1"))
         .catch(() => "gave up")
-      for (let second = 0; second < 61; second += 1)
-        await vi.advanceTimersByTimeAsync(1000)
+      await advanceTimersAndNetwork({ vi, server }, 61_000)
       // A finished turn refreshes this read; the retries only cover a turn
       // that records its changes late.
       expect(at.length).toBeLessThanOrEqual(8)
-      for (let second = 0; second < 300; second += 1)
-        await vi.advanceTimersByTimeAsync(1000)
+      await advanceTimersAndNetwork({ vi, server }, 300_000)
       await expect(reading).resolves.toBe("gave up")
     } finally {
       vi.useRealTimers()
     }
-  })
+  }, 10_000)
 
   it("reads the turn changes at once when the turn ends, also while a retry waits", async () => {
     // The API client loads lazily; fake timers do not run that load.
@@ -228,12 +227,11 @@ describe("workspace query HTTP helpers", () => {
       )
       const unsubscribe = observer.subscribe(() => {})
       // The retry waits are now long (8 s, then 15 s).
-      for (let second = 0; second < 20; second += 1)
-        await vi.advanceTimersByTimeAsync(1000)
+      await advanceTimersAndNetwork({ vi, server }, 20_000)
       ended = true
       expect(observer.getCurrentResult().failureCount).toBeGreaterThan(3)
       await refreshConversationAfterTurn(client, "acme", "conv_1")
-      await vi.advanceTimersByTimeAsync(100)
+      await advanceTimersAndNetwork({ vi, server }, 100)
       expect(observer.getCurrentResult().data?.items).toHaveLength(1)
       unsubscribe()
     } finally {
@@ -291,9 +289,9 @@ describe("workspace query HTTP helpers", () => {
       const waiting = waitForConversationTitle("acme", "conv_1", "ws_1", {
         signal: new AbortController().signal,
       })
-      await vi.advanceTimersByTimeAsync(1500)
-      await vi.advanceTimersByTimeAsync(1500)
-      await vi.advanceTimersByTimeAsync(1500)
+      await advanceTimersAndNetwork({ vi, server }, 1500)
+      await advanceTimersAndNetwork({ vi, server }, 1500)
+      await advanceTimersAndNetwork({ vi, server }, 1500)
       await expect(waiting).resolves.toBe("Ledger answer")
       expect(calls).toBe(3)
     } finally {
