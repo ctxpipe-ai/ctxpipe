@@ -500,7 +500,7 @@ echo "$*" >> "$HOME/uv.log"
 `
 
 // Stand-ins for the environment of the bench stack (stack.sh): Docker, the
-// login keychain, curl and Bun. Each logs its arguments. Docker answers for a
+// login keychain, curl, Cargo and Bun. Each logs its arguments. Docker answers for a
 // stack that is up, hydrated and indexed (STACK_DOWN: one that is not), and
 // Bun runs no migration and serves no request: its server only marks itself
 // up until it stops.
@@ -519,6 +519,9 @@ echo "keychain-value"
 `,
   curl: `#!/bin/sh
 [ -f "$HOME/backend-up" ]
+`,
+  cargo: `#!/bin/sh
+echo "$PWD $*" >> "$HOME/cargo.log"
 `,
   bun: `#!/bin/sh
 case "$*" in
@@ -650,6 +653,11 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
       "stopped",
     ])
     assert.ok(!existsSync(join(home, "backend-up")))
+    // The backend got the converter of its checkout: its secret scrubber.
+    assert.equal(
+      readFileSync(join(home, "cargo.log"), "utf8"),
+      `${join(root, "apps/backend/converter")} build --release --locked\n`,
+    )
     const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
     assert.equal(verdict.pass, true)
     assert.equal(verdict.numbers.tasksWithZeroMcpCalls, 0)

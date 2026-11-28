@@ -266,6 +266,14 @@ backend_start() {
   local checkout
   checkout="$(cd "${1:?stack.sh backend start CHECKOUT}" && pwd)"
   [ -d "$checkout/apps/backend/node_modules" ] || fail "$checkout has no node_modules: run pnpm install there"
+  # The secret scrubber of the backend is the converter of the checkout
+  # (ADR-072): the server does not start without it. Cargo reuses an earlier
+  # build, and builds with the Rust of the pin (rust-toolchain.toml), with
+  # only PATH and HOME, as `pnpm checks:prepare converter` does.
+  if [ -d "$checkout/apps/backend/converter" ]; then
+    backend_env "$checkout/apps/backend/converter" -- cargo build --release --locked >"$state/converter.log" 2>&1 ||
+      fail "the converter of $checkout did not build: $state/converter.log"
+  fi
   mkdir -p "$state"
   # One backend at a time: the lock is the pid file, made with noclobber.
   if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then

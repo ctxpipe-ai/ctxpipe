@@ -83,6 +83,15 @@ try {
       console.log(`${pin.gitUrl}@${pin.sha}: serves its pin`)
       continue
     }
+    // The hydrate removes the code index that it queues (hydrate.ts), and
+    // that leaves the ingestion request of the repository with no run. The
+    // publish below writes only a repository with no request.
+    await withOrgDbContext(org.id, (db) =>
+      db.execute(sql`
+        delete from repository_ingestion_requests request
+        where request.repository_id = ${pin.id} and not exists (
+          select 1 from openworkflow.workflow_runs run where run.id = request.workflow_run_id)`),
+    )
     const started = performance.now()
     const handle = await runner.runWorkflow(repositoryIndex.spec, {
       repositoryId: pin.id,
@@ -107,9 +116,18 @@ try {
               targetHash: pin.sha,
             }),
       )
-      if (!result.searchIndexOk) failed += 1
+      const published = await withOrgDbContext(
+        org.id,
+        async (db) =>
+          (
+            await db.execute(
+              sql`select 1 from repositories where id = ${pin.id} and last_ingested_hash = ${pin.sha}`,
+            )
+          ).rows.length === 1,
+      )
+      if (!result.searchIndexOk || !published) failed += 1
       console.log(
-        `${pin.gitUrl}@${pin.sha}: indexed in ${Math.round((performance.now() - started) / 1000)} s; Zoekt ${result.searchIndexOk ? "ok" : "failed"}, SCIP ${result.scipIndexOk ? "ok" : "failed"}${issues.length ? ` (${issues.join("; ")})` : ""}`,
+        `${pin.gitUrl}@${pin.sha}: indexed in ${Math.round((performance.now() - started) / 1000)} s; Zoekt ${result.searchIndexOk ? "ok" : "failed"}, SCIP ${result.scipIndexOk ? "ok" : "failed"}${issues.length ? ` (${issues.join("; ")})` : ""}${published ? "" : "; not published"}`,
       )
     } catch (error) {
       failed += 1
