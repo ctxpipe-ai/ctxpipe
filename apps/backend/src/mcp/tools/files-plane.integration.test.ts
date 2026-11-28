@@ -12,7 +12,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { knowledgeBranchHeads } from "../../db/schema/knowledge_state.js"
-import { orgFeatures } from "../../db/schema/org_features.js"
 import {
   workspaceKnowledgeUnits,
   workspaces,
@@ -38,8 +37,7 @@ import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
 
 /*
- * `read_file` and `list_files` behind the `knowledge_plane` flag (CTX-1409):
- * on the plane they read the Workspace Git at the SHA that the plane serves.
+ * `read_file` and `list_files` (CTX-1409): on the plane they read the Workspace Git at the SHA that the plane serves.
  * Real Postgres, FalkorDB, ClickHouse and a real Git repository.
  */
 
@@ -65,6 +63,9 @@ const checkoutFile = (version: string) =>
 const paymentsFile =
   "---\nsources:\n  - sources/notes.md\n---\n# Payments team\n\nThe payments team owns checkout.\n"
 const observedAt = new Date("2026-11-01T00:00:00.000Z")
+/** The times of the tree rows: the commits that added and changed a file. */
+const createdAt = new Date("2026-09-01T00:00:00.000Z")
+const updatedAt = new Date("2026-10-01T00:00:00.000Z")
 
 let seed: SeededOrg
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
@@ -77,7 +78,7 @@ let laterSha: string
 let workspaceId: string
 let readClient: Client
 let listClient: Client
-let clock = Date.now()
+const clock = Date.now()
 
 async function git(...args: string[]): Promise<string> {
   const { stdout } = await exec("git", ["-C", repository, ...args], {
@@ -101,21 +102,6 @@ async function commit(files: Record<string, string>): Promise<string> {
   await git("add", "-A")
   await git("commit", "-q", "-m", "fixture")
   return git("rev-parse", "HEAD")
-}
-
-/** Set the org flag, and move the clock past the 30-second flag cache. */
-async function setFlag(value: "off" | "shadow" | "on") {
-  await withOrgDbContext(seed.orgId, (db) =>
-    db
-      .insert(orgFeatures)
-      .values({ organizationId: seed.orgId, feature: "knowledge_plane", value })
-      .onConflictDoUpdate({
-        target: [orgFeatures.organizationId, orgFeatures.feature],
-        set: { value },
-      }),
-  )
-  clock += 31_000
-  vi.setSystemTime(clock)
 }
 
 async function setReady(ready: boolean) {
@@ -146,6 +132,8 @@ async function setReady(ready: boolean) {
     baseBranch: null,
     projectionVersion: "test",
     failedCount: 0,
+    caseDuplicateRows: 0,
+    caseDuplicates: 0,
   })
 }
 
@@ -278,8 +266,9 @@ describe("read_file and list_files on the knowledge plane", () => {
             source: "",
             summary: "",
             mime: "",
-            validFrom: null,
-            validTo: null,
+            createdAt,
+            updatedAt,
+            expiresAt: null,
             observedAt,
           },
           chunks: [],
@@ -309,35 +298,26 @@ describe("read_file and list_files on the knowledge plane", () => {
     vi.unstubAllEnvs()
   })
 
-  it.each([
-    ["off", true],
-    ["shadow", true],
-    ["on", false],
-  ] as const)(
-    "flag %s, ready %s: the old stack answers",
-    async (flag, ready) => {
-      await setFlag(flag)
-      await setReady(ready)
-      const read = await readFile({ ref: CHECKOUT })
-      expect(read.isError).toBeFalsy()
-      expect(structured(read)).toMatchObject({
-        served: { branch: "main", sha: legacySha },
-        content: "# Checkout service\n\nThe legacy body.",
-      })
-      const list = await listFiles({ path: "knowledge", depth: 1 })
-      expect(structured(list)).toMatchObject({
-        served: { sha: legacySha },
-        entries: [
-          { path: "knowledge/services", type: "dir", units: 1 },
-          { path: "knowledge/teams", type: "dir", units: 1 },
-        ],
-      })
-    },
-  )
+  it("a Workspace that is not ready: the old stack answers", async () => {
+    await setReady(false)
+    const read = await readFile({ ref: CHECKOUT })
+    expect(read.isError).toBeFalsy()
+    expect(structured(read)).toMatchObject({
+      served: { branch: "main", sha: legacySha },
+      content: "# Checkout service\n\nThe legacy body.",
+    })
+    const list = await listFiles({ path: "knowledge", depth: 1 })
+    expect(structured(list)).toMatchObject({
+      served: { sha: legacySha },
+      entries: [
+        { path: "knowledge/services", type: "dir", units: 1 },
+        { path: "knowledge/teams", type: "dir", units: 1 },
+      ],
+    })
+  })
 
-  describe("flag on, Workspace ready", () => {
+  describe("a ready Workspace", () => {
     beforeAll(async () => {
-      await setFlag("on")
       await setReady(true)
     })
 
@@ -351,7 +331,8 @@ describe("read_file and list_files on the knowledge plane", () => {
           kind: "Service",
           title: "Checkout service",
           source: "authored",
-          updatedAt: observedAt.toISOString(),
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
           claims: [
             {
               to: "../teams/payments.md",
@@ -400,13 +381,14 @@ describe("read_file and list_files on the knowledge plane", () => {
       }
     })
 
-    it("read_file reads a Git unit that has no plane document; updatedAt is the read time", async () => {
+    it("read_file reads a Git unit that has no plane document; its times are unknown", async () => {
       const result = await readFile({ ref: PAYMENTS })
       expect(result.isError).toBeFalsy()
       expect(structured(result)).toMatchObject({
         served: { sha: servedSha },
         frontMatter: {
-          updatedAt: new Date(clock).toISOString(),
+          createdAt: null,
+          updatedAt: null,
           // A claim that comes from another file (`sources/`) at the served SHA.
           claims: [
             {
@@ -499,8 +481,9 @@ describe("read_file and list_files on the knowledge plane", () => {
               source: "",
               summary: "",
               mime: "",
-              validFrom: null,
-              validTo: null,
+              createdAt,
+              updatedAt,
+              expiresAt: null,
               observedAt,
             },
             chunks: [],
@@ -520,6 +503,8 @@ describe("read_file and list_files on the knowledge plane", () => {
         baseBranch: "main",
         projectionVersion: "test",
         failedCount: 0,
+        caseDuplicateRows: 0,
+        caseDuplicates: 0,
       })
 
       const payments = structured(
@@ -546,20 +531,106 @@ describe("read_file and list_files on the knowledge plane", () => {
       ).toEqual(["knowledge/branch.md", CHECKOUT, PAYMENTS])
     })
 
+    it("a path that differs from another only in case gives one answer: read_file reads the copy that the view shows, and list_files lists it one time (CTX-1697)", async () => {
+      // An outside commit adds a copy whose path differs only in case. The
+      // index gets it from its blob: the disk of the test can ignore case.
+      const copy = "knowledge/services/Checkout.md"
+      await git("checkout", "-q", "-b", "cased", servedSha)
+      const body = join(tmpdir(), `ctxpipe-case-${Date.now()}.md`)
+      await writeFile(body, "# Checkout copy\n\nThe mixed-case copy.\n")
+      const blob = await git("hash-object", "-w", body)
+      await rm(body)
+      await git(
+        "update-index",
+        "--add",
+        "--cacheinfo",
+        `100644,${blob},${copy}`,
+      )
+      await git("commit", "-q", "-m", "An outside copy")
+      const casedSha = await git("rev-parse", "HEAD")
+      await git("checkout", "-q", "-f", "main")
+      const writer = createKnowledgeStore(knowledgeUrl)
+      try {
+        await writePlaneDocuments(
+          writer,
+          { orgId: seed.orgId, workspaceId },
+          [
+            {
+              document: {
+                docKey: servingIdForKnowledgePath(workspaceId, copy),
+                kind: "",
+                title: copy,
+                path: copy,
+                sourceType: "docs",
+                source: "",
+                summary: "",
+                mime: "",
+                observedAt,
+              },
+              chunks: [],
+              relations: [],
+            },
+          ],
+          { branch: "cased" },
+        )
+      } finally {
+        await writer.close()
+      }
+      const head = { orgId: seed.orgId, workspaceId, branch: "cased" }
+      await beginKnowledgeRun({ ...head, isDefault: false })
+      await completeKnowledgeRun({
+        ...head,
+        tip: casedSha,
+        treeVersion: 1,
+        baseBranch: "main",
+        projectionVersion: "test",
+        failedCount: 0,
+        caseDuplicateRows: 1,
+        caseDuplicates: 1,
+      })
+
+      // The copy has no time, so the canonical lowercase path shows.
+      for (const ref of [CHECKOUT, copy]) {
+        const read = structured(await readFile({ ref, branch: "cased" }))
+        expect(read.content).toContain("Version A of the checkout service.")
+      }
+      const list = structured(
+        await listFiles({
+          path: "knowledge/services",
+          depth: 1,
+          branch: "cased",
+        }),
+      )
+      expect(
+        (list.entries as { path: string; type: string }[]).map(
+          (entry) => entry.path,
+        ),
+      ).toEqual([CHECKOUT])
+    })
+
     it("both tools give the output shape of the old stack", async () => {
       const plane = {
         read: structured(await readFile({ ref: CHECKOUT })),
         list: structured(await listFiles({ path: "knowledge", depth: 3 })),
       }
-      await setFlag("off")
+      await setReady(false)
       try {
         const legacy = {
           read: structured(await readFile({ ref: CHECKOUT })),
           list: structured(await listFiles({ path: "knowledge", depth: 3 })),
         }
-        expect(shapeOf(plane)).toEqual(shapeOf(legacy))
+        // Only the plane knows the createdAt of a unit (CTX-1710): the old
+        // stack gives null.
+        const withoutCreatedAt = (files: typeof plane) => {
+          const { createdAt: _createdAt, ...frontMatter } = files.read
+            .frontMatter as Record<string, unknown>
+          return { ...files, read: { ...files.read, frontMatter } }
+        }
+        expect(shapeOf(withoutCreatedAt(plane))).toEqual(
+          shapeOf(withoutCreatedAt(legacy)),
+        )
       } finally {
-        await setFlag("on")
+        await setReady(true)
       }
     })
   })

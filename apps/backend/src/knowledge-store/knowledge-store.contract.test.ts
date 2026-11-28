@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import type { ClickHouseClient } from "@clickhouse/client"
 import {
   afterAll,
@@ -16,6 +20,7 @@ import {
   userUrl as databaseUserUrl,
 } from "../test/clickhouse.js"
 import {
+  createClickHouseClient,
   createKnowledgeStore,
   type DocumentRows,
   type KnowledgeReadScope,
@@ -72,8 +77,12 @@ async function rawRows<T>(
 }
 
 const observedAt = new Date("2026-11-19T10:11:12.345Z")
-/** The source's own time of a file version (CTX-1516). */
-const SOURCE_TIME = new Date("2019-01-18T00:00:00.000Z")
+/** The times that the file of a file version states (CTX-1710). */
+const SOURCE_TIMES = {
+  createdAt: new Date("2019-01-18T00:00:00.000Z"),
+  updatedAt: new Date("2019-02-01T00:00:00.000Z"),
+  expiresAt: new Date("2030-01-01T00:00:00.000Z"),
+}
 const denied = /ACCESS_DENIED|Not enough privileges/
 
 function rowsOf(
@@ -91,8 +100,9 @@ function rowsOf(
       source: "workspace",
       summary: `${title} summary`,
       mime: "",
-      validFrom: null,
-      validTo: null,
+      createdAt: null,
+      updatedAt: null,
+      expiresAt: null,
       observedAt,
     },
     chunks: [
@@ -137,8 +147,9 @@ const entryOf = (rows: DocumentRows, version: string): TreeEntry => ({
   status: "active",
   kind: rows.document.kind,
   observedAt: rows.document.observedAt,
-  validFrom: new Date("2026-01-01T00:00:00.000Z"),
-  validTo: rows.document.validTo,
+  createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  updatedAt: new Date("2026-01-01T00:00:00.000Z"),
+  expiresAt: rows.document.expiresAt,
   deletedAt: null,
 })
 
@@ -199,13 +210,14 @@ async function readOne(
   }
 }
 
-/** The document as a read gives it: active, with the tree's `valid_from`. */
+/** The document as a read gives it: active, with the times of the tree. */
 const active = (rows: DocumentRows) => ({
   ...rows.document,
   status: "active",
   deletedAt: null,
   error: "",
-  validFrom: new Date("2026-01-01T00:00:00.000Z"),
+  createdAt: new Date("2026-01-01T00:00:00.000Z"),
+  updatedAt: new Date("2026-01-01T00:00:00.000Z"),
 })
 
 /** A chunk as a read gives it: no vector. */
@@ -280,6 +292,7 @@ describe("KnowledgeStore", () => {
       "0010_file_versions_and_trees.sql",
       "0011_tree_overlays.sql",
       "0012_document_source_time.sql",
+      "0013_document_times.sql",
     ])
   })
 
@@ -913,6 +926,53 @@ describe("users and mutations", () => {
     })
   })
 
+  it("takes the password of the user from CLICKHOUSE_PASSWORD_FILE, as Docker Compose gives it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "clickhouse-password-"))
+    const file = join(directory, "password")
+    writeFileSync(file, `${passwords.reader}\n`)
+    const noPassword = userUrl("ctxpipe_reader", "")
+    const scope = { orgId: "org_users", workspaceId: "ws_password_file" }
+    const without = createKnowledgeStore(noPassword)
+    vi.stubEnv("CLICKHOUSE_PASSWORD_FILE", file)
+    const withFile = createKnowledgeStore(noPassword)
+    try {
+      await expect(without.listDocumentStatuses(at(scope))).rejects.toThrow(
+        /Authentication failed/,
+      )
+      expect(await withFile.listDocumentStatuses(at(scope))).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      await without.close()
+      await withFile.close()
+      rmSync(directory, { recursive: true })
+    }
+  })
+
+  it("a password file may hold URL characters such as % @ : /", async () => {
+    const password = "p%w@d:x/y"
+    const admin = rawClient(adminUrl)
+    await admin.command({
+      query: `CREATE USER OR REPLACE ctxpipe_password_file IDENTIFIED WITH sha256_password BY '${password}'`,
+    })
+    const directory = mkdtempSync(join(tmpdir(), "clickhouse-password-"))
+    const file = join(directory, "password")
+    writeFileSync(file, password)
+    vi.stubEnv("CLICKHOUSE_PASSWORD_FILE", file)
+    const client = createClickHouseClient(userUrl("ctxpipe_password_file", ""))
+    try {
+      const result = await client.query({
+        query: "SELECT currentUser() AS user",
+        format: "JSONEachRow",
+      })
+      expect(await result.json()).toEqual([{ user: "ctxpipe_password_file" }])
+    } finally {
+      vi.unstubAllEnvs()
+      await client.close()
+      await admin.command({ query: "DROP USER ctxpipe_password_file" })
+      rmSync(directory, { recursive: true })
+    }
+  })
+
   it("the writer user cannot manage access, drop a wall or change the migrations", async () => {
     const client = rawClient(writerUrl)
     for (const table of tables) {
@@ -1110,12 +1170,12 @@ describe("users and mutations", () => {
       for (const scope of [target, ...others]) {
         await put(writer, scope, seed())
         // A second file version of doc.md at tree version 2, above the head
-        // of the cleanups below. Its file states a source time (CTX-1516).
+        // of the cleanups below. Its file states its times (CTX-1710).
         const v2 = rowsOf("Doc v2", "doc.md", "new.md")
         await put(
           writer,
           scope,
-          [{ ...v2, document: { ...v2.document, validFrom: SOURCE_TIME } }],
+          [{ ...v2, document: { ...v2.document, ...SOURCE_TIMES } }],
           { version: "v2", treeVersion: 2 },
         )
       }
@@ -1139,10 +1199,11 @@ describe("users and mutations", () => {
         status: "active",
         kind: "note",
         observedAt,
-        validFrom: null,
-        validTo: null,
+        createdAt: null,
+        updatedAt: null,
+        expiresAt: null,
       })
-      expect(found.get("doc.md\0v2")?.validFrom).toEqual(SOURCE_TIME)
+      expect(found.get("doc.md\0v2")).toMatchObject(SOURCE_TIMES)
     })
 
     it("a retry of a write that stopped before its document row stores each row one time", async () => {

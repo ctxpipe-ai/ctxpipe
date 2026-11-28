@@ -19,7 +19,6 @@ import { recordSpans } from "../../test/spans.js"
 import { withOrgDbContext } from "../db/client.js"
 import { conversations } from "../db/schema/conversations.js"
 import { knowledgeBranchHeads } from "../db/schema/knowledge_state.js"
-import { orgFeatures } from "../db/schema/org_features.js"
 import { workspaceKnowledgeUnits, workspaces } from "../db/schema/workspaces.js"
 import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
 import { createKnowledgeStore } from "../knowledge-store/knowledge-store.js"
@@ -51,7 +50,7 @@ import {
 import { ORCHESTRATOR_DEFAULTS } from "./orchestrator.js"
 
 /*
- * The knowledge reader seam behind the org flag (ADR-069 decision 9), through
+ * The knowledge reader seam (ADR-069 decision 9), through
  * the MCP tools: real Postgres, FalkorDB and ClickHouse; msw for Jev and the
  * embedding endpoint.
  */
@@ -510,6 +509,8 @@ function planeRows(
 ): PlaneDocument[] {
   const key = (path: string) => servingIdForKnowledgePath(workspaceId, path)
   const observedAt = new Date("2026-11-01T00:00:00Z")
+  // The times of the tree rows: the commit that added each file.
+  const committedAt = new Date("2026-10-01T00:00:00Z")
   return list.map((unit) => ({
     document: {
       docKey: key(unit.path),
@@ -520,8 +521,9 @@ function planeRows(
       source: "",
       summary: unit.title ?? "",
       mime: "",
-      validFrom: null,
-      validTo: null,
+      createdAt: committedAt,
+      updatedAt: committedAt,
+      expiresAt: null,
       observedAt,
     },
     chunks: [
@@ -558,25 +560,6 @@ const events: Record<string, unknown>[] = []
 const ids: Record<string, string> = {}
 let clock = Date.now()
 
-/** Set the org flag, and move the clock past the 30-second flag cache. */
-async function setFlag(value: "off" | "shadow" | "on") {
-  await withOrgDbContext(seed.orgId, (db) =>
-    db
-      .insert(orgFeatures)
-      .values({
-        organizationId: seed.orgId,
-        feature: "knowledge_plane",
-        value,
-      })
-      .onConflictDoUpdate({
-        target: [orgFeatures.organizationId, orgFeatures.feature],
-        set: { value },
-      }),
-  )
-  clock += 31_000
-  vi.setSystemTime(clock)
-}
-
 /** Make a Workspace ready on the plane: a run applied `planeSha` in full. */
 async function markReady(workspaceId: string) {
   await beginKnowledgeRun({
@@ -594,6 +577,8 @@ async function markReady(workspaceId: string) {
     baseBranch: null,
     projectionVersion: "test",
     failedCount: 0,
+    caseDuplicateRows: 0,
+    caseDuplicates: 0,
   })
 }
 
@@ -639,6 +624,8 @@ async function markBranchReady(
     baseBranch: "main",
     projectionVersion: "test",
     failedCount: 0,
+    caseDuplicateRows: 0,
+    caseDuplicates: 0,
   })
 }
 
@@ -657,8 +644,9 @@ const branchPlaneDocument = (
     source: "",
     summary: title,
     mime: "",
-    validFrom: null,
-    validTo: null,
+    createdAt: null,
+    updatedAt: null,
+    expiresAt: null,
     observedAt: new Date("2026-11-01T00:00:00Z"),
   },
   chunks: [
@@ -672,23 +660,6 @@ const branchPlaneDocument = (
   ],
   relations: [],
 })
-
-type ShadowEvent = Record<string, unknown> & {
-  plane: Record<string, unknown>
-}
-
-/** The one shadow event of a call, after the plane read off the request path ends. */
-async function shadowEvent(): Promise<ShadowEvent> {
-  const shadow = () =>
-    events.filter((event) => event.step === "knowledge_plane.shadow")
-  await vi.waitFor(
-    () => {
-      expect(shadow()).toHaveLength(1)
-    },
-    { timeout: 10_000 },
-  )
-  return shadow()[0] as ShadowEvent
-}
 
 const structured = (result: CallToolResult) =>
   result.structuredContent as Record<string, unknown>
@@ -710,9 +681,9 @@ const relatedCall = (args: Record<string, unknown>) =>
  * The shape of a value: the keys and the types, with the union of the keys
  * of the items of an array.
  */
-function shapeOf(value: unknown): unknown {
+function shapeOf(value: unknown, omit = ["cursor"]): unknown {
   if (Array.isArray(value)) {
-    const items = value.map(shapeOf)
+    const items = value.map((item) => shapeOf(item, omit))
     const merged: Record<string, unknown> = {}
     for (const item of items)
       if (item && typeof item === "object") Object.assign(merged, item)
@@ -722,9 +693,9 @@ function shapeOf(value: unknown): unknown {
   if (value && typeof value === "object")
     return Object.fromEntries(
       Object.entries(value)
-        .filter(([key]) => key !== "cursor")
+        .filter(([key]) => !omit.includes(key))
         .sort(([a], [b]) => a.localeCompare(b))
-        .map(([key, item]) => [key, shapeOf(item)]),
+        .map(([key, item]) => [key, shapeOf(item, omit)]),
     )
   return typeof value
 }
@@ -848,6 +819,10 @@ describe("the knowledge reader seam", () => {
   }, 240_000)
 
   beforeEach(() => {
+    // A new time for each test: the get_related ranking cache keys on the
+    // time of the read, and the clock is fake.
+    clock += 31_000
+    vi.setSystemTime(clock)
     // A budget of 3 s, so that a slow call of 5 s ends it. The product
     // budget is longer than 5 s.
     ORCHESTRATOR_DEFAULTS.timeBudgetMs = 3_000
@@ -887,31 +862,21 @@ describe("the knowledge reader seam", () => {
     vi.unstubAllEnvs()
   })
 
-  it("off: the old stack answers, and the plane gets no call", async () => {
-    await setFlag("off")
-    const result = await searchCall({ workspaces: ["ready"] })
-    expect(result.isError).toBeFalsy()
-    const content = structured(result)
-    expect(content.partial).toBeUndefined()
-    const hits = content.hits as { ref: string; served: { sha: string } }[]
-    expect(hits.length).toBeGreaterThan(0)
-    expect(hits[0]?.served.sha).toBe(legacySha)
-    expect(jevRequests).toEqual([])
-  })
-
   it.each([
-    ["off", legacySha],
-    ["on", planeSha],
+    ["fresh", legacySha],
+    ["ready", planeSha],
   ] as const)(
-    "%s: the mcp.tool spans of the read tools have the retrieval counts, and no query text or ref",
-    async (flag, sha) => {
-      await setFlag(flag)
+    "the %s Workspace: the mcp.tool spans of the read tools have the retrieval counts, and no query text or ref",
+    async (workspace, sha) => {
       spans.reset()
       const searched = structured(
-        await searchCall({ workspaces: ["ready"], kinds: ["Service", "Team"] }),
+        await searchCall({
+          workspaces: [workspace],
+          kinds: ["Service", "Team"],
+        }),
       )
       const related = structured(
-        await relatedCall({ query: "who owns it", maxDepth: 1 }),
+        await relatedCall({ workspace, query: "who owns it", maxDepth: 1 }),
       )
       const hits = searched.hits as { score: number; served: { sha: string } }[]
       const results = related.results as { score: number }[]
@@ -939,13 +904,12 @@ describe("the knowledge reader seam", () => {
       expect(walk["ctxpipe.mcp.args"]).toContain("seeds")
       // The names of the arguments only: no query text, filter value, or ref.
       const serialized = JSON.stringify([search, walk])
-      for (const text of ["who owns", "Service", "ready", "knowledge/"])
+      for (const text of ["who owns", "Service", workspace, "knowledge/"])
         expect(serialized).not.toContain(text)
     },
   )
 
   it("on: the plane answers a ready Workspace in Jev's order, with the lines and the SHA of the plane", async () => {
-    await setFlag("on")
     const result = await searchCall({ workspaces: ["ready"] })
     expect(result.isError).toBeFalsy()
     const hits = structured(result).hits as {
@@ -976,7 +940,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: a branch reads its overlay on the default branch, and each reader of the Workspace reads the session branch of any conversation", async () => {
-    await setFlag("on")
     const workspaceId = ids.ready as string
     const branchDocument = (path: string, title: string) =>
       branchPlaneDocument(workspaceId, path, title)
@@ -1032,21 +995,9 @@ describe("the knowledge reader seam", () => {
     })
     expect(ofUser.isError).toBeFalsy()
     expect(refsOf(ofUser)).toContain(`knowledge/branch/${conversationId}.md`)
-
-    // The old stack serves no branch.
-    await setFlag("shadow")
-    const shadow = await searchCall({
-      workspaces: ["ready"],
-      branch: "feature",
-    })
-    expect(shadow.isError).toBe(true)
-    expect(JSON.stringify(shadow.content)).toContain(
-      "needs the knowledge plane",
-    )
   })
 
   it("a chat call reads its session branch when it has a projection, else its base branch, else the default branch", async () => {
-    await setFlag("on")
     const workspaceId = ids.ready as string
     const suffix = Math.random().toString(36).slice(2, 8)
     const base = `base-${suffix}`
@@ -1071,13 +1022,9 @@ describe("the knowledge reader seam", () => {
       branchPlaneDocument(workspaceId, "knowledge/session.md", "Session plan"),
     ])
     expect((await served()).branch).toBe(session)
-    // The old stack serves only the default branch.
-    await setFlag("shadow")
-    expect(await served()).toEqual({ branch: undefined, sha: undefined })
   })
 
   it("on: a Workspace before its first full run uses the old stack", async () => {
-    await setFlag("on")
     const result = await searchCall({ workspaces: ["fresh"] })
     const hits = structured(result).hits as { served: { sha: string } }[]
     expect(hits[0]?.served.sha).toBe(legacySha)
@@ -1085,7 +1032,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: a call over a ready and a not-ready Workspace uses the old stack for the whole call", async () => {
-    await setFlag("on")
     const result = await searchCall({ workspaces: ["ready", "fresh"] })
     const hits = structured(result).hits as {
       workspace: string
@@ -1098,51 +1044,42 @@ describe("the knowledge reader seam", () => {
     expect(jevRequests).toEqual([])
   })
 
-  it.each(["shadow", "on"] as const)(
-    "%s: a read that the old stack serves because a Workspace is not ready logs one fallback event with ids only",
-    async (flag) => {
-      await setFlag(flag)
-      const query = "who owns checkout in the fallback"
-      const result = await searchCall({ workspaces: ["ready", "fresh"], query })
-      expect(result.isError).toBeFalsy()
-      const fallbacks = events.filter(
-        (event) => event.step === "knowledge_plane.fallback",
-      )
-      expect(fallbacks).toEqual([
-        expect.objectContaining({
-          flag,
-          orgId: seed.orgId,
-          workspaceIds: expect.arrayContaining([ids.ready, ids.fresh]),
-          notReadyIds: [ids.fresh],
-        }),
-      ])
-      expect(fallbacks[0]?.workspaceIds).toHaveLength(2)
-      expect(JSON.stringify(fallbacks)).not.toContain(query)
-      // The chat selection logs the same event when it ends in the fallback.
-      events.length = 0
-      const selection = await selectFirstKnowledgeBranch(
-        seed.orgId,
-        [ids.fresh as string],
-        ["no-such-branch"],
-      )
-      expect(selection.reader.stack).toBe("legacy")
-      expect(
-        events.filter((event) => event.step === "knowledge_plane.fallback"),
-      ).toEqual([
-        expect.objectContaining({
-          flag,
-          orgId: seed.orgId,
-          workspaceIds: [ids.fresh],
-          notReadyIds: [ids.fresh],
-        }),
-      ])
-    },
-  )
+  it("a read that the old stack serves because a Workspace is not ready logs one fallback event with ids only", async () => {
+    const query = "who owns checkout in the fallback"
+    const result = await searchCall({ workspaces: ["ready", "fresh"], query })
+    expect(result.isError).toBeFalsy()
+    const fallbacks = events.filter(
+      (event) => event.step === "knowledge_plane.fallback",
+    )
+    expect(fallbacks).toEqual([
+      expect.objectContaining({
+        orgId: seed.orgId,
+        workspaceIds: expect.arrayContaining([ids.ready, ids.fresh]),
+        notReadyIds: [ids.fresh],
+      }),
+    ])
+    expect(fallbacks[0]?.workspaceIds).toHaveLength(2)
+    expect(JSON.stringify(fallbacks)).not.toContain(query)
+    // The chat selection logs the same event when it ends in the fallback.
+    events.length = 0
+    const selection = await selectFirstKnowledgeBranch(
+      seed.orgId,
+      [ids.fresh as string],
+      ["no-such-branch"],
+    )
+    expect(selection.reader.stack).toBe("legacy")
+    expect(
+      events.filter((event) => event.step === "knowledge_plane.fallback"),
+    ).toEqual([
+      expect.objectContaining({
+        orgId: seed.orgId,
+        workspaceIds: [ids.fresh],
+        notReadyIds: [ids.fresh],
+      }),
+    ])
+  })
 
-  it("no fallback event when the flag is off, or when each Workspace is ready", async () => {
-    await setFlag("off")
-    await searchCall({ workspaces: ["ready", "fresh"] })
-    await setFlag("on")
+  it("no fallback event when each Workspace is ready", async () => {
     await searchCall({ workspaces: ["ready"] })
     expect(
       events.filter((event) => event.step === "knowledge_plane.fallback"),
@@ -1150,33 +1087,36 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: the output of both tools has the shape of the old stack", async () => {
-    await setFlag("off")
-    const legacySearch = structured(await searchCall({ workspaces: ["ready"] }))
-    const legacyRelated = structured(await relatedCall({ maxDepth: 2 }))
-    await setFlag("on")
+    // The fresh Workspace is not ready: the old stack answers it.
+    const legacySearch = structured(await searchCall({ workspaces: ["fresh"] }))
+    const legacyRelated = structured(
+      await relatedCall({ workspace: "fresh", maxDepth: 2 }),
+    )
     const planeSearch = structured(await searchCall({ workspaces: ["ready"] }))
     const planeRelated = structured(await relatedCall({ maxDepth: 2 }))
-    expect(shapeOf(planeSearch)).toEqual(shapeOf(legacySearch))
+    // Only the plane gives the createdAt of a result (CTX-1710).
+    const omit = ["cursor", "createdAt"]
+    expect(shapeOf(planeSearch, omit)).toEqual(shapeOf(legacySearch, omit))
     // Only the plane gives the claims between the top results, and the
     // source type of each result.
     const { claims, results, ...rankedOnly } = planeRelated
     expect(claims).toEqual(expect.any(Array))
     const { results: legacyResults, ...legacyRankedOnly } = legacyRelated
-    expect(shapeOf(rankedOnly)).toEqual(shapeOf(legacyRankedOnly))
+    expect(shapeOf(rankedOnly, omit)).toEqual(shapeOf(legacyRankedOnly, omit))
     expect(
       shapeOf(
         (results as Record<string, unknown>[]).map(
           ({ sourceType: _sourceType, ...result }) => result,
         ),
+        omit,
       ),
-    ).toEqual(shapeOf(legacyResults))
+    ).toEqual(shapeOf(legacyResults, omit))
     expect(legacyRelated.claims).toBeUndefined()
     expect(shapeOf(planeSearch)).toMatchSnapshot()
     expect(shapeOf(planeRelated)).toMatchSnapshot()
   })
 
   it("on: get_related keeps what answers and each step to it, explores the hubs, and gives the why path", async () => {
-    await setFlag("on")
     const result = await relatedCall({ maxDepth: 3 })
     expect(result.isError).toBeFalsy()
     const content = structured(result)
@@ -1264,7 +1204,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related keeps the step of each kept answer when the answers pass the result limit", async () => {
-    await setFlag("on")
     const refs: string[] = []
     let cursor: string | undefined
     // The limit is the subject, not the time budget. The walk of three
@@ -1302,7 +1241,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related keeps each document that Jev marks to explore as a step, also with no answer after it", async () => {
-    await setFlag("on")
     const content = structured(
       await relatedCall({
         workspace: "diamond",
@@ -1331,7 +1269,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related adds the documents of other sources that are closest to the question to layer 1, with no relation", async () => {
-    await setFlag("on")
     const call = (args: Record<string, unknown>) =>
       relatedCall({
         workspace: "bridge",
@@ -1357,6 +1294,31 @@ describe("the knowledge reader seam", () => {
     // A walk of named predicates follows only those relations.
     const named = structured(await call({ predicates: ["MENTIONS"] }))
     expect(named.results).toEqual([])
+  })
+
+  it("the tools take no validity time, and describe the times of each result (CTX-1710)", async () => {
+    const [searchTools, relatedTools] = await Promise.all([
+      search.listTools(),
+      related.listTools(),
+    ])
+    const tool = (name: string) =>
+      [...searchTools.tools, ...relatedTools.tools].find(
+        (item) => item.name === name,
+      )
+    const inputs = (name: string) =>
+      Object.keys(tool(name)?.inputSchema.properties ?? {})
+    expect(inputs("search_knowledge")).toContain("updatedAfter")
+    expect(inputs("search_knowledge")).not.toContain("validAt")
+    expect(inputs("get_related")).not.toContain("validAt")
+    expect(inputs("get_related")).not.toContain("validBetween")
+    const outputs = (tool("search_knowledge")?.outputSchema?.properties ??
+      {}) as Record<
+      string,
+      { items: { properties: Record<string, { description?: string }> } }
+    >
+    const hit = outputs.hits?.items.properties
+    for (const time of ["createdAt", "updatedAt", "expiresAt"])
+      expect(hit?.[time]?.description, time).toEqual(expect.any(String))
   })
 
   it("get_related tells agents about the claims, with no verdict, in its description and output schema", async () => {
@@ -1397,7 +1359,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related shows a stored relation between two top results as a claim, with its source, times and confidence", async () => {
-    await setFlag("on")
     const content = structured(
       await relatedCall({
         workspace: "claims",
@@ -1457,33 +1418,36 @@ describe("the knowledge reader seam", () => {
     expect(secondPage.claims).toEqual(content.claims)
   })
 
-  it("on: with validBetween, get_related shows only the stored relations between top results that are valid in the window", async () => {
-    await setFlag("on")
-    const claimsIn = async (from: string, to: string) =>
-      (
-        structured(
-          await relatedCall({
-            workspace: "claims",
-            seeds: ["claims/seed.md"],
-            maxDepth: 1,
-            validBetween: { from, to },
-          }),
-        ).claims as { predicate: string; by: string }[]
-      ).map(({ predicate, by }) => ({ predicate, by }))
-    // The SUPERSEDES holds from March 2026.
-    expect(
-      await claimsIn("2026-01-01T00:00:00.000Z", "2026-02-01T00:00:00.000Z"),
-    ).toEqual([{ predicate: "REPLACES", by: "reading" }])
-    expect(
-      await claimsIn("2026-02-01T00:00:00.000Z", "2026-04-01T00:00:00.000Z"),
-    ).toEqual([
-      { predicate: "SUPERSEDES", by: "edge" },
+  it("on: get_related shows each stored relation between top results with its validFrom and validTo, and filters none by time (CTX-1710)", async () => {
+    const claims = (
+      structured(
+        await relatedCall({
+          workspace: "claims",
+          seeds: ["claims/seed.md"],
+          maxDepth: 1,
+        }),
+      ).claims as {
+        predicate: string
+        by: string
+        validFrom?: string | null
+        validTo?: string | null
+      }[]
+    ).map(({ predicate, by, validFrom, validTo }) =>
+      by === "edge" ? { predicate, by, validFrom, validTo } : { predicate, by },
+    )
+    // The SUPERSEDES holds from March 2026. The agent judges the time.
+    expect(claims).toEqual([
+      {
+        predicate: "SUPERSEDES",
+        by: "edge",
+        validFrom: "2026-03-01T00:00:00.000Z",
+        validTo: "2100-01-01T00:00:00.000Z",
+      },
       { predicate: "REPLACES", by: "reading" },
     ])
   })
 
   it("on: Jev reads the relation that reached each candidate of get_related before its text", async () => {
-    await setFlag("on")
     await relatedCall({ maxDepth: 1 })
     const partOf = (title: string) =>
       jevParts.find((part) => String(part).includes(`\n\n${title}`))
@@ -1507,7 +1471,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related with maxDepth 1 does not explore past the first layer", async () => {
-    await setFlag("on")
     const content = structured(await relatedCall({ maxDepth: 1 }))
     // Jev marks the ledger to explore, so it is a step (CTX-1534), also
     // when the depth stops the loop before the decision after it.
@@ -1518,7 +1481,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related judges the seeds and layer 1 at the same time", async () => {
-    await setFlag("on")
     // The seeds are the first frontier whatever Jev says, so layer 1 needs
     // no judgment of the seeds: both calls are in flight together.
     jevWaitsForTwo = true
@@ -1535,7 +1497,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related asks the disagreement facts with the judge of the last layer", async () => {
-    await setFlag("on")
     // A call of the facts after the walk would find no layer judge call.
     factsWaitForLayer = true
     const content = structured(await relatedCall({ maxDepth: 2 }))
@@ -1575,7 +1536,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related asks the disagreement facts after the walk when more documents than the top results can be top results", async () => {
-    await setFlag("on")
     const before = ORCHESTRATOR_DEFAULTS.timeBudgetMs
     ORCHESTRATOR_DEFAULTS.timeBudgetMs = 0
     try {
@@ -1599,7 +1559,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: get_related after a search of the same org and text makes no second embedding call", async () => {
-    await setFlag("on")
     const query = "who owns checkout, asked two times"
     await searchCall({ workspaces: ["ready"], query })
     expect(planeEmbeddings).toBe(1)
@@ -1611,7 +1570,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: includeSeeds adds a seed that answers; layer 0 judges the seeds either way", async () => {
-    await setFlag("on")
     const refs = async (args: Record<string, unknown>) =>
       (
         structured(await relatedCall({ maxDepth: 1, ...args })).results as {
@@ -1640,7 +1598,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: get_related explores from each seed, also from a seed with a low p(explore)", async () => {
-    await setFlag("on")
     // Jev gives the payments team a low p(explore) ("hub" is not in its
     // text). The caller named it as a seed, so layer 1 reads its relations:
     // it owns the checkout service. The checkout service is a hub, so
@@ -1659,31 +1616,7 @@ describe("the knowledge reader seam", () => {
     ])
   })
 
-  it("on: validBetween follows only relations valid in the window", async () => {
-    await setFlag("on")
-    const refs = async (validBetween: { from: string; to: string }) =>
-      (
-        structured(await relatedCall({ maxDepth: 3, validBetween }))
-          .results as {
-          ref: string
-        }[]
-      ).map((result) => result.ref)
-    // GOVERNED_BY is valid from 2026-01-01. The ledger is a step (a hub)
-    // in both windows.
-    expect(
-      await refs({ from: "2025-01-01T00:00:00Z", to: "2025-06-01T00:00:00Z" }),
-    ).toEqual(["knowledge/teams/payments.md", "knowledge/databases/ledger.md"])
-    expect(
-      await refs({ from: "2026-02-01T00:00:00Z", to: "2026-03-01T00:00:00Z" }),
-    ).toEqual([
-      "knowledge/teams/payments.md",
-      "knowledge/decisions/adr-7.md",
-      "knowledge/databases/ledger.md",
-    ])
-  })
-
   it("on: search_knowledge filters the sources in the store", async () => {
-    await setFlag("on")
     const content = structured(
       await searchCall({ workspaces: ["ready"], sources: ["linear"] }),
     )
@@ -1695,7 +1628,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: search_knowledge adds the documents that its best hits name, in the last places of the hits", async () => {
-    await setFlag("on")
     const mailer = "knowledge/services/mailer.md"
     /** The first page, and the texts of the hits that Jev judged. */
     const call = async (args: Record<string, unknown> = {}) => {
@@ -1736,8 +1668,7 @@ describe("the knowledge reader seam", () => {
     expect(filtered.refs).not.toContain(mailer)
   })
 
-  it("on: search_knowledge puts a hit that is not valid now after the valid hits, through code", async () => {
-    await setFlag("on")
+  it("on: search_knowledge gives the times of each hit, keeps an expired hit in Jev's order, and filters updatedAfter on the source time (CTX-1710)", async () => {
     const { workspaceId } = await seedRelatedWorkspace({
       seed,
       slug: "history",
@@ -1745,10 +1676,15 @@ describe("the knowledge reader seam", () => {
       units: [],
     })
     const key = (path: string) => servingIdForKnowledgePath(workspaceId, path)
-    const observedAt = new Date("2026-11-01T00:00:00Z")
+    // The projection ran after both changes: its time is no document time.
+    const observedAt = new Date("2026-11-25T00:00:00Z")
     // Jev gives the expired document a high p(answers) ("answer"), and the
-    // valid one a low p(answers).
-    const document = (path: string, text: string, validTo: Date | null) => ({
+    // other one a low p(answers).
+    const document = (
+      path: string,
+      text: string,
+      times: { createdAt: Date; updatedAt: Date; expiresAt: Date | null },
+    ) => ({
       document: {
         docKey: key(path),
         kind: "Note",
@@ -1758,8 +1694,7 @@ describe("the knowledge reader seam", () => {
         source: "",
         summary: "",
         mime: "",
-        validFrom: null,
-        validTo,
+        ...times,
         observedAt,
       },
       chunks: [
@@ -1776,12 +1711,16 @@ describe("the knowledge reader seam", () => {
     const writer = createKnowledgeStore(knowledgeUrl)
     try {
       await writePlaneDocuments(writer, { orgId: seed.orgId, workspaceId }, [
-        document(
-          "knowledge/old.md",
-          "Checkout owner. answer",
-          new Date("2020-01-01T00:00:00Z"),
-        ),
-        document("knowledge/new.md", "Checkout owner.", null),
+        document("knowledge/old.md", "Checkout owner. answer", {
+          createdAt: new Date("2019-05-01T00:00:00Z"),
+          updatedAt: new Date("2019-06-01T00:00:00Z"),
+          expiresAt: new Date("2020-01-01T00:00:00Z"),
+        }),
+        document("knowledge/new.md", "Checkout owner.", {
+          createdAt: new Date("2026-03-01T00:00:00Z"),
+          updatedAt: new Date("2026-04-01T00:00:00Z"),
+          expiresAt: null,
+        }),
       ])
     } finally {
       await writer.close()
@@ -1790,17 +1729,43 @@ describe("the knowledge reader seam", () => {
 
     const content = structured(await searchCall({ workspaces: ["history"] }))
     expect(
-      (content.hits as { ref: string; score: number }[]).map(
-        ({ ref, score }) => [ref, score],
+      (content.hits as Record<string, unknown>[]).map(
+        ({ ref, score, createdAt, updatedAt, expiresAt }) => ({
+          ref,
+          score,
+          createdAt,
+          updatedAt,
+          expiresAt,
+        }),
       ),
     ).toEqual([
-      ["knowledge/new.md", 0.1],
-      ["knowledge/old.md", 0.9],
+      {
+        ref: "knowledge/old.md",
+        score: 0.9,
+        createdAt: "2019-05-01T00:00:00.000Z",
+        updatedAt: "2019-06-01T00:00:00.000Z",
+        expiresAt: "2020-01-01T00:00:00.000Z",
+      },
+      {
+        ref: "knowledge/new.md",
+        score: 0.1,
+        createdAt: "2026-03-01T00:00:00.000Z",
+        updatedAt: "2026-04-01T00:00:00.000Z",
+        expiresAt: undefined,
+      },
+    ])
+    const changed = structured(
+      await searchCall({
+        workspaces: ["history"],
+        updatedAfter: "2026-01-01T00:00:00Z",
+      }),
+    )
+    expect((changed.hits as { ref: string }[]).map(({ ref }) => ref)).toEqual([
+      "knowledge/new.md",
     ])
   })
 
   it("on: when the time budget ends before the search ends, search_knowledge has no hits and says total_timeout", async () => {
-    await setFlag("on")
     slowEmbedding = true
     // A text of its own: the plane keeps the vector of a text it embedded.
     const result = await searchCall({
@@ -1817,7 +1782,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: when the query embedding gets a 429, search_knowledge has no hits and says total_timeout at once, with no retry", async () => {
-    await setFlag("on")
     embeddingFailure = 429
     const result = await searchCall({
       workspaces: ["ready"],
@@ -1835,7 +1799,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: when the query embedding gets a 503, get_related returns partial with no retry", async () => {
-    await setFlag("on")
     embeddingFailure = 503
     const content = structured(
       await relatedCall({ maxDepth: 3, query: "what is near checkout, 503" }),
@@ -1850,7 +1813,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: when the time budget ends in the judge, search_knowledge gives the search order and says total_timeout", async () => {
-    await setFlag("on")
     slowJevCall = 1
     const content = structured(await searchCall({ workspaces: ["ready"] }))
     expect(content).toMatchObject({
@@ -1861,7 +1823,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: when the time budget ends in a layer, get_related returns the judged layers as partial", async () => {
-    await setFlag("on")
     // Call 1 judges the seed, call 2 layer 1, call 3 layer 2.
     slowJevCall = 3
     const content = structured(await relatedCall({ maxDepth: 3 }))
@@ -1877,7 +1838,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: with no time budget (0, the evals), get_related waits for a slow Jev call and returns the full ranking", async () => {
-    await setFlag("on")
     // Call 3 judges layer 2 and answers after 5 s, more than the 3 s budget
     // of these tests.
     slowJevCall = 3
@@ -1905,7 +1865,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: when the time budget ends in the disagreement step, get_related has the results and no claims", async () => {
-    await setFlag("on")
     // Calls 1 to 3 are the layers, call 4 the pairs.
     slowJevCall = 4
     const content = structured(await relatedCall({ maxDepth: 3 }))
@@ -1919,7 +1878,6 @@ describe("the knowledge reader seam", () => {
   }, 15_000)
 
   it("on: when Jev fails in the disagreement step, get_related fails with judge_unavailable", async () => {
-    await setFlag("on")
     jevFails = "disagreement"
     const result = await relatedCall({ maxDepth: 3 })
     expect(result.isError).toBe(true)
@@ -1928,14 +1886,37 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: an unknown seed gives unknown_ref", async () => {
-    await setFlag("on")
     const result = await relatedCall({ seeds: ["knowledge/missing.md"] })
     expect(result.isError).toBe(true)
     expect(JSON.stringify(result.content)).toContain("unknown_ref")
   })
 
-  it("on: when Jev fails, search_knowledge gives the search order with a flag", async () => {
+  it("on: a seed of the copy that the view hides reads as the copy that it shows (CTX-1697)", async () => {
     await setFlag("on")
+    const workspaceId = ids.ready as string
+    // An overlay always folds: a copy of the default branch file in another
+    // case. The view hides one of the two copies.
+    await markBranchReady(workspaceId, "cased", [
+      branchPlaneDocument(
+        workspaceId,
+        "knowledge/services/Checkout.md",
+        "Checkout copy",
+      ),
+    ])
+    for (const seed of [
+      "knowledge/services/checkout.md",
+      "knowledge/services/Checkout.md",
+    ]) {
+      const result = await relatedCall({
+        branch: "cased",
+        seeds: [seed],
+        maxDepth: 1,
+      })
+      expect(result.isError, seed).toBeFalsy()
+    }
+  })
+
+  it("on: when Jev fails, search_knowledge gives the search order with a flag", async () => {
     jevFails = "all"
     const result = await searchCall({ workspaces: ["ready"] })
     expect(result.isError).toBeFalsy()
@@ -1948,7 +1929,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: when Jev fails, get_related fails with judge_unavailable", async () => {
-    await setFlag("on")
     jevFails = "all"
     const result = await relatedCall({ maxDepth: 2 })
     expect(result.isError).toBe(true)
@@ -1958,7 +1938,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("a cursor of one stack fails on the other stack with a clear error", async () => {
-    await setFlag("on")
     const args = { workspaces: ["paging"], limit: 1 }
     const plane = structured(await searchCall(args))
     expect(plane.cursor).toEqual(expect.any(String))
@@ -1984,186 +1963,7 @@ describe("the knowledge reader seam", () => {
     }
   })
 
-  it("shadow: the old stack answers, and one event compares the plane with ids, scores and counts only", async () => {
-    await setFlag("off")
-    const query = "who owns checkout in the shadow"
-    const off = structured(await searchCall({ workspaces: ["ready"], query }))
-    await setFlag("shadow")
-    const answered = structured(
-      await searchCall({ workspaces: ["ready"], query }),
-    )
-    expect(answered).toEqual(off)
-    const event = (await shadowEvent()) as ShadowEvent & {
-      legacy: { ids: string[] }
-      plane: { ids: string[] }
-    }
-    const key = (path: string) =>
-      servingIdForKnowledgePath(ids.ready as string, path)
-    expect(event).toMatchObject({
-      tool: "search_knowledge",
-      orgId: seed.orgId,
-      workspaceIds: [ids.ready],
-      k: expect.any(Number),
-      overlapAtK: expect.any(Number),
-      legacy: { latencyMs: expect.any(Number) },
-      plane: {
-        latencyMs: expect.any(Number),
-        jevCalls: 1,
-        jevCandidates: expect.any(Number),
-        embeddingCalls: 1,
-      },
-    })
-    expect(event.plane.ids.slice(0, 2).sort()).toEqual(
-      [
-        key("knowledge/decisions/adr-7.md"),
-        key("knowledge/teams/payments.md"),
-      ].sort(),
-    )
-    expect(new Set(event.legacy.ids)).toEqual(new Set(event.plane.ids))
-    expect(event.overlapAtK).toBe(1)
-    // No query, path, title or chunk text.
-    const serialized = JSON.stringify(event)
-    for (const text of [
-      "who owns checkout",
-      "knowledge/",
-      ...units.flatMap((unit) => [unit.title ?? "", unit.text]),
-    ])
-      expect(serialized).not.toContain(text)
-  })
-
-  it("shadow: get_related logs the comparison of the two rankings", async () => {
-    await setFlag("shadow")
-    const result = await relatedCall({
-      maxDepth: 2,
-      query: "what is near checkout in the shadow",
-    })
-    expect(result.isError).toBeFalsy()
-    const event = await shadowEvent()
-    expect(event).toMatchObject({
-      tool: "get_related",
-      // Layer 0, two layers, and one call for the disagreement facts.
-      plane: { jevCalls: 4, embeddingCalls: 1 },
-    })
-    expect(JSON.stringify(event)).not.toContain("knowledge/")
-  })
-
-  it("shadow: a failed query embedding gives the kind embedding and the HTTP status, on the event and on a span of the request trace", async () => {
-    await setFlag("shadow")
-    embeddingFailure = 400
-    spans.reset()
-    const result = await searchCall({
-      workspaces: ["ready"],
-      query: "who owns checkout when the embedding fails",
-    })
-    expect(result.isError).toBeFalsy()
-    const event = await shadowEvent()
-    expect(event).toMatchObject({
-      plane: { failure: "embedding", failureCode: "400" },
-    })
-    const span = spans.spanNamed("knowledge_plane.shadow")
-    expect(span?.attributes).toMatchObject({
-      "error.type": "embedding",
-      "ctxpipe.knowledge_plane.failure_code": "400",
-    })
-    expect(span?.status).toEqual({ code: 2, message: "embedding" })
-    const tool = spans.spanNamed("mcp.tool search_knowledge")
-    expect(span?.spanContext().traceId).toBe(tool?.spanContext().traceId)
-    expect(span?.events.map((item) => item.attributes)).toEqual([
-      { "exception.type": "embedding" },
-    ])
-  })
-
-  it("shadow: a ClickHouse error gives the kind clickhouse and the ClickHouse error code", async () => {
-    await setFlag("shadow")
-    // The reader user loses its grant on the relations: the read of the
-    // claims of the hits fails on the server.
-    const admin = clickHouse.client(knowledgeUrl)
-    await admin.command({
-      query: "REVOKE SELECT ON relations FROM ctxpipe_reader",
-    })
-    try {
-      const result = await searchCall({
-        workspaces: ["ready"],
-        query: "who owns checkout when ClickHouse fails",
-      })
-      expect(result.isError).toBeFalsy()
-      await shadowEvent()
-    } finally {
-      await migrateKnowledgeStore(knowledgeUrl, {
-        reader: "reader-test",
-        writer: "writer-test",
-      })
-    }
-    expect(await shadowEvent()).toMatchObject({
-      // ACCESS_DENIED
-      plane: { failure: "clickhouse", failureCode: "497" },
-    })
-  })
-
-  it.each([
-    [
-      "a 503 of the query embedding",
-      () => {
-        embeddingFailure = 503
-      },
-      "total_timeout",
-      { kind: "embedding", code: "503" },
-    ],
-    [
-      "a failed Jev call of search_knowledge",
-      () => {
-        jevFails = "all"
-      },
-      "judge_unavailable",
-      { kind: "jev", code: "http_503" },
-    ],
-    [
-      "the end of the time budget",
-      () => {
-        slowEmbedding = true
-      },
-      "total_timeout",
-      { kind: "timeout" },
-    ],
-  ] as const)(
-    "shadow: a partial answer after %s gives the source of its cause",
-    async (cause, fault, partialReason, partialCause) => {
-      await setFlag("shadow")
-      fault()
-      const result = await searchCall({
-        workspaces: ["ready"],
-        // A query of its own: a kept query vector needs no embedding.
-        query: `who owns checkout after ${cause}`,
-      })
-      expect(result.isError).toBeFalsy()
-      const { plane } = await shadowEvent()
-      expect(plane).toMatchObject({ partialReason, partialCause })
-      expect(plane.failure).toBeUndefined()
-      // A partial answer is not an error: the span names the cause.
-      const span = spans.spanNamed("knowledge_plane.shadow")
-      expect(span?.status.code).toBe(0)
-      expect(span?.attributes).toMatchObject({
-        "ctxpipe.knowledge_plane.partial_cause": partialCause.kind,
-      })
-    },
-    15_000,
-  )
-
-  it("shadow: a failed Jev call of get_related gives the kind jev and its HTTP status", async () => {
-    await setFlag("shadow")
-    jevFails = "all"
-    const result = await relatedCall({
-      maxDepth: 1,
-      query: "what is near checkout when Jev fails",
-    })
-    expect(result.isError).toBeFalsy()
-    expect(await shadowEvent()).toMatchObject({
-      plane: { failure: "jev", failureCode: "http_503" },
-    })
-  })
-
   it("on: the graph view and the chat walk read the plane", async () => {
-    await setFlag("on")
     const { reader, planeHeads } = await selectKnowledgeReader(seed.orgId, [
       ids.ready as string,
     ])
@@ -2200,7 +2000,6 @@ describe("the knowledge reader seam", () => {
   })
 
   it("on: Jev gets an image candidate as its text", async () => {
-    await setFlag("on")
     const doc = "knowledge/flows.md"
     const flow = "knowledge/img/flow.png"
     const { workspaceId } = await seedRelatedWorkspace({
@@ -2221,8 +2020,9 @@ describe("the knowledge reader seam", () => {
         source: "",
         summary: "",
         mime: "image/png",
-        validFrom: null,
-        validTo: null,
+        createdAt: null,
+        updatedAt: null,
+        expiresAt: null,
         observedAt,
       },
       chunks: [

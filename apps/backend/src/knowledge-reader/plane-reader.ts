@@ -3,6 +3,7 @@ import {
   CONNECTOR_MIRROR_ROOTS,
   connectorMirrorRoot,
 } from "../domain/codeIngestion/connectorMirrorPaths.js"
+import { foldPath } from "../domain/workspaces/case-duplicates.js"
 import type {
   ExpandedEdge,
   ExpandedNode,
@@ -32,27 +33,21 @@ import {
   type KnowledgeReadScope,
   type KnowledgeStore,
 } from "../knowledge-store/knowledge-store.js"
-import {
-  isRetryableFetchFailure,
-  TransientHttpError,
-} from "../lib/withTransientHttpRetry.js"
+import { isRetryableFetchFailure } from "../lib/withTransientHttpRetry.js"
 import { truncateText } from "../mcp/framework/budget.js"
 import { checkPath } from "../mcp/framework/refs.js"
+import { documentTimesOutput } from "../mcp/framework/schemas.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
-import {
-  EmbeddingError,
-  embedQuery,
-} from "../retrieval/embeddings/textEmbeddings.js"
+import { embedQuery } from "../retrieval/embeddings/textEmbeddings.js"
 import { JevError } from "../retrieval/jev/client.js"
 import {
   askDisagreementFacts,
   type DisagreementFacts,
-  disagreementCalls,
   type EvidenceItem,
   readDisagreements,
 } from "../retrieval/jev/disagreement.js"
-import { BudgetSpentError, notePartial } from "./failure.js"
+import { BudgetSpentError } from "./failure.js"
 import type {
   KnowledgeReader,
   RelatedRequest,
@@ -65,9 +60,7 @@ import {
   evidenceText,
   isBudgetSpent,
   judge,
-  type ModelMeter,
   ORCHESTRATOR_DEFAULTS,
-  overlaps,
   retrievalDeadline,
   type TraversalNode,
   traverse,
@@ -91,11 +84,10 @@ export function knowledgeStore(): KnowledgeStore {
 
 /**
  * The plane reader of one request. `heads` is the served head of each
- * Workspace (ADR-071 decision 4). `meter` counts the model calls.
+ * Workspace (ADR-071 decision 4).
  */
 export function planeKnowledgeReader(input: {
   heads: ReadonlyMap<string, KnowledgeHead>
-  meter?: ModelMeter
 }): KnowledgeReader {
   /** The read scope of `workspaceIds`, with the head of each one. */
   const scopeOf = (
@@ -112,15 +104,9 @@ export function planeKnowledgeReader(input: {
       return { workspaceId, ...head }
     }),
   })
-  const meter = input.meter ?? {
-    jevCalls: 0,
-    jevCandidates: 0,
-    embeddingCalls: 0,
-  }
   // A kept vector of the same org and text needs no call (`queryVector`).
   const embed = (orgId: string, text: string) =>
     queryVector(orgId, text, async () => {
-      meter.embeddingCalls += 1
       try {
         return await embedQuery(text)
       } catch (error) {
@@ -128,14 +114,7 @@ export function planeKnowledgeReader(input: {
         // a 429, a 5xx or a network error ends the budget, and the call
         // returns partial, as when the budget ends.
         if (isRetryableFetchFailure(error))
-          throw new BudgetSpentError("The query embedding failed", {
-            // The status only: the shadow log gives the cause of the
-            // partial answer.
-            cause: new EmbeddingError(
-              "The query embedding failed",
-              error instanceof TransientHttpError ? error.status : undefined,
-            ),
-          })
+          throw new BudgetSpentError("The query embedding failed")
         throw error
       }
     })
@@ -147,15 +126,9 @@ export function planeKnowledgeReader(input: {
         scopeOf(request.orgId, request.workspaceIds),
         input.heads,
         embed,
-        meter,
       ),
     related: (request) =>
-      related(
-        request,
-        scopeOf(request.org.id, [request.workspace.id]),
-        embed,
-        meter,
-      ),
+      related(request, scopeOf(request.org.id, [request.workspace.id]), embed),
     graph: async ({ orgId, workspaceId }) => {
       // The graph view shows at most 5,000 documents and relations.
       const graph = await knowledgeStore().readGraph(
@@ -230,9 +203,9 @@ function queryTerms(query: string): string[] {
 
 /**
  * `search_knowledge` and the chat search: the hybrid search, then layer 0
- * (Jev orders the hits by p(answers)). A hit that is not valid at `validAt`
- * (or now) comes after the valid hits. When Jev fails, the hits keep the
- * search order and the result says `judge_unavailable`. When the time
+ * (Jev orders the hits by p(answers)). No time filters or orders the hits:
+ * an agent sees the times of each hit and judges them (CTX-1710). When Jev
+ * fails, the hits keep the search order and the result says `judge_unavailable`. When the time
  * budget ends during the judge, they keep the search order and the result
  * says `total_timeout`; when it ends before the search ends, there are no
  * hits.
@@ -242,11 +215,9 @@ async function search(
   scope: KnowledgeReadScope,
   heads: ReadonlyMap<string, KnowledgeHead>,
   embed: (orgId: string, text: string) => Promise<number[]>,
-  meter: ModelMeter,
 ): Promise<SearchResult> {
   const query = request.query.trim()
   if (!query || request.workspaceIds.length === 0) return { hits: [] }
-  const queryTime = request.validAt ?? request.now ?? new Date()
   const deadline = retrievalDeadline()
   const store = knowledgeStore()
   // The store applies each filter before it cuts the candidates. With no
@@ -268,8 +239,7 @@ async function search(
           kinds: request.kinds ? [...request.kinds] : undefined,
           pathPrefix: request.pathPrefix,
           sources: request.sources ? [...request.sources] : undefined,
-          observedAfter: request.updatedAfter ?? null,
-          validAt: request.validAt ?? null,
+          updatedAfter: request.updatedAfter ?? null,
           chunksPerDocument: ORCHESTRATOR_DEFAULTS.evidenceChunks,
           neighbors: {
             from: ORCHESTRATOR_DEFAULTS.searchNeighborsFrom,
@@ -281,7 +251,6 @@ async function search(
     )
   } catch (error) {
     if (!isBudgetSpent(error, deadline)) throw error
-    notePartial(meter, error)
     return { hits: [], partialReason: "total_timeout" }
   }
   const limit = Math.min(Math.max(Math.trunc(request.limit ?? 10), 1), 50)
@@ -293,12 +262,11 @@ async function search(
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
   const [judged, relations] = await Promise.all([
-    judge(inputs, query, "search", deadline, meter).catch((error: unknown) => {
+    judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
       if (isBudgetSpent(error, deadline)) unjudged = "total_timeout"
       else if (error instanceof JevError) unjudged = "judge_unavailable"
       else throw error
-      notePartial(meter, error)
       return null
     }),
     // The claims of the hits: their out-relations only (CTX-1688). With no
@@ -307,7 +275,6 @@ async function search(
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
-        request.validAt ?? null,
         "out",
       ),
     ).catch((error: unknown) => {
@@ -317,21 +284,22 @@ async function search(
   ])
   const claimsOf = claimsByDocument(relations)
   const hits = found.flatMap(
-    (hit, index): (KnowledgeHit & { order: number; valid: boolean })[] => {
+    (hit, index): (KnowledgeHit & { order: number })[] => {
       const chunk = hit.chunks[0]
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
       return [
         {
           order: index,
-          valid: isValidAt(hit.document, queryTime),
           workspaceId: hit.workspaceId,
           unitId: hit.document.docKey,
           path: hit.document.path,
           kind: hit.document.kind || null,
           title: hit.document.title || null,
           source: sourceOf(hit.document),
-          updatedAt: hit.document.observedAt,
+          createdAt: hit.document.createdAt,
+          updatedAt: hit.document.updatedAt,
+          expiresAt: hit.document.expiresAt,
           projectionSha: sha,
           startLine: chunk.startLine,
           endLine: chunk.endLine,
@@ -342,19 +310,10 @@ async function search(
       ]
     },
   )
-  // The valid hits first: the validity reaches the order through code, not
-  // through Jev. Then Jev's order, with the search order between equal
-  // probabilities.
-  hits.sort(
-    (a, b) =>
-      Number(b.valid) - Number(a.valid) ||
-      b.score - a.score ||
-      a.order - b.order,
-  )
+  // Jev's order, with the search order between equal probabilities.
+  hits.sort((a, b) => b.score - a.score || a.order - b.order)
   return {
-    hits: hits
-      .slice(0, limit)
-      .map(({ order: _order, valid: _valid, ...hit }) => hit),
+    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
 }
@@ -384,17 +343,6 @@ function claimsByDocument(
   return claims
 }
 
-/** True when the span is valid at `at`. An unknown bound is open. */
-function isValidAt(
-  span: { validFrom: Date | null; validTo: Date | null },
-  at: Date,
-): boolean {
-  return (
-    (!span.validFrom || span.validFrom <= at) &&
-    (!span.validTo || at < span.validTo)
-  )
-}
-
 /**
  * `get_related`: layer 0 judges the seeds, then up to D layers of the loop.
  * A result is a judged document with p(answers) of at least the `keepAt`
@@ -410,7 +358,6 @@ async function related(
   { workspace, input }: RelatedRequest,
   scope: KnowledgeReadScope,
   embed: (orgId: string, text: string) => Promise<number[]>,
-  meter: ModelMeter,
 ): Promise<Ranking> {
   const deadline = retrievalDeadline()
   const store = knowledgeStore()
@@ -435,20 +382,11 @@ async function related(
     ),
     minConfidence: input.minConfidence,
     maxFanOut: input.maxFanOut,
-    validAt: input.validBetween ? null : new Date(input.validAt ?? Date.now()),
-    ...(input.validBetween
-      ? {
-          validBetween: {
-            from: new Date(input.validBetween.from),
-            to: new Date(input.validBetween.to),
-          },
-        }
-      : {}),
   }
   // The seeds are the first frontier, so their relations need no vector and
   // no judge: the read starts with the query embedding (CTX-1535).
   const seedRelations = beforeDeadline(deadline, () =>
-    store.readFrontier(scope, seedRefs, walk.validAt),
+    store.readFrontier(scope, seedRefs),
   )
   // The traversal awaits it; a call that ends before (an unknown seed, the
   // end of the budget) must not leave an unhandled rejection.
@@ -472,7 +410,6 @@ async function related(
     )
   } catch (error) {
     if (!isBudgetSpent(error, deadline)) throw error
-    notePartial(meter, error)
     return {
       results: [],
       explored: { nodes: 0, edges: 0 },
@@ -482,8 +419,11 @@ async function related(
     }
   }
   const seeds = evidence.filter((item) => item.document.status === "active")
+  // A seed of a copy that the view hides reads as the copy that it shows,
+  // whose path differs only in case (CTX-1697).
   const unknown = paths.filter(
-    (path) => !seeds.some((seed) => seed.document.path === path),
+    (path) =>
+      !seeds.some((seed) => foldPath(seed.document.path) === foldPath(path)),
   )
   if (unknown.length > 0) throw unknownRefError(unknown)
   let traversal: Awaited<ReturnType<typeof traverse>>
@@ -501,7 +441,7 @@ async function related(
   let earlyFacts: Promise<DisagreementFacts> | undefined
   let earlyRelations: Promise<FrontierRelation[]> | undefined
   const readRelations = (nodes: readonly TraversalNode[]) =>
-    relationsBetween(store, scope, nodes, walk, deadline)
+    relationsBetween(store, scope, nodes, deadline)
   try {
     traversal = await traverse({
       store,
@@ -519,7 +459,6 @@ async function related(
       bridge,
       maxDepth: input.maxDepth,
       walk,
-      meter,
       // The top answers come only from the answers that Jev judged before
       // the last layer and from the documents of the last judge. When these
       // are at most `disagreementItems`, the top answers are some of them.
@@ -533,7 +472,7 @@ async function related(
           ...pending.filter(canAnswer),
         ]
         if (possible.length > 0 && possible.length <= disagreementItems) {
-          earlyFacts = askFacts(question, possible, deadline, meter)
+          earlyFacts = askFacts(question, possible, deadline)
           earlyRelations = readRelations(possible)
         }
       },
@@ -545,12 +484,11 @@ async function related(
       claims = await topClaims(
         top,
         deadline,
-        earlyFacts ?? askFacts(question, top, deadline, meter),
+        earlyFacts ?? askFacts(question, top, deadline),
         earlyRelations ?? readRelations(top),
       ).catch((error: unknown) => {
         // The end of the budget gives the ranking with no claims.
         if (!isBudgetSpent(error, deadline)) throw error
-        notePartial(meter, error)
         traversal.partialReason = "total_timeout"
         return undefined
       })
@@ -582,27 +520,19 @@ async function related(
  * no relation to the code or the design that it is about, and a code
  * document has no relation to the issues about it. The search of the store
  * with no query terms orders only by vector, and it needs no model call.
- * The bridge follows no relation, so a walk of named predicates, of one
- * direction or of a time window has no bridge.
+ * The bridge follows no relation, so a walk of named predicates or of one
+ * direction has no bridge.
  */
 function bridgeDocuments(
   store: KnowledgeStore,
   scope: KnowledgeReadScope,
   vector: number[],
   seeds: readonly string[],
-  walk: Pick<
-    WalkFilter,
-    "direction" | "predicates" | "validAt" | "validBetween"
-  >,
+  walk: Pick<WalkFilter, "direction" | "predicates">,
   deadline: number,
 ): Promise<{ ref: DocumentRef; document: KnowledgeDocument }[]> {
   const items = ORCHESTRATOR_DEFAULTS.bridgeItems
-  if (
-    items <= 0 ||
-    walk.direction !== "both" ||
-    walk.predicates ||
-    walk.validBetween
-  )
+  if (items <= 0 || walk.direction !== "both" || walk.predicates)
     return Promise.resolve([])
   const seedSources = new Set(seeds.map((path) => sourceOf({ path })))
   const sources = [...CONNECTOR_MIRROR_ROOTS, AUTHORED].filter(
@@ -615,7 +545,6 @@ function bridgeDocuments(
       vector,
       terms: [],
       sources,
-      validAt: walk.validAt,
       chunksPerDocument: 1,
     }),
   ).then((hits) =>
@@ -731,11 +660,7 @@ function askFacts(
   question: string,
   nodes: readonly TraversalNode[],
   deadline: number,
-  meter: ModelMeter,
 ): Promise<DisagreementFacts> {
-  const calls = disagreementCalls(nodes.length)
-  meter.jevCalls += calls
-  if (calls > 0) meter.jevCandidates += nodes.length
   const facts = beforeDeadline(deadline, () =>
     askDisagreementFacts({
       question,
@@ -748,8 +673,8 @@ function askFacts(
 }
 
 /**
- * The out-relations of `nodes` that pass the time filter of the `walk`,
- * read before `deadline`. Each relation between two of the nodes is an
+ * The out-relations of `nodes`, read before `deadline`. No time filters
+ * them: each claim shows its `validFrom` and `validTo` (CTX-1710). Each relation between two of the nodes is an
  * out-relation of one of them, so fewer than two nodes need no read. The
  * caller awaits the result later, so a failure is not an unhandled
  * rejection until then.
@@ -758,21 +683,14 @@ function relationsBetween(
   store: KnowledgeStore,
   scope: KnowledgeReadScope,
   nodes: readonly TraversalNode[],
-  walk: Pick<WalkFilter, "validAt" | "validBetween">,
   deadline: number,
 ): Promise<FrontierRelation[]> {
   if (nodes.length < 2) return Promise.resolve([])
-  const { validAt, validBetween } = walk
   const relations = beforeDeadline(deadline, () =>
     store.readFrontier(
       scope,
       nodes.map(({ ref }) => ref),
-      validAt,
       "out",
-    ),
-  ).then((read) =>
-    read.filter(
-      ({ relation }) => !validBetween || overlaps(relation, validBetween),
     ),
   )
   relations.catch(() => {})
@@ -851,7 +769,7 @@ function relatedResult(node: TraversalNode): RelatedResult {
     kind: document.kind || null,
     source: sourceOf(document),
     ...(document.sourceType ? { sourceType: document.sourceType } : {}),
-    updatedAt: document.observedAt.toISOString(),
+    ...documentTimesOutput(document),
     ...(document.summary
       ? { summary: truncateText(document.summary, 200) }
       : {}),
@@ -908,7 +826,6 @@ async function expand(
     const relations = await store.readFrontier(
       scope,
       frontier.map((docKey) => ({ workspaceId, docKey })),
-      new Date(),
     )
     const next: string[] = []
     for (const docKey of frontier) {

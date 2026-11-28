@@ -9,7 +9,7 @@ import {
 import { JevError } from "../retrieval/jev/client.js"
 import { judgeLayer } from "../retrieval/jev/layer-judge.js"
 import type { CandidateMeta } from "../retrieval/jev/state.js"
-import { BudgetSpentError, type Failure, notePartial } from "./failure.js"
+import { BudgetSpentError } from "./failure.js"
 
 /*
  * The retrieval loop of ADR-068 decisions 2 and 3. Layer 0 judges the seed
@@ -94,21 +94,6 @@ export const ORCHESTRATOR_DEFAULTS = {
   scopedAt: 0.8,
 }
 
-/** The model calls of one retrieval, for the shadow log (no content). */
-export type ModelMeter = {
-  jevCalls: number
-  jevCandidates: number
-  embeddingCalls: number
-  /**
-   * The source and the code of the first error that the read turned into
-   * a partial answer (`notePartial`).
-   */
-  partialCause?: Failure
-}
-
-/** The candidates that one Jev call takes (the `judgeLayer` default). */
-const JEV_BATCH = 25
-
 /**
  * The `performance.now()` time at which a retrieval that starts now must
  * end, from `timeBudgetMs`. With no time budget, `Infinity`.
@@ -192,9 +177,9 @@ function jevMeta(document: KnowledgeDocument): CandidateMeta {
   return {
     status: document.status,
     sourceType: document.sourceType,
-    observedAt: document.observedAt.toISOString(),
-    validFrom: document.validFrom?.toISOString() ?? null,
-    validTo: document.validTo?.toISOString() ?? null,
+    createdAt: document.createdAt?.toISOString() ?? null,
+    updatedAt: document.updatedAt?.toISOString() ?? null,
+    expiresAt: document.expiresAt?.toISOString() ?? null,
     confidence: null,
   }
 }
@@ -214,11 +199,8 @@ export async function judge(
   question: string,
   intent: string,
   deadline: number,
-  meter: ModelMeter,
 ): Promise<Judgment[]> {
   if (inputs.length === 0) return []
-  meter.jevCalls += Math.ceil(inputs.length / JEV_BATCH)
-  meter.jevCandidates += inputs.length
   // The key first, so that the order mixes the Workspaces. The Workspace
   // keeps the id unique.
   const idOf = ({ ref }: JudgeInput) => `${ref.docKey} ${ref.workspaceId}`
@@ -227,7 +209,8 @@ export async function judge(
       question,
       intent,
       timeoutMs: callTimeLimitMs(deadline),
-      batchSize: JEV_BATCH,
+      // The candidates that one Jev call takes (the `judgeLayer` default).
+      batchSize: 25,
       candidates: inputs.map((input) => ({
         id: idOf(input),
         text: input.text,
@@ -285,10 +268,6 @@ export type WalkFilter = {
   minConfidence: number
   /** The relations of one frontier document that the loop follows. */
   maxFanOut: number
-  /** Only relations and documents valid at this time (the store filters). */
-  validAt: Date | null
-  /** Only relations and documents valid at some time in this window. */
-  validBetween?: { from: Date; to: Date }
 }
 
 type Traversal = {
@@ -333,7 +312,7 @@ export async function traverse(input: {
   intent: string
   vector: number[]
   seeds: readonly JudgeInput[]
-  /** The relations of the seeds (`readFrontier` at `walk.validAt`). */
+  /** The relations of the seeds (`readFrontier`). */
   seedRelations: Promise<FrontierRelation[]>
   /**
    * The documents that layer 1 adds with no relation, after the documents
@@ -342,7 +321,6 @@ export async function traverse(input: {
   bridge: Promise<Omit<JudgeInput, "text">[]>
   maxDepth: number
   walk: WalkFilter
-  meter: ModelMeter
   onLastLayer?: (
     judged: readonly TraversalNode[],
     pending: readonly TraversalNode[],
@@ -372,7 +350,6 @@ export async function traverse(input: {
     input.question,
     input.intent,
     deadline,
-    input.meter,
   ).then((judged) => {
     seeds.forEach((seed, index) => {
       seed.pAnswers = judged[index]?.pAnswers ?? 0
@@ -417,7 +394,7 @@ export async function traverse(input: {
       relations =
         depth < maxDepth
           ? beforeDeadline(deadline, () =>
-              input.store.readFrontier(input.scope, refs, input.walk.validAt),
+              input.store.readFrontier(input.scope, refs),
             )
           : Promise.resolve([])
       // Each await of `relations` comes later; until then, a failure must
@@ -474,7 +451,6 @@ export async function traverse(input: {
           input.question,
           input.intent,
           deadline,
-          input.meter,
         ),
         seedJudge,
       ])
@@ -490,7 +466,6 @@ export async function traverse(input: {
     await seedJudge
   } catch (error) {
     if (!isBudgetSpent(error, deadline)) throw error
-    notePartial(input.meter, error)
     partialReason = "total_timeout"
   }
   // The seeds come first, when Jev judged them (also before the end of the
@@ -538,17 +513,6 @@ type Candidate = Omit<JudgeInput, "text"> & {
 /** A document that a relation of the frontier reaches. */
 type Reached = Candidate & { parent: NonNullable<TraversalNode["parent"]> }
 
-/** True when the validity of a row overlaps the window (open ends count). */
-export function overlaps(
-  row: { validFrom: Date | null; validTo: Date | null },
-  window: { from: Date; to: Date },
-): boolean {
-  return (
-    (!row.validFrom || row.validFrom <= window.to) &&
-    (!row.validTo || row.validTo >= window.from)
-  )
-}
-
 /**
  * The new documents that the relations of a frontier reach. A document that
  * two relations reach keeps the one with the higher confidence. The
@@ -575,9 +539,6 @@ function layerCandidates(
       (walk.predicates
         ? !walk.predicates.has(predicate)
         : walk.skipUnlessNamed.has(predicate)) ||
-      (walk.validBetween &&
-        (!overlaps(relation, walk.validBetween) ||
-          !overlaps(neighbor, walk.validBetween))) ||
       visited.has(
         documentId({ workspaceId: item.workspaceId, docKey: neighbor.docKey }),
       )

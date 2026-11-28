@@ -38,6 +38,7 @@ import {
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import {
   deleteBranchHead,
+  getBranchHead,
   getKnowledgeState,
   listBranchHeads,
   readyKnowledgeHeads,
@@ -45,7 +46,10 @@ import {
 import { createLogger, withLogger } from "../observability/logger.js"
 import { textEmbeddingConfig } from "../retrieval/embeddings/textEmbeddings.js"
 import { renderGithubPullRequest } from "../services/github/pull-request-mirror/converter.js"
-import { renderLinearIssue } from "../services/linear/converter.js"
+import {
+  renderLinearEntity,
+  renderLinearIssue,
+} from "../services/linear/converter.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { shopIssue } from "../test/github-issue.js"
 import { Remote } from "../test/knowledge-remote.js"
@@ -369,20 +373,24 @@ async function viewOf(
 /**
  * The rows that the head of a Workspace shows, in the shape of the tables
  * before ADR-071: the file versions of the tree rows that hold a file, with
- * the `valid_from` of the tree row. Only the rows of the view count, so a
- * file version of another tree version is not in it.
+ * the times of the tree row. Only the rows of the view count, so a file
+ * version of another tree version is not in it.
  */
 async function viewRows(workspaceId: string): Promise<Record<Table, Row[]>> {
   const head = await headOf(workspaceId)
-  const view = `SELECT doc_key, version, valid_from FROM (
-      SELECT doc_key, kind, version, valid_from FROM trees
+  const view = `SELECT doc_key, version, created_at, updated_at, expires_at
+    FROM (
+      SELECT doc_key, kind, version, created_at, updated_at, expires_at
+      FROM trees
       WHERE org_id = {orgId:String} AND workspace_id = {workspaceId:String}
         AND branch = {branch:String} AND tree_version <= {treeVersion:UInt64}
       ORDER BY doc_key, tree_version DESC LIMIT 1 BY doc_key)
     WHERE kind = 'file'`
   const queries: Record<Table, string> = {
-    documents: `SELECT d.* EXCEPT (org_id, workspace_id, written_at, version),
-        v.valid_from AS valid_from
+    documents: `SELECT d.* EXCEPT (org_id, workspace_id, written_at, version,
+          valid_from, valid_to, created_at, updated_at, expires_at),
+        v.created_at AS created_at, v.updated_at AS updated_at,
+        v.expires_at AS expires_at
       FROM documents AS d INNER JOIN (${view}) AS v
         ON v.doc_key = d.doc_key AND v.version = d.version
       WHERE d.org_id = {orgId:String} AND d.workspace_id = {workspaceId:String}`,
@@ -400,7 +408,7 @@ async function viewRows(workspaceId: string): Promise<Record<Table, Row[]>> {
   for (const table of ["relations", "relations_in"] as const)
     queries[table] = `SELECT r.* EXCEPT (org_id, workspace_id, written_at,
         src_version, valid_from, valid_from_introduced),
-        if(r.valid_from_introduced, v.valid_from, r.valid_from) AS valid_from
+        if(r.valid_from_introduced, v.created_at, r.valid_from) AS valid_from
       FROM ${table} AS r INNER JOIN (${view}) AS v
         ON v.doc_key = r.src_doc AND v.version = r.src_version
       WHERE r.org_id = {orgId:String} AND r.workspace_id = {workspaceId:String}`
@@ -456,17 +464,20 @@ async function content(workspaceId: string, paths: string[]) {
   }
 }
 
-/** The `valid_from` of a row (UTC with no zone in JSON), as an ISO time. */
-function validFromAt(row: Row): string | null {
-  return row.valid_from === null
+/** A time column of a row (UTC with no zone in JSON), as an ISO time. */
+function timeAt(row: Row, column: string): string | null {
+  return row[column] === null || row[column] === undefined
     ? null
-    : new Date(`${String(row.valid_from)}Z`).toISOString()
+    : new Date(`${String(row[column])}Z`).toISOString()
 }
 
-/** The `valid_from` of each document with content, by path. */
-function validFromOf(rows: Awaited<ReturnType<typeof content>>) {
+/** A time column of each document with content, by path. */
+function timesOf(
+  rows: Awaited<ReturnType<typeof content>>,
+  column: "created_at" | "updated_at" | "expires_at",
+) {
   return Object.fromEntries(
-    rows.documents.map((row) => [String(row.doc_key), validFromAt(row)]),
+    rows.documents.map((row) => [String(row.doc_key), timeAt(row, column)]),
   )
 }
 
@@ -748,9 +759,10 @@ describe("projectKnowledgePlane", () => {
         expect(left[table], table).toEqual(right[table])
       // A document gets the time of the commit that introduced its file. A
       // change of the file keeps it; a rename is a new file. An image gets
-      // none. A mirror file gets the time of its source (CTX-1516).
+      // the Git times of its path too (CTX-1710). A mirror file gets the
+      // time of its source (CTX-1516).
       const time = (index: number) => Remote.timeOf(index).toISOString()
-      expect(validFromOf(right)).toEqual({
+      expect(timesOf(right, "created_at")).toEqual({
         "a.md": time(0),
         "notes/c.md": time(0),
         [historyPull.path]: "2026-08-30T10:00:00.000Z",
@@ -759,8 +771,14 @@ describe("projectKnowledgePlane", () => {
         "knowledge/services/api.md": time(1),
         "e.md": time(2),
         "g.md": time(4),
-        "img/d.png": null,
-        "img/unused.png": null,
+        "img/d.png": time(0),
+        "img/unused.png": time(0),
+      })
+      // The image bytes changed in the second commit.
+      expect(timesOf(right, "updated_at")).toMatchObject({
+        "img/d.png": time(1),
+        "img/unused.png": time(0),
+        "notes/c.md": time(2),
       })
       // A claim with no time of its own gets the same time.
       expect(
@@ -768,7 +786,7 @@ describe("projectKnowledgePlane", () => {
           .filter(
             (row) => row.src_doc === "a.md" && row.predicate === "FROM_SOURCE",
           )
-          .map(validFromAt),
+          .map((row) => timeAt(row, "valid_from")),
       ).toEqual([time(0)])
       // A removed file has a tombstone after the history. A link target with
       // no file has no row: it is `missing` when it is read (ADR-071
@@ -818,7 +836,7 @@ describe("projectKnowledgePlane", () => {
     }
   })
 
-  it("a run over several commits, forward or back, gives the valid_from of a full rebuild, also to a file that a commit removed and a later commit added again", async () => {
+  it("a run over several commits, forward or back, gives the times of a full rebuild, also to a file that a commit removed and a later commit added again", async () => {
     const remote = await Remote.create()
     try {
       const base = await remote.commit({ "x.md": "# X\n", "y.md": "# Y\n" })
@@ -839,9 +857,14 @@ describe("projectKnowledgePlane", () => {
       const paths = ["x.md", "y.md"]
       const left = await content(workspaceId, paths)
       expect(left).toEqual(await content(rebuilt, paths))
-      expect(validFromOf(left)).toEqual({
+      expect(timesOf(left, "created_at")).toEqual({
         "x.md": Remote.timeOf(2).toISOString(),
         "y.md": Remote.timeOf(0).toISOString(),
+      })
+      // An authored file was updated at its last commit (CTX-1710).
+      expect(timesOf(left, "updated_at")).toEqual({
+        "x.md": Remote.timeOf(2).toISOString(),
+        "y.md": Remote.timeOf(2).toISOString(),
       })
 
       // The tip goes back to `base`, where x.md has its first introducing
@@ -853,9 +876,48 @@ describe("projectKnowledgePlane", () => {
       await run(remote, back, base)
       const reset = await content(workspaceId, paths)
       expect(reset).toEqual(await content(back, paths))
-      expect(validFromOf(reset)).toEqual({
+      expect(timesOf(reset, "created_at")).toEqual({
         "x.md": Remote.timeOf(0).toISOString(),
         "y.md": Remote.timeOf(0).toISOString(),
+      })
+      expect(timesOf(reset, "updated_at")).toEqual({
+        "x.md": Remote.timeOf(0).toISOString(),
+        "y.md": Remote.timeOf(0).toISOString(),
+      })
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("an authored file that a merge changes was updated at the merge, in a delta and in a full rebuild (CTX-1710)", async () => {
+    const remote = await Remote.create()
+    try {
+      await remote.commit({ "a.md": "# A\n\nOne.\n", "b.md": "# B\n" })
+      remote.git("checkout", "-q", "-b", "side")
+      await remote.commit({ "a.md": "# A\n\nSide.\n" })
+      remote.git("checkout", "-q", "main")
+      const base = await remote.commit({ "a.md": "# A\n\nMain.\n" })
+      const workspaceId = await newWorkspace()
+      await run(remote, workspaceId, base)
+      // The merge conflicts on a.md. Its resolution is content that no
+      // other commit has, so only the merge changed it.
+      try {
+        remote.git("merge", "-q", "--no-ff", "side", "-m", "merge")
+      } catch {
+        // The conflict stops the merge; the next commit resolves it.
+      }
+      const tip = await remote.commit({ "a.md": "# A\n\nBoth.\n" })
+      expect(await run(remote, workspaceId, tip)).toMatchObject({
+        mode: "delta",
+      })
+      const rebuilt = await newWorkspace()
+      await run(remote, rebuilt, tip)
+      const paths = ["a.md", "b.md"]
+      const delta = await content(workspaceId, paths)
+      expect(delta).toEqual(await content(rebuilt, paths))
+      expect(timesOf(delta, "updated_at")).toEqual({
+        "a.md": Remote.timeOf(3).toISOString(),
+        "b.md": Remote.timeOf(0).toISOString(),
       })
     } finally {
       await remote.remove()
@@ -1685,6 +1747,93 @@ describe("reference keys (CTX-1400)", () => {
   })
 })
 
+describe("Linear issue links by id (CTX-1716)", () => {
+  const label = renderLinearEntity({
+    directory: "labels",
+    type: "issue_label",
+    id: "label-uuid-1",
+    title: "Bug",
+  })
+  const parent = linearIssue("ENG-1")
+  /** A sub-issue of ENG-1 with the label, a label, a project and a team that have no file. */
+  const labeled = (identifier: string) =>
+    renderLinearIssue({
+      id: `issue-${identifier}`,
+      identifier,
+      title: `Issue ${identifier}`,
+      url: `https://linear.app/acme/issue/${identifier}/issue`,
+      priorityLabel: "No priority",
+      teamId: "team-uuid-missing",
+      projectId: "project-uuid-missing",
+      parent: "ENG-1",
+      parentId: "issue-ENG-1",
+      labels: [
+        { id: "label-uuid-1", name: "Bug" },
+        { id: "label-uuid-missing", name: "Customer" },
+      ],
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+      completedAt: null,
+      canceledAt: null,
+      comments: [],
+      attachments: [],
+    })
+  const two = labeled("ENG-2")
+  const three = labeled("ENG-3")
+  const linked = (direction: string, path: string, predicate = "PART_OF") => ({
+    direction,
+    predicate,
+    neighbor: path,
+    status: "active",
+  })
+
+  it("each issue HAS_LABEL its label and is PART_OF its parent issue, both read from either end, and an id with no file is no relation", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [label.path]: label.content,
+          [parent.path]: parent.content,
+          [two.path]: two.content,
+          [three.path]: three.content,
+        }),
+      )
+      const byPath = (a: { neighbor: string }, b: { neighbor: string }) =>
+        a.neighbor.localeCompare(b.neighbor)
+      expect(await frontierOf(workspaceId, label.path)).toEqual(
+        [
+          linked("in", two.path, "HAS_LABEL"),
+          linked("in", three.path, "HAS_LABEL"),
+        ].sort(byPath),
+      )
+      expect(await frontierOf(workspaceId, parent.path)).toEqual(
+        [linked("in", two.path), linked("in", three.path)].sort(byPath),
+      )
+      // The label, the project and the team with no file give no `missing`
+      // neighbor, no broken link and no relation in the graph view.
+      expect(await frontierOf(workspaceId, two.path)).toEqual([
+        linked("out", label.path, "HAS_LABEL"),
+        linked("out", parent.path),
+      ])
+      const scope = await viewOf(workspaceId)
+      expect(await store.listUnresolvedReferences(scope)).toEqual([])
+      expect(
+        (await store.readGraph(scope, 1000)).relations
+          .filter((relation) => relation.srcDoc === key(workspaceId, two.path))
+          .map((relation) => relation.dstDoc)
+          .sort(),
+      ).toEqual(
+        [key(workspaceId, label.path), key(workspaceId, parent.path)].sort(),
+      )
+    } finally {
+      await remote.remove()
+    }
+  })
+})
+
 describe("issue mentions (CTX-1502)", () => {
   /** A unit that the extract wrote for acme/shop, with its name. */
   const named = (kind: string, name: string, root?: string) =>
@@ -2471,7 +2620,7 @@ describe("branches (ADR-071)", () => {
   })
 })
 
-describe("the source time of a file (CTX-1516)", () => {
+describe("the times of a file (CTX-1516, CTX-1710)", () => {
   // One commit, as a snapshot context repo has: each file is introduced at
   // Remote.timeOf(0), 2026-01-01. Only a file with no time of its own takes
   // that time.
@@ -2513,65 +2662,76 @@ describe("the source time of a file (CTX-1516)", () => {
   // The issue names the source file of acme/shop, which has no row.
   const paths = [...Object.keys(files), SHOP_SOURCE.path]
 
-  async function frontierAt(workspaceId: string, path: string, at: string) {
-    const relations = await store.readFrontier(
-      await viewOf(workspaceId),
-      [{ workspaceId, docKey: key(workspaceId, path) }],
-      new Date(at),
-    )
+  /** The relations of a document with their validFrom, FROM_SOURCE out. */
+  async function frontierOf(workspaceId: string, path: string) {
+    const relations = await store.readFrontier(await viewOf(workspaceId), [
+      { workspaceId, docKey: key(workspaceId, path) },
+    ])
     return relations
       .filter(({ relation }) => relation.predicate !== "FROM_SOURCE")
       .map(({ direction, relation, neighbor }) => [
         direction,
         relation.predicate,
         neighbor?.path,
+        relation.validFrom?.toISOString() ?? null,
       ])
   }
 
-  it("a document is valid from the time of its source, and a time question with validAt finds it", async () => {
+  it("a document has the times of its source, and updatedAfter finds what changed in the source (CTX-1710)", async () => {
     const remote = await Remote.create()
     try {
       const workspaceId = await newWorkspace()
       await run(remote, workspaceId, await remote.commit(files))
-      expect(validFromOf(await content(workspaceId, paths))).toEqual({
+      const rows = await content(workspaceId, paths)
+      expect(timesOf(rows, "created_at")).toEqual({
         [pull.path]: "2020-05-20T10:00:00.000Z",
         [issue.path]: "2020-05-01T00:00:00.000Z",
         [decision.path]: "2019-01-18T00:00:00.000Z",
         [plain.path]: Remote.timeOf(0).toISOString(),
       })
+      // A mirror file was updated when its source changed; an authored file
+      // at its last commit. The projection time is not a time of a document.
+      expect(timesOf(rows, "updated_at")).toEqual({
+        [pull.path]: MERGED_AT,
+        [issue.path]: "2026-09-01T00:00:00.000Z",
+        [decision.path]: Remote.timeOf(0).toISOString(),
+        [plain.path]: Remote.timeOf(0).toISOString(),
+      })
 
-      // Before the ingest date, the search finds the sources of that time,
-      // and not the file with no time of its own.
+      // The projection ran now, but only the two sources changed after
+      // August 2026.
       const found = await store.search(await viewOf(workspaceId), {
         vector: vectorOf("resize"),
         terms: ["checkout", "Resize", "timeout"],
         chunksPerDocument: 1,
-        validAt: new Date("2020-05-25T00:00:00Z"),
+        updatedAfter: new Date("2026-08-01T00:00:00Z"),
       })
       expect(found.map((hit) => hit.document.path).sort()).toEqual(
-        [decision.path, issue.path, pull.path].sort(),
+        [issue.path, pull.path].sort(),
+      )
+      expect(
+        found.map(({ document }) => [
+          document.path,
+          document.createdAt?.toISOString(),
+          document.updatedAt?.toISOString(),
+        ]),
+      ).toEqual(
+        expect.arrayContaining([
+          [issue.path, "2020-05-01T00:00:00.000Z", "2026-09-01T00:00:00.000Z"],
+          [pull.path, "2020-05-20T10:00:00.000Z", MERGED_AT],
+        ]),
       )
 
-      // A claim with no time of its own is valid from the Date of its
-      // decision; its neighbor from the creation of the issue.
-      expect(
-        await frontierAt(workspaceId, decision.path, "2019-06-01T00:00:00Z"),
-      ).toEqual([])
-      expect(
-        await frontierAt(workspaceId, decision.path, "2020-05-25T00:00:00Z"),
-      ).toEqual([["out", "INFLUENCES", issue.path]])
-      // The pull request that closed the issue is linked from the close.
-      expect(
-        await frontierAt(workspaceId, issue.path, "2020-05-25T00:00:00Z"),
-      ).toEqual([["in", "INFLUENCES", decision.path]])
-      expect(
-        (
-          await frontierAt(workspaceId, issue.path, "2020-07-01T00:00:00Z")
-        ).sort(),
-      ).toEqual(
+      // A claim with no time of its own holds from the Date of its
+      // decision. The pull request that closed the issue is linked from the
+      // close. No time filters the relations.
+      expect(await frontierOf(workspaceId, decision.path)).toEqual([
+        ["out", "INFLUENCES", issue.path, "2019-01-18T00:00:00.000Z"],
+      ])
+      expect((await frontierOf(workspaceId, issue.path)).sort()).toEqual(
         [
-          ["in", "INFLUENCES", decision.path],
-          ["out", "LINKS_TO", pull.path],
+          ["in", "INFLUENCES", decision.path, "2019-01-18T00:00:00.000Z"],
+          ["out", "LINKS_TO", pull.path, "2020-06-01T00:00:00.000Z"],
         ].sort(),
       )
     } finally {
@@ -2605,24 +2765,22 @@ describe("the source time of a file (CTX-1516)", () => {
           [canceled.path]: canceled.content,
         }),
       )
-      const linksAt = async (path: string, at: string) =>
-        (await frontierAt(workspaceId, path, at)).filter(
+      const linksOf = async (path: string) =>
+        (await frontierOf(workspaceId, path)).filter(
           ([direction]) => direction === "out",
         )
-      expect(await linksAt(done.path, "2026-03-01T00:00:00Z")).toEqual([])
-      expect(await linksAt(done.path, "2026-03-11T00:00:00Z")).toEqual([
-        ["out", "LINKS_TO", pull.path],
+      expect(await linksOf(done.path)).toEqual([
+        ["out", "LINKS_TO", pull.path, "2026-03-10T12:00:00.000Z"],
       ])
-      expect(await linksAt(canceled.path, "2026-04-01T00:00:00Z")).toEqual([])
-      expect(await linksAt(canceled.path, "2026-04-11T00:00:00Z")).toEqual([
-        ["out", "LINKS_TO", pull.path],
+      expect(await linksOf(canceled.path)).toEqual([
+        ["out", "LINKS_TO", pull.path, "2026-04-10T12:00:00.000Z"],
       ])
     } finally {
       await remote.remove()
     }
   })
 
-  it("a delta that uses a stored file version gives the source time of a full rebuild", async () => {
+  it("a delta that uses a stored file version gives the times of a full rebuild", async () => {
     const remote = await Remote.create()
     try {
       const workspaceId = await newWorkspace()
@@ -2639,7 +2797,258 @@ describe("the source time of a file (CTX-1516)", () => {
       await run(remote, rebuilt, tip)
       const delta = await content(workspaceId, paths)
       expect(delta).toEqual(await content(rebuilt, paths))
-      expect(validFromOf(delta)[issue.path]).toBe("2020-05-01T00:00:00.000Z")
+      expect(timesOf(delta, "created_at")[issue.path]).toBe(
+        "2020-05-01T00:00:00.000Z",
+      )
+      expect(timesOf(delta, "updated_at")[issue.path]).toBe(
+        "2026-09-01T00:00:00.000Z",
+      )
+    } finally {
+      await remote.remove()
+    }
+  })
+})
+
+describe("case duplicates (CTX-1697)", () => {
+  const shown = "knowledge/services/Billing.md"
+  const other = "knowledge/services/billing.md"
+  const guide = "knowledge/guides/deploy.md"
+
+  /**
+   * The search hits for the word `invoice` of the copies of the billing
+   * file: the vector search also finds the other files.
+   */
+  async function invoiceHits(workspaceId: string, branch?: string) {
+    const hits = await store.search(await viewOf(workspaceId, branch), {
+      vector: vectorOf("invoice"),
+      terms: ["invoice"],
+      chunksPerDocument: 2,
+    })
+    return hits
+      .map((hit) => hit.document.path)
+      .filter((path) => path.startsWith("knowledge/services/"))
+  }
+
+  /** Each relation of the frontier of `path`, with the neighbor. */
+  async function related(workspaceId: string, path: string) {
+    return (
+      await store.readFrontier(await viewOf(workspaceId), [
+        { workspaceId, docKey: key(workspaceId, path) },
+      ])
+    ).map(({ direction, relation, neighbor }) => [
+      direction,
+      relation.predicate,
+      neighbor.path,
+      neighbor.status,
+    ])
+  }
+
+  it("a read shows one copy of paths that differ only in case: the copy that Git changed last", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [other]: "# Billing\n\nThe old invoice rules.\n",
+          [guide]:
+            "# Deploy\n\nDeploy [billing](../services/Billing.md) after [it](../services/billing.md).\n",
+        }),
+      )
+      expect((await headOf(workspaceId)).caseDuplicateRows).toBe(0)
+      // A person commits the mixed-case copy one day later.
+      const added = await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [shown]: "# Billing\n\nThe new invoice rules.\n",
+        }),
+      )
+      expect(added).toMatchObject({ mode: "delta", caseDuplicates: 1 })
+      expect((await headOf(workspaceId)).caseDuplicateRows).toBe(1)
+      expect(
+        await getBranchHead({
+          orgId,
+          workspaceId,
+          branch: (await headOf(workspaceId)).branch,
+        }),
+      ).toMatchObject({ caseDuplicates: 1 })
+
+      expect(await invoiceHits(workspaceId)).toEqual([shown])
+      // Both links of the guide go to the copy that the read shows.
+      expect(await related(workspaceId, guide)).toEqual([
+        ["out", "LINKS_TO", shown, "active"],
+      ])
+      expect(await related(workspaceId, shown)).toEqual([
+        ["in", "LINKS_TO", guide, "active"],
+      ])
+      // The hidden copy reads as the copy that the read shows.
+      expect(await related(workspaceId, other)).toEqual([
+        ["in", "LINKS_TO", guide, "active"],
+      ])
+      const [document] = await store.readDocuments(await viewOf(workspaceId), [
+        { workspaceId, docKey: key(workspaceId, other) },
+      ])
+      expect(document?.document.path).toBe(shown)
+      const graph = await store.readGraph(await viewOf(workspaceId), 100)
+      expect(graph.documents.map((row) => row.path).sort()).toEqual([
+        guide,
+        shown,
+      ])
+      expect(graph.relations.map((row) => row.dstDoc)).toEqual([
+        key(workspaceId, shown),
+      ])
+      expect(
+        (await store.listDocumentStatuses(await viewOf(workspaceId))).map(
+          (row) => row.status,
+        ),
+      ).toEqual(["active", "active"])
+
+      // An edit of the lowercase copy makes it the copy that Git changed last.
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [other]: "# Billing\n\nThe newest invoice rules.\n",
+        }),
+      )
+      expect(await invoiceHits(workspaceId)).toEqual([other])
+      expect(await related(workspaceId, guide)).toEqual([
+        ["out", "LINKS_TO", other, "active"],
+      ])
+
+      // A repair removes the mixed-case copy. Its tombstone keeps the fold,
+      // so the link to its path still goes to the file.
+      const repaired = await run(
+        remote,
+        workspaceId,
+        await remote.commit({ [shown]: null }),
+      )
+      expect(repaired).toMatchObject({ caseDuplicates: 0 })
+      // The tombstone keeps the fold of the reads, but the tip has no hidden
+      // copy: the tip check queues no repair.
+      expect(
+        await getBranchHead({
+          orgId,
+          workspaceId,
+          branch: (await headOf(workspaceId)).branch,
+        }),
+      ).toMatchObject({ caseDuplicateRows: 1, caseDuplicates: 0 })
+      expect(await invoiceHits(workspaceId)).toEqual([other])
+      expect(await related(workspaceId, guide)).toEqual([
+        ["out", "LINKS_TO", other, "active"],
+      ])
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a change and its revert between two runs still make the copy the one that Git changed last", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const old = "# Billing\n\nThe old invoice rules.\n"
+      await remote.commit({ [other]: old })
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [shown]: "# Billing\n\nThe new invoice rules.\n",
+        }),
+      )
+      expect(await invoiceHits(workspaceId)).toEqual([shown])
+      // Two commits change the lowercase copy and change it back: the diff
+      // of the next run does not hold it.
+      await remote.commit({ [other]: "# Billing\n\nA draft.\n" })
+      await run(remote, workspaceId, await remote.commit({ [other]: old }))
+      expect(await invoiceHits(workspaceId)).toEqual([other])
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a file that is not Markdown shows the copy that Git changed last too", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "knowledge/services/billing.html":
+            "<html><body><p>The old invoice rules.</p></body></html>",
+        }),
+      )
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          "knowledge/services/Billing.html":
+            "<html><body><p>The new invoice rules.</p></body></html>",
+        }),
+      )
+      expect(await invoiceHits(workspaceId)).toEqual([
+        "knowledge/services/Billing.html",
+      ])
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("the view of a branch shows the copy of the default branch when the default branch changed it after the branch", async () => {
+    const remote = await Remote.create()
+    try {
+      const base = await remote.commit({
+        [other]: "# Billing\n\nThe old invoice rules.\n",
+      })
+      const workspaceId = await newWorkspace()
+      await run(remote, workspaceId, base)
+      remote.git("checkout", "-q", "-f", "-b", "feature")
+      const branchTip = await remote.commit({
+        [shown]: "# Billing\n\nThe branch invoice rules.\n",
+      })
+      await run(remote, workspaceId, branchTip, {
+        overlay: { branch: "feature", defaultTip: base },
+      })
+      expect(await invoiceHits(workspaceId, "feature")).toEqual([shown])
+      // The default branch changes its copy after the commit of the branch.
+      remote.git("checkout", "-q", "-f", "main")
+      const mainTip = await remote.commit({
+        [other]: "# Billing\n\nThe newest invoice rules.\n",
+      })
+      await run(remote, workspaceId, mainTip)
+      expect(await invoiceHits(workspaceId, "feature")).toEqual([other])
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a full rebuild shows the same copy as the deltas, and the view of a branch folds too", async () => {
+    const remote = await Remote.create()
+    try {
+      await remote.commit({ [other]: "# Billing\n\nThe old invoice rules.\n" })
+      const tip = await remote.commit({
+        [shown]: "# Billing\n\nThe new invoice rules.\n",
+      })
+      const workspaceId = await newWorkspace()
+      expect(await run(remote, workspaceId, tip)).toMatchObject({
+        mode: "full",
+        caseDuplicates: 1,
+      })
+      expect(await invoiceHits(workspaceId)).toEqual([shown])
+
+      remote.git("checkout", "-q", "-f", "-b", "feature")
+      const branchTip = await remote.commit({
+        "knowledge/services/BILLING.md":
+          "# Billing\n\nThe branch invoice rules.\n",
+      })
+      await run(remote, workspaceId, branchTip, {
+        overlay: { branch: "feature", defaultTip: tip },
+      })
+      expect(await invoiceHits(workspaceId, "feature")).toEqual([
+        "knowledge/services/BILLING.md",
+      ])
     } finally {
       await remote.remove()
     }

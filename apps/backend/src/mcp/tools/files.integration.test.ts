@@ -468,7 +468,11 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       expect(result.structuredContent).toEqual({
         ref: "knowledge/services/payments-api.md",
         served: { branch: "main", sha: sha1 },
-        frontMatter: { source: "authored", updatedAt: expect.any(String) },
+        frontMatter: {
+          source: "authored",
+          createdAt: null,
+          updatedAt: expect.any(String),
+        },
         content: "# Payments API\n\nOwns card charges.\nCalls the ledger.",
         startLine: 1,
         endLine: 4,
@@ -480,6 +484,16 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       const attributes = spans.spanNamed("mcp.tool read_file")?.attributes
       expect(attributes?.["ctxpipe.mcp.result.count"]).toBe(1)
       expect(attributes?.["ctxpipe.mcp.args"]).toMatch(/(^|,)ref(,|$)/)
+    })
+
+    it("reads the unit of a path that differs only in case: the hydrate keeps one unit for both paths (CTX-1697)", async () => {
+      const result = await call("read_file", {
+        ref: "knowledge/services/Payments-API.md",
+      })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({
+        content: "# Payments API\n\nOwns card charges.\nCalls the ledger.",
+      })
     })
 
     it("reads a path with a colon as a unit when the part before the colon is not a handle", async () => {
@@ -683,6 +697,7 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
           kind: "Standard",
           title: "Rate limits",
           source: "authored",
+          createdAt: null,
           updatedAt: "2026-09-01T00:00:00.000Z",
           claims: [
             {

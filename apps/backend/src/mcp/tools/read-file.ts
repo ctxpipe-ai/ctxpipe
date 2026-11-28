@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm"
+import { and, eq, type SQL, sql } from "drizzle-orm"
 import { z } from "zod"
 
 import { withOrgDbContext } from "../../db/client.js"
@@ -8,6 +8,10 @@ import {
   workspaces,
 } from "../../db/schema/workspaces.js"
 import { fetchCheckoutFileBytes } from "../../domain/codeIngestion/codesearchClient.js"
+import {
+  foldedPathSql,
+  foldPath,
+} from "../../domain/workspaces/case-duplicates.js"
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { chunkKnowledgeBody } from "../../domain/workspaces/knowledge-chunks.js"
 import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
@@ -34,6 +38,8 @@ import {
 } from "../framework/org-code.js"
 import { formatRef, parseRef } from "../framework/refs.js"
 import {
+  documentTimesOutput,
+  documentTimesShape,
   excludeRepositoriesSchema,
   servedSchema,
   branchArgument,
@@ -57,7 +63,7 @@ const frontMatterSchema = z
     kind: z.string().optional(),
     title: z.string().optional(),
     source: z.string(),
-    updatedAt: z.string(),
+    ...documentTimesShape,
     claims: z
       .array(
         z.object({
@@ -73,7 +79,7 @@ const frontMatterSchema = z
     moreClaims: z.number().int().optional(),
   })
   .describe(
-    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, last update, and claims. Only on the page that starts at the body.",
+    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, times, and claims. Only on the page that starts at the body.",
   )
 type FrontMatter = z.infer<typeof frontMatterSchema>
 
@@ -82,7 +88,9 @@ function frontMatterOf(unit: {
   kind: string | null
   title: string | null
   source: string | null
-  updatedAt: Date
+  createdAt: Date | null
+  updatedAt: Date | null
+  expiresAt: Date | null
   claims: readonly HydrateClaim[]
 }): FrontMatter {
   const claims: NonNullable<FrontMatter["claims"]> = unit.claims
@@ -103,7 +111,7 @@ function frontMatterOf(unit: {
       ? { title: truncateText(unit.title, MAX_FRONT_MATTER_TEXT) }
       : {}),
     source: truncateText(unit.source ?? "authored", MAX_FRONT_MATTER_TEXT),
-    updatedAt: unit.updatedAt.toISOString(),
+    ...documentTimesOutput(unit),
     ...(claims.length ? { claims } : {}),
     ...(unit.claims.length > claims.length
       ? { moreClaims: unit.claims.length - claims.length }
@@ -128,32 +136,41 @@ async function readUnit(
   frontMatter: FrontMatter
 } | null> {
   return withOrgDbContext(org.id, async (db) => {
-    const [row] = await db
-      .select({
-        servingId: workspaceKnowledgeUnits.servingId,
-        body: workspaceKnowledgeUnits.body,
-        // The unit row belongs to the active projection. Its own
-        // `projection_sha` can be older after a partial hydrate.
-        sha: activeProjectionSha(),
-        kind: workspaceKnowledgeUnits.kind,
-        title: workspaceKnowledgeUnits.title,
-        source: workspaceKnowledgeUnits.source,
-        updatedAt: workspaceKnowledgeUnits.updatedAt,
-        claims: workspaceKnowledgeUnits.claims,
-      })
-      .from(workspaceKnowledgeUnits)
-      .innerJoin(
-        workspaces,
-        eq(workspaces.id, workspaceKnowledgeUnits.workspaceId),
-      )
-      .where(
-        and(
-          eq(workspaceKnowledgeUnits.orgId, org.id),
-          eq(workspaceKnowledgeUnits.workspaceId, workspace.id),
-          eq(workspaceKnowledgeUnits.path, path),
-        ),
-      )
-      .limit(1)
+    const unitAt = (match: SQL) =>
+      db
+        .select({
+          servingId: workspaceKnowledgeUnits.servingId,
+          body: workspaceKnowledgeUnits.body,
+          // The unit row belongs to the active projection. Its own
+          // `projection_sha` can be older after a partial hydrate.
+          sha: activeProjectionSha(),
+          kind: workspaceKnowledgeUnits.kind,
+          title: workspaceKnowledgeUnits.title,
+          source: workspaceKnowledgeUnits.source,
+          updatedAt: workspaceKnowledgeUnits.updatedAt,
+          claims: workspaceKnowledgeUnits.claims,
+        })
+        .from(workspaceKnowledgeUnits)
+        .innerJoin(
+          workspaces,
+          eq(workspaces.id, workspaceKnowledgeUnits.workspaceId),
+        )
+        .where(
+          and(
+            eq(workspaceKnowledgeUnits.orgId, org.id),
+            eq(workspaceKnowledgeUnits.workspaceId, workspace.id),
+            match,
+          ),
+        )
+        .limit(1)
+    // A path that differs from a unit only in case reads that unit: the
+    // hydrate keeps one unit for each folded path (CTX-1697).
+    const exact = await unitAt(eq(workspaceKnowledgeUnits.path, path))
+    const [row] = exact.length
+      ? exact
+      : await unitAt(
+          sql`${foldedPathSql(workspaceKnowledgeUnits.path)} = ${foldPath(path)}`,
+        )
     if (!row) return null
     const [first] = await db
       .select({ startLine: workspaceKnowledgeChunks.startLine })
@@ -176,7 +193,8 @@ async function readUnit(
       text: row.body,
       lineOffset,
       sha: row.sha,
-      frontMatter: frontMatterOf(row),
+      // The old stack gives no createdAt and no expiresAt.
+      frontMatter: frontMatterOf({ ...row, createdAt: null, expiresAt: null }),
     }
   })
 }
@@ -184,7 +202,7 @@ async function readUnit(
 /**
  * A unit of the Workspace Git at the SHA that the knowledge plane serves.
  * The text is the body without front matter, as on the old stack. The
- * `updatedAt` of the front matter comes from the plane (`readPlaneUnit`).
+ * times of the front matter come from the plane (`readPlaneUnit`).
  */
 async function readPlaneUnitFile(
   org: CallOrg,
@@ -199,7 +217,7 @@ async function readPlaneUnitFile(
     path,
   })
   if (!read) return null
-  const { unit, updatedAt, sha } = read
+  const { unit, times, sha } = read
   return {
     text: unit.body,
     lineOffset: (unit.bodyStartLine ?? 1) - 1,
@@ -208,7 +226,7 @@ async function readPlaneUnitFile(
       kind: unit.kind ?? null,
       title: unit.title,
       source: unit.source,
-      updatedAt,
+      ...times,
       claims: unit.claims,
     }),
   }

@@ -16,6 +16,7 @@ import {
   projectionFromWorkspace,
 } from "../../models/workspaces.js"
 import type { Reading } from "../../retrieval/jev/disagreement.js"
+import { foldedPathSql, foldPath } from "./case-duplicates.js"
 import {
   defaultCaps,
   type ExpandedNode,
@@ -48,7 +49,10 @@ export type RelatedResult = {
    * plane rows. Only the knowledge plane gives it.
    */
   sourceType?: string
-  updatedAt: string
+  /** The times of the result (CTX-1710), as ISO times. Null: unknown. */
+  createdAt: string | null
+  updatedAt: string | null
+  expiresAt?: string
   summary?: string
   score: number
   queryMatch?: number
@@ -165,12 +169,16 @@ async function resolveSeeds(
           eq(workspaceKnowledgeUnits.orgId, org.id),
           eq(workspaceKnowledgeUnits.workspaceId, workspaceId),
           sql`${activeProjectionSha()} = ${sha}`,
-          inArray(workspaceKnowledgeUnits.path, paths),
+          // A path that differs from a unit only in case names that unit:
+          // the hydrate keeps one unit for each folded path (CTX-1697).
+          inArray(foldedPathSql(workspaceKnowledgeUnits.path), [
+            ...new Set(paths.map(foldPath)),
+          ]),
         ),
       ),
   )
-  const found = new Set(rows.map((row) => row.path))
-  const unknown = paths.filter((path) => !found.has(path))
+  const found = new Set(rows.map((row) => foldPath(row.path)))
+  const unknown = paths.filter((path) => !found.has(foldPath(path)))
   if (unknown.length > 0) throw unknownRefError(unknown)
   return rows.map((row) => row.id)
 }
@@ -232,10 +240,7 @@ export async function rankWorkspaceRelated(
       ),
       minConfidence: input.minConfidence,
       maxFanOut: input.maxFanOut,
-      validAt: input.validBetween
-        ? undefined
-        : (input.validAt ?? now.toISOString()),
-      validBetween: input.validBetween,
+      validAt: now.toISOString(),
       caps: {
         ...caps,
         totalTimeoutMs: Math.max(0, Math.floor(deadline - performance.now())),
@@ -297,11 +302,7 @@ export async function rankWorkspaceRelated(
         excludeKinds: input.excludeKinds,
         includeSeeds: input.includeSeeds,
         limit: RANKED_LIMIT,
-        now: input.validAt ? new Date(input.validAt) : now,
-        validBetween: input.validBetween && {
-          from: new Date(input.validBetween.from),
-          to: new Date(input.validBetween.to),
-        },
+        now,
       },
     })
     return { expansion, ranked }
@@ -404,6 +405,8 @@ export async function rankWorkspaceRelated(
         title: unit.title,
         kind: result.kind,
         source: unit.source ?? "authored",
+        // The old stack gives no createdAt.
+        createdAt: null,
         updatedAt: unit.updatedAt.toISOString(),
         ...(node.summary ? { summary: truncateText(node.summary, 200) } : {}),
         score: round(result.score),
