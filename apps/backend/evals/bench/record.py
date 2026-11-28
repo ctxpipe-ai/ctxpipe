@@ -14,6 +14,7 @@ import hashlib
 import json
 import os
 import re
+import stat
 import subprocess
 import tempfile
 import time
@@ -82,10 +83,14 @@ def panel_judgment(task_dir, facts):
 
 def read_trial_json(path):
     """A JSON file of a trial folder, which the agent container can write:
-    never through a link, so that it cannot name a file of the host."""
+    only a regular file, never through a link (it could name a file of the
+    host) and never a FIFO (its open or read could wait forever)."""
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-    except (FileNotFoundError, OSError):
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except OSError:
+        return {}
+    if not stat.S_ISREG(os.fstat(fd).st_mode):
+        os.close(fd)
         return {}
     with os.fdopen(fd) as file:
         try:

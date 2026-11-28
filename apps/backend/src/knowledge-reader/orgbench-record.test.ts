@@ -28,7 +28,7 @@ const readTrialJson = (path: string) =>
   )
 
 describe("the recorder", () => {
-  it("reads facts.json of a trial, and nothing through a link", () => {
+  it("reads facts.json of a trial, and nothing through a link or a FIFO", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-record-"))
     writeFileSync(
       join(dir, "facts.json"),
@@ -36,6 +36,8 @@ describe("the recorder", () => {
     )
     writeFileSync(join(dir, "host.json"), JSON.stringify({ secret: "host" }))
     symlinkSync(join(dir, "host.json"), join(dir, "linked.json"))
+    // A FIFO would block a read: the recorder skips it.
+    execFileSync("mkfifo", [join(dir, "fifo.json")])
 
     expect(readTrialJson(join(dir, "facts.json"))).toEqual({
       needsPanel: true,
@@ -43,5 +45,6 @@ describe("the recorder", () => {
     })
     expect(readTrialJson(join(dir, "linked.json"))).toEqual({})
     expect(readTrialJson(join(dir, "missing.json"))).toEqual({})
+    expect(readTrialJson(join(dir, "fifo.json"))).toEqual({})
   })
 })
