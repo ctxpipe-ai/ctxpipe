@@ -69,12 +69,18 @@ auth_secret() {
 }
 
 # Runs a command in the folder $1 with only PATH, HOME and the values before
-# `--`: `backend_env DIR NAME=value... -- COMMAND...`. Builtins set the
+# `--`: `backend_env [--pid-file FILE] DIR NAME=value... -- COMMAND...`, and
+# writes the process id of the command to FILE. Builtins set the
 # values, so that no key is in the argument list of a process. No .env file
 # of a checkout reaches the command: bun runs with --no-env-file, which the
 # loader of the backend follows too, and migrate.ts reads the .env.local of
 # the working folder ($state).
 backend_env() {
+  local pid_file=""
+  if [ "$1" = --pid-file ]; then
+    pid_file="$2"
+    shift 2
+  fi
   (
     cd "$1"
     shift
@@ -86,6 +92,9 @@ backend_env() {
       shift
     done
     shift
+    # The id of this subshell, which exec gives to the command: the parent of
+    # a shell that the substitution execs (bash 3.2 has no BASHPID).
+    [ -z "$pid_file" ] || echo "$(exec sh -c 'echo "$PPID"')" >"$pid_file"
     exec "$@"
   )
 }
@@ -258,7 +267,7 @@ backend_start() {
   : >"$state/backend.log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
-  backend_env "$checkout/apps/backend" PORT="$port" LISTEN_HOST=127.0.0.1 \
+  backend_env --pid-file "$state/backend.pid" "$checkout/apps/backend" PORT="$port" LISTEN_HOST=127.0.0.1 \
     DATABASE_URL="$db_app/bench_run" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" \
     AUTH_BASE_URL="http://host.docker.internal:$port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
@@ -266,14 +275,15 @@ backend_start() {
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
     nohup bun --no-env-file src/server.ts >>"$state/backend.log" 2>&1 &
-  # $! is the shell of backend_env; the server is its child.
-  local shell=$! pid=""
+  # backend_env replaces the id of this script in the pid file with the id of
+  # the server.
+  local pid=""
   for _ in $(seq 1 50); do
-    pid="$(pgrep -P "$shell" | head -1)" && [ -n "$pid" ] && break
+    pid="$(cat "$state/backend.pid")"
+    [ -z "$pid" ] || [ "$pid" = "$$" ] || break
     sleep 0.1
   done
-  [ -n "$pid" ] || pid=$shell
-  echo "$pid" >"$state/backend.pid"
+  [ -n "$pid" ] && [ "$pid" != "$$" ] || fail "the backend of $checkout did not start: $state/backend.log"
   trap - EXIT
   state_set backend "$checkout"
   for _ in $(seq 1 90); do
