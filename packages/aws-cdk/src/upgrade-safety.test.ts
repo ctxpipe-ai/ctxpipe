@@ -284,6 +284,8 @@ describe("upgrade from the released construct", () => {
     const found = new Set(CASES.flatMap((upgradeCase) => upgrade(upgradeCase)))
 
     expect([...found].sort()).toEqual(Object.keys(EXPECTED_REPLACEMENTS).sort())
+    for (const [finding, reason] of Object.entries(EXPECTED_REPLACEMENTS))
+      expect(reason.trim(), `the reason of ${finding}`).not.toBe("")
   })
 
   it("finds a changed logical id of a resource that holds data", () => {
