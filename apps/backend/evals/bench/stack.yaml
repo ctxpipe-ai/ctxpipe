@@ -6,8 +6,9 @@
 #
 # Each service is in the profile bench (or hydrate), which stack.sh starts.
 # stack.sh gives the values: ORGBENCH_STACK_GIT (the folder of the mirror of
-# the context repo), and ORGBENCH_OTLP_CLIENT_ID and ORGBENCH_OTLP_CLIENT_SECRET
-# (the Access token telemetry-local of otel.ctxpipe.dev).
+# the context repo), ORGBENCH_STACK_OTEL (the folder of the span and log
+# files) and ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
+# the backend signs its codesearch tokens).
 name: ctxpipe-bench
 
 services:
@@ -55,20 +56,43 @@ services:
       - source: git-http
         target: /git-http.py
 
-  # Sends the spans and logs of the backend to HyperDX, as the environment
-  # local-bench, whatever the backend sets: the recorder reads them there
-  # (record.py). Only this container holds the Access token.
+  # Writes the spans and logs of the backend to files on the host
+  # ($ORGBENCH_STACK_OTEL): the recorder reads the runs of the environment
+  # local-bench there (record.py). No telemetry leaves the host.
   otel:
     extends: { file: ../../../../docker-compose.yml, service: otel-collector }
     profiles: [bench]
-    environment:
-      OTLP_CLIENT_ID: ${ORGBENCH_OTLP_CLIENT_ID:?}
-      OTLP_CLIENT_SECRET: ${ORGBENCH_OTLP_CLIENT_SECRET:?}
     ports: !override ["127.0.0.1:4360:4318"]
-    volumes: !reset []
+    volumes: !override
+      - ${ORGBENCH_STACK_OTEL:?}:/otel
     configs:
       - source: otel
         target: /etc/otelcol/config.yaml
+
+  # Codesearch (Zoekt and SCIP) for search_code and find_symbol, with the
+  # pins of the twin indexed once by stack.sh (index-repos.ts). It reads the
+  # repository rows of the hydrated database; each backend reads a copy of
+  # them (bench_run). The indexes stay in the volumes.
+  codesearch:
+    extends: { file: ../../../../docker-compose.yml, service: codesearch }
+    profiles: [bench]
+    environment:
+      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/ctxpipe
+      AUTH_SECRET: ${ORGBENCH_AUTH_SECRET:?}
+      # The repositories of the twin are public: no credential.
+      GITHUB_TOKEN: ""
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel:4318/v1/traces
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://otel:4318/v1/logs
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ""
+      OTEL_EXPORTER_OTLP_HEADERS: ""
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local-bench
+    depends_on: !override
+      postgres: { condition: service_healthy }
+    ports: !override ["127.0.0.1:7660:3001"]
+    volumes: !override
+      - zoekt-index:/data/zoekt-index
+      - repo-cache:/data/repo-cache
+      - indexer-cache:/data/indexer-cache
 
   # Only for the hydrate, while main writes the old graph store: the hydrate
   # of `../knowledge` waits for it. No reader of the CTX arm uses it (D5),
@@ -82,6 +106,9 @@ services:
 volumes:
   postgres:
   clickhouse:
+  zoekt-index:
+  repo-cache:
+  indexer-cache:
 
 configs:
   git-http:
@@ -144,25 +171,22 @@ configs:
               endpoint: 0.0.0.0:4318
       processors:
         batch: {}
-        # The environment of the recorder (record.py, --telemetry-env).
-        resource:
-          attributes:
-            - key: deployment.environment
-              value: local-bench
-              action: upsert
+      # One OTLP JSON message on each line. A file that is full moves to
+      # a backup beside it; the recorder reads each file.
       exporters:
-        otlphttp:
-          endpoint: https://otel.ctxpipe.dev
-          headers:
-            CF-Access-Client-Id: $${env:OTLP_CLIENT_ID}
-            CF-Access-Client-Secret: $${env:OTLP_CLIENT_SECRET}
+        file/traces:
+          path: /otel/traces.jsonl
+          rotation: { max_megabytes: 200, max_backups: 4 }
+        file/logs:
+          path: /otel/logs.jsonl
+          rotation: { max_megabytes: 200, max_backups: 4 }
       service:
         pipelines:
           traces:
             receivers: [otlp]
-            processors: [resource, batch]
-            exporters: [otlphttp]
+            processors: [batch]
+            exporters: [file/traces]
           logs:
             receivers: [otlp]
-            processors: [resource, batch]
-            exporters: [otlphttp]
+            processors: [batch]
+            exporters: [file/logs]

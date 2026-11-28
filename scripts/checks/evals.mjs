@@ -116,7 +116,8 @@ const stack = join(root, "apps/backend/evals/bench/stack.sh")
 // The `bench-smoke` prerequisite: the smoke tier has a verdict for the tool
 // surface of this checkout, or this host can run the tier. CI never runs it:
 // a paid run is only for an agent host. The tier runs on the bench stack,
-// which must be up and hydrated. The Harbor
+// which must be up, hydrated and indexed; the recorder reads the spans of
+// each run from the span files of the stack. The Harbor
 // environment gets exactly the hash-pinned packages of this checkout before
 // each run, because run.py gives it the keys.
 export function prepareSmoke() {
@@ -126,15 +127,6 @@ export function prepareSmoke() {
     throw new Error(
       `No smoke verdict for the tool surface ${hash.slice(0, 12)} of this checkout, and CI does not run the smoke tier. Run factory check on an agent host: the check runs the tier there (at most $3 of model spend, once for each tool surface).`,
     )
-  for (const variable of [
-    "HYPERDX_ACCESS_KEY",
-    "HYPERDX_CF_ACCESS_CLIENT_ID",
-    "HYPERDX_CF_ACCESS_CLIENT_SECRET",
-  ])
-    if (!process.env[variable])
-      throw new Error(
-        `The smoke tier needs ${variable}: the recorder reads the server spans of each run from HyperDX, and without them each run is invalid. Set the HyperDX values of an agent host (ops/observability/USING.md, "Agent hosts").`,
-      )
   const status = spawnSync(stack, ["status"], { encoding: "utf8" })
   if (status.error || status.status !== 0)
     throw new Error(
