@@ -96,6 +96,8 @@ describe("MCP request attribution", () => {
     })
 
     expect(response.status).toBe(200)
+    // evlog emits the request event of a streamed response when the stream ends.
+    await response.text()
     const serverSpan = spans.spanNamed("POST /mcp")
     expect(serverSpan?.attributes).toMatchObject({
       "ctxpipe.mcp.tool": "search_knowledge",
@@ -112,7 +114,6 @@ describe("MCP request attribution", () => {
       log: events[0],
     })
     expect(serialized).not.toContain(query)
-    await response.body?.cancel()
 
     expect(toolStarted).toBe(true)
 
