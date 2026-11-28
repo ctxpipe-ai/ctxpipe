@@ -15,7 +15,7 @@ import { readdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-const groups = [
+export const groups = [
   ["feature", "Features"],
   ["improvement", "Improvements"],
   ["fix", "Bug fixes"],
@@ -25,7 +25,7 @@ const groups = [
 export function parseKind(summary) {
   const kinds = groups.map(([kind]) => kind).join("|")
   // Only the blank lines before the summary go, so the tag starts the line.
-  const text = summary.replace(/^\s*\n/, "")
+  const text = summary.replace(/^(\r?\n)+/, "")
   const match = new RegExp(`^(${kinds})(!?): +(?=\\S)`).exec(text)
   if (!match) return null
   return { kind: match[1], breaking: match[2] === "!", text: text.slice(match[0].length) }
