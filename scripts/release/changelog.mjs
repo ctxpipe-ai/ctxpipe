@@ -44,8 +44,8 @@ function entry(prefix, text) {
 
 const changelogFunctions = {
   getReleaseLine(changeset, type) {
-    // The guard rejects a changeset with no kind. One that gets past it
-    // goes to "Other changes", so that it does not stop a release.
+    // When the guard does not stop a changeset with no kind, its entry goes
+    // to "Other changes", so that it does not stop a release.
     const parsed = parseKind(changeset.summary)
     const commit = changeset.commit ? `${changeset.commit.slice(0, 7)}: ` : ""
     if (!parsed) return entry(commit, changeset.summary)
