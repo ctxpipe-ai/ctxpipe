@@ -210,7 +210,7 @@ ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… CTXPIPE_AP
 | `holdout` | The holdout split; the report gives aggregates only | The non-inferiority guard |
 | `release` | Each split, also `sealed`; aggregates only | Claims and publication |
 
-The smoke list is `tasks` of the tier `smoke`. While it is `null`, the smoke tier takes the first 20 dev tasks by id: a placeholder until the first baseline exists. Then `python evals/bench/tiers.py pick-smoke <baseline run folder>` prints the dev tasks whose CTX score is in the 30–70% band, nearest to 50% first, for the list. It leaves out a claims task (T3, T4), because its reward needs the judge panel, which the smoke tier does not have. The tier sizes come from the variance of the first baseline (plan §5.1).
+The smoke list is `tasks` of the tier `smoke`. While it is `null`, the smoke tier takes the first 20 dev tasks by id: a placeholder until the first baseline exists. Then `python evals/bench/tiers.py pick-smoke <baseline run folder>` prints the dev tasks whose CTX score is in the 30–70% band, nearest to 50% first, for the list. A claims task (T3, T4) is not in the list, because its reward needs the judge panel, which the smoke tier does not have. The tier sizes come from the variance of the first baseline (plan §5.1).
 
 A tier with `aggregateOnly` (holdout, release) gives no result of a task: `report.json` has no task list, no runs table, and no per-task delta or stratum, and `run.py` prints no score of a run (plan §5.5).
 
