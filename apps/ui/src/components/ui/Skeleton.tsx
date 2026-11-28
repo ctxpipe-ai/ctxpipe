@@ -13,7 +13,7 @@ import {
   useSyncExternalStore,
 } from "react"
 
-import { buttonBoxClassName } from "@/components/ui/Button"
+import { controlBoxClassName } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -178,7 +178,7 @@ export function SkeletonButton(props: {
   return (
     <Skeleton
       className={cn(
-        buttonBoxClassName,
+        controlBoxClassName,
         "shrink-0 rounded-md border-transparent text-sm *:invisible",
         props.className,
       )}

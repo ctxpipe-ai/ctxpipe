@@ -229,7 +229,7 @@ export function WorkspacePane(props: {
           aria-label="Resize pane"
           className={cn(
             "absolute bottom-[20px] left-[0.5px] z-20 hidden w-3 -translate-x-1/2 cursor-col-resize border-0 bg-transparent p-0 lg:block",
-            leadTabSelected ? "top-[16px]" : "top-[calc(16px+37px)]",
+            leadTabSelected ? "top-[16px]" : "top-[calc(16px+36px)]",
             "after:pointer-events-none after:absolute after:inset-y-0 after:left-1/2 after:w-px after:-translate-x-1/2",
             "after:rounded-full after:bg-transparent after:transition-colors",
             "hover:after:bg-white/40 focus-visible:after:bg-white/40",
@@ -318,13 +318,12 @@ export function WorkspacePane(props: {
                     aria-label={title}
                     className={({ isSelected }) =>
                       cn(
-                        "max-w-[12rem] gap-1",
+                        "max-w-[12rem]",
                         newTabClassName,
                         isSelected
                           ? workspaceChromeTabClassName
                           : workspaceChromeTabIdleClassName,
                         focusVisibleClassName,
-                        "px-3",
                       )
                     }
                   >
@@ -336,9 +335,12 @@ export function WorkspacePane(props: {
                     >
                       {title}
                     </span>
+                    {/* The close target takes the place of a trailing icon of
+                        the tab box: one line high, with the small X in it. */}
                     <span
                       aria-hidden
-                      className="rounded-md p-0.5 hover:bg-zinc-700"
+                      data-slot="icon"
+                      className="inline-flex items-center justify-center rounded-md hover:bg-zinc-700"
                       onPointerDown={(event) => {
                         event.preventDefault()
                         event.stopPropagation()
@@ -354,7 +356,7 @@ export function WorkspacePane(props: {
                 )
               })}
             </TabList>
-            <div className="flex shrink-0 items-end gap-1">
+            <div className="flex shrink-0 items-center gap-1">
               {/* The conversation header has the CTA actions. The pane
                   shows them only when the conversation column is hidden: below
                   `lg` with the pane open, or when the pane is maximized. */}
@@ -371,7 +373,7 @@ export function WorkspacePane(props: {
               <HeaderIcon
                 label={props.maximized ? "Show conversation" : "Maximize pane"}
                 icon={
-                  <span className="relative size-4">
+                  <span className="relative size-full">
                     <IconArrowsDiagonal2
                       className={cn(
                         "absolute inset-0 transition-[opacity,scale] duration-100 ease-out",
@@ -718,12 +720,17 @@ function PaneIconTab(props: {
   )
 }
 
-/** Shows a pulse dot on the icon while the work behind it runs. */
+/**
+ * The icon of a pane tab. The tab box gives it the size of an icon
+ * (`data-slot="icon"`). It shows a pulse dot on the icon while the work behind
+ * it runs.
+ */
 function PaneIcon(props: { icon: ReactNode; busy?: boolean; title?: string }) {
   return (
     <span
       title={props.title}
-      className="relative inline-flex size-4 items-center justify-center [&_svg]:size-4 [&_svg]:stroke-[1.6]"
+      data-slot="icon"
+      className="relative inline-flex items-center justify-center [&_svg]:size-full [&_svg]:stroke-[1.6]"
     >
       {props.icon}
       {props.busy ? (
@@ -770,12 +777,11 @@ export function WorkspacePaneTriggers(props: {
         Files is the knowledge repository. Graph shows how its files link.
       </OnboardingHint>
       {/* Hide pane mounts the triggers. They fade in, so the user sees where the pane went. */}
+      {/* The triggers sit in the tab row of the conversation, so they do
+          not take the 1px overlap of a tab row again. */}
       <div
         ref={stripRef}
-        className={cn(
-          workspaceChromeTabStripClassName,
-          "animate-in fade-in duration-100 ease-out",
-        )}
+        className="flex items-center gap-1 animate-in fade-in duration-100 ease-out"
       >
         {toolTabs.map((tab) => (
           <HeaderIcon

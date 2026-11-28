@@ -1,9 +1,9 @@
 import { IconChevronDown } from "@tabler/icons-react"
 import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { Button as RACButton } from "react-aria-components"
 
 import { useSelectNav } from "@/components/ShellLayoutContext"
+import { Button } from "@/components/ui/Button"
 import { Menu, MenuItem, MenuTrigger } from "@/components/ui/Menu"
 import { chatDraftKey } from "@/features/chat/chat-draft"
 import { MessageInputBox } from "@/features/chat/MessageInputBox"
@@ -11,8 +11,6 @@ import { workspaceDetailOptions } from "@/features/workspaces/queries"
 import { openWorkspaceConversation } from "@/features/workspaces/start-workspace-conversation-ui"
 import type { Workspace } from "@/features/workspaces/types"
 import { workspaceSuggestions } from "@/features/workspaces/workspace-suggestions"
-import { focusVisibleClassName } from "@/lib/focus-styles"
-import { cn } from "@/lib/utils"
 
 import { ShowNoticesButton } from "./HomeNotices"
 
@@ -59,17 +57,17 @@ export function HomeComposer(props: {
           placement="bottom start"
           popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
         >
-          <RACButton
-            className={cn(
-              "inline-flex items-center gap-1 rounded-md bg-transparent px-0 py-1 text-sm text-muted-foreground",
-              "hover:text-foreground",
-              focusVisibleClassName,
-            )}
+          {/* The negative margin (the 1px border and --px) puts the label on
+              the text column of the composer below: the hover wash goes out
+              past the column, and the label does not move in. */}
+          <Button
+            variant="quiet"
+            className="-ml-[calc(var(--px)+1px)] aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
             aria-label="Select workspace"
           >
             {selected?.displayName ?? "Workspace"}
-            <IconChevronDown aria-hidden className="size-4" />
-          </RACButton>
+            <IconChevronDown aria-hidden />
+          </Button>
           <Menu aria-label="Workspaces" className="rounded-md">
             {workspaces.map((workspace) => (
               <MenuItem

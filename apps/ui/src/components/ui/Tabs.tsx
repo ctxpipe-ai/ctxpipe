@@ -15,6 +15,7 @@ import {
 } from "react-aria-components"
 import { tv } from "tailwind-variants"
 
+import { controlBoxClassName } from "@/components/ui/Button"
 import { focusRing } from "@/lib/react-aria-utils"
 
 const tabsStyles = tv({
@@ -43,8 +44,11 @@ export function Tabs(props: TabsProps) {
   )
 }
 
+// The track of the segmented control. Its 1px border and 4px padding make the
+// track as high as a default button: 1 + 4 + 26 + 4 + 1 = 36px at text-sm.
+// The padding also gives room for the focus ring of a tab.
 const tabListStyles = tv({
-  base: "flex max-w-full p-1 -m-1 overflow-x-auto overflow-y-clip [scrollbar-width:none]",
+  base: "flex max-w-full p-1 rounded-md border border-transparent bg-zinc-800 overflow-x-auto overflow-y-clip [scrollbar-width:none]",
   variants: {
     orientation: {
       horizontal: "flex-row",
@@ -54,8 +58,8 @@ const tabListStyles = tv({
 })
 
 /**
- * The row of `Tab` items of `Tabs`. It scrolls sideways when the tabs do not
- * fit.
+ * The track of `Tab` items of `Tabs`, a segmented control. It scrolls sideways
+ * when the tabs do not fit.
  */
 export function TabList<T extends object>(props: TabListProps<T>) {
   return (
@@ -68,9 +72,16 @@ export function TabList<T extends object>(props: TabListProps<T>) {
   )
 }
 
+// A tab has the box of the house button with no border. --py is 4px less than
+// in a button, so that the track padding and the tab make the height of one
+// button, and the label sits as far from the track edge as a button label
+// from its button edge (1 + 4 + 8 = 13px).
 const tabProps = tv({
   extend: focusRing,
-  base: "group relative flex items-center cursor-default rounded-md px-3 py-1.5 text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+  base: [
+    controlBoxClassName,
+    "[--py:calc(0.5em-0.25rem)] border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+  ],
   variants: {
     isDisabled: {
       true: "text-neutral-200 dark:text-neutral-600 forced-colors:text-[GrayText] selected:text-white dark:selected:text-neutral-500 forced-colors:selected:text-[HighlightText] selected:bg-neutral-200 dark:selected:bg-neutral-600 forced-colors:selected:bg-[GrayText]",

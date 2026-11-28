@@ -186,6 +186,36 @@ export const DrawerOpenDimsOverlays = meta.story({
   },
 })
 
+/**
+ * Graph canvas of the knowledge graph, where a user finds a node by name: the
+ * user typed "service" in the search, and the list under it offers Focus 2
+ * results above the two matching nodes. The play checks that Focus is a house
+ * button and that its label starts at the same x as the node names below it.
+ */
+export const SearchFocusesMatches = meta.story({
+  // The WebGL canvas draws a new frame at each shot, and the cluster labels
+  // of Cosmograph move with it. The capture hides both.
+  parameters: {
+    visual: { masks: ["canvas", ".css-label--labels-container"] },
+  },
+  play: async ({ canvasElement }) => {
+    const canvas = within(canvasElement)
+    await waitForGraphReady(canvasElement)
+    await userEvent.type(canvas.getByLabelText("Search nodes"), "service")
+    const focus = await canvas.findByRole("button", { name: "Focus 2 results" })
+    const match = canvas.getByText("Public API")
+    await document.fonts.ready
+    // A house button sizes itself from its text: 36px at text-sm.
+    expect(focus.getBoundingClientRect().height).toBe(36)
+    const textLeft = (element: Element) => {
+      const range = document.createRange()
+      range.selectNodeContents(element)
+      return range.getBoundingClientRect().left
+    }
+    expect(textLeft(focus)).toBeCloseTo(textLeft(match), 0)
+  },
+})
+
 const timelineSelections =
   fn<(selection: KnowledgeGraphSelectionEvent | null) => void>()
 

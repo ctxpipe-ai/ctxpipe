@@ -116,7 +116,7 @@ export function WorkspaceSurfaceSkeleton(props: { paneOpen: boolean }) {
         >
           <div className="flex min-h-0 flex-1 flex-col">
             <div className={workspaceChromeTabStripClassName}>
-              <div className={cn(workspaceChromeTabClassName, "px-3")}>
+              <div className={workspaceChromeTabClassName}>
                 <SkeletonText className="w-40" boneClassName="w-full" />
               </div>
             </div>
@@ -141,7 +141,8 @@ export function WorkspaceSurfaceSkeleton(props: { paneOpen: boolean }) {
                 key={index}
                 className={workspaceChromeIconTabClassName(selected)}
               >
-                <Skeleton className="size-4" />
+                {/* The bone takes the place of the tab icon. */}
+                <Skeleton data-slot="icon" />
               </div>
             ))}
           </div>

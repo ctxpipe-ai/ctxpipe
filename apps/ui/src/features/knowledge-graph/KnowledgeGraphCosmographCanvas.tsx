@@ -973,14 +973,17 @@ function FallbackGraphSearch({
         <div className="absolute left-0 right-0 top-full z-50 mt-2 max-h-72 overflow-y-auto rounded-md border border-border bg-zinc-900 p-1">
           {matches.length > 0 ? (
             <>
-              <button
-                type="button"
-                onClick={focusMatches}
-                className="mb-1 w-full rounded-md border border-teal-500/30 bg-teal-500/10 px-2 py-1.5 text-left text-sm text-teal-200 hover:bg-teal-500/15"
+              {/* The teal face marks the action that acts on all the
+                  matches. The 1px border and 7px inline padding put the label
+                  on the 8px text inset of the match rows below it. */}
+              <Button
+                variant="quiet"
+                onPress={focusMatches}
+                className="mb-1 w-full justify-start border-teal-500/30 bg-teal-500/10 px-[7px] text-left text-teal-200 hover:bg-teal-500/15 hover:text-teal-200 pressed:bg-teal-500/20"
               >
                 Focus {matches.length.toLocaleString()} result
                 {matches.length === 1 ? "" : "s"}
-              </button>
+              </Button>
               {matches.map((point) => (
                 <button
                   key={point.id}

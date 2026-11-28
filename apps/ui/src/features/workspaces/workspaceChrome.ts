@@ -8,36 +8,44 @@
  * - `lg:` (≥1024px): chat + tools side by side
  */
 
+import { controlBoxClassName } from "@/components/ui/Button"
+
 /** Outer top inset — optically aligned with SideNav header. Add `flex-1` at call sites that should grow. */
 export const workspaceChromeOuterClassName =
   "flex min-h-0 min-w-0 flex-col pb-3 pt-[6.5px]"
 
 /**
- * Active tab: 37px tall including the 1px hairline. Its 1px side borders are
- * in the width, so the idle tab has transparent side borders of the same
- * size: a tab switch does not move the tabs beside it. Text tabs add `px-3`;
- * the icon tab is about square: 38px wide (10px + 1px border + 16px icon
- * + 1px border + 10px), so the icons in a row have room between them.
- * Idle tab: the same 37px box, with a transparent border, so the selected and
- * idle tabs share one top edge and one baseline.
+ * Active tab. It has the box of the house button, so a text tab and an icon tab
+ * are 36px high (1 + 7 + 20 + 7 + 1 at text-sm), the same as a default button,
+ * and an icon tab is square. The 1px border goes on all four sides. The bottom
+ * border is transparent and sits on the card hairline, and the card background
+ * under it hides the hairline, so the active tab joins the card. The idle tab
+ * has the same box with a transparent border: a tab switch does not move the
+ * tabs beside it, and all tabs share one top edge and one baseline.
  */
 export const workspaceChromeTabClassName = [
-  "relative z-10 box-border inline-flex h-[37px] shrink-0 items-center justify-center px-2.5",
-  "rounded-t-md border border-b-0 border-white/[0.06] bg-card",
-  "text-sm font-medium leading-none text-foreground",
+  controlBoxClassName,
+  "relative z-10 shrink-0",
+  "rounded-t-md border-white/[0.06] border-b-transparent bg-card",
+  "text-sm font-medium text-foreground",
 ].join(" ")
 
 /** Idle tab. It takes the same box as the active tab. */
 export const workspaceChromeTabIdleClassName = [
-  "box-border inline-flex h-[37px] shrink-0 cursor-pointer items-center justify-center px-2.5",
-  "rounded-t-md border border-b-0 border-transparent bg-transparent",
-  "text-sm font-medium leading-none text-zinc-400",
+  controlBoxClassName,
+  "shrink-0 cursor-pointer",
+  "rounded-t-md border-transparent bg-transparent",
+  "text-sm font-medium text-zinc-400",
   "transition-[color,background-color] hover:bg-teal-900/30 hover:text-zinc-50",
 ].join(" ")
 
-/** Gap between conversation + pane tabs (both columns). Sit 1px over the card hairline. */
+/**
+ * The tab row of each column. It is as high as a tab, and it sits 1px over the
+ * card hairline. A control that is not a tab, such as a CTA button or a badge,
+ * is in the vertical center of the row.
+ */
 export const workspaceChromeTabStripClassName =
-  "relative z-10 -mb-px flex items-end gap-1"
+  "relative z-10 -mb-px flex items-center gap-1"
 
 export function workspaceChromeIconTabClassName(active: boolean): string {
   return active ? workspaceChromeTabClassName : workspaceChromeTabIdleClassName

@@ -860,7 +860,7 @@ export function WorkspaceAddRepositoriesDialog(props: {
             >
               <TabList
                 aria-label="How to add repositories"
-                className="m-0 self-start rounded-md bg-zinc-800 p-1"
+                className="self-start"
               >
                 <Tab id="select">Select GitHub</Tab>
                 <Tab id="paste">Paste URL</Tab>
