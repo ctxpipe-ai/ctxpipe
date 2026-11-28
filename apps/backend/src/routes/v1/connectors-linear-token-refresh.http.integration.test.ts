@@ -77,7 +77,7 @@ describe("Linear available scopes with an expired access token (Postgres + msw)"
     if (!process.env.DATABASE_URL) {
       throw new Error("DATABASE_URL is required for this integration test")
     }
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedOrg()
     connectionId = `con_linear_refresh_${Date.now().toString(36)}`
     await withOrgDbContext(seed.orgId, (db) =>

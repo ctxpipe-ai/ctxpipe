@@ -483,18 +483,19 @@ it("writes the pull requests closed before the cut-off date and the chat as they
   expect(chat).not.toContain("Later.")
 })
 
-it.each(["corpora-v0.plan.json", "orgbench-zulip-v1.plan.json"])(
-  "the committed plan %s is valid",
-  (name) => {
-    const file = new URL(
-      `../../evals/knowledge/fixtures/${name}`,
-      import.meta.url,
-    )
-    expect(() =>
-      planSchema.parse(JSON.parse(readFileSync(file, "utf8"))),
-    ).not.toThrow()
-  },
-)
+it.each([
+  "corpora-v0.plan.json",
+  "orgbench-zulip-v1.plan.json",
+  "orgbench-zulip-v2.plan.json",
+])("the committed plan %s is valid", (name) => {
+  const file = new URL(
+    `../../evals/knowledge/fixtures/${name}`,
+    import.meta.url,
+  )
+  expect(() =>
+    planSchema.parse(JSON.parse(readFileSync(file, "utf8"))),
+  ).not.toThrow()
+})
 
 it("imports nothing and pushes nothing when no issue is before the cut-off date", async () => {
   const sha = await repository("acme/api", { "README.md": "# API\n" })

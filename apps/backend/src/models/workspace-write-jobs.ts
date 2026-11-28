@@ -1,11 +1,22 @@
 import { isDeepStrictEqual } from "node:util"
 
-import { and, eq, inArray, lt, ne, type SQL, sql } from "drizzle-orm"
+import {
+  and,
+  eq,
+  inArray,
+  isNotNull,
+  lt,
+  ne,
+  or,
+  type SQL,
+  sql,
+} from "drizzle-orm"
 
 import { requireCurrentOrgId } from "../auth/context.js"
-import { getOrgDb } from "../db/client.js"
+import { getOrgDb, withOrgDbContext } from "../db/client.js"
 import { workspaceWriteJobs } from "../db/schema/workspaces.js"
 import { safeFailureSummary } from "../domain/upgrades/failure.js"
+import type { RepositoryRename } from "../domain/workspace-sources/repository-renames.js"
 import type { UnbornBootstrapBinding } from "../domain/workspaces/bootstrap-input.js"
 import type { ConnectorMirrorSource } from "../domain/workspaces/connector-mirror.js"
 import type { IngestPublishSource } from "../domain/workspaces/extraction-source.js"
@@ -13,6 +24,7 @@ import {
   sameWorkspaceRevision,
   type WorkspaceRevision,
 } from "../domain/workspaces/revision.js"
+import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import {
   type WorkspaceSemanticHandoff,
   type WorkspaceWriteJobPayload,
@@ -546,6 +558,13 @@ export async function persistBoundWriteJob(input: {
   retractRepositoryUrl?: string
   /** The removed source file of that repository (ADR-050, 2026-10-16). */
   retractSourcePath?: string
+  /** The rename of a `github_repository_rename` job (CTX-1752). */
+  rename?: {
+    fromUrls: readonly string[]
+    toRepository: string
+    repositoryId: number
+    connectionId: string
+  }
   displayName?: string
   previousSha?: string
   extraction?: Record<string, unknown>
@@ -569,6 +588,14 @@ export async function persistBoundWriteJob(input: {
         : {}),
       ...(input.retractSourcePath
         ? { retractSourcePath: input.retractSourcePath }
+        : {}),
+      ...(input.rename
+        ? {
+            renameFromUrls: [...input.rename.fromUrls],
+            renameToRepository: input.rename.toRepository,
+            renameRepositoryId: input.rename.repositoryId,
+            renameConnectionId: input.rename.connectionId,
+          }
         : {}),
       jobWorkspaceUrl: input.revision.remote.url,
       defaultBranch: input.revision.defaultBranch,
@@ -617,7 +644,14 @@ export async function persistBoundWriteJob(input: {
       row.payload?.previousSha !== input.previousSha ||
       row.payload?.displayName !== input.displayName ||
       row.payload?.retractRepositoryUrl !== input.retractRepositoryUrl ||
-      row.payload?.retractSourcePath !== input.retractSourcePath
+      row.payload?.retractSourcePath !== input.retractSourcePath ||
+      !isDeepStrictEqual(
+        row.payload?.renameFromUrls,
+        input.rename && [...input.rename.fromUrls],
+      ) ||
+      row.payload?.renameToRepository !== input.rename?.toRepository ||
+      row.payload?.renameRepositoryId !== input.rename?.repositoryId ||
+      row.payload?.renameConnectionId !== input.rename?.connectionId
     )
       throw new Error("Write job id belongs to a different file command")
     if (!input.workflowRunId && row.payload?.revision) {
@@ -852,4 +886,98 @@ export async function listWriteJobStatuses(
       .where(inArray(workspaceWriteJobs.id, [...jobIds]))
     return new Map(rows.map((row) => [row.id, row.status]))
   })
+}
+
+/**
+ * The GitHub repository renames that ctxpipe applied (CTX-1752), oldest
+ * first: each `github_repository_rename` job with a commit. GitHub confirmed
+ * each one before admission, and the job row keeps it from then on. Thus the
+ * projection of the rename commit, also a projection that runs before the
+ * job completes, reads the rename as a rename: the link keeps its pin, and
+ * no unlink retraction and no backfill start. A job that changed nothing,
+ * or that lost its push, has no commit and does not count. A failed job does
+ * not count: its commit can be one that no push sent.
+ */
+export async function listGithubRepositoryRenames(input: {
+  orgId: string
+  /** Only the renames of this Workspace; all of the org when absent. */
+  workspaceId?: string
+  /**
+   * Also the jobs that did not finish yet, for the fan-out and the old names of a
+   * later rename: a second rename can come before the first one lands.
+   */
+  pending?: true
+}): Promise<Array<RepositoryRename & { workspaceId: string }>> {
+  const rows = await withOrgDbContext(input.orgId, (db) =>
+    db
+      .select({
+        workspaceId: workspaceWriteJobs.workspaceId,
+        payload: workspaceWriteJobs.payload,
+      })
+      .from(workspaceWriteJobs)
+      .where(
+        and(
+          eq(workspaceWriteJobs.orgId, input.orgId),
+          input.workspaceId
+            ? eq(workspaceWriteJobs.workspaceId, input.workspaceId)
+            : undefined,
+          eq(workspaceWriteJobs.kind, "github_repository_rename"),
+          ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.failed),
+          input.pending
+            ? or(
+                isNotNull(workspaceWriteJobs.commitSha),
+                ne(workspaceWriteJobs.status, WRITE_JOB_STATUSES.completed),
+              )
+            : isNotNull(workspaceWriteJobs.commitSha),
+        ),
+      )
+      .orderBy(workspaceWriteJobs.createdAt, workspaceWriteJobs.id),
+  )
+  // A job that planned has the names that it applied; a pending job has the
+  // names of its admission.
+  return rows.flatMap(({ workspaceId, payload }) => {
+    const to = payload?.renameAppliedToRepository ?? payload?.renameToRepository
+    if (!to) return []
+    const toUrl = normalizeWorkspaceRepositoryUrl(`https://github.com/${to}`)
+    return (
+      payload?.renameAppliedFromUrls ??
+      payload?.renameFromUrls ??
+      []
+    ).map((fromUrl) => ({
+      workspaceId,
+      fromUrl: normalizeWorkspaceRepositoryUrl(fromUrl),
+      toUrl,
+    }))
+  })
+}
+
+/**
+ * Record on a `github_repository_rename` job the old URLs and the new name
+ * that its plan applies (CTX-1752). GitHub gave them when the plan ran, so
+ * they can differ from the names at admission. The step that plans records
+ * them before its commit, so that a projection of the commit finds them.
+ */
+export async function recordGithubRepositoryRenameApplied(
+  jobId: string,
+  applied: { fromUrls: readonly string[]; toRepository: string },
+): Promise<void> {
+  await orgSql(() =>
+    getOrgDb()
+      .update(workspaceWriteJobs)
+      .set({
+        payload: sql`coalesce(${workspaceWriteJobs.payload}, '{}'::jsonb) || ${JSON.stringify(
+          {
+            renameAppliedFromUrls: [...applied.fromUrls],
+            renameAppliedToRepository: applied.toRepository,
+          },
+        )}::jsonb`,
+        updatedAt: new Date(),
+      })
+      .where(
+        and(
+          eq(workspaceWriteJobs.id, jobId),
+          eq(workspaceWriteJobs.kind, "github_repository_rename"),
+        ),
+      ),
+  )
 }

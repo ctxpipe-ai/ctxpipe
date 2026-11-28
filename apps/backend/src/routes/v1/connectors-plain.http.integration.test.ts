@@ -203,7 +203,7 @@ describe("Plain connector routes (Postgres + msw)", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL)
       throw new Error("DATABASE_URL is required for this integration test")
-    server.listen({ onUnhandledRequest: "bypass" })
+    server.listen({ onUnhandledFrame: "bypass" })
     seed = await seedOrg()
     otherSeed = await seedOrg()
   })

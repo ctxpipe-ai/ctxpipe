@@ -23,11 +23,14 @@ import hashlib
 import json
 import re
 import subprocess
+import time
 import urllib.parse
 from pathlib import Path
 
 BENCH = Path(__file__).resolve().parent
-PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-zulip-v1.plan.json").read_text())
+# The twin of the task set (v2: T = 2026-08-01). The v1 set (T = 2026-11-01)
+# came from this script at the commit of PR #1184.
+PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-zulip-v2.plan.json").read_text())
 T = PLAN["cutoff"]
 # The end of the window of the post-T events: the day of the mining run.
 END = "2026-11-28T00:00:00Z"
@@ -121,8 +124,15 @@ class GitHub:
         args = ["gh", "api", "-H", "Accept: application/vnd.github+json", path]
         if paginate:
             args[2:2] = ["--paginate", "--slurp"]
-        out = subprocess.run(args, capture_output=True, text=True, check=False)
+        for wait in (60, 300, 900, None):
+            out = subprocess.run(args, capture_output=True, text=True, check=False)
+            # A rate limit is no answer: wait, and never cache it.
+            if out.returncode == 0 or "rate limit" not in out.stderr.lower() or wait is None:
+                break
+            time.sleep(wait)
         if out.returncode != 0:
+            if "rate limit" in out.stderr.lower():
+                raise SystemExit(f"{path}: the GitHub rate limit stays")
             data = None
         else:
             data = json.loads(out.stdout)
@@ -132,8 +142,8 @@ class GitHub:
         return data
 
 
-def in_window(time):
-    return time is not None and T < time < END
+def in_window(moment):
+    return moment is not None and T < moment <= END
 
 
 class People:
@@ -223,13 +233,22 @@ class Corpus:
             repo, path = ref.split(":", 1)
             data = self.github.get(f"repos/{repo}/contents/{urllib.parse.quote(path)}?ref={SHAS[repo]}") or {}
             text = base64.b64decode(data.get("content", "")).decode("utf-8", "replace")
-            kind = "docs" if re.search(r"(^|/)(docs|starlight_help|api_docs|help)/|\.mdx?$", path) else "code"
+            kind = "docs" if DOCS.search(path) else "code"
             url = f"https://github.com/{repo}/blob/{SHAS[repo]}/{path}"
             return {"ref": ref, "kind": kind, "url": url, "text": text}
         text = (self.clone / ref).read_text()
         head = frontmatter(text)
         kind = {"issue": "issues", "pull_request": "pulls", "topic": "chat"}[head["type"]]
         return {"ref": ref, "kind": kind, "url": head["url"], "text": text}
+
+
+DOCS = re.compile(r"(^|/)(docs|starlight_help|api_docs|help)/|\.mdx?$")
+
+
+def org_evidence(refs, repo):
+    """The refs outside the code of `repo`: a tracker or chat document, a
+    file of another repository, or a documentation page."""
+    return [ref for ref in refs if not ref.startswith(f"{repo}:") or DOCS.search(ref.split(":", 1)[1])]
 
 
 def frontmatter(text: str) -> dict:
@@ -361,7 +380,7 @@ def main():
         body = body_of(item)
         messages = "\n".join(c["commit"]["message"] for c in commits)
         closed = [issue(repo, n) for n in closing_issues(body + "\n" + messages)]
-        closed = [c for c in closed if c and "pull_request" not in c]
+        closed = [c for c in closed if c.get("created_at") and "pull_request" not in c]
         asked = [c for c in closed if in_window(c["created_at"])]
         if not asked and not in_window(item["created_at"]):
             continue
@@ -372,7 +391,9 @@ def main():
         # An unmerged fix is a gold only when it answers an issue of the corpus.
         if not merged and not any(corpus.mirror(repo, c["number"]) for c in closed):
             continue
-        family = "T1" if evidence else "T12"
+        # The org rule (taskset.ts `orgEvidence`): T1 needs evidence outside
+        # the code of its own repository; a fix with none is a T12 control.
+        family = "T1" if org_evidence(evidence, repo) else "T12"
         add(
             family, f"{repo.split('/')[1]}-{number}",
             min(c["created_at"] for c in asked) if asked else item["created_at"],
@@ -380,8 +401,26 @@ def main():
             {"files": gold, "siblings": siblings(gold, corpus), "fixMerged": merged, "fix": f"{body}\n\n{messages}"},
         )
 
-    # T8a, impact: the hand-read upstream changes of IMPACT_SEEDS.
-    for seed in IMPACT_SEEDS:
+    # T8a, impact: the hand-read upstream changes of IMPACT_SEEDS, and each
+    # post-T item that post-T items of other repositories link (an upstream
+    # change and its follow-ups). The panel removes a link that is no impact.
+    links = {}
+    for item in items:
+        if not in_window(item["created_at"]):
+            continue
+        notes = [c.get("body") or "" for c in comments.get((item["repo"], item["number"]), [])]
+        text = "\n".join([body_of(item), *notes])
+        for target, number in re.findall(r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)", text):
+            upstream = (f"zulip/{target}", int(number))
+            if upstream[0] != item["repo"] and upstream in by_ref and in_window(by_ref[upstream]["created_at"]):
+                links.setdefault(upstream, {})[item["repo"].split("/")[1]] = item["html_url"]
+    seeds = list(IMPACT_SEEDS)
+    known = {url for seed in seeds for url in seed["question"]}
+    for (repo, number), followers in sorted(links.items()):
+        url = by_ref[(repo, number)]["html_url"]
+        if url not in known:
+            seeds.append({"id": f"{repo.split('/')[1]}-{number}", "question": [url], "repos": {repo.split("/")[1]: url, **followers}})
+    for seed in seeds:
         asked = [issue(*github_ref(url)) for url in seed["question"]]
         # The question must be a post-T text, as each task text is.
         if not all(in_window(item["created_at"]) for item in asked):
@@ -453,8 +492,13 @@ def main():
             continue
         add("T3", f"{repo.split('/')[1]}-{number}", item["created_at"], [item["html_url"]], [item["title"]], text, records, {"records": records})
 
-    # T11, no answer: the seeded post-T events about what happened after T.
-    for url in NO_ANSWER_SEEDS:
+    # T11, no answer: the seeded post-T events about what happened after T,
+    # and each post-T release issue or pull request.
+    releases = [
+        item["html_url"] for item in items
+        if in_window(item["created_at"]) and re.search(r"\brelease\b|\bv?\d+\.\d+(\.\d+)?\b", item["title"], re.I)
+    ]
+    for url in dict.fromkeys([*NO_ANSWER_SEEDS, *releases]):
         repo, number = github_ref(url)
         item = issue(repo, number)
         # The title is no leak here: a no-answer task has no gold.

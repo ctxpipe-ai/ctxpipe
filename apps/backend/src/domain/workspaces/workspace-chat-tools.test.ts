@@ -81,7 +81,7 @@ const server = setupServer(
   }),
 )
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 beforeEach(() => {
   vi.stubEnv("CODESEARCH_URL", CODESEARCH)
   vi.stubEnv("AUTH_SECRET", "chat-tools-test-secret-0123456789abcdef")

@@ -9,7 +9,7 @@ import { afterAll, afterEach, beforeAll } from "vitest"
 export function useMswServer(...handlers: RequestHandler[]): SetupServer {
   const server = setupServer(...handlers)
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
   })
   afterEach(() => {
     server.resetHandlers()

@@ -1,0 +1,26 @@
+{
+  "task": "zulip-t1-zulip-40735",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:zerver/lib/email_mirror.py",
+    "zulip:zerver/tests/test_email_mirror.py"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:zerver/lib/email_mirror.py\nzulip:zerver/tests/test_email_mirror.py\n",
+    "dump": "## Files\n\nzulip:zerver/lib/email_mirror.py\nzulip:zerver/tests/test_email_mirror.py\nzulip:zerver/__init__.py\nzulip:zerver/actions/__init__.py\nzulip:zerver/actions/alert_words.py\nzulip:zerver/actions/bots.py\nzulip:zerver/actions/channel_folders.py\nzulip:zerver/actions/create_realm.py\nzulip:zerver/actions/create_user.py\nzulip:zerver/actions/custom_profile_fields.py\nzulip:zerver/actions/data_import.py\nzulip:zerver/actions/default_streams.py\nzulip:zerver/actions/devices.py\nzulip:zerver/actions/invites.py\nzulip:zerver/actions/message_delete.py\nzulip:zerver/actions/message_edit.py\nzulip:zerver/actions/message_flags.py\nzulip:zerver/actions/message_send.py\nzulip:zerver/actions/message_summary.py\nzulip:zerver/actions/muted_users.py\nzulip:zerver/actions/navigation_views.py\nzulip:zerver/actions/onboarding_steps.py\n"
+  }
+}

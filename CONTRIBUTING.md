@@ -77,4 +77,5 @@ OpenAPI, MCP, contract tests, and package scripts, see
 - Run the tests of each package that you changed, for example
   `pnpm --filter @ctxpipe/backend test`.
 - For a change that ships in `@ctxpipe/aws-cdk`, add a changeset with
-  `pnpm changeset`.
+  `pnpm changeset`. Start its summary with `feature: `, `improvement: ` or
+  `fix: ` (see [`.changeset/README.md`](.changeset/README.md#kind)).

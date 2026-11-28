@@ -8,20 +8,20 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { usdAudRate } from "./fx"
+import { setupFetchMocks } from "./test-msw"
 
-const server = setupServer()
+const server = setupFetchMocks()
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("usdAudRate", () => {

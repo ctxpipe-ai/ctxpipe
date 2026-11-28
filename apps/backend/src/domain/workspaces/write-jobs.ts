@@ -16,6 +16,7 @@ export const WORKSPACE_WRITE_JOB_KINDS = [
   "unlink_retraction",
   "github_mirror_cleanup",
   "case_repair",
+  "github_repository_rename",
 ] as const
 
 export type WorkspaceWriteJobKind = (typeof WORKSPACE_WRITE_JOB_KINDS)[number]

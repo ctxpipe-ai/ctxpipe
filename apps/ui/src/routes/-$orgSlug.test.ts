@@ -31,7 +31,7 @@ let restoreFetch = () => {}
 
 describe("resolveOrgGate", () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterEach(() => server.resetHandlers())

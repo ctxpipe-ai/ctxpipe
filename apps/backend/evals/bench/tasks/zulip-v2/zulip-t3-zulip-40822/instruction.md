@@ -1,0 +1,3 @@
+Uses `POST /messages/{message_id}/edit_history/delete_content_revisions` instead of `DELETE /messages/{message_id}/history`. Records `revision_deleted_by` and `revision_deleted_at` only on content-edit entries (`"prev_content" in entry`), leaving move-only entries untouched. Emits a dedicated `message_edit_history` event (`op: "delete"`, `scope: "all_content_revisions"`). Why was the API for deleting a message's edit history designed this way instead of the original proposal?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

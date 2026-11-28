@@ -55,7 +55,10 @@ export async function stackInventory(
     do {
       // A deleted stack is found only by its id, not by its name.
       const page = await cfn.send(
-        new ListStackResourcesCommand({ StackName: stack.id, NextToken: token }),
+        new ListStackResourcesCommand({
+          StackName: stack.id,
+          NextToken: token,
+        }),
       )
       for (const resource of page.StackResourceSummaries ?? []) {
         const id = resource.PhysicalResourceId

@@ -1,0 +1,37 @@
+{
+  "task": "zulip-t3-zulip-terminal-1660",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/1434",
+      "aliases": ["gh:zulip-terminal#1434"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/pull/1452",
+      "aliases": ["gh:zulip-terminal#1452"]
+    }
+  ],
+  "claims": [
+    "The pygments overrides existed as a manual workaround: pygments 2.16 added a combined `bold italic` style that urwid could not parse, which blocked the app from loading, and the override manually converted it into the urwid-compatible `bold, italics`.",
+    "The earlier issue decided to translate pygments styles into urwid-compatible ones automatically (add commas between combined entries, convert `italic` to `italics`) instead of using overrides, which would also simplify the themes.",
+    "The issue also planned a runtime check comparing the translated pygments style to any override and warning if the override is redundant and can be removed; this was left open until the later PR.",
+    "The translation was implemented via `translate_styles` in the earlier PR, which also allowed pygments to be unpinned from `~=2.15.1`, making overrides that differ only by the comma spacing redundant."
+  ],
+  "reference": "The issue on improving the translation of pygments styles into urwid (github/issues/zulip/zulip-terminal/1434.md) records the decision to automatically convert pygments styles (comma insertion, `italic` to `italics`) rather than rely on theme overrides, and to add a runtime warning for redundant overrides. The follow-up PR that added `translate_styles` (github/pulls/zulip/zulip-terminal/1452--1649896456.md) implemented the translation after pygments 2.16's `bold italic` style broke urwid parsing, which is why the overrides could become redundant.",
+  "calibration": {
+    "gold": "The issue on improving the translation of pygments styles into urwid (github/issues/zulip/zulip-terminal/1434.md) records the decision to automatically convert pygments styles (comma insertion, `italic` to `italics`) rather than rely on theme overrides, and to add a runtime warning for redundant overrides. The follow-up PR that added `translate_styles` (github/pulls/zulip/zulip-terminal/1452--1649896456.md) implemented the translation after pygments 2.16's `bold italic` style broke urwid parsing, which is why the overrides could become redundant.\n\n- The pygments overrides existed as a manual workaround: pygments 2.16 added a combined `bold italic` style that urwid could not parse, which blocked the app from loading, and the override manually converted it into the urwid-compatible `bold, italics`.\n- The earlier issue decided to translate pygments styles into urwid-compatible ones automatically (add commas between combined entries, convert `italic` to `italics`) instead of using overrides, which would also simplify the themes.\n- The issue also planned a runtime check comparing the translated pygments style to any override and warning if the override is redundant and can be removed; this was left open until the later PR.\n- The translation was implemented via `translate_styles` in the earlier PR, which also allowed pygments to be unpinned from `~=2.15.1`, making overrides that differ only by the comma spacing redundant.\n\nSources: https://github.com/zulip/zulip-terminal/issues/1434, https://github.com/zulip/zulip-terminal/pull/1452",
+    "dump": "added after allowed automatically become between blocked broke check combined comma commas comparing convert converted could decided decision differ earlier entries existed follow-up github implemented improving insertion instead issue issues italic italics later loading making manual manually override overrides parse parsing planned pulls pygments rather records redundant removed runtime simplify spacing style styles theme themes translate translate_styles translated translation unpinned until urwid urwid-compatible using warning which workaround would zulip zulip-terminal\n\nhttps://github.com/zulip/zulip-terminal/issues/1434\nhttps://github.com/zulip/zulip-terminal/pull/1452\nhttps://github.com/zulip/zulip-terminal/pull/1410\nhttps://github.com/zulip/zulip-terminal/pull/1433\nhttps://github.com/zulip/zulip-terminal/pull/1377\nhttps://github.com/zulip/zulip-terminal/pull/1426\nhttps://github.com/zulip/zulip-terminal/pull/1596\nhttps://github.com/zulip/zulip-terminal/pull/1500"
+  }
+}

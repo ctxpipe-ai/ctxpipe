@@ -25,7 +25,7 @@ let captured: Captured | null = null
 let upstreamPosts = 0
 
 const server = setupServer(
-  http.post("http://127.0.0.1:9/*", async ({ request }) => {
+  http.post("http://127.0.0.1:4318/*", async ({ request }) => {
     upstreamPosts += 1
     captured = {
       url: request.url,
@@ -108,13 +108,15 @@ async function postSignal(signal: string, request: Request): Promise<Response> {
 
 describe("POST /.otel/v1/$signal", () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
   })
 
   beforeEach(() => {
+    // MSW mocks the collector, but fetch still checks the URL first: it
+    // refuses a blocked port such as 9, so the tests use the OTLP port.
     vi.stubEnv(
       "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-      "http://127.0.0.1:9/v1/traces",
+      "http://127.0.0.1:4318/v1/traces",
     )
     vi.stubEnv("OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", "")
     vi.stubEnv(
@@ -244,7 +246,7 @@ describe("POST /.otel/v1/$signal", () => {
 
     expect(response.status).toBe(200)
     expect(upstreamPosts).toBe(1)
-    expect(captured?.url).toBe("http://127.0.0.1:9/v1/traces")
+    expect(captured?.url).toBe("http://127.0.0.1:4318/v1/traces")
     expect(captured?.authorization).toBe("Basic abc=")
     expect(captured?.token).toBe("a=b")
     expect(captured?.contentType).toBe("application/json")
@@ -349,14 +351,14 @@ describe("POST /.otel/v1/$signal", () => {
   it("posts logs to OTEL_EXPORTER_OTLP_LOGS_ENDPOINT", async () => {
     vi.stubEnv(
       "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-      "http://127.0.0.1:9/otlp/v1/logs",
+      "http://127.0.0.1:4318/otlp/v1/logs",
     )
     const response = await postSignal(
       "logs",
       sameOriginRequest("https://app.example/.otel/v1/logs", { body: "{}" }),
     )
     expect(response.status).toBe(200)
-    expect(captured?.url).toBe("http://127.0.0.1:9/otlp/v1/logs")
+    expect(captured?.url).toBe("http://127.0.0.1:4318/otlp/v1/logs")
   })
 
   it("accepts the public origin when the request host is the private UI host", async () => {
@@ -566,7 +568,7 @@ describe("POST /.otel/v1/$signal", () => {
     let a: string | null = null
     let b: string | null = null
     server.use(
-      http.post("http://127.0.0.1:9/*", async ({ request }) => {
+      http.post("http://127.0.0.1:4318/*", async ({ request }) => {
         upstreamPosts += 1
         a = request.headers.get("a")
         b = request.headers.get("b")
@@ -592,7 +594,7 @@ describe("POST /.otel/v1/$signal", () => {
   })
 
   it("502s when the collector connection fails", async () => {
-    server.use(http.post("http://127.0.0.1:9/*", () => HttpResponse.error()))
+    server.use(http.post("http://127.0.0.1:4318/*", () => HttpResponse.error()))
     const response = await postSignal(
       "traces",
       sameOriginRequest("https://app.example/.otel/v1/traces", { body: "{}" }),
@@ -602,7 +604,7 @@ describe("POST /.otel/v1/$signal", () => {
 
   it("502s after 2s when the collector hangs", async () => {
     vi.useFakeTimers()
-    server.use(http.post("http://127.0.0.1:9/*", () => delay("infinite")))
+    server.use(http.post("http://127.0.0.1:4318/*", () => delay("infinite")))
     try {
       const pending = postSignal(
         "traces",

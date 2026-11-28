@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t1-zulip-flutter-2401",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip-flutter:lib/widgets/action_sheet.dart",
+    "zulip-flutter:lib/widgets/compose_box.dart",
+    "zulip-flutter:lib/widgets/message_list.dart"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip-flutter:lib/widgets/action_sheet.dart\nzulip-flutter:lib/widgets/compose_box.dart\nzulip-flutter:lib/widgets/message_list.dart\n",
+    "dump": "## Files\n\nzulip-flutter:lib/widgets/action_sheet.dart\nzulip-flutter:lib/widgets/compose_box.dart\nzulip-flutter:lib/widgets/message_list.dart\nzulip-flutter:lib/widgets/about_zulip.dart\nzulip-flutter:lib/widgets/actions.dart\nzulip-flutter:lib/widgets/all_channels.dart\nzulip-flutter:lib/widgets/app.dart\nzulip-flutter:lib/widgets/app_bar.dart\nzulip-flutter:lib/widgets/autocomplete.dart\nzulip-flutter:lib/widgets/banner.dart\nzulip-flutter:lib/widgets/button.dart\nzulip-flutter:lib/widgets/channel_colors.dart\nzulip-flutter:lib/widgets/code_block.dart\nzulip-flutter:lib/widgets/color.dart\nzulip-flutter:lib/widgets/content.dart\nzulip-flutter:lib/widgets/counter_badge.dart\nzulip-flutter:lib/widgets/dialog.dart\nzulip-flutter:lib/widgets/emoji.dart\nzulip-flutter:lib/widgets/emoji_reaction.dart\nzulip-flutter:lib/widgets/home.dart\nzulip-flutter:lib/widgets/icons.dart\nzulip-flutter:lib/widgets/image.dart\nzulip-flutter:lib/widgets/inbox.dart\n"
+  }
+}

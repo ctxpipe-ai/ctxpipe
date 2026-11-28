@@ -6,7 +6,15 @@ import {
   realpathSync,
   statSync,
 } from "node:fs"
-import { delimiter, dirname, isAbsolute, join, relative, sep } from "node:path"
+import {
+  basename,
+  delimiter,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  sep,
+} from "node:path"
 
 export function commandExists(command: string): boolean {
   if (!command) return false
@@ -86,4 +94,24 @@ export function trustedCommand(name: string, cwd: string): string | null {
 export function isInside(root: string, path: string): boolean {
   const rel = relative(root, path)
   return !(rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel))
+}
+
+/**
+ * True when `path` is not below `root`, or when a part of it below `root` is
+ * a symlink (also a symlink to a target in `root`). A write to such a path
+ * could change a file that the user did not choose, and a read could copy one.
+ */
+export function goesThroughSymlink(root: string, path: string): boolean {
+  return (
+    !isInside(root, path) ||
+    realTarget(path) !== join(realpathSync(root), relative(root, path))
+  )
+}
+
+/** The real path of `path`, also when it does not exist yet (the real path of its nearest existing parent). */
+export function realTarget(path: string): string {
+  if (existsSync(path)) return realpathSync(path)
+  const parent = dirname(path)
+  if (parent === path) return path
+  return join(realTarget(parent), basename(path))
 }

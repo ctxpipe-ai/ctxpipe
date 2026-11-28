@@ -1,0 +1,29 @@
+{
+  "task": "zulip-t1-zulip-desktop-1544",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip-desktop:app/common/typed-ipc.ts",
+    "zulip-desktop:app/main/index.ts",
+    "zulip-desktop:app/main/menu.ts",
+    "zulip-desktop:app/renderer/js/pages/preference/general-section.ts",
+    "zulip-desktop:app/renderer/js/tray.ts"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip-desktop:app/common/typed-ipc.ts\nzulip-desktop:app/main/index.ts\nzulip-desktop:app/main/menu.ts\nzulip-desktop:app/renderer/js/pages/preference/general-section.ts\nzulip-desktop:app/renderer/js/tray.ts\n",
+    "dump": "## Files\n\nzulip-desktop:app/common/typed-ipc.ts\nzulip-desktop:app/main/index.ts\nzulip-desktop:app/main/menu.ts\nzulip-desktop:app/renderer/js/pages/preference/general-section.ts\nzulip-desktop:app/renderer/js/tray.ts\nzulip-desktop:app/common/config-schemata.ts\nzulip-desktop:app/common/config-util.ts\nzulip-desktop:app/common/default-util.ts\nzulip-desktop:app/common/dnd-util.ts\nzulip-desktop:app/common/enterprise-util.ts\nzulip-desktop:app/common/html.ts\nzulip-desktop:app/common/link-util.ts\nzulip-desktop:app/common/logger-util.ts\nzulip-desktop:app/common/messages.ts\nzulip-desktop:app/common/paths.ts\nzulip-desktop:app/common/translation-util.ts\nzulip-desktop:app/common/types.ts\nzulip-desktop:app/main/autoupdater.ts\nzulip-desktop:app/main/badge-settings.ts\nzulip-desktop:app/main/handle-external-link.ts\nzulip-desktop:app/main/linux-update-util.ts\nzulip-desktop:app/main/linuxupdater.ts\nzulip-desktop:app/main/request.ts\nzulip-desktop:app/main/sentry.ts\nzulip-desktop:app/main/startup.ts\n"
+  }
+}
