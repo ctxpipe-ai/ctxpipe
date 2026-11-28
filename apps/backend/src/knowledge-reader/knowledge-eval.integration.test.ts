@@ -814,64 +814,23 @@ describe("the knowledge eval harness", () => {
     expect(requests).toEqual(before)
   })
 
-  it("--reuse-from: a new dataset version with an added question replays the other questions, and only the added question goes out live (CTX-1754)", async () => {
-    const stored = await readRun(join(folder, "live"))
+  it("gives the updatedAfter of a question to the search of both arms (CTX-1754)", async () => {
     const source = dataset.questions.find(
       (question) => !question.seeds && question.category === "lookup",
     )
     if (!source) throw new Error("The dataset has no lookup question")
-    // The same text, so that only the question id and the filter differ.
-    const added = {
-      ...source,
-      id: "added-after-2100",
-      updatedAfter: "2100-01-01T00:00:00Z",
-    }
-    const next = {
-      ...dataset,
-      version: `${dataset.version}-next`,
-      questions: [...dataset.questions, added],
-    }
-    const before = { ...requests }
-    const grown = await run("reuse-added", {
-      dataset: next,
-      reuse: { folder: join(folder, "live"), run: stored },
+    const after = { ...source, updatedAfter: "2100-01-01T00:00:00Z" }
+    await run("updated-after", {
+      dataset: { ...dataset, questions: [after] },
+      splits: [after.split],
     })
-    expect(grown.status).toBe("complete")
-    expect(grown.datasetVersion).toBe(next.version)
-    // Only the requests of the added question went out: it has no
-    // recorded call, and each call of the other questions was reused.
-    const sent =
-      requests.embedding - before.embedding + (requests.jev - before.jev)
-    expect(sent).toBeGreaterThan(0)
-    expect(grown.run.reuse?.live).toBe(sent)
-    const recorded = await readRun(join(folder, "reuse-added"))
-    expect(
-      recorded.calls.filter((call) => call.question === added.id),
-    ).toHaveLength(sent)
-    const scores = (report: Report) =>
-      report.questions
-        .filter(({ question }) => question !== added.id)
-        .map(({ arm, question, metrics }) => ({ arm, question, metrics }))
-    expect(scores(grown)).toEqual(scores(live))
-    // Both arms got the filter: no document changed after 2100.
-    const searches = recorded.answers
-      .filter((answer) => answer.question === added.id)
-      .map((answer) => answer.search)
-    expect(searches).toHaveLength(2)
-    for (const search of searches) expect(search).toMatchObject({ refs: [] })
-    // A corpus that both folders hold must still be the same.
-    await expect(
-      run("refused", {
-        dataset: {
-          ...next,
-          corpora: next.corpora.map((corpus) => ({
-            ...corpus,
-            contextRepo: { ...corpus.contextRepo, sha: "e".repeat(40) },
-          })),
-        },
-        reuse: { folder: join(folder, "live"), run: stored },
-      }),
-    ).rejects.toThrow(/has another snapshot of the corpus/)
+    // No document changed after 2100, so the filter leaves no hit. With no
+    // filter, the same search finds its gold (the live run).
+    const { answers } = await readRun(join(folder, "updated-after"))
+    expect(answers.map((answer) => answer.search)).toEqual([
+      expect.objectContaining({ refs: [] }),
+      expect.objectContaining({ refs: [] }),
+    ])
   })
 
   it("scores a new threshold again from the kept calls, with no model call", async () => {

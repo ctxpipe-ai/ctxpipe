@@ -150,9 +150,7 @@ export async function executeRun(input: {
     input.splits.includes(question.split),
   )
   if (input.reuse)
-    checkSameDataset("--reuse-from", input.dataset, input.reuse, questions, {
-      added: true,
-    })
+    checkSameDataset("--reuse-from", input.dataset, input.reuse, questions)
   const baseline =
     input.baseline && storedBaseline(input.dataset, input.baseline, questions)
   // Both arms answer at the same query time. A reused request holds the
@@ -247,20 +245,14 @@ export async function executeRun(input: {
  * - another snapshot of a corpus;
  * - other labels of a question of the run: its gold, positions, seeds,
  *   split or text, so a new `label` run is a refusal too.
- *
- * With `added` (`--reuse-from`), a new dataset version is not a refusal,
- * and a corpus or a question that the folder does not hold is no
- * difference: it has no recorded call, so it goes out live (CTX-1754). A
- * corpus or a question that both hold must still be the same.
  */
 function checkSameDataset(
   flag: string,
   dataset: Dataset,
   { folder, run }: RunFolder,
   questions: readonly Dataset["questions"][number][],
-  { added = false } = {},
 ): void {
-  if (!added && run.manifest.datasetVersion !== dataset.version)
+  if (run.manifest.datasetVersion !== dataset.version)
     throw new SetupError(
       `${flag} ${folder} has dataset version ${run.manifest.datasetVersion}, and the run has version ${dataset.version}.`,
     )
@@ -273,13 +265,9 @@ function checkSameDataset(
       corpus.contextRepo.root,
       corpus.workspace,
     ])
-  const storedCorpora = new Map(
-    run.dataset.corpora.map((corpus) => [corpus.id, snapshot(corpus)]),
-  )
+  const storedCorpora = new Set(run.dataset.corpora.map(snapshot))
   const corpus = dataset.corpora.find(
-    (item) =>
-      storedCorpora.get(item.id) !== snapshot(item) &&
-      !(added && !storedCorpora.has(item.id)),
+    (item) => !storedCorpora.has(snapshot(item)),
   )
   if (corpus)
     throw new SetupError(
@@ -291,14 +279,11 @@ function checkSameDataset(
       JSON.stringify(question),
     ]),
   )
-  for (const question of questions) {
-    const stored = storedQuestions.get(question.id)
-    if (added && stored === undefined) continue
-    if (stored !== JSON.stringify(question))
+  for (const question of questions)
+    if (storedQuestions.get(question.id) !== JSON.stringify(question))
       throw new SetupError(
         `${flag} ${folder} has other labels for the question ${question.id}.`,
       )
-  }
 }
 
 /**

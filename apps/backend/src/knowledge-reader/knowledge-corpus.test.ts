@@ -549,7 +549,7 @@ describe("buildFixtureRepo (CTX-1754)", () => {
       // The same files give the same SHA on each host and in each build.
       expect(await buildFixtureRepo(manifest, join(out, "b.git"))).toBe(sha)
       const dataset = JSON.parse(
-        await readFile(join(fixtures, "backstage-v2.dataset.json"), "utf8"),
+        await readFile(join(fixtures, "linear-v0.dataset.json"), "utf8"),
       ) as { corpora: { id: string; contextRepo: { sha: string } }[] }
       expect(
         dataset.corpora.find((corpus) => corpus.id === "linear")?.contextRepo

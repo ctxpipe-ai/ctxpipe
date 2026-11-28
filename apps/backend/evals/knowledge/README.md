@@ -57,9 +57,9 @@ Version 1 ([CTX-1589](https://linear.app/ctxpipe/issue/CTX-1589)) has the same s
 - `fixtures/corpora-v1.dataset.json` (version `1`) holds 90 questions. **Kubernetes** (`eval-v0-kubernetes-context` at `2ae27a27`) has 47: 4 lookups, 12 multi-hop, 10 across sources, 6 time, 9 disagreement and 6 no-answer. **Rust** (`eval-v0-rust-context` at `60102ff8`) has 43: 4 lookups, 12 multi-hop, 10 across sources, 3 time, 8 disagreement and 6 no-answer.
 - `fixtures/backstage-v1.dataset.json` (version `backstage-1`) holds 34 questions of Backstage (`eval-v0-backstage-context` at `a7f81344`): 4 lookups, 5 multi-hop, 9 across sources, 5 time, 5 disagreement and 6 no-answer.
 
-### The Linear cases (version `backstage-2`)
+### The Linear cases (version `linear-0`)
 
-`fixtures/backstage-v2.dataset.json` (version `backstage-2`, [CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)) holds the 34 questions of `backstage-1`, with no change, and 5 questions that a person wrote about a second corpus, `linear`. The corpus is a small made-up context repo: the Linear mirror of one team (a team, a project, two labels, and eight issues, which the production renderers wrote) and two design records. No customer data is in it. The questions guard fixes that shipped:
+`fixtures/linear-v0.dataset.json` (version `linear-0`, [CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)) holds 5 questions that a person wrote about the corpus `linear`. The corpus is a small made-up context repo: the Linear mirror of one team (a team, a project, two labels, and eight issues, which the production renderers wrote) and two design records. No customer data is in it, and it is public, so a fork can run it. The context repos of the other datasets are private, so these cases are a dataset of their own: a run of them needs no private repository. The questions guard fixes that shipped:
 
 | Question | Category | What it guards |
 | --- | --- | --- |
@@ -206,8 +206,7 @@ Write each run folder outside the checkout, as in these examples. The folder hol
   - Each model request of the run that is the same as a recorded request of the folder gets the recorded answer, and sends no call. "The same" is the arm, the question, the kind of call and the request body with no `provider` block, as for `rescore`.
   - Only a new request goes out live, under the spend cap. Thus the scores move only where the code of the candidate changed a request. The noise of the embedding endpoint and of Jev on an unchanged request is gone, and a candidate costs cents.
   - The run uses the query time of the folder, because the requests hold it. With `--baseline-from` too, both folders must have the same query time.
-  - The run refuses the folder (exit 2) before any call when the snapshot of a corpus or the labels of a question differ, for a corpus or a question that both hold.
-  - The folder can be of an earlier dataset version (CTX-1754). A question or a corpus that the folder does not hold has no recorded call, so it goes out live. Thus a new version that adds questions gets its baseline at the cost of the new questions only. `--baseline-from` still needs the same version.
+  - The run refuses the folder (exit 2) before any call when its dataset version, the snapshot of a corpus, or the labels of a question of the run differ.
   - The mode of the run is `reuse`. A reused call answers at once, so the run gives no latency: the latency guards come only from a live run without the option. The report gives the count of reused calls and of new calls. The cost of each question counts the reused calls at their cost when they were made.
   - The new folder holds each call of the run, so a `rescore` of it replays.
 - `--kept` is the report of the last kept run. The report then compares the plane with it for each split and category, gives its guards against the kept guards, and gives the change of each question.
