@@ -5,7 +5,7 @@
       "id": "linear",
       "source": "made-up Linear mirror and design records (fixtures/linear-v0-context)",
       "contextRepo": {
-        "url": "http://127.0.0.1:8730/linear-v0-context.git",
+        "url": "http://127.0.0.1:8730/cgi-bin/git/linear-v0-context.git",
         "sha": "5fb439aafc680a672c8cd01f39bcec94f8155f42",
         "root": ""
       },

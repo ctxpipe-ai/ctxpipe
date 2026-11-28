@@ -71,12 +71,13 @@ Version 1 ([CTX-1589](https://linear.app/ctxpipe/issue/CTX-1589)) has the same s
 
 The splits follow the rule of the drafted sets: one holdout question for the two multi-hop questions, and none for a category with one question. No metric reads a time order of the results: `get_related` stays ranked by relevance.
 
-A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. `corpus build` writes the commits into a bare repository with a fixed author, committer and date for each commit, so that the same files give the SHA that the dataset pins on each host. A test checks that SHA. The hydrate needs an HTTP URL, so a static server gives the repository at the URL of the dataset:
+A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. `corpus build` writes the commits into a bare repository with a fixed author, committer and date for each commit, so that the same files give the SHA that the dataset pins on each host. A test checks that SHA. The hydrate fetches the SHA over Git smart HTTP with `--depth 1`, which a static file server cannot answer. Thus a CGI server runs `git http-backend` at the URL of the dataset (Python 3.14 or older has `--cgi`):
 
 ```sh
 bun --no-env-file evals/knowledge/cli.ts corpus build \
   --plan evals/knowledge/fixtures/linear-v0-context/commits.json --out DIR/linear-v0-context.git
-python3 -m http.server 8730 --bind 127.0.0.1 --directory DIR
+mkdir -p DIR/cgi-bin && ln -s "$(git --exec-path)/git-http-backend" DIR/cgi-bin/git
+cd DIR && GIT_PROJECT_ROOT="$PWD" GIT_HTTP_EXPORT_ALL=1 python3 -m http.server --cgi 8730 --bind 127.0.0.1
 ```
 
 A change of a file of the corpus gives another SHA, and thus a new dataset version.
