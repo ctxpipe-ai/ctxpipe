@@ -126,7 +126,7 @@ async function readWorkspaceFile(
       contents: [
         {
           uri: uri.href,
-          mimeType: file.ref.endsWith(".md") ? "text/markdown" : "text/plain",
+          mimeType: /\.md$/i.test(file.ref) ? "text/markdown" : "text/plain",
           text: file.content,
           _meta: {
             served: file.served,

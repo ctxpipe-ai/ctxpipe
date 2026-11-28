@@ -30,11 +30,14 @@ type ParsedFile =
  * repository declaration).
  */
 export function isKnowledgePath(path: string): boolean {
+  // The extension and the agent instruction names are compared without case,
+  // as the case duplicate rule compares paths (CTX-1730, ADR-071).
+  const folded = path.toLowerCase()
   return (
-    path.endsWith(".md") &&
+    folded.endsWith(".md") &&
     !isLinkedRepositoryDeclaration(path) &&
-    path !== "AGENTS.md" &&
-    !path.startsWith(".agents/")
+    folded !== "agents.md" &&
+    !folded.startsWith(".agents/")
   )
 }
 

@@ -233,7 +233,10 @@ export function hydrateKnowledgeTree(input: {
     // A `repositories/*.md` file links nothing since ADR-050 (the upgrade
     // moves it into the sources file), and it is not a knowledge unit.
     if (isLinkedRepositoryDeclaration(path)) continue
-    if (!path.endsWith(".md")) continue
+    // The rules compare the extension and the agent instruction names
+    // without case, as `isKnowledgePath` of the plane does (CTX-1730).
+    const folded = path.toLowerCase()
+    if (!folded.endsWith(".md")) continue
     // The write workflow commits Git conflict markers when the model cannot
     // merge a Markdown file. Such a file holds two versions, so it is not
     // knowledge, and the user must see it.
@@ -241,7 +244,7 @@ export function hydrateKnowledgeTree(input: {
       skipped.push({ path, reason: "merge_conflict" })
       continue
     }
-    if (path === "AGENTS.md" || path.startsWith(".agents/")) continue
+    if (folded === "agents.md" || folded.startsWith(".agents/")) continue
 
     const parsed = parseSimpleFrontMatter(file.content)
     if (parsed.malformed) {
