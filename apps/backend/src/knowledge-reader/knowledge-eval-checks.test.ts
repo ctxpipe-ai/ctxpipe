@@ -482,9 +482,26 @@ describe("the regression checks", () => {
     // A run from before CTX-1754 kept no window.
     const { validFrom: _from, validTo: _to, ...old } = shown
     expect(check([old])).toBe(0)
-    // An arm that gives no claims (the old stack) has no value, and so has
-    // a question with no expected claim.
+    // The old stack gives no claims, so it has no value. The plane gives no
+    // claims when its walk fails or is partial: it misses the claim.
     expect(check(undefined)).toBeNull()
+    const planeChecks = (related: ArmAnswer) =>
+      regressionChecks({
+        questions: new Map([[q.id, q]]),
+        answers: [related],
+        scored: [related],
+      }).plane.claimWindows
+    const plane = { ...withClaims(undefined), arm: "plane" } as ArmAnswer
+    expect(planeChecks(plane)).toBe(0)
+    expect(
+      planeChecks({
+        ...plane,
+        related: { error: "failed", latencyMs: 1 },
+      } as ArmAnswer),
+    ).toBe(0)
+    expect(
+      planeChecks({ ...withClaims([shown]), arm: "plane" } as ArmAnswer),
+    ).toBe(1)
     const plain = question("plain", { seeds: ["docs/plain.md"] })
     expect(
       checksOf(

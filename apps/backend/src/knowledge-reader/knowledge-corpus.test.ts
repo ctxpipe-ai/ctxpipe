@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 
 import { HttpResponse, http } from "msw"
 import { Octokit } from "octokit"
@@ -546,8 +546,14 @@ describe("buildFixtureRepo (CTX-1754)", () => {
     const out = await mkdtemp(join(tmpdir(), "fixture-repo-"))
     try {
       const sha = await buildFixtureRepo(manifest, join(out, "a.git"))
-      // The same files give the same SHA on each host and in each build.
-      expect(await buildFixtureRepo(manifest, join(out, "b.git"))).toBe(sha)
+      // The same files give the same SHA on each host and in each build,
+      // also with a relative output path.
+      expect(
+        await buildFixtureRepo(
+          manifest,
+          relative(process.cwd(), join(out, "b.git")),
+        ),
+      ).toBe(sha)
       const dataset = JSON.parse(
         await readFile(join(fixtures, "linear-v0.dataset.json"), "utf8"),
       ) as { corpora: { id: string; contextRepo: { sha: string } }[] }

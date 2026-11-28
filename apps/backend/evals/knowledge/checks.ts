@@ -187,18 +187,24 @@ const sameTime = (a: string | null | undefined, b: string | null) =>
 /**
  * Check 9 (CTX-1754): the share of the expected claims of the questions
  * (`claims`) that `get_related` shows as a stored claim with the same ends,
- * predicate and time window. Only an answer that gives claims (the plane,
- * after CTX-1720) is an input. The check reads no order of the results.
+ * predicate and time window. The old stack gives no claims, so it has no
+ * value. The plane gives no claims when its walk fails, is partial or has
+ * an empty top, so for the plane such an answer misses each expected claim.
+ * The check reads no order of the results.
  */
 function claimWindows(
+  arm: Arm,
   answers: readonly { question: Question; related: ArmAnswer["related"] }[],
 ): number | null {
   let expected = 0
   let shown = 0
   for (const { question, related } of answers) {
-    if (!question.claims || !related || "error" in related) continue
-    const claims = related.claims
-    if (!claims) continue
+    if (!question.claims) continue
+    const claims = related && !("error" in related) ? related.claims : undefined
+    if (!claims) {
+      if (arm === "plane") expected += question.claims.length
+      continue
+    }
     for (const want of question.claims) {
       expected += 1
       if (
@@ -324,6 +330,7 @@ export function regressionChecks(input: {
         pages.length,
       ),
       claimWindows: claimWindows(
+        arm,
         scored.map(({ answer, question }) => ({
           question,
           related: answer.related,

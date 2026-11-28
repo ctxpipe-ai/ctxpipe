@@ -18,6 +18,7 @@
  *     --models A,B,C --out FILE [--cap-usd 5]
  *   bun evals/knowledge/cli.ts corpus sources|issues|chat|freeze --plan FILE \
  *     --out FILE|DIR
+ *   bun evals/knowledge/cli.ts corpus build --plan COMMITS.json --out DIR
  *   bun evals/knowledge/cli.ts probe --out DIR [--setting NAME=VALUE ...]
  *     [--cap-usd 1]
  *   bun evals/knowledge/cli.ts latency --out DIR [--runs 50] [--cap-usd 2]
@@ -595,7 +596,9 @@ async function draft(values: {
 /**
  * One step of the public corpora (`corpus.ts`). `GITHUB_TOKEN` must be able
  * to make and push to the private repositories of the plan's owner. The
- * `chat` step reads only public chat, so it needs no token.
+ * `chat` step reads only public chat, so it needs no token. The `build` step
+ * writes a fixture context repo from the commits manifest that `--plan`
+ * gives (`buildFixtureRepo`), and needs no token.
  */
 async function corpus(
   step: string | undefined,

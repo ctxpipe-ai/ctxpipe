@@ -578,7 +578,7 @@ const fixtureRepoSchema = z.strictObject({
  * with a fixed author, committer and date for each commit, so that the same
  * files give the same SHA on each host. Each commit holds the tree of the
  * commit before it, with its files added or replaced. Returns the SHA of
- * `main`. A static HTTP server can serve `out` to `hydrate`.
+ * `main`. The hydrate fetches it over Git smart HTTP (see the README).
  */
 export async function buildFixtureRepo(
   file: string,
@@ -588,16 +588,18 @@ export async function buildFixtureRepo(
     JSON.parse(await readFile(file, "utf8")),
   )
   const folder = dirname(resolve(file))
-  const index = join(out, "fixture-index")
+  // Git runs in `out`, so each path that it gets is absolute.
+  const repo = resolve(out)
+  const index = join(repo, "fixture-index")
   const env = {
     ...process.env,
     GIT_CONFIG_GLOBAL: "/dev/null",
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_INDEX_FILE: index,
   }
-  await mkdir(out, { recursive: true })
+  await mkdir(repo, { recursive: true })
   await rm(index, { force: true })
-  await git(out, ["init", "-q", "--bare", "--initial-branch=main"], env)
+  await git(repo, ["init", "-q", "--bare", "--initial-branch=main"], env)
   let parent: string | null = null
   for (const commit of manifest.commits) {
     const entries: string[] = []
@@ -606,7 +608,7 @@ export async function buildFixtureRepo(
       if (!full.startsWith(`${folder}${sep}`))
         throw new Error(`The file ${source} is outside ${folder}.`)
       const blob = await git(
-        out,
+        repo,
         ["hash-object", "-w", "--stdin"],
         env,
         await readFile(full, "utf8"),
@@ -615,14 +617,14 @@ export async function buildFixtureRepo(
     }
     // NUL ends each entry, so no path can add another entry.
     await git(
-      out,
+      repo,
       ["update-index", "--add", "-z", "--index-info"],
       env,
       `${entries.join("\0")}\0`,
     )
-    const tree = await git(out, ["write-tree"], env)
+    const tree = await git(repo, ["write-tree"], env)
     parent = await git(
-      out,
+      repo,
       [
         "commit-tree",
         tree,
@@ -634,8 +636,7 @@ export async function buildFixtureRepo(
     )
   }
   if (!parent) throw new Error("The manifest has no commit.")
-  await git(out, ["update-ref", "refs/heads/main", parent], env)
-  await git(out, ["update-server-info"], env)
+  await git(repo, ["update-ref", "refs/heads/main", parent], env)
   await rm(index, { force: true })
   return parent
 }

@@ -121,7 +121,6 @@ export const questionSchema = z.strictObject({
 export type Corpus = z.infer<typeof corpusSchema>
 export type Question = z.infer<typeof questionSchema>
 export type Position = z.infer<typeof positionSchema>
-export type ExpectedClaim = z.infer<typeof expectedClaimSchema>
 
 /**
  * `positions` with each document one time: a document stays only in its
