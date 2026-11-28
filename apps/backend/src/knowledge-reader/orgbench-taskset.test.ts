@@ -333,7 +333,7 @@ describe("the claims rubric of the judge panel", () => {
         "https://chat.zulip.org/#narrow/channel/378/near/2538271",
       )
       expect(body).toContain(
-        "https://github.com/zulip/zulip/blob/c803cca1ceac58fed390846d4aae5be40e06132d/zerver/models/streams.py",
+        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/models/streams.py",
       )
       expect(body).not.toMatch(/ctxpipe|mcp__|\/app\/org/)
     }

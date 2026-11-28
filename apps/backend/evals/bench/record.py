@@ -14,10 +14,12 @@ import hashlib
 import json
 import os
 import re
+import subprocess
 import time
 import tomllib
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 # The provenance of a hit or a file of the MCP tools: `served: {branch, sha}`
 # as JSON, or the same keys as indented text.
@@ -26,6 +28,51 @@ SERVED = re.compile(r'served"?\s*:\s*\{?\s*"?branch"?\s*:\s*"?([^\s",}]+)"?\s*,?
 # The MCP tool error codes (apps/backend/src/mcp/framework/tool-errors.ts)
 # that are errors of the arm's own service, not of the agent (ADR-075 decision 7).
 OWN_SERVICE_CODES = {"internal", "too_many_requests", "judge_unavailable", "workspace_not_ready"}
+
+# The graders whose reward needs the claims rubric of the judge panel (T3,
+# T4), and the spend cap of one judgment (`taskset.ts judge`): run.py
+# reserves it before the run. The judge reserves $0.25 for each of its
+# three calls before it sends it.
+PANEL_GRADERS = {"claims", "citations-and-claims"}
+PANEL_CAP_USD = 0.8
+BACKEND = Path(__file__).resolve().parents[2]
+
+
+def panel_problem():
+    """Why the judge panel cannot run on this host, or None.
+
+    The judge sends its calls to OpenRouter with the provider block of
+    ADR-070, so it needs the OpenRouter key of the run and the provider
+    allowlist of production.
+    """
+    if "openrouter.ai" not in os.environ.get("ANTHROPIC_BASE_URL", ""):
+        return "the judge panel needs an OpenRouter model key (ANTHROPIC_BASE_URL on openrouter.ai)"
+    if not os.environ.get("MODEL_PROVIDER_ALLOWLIST"):
+        return "the judge panel needs MODEL_PROVIDER_ALLOWLIST (the provider allowlist of production)"
+    return None
+
+
+def panel_judgment(task_dir, verifier_dir):
+    """The claims rubric of a run: `taskset.ts judge` on the host, with the
+    answer that the verifier kept (`facts.json`). The judge normalizes the
+    citations to source URLs and blinds the arm before the panel sees the
+    answer (ADR-075 decision 8). It gets the model key of the run and the
+    allowlist. A failed judgment has no reward, and it costs its full cap.
+    """
+    answer = verifier_dir / "panel-answer.md"
+    answer.write_text(read_json(verifier_dir / "facts.json").get("answer", ""))
+    out = verifier_dir / "panel.json"
+    env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
+    env.update(
+        MODEL_PROVIDER="openrouter",
+        MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
+        MODEL_PROVIDER_API_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
+    )
+    command = ["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", "judge"]
+    command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
+    command += ["--cap-usd", str(PANEL_CAP_USD)]
+    done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
+    return read_json(out) if done.returncode == 0 else {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:]}
 
 
 def openrouter_key_status():
@@ -279,6 +326,16 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     else:
         error_class = None
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
+    panel = None
+    # An own-service error fails the run whatever the answer says, so it needs
+    # no judgment.
+    if raw is not None and error_class != "own-service" and read_json(trial_dir / "verifier" / "facts.json").get("needsPanel"):
+        panel = panel_judgment(task_dir, trial_dir / "verifier")
+        if panel.get("reward") is None:
+            # The judge is no part of the arm: a failed judgment runs again.
+            error, error_class, raw = "panel judge failed", "infra", None
+        else:
+            raw = panel["reward"]
     invalid = []
     if mcp:
         if "error" in server:
@@ -302,6 +359,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "score": 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
         "rawScore": raw,
         "facts": read_json(trial_dir / "verifier" / "facts.json").get("facts"),
+        # The claims rubric of the judge panel (T3, T4): the score of each
+        # claim, and the spend of the judgment.
+        "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error")},
+        "panelCostUsd": panel and panel.get("spentUsd", 0),
         "tokens": {
             "input": usage.get("input_tokens", 0),
             "output": usage.get("output_tokens", 0),
@@ -341,7 +402,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
 
 
 def run_cost(run):
-    """The spend of a run: the agent, and the model calls of the server.
+    """The spend of a run: the agent, the model calls of the server, and the judge panel.
 
     The agent spend is the total of the model gateway, which also counts the
     model requests that did not come from Claude Code. A run with no gateway
@@ -350,4 +411,4 @@ def run_cost(run):
     agent = run.get("gatewayCostUsd")
     if agent is None:
         agent = run["claudeCodeCostUsd"]
-    return (run["runCapUsd"] if agent is None else agent) + run["server"].get("modelCostUsd", 0)
+    return (run["runCapUsd"] if agent is None else agent) + run["server"].get("modelCostUsd", 0) + (run.get("panelCostUsd") or 0)

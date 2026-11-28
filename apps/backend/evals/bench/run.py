@@ -37,7 +37,18 @@ from pathlib import Path
 import corpus
 import tiers
 from analyze import CANDIDATE, KEPT, analyze, write_report
-from record import byok_usage, record_run, run_cost, run_key, task_config, tree_hash, workspace_snapshot
+from record import (
+    PANEL_CAP_USD,
+    PANEL_GRADERS,
+    byok_usage,
+    panel_problem,
+    record_run,
+    run_cost,
+    run_key,
+    task_config,
+    tree_hash,
+    workspace_snapshot,
+)
 
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
@@ -67,10 +78,6 @@ def check_task(task_dir):
     agent, verifier = config.get("agent", {}), config.get("verifier", {})
     if agent.get("network_mode") != "allowlist" or agent.get("allowed_hosts") or verifier.get("network_mode") != "no-network":
         raise SystemExit(f'{task_dir.name}: task.toml must set [agent] network_mode = "allowlist", allowed_hosts = [] and [verifier] network_mode = "no-network"')
-    # The reward of a claims task (T3, T4) needs the judge panel on the host,
-    # which the recorder does not run: the verifier writes only a part of it.
-    if config.get("metadata", {}).get("grader") in ("claims", "citations-and-claims"):
-        raise SystemExit(f"{task_dir.name}: a claims task needs the judge panel (`taskset.ts judge`), which run.py does not run yet")
 
 
 def preamble(config, twin, arm):
@@ -227,6 +234,11 @@ def main():
     task_ids = tiers.select_tasks(args.tasks_dir, args.tier, tier, args.tasks.split(",") if args.tasks else None)
     for task in task_ids:
         check_task(args.tasks_dir / task)
+    # The reward of a claims task (T3, T4) needs the judge panel on the host:
+    # the verifier writes only the part that code scores (record.py).
+    panel_tasks = {task for task in task_ids if task_config(args.tasks_dir / task)["metadata"].get("grader") in PANEL_GRADERS}
+    if panel_tasks and panel_problem():
+        raise SystemExit(f"the claims tasks: {panel_problem()}")
     sentinel = set()
     if args.candidate_mcp_url:
         sentinel = set(task_ids[: args.sentinel if args.sentinel is not None else tier_config["sentinel"]["size"]])
@@ -301,7 +313,11 @@ def main():
                             # and Jev for each search) have no dollar cap: the MCP
                             # proxy limits only their count. Thus the arm also
                             # reserves an estimate of their cost (README.md).
-                            reserve = model["runCapUsd"] + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
+                            reserve = (
+                                model["runCapUsd"]
+                                + (server_reserve if arm["mcp"] and server_reserve is not None else arm["serverReserveUsd"])
+                                + (PANEL_CAP_USD if task in panel_tasks else 0)
+                            )
                             if spent + reserve > cap_usd:
                                 print(f"stop: ${spent:.3f} spent, the next run can cost ${reserve}, cap ${cap_usd}")
                                 return status or 3
