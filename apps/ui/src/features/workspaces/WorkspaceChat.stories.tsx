@@ -4,6 +4,7 @@ import { StrictMode, useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { Button } from "@/components/ui/Button"
+import type { ChatMessage } from "@/features/chat/types"
 import {
   conversationAguiTextEvents,
   installAguiWebSocket,
@@ -775,6 +776,11 @@ const SEND_WAIT_MS = 8_000
 const lateErrorConversationId = "conv_late"
 const lateErrorFirstAnswer = "First answer should remain"
 
+// The stored transcript of the conversation. A new conversation has no
+// messages until its first send, as on the backend. The first run of the play
+// stores the sent question and the streamed answer under their own ids.
+const lateErrorMessages: ChatMessage[] = []
+
 const lateErrorDetail = {
   ...docsConversationDetail,
   conversation: {
@@ -782,18 +788,7 @@ const lateErrorDetail = {
     id: lateErrorConversationId,
     name: "New conversation",
   },
-  messages: [
-    {
-      id: "msg_user_late",
-      role: "user" as const,
-      parts: [{ type: "text" as const, content: "What is in this Workspace?" }],
-    },
-    {
-      id: "msg_assistant_late",
-      role: "assistant" as const,
-      parts: [{ type: "text" as const, content: lateErrorFirstAnswer }],
-    },
-  ],
+  messages: lateErrorMessages,
 }
 
 function ComposeHarness() {
@@ -819,8 +814,9 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   tags: ["required"],
   render: () => <ComposeHarness />,
   beforeEach: ({ msw }) => {
+    lateErrorMessages.length = 0
     msw.use(
-      conversationChatHandler(lateErrorDetail.messages),
+      conversationChatHandler(lateErrorMessages),
       http.get(
         ({ request }) =>
           /\/api\/v1\/conversations\/[^/]+$/.test(
@@ -851,19 +847,33 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    const socket = installAguiWebSocket((threadId, runId, index) =>
-      index === 0
-        ? conversationAguiTextEvents({
-            threadId,
-            runId,
-            messageId: "msg_first",
-            text: lateErrorFirstAnswer,
-          })
-        : [
-            { type: "RUN_STARTED", threadId, runId },
-            { type: "RUN_ERROR", runId, message: "late failure" },
-          ],
-    )
+    const socket = installAguiWebSocket((threadId, runId, index) => {
+      if (index > 0)
+        return [
+          { type: "RUN_STARTED", threadId, runId },
+          { type: "RUN_ERROR", runId, message: "late failure" },
+        ]
+      const frame = socket.runFrames[0] as {
+        messages: Array<{ id: string; role: string; content: string }>
+      }
+      for (const sent of frame.messages.filter((m) => m.role === "user"))
+        lateErrorMessages.push({
+          id: sent.id,
+          role: "user",
+          parts: [{ type: "text", content: sent.content }],
+        })
+      lateErrorMessages.push({
+        id: "msg_first",
+        role: "assistant",
+        parts: [{ type: "text", content: lateErrorFirstAnswer }],
+      })
+      return conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_first",
+        text: lateErrorFirstAnswer,
+      })
+    })
     try {
       await userEvent.type(
         await canvas.findByPlaceholderText(
@@ -891,6 +901,7 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
       await userEvent.click(canvas.getByRole("button", { name: /^send$/i }))
       await waitFor(() => canvas.getByRole("alert"), { timeout: SEND_WAIT_MS })
       expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible()
+      expect(canvas.getByText("What is in this Workspace?")).toBeVisible()
     } finally {
       socket.restore()
     }
