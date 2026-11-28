@@ -15,6 +15,7 @@ overrides:
 patchedDependencies:
   '@cosmograph/cosmograph@2.2.1': d64016c0891928c6f2a484566b608bec97ba8443d29c0686014f7784fadc3adb
   '@hono/zod-openapi@1.6.3': 90d1056918522f459c2439b685cf2cc211c0c3f42a1c673eb8f37c72b9534fa9
+  '@tanstack/ai-openai@1.2.0': b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409
   '@tanstack/ai-opencode@1.0.1': 9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b
   '@tanstack/ai-openrouter@1.1.2': c7a3fd5fb45269eecdde46ad2381387135e9c71d2cec43356b9de693d57c71ac
   fast-json-patch@3.1.1: 25ebefa74813316903ca26f95ca6582cd57b4433beab190214c8bcfae78b265e
@@ -180,7 +181,7 @@ importers:
         version: 1.3.0(@modelcontextprotocol/sdk@1.32.2(@cfworker/json-schema@4.1.1)(supports-color@10.2.2)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(supports-color@10.2.2)
       '@tanstack/ai-openai':
         specifier: ^1.2.0
-        version: 1.2.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@7.29.0)(ws@8.22.0)(zod@4.6.7)
+        version: 1.2.0(patch_hash=b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409)(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@7.29.0)(ws@8.22.0)(zod@4.6.7)
       '@tanstack/ai-opencode':
         specifier: 1.0.1
         version: 1.0.1(patch_hash=9463f5e6144b93a6838c53aefce8cfb189d70586decf08f52bdd782e5b4f746b)(@tanstack/ai-sandbox@1.4.0(@tanstack/ai-persistence@1.1.0(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(@vitest/coverage-v8@5.1.0)(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0)(zod@4.6.7))(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))
@@ -21558,7 +21559,7 @@ snapshots:
       - supports-color
       - utf-8-validate
 
-  '@tanstack/ai-openai@1.2.0(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@7.29.0)(ws@8.22.0)(zod@4.6.7)':
+  '@tanstack/ai-openai@1.2.0(patch_hash=b0dc544d76c0842518b3747024e7002f2c404ee0e7afa39a9bb3f8ef5f99d409)(@aws-sdk/credential-provider-node@3.972.97)(@smithy/signature-v4@5.7.5)(@tanstack/ai@1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7))(google-auth-library@10.9.1(supports-color@10.2.2))(undici@7.29.0)(ws@8.22.0)(zod@4.6.7)':
     dependencies:
       '@tanstack/ai': 1.8.0(@opentelemetry/api@1.9.1)(zod@4.6.7)
       '@tanstack/ai-utils': 1.1.0

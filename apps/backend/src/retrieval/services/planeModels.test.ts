@@ -193,6 +193,17 @@ describe("an OpenAI-compatible model provider", () => {
     ])
   })
 
+  it("keeps the vectors of a compatible server that sends no usage", async () => {
+    capture("https://api.openai.test/v1/embeddings", (body) => ({
+      data: (body as { input: string[] }).input.map((_, index) => ({
+        index,
+        embedding: Array.from({ length: 1024 }, () => 0.5),
+      })),
+    }))
+
+    expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
+  })
+
   it("reads an image with GPT-6.1 Terra and sends no OpenRouter field", async () => {
     const requests = capture(
       "https://api.openai.test/v1/chat/completions",

@@ -62,6 +62,9 @@ patchedDependencies:
   # a union of statuses (publishWhenNoTurnRuns) checks against each response. Upstream 1.6 infers the
   # request and response schemas itself, so the older inference hunks and the zod-to-openapi patch are gone.
   '@hono/zod-openapi@1.6.3': patches/@hono__zod-openapi@1.6.3.patch
+  # CTX-1733. The embedding adapter reads `usage` of each answer, and an OpenAI-compatible server (for example
+  # vLLM or LiteLLM) can send none: then it counts 0 tokens and keeps the vectors, instead of a TypeError.
+  '@tanstack/ai-openai@1.2.0': patches/@tanstack__ai-openai@1.2.0.patch
   # Temporary (ADR-044). Ticket 01, upstream PR pending: SSE readiness and completion, abort on dispose.
   # CTX-1061: resolve a prompt only at the session idle after its reply, because a late message update can show the reply finished before its text.
   # CTX-1322: beforePrompt, the caller's setup that runs while the server starts, and its system prompts.
