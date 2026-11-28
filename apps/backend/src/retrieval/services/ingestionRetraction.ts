@@ -258,7 +258,7 @@ async function retractEvidenceRowsInTx(
 export async function purgeRepositoryEvidencePg(
   db: Db,
   params: { orgId: string; repositoryId: string },
-): Promise<{ stats: RetractionStats }> {
+): Promise<RetractionStats> {
   const { orgId, repositoryId } = params
   const stats = emptyStats()
   const now = new Date()
@@ -298,5 +298,5 @@ export async function purgeRepositoryEvidencePg(
 
   stats.orphanObjectsDeleted = deletedObjectIds.size
 
-  return { stats }
+  return stats
 }

@@ -27,8 +27,6 @@ export type ProviderCallOpts = {
   env: ProviderCallEnv
   /** Passed into chat model constructors. */
   temperature?: number
-  /** Legacy transport setting. Host calls always use a single response. */
-  streaming?: boolean
   /** The generation span name of the call. */
   name?: string
   /** Name of the forced structured output tool. */

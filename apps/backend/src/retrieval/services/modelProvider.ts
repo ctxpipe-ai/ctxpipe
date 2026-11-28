@@ -100,8 +100,6 @@ type GetModelOptions = {
   temperature?: number
   /** When false, merges reasoning.effort=none over the tier model spec. */
   reasoning?: boolean
-  /** Legacy transport setting. Host calls always use a single response. */
-  streaming?: boolean
   /** The generation span name of host calls. */
   name?: string
   /** Name of the forced structured output tool. */
@@ -158,7 +156,6 @@ export function modelCallSettings(tier: ModelTier, options?: GetModelOptions) {
     modelParams,
     apiKey: env.MODEL_PROVIDER_API_KEY?.trim() ?? "",
     temperature: options?.temperature,
-    streaming: options?.streaming,
     name: options?.name,
     outputName: options?.outputName,
     env: {

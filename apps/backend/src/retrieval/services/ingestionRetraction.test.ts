@@ -68,7 +68,7 @@ describe("purgeRepositoryEvidencePg (set-based)", () => {
       },
     } as unknown as Db
 
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: "org_1",
       repositoryId: "repo_1",
     })
@@ -157,7 +157,7 @@ describe("purgeRepositoryEvidencePg (set-based)", () => {
       },
     } as unknown as Db
 
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: "org_1",
       repositoryId: "repo_1",
     })
@@ -222,7 +222,7 @@ describe("purgeRepositoryEvidencePg (set-based)", () => {
       },
     } as unknown as Db
 
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: "org_1",
       repositoryId: "repo_1",
     })

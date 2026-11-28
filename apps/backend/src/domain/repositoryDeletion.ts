@@ -205,7 +205,7 @@ export async function prepareRepositoryDeletionPostgres(params: {
   })
 
   const evidenceStarted = Date.now()
-  const { stats } = await purgeRepositoryEvidencePg(db, {
+  const stats = await purgeRepositoryEvidencePg(db, {
     orgId: params.orgId,
     repositoryId: params.repositoryId,
   })

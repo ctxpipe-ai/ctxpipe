@@ -201,7 +201,7 @@ describe("purgeRepositoryEvidencePg (integration)", () => {
   })
 
   it("removes repo-A evidence, keeps repo-B evidence, recomputes multi-source claim", async () => {
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: ORG_ID,
       repositoryId: REPO_A,
     })
@@ -229,7 +229,7 @@ describe("purgeRepositoryEvidencePg (integration)", () => {
 
   it("is a no-op for a repository with no evidence", async () => {
     const fakeRepoId = generateObjectId("repo")
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: ORG_ID,
       repositoryId: fakeRepoId,
     })
@@ -245,7 +245,7 @@ describe("purgeRepositoryEvidencePg (integration)", () => {
       repositoryId: REPO_A,
     })
 
-    const { stats } = await purgeRepositoryEvidencePg(db, {
+    const stats = await purgeRepositoryEvidencePg(db, {
       orgId: ORG_ID,
       repositoryId: REPO_B,
     })
