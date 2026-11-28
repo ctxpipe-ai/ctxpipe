@@ -112,8 +112,6 @@ const models = setupServer(
 
 let directory: string
 let git: Awaited<ReturnType<typeof startGitHttpServer>>
-/** The Authorization header of each request that the Git server got. */
-const authorizations: string[] = []
 let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 let readerUrl: string
 let writerUrl: string
@@ -198,11 +196,7 @@ describe("the hydrate of the knowledge eval harness", () => {
     imagesSha = execFileSync("git", ["-C", images, "rev-parse", "HEAD"], {
       encoding: "utf8",
     }).trim()
-    git = await startGitHttpServer(directory, (request) => {
-      if (request.headers.authorization)
-        authorizations.push(request.headers.authorization)
-      return false
-    })
+    git = await startGitHttpServer(directory)
 
     clickHouse = await startClickHouse()
     const url = await clickHouse.freshDatabase()
@@ -275,6 +269,27 @@ describe("the hydrate of the knowledge eval harness", () => {
       }),
     ).rejects.toThrow(
       "The context repo of tiny must have an http or https URL.",
+    )
+  })
+
+  it("refuses a context repo URL that is not in normal form", async () => {
+    const [corpus] = dataset.corpora
+    if (!corpus) throw new Error("The dataset has no corpus.")
+    await expect(
+      hydrate(new ModelCalls(MODEL_URL, 1), {
+        ...dataset,
+        corpora: [
+          {
+            ...corpus,
+            contextRepo: {
+              ...corpus.contextRepo,
+              url: "https://github.com/example-org/mirrored-context/../../copy",
+            },
+          },
+        ],
+      }),
+    ).rejects.toThrow(
+      "The context repo of tiny must have a URL in normal form (https://github.com/copy), with no . or .. segment.",
     )
   })
 
@@ -450,7 +465,7 @@ describe("the hydrate of the knowledge eval harness", () => {
       "--quiet",
       "--bare",
       join(directory, "context"),
-      join(directory, "mirrors", "example-org", "mirrored-context"),
+      join(directory, "mirrors", "mirrored-context.git"),
     ])
     const mirrored = {
       ...dataset,
@@ -461,7 +476,7 @@ describe("the hydrate of the knowledge eval harness", () => {
           workspace: "mirrored-v0",
           contextRepo: {
             ...corpus.contextRepo,
-            url: "https://github.com/example-org/mirrored-context",
+            url: "https://github.com/example-org/mirrored-context.git",
           },
         },
       ],
@@ -479,22 +494,26 @@ describe("the hydrate of the knowledge eval harness", () => {
       ["GIT_CONFIG_COUNT", ...names].map((name) => [name, process.env[name]]),
     )
     vi.stubEnv("GIT_CONFIG_COUNT", "3")
+    // A rewrite for one repo, as the factory gives it.
     vi.stubEnv(
       "GIT_CONFIG_KEY_0",
-      `url.${join(directory, "mirrors", "example-org")}/.insteadOf`,
+      `url.${join(directory, "mirrors", "mirrored-context")}.insteadOf`,
     )
-    vi.stubEnv("GIT_CONFIG_VALUE_0", "https://github.com/example-org/")
+    vi.stubEnv(
+      "GIT_CONFIG_VALUE_0",
+      "https://github.com/example-org/mirrored-context",
+    )
     vi.stubEnv("GIT_CONFIG_KEY_1", "http.extraHeader")
     vi.stubEnv("GIT_CONFIG_VALUE_1", "Authorization: Basic b3BlcmF0b3I=")
     // A longer match than the first rewrite: Git would take it if the
-    // harness kept it, and send the credential to the server.
+    // harness kept it, and read the repository from the server.
     vi.stubEnv(
       "GIT_CONFIG_KEY_2",
-      `url.http://operator:secret@127.0.0.1:${git.port}/copy.insteadOf`,
+      `url.http://127.0.0.1:${git.port}/copy.insteadOf`,
     )
     vi.stubEnv(
       "GIT_CONFIG_VALUE_2",
-      "https://github.com/example-org/mirrored-context",
+      "https://github.com/example-org/mirrored-context.git",
     )
     const before = git.requests.length
     try {
@@ -525,7 +544,6 @@ describe("the hydrate of the knowledge eval harness", () => {
       for (const [name, value] of Object.entries(saved)) vi.stubEnv(name, value)
     }
     expect(git.requests.slice(before)).toEqual([])
-    expect(authorizations).toEqual([])
   })
 
   it("projects both stacks again when the root changes at the same SHA", async () => {
