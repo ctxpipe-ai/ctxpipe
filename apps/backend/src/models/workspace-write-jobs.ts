@@ -889,7 +889,7 @@ export async function listGithubRepositoryRenames(input: {
   /** Only the renames of this Workspace; all of the org when absent. */
   workspaceId?: string
   /**
-   * Also the jobs that did not finish yet, for the fan-out and the plan of a
+   * Also the jobs that did not finish yet, for the fan-out and the old names of a
    * later rename: a second rename can come before the first one lands.
    */
   pending?: true
