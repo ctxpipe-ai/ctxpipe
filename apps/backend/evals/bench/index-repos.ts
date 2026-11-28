@@ -50,6 +50,9 @@ const org = {
 }
 const workspaceId = `${org.id.replace(/^org_/, "ws_")}_${values.workspace}`
 
+// One progress line for each repository, for the log of stack.sh.
+const report = (line: string) => process.stdout.write(`${line}\n`)
+
 initEvlog()
 initDb(databaseUrl)
 const namespace = openWorkflowNamespaceId()
@@ -80,7 +83,7 @@ try {
     throw new Error(`The Workspace ${workspaceId} has no git source.`)
   for (const pin of pins) {
     if (pin.published) {
-      console.log(`${pin.gitUrl}@${pin.sha}: serves its pin`)
+      report(`${pin.gitUrl}@${pin.sha}: serves its pin`)
       continue
     }
     // The hydrate removes the code index that it queues (hydrate.ts), and
@@ -101,15 +104,24 @@ try {
     })
     try {
       const result = await handle.result({ timeoutMs: 3 * 60 * 60 * 1000 })
-      const issues = [result.searchIndexError, result.scipIndexError].filter(
-        Boolean,
-      )
+      const seconds = Math.round((performance.now() - started) / 1000)
+      // With no Zoekt index, search_code cannot answer for the repository:
+      // it stays unpublished, so status fails and the next up indexes it
+      // again. A SCIP gap publishes with its issue, as in production
+      // (complete_with_issues), and status reports it.
+      if (!result.searchIndexOk) {
+        failed += 1
+        report(
+          `${pin.gitUrl}@${pin.sha}: no Zoekt index after ${seconds} s (${result.searchIndexError}); not published`,
+        )
+        continue
+      }
       await withOrgIdContext(org, () =>
-        issues.length
+        result.scipIndexError
           ? markRepositoryIndexingReadyWithIssues({
               repositoryId: pin.id,
               targetHash: pin.sha,
-              error: issues.join("; "),
+              error: result.scipIndexError,
             })
           : markRepositoryIndexingReady({
               repositoryId: pin.id,
@@ -125,13 +137,13 @@ try {
             )
           ).rows.length === 1,
       )
-      if (!result.searchIndexOk || !published) failed += 1
-      console.log(
-        `${pin.gitUrl}@${pin.sha}: indexed in ${Math.round((performance.now() - started) / 1000)} s; Zoekt ${result.searchIndexOk ? "ok" : "failed"}, SCIP ${result.scipIndexOk ? "ok" : "failed"}${issues.length ? ` (${issues.join("; ")})` : ""}${published ? "" : "; not published"}`,
+      if (!published) failed += 1
+      report(
+        `${pin.gitUrl}@${pin.sha}: indexed in ${seconds} s; SCIP ${result.scipIndexOk ? "ok" : `incomplete (${result.scipIndexError})`}${published ? "" : "; not published"}`,
       )
     } catch (error) {
       failed += 1
-      console.log(
+      report(
         `${pin.gitUrl}@${pin.sha}: the index failed: ${error instanceof Error ? error.message : String(error)}`,
       )
     }
