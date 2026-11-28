@@ -7,15 +7,27 @@ snapshot = "2026-08-01T00:00:00Z"
 family = "T1"
 split = "holdout"
 base_time = "2026-10-05T17:04:55Z"
-sources_needed = ["repo:zulip","repo:zulip-terminal","tracker:zulip-terminal"]
+sources_needed = ["repo:zulip", "repo:zulip-terminal", "tracker:zulip-terminal"]
 answerable_at_t = true
 lexical_hook = false
 probe_hit = false
-repos = ["zulip/zulip","zulip/zulip-terminal"]
-gold_context = ["repos/zulip-terminal/tests/model/test_model.py","repos/zulip-terminal/zulipterminal/api_types.py","repos/zulip-terminal/zulipterminal/model.py","github/issues/zulip/zulip-terminal/1388.md","repos/zulip/api_docs/send-message.md"]
-gold_urls = ["https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/tests/model/test_model.py","https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/zulipterminal/api_types.py","https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/zulipterminal/model.py","https://github.com/zulip/zulip-terminal/issues/1388","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md"]
+repos = ["zulip/zulip", "zulip/zulip-terminal"]
+gold_context = [
+  "repos/zulip-terminal/tests/model/test_model.py",
+  "repos/zulip-terminal/zulipterminal/api_types.py",
+  "repos/zulip-terminal/zulipterminal/model.py",
+  "github/issues/zulip/zulip-terminal/1388.md",
+  "repos/zulip/api_docs/send-message.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/tests/model/test_model.py",
+  "https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/zulipterminal/api_types.py",
+  "https://github.com/zulip/zulip-terminal/blob/1ef8372fce95495492f956ba96d6e3b220ff0505/zulipterminal/model.py",
+  "https://github.com/zulip/zulip-terminal/issues/1388",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip-terminal/pull/1658"]
 
 [verifier]

@@ -12,10 +12,16 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip-terminal"]
-gold_context = ["github/issues/zulip/zulip-terminal/1434.md","github/pulls/zulip/zulip-terminal/1452--1649896456.md"]
-gold_urls = ["https://github.com/zulip/zulip-terminal/issues/1434","https://github.com/zulip/zulip-terminal/pull/1452"]
+gold_context = [
+  "github/issues/zulip/zulip-terminal/1434.md",
+  "github/pulls/zulip/zulip-terminal/1452--1649896456.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip-terminal/issues/1434",
+  "https://github.com/zulip/zulip-terminal/pull/1452",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip-terminal/pull/1660"]
 
 [verifier]

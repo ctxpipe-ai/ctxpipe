@@ -13,9 +13,11 @@ lexical_hook = false
 probe_hit = true
 repos = ["zulip/zulip"]
 gold_context = ["repos/zulip/docs/contributing/contributing.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/contributing.md"]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/contributing.md",
+]
 grader = "claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://chat.zulip.org/#narrow/channel/9/near/2560016"]
 
 [verifier]

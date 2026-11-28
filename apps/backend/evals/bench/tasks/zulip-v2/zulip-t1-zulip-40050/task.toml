@@ -7,15 +7,23 @@ snapshot = "2026-08-01T00:00:00Z"
 family = "T1"
 split = "holdout"
 base_time = "2026-08-29T21:41:33Z"
-sources_needed = ["repo:zulip","tracker:zulip"]
+sources_needed = ["repo:zulip", "tracker:zulip"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/puppet/zulip/files/postgresql/process_fts_updates","repos/zulip/zerver/lib/user_message.py","github/issues/zulip/zulip/39743.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/puppet/zulip/files/postgresql/process_fts_updates","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/lib/user_message.py","https://github.com/zulip/zulip/issues/39743"]
+gold_context = [
+  "repos/zulip/puppet/zulip/files/postgresql/process_fts_updates",
+  "repos/zulip/zerver/lib/user_message.py",
+  "github/issues/zulip/zulip/39743.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/puppet/zulip/files/postgresql/process_fts_updates",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/lib/user_message.py",
+  "https://github.com/zulip/zulip/issues/39743",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/40050"]
 
 [verifier]

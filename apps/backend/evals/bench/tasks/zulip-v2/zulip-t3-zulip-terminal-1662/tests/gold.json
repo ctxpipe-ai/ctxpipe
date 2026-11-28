@@ -16,9 +16,7 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/zulip-terminal/issues/194",
-      "aliases": [
-        "gh:zulip-terminal#194"
-      ]
+      "aliases": ["gh:zulip-terminal#194"]
     }
   ],
   "claims": [

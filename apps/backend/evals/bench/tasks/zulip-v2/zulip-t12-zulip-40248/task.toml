@@ -12,10 +12,18 @@ answerable_at_t = true
 lexical_hook = false
 probe_hit = true
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/package.json","repos/zulip/pnpm-workspace.yaml","repos/zulip/version.py"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/package.json","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/pnpm-workspace.yaml","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/version.py"]
+gold_context = [
+  "repos/zulip/package.json",
+  "repos/zulip/pnpm-workspace.yaml",
+  "repos/zulip/version.py",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/package.json",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/pnpm-workspace.yaml",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/version.py",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.5,0.9]
+expected_pass_band = [0.5, 0.9]
 events = ["https://github.com/zulip/zulip/pull/40248"]
 
 [verifier]

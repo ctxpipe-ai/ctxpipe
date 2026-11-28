@@ -15,7 +15,7 @@ repos = []
 gold_context = ["chat/zulip/378/2470554.md"]
 gold_urls = ["https://chat.zulip.org/#narrow/channel/378/near/2470554"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/40822"]
 
 [verifier]

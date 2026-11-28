@@ -12,10 +12,16 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx","repos/zulip/starlight_help/src/content/docs/change-your-password.mdx"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/change-your-password.mdx"]
+gold_context = [
+  "repos/zulip/starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx",
+  "repos/zulip/starlight_help/src/content/docs/change-your-password.mdx",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/change-your-password.mdx",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/40519"]
 
 [verifier]

@@ -12,10 +12,14 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/starlight_help/src/content/docs/contact-support.mdx"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/contact-support.mdx"]
+gold_context = [
+  "repos/zulip/starlight_help/src/content/docs/contact-support.mdx",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/contact-support.mdx",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.5,0.9]
+expected_pass_band = [0.5, 0.9]
 events = ["https://github.com/zulip/zulip/pull/40521"]
 
 [verifier]

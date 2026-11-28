@@ -16,9 +16,7 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/zulip/issues/25021",
-      "aliases": [
-        "gh:zulip#25021"
-      ]
+      "aliases": ["gh:zulip#25021"]
     }
   ],
   "claims": [

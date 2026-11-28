@@ -12,9 +12,7 @@
     "docker-zulip",
     "zulip-architecture"
   ],
-  "items": [
-    "zulip:zerver/lib/user_message.py"
-  ],
+  "items": ["zulip:zerver/lib/user_message.py"],
   "citations": [],
   "claims": [],
   "reference": "",

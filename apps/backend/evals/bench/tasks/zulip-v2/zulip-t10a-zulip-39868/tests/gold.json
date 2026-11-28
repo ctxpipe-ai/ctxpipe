@@ -12,9 +12,7 @@
     "docker-zulip",
     "zulip-architecture"
   ],
-  "items": [
-    "docs/contributing/presenting-visual-changes.md"
-  ],
+  "items": ["docs/contributing/presenting-visual-changes.md"],
   "citations": [],
   "claims": [],
   "reference": "",

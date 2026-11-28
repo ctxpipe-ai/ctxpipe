@@ -12,9 +12,7 @@
     "docker-zulip",
     "zulip-architecture"
   ],
-  "items": [
-    "docs/contributing/continuing-unfinished-work.md"
-  ],
+  "items": ["docs/contributing/continuing-unfinished-work.md"],
   "citations": [],
   "claims": [],
   "reference": "",

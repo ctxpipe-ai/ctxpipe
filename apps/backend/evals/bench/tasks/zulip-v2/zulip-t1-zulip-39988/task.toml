@@ -7,15 +7,27 @@ snapshot = "2026-08-01T00:00:00Z"
 family = "T1"
 split = "holdout"
 base_time = "2026-08-20T10:27:58Z"
-sources_needed = ["chat","repo:zulip","tracker:zulip"]
+sources_needed = ["chat", "repo:zulip", "tracker:zulip"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = true
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/web/src/markdown.ts","repos/zulip/web/third/marked/lib/marked.cjs","repos/zulip/zerver/tests/fixtures/markdown_test_cases.json","chat/zulip/9/2469659.md","github/issues/zulip/zulip/34547.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/src/markdown.ts","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/third/marked/lib/marked.cjs","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/tests/fixtures/markdown_test_cases.json","https://chat.zulip.org/#narrow/channel/9/near/2469659","https://github.com/zulip/zulip/issues/34547"]
+gold_context = [
+  "repos/zulip/web/src/markdown.ts",
+  "repos/zulip/web/third/marked/lib/marked.cjs",
+  "repos/zulip/zerver/tests/fixtures/markdown_test_cases.json",
+  "chat/zulip/9/2469659.md",
+  "github/issues/zulip/zulip/34547.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/src/markdown.ts",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/third/marked/lib/marked.cjs",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/tests/fixtures/markdown_test_cases.json",
+  "https://chat.zulip.org/#narrow/channel/9/near/2469659",
+  "https://github.com/zulip/zulip/issues/34547",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/39988"]
 
 [verifier]

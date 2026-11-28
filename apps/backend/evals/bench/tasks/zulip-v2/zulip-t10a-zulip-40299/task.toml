@@ -13,9 +13,11 @@ lexical_hook = false
 probe_hit = false
 repos = ["zulip/zulip"]
 gold_context = ["repos/zulip/docs/contributing/continuing-unfinished-work.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/continuing-unfinished-work.md"]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/continuing-unfinished-work.md",
+]
 grader = "rule-set-f1"
-expected_pass_band = [0.1,0.5]
+expected_pass_band = [0.1, 0.5]
 events = ["https://github.com/zulip/zulip/pull/40299"]
 
 [verifier]

@@ -15,7 +15,7 @@ repos = ["zulip/zulip-terminal"]
 gold_context = ["github/issues/zulip/zulip-terminal/194.md"]
 gold_urls = ["https://github.com/zulip/zulip-terminal/issues/194"]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip-terminal/pull/1662"]
 
 [verifier]

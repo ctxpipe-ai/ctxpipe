@@ -346,6 +346,7 @@ type Graded = {
   citation?: number
   needsPanel?: boolean
   matched?: string[]
+  cited?: string[]
 }
 
 /** Score `answer` with grade.py (the verifier of the container). */
@@ -1007,7 +1008,7 @@ async function labelStep(values: Values): Promise<number> {
 function probeRecall(
   task: Task,
   answer: string,
-  scored: { graded: Graded & { matched?: string[] }; claims?: number[] },
+  scored: { graded: Graded; claims?: number[] },
 ): number {
   if (task.family === "T3" || task.family === "T4") {
     const claims = scored.claims ?? []
@@ -1015,7 +1016,17 @@ function probeRecall(
       claims.length > 0
         ? claims.reduce((sum, value) => sum + value, 0) / claims.length
         : 0
-    return Math.max(scored.graded.citation ?? 0, claimScore)
+    // The recall of the gold records, with no cap on other citations (the
+    // citation score of grade.py has one).
+    const cited = new Set(scored.graded.cited ?? [])
+    const records = goldFile(task).citations
+    const citationRecall =
+      records.length > 0
+        ? records.filter((record) =>
+            record.aliases.some((alias) => cited.has(alias)),
+          ).length / records.length
+        : 0
+    return Math.max(citationRecall, claimScore)
   }
   const gold = goldItems(task)
   if (gold.length === 0) return 0

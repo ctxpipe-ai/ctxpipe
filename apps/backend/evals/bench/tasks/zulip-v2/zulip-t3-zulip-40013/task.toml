@@ -12,10 +12,18 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip"]
-gold_context = ["github/issues/zulip/zulip/24427.md","github/issues/zulip/zulip/29766.md","github/issues/zulip/zulip/34519.md"]
-gold_urls = ["https://github.com/zulip/zulip/issues/24427","https://github.com/zulip/zulip/issues/29766","https://github.com/zulip/zulip/issues/34519"]
+gold_context = [
+  "github/issues/zulip/zulip/24427.md",
+  "github/issues/zulip/zulip/29766.md",
+  "github/issues/zulip/zulip/34519.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/issues/24427",
+  "https://github.com/zulip/zulip/issues/29766",
+  "https://github.com/zulip/zulip/issues/34519",
+]
 grader = "citations-and-claims"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/40013"]
 
 [verifier]

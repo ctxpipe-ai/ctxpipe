@@ -7,15 +7,23 @@ snapshot = "2026-08-01T00:00:00Z"
 family = "T1"
 split = "dev"
 base_time = "2026-11-17T17:36:25Z"
-sources_needed = ["repo:zulip","tracker:zulip"]
+sources_needed = ["repo:zulip", "tracker:zulip"]
 answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/zerver/lib/email_mirror.py","repos/zulip/zerver/tests/test_email_mirror.py","github/issues/zulip/zulip/29301.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/lib/email_mirror.py","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/tests/test_email_mirror.py","https://github.com/zulip/zulip/issues/29301"]
+gold_context = [
+  "repos/zulip/zerver/lib/email_mirror.py",
+  "repos/zulip/zerver/tests/test_email_mirror.py",
+  "github/issues/zulip/zulip/29301.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/lib/email_mirror.py",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/zerver/tests/test_email_mirror.py",
+  "https://github.com/zulip/zulip/issues/29301",
+]
 grader = "file-set-f1"
-expected_pass_band = [0.3,0.7]
+expected_pass_band = [0.3, 0.7]
 events = ["https://github.com/zulip/zulip/pull/40735"]
 
 [verifier]

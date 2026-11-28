@@ -16,21 +16,15 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/zulip/issues/24427",
-      "aliases": [
-        "gh:zulip#24427"
-      ]
+      "aliases": ["gh:zulip#24427"]
     },
     {
       "ref": "https://github.com/zulip/zulip/issues/29766",
-      "aliases": [
-        "gh:zulip#29766"
-      ]
+      "aliases": ["gh:zulip#29766"]
     },
     {
       "ref": "https://github.com/zulip/zulip/issues/34519",
-      "aliases": [
-        "gh:zulip#34519"
-      ]
+      "aliases": ["gh:zulip#34519"]
     }
   ],
   "claims": [

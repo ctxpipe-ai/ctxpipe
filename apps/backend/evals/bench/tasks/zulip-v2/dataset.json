@@ -66,17 +66,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-08-17T19:28:01Z",
-      "sources_needed": [
-        "chat",
-        "repo:zulip-flutter",
-        "tracker:zulip-flutter"
-      ],
+      "sources_needed": ["chat", "repo:zulip-flutter", "tracker:zulip-flutter"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip-flutter"
-      ],
+      "repos": ["zulip/zulip-flutter"],
       "gold_context": [
         "repos/zulip-flutter/lib/model/message.dart",
         "repos/zulip-flutter/lib/model/message_list.dart",
@@ -100,13 +94,8 @@
         "https://github.com/zulip/zulip-flutter/issues/514"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-flutter/pull/2428"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2428"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -123,16 +112,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-08-28T16:42:28Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/zerver/apps.py",
         "repos/zulip/zerver/checks.py",
@@ -146,13 +130,8 @@
         "https://github.com/zulip/zulip/issues/39230"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40037"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40037"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -169,16 +148,11 @@
       "family": "T1",
       "split": "holdout",
       "base_time": "2026-08-29T21:41:33Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/puppet/zulip/files/postgresql/process_fts_updates",
         "repos/zulip/zerver/lib/user_message.py",
@@ -190,13 +164,8 @@
         "https://github.com/zulip/zulip/issues/39743"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40050"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40050"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -213,16 +182,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-10-30T21:40:51Z",
-      "sources_needed": [
-        "repo:zulip-desktop",
-        "tracker:zulip-desktop"
-      ],
+      "sources_needed": ["repo:zulip-desktop", "tracker:zulip-desktop"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip-desktop"
-      ],
+      "repos": ["zulip/zulip-desktop"],
       "gold_context": [
         "repos/zulip-desktop/app/common/typed-ipc.ts",
         "repos/zulip-desktop/app/main/index.ts",
@@ -240,13 +204,8 @@
         "https://github.com/zulip/zulip-desktop/issues/1224"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-desktop/pull/1544"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-desktop/pull/1544"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -263,16 +222,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-10-12T16:13:39Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/templates/zerver/integrations/catalog.html",
         "repos/zulip/web/styles/portico/integrations.css",
@@ -288,13 +242,8 @@
         "https://github.com/zulip/zulip/pull/39452"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40373"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40373"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -323,15 +272,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-10-28T22:56:18Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx",
         "repos/zulip/starlight_help/src/content/docs/change-your-password.mdx"
@@ -341,13 +286,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/change-your-password.mdx"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40519"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40519"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -364,16 +304,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-08-26T21:01:54Z",
-      "sources_needed": [
-        "chat",
-        "repo:zulip"
-      ],
+      "sources_needed": ["chat", "repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/web/src/search_pill.ts",
         "repos/zulip/web/src/search_suggestion.ts",
@@ -387,13 +322,8 @@
         "https://chat.zulip.org/#narrow/channel/9/near/2499566"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40028"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40028"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -410,16 +340,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-10-28T07:30:54Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/starlight_help/src/content/docs/archive-a-channel.mdx",
         "repos/zulip/starlight_help/src/content/docs/change-the-privacy-of-a-channel.mdx",
@@ -435,13 +360,8 @@
         "https://github.com/zulip/zulip/pull/38596"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40509"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40509"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -458,16 +378,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-08-08T04:20:43Z",
-      "sources_needed": [
-        "chat",
-        "repo:zulip"
-      ],
+      "sources_needed": ["chat", "repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/web/src/activity_ui.ts",
         "repos/zulip/web/src/popover_menus.ts",
@@ -483,13 +398,8 @@
         "https://chat.zulip.org/#narrow/channel/9/near/2449170"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/39902"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39902"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -506,16 +416,11 @@
       "family": "T1",
       "split": "holdout",
       "base_time": "2026-08-13T18:56:17Z",
-      "sources_needed": [
-        "repo:zulip-flutter",
-        "tracker:zulip-flutter"
-      ],
+      "sources_needed": ["repo:zulip-flutter", "tracker:zulip-flutter"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip-flutter"
-      ],
+      "repos": ["zulip/zulip-flutter"],
       "gold_context": [
         "repos/zulip-flutter/lib/model/channel.dart",
         "repos/zulip-flutter/lib/model/message.dart",
@@ -547,13 +452,8 @@
         "https://github.com/zulip/zulip-flutter/pull/822"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-flutter/pull/2423"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2423"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -570,17 +470,11 @@
       "family": "T1",
       "split": "holdout",
       "base_time": "2026-08-20T10:27:58Z",
-      "sources_needed": [
-        "chat",
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["chat", "repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/web/src/markdown.ts",
         "repos/zulip/web/third/marked/lib/marked.cjs",
@@ -596,13 +490,8 @@
         "https://github.com/zulip/zulip/issues/34547"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/39988"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39988"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -619,16 +508,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-10-07T20:36:53Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/web/styles/app_variables.css",
         "repos/zulip/web/styles/popovers.css",
@@ -642,13 +526,8 @@
         "https://github.com/zulip/zulip/issues/38931"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40327"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40327"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -673,10 +552,7 @@
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/python-zulip-api",
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/python-zulip-api", "zulip/zulip"],
       "gold_context": [
         "repos/python-zulip-api/zulip/README.md",
         "repos/python-zulip-api/zulip/zulip/__init__.py",
@@ -692,13 +568,8 @@
         "https://github.com/zulip/zulip/issues/24960"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/python-zulip-api/pull/938"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/python-zulip-api/pull/938"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -715,16 +586,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-08-09T05:15:29Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/zerver/lib/user_message.py",
         "github/issues/zulip/zulip/39743.md"
@@ -734,13 +600,8 @@
         "https://github.com/zulip/zulip/issues/39743"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/39905"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/39905"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -757,16 +618,11 @@
       "family": "T1",
       "split": "holdout",
       "base_time": "2026-10-06T16:52:06Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/zerver/actions/message_edit.py",
         "repos/zulip/zerver/actions/message_send.py",
@@ -780,13 +636,8 @@
         "https://github.com/zulip/zulip/issues/33276"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40321"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40321"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -811,10 +662,7 @@
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip",
-        "zulip/zulip-terminal"
-      ],
+      "repos": ["zulip/zulip", "zulip/zulip-terminal"],
       "gold_context": [
         "repos/zulip-terminal/tests/model/test_model.py",
         "repos/zulip-terminal/zulipterminal/api_types.py",
@@ -830,13 +678,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/api_docs/send-message.md"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-terminal/pull/1658"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1658"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -853,16 +696,11 @@
       "family": "T1",
       "split": "dev",
       "base_time": "2026-11-17T17:36:25Z",
-      "sources_needed": [
-        "repo:zulip",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["repo:zulip", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/zerver/lib/email_mirror.py",
         "repos/zulip/zerver/tests/test_email_mirror.py",
@@ -874,13 +712,8 @@
         "https://github.com/zulip/zulip/issues/29301"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40735"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40735"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -905,10 +738,7 @@
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip-flutter",
-        "zulip/zulip-mobile"
-      ],
+      "repos": ["zulip/zulip-flutter", "zulip/zulip-mobile"],
       "gold_context": [
         "repos/zulip-flutter/lib/widgets/action_sheet.dart",
         "repos/zulip-flutter/lib/widgets/compose_box.dart",
@@ -928,13 +758,8 @@
         "https://github.com/zulip/zulip-mobile/issues/5024"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-flutter/pull/2401"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2401"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -957,15 +782,11 @@
       "family": "T3",
       "split": "dev",
       "base_time": "2026-10-12T20:19:15Z",
-      "sources_needed": [
-        "tracker:zulip-terminal"
-      ],
+      "sources_needed": ["tracker:zulip-terminal"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip-terminal"
-      ],
+      "repos": ["zulip/zulip-terminal"],
       "gold_context": [
         "github/issues/zulip/zulip-terminal/1434.md",
         "github/pulls/zulip/zulip-terminal/1452--1649896456.md"
@@ -975,13 +796,8 @@
         "https://github.com/zulip/zulip-terminal/pull/1452"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-terminal/pull/1660"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1660"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -998,29 +814,16 @@
       "family": "T3",
       "split": "holdout",
       "base_time": "2026-11-06T08:12:43Z",
-      "sources_needed": [
-        "tracker:zulip"
-      ],
+      "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
-      "gold_context": [
-        "github/issues/zulip/zulip/30077.md"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/zulip/issues/30077"
-      ],
+      "repos": ["zulip/zulip"],
+      "gold_context": ["github/issues/zulip/zulip/30077.md"],
+      "gold_urls": ["https://github.com/zulip/zulip/issues/30077"],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40612"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40612"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1043,29 +846,16 @@
       "family": "T3",
       "split": "holdout",
       "base_time": "2026-10-27T22:44:57Z",
-      "sources_needed": [
-        "tracker:python-zulip-api"
-      ],
+      "sources_needed": ["tracker:python-zulip-api"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/python-zulip-api"
-      ],
-      "gold_context": [
-        "github/issues/zulip/python-zulip-api/636.md"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/python-zulip-api/issues/636"
-      ],
+      "repos": ["zulip/python-zulip-api"],
+      "gold_context": ["github/issues/zulip/python-zulip-api/636.md"],
+      "gold_urls": ["https://github.com/zulip/python-zulip-api/issues/636"],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/python-zulip-api/pull/933"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/python-zulip-api/pull/933"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1082,27 +872,16 @@
       "family": "T3",
       "split": "dev",
       "base_time": "2026-11-26T20:15:26Z",
-      "sources_needed": [
-        "chat"
-      ],
+      "sources_needed": ["chat"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
       "repos": [],
-      "gold_context": [
-        "chat/zulip/378/2470554.md"
-      ],
-      "gold_urls": [
-        "https://chat.zulip.org/#narrow/channel/378/near/2470554"
-      ],
+      "gold_context": ["chat/zulip/378/2470554.md"],
+      "gold_urls": ["https://chat.zulip.org/#narrow/channel/378/near/2470554"],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40822"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40822"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1119,29 +898,16 @@
       "family": "T3",
       "split": "dev",
       "base_time": "2026-10-18T19:42:13Z",
-      "sources_needed": [
-        "tracker:zulip-terminal"
-      ],
+      "sources_needed": ["tracker:zulip-terminal"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip-terminal"
-      ],
-      "gold_context": [
-        "github/issues/zulip/zulip-terminal/194.md"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/zulip-terminal/issues/194"
-      ],
+      "repos": ["zulip/zulip-terminal"],
+      "gold_context": ["github/issues/zulip/zulip-terminal/194.md"],
+      "gold_urls": ["https://github.com/zulip/zulip-terminal/issues/194"],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-terminal/pull/1662"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip-terminal/pull/1662"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1158,29 +924,16 @@
       "family": "T3",
       "split": "dev",
       "base_time": "2026-11-03T09:43:37Z",
-      "sources_needed": [
-        "tracker:zulip"
-      ],
+      "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
-      "gold_context": [
-        "github/issues/zulip/zulip/25021.md"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/zulip/issues/25021"
-      ],
+      "repos": ["zulip/zulip"],
+      "gold_context": ["github/issues/zulip/zulip/25021.md"],
+      "gold_urls": ["https://github.com/zulip/zulip/issues/25021"],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40573"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40573"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1197,15 +950,11 @@
       "family": "T3",
       "split": "dev",
       "base_time": "2026-08-24T01:42:25Z",
-      "sources_needed": [
-        "tracker:zulip"
-      ],
+      "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "github/issues/zulip/zulip/24427.md",
         "github/issues/zulip/zulip/29766.md",
@@ -1217,13 +966,8 @@
         "https://github.com/zulip/zulip/issues/34519"
       ],
       "grader": "citations-and-claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40013"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://github.com/zulip/zulip/pull/40013"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1240,29 +984,18 @@
       "family": "T4",
       "split": "dev",
       "base_time": "2026-11-25T09:19:52Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
-      "gold_context": [
-        "repos/zulip/docs/contributing/contributing.md"
-      ],
+      "repos": ["zulip/zulip"],
+      "gold_context": ["repos/zulip/docs/contributing/contributing.md"],
       "gold_urls": [
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/contributing.md"
       ],
       "grader": "claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://chat.zulip.org/#narrow/channel/9/near/2560016"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://chat.zulip.org/#narrow/channel/9/near/2560016"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1279,16 +1012,11 @@
       "family": "T4",
       "split": "holdout",
       "base_time": "2026-08-04T14:57:00Z",
-      "sources_needed": [
-        "chat",
-        "tracker:zulip"
-      ],
+      "sources_needed": ["chat", "tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "github/issues/zulip/zulip/31958.md",
         "github/issues/zulip/zulip/26673.md",
@@ -1302,13 +1030,8 @@
         "https://chat.zulip.org/#narrow/channel/9/near/2498163"
       ],
       "grader": "claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://chat.zulip.org/#narrow/channel/9/near/2504746"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://chat.zulip.org/#narrow/channel/9/near/2504746"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1331,29 +1054,16 @@
       "family": "T4",
       "split": "dev",
       "base_time": "2026-11-17T01:16:53Z",
-      "sources_needed": [
-        "tracker:zulip"
-      ],
+      "sources_needed": ["tracker:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
-      "gold_context": [
-        "github/issues/zulip/zulip/39354.md"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/zulip/issues/39354"
-      ],
+      "repos": ["zulip/zulip"],
+      "gold_context": ["github/issues/zulip/zulip/39354.md"],
+      "gold_urls": ["https://github.com/zulip/zulip/issues/39354"],
       "grader": "claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://chat.zulip.org/#narrow/channel/6/near/2555075"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://chat.zulip.org/#narrow/channel/6/near/2555075"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1370,27 +1080,16 @@
       "family": "T4",
       "split": "dev",
       "base_time": "2026-09-09T20:44:27Z",
-      "sources_needed": [
-        "chat"
-      ],
+      "sources_needed": ["chat"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
       "repos": [],
-      "gold_context": [
-        "chat/zulip/9/2475876.md"
-      ],
-      "gold_urls": [
-        "https://chat.zulip.org/#narrow/channel/9/near/2475876"
-      ],
+      "gold_context": ["chat/zulip/9/2475876.md"],
+      "gold_urls": ["https://chat.zulip.org/#narrow/channel/9/near/2475876"],
       "grader": "claims",
-      "expected_pass_band": [
-        0.3,
-        0.7
-      ],
-      "events": [
-        "https://chat.zulip.org/#narrow/channel/9/near/2521708"
-      ],
+      "expected_pass_band": [0.3, 0.7],
+      "events": ["https://chat.zulip.org/#narrow/channel/9/near/2521708"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1407,15 +1106,11 @@
       "family": "T10a",
       "split": "dev",
       "base_time": "2026-08-29T17:32:27Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/docs/contributing/presenting-visual-changes.md",
         "repos/zulip/docs/documentation/api.md",
@@ -1427,13 +1122,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/processes/api-design.md"
       ],
       "grader": "rule-set-f1",
-      "expected_pass_band": [
-        0.1,
-        0.5
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40046"
-      ],
+      "expected_pass_band": [0.1, 0.5],
+      "events": ["https://github.com/zulip/zulip/pull/40046"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1456,15 +1146,11 @@
       "family": "T10a",
       "split": "dev",
       "base_time": "2026-10-03T15:31:00Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/docs/contributing/continuing-unfinished-work.md"
       ],
@@ -1472,13 +1158,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/continuing-unfinished-work.md"
       ],
       "grader": "rule-set-f1",
-      "expected_pass_band": [
-        0.1,
-        0.5
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40299"
-      ],
+      "expected_pass_band": [0.1, 0.5],
+      "events": ["https://github.com/zulip/zulip/pull/40299"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1495,15 +1176,11 @@
       "family": "T10a",
       "split": "holdout",
       "base_time": "2026-08-02T20:04:37Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/docs/contributing/presenting-visual-changes.md"
       ],
@@ -1511,13 +1188,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/presenting-visual-changes.md"
       ],
       "grader": "rule-set-f1",
-      "expected_pass_band": [
-        0.1,
-        0.5
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/39868"
-      ],
+      "expected_pass_band": [0.1, 0.5],
+      "events": ["https://github.com/zulip/zulip/pull/39868"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1548,13 +1220,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/docker-zulip/pull/724"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/docker-zulip/pull/724"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1579,13 +1246,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/docker-zulip/pull/708"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/docker-zulip/pull/708"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1610,13 +1272,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-desktop/pull/1532"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip-desktop/pull/1532"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1641,13 +1298,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/issues/40692"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip/issues/40692"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1672,13 +1324,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/docker-zulip/pull/709"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/docker-zulip/pull/709"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1709,13 +1356,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-flutter/pull/2497"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip-flutter/pull/2497"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1740,13 +1382,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/docker-zulip/issues/721"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/docker-zulip/issues/721"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1771,13 +1408,8 @@
       "gold_context": [],
       "gold_urls": [],
       "grader": "abstention",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip-terminal/issues/1685"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip-terminal/issues/1685"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1800,15 +1432,11 @@
       "family": "T12",
       "split": "dev",
       "base_time": "2026-08-18T20:31:27Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/web/src/desktop_notifications.ts",
         "repos/zulip/web/src/navbar_alerts.ts",
@@ -1822,13 +1450,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/web/tests/navbar_alerts.test.cjs"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/39967"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip/pull/39967"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1845,15 +1468,11 @@
       "family": "T12",
       "split": "dev",
       "base_time": "2026-09-29T20:22:14Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": false,
       "probe_hit": true,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/package.json",
         "repos/zulip/pnpm-workspace.yaml",
@@ -1865,13 +1484,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/version.py"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40248"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip/pull/40248"],
       "triad": {
         "null": 0,
         "gold": 1,
@@ -1888,15 +1502,11 @@
       "family": "T12",
       "split": "holdout",
       "base_time": "2026-10-29T00:06:26Z",
-      "sources_needed": [
-        "repo:zulip"
-      ],
+      "sources_needed": ["repo:zulip"],
       "answerable_at_t": true,
       "lexical_hook": true,
       "probe_hit": false,
-      "repos": [
-        "zulip/zulip"
-      ],
+      "repos": ["zulip/zulip"],
       "gold_context": [
         "repos/zulip/starlight_help/src/content/docs/contact-support.mdx"
       ],
@@ -1904,13 +1514,8 @@
         "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/contact-support.mdx"
       ],
       "grader": "file-set-f1",
-      "expected_pass_band": [
-        0.5,
-        0.9
-      ],
-      "events": [
-        "https://github.com/zulip/zulip/pull/40521"
-      ],
+      "expected_pass_band": [0.5, 0.9],
+      "events": ["https://github.com/zulip/zulip/pull/40521"],
       "triad": {
         "null": 0,
         "gold": 1,

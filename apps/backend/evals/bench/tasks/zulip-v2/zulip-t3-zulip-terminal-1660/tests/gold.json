@@ -16,15 +16,11 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/zulip-terminal/issues/1434",
-      "aliases": [
-        "gh:zulip-terminal#1434"
-      ]
+      "aliases": ["gh:zulip-terminal#1434"]
     },
     {
       "ref": "https://github.com/zulip/zulip-terminal/pull/1452",
-      "aliases": [
-        "gh:zulip-terminal#1452"
-      ]
+      "aliases": ["gh:zulip-terminal#1452"]
     }
   ],
   "claims": [

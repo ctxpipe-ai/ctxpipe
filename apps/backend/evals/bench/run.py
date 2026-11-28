@@ -62,9 +62,10 @@ GOLD_CONTEXT_BYTES = 120_000
 def gold_context(task_dir, corpus_dir):
     """The gold context of a task for the ORACLE arm: each file of `gold_context`, or its lines (`#L10-80`, `#L42`).
 
-    When the files are longer than GOLD_CONTEXT_BYTES in all, each file keeps
-    its first lines up to an equal share, and a line says how many lines are
-    cut. The path of each file stays.
+    When the files are longer than GOLD_CONTEXT_BYTES in all, the smaller
+    files stay whole, each longer file keeps its first lines up to an equal
+    share of the rest, and a line says how many lines are cut. The path of
+    each file stays.
     """
     root = corpus_dir.resolve()
     files = []
@@ -80,13 +81,21 @@ def gold_context(task_dir, corpus_dir):
             start, _, end = lines.replace("L", "").partition("-")
             text = text[int(start) - 1 : int(end or start)]
         files.append((ref, text))
-    share = GOLD_CONTEXT_BYTES // max(1, len(files)) - 100
+    # Each file gets its size, or an equal share of the space that the
+    # smaller files leave (each file has 100 bytes for its tags).
+    sizes = [sum(len(line.encode()) + 1 for line in text) for _, text in files]
+    shares, left, open_files = {}, GOLD_CONTEXT_BYTES - 100 * len(files), sorted(range(len(files)), key=lambda i: sizes[i])
+    while open_files:
+        share = left // len(open_files)
+        index = open_files.pop(0)
+        shares[index] = min(sizes[index], share)
+        left -= shares[index]
     parts = []
-    for ref, text in files:
+    for index, (ref, text) in enumerate(files):
         kept, size = [], 0
         for line in text:
             size += len(line.encode()) + 1
-            if size > share:
+            if size > shares[index]:
                 break
             kept.append(line)
         if len(kept) < len(text):

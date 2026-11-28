@@ -12,10 +12,18 @@ answerable_at_t = true
 lexical_hook = false
 probe_hit = true
 repos = ["zulip/zulip"]
-gold_context = ["repos/zulip/docs/contributing/presenting-visual-changes.md","repos/zulip/docs/documentation/api.md","repos/zulip/docs/processes/api-design.md"]
-gold_urls = ["https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/presenting-visual-changes.md","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/documentation/api.md","https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/processes/api-design.md"]
+gold_context = [
+  "repos/zulip/docs/contributing/presenting-visual-changes.md",
+  "repos/zulip/docs/documentation/api.md",
+  "repos/zulip/docs/processes/api-design.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/presenting-visual-changes.md",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/documentation/api.md",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/processes/api-design.md",
+]
 grader = "rule-set-f1"
-expected_pass_band = [0.1,0.5]
+expected_pass_band = [0.1, 0.5]
 events = ["https://github.com/zulip/zulip/pull/40046"]
 
 [verifier]

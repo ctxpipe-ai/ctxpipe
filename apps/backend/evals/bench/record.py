@@ -15,6 +15,7 @@ import json
 import os
 import re
 import subprocess
+import tempfile
 import time
 import tomllib
 import urllib.request
@@ -52,27 +53,46 @@ def panel_problem():
     return None
 
 
-def panel_judgment(task_dir, verifier_dir):
+def panel_judgment(task_dir, facts):
     """The claims rubric of a run: `taskset.ts judge` on the host, with the
-    answer that the verifier kept (`facts.json`). The judge normalizes the
-    citations to source URLs and blinds the arm before the panel sees the
-    answer (ADR-075 decision 8). It gets the model key of the run and the
-    allowlist. A failed judgment has no reward, and it costs its full cap.
+    answer that the verifier kept (`facts`, from `facts.json`). The judge
+    normalizes the citations to source URLs and blinds the arm before the
+    panel sees the answer (ADR-075 decision 8). It gets the model key of the
+    run and the allowlist. A failed judgment has no reward, and it costs its
+    full cap.
+
+    The agent container can write the verifier folder of the trial, so the
+    judge reads and writes only a new private folder of the host.
     """
-    answer = verifier_dir / "panel-answer.md"
-    answer.write_text(read_json(verifier_dir / "facts.json").get("answer", ""))
-    out = verifier_dir / "panel.json"
-    env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
-    env.update(
-        MODEL_PROVIDER="openrouter",
-        MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
-        MODEL_PROVIDER_API_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
-    )
-    command = ["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", "judge"]
-    command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
-    command += ["--cap-usd", str(PANEL_CAP_USD)]
-    done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
-    return read_json(out) if done.returncode == 0 else {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:]}
+    with tempfile.TemporaryDirectory(prefix="orgbench-judge-") as work:
+        answer, out = Path(work) / "answer.md", Path(work) / "panel.json"
+        answer.write_text(facts.get("answer", ""))
+        env = {k: os.environ[k] for k in ("PATH", "HOME", "MODEL_PROVIDER_ALLOWLIST") if k in os.environ}
+        env.update(
+            MODEL_PROVIDER="openrouter",
+            MODEL_PROVIDER_URL="https://openrouter.ai/api/v1",
+            MODEL_PROVIDER_API_KEY=os.environ["ANTHROPIC_AUTH_TOKEN"],
+        )
+        command = ["bun", "--no-env-file", "evals/knowledge/cli.ts", "orgbench", "judge"]
+        command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
+        command += ["--cap-usd", str(PANEL_CAP_USD)]
+        done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
+        return read_json(out) if done.returncode == 0 else {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:]}
+
+
+def read_trial_json(path):
+    """A JSON file of a trial folder, which the agent container can write:
+    never through a link, so that it cannot name a file of the host."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except (FileNotFoundError, OSError):
+        return {}
+    with os.fdopen(fd) as file:
+        try:
+            value = json.load(file)
+        except ValueError:
+            return {}
+    return value if isinstance(value, dict) else {}
 
 
 def openrouter_key_status():
@@ -327,10 +347,11 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         error_class = None
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
     panel = None
+    facts = read_trial_json(trial_dir / "verifier" / "facts.json")
     # An own-service error fails the run whatever the answer says, so it needs
     # no judgment.
-    if raw is not None and error_class != "own-service" and read_json(trial_dir / "verifier" / "facts.json").get("needsPanel"):
-        panel = panel_judgment(task_dir, trial_dir / "verifier")
+    if raw is not None and error_class != "own-service" and facts.get("needsPanel"):
+        panel = panel_judgment(task_dir, facts)
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
             error, error_class, raw = "panel judge failed", "infra", None
@@ -358,7 +379,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         # run with no reward that is not infrastructure fails the task.
         "score": 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
         "rawScore": raw,
-        "facts": read_json(trial_dir / "verifier" / "facts.json").get("facts"),
+        "facts": facts.get("facts"),
         # The claims rubric of the judge panel (T3, T4): the score of each
         # claim, and the spend of the judgment.
         "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error")},

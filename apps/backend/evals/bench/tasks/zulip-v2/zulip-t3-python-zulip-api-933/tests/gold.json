@@ -16,9 +16,7 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/python-zulip-api/issues/636",
-      "aliases": [
-        "gh:python-zulip-api#636"
-      ]
+      "aliases": ["gh:python-zulip-api#636"]
     }
   ],
   "claims": [

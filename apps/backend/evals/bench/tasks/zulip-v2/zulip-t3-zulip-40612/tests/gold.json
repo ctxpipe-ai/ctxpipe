@@ -16,9 +16,7 @@
   "citations": [
     {
       "ref": "https://github.com/zulip/zulip/issues/30077",
-      "aliases": [
-        "gh:zulip#30077"
-      ]
+      "aliases": ["gh:zulip#30077"]
     }
   ],
   "claims": [

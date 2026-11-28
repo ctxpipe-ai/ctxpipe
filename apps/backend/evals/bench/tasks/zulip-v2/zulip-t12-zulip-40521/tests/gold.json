@@ -12,9 +12,7 @@
     "docker-zulip",
     "zulip-architecture"
   ],
-  "items": [
-    "zulip:starlight_help/src/content/docs/contact-support.mdx"
-  ],
+  "items": ["zulip:starlight_help/src/content/docs/contact-support.mdx"],
   "citations": [],
   "claims": [],
   "reference": "",
