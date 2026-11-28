@@ -129,7 +129,7 @@ async function addSource(input: {
 
 describe("Scheduled full sync of Workspace sources (Postgres)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_daily")
     enqueue = await import("./enqueue.js")
     backend = await BackendPostgres.connect(process.env.DATABASE_URL ?? "", {

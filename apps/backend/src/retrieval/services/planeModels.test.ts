@@ -1,6 +1,4 @@
 import { readFileSync } from "node:fs"
-import http2 from "node:http2"
-import type { AddressInfo } from "node:net"
 
 import { HttpResponse, http, type JsonBodyType } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
@@ -235,55 +233,8 @@ describe("a Bedrock model provider", () => {
     vi.stubEnv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
   })
 
-  it("embeds with Titan Text Embeddings V2 at 1024 dimensions, signed with SigV4", async () => {
-    // The AWS SDK sends InvokeModel over HTTP/2, which msw does not see. A
-    // local HTTP/2 server takes it, at the endpoint setting of the SDK.
-    const requests: Captured[] = []
-    const runtimeServer = http2.createServer((request, response) => {
-      let text = ""
-      request.on("data", (part: Buffer) => {
-        text += part.toString("utf8")
-      })
-      request.on("end", () => {
-        requests.push({
-          url: request.url,
-          authorization: String(request.headers.authorization ?? ""),
-          body: JSON.parse(text) as unknown,
-        })
-        response.setHeader("content-type", "application/json")
-        response.end(
-          JSON.stringify({
-            embedding: Array.from({ length: 1024 }, () => 0.5),
-            inputTextTokenCount: 5,
-          }),
-        )
-      })
-    })
-    await new Promise<void>((resolve) =>
-      runtimeServer.listen(0, "127.0.0.1", resolve),
-    )
-    const { port } = runtimeServer.address() as AddressInfo
-    vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", `http://127.0.0.1:${port}`)
-    try {
-      expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
-    } finally {
-      await new Promise((resolve) => runtimeServer.close(resolve))
-    }
-
-    expect(requests).toHaveLength(1)
-    expect(requests[0]?.url).toBe(
-      "/model/amazon.titan-embed-text-v2%3A0/invoke",
-    )
-    expect(requests[0]?.body).toEqual({
-      inputText: "Is the sky blue?",
-      dimensions: 1024,
-      normalize: true,
-    })
-    expect(requests[0]?.authorization).toMatch(
-      /^AWS4-HMAC-SHA256 Credential=fixture-access\/\d+\/us-east-1\/bedrock\/aws4_request/,
-    )
-  })
-
+  // The Titan embedding call is in planeModels.bedrock-embeddings.test.ts:
+  // the AWS SDK sends it over HTTP/2, and msw stops that request.
   it("reads an image with GPT-6.1 Terra on the OpenAI-compatible Bedrock endpoint, signed with SigV4", async () => {
     const requests = capture(
       `${runtime}/openai/v1/chat/completions`,

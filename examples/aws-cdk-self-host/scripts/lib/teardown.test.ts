@@ -1,14 +1,21 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  test,
+} from "bun:test"
 
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
 import { EC2Client } from "@aws-sdk/client-ec2"
 import { S3Client } from "@aws-sdk/client-s3"
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { clientConfig } from "./aws"
 import { deleteBucket, deleteVolumeSnapshots } from "./knowledge-store"
 import { stackInventory } from "./stack"
+import { setupFetchMocks } from "./test-msw"
 
 /*
  * A fake AWS account at the HTTP level: CloudFormation, EC2 and S3 answer
@@ -22,7 +29,12 @@ const stackId = (name: string, n: number) =>
   `arn:aws:cloudformation:${region}:111111111111:stack/${name}/${n}`
 
 type Resource = { type: string; id: string }
-const stacks: { id: string; name: string; status: string; resources: Resource[] }[] = [
+const stacks: {
+  id: string
+  name: string
+  status: string
+  resources: Resource[]
+}[] = [
   {
     id: stackId("E2E", 2),
     name: "E2E",
@@ -32,7 +44,10 @@ const stacks: { id: string; name: string; status: string; resources: Resource[] 
       { type: "AWS::S3::Bucket", id: "e2e-coldbucket-live" },
       { type: "AWS::Lambda::Function", id: "E2E-Handler" },
       { type: "AWS::EC2::VPC", id: "vpc-live" },
-      { type: "AWS::ECS::Cluster", id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster" },
+      {
+        type: "AWS::ECS::Cluster",
+        id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
+      },
     ],
   },
   {
@@ -51,7 +66,10 @@ const stacks: { id: string; name: string; status: string; resources: Resource[] 
     resources: [
       { type: "AWS::EC2::Volume", id: "vol-other" },
       { type: "AWS::S3::Bucket", id: "other-coldbucket" },
-      { type: "AWS::ECS::Cluster", id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Other-Cluster" },
+      {
+        type: "AWS::ECS::Cluster",
+        id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Other-Cluster",
+      },
     ],
   },
 ]
@@ -69,57 +87,60 @@ const member = (fields: Record<string, string>) =>
     .map(([key, value]) => `<${key}>${value}</${key}>`)
     .join("")}</member>`
 
-const server = setupServer(
-  http.post(`https://cloudformation.${region}.amazonaws.com/`, async ({ request }) => {
-    const form = new URLSearchParams(await request.text())
-    const action = form.get("Action")
-    const wrap = (inner: string) =>
-      xml(
-        `<${action}Response xmlns="http://cloudformation.amazonaws.com/doc/2010-05-15/"><${action}Result>${inner}</${action}Result><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></${action}Response>`,
-      )
-    if (action === "ListStacks")
-      return wrap(
-        `<StackSummaries>${stacks
-          .map((stack) =>
-            member({
-              StackId: stack.id,
-              StackName: stack.name,
-              StackStatus: stack.status,
-              CreationTime: "2026-11-01T00:00:00Z",
-            }),
-          )
-          .join("")}</StackSummaries>`,
-      )
-    if (action === "ListStackResources") {
-      const name = form.get("StackName") ?? ""
-      listed.push(name)
-      // As in AWS: a deleted stack is found only by its id.
-      const stack = stacks.find(
-        (candidate) =>
-          candidate.id === name ||
-          (candidate.name === name && candidate.status !== "DELETE_COMPLETE"),
-      )
-      if (!stack)
-        return new HttpResponse(
-          `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Stack ${name} does not exist</Message></Error></ErrorResponse>`,
-          { status: 400, headers: { "content-type": "text/xml" } },
+const server = setupFetchMocks(
+  http.post(
+    `https://cloudformation.${region}.amazonaws.com/`,
+    async ({ request }) => {
+      const form = new URLSearchParams(await request.text())
+      const action = form.get("Action")
+      const wrap = (inner: string) =>
+        xml(
+          `<${action}Response xmlns="http://cloudformation.amazonaws.com/doc/2010-05-15/"><${action}Result>${inner}</${action}Result><ResponseMetadata><RequestId>r</RequestId></ResponseMetadata></${action}Response>`,
         )
-      return wrap(
-        `<StackResourceSummaries>${stack.resources
-          .map((resource) =>
-            member({
-              LogicalResourceId: resource.id,
-              PhysicalResourceId: resource.id,
-              ResourceType: resource.type,
-              ResourceStatus: "CREATE_COMPLETE",
-              LastUpdatedTimestamp: "2026-11-01T00:00:00Z",
-            }),
+      if (action === "ListStacks")
+        return wrap(
+          `<StackSummaries>${stacks
+            .map((stack) =>
+              member({
+                StackId: stack.id,
+                StackName: stack.name,
+                StackStatus: stack.status,
+                CreationTime: "2026-11-01T00:00:00Z",
+              }),
+            )
+            .join("")}</StackSummaries>`,
+        )
+      if (action === "ListStackResources") {
+        const name = form.get("StackName") ?? ""
+        listed.push(name)
+        // As in AWS: a deleted stack is found only by its id.
+        const stack = stacks.find(
+          (candidate) =>
+            candidate.id === name ||
+            (candidate.name === name && candidate.status !== "DELETE_COMPLETE"),
+        )
+        if (!stack)
+          return new HttpResponse(
+            `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Stack ${name} does not exist</Message></Error></ErrorResponse>`,
+            { status: 400, headers: { "content-type": "text/xml" } },
           )
-          .join("")}</StackResourceSummaries>`,
-      )
-    }
-    throw new Error(`unexpected CloudFormation action ${action}`)
-  }),
+        return wrap(
+          `<StackResourceSummaries>${stack.resources
+            .map((resource) =>
+              member({
+                LogicalResourceId: resource.id,
+                PhysicalResourceId: resource.id,
+                ResourceType: resource.type,
+                ResourceStatus: "CREATE_COMPLETE",
+                LastUpdatedTimestamp: "2026-11-01T00:00:00Z",
+              }),
+            )
+            .join("")}</StackResourceSummaries>`,
+        )
+      }
+      throw new Error(`unexpected CloudFormation action ${action}`)
+    },
+  ),
   http.post(`https://ec2.${region}.amazonaws.com/`, async ({ request }) => {
     const form = new URLSearchParams(await request.text())
     const action = form.get("Action")
@@ -153,41 +174,48 @@ const server = setupServer(
     }
     throw new Error(`unexpected EC2 action ${action}`)
   }),
-  http.all(/^https:\/\/([^.]+)\.s3\.us-east-1\.amazonaws\.com\//, async ({ request }) => {
-    const url = new URL(request.url)
-    const bucket = url.hostname.split(".")[0] as string
-    const objects = buckets[bucket]
-    if (!objects)
-      return new HttpResponse(
-        `<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>${bucket}</BucketName></Error>`,
-        { status: 404, headers: { "content-type": "application/xml" } },
-      )
-    if (request.method === "GET" && url.searchParams.has("versions"))
-      return xml(
-        `<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${bucket}</Name><IsTruncated>false</IsTruncated>${objects
-          .map(
-            (key) =>
-              `<Version><Key>${key}</Key><VersionId>null</VersionId><IsLatest>true</IsLatest></Version>`,
-          )
-          .join("")}</ListVersionsResult>`,
-      )
-    if (request.method === "POST" && url.searchParams.has("delete")) {
-      const body = await request.text()
-      const keys = [...body.matchAll(/<Key>([^<]+)<\/Key>/g)].map((match) => match[1])
-      buckets[bucket] = objects.filter((key) => !keys.includes(key))
-      return xml(`<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>`)
-    }
-    if (request.method === "DELETE" && url.pathname === "/") {
-      if (objects.length > 0)
+  http.all(
+    /^https:\/\/([^.]+)\.s3\.us-east-1\.amazonaws\.com\//,
+    async ({ request }) => {
+      const url = new URL(request.url)
+      const bucket = url.hostname.split(".")[0] as string
+      const objects = buckets[bucket]
+      if (!objects)
         return new HttpResponse(
-          `<Error><Code>BucketNotEmpty</Code><Message>not empty</Message></Error>`,
-          { status: 409, headers: { "content-type": "application/xml" } },
+          `<Error><Code>NoSuchBucket</Code><Message>The specified bucket does not exist</Message><BucketName>${bucket}</BucketName></Error>`,
+          { status: 404, headers: { "content-type": "application/xml" } },
         )
-      delete buckets[bucket]
-      return new HttpResponse(null, { status: 204 })
-    }
-    throw new Error(`unexpected S3 request ${request.method} ${request.url}`)
-  }),
+      if (request.method === "GET" && url.searchParams.has("versions"))
+        return xml(
+          `<ListVersionsResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Name>${bucket}</Name><IsTruncated>false</IsTruncated>${objects
+            .map(
+              (key) =>
+                `<Version><Key>${key}</Key><VersionId>null</VersionId><IsLatest>true</IsLatest></Version>`,
+            )
+            .join("")}</ListVersionsResult>`,
+        )
+      if (request.method === "POST" && url.searchParams.has("delete")) {
+        const body = await request.text()
+        const keys = [...body.matchAll(/<Key>([^<]+)<\/Key>/g)].map(
+          (match) => match[1],
+        )
+        buckets[bucket] = objects.filter((key) => !keys.includes(key))
+        return xml(
+          `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/"></DeleteResult>`,
+        )
+      }
+      if (request.method === "DELETE" && url.pathname === "/") {
+        if (objects.length > 0)
+          return new HttpResponse(
+            `<Error><Code>BucketNotEmpty</Code><Message>not empty</Message></Error>`,
+            { status: 409, headers: { "content-type": "application/xml" } },
+          )
+        delete buckets[bucket]
+        return new HttpResponse(null, { status: 204 })
+      }
+      throw new Error(`unexpected S3 request ${request.method} ${request.url}`)
+    },
+  ),
 )
 
 const previous = { ...process.env }
@@ -196,13 +224,13 @@ beforeAll(() => {
   process.env.AWS_SECRET_ACCESS_KEY = "test-secret"
   delete process.env.AWS_SESSION_TOKEN
   delete process.env.AWS_PROFILE
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   listed.length = 0
 })
 afterAll(() => {
-  server.close()
+  server.disable()
   process.env = previous
 })
 
@@ -249,14 +277,20 @@ describe("teardown of the knowledge store leftovers", () => {
     snapshots = [{ id: "snap-live", volume: "vol-live", states: ["completed"] }]
     const lines: string[] = []
 
-    await deleteVolumeSnapshots(new EC2Client(clientConfig(region)), ["vol-live"], {
-      ...quiet,
-      dryRun: true,
-      log: (line) => lines.push(line),
-    })
+    await deleteVolumeSnapshots(
+      new EC2Client(clientConfig(region)),
+      ["vol-live"],
+      {
+        ...quiet,
+        dryRun: true,
+        log: (line) => lines.push(line),
+      },
+    )
 
     expect(snapshots).toHaveLength(1)
-    expect(lines).toEqual(["[dry-run] would delete EBS snapshot snap-live of vol-live"])
+    expect(lines).toEqual([
+      "[dry-run] would delete EBS snapshot snap-live of vol-live",
+    ])
   })
 
   test("empties and deletes the cold-parts bucket, and accepts a bucket that is already gone", async () => {

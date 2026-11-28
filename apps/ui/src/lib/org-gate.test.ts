@@ -66,7 +66,7 @@ describe("orgGateOptions against the backend", () => {
   }
   const server = setupServer()
 
-  beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+  beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
   beforeEach(() => vi.stubEnv("AUTH_BASE_URL", backend))
   afterEach(() => {
     server.resetHandlers()

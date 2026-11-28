@@ -4,7 +4,9 @@ import {
   hydrateKnowledgeTree,
 } from "../domain/workspaces/hydrate.js"
 import {
+  isAgentInstructionPath,
   isLinkedRepositoryDeclaration,
+  isMarkdownPath,
   parseSimpleFrontMatter,
 } from "../domain/workspaces/layout.js"
 import {
@@ -30,11 +32,11 @@ type ParsedFile =
  * repository declaration).
  */
 export function isKnowledgePath(path: string): boolean {
+  // The plane compares the extension and the names without case (CTX-1730).
   return (
-    path.endsWith(".md") &&
-    !isLinkedRepositoryDeclaration(path) &&
-    path !== "AGENTS.md" &&
-    !path.startsWith(".agents/")
+    isMarkdownPath(path, { anyCase: true }) &&
+    !isLinkedRepositoryDeclaration(path.toLowerCase()) &&
+    !isAgentInstructionPath(path, { anyCase: true })
   )
 }
 
@@ -69,6 +71,7 @@ export function parseKnowledgeFile(input: {
     workspaceId: input.workspaceId,
     files: [{ path: input.path, content: input.content }],
     claimAllSources: true,
+    anyCase: true,
   })
   const [skip] = parsed.skipped
   if (skip) return { kind: "failed", error: skip.reason }

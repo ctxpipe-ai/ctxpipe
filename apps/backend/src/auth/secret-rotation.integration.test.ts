@@ -127,7 +127,7 @@ describe("AUTH_SECRET rotation (Postgres)", () => {
       throw new Error("DATABASE_URL is unset: this test needs Postgres")
     }
     initDb(process.env.DATABASE_URL as string)
-    github.listen({ onUnhandledRequest: "bypass" })
+    github.listen({ onUnhandledFrame: "bypass" })
     keysBefore = (await getSystemDb().select({ id: jwkss.id }).from(jwkss)).map(
       (key) => key.id,
     )

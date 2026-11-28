@@ -54,6 +54,7 @@ const config = defineConfig({
     },
   },
   test: {
+    setupFiles: ["../../shared/test-fetch-new-connections.ts"],
     server: {
       deps: {
         // Load React Aria and React Query through Vite, as the app code is, so

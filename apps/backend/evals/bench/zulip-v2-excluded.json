@@ -1,0 +1,58 @@
+{
+  "zulip-chat-chat-3-2514773": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-chat-chat-3-2542296": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-chat-chat-9-2511549": {
+    "filter": "review",
+    "reason": "The task names no subject (\"the remaining work\"), so an agent cannot know what it asks about (review, 2026-11-28)."
+  },
+  "zulip-t1-zulip-40379": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t1-zulip-40439": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t1-zulip-terminal-1657": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t1-zulip-terminal-1691": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t10a-zulip-40629": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t11-zulip-40501": {
+    "filter": "review",
+    "reason": "The task asks how to fix a provisioning check of the uv version; the code at T answers it, and no post-T fact is needed (review, 2026-11-28)."
+  },
+  "zulip-t12-zulip-40235": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t12-zulip-40328": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t12-zulip-40530": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t3-zulip-terminal-1652": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t3-zulip-terminal-1657": {
+    "filter": "oracle",
+    "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  }
+}

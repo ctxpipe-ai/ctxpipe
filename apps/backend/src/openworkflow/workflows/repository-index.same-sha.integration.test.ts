@@ -83,7 +83,7 @@ describeWithDatabase("repository-index same-SHA coalescing", () => {
     const databaseUrl = process.env.DATABASE_URL
     if (!databaseUrl) return
     vi.stubEnv("CODESEARCH_URL", CODESEARCH)
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     initDb(databaseUrl)
     await getSystemDb()
       .insert(organizations)

@@ -1,0 +1,52 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "dev"
+base_time = "2026-11-03T10:58:41Z"
+sources_needed = [
+  "repo:python-zulip-api",
+  "tracker:python-zulip-api",
+  "tracker:zulip",
+]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = true
+repos = ["zulip/python-zulip-api", "zulip/zulip"]
+gold_context = [
+  "repos/python-zulip-api/zulip/README.md",
+  "repos/python-zulip-api/zulip/zulip/__init__.py",
+  "repos/python-zulip-api/zulip/zulip/examples/send-message",
+  "github/issues/zulip/python-zulip-api/779.md",
+  "github/issues/zulip/zulip/24960.md",
+]
+gold_urls = [
+  "https://github.com/zulip/python-zulip-api/blob/b172347594a4634517f925f9e30522fe987dbb9c/zulip/README.md",
+  "https://github.com/zulip/python-zulip-api/blob/b172347594a4634517f925f9e30522fe987dbb9c/zulip/zulip/__init__.py",
+  "https://github.com/zulip/python-zulip-api/blob/b172347594a4634517f925f9e30522fe987dbb9c/zulip/zulip/examples/send-message",
+  "https://github.com/zulip/python-zulip-api/issues/779",
+  "https://github.com/zulip/zulip/issues/24960",
+]
+grader = "file-set-f1"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/zulip/python-zulip-api/pull/938"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

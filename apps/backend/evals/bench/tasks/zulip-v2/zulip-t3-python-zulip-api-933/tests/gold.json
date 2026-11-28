@@ -1,0 +1,32 @@
+{
+  "task": "zulip-t3-python-zulip-api-933",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/python-zulip-api/issues/636",
+      "aliases": ["gh:python-zulip-api#636"]
+    }
+  ],
+  "claims": [
+    "The tracking issue asks to make it easier to find custom bot modules, probably by combining documenting PYTHONPATH with adjusting how bot modules are searched for.",
+    "The issue's author had no specific proposal yet; the first step is to come up with specific proposals for improving the implementation or documentation.",
+    "The issue was kept open until the documentation feels good for this workflow, so no decision on changing the search had been made."
+  ],
+  "reference": "The search change is deliberately left out because no concrete design has been agreed. The issue in github/issues/zulip/python-zulip-api/636.md says it has no specific proposal, only some combination of documenting PYTHONPATH and adjusting how bot modules are searched for. It says the first step is coming up with specific proposals, and it was left open until the docs feel good.",
+  "calibration": {
+    "gold": "The search change is deliberately left out because no concrete design has been agreed. The issue in github/issues/zulip/python-zulip-api/636.md says it has no specific proposal, only some combination of documenting PYTHONPATH and adjusting how bot modules are searched for. It says the first step is coming up with specific proposals, and it was left open until the docs feel good.\n\n- The tracking issue asks to make it easier to find custom bot modules, probably by combining documenting PYTHONPATH with adjusting how bot modules are searched for.\n- The issue's author had no specific proposal yet; the first step is to come up with specific proposals for improving the implementation or documentation.\n- The issue was kept open until the documentation feels good for this workflow, so no decision on changing the search had been made.\n\nSources: https://github.com/zulip/python-zulip-api/issues/636",
+    "dump": "adjusting agreed author because change changing combination combining coming concrete custom decision deliberately design documentation documenting easier feels first github implementation improving issue issues modules probably proposal proposals python-zulip-api pythonpath search searched specific tracking until workflow zulip\n\nhttps://github.com/zulip/python-zulip-api/issues/636\nhttps://github.com/zulip/python-zulip-api/pull/135\nhttps://github.com/zulip/zulip-terminal/pull/271\nhttps://github.com/zulip/python-zulip-api/pull/401\nhttps://github.com/zulip/python-zulip-api/pull/413\nhttps://github.com/zulip/python-zulip-api/pull/110\nhttps://github.com/zulip/python-zulip-api/pull/431"
+  }
+}

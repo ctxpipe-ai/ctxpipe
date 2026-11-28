@@ -43,6 +43,7 @@
     "src/knowledge-reader/knowledge-eval.integration.test.ts": 55,
     "src/knowledge-reader/knowledge-probe.test.ts": 8,
     "src/knowledge-reader/knowledge-reader.integration.test.ts": 38,
+    "src/models/knowledge-chunk-copy.integration.test.ts": 45,
     "src/openworkflow/crash-loop.integration.test.ts": 9,
     "src/openworkflow/defineObservedWorkflow.test.ts": 6,
     "src/openworkflow/workflows/connector-config-native.contract.test.ts": 108,

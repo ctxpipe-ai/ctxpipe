@@ -11,7 +11,7 @@ import { stableVersionsToPublish } from "../ci/snapshot-guard.mjs"
 
 // npm is an outside service: msw answers its HTTP calls.
 const server = setupServer()
-before(() => server.listen({ onUnhandledRequest: "error" }))
+before(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => server.resetHandlers())
 after(() => server.close())
 

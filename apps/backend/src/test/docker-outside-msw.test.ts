@@ -12,7 +12,7 @@ it("sends Docker API requests to the daemon and other requests to msw", async ()
     http.get("http://mocked.test/", () => HttpResponse.text("mocked")),
   )
   const before = nodeHttp.request
-  listenWithDockerOutsideMsw(server, { onUnhandledRequest: "error" })
+  listenWithDockerOutsideMsw(server, { onUnhandledFrame: "error" })
   try {
     expect(String(await new Docker().ping())).toBe("OK")
     const body = await new Promise<string>((resolve, reject) => {

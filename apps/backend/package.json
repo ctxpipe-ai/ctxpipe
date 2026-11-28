@@ -111,6 +111,7 @@
     "@graphql-codegen/typed-document-node": "^8.0.0",
     "@graphql-codegen/typescript-operations": "^7.0.1",
     "@modelcontextprotocol/conformance": "^0.1.15",
+    "@mswjs/interceptors": "^0.45.12",
     "@opentelemetry/sdk-trace-node": "^2.12.1",
     "@smithy/eventstream-codec": "^4.5.2",
     "@tanstack/ai-client": "^1.1.1",
@@ -121,7 +122,7 @@
     "@types/react": "^19.3.0",
     "@vitest/coverage-v8": "^5.1.0",
     "drizzle-kit": "beta",
-    "msw": "^2.15.0",
+    "msw": "^3.0.7",
     "tsx": "^4.23.15",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

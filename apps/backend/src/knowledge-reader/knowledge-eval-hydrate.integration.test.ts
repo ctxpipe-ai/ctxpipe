@@ -139,7 +139,7 @@ describe("the hydrate of the knowledge eval harness", () => {
     vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", MODEL_URL)
-    models.listen({ onUnhandledRequest: "bypass" })
+    models.listen({ onUnhandledFrame: "bypass" })
     initDb(process.env.DATABASE_URL)
 
     directory = mkdtempSync(join(tmpdir(), "knowledge-eval-hydrate-"))

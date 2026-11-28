@@ -708,7 +708,7 @@ it(
         },
       ),
     )
-    github.listen({ onUnhandledRequest: "bypass" })
+    github.listen({ onUnhandledFrame: "bypass" })
     let fixture:
       | {
           orgId: string
@@ -855,7 +855,7 @@ function slowTitleModel() {
       })
     }),
   )
-  server.listen({ onUnhandledRequest: "bypass" })
+  server.listen({ onUnhandledFrame: "bypass" })
   return {
     close: () => {
       release()
