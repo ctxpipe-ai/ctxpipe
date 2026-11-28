@@ -5,12 +5,15 @@ import { listToolOrgs } from "./tool-org.js"
 
 /** Total limit for the server instructions (ADR-051 §5). */
 export const INSTRUCTIONS_MAX_CHARS = 2_048
-/** Some clients keep only the start; the rules must stand alone in it. */
+/** Some clients keep only the start; the numbered rules must stand alone in it. */
 export const INSTRUCTIONS_HEAD_CHARS = 512
 
 /**
- * Rules come first and fit in the first 512 characters, so a client that
- * cuts the instructions still gets them.
+ * The rules come first and fit in the first 512 characters, so a client that
+ * cuts the instructions still gets them. The tool routing comes next: a
+ * client that defers the tool schemas (Claude Code) shows the instructions
+ * at the start of the session, so the routing tells the agent which tool to
+ * load for a question.
  */
 export const INSTRUCTION_RULES = [
   "ctxpipe is your organization's context: curated knowledge and code in the organization's other repositories.",
@@ -19,6 +22,13 @@ export const INSTRUCTION_RULES = [
   "2. Call these tools in parallel where possible: send independent searches and reads in one turn.",
   "3. Search knowledge before a design choice. Name one org in each call. Cite refs.",
   `4. How to use ctxpipe: ${DOCS_URL}/llms.txt`,
+  "",
+  "Which tool:",
+  "search_knowledge first: each question that is not about literal code text (why, who decided, conventions, issues, PRs, discussions, docs, ADRs, how a feature works).",
+  "search_code: an exact string, a regex, or a code pattern.",
+  "find_symbol: the definition, callers, or references of a symbol.",
+  "read_file: read a hit before you rely on it.",
+  "get_related: expand from a found ref when owners, decisions, or links matter.",
 ].join("\n")
 
 type InstructionOrg = { slug: string; workspaces: readonly string[] }

@@ -463,6 +463,7 @@ export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
+    "Use when you have a ref from a search and must read the unit or file before you rely on it or cite it (open, view, cat).",
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
     "A unit ref is its path (knowledge/services/api.md) and needs workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",

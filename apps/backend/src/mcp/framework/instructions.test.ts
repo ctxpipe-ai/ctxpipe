@@ -9,9 +9,6 @@ import {
 
 describe("buildServerInstructions", () => {
   it("puts the rules first, inside the first 512 characters", () => {
-    expect(INSTRUCTION_RULES.length).toBeLessThanOrEqual(
-      INSTRUCTIONS_HEAD_CHARS,
-    )
     const text = buildServerInstructions([
       { slug: "acme", workspaces: ["payments", "platform"] },
     ])
@@ -23,6 +20,29 @@ describe("buildServerInstructions", () => {
     expect(head).toContain("excludeRepositories")
     expect(head).toContain("Name one org in each call")
     expect(head).toContain("https://docs.ctxpipe.ai/llms.txt")
+  })
+
+  it("routes each kind of question to a tool, after the rules and before the orgs", () => {
+    const text = buildServerInstructions([
+      { slug: "acme", workspaces: ["payments"] },
+    ])
+    const routing = text.indexOf("\n\nWhich tool:\n")
+    expect(routing).toBeGreaterThan(text.indexOf("llms.txt"))
+    expect(routing).toBeLessThan(text.indexOf("Orgs and Workspaces"))
+    const lines = text.slice(routing).split("\n")
+    expect(lines).toContain(
+      "search_knowledge first: each question that is not about literal code text (why, who decided, conventions, issues, PRs, discussions, docs, ADRs, how a feature works).",
+    )
+    expect(lines).toContain(
+      "search_code: an exact string, a regex, or a code pattern.",
+    )
+    expect(lines).toContain(
+      "find_symbol: the definition, callers, or references of a symbol.",
+    )
+    expect(lines).toContain("read_file: read a hit before you rely on it.")
+    expect(lines).toContain(
+      "get_related: expand from a found ref when owners, decisions, or links matter.",
+    )
   })
 
   it("lists each org with its Workspace slugs", () => {
