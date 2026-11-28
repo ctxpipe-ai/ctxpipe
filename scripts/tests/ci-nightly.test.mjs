@@ -20,7 +20,7 @@ import {
 
 // GitHub and Linear are outside services: msw answers their HTTP calls.
 const server = setupServer()
-before(() => server.listen({ onUnhandledRequest: "error" }))
+before(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => server.resetHandlers())
 after(() => server.close())
 

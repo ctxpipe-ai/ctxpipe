@@ -111,7 +111,7 @@ async function withSearchProjection(
       }),
     ),
   )
-  server.listen({ onUnhandledRequest: "error" })
+  server.listen({ onUnhandledFrame: "error" })
   initDb(databaseUrl)
   try {
     await getSystemDb()

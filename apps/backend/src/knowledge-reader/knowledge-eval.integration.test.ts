@@ -284,7 +284,7 @@ describe("the knowledge eval harness", () => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", MODEL_URL)
     // ClickHouse and FalkorDB are real servers.
-    models.listen({ onUnhandledRequest: "bypass" })
+    models.listen({ onUnhandledFrame: "bypass" })
     folder = await mkdtemp(join(tmpdir(), "knowledge-eval-"))
     const titleOf = new Map(units.map((unit) => [unit.path, unit.title]))
     goldTitlesByQuestion = new Map(

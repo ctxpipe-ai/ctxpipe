@@ -234,7 +234,7 @@ beforeAll(async () => {
     name: "Knowledge writer",
     createdAt: new Date(),
   })
-  msw.listen({ onUnhandledRequest: "bypass" })
+  msw.listen({ onUnhandledFrame: "bypass" })
   const clickhouse = await startClickHouse()
   stopClickHouse = clickhouse.stop
   const adminUrl = await clickhouse.freshDatabase()

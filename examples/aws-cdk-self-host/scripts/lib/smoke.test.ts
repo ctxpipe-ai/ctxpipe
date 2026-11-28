@@ -1,4 +1,11 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  test,
+} from "bun:test"
 
 import { runSmoke } from "./smoke"
 
@@ -41,7 +48,8 @@ beforeAll(() => {
         return json({ openapi: "3.1.0" }, openapiStatus)
       if (pathname === "/mcp") {
         const key = request.headers.get("x-api-key")
-        if (request.method !== "POST") return new Response(null, { status: 405 })
+        if (request.method !== "POST")
+          return new Response(null, { status: 405 })
         if (!key)
           return new Response(null, {
             status: 401,
@@ -50,7 +58,10 @@ beforeAll(() => {
             },
           })
         mcpKeys.push(key)
-        const message = (await request.json()) as { id?: number; method: string }
+        const message = (await request.json()) as {
+          id?: number
+          method: string
+        }
         if (message.id === undefined) return new Response(null, { status: 202 })
         const result = {
           initialize: {
@@ -59,7 +70,9 @@ beforeAll(() => {
             serverInfo: { name: "fake", version: "1" },
           },
           "tools/list": {
-            tools: [{ name: "list_workspaces", inputSchema: { type: "object" } }],
+            tools: [
+              { name: "list_workspaces", inputSchema: { type: "object" } },
+            ],
           },
           "tools/call": { content: [{ type: "text", text: "[]" }] },
         }[message.method]

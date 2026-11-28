@@ -43,13 +43,14 @@
     "@jridgewell/sourcemap-codec": "^1.5.5",
     "concurrently": "^10.0.7",
     "knip": "5.88.1",
-    "msw": "^2.15.0",
+    "msw": "^3.0.7",
     "opencode-ai": "1.19.5",
     "oxfmt": "^0.79.0",
     "oxlint": "^1.89.0",
     "portless": "^0.18.0",
     "turbo": "^2.10.9",
     "typescript": "^6.0.3",
+    "undici": "^8.13.1",
     "yaml": "^2.8.2"
   }
 }

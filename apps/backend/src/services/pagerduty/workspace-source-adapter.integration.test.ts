@@ -197,7 +197,7 @@ async function storedConfig(connectionId: string) {
 
 describe("PagerDuty source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_pagerduty")
     env = parseEnv(process.env)
   })

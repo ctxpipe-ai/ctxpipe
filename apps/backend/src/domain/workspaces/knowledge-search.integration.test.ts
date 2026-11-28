@@ -209,7 +209,7 @@ const ids = (hits: Awaited<ReturnType<typeof searchKnowledge>>) =>
 describe("searchKnowledge (Postgres)", () => {
   beforeAll(async () => {
     if (!connectionString) throw new Error("DATABASE_URL is required")
-    modelServer.listen({ onUnhandledRequest: "error" })
+    modelServer.listen({ onUnhandledFrame: "error" })
     vi.stubEnv("MODEL_PROVIDER", "openai-like")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")

@@ -34,7 +34,7 @@ let restoreFetch = () => {}
 describe("conversation Files queries while a turn runs or the chat starts", () => {
   beforeAll(() => {
     installMemorySessionStorage()
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterEach(() => server.resetHandlers())

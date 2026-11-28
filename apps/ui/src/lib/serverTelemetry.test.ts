@@ -165,7 +165,7 @@ describe("startServerTelemetry", () => {
   // export keeps the original function until it is synced with the
   // `http.request` that msw patched.
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     syncBuiltinESMExports()
   })
   afterAll(() => {

@@ -10,6 +10,7 @@ import {
   vi,
 } from "vitest"
 
+import { advanceTimersAndNetwork } from "../../../../../shared/msw-fake-timers.js"
 import {
   BuildkiteUnauthorizedError,
   getBuildkitePipeline,
@@ -30,7 +31,7 @@ const job = (n: number, state = "passed") => ({
   web_url: `https://buildkite.com/acme/web-app/builds/2#job-${n}`,
 })
 
-beforeAll(() => server.listen({ onUnhandledRequest: "error" }))
+beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => {
   server.resetHandlers()
   requests.length = 0
@@ -100,7 +101,7 @@ describe("listBuildkiteBuilds", () => {
     const builds = read()
     await vi.advanceTimersByTimeAsync(6_999)
     expect(requests).toHaveLength(1)
-    await vi.advanceTimersByTimeAsync(1)
+    await advanceTimersAndNetwork({ vi, server }, 1)
 
     expect(await builds).toEqual([])
     expect(requests).toHaveLength(2)
@@ -362,7 +363,7 @@ describe("rate limits in a browser request", () => {
     })
     const failed = expect(listed).rejects.toThrow("failed (429)")
     // One wait of 6 s fits in the limit. A second wait of 6 s does not.
-    await vi.advanceTimersByTimeAsync(6_000)
+    await advanceTimersAndNetwork({ vi, server }, 6_000)
 
     await failed
     expect(requests).toEqual(["pipelines", "pipelines"])
