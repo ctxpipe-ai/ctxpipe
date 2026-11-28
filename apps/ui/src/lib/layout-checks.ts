@@ -215,12 +215,13 @@ function boxAroundText(
 
 /**
  * False when no part of the text can show: it is outside of a clipping box
- * around `box`, or beside the viewport (a pane that slides in).
+ * around `box` (with `self`, also `box` itself), or beside the viewport (a
+ * pane that slides in).
  */
-function seen(box: Element, text: Edges): boolean {
+function seen(box: Element, text: Edges, self = false): boolean {
   if (text.right <= 0 || text.left >= window.innerWidth) return false
   for (
-    let element = box.parentElement;
+    let element = self ? box : box.parentElement;
     element && element !== document.documentElement;
     element = element.parentElement
   ) {
@@ -420,8 +421,8 @@ function leadingMarkers(scope: Element): Marker[] {
  */
 function ink(element: Element): Edges {
   const box = element.getBoundingClientRect()
-  const svg = element instanceof SVGSVGElement ? element : null
-  if (!svg || svg.querySelector("svg")) return box
+  if (!(element instanceof SVGSVGElement)) return box
+  const svg = element
   try {
     const shape = svg.getBBox()
     const matrix = svg.getScreenCTM()
@@ -512,7 +513,7 @@ function edgeProblems(root: Element): LayoutProblem[] {
       !card ||
       !(item.kind === "text"
         ? whole(item.element, item)
-        : seen(item.element, item))
+        : seen(item.element, item, true))
     )
       return
     items.set(card, [...(items.get(card) ?? []), { ...item, card }])
