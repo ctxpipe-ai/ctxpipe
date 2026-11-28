@@ -1,6 +1,6 @@
 # ADR-050: Workspace sources as node files; connections hold auth only
 
-**Status:** Accepted (revised 2026-10-16) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
+**Status:** Accepted (revised 2026-10-16, 2026-11-29) | **Date:** 2026-10-11 | **Tags:** connectors, workspaces, git, postgres, multi-tenant
 
 ## Context
 
@@ -74,6 +74,7 @@ On `main`, the org `repositories` table holds the linked repositories of an orga
     - Conversation publish allows a change under `sources/`. It pushes only the session branch, and a person reviews and merges the pull request. Thus an agent can propose a source change, but it cannot apply one.
     - An agent write can remove a path from the `sources` list of a unit, or remove `generated_by`, because that gives control of the file to people. It cannot add a path to `sources`, or add or change `generated_by`, because that gives ingestion control of a file that a person owns. This ownership-field guard applies to every agent write, also conversation publish. The patch validator stamps these fields itself (ADR-052 section 2).
     - A person with write access to the Workspace repository is trusted, as for every other file. The projection checks the connection and the scope access, so a source file cannot reach data outside the org's connections.
+    - One exception (CTO decision, 2026-11-29): a GitHub repository rename or transfer changes the `repository` value of a source file in a direct host commit. See the revision of 2026-11-29.
 11. **Renames.** A rename that the host makes (the edit service) moves the file and changes the `sources` list of each unit that names the old path, in the same commit. A rename that a person makes in git gets the same change in a follow-up commit from the rename rewrite of hydrate. The next sync of each connector writes the new path into the mirror files, because the mirror owns them.
 12. **Edits.** Add, edit, rename, and remove change one file under `sources/`. Link adds `sources/github/<owner>/<name>.md`. Unlink deletes the file of that repository. Delivery stays a pull request or a direct commit.
 13. **Mirror fence.** A connector mirror commit is fenced by the git tree id of `sources/` at the projected revision, not by the blob of `.ctxpipe/sources.yaml`. While both inputs exist (decision 15), the fence is a hash of the blob id of `.ctxpipe/sources.yaml` and the tree id of `sources/`. When only one exists, the fence is the id of that one.
@@ -272,3 +273,23 @@ commit: c803cca1ceac58fed390846d4aae5be40e06132d
 - A pinned repository gets no new commits until a person changes or removes `commit`.
 - The pin is a property of the org index. Two Workspaces of one org cannot read the same repository at two commits.
 - A removed source file starts no ingestion. When another Workspace of the org names the repository with no pin, the repository stays at the old commit until its next ingestion (for example a reindex), which reads the branch.
+
+## Revision 2026-11-29: a GitHub rename changes the source file (CTX-1752)
+
+### Context
+
+A GitHub source file names its repository as `owner/name`. When a person renames the repository on GitHub, or moves it to another owner, each webhook names the new `owner/name`. The webhook fan-out and the mirror scope check compare that name with the source files, so they find no Workspace, and the mirror stops. The source file is host-only (decision 10), so before this revision only a person could fix it.
+
+### Decision (CTO, 2026-11-29)
+
+1. **A narrow exception to decision 10.** When the GitHub App gets a verified `repository` webhook with the action `renamed` or `transferred`, the host changes the `repository` value of each source file under `sources/github/` that names the old repository. It writes a direct host commit, with no pull request. GitHub decides the rename, not an agent.
+2. **Only that value changes.** The path of the file, its `connection`, its `ref`, its other keys, and its body stay the same. A source file that names the repository through another connection does not change. An entry of `.ctxpipe/sources.yaml` does not change. Nothing else under `sources/` changes without a person.
+3. **Trust.** The webhook must pass the signature check of the connection that receives it. Only the Workspaces of the orgs of that installation, and only the source files with the connection of that installation, take part. The match of the old name ignores case.
+4. **A rename is not an unlink.** The host write job keeps the old and the new repository URL on its job row. The projection reads these rows. When the same source path changes only from the old URL to the new URL, the row keeps its pin (the `wlr_…` id and the SHAs, decision 7), no unlink retraction starts, and hydrate starts no new pull request or issue backfill.
+5. **Idempotent.** The job plans on the tree that it pushes on. A repeated or late webhook, or a webhook whose old name no source file holds, changes nothing.
+
+### Consequences
+
+- The mirror goes on under the new name after the hydrate of the rename commit. Webhooks between the rename on GitHub and that hydrate find no Workspace; the mirror writes those pull requests and issues again at their next event.
+- Two renames that arrive in the wrong order (B to C before A to B) leave the source at B. GitHub redirects B to C, so the code ingest goes on, but the mirror stops until a person changes the file.
+- A person who changes `repository` by hand gets the old behavior: an unlink of the old repository and a link of the new one.
