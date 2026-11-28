@@ -133,12 +133,14 @@ migrate() {
     fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
 }
 
-# The spend of the earlier attempts of the hydrate $1: the spend of each
+# The spend of the earlier attempts of the hydrate of $1 (the twin, its
+# context repo and SHA), on each volume: the spend of each
 # attempt (hydrate.json), or its full cap when it stopped with no record.
 hydrate_spent() {
   local total=0 dir
   for dir in "$state"/hydrate/*/; do
-    [ "$(cat "$dir/target" 2>/dev/null)" = "$1" ] || continue
+    # The twin, its context repo and SHA: a new volume does not reset the cap.
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
     total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
   done
   echo "$total"
@@ -147,7 +149,7 @@ hydrate_spent() {
 hydrate() {
   local twin="$1" target="$2" source="$3" sha="$4" org="$5" workspace="$6" name="$7"
   local cap out
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$target")) * 100) / 100")"
+  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$twin $source $sha")) * 100) / 100")"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"

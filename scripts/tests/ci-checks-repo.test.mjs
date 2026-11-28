@@ -492,7 +492,7 @@ with open(otel / "traces.jsonl", "a") as spans:
 # The log of the snapshot request that run.py sends after the run: the
 # recorder waits for a log record after the end of the run.
 with open(otel / "logs.jsonl", "a") as logs:
-    logs.write(json.dumps({"resourceLogs": [{"scopeLogs": [{"logRecords": [{"timeUnixNano": str(int((time.time() + 60) * 1e9)), "attributes": []}]}]}]}) + "\\n")
+    logs.write(json.dumps({"resourceLogs": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "backend"}}]}, "scopeLogs": [{"logRecords": [{"timeUnixNano": str(int((time.time() + 60) * 1e9)), "attributes": []}]}]}]}) + "\\n")
 keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
 with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
     log.write(json.dumps(keys) + "\\n")

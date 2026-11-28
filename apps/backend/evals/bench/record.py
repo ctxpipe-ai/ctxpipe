@@ -170,7 +170,8 @@ def hyperdx_sql(sql, started, ended):
 
 def otlp_records(folder, signal):
     """Each span (`traces`) or log record (`logs`) of the OTLP JSON files of
-    the collector in `folder`, with its attributes in `attrs`."""
+    the collector in `folder`, with its attributes in `attrs` and the
+    `service.name` of its resource in `service`."""
     resources, scopes, records = {"traces": ("resourceSpans", "scopeSpans", "spans"), "logs": ("resourceLogs", "scopeLogs", "logRecords")}[signal]
     for path in sorted(folder.glob(f"{signal}*.jsonl")):
         with path.open(errors="replace") as file:
@@ -180,11 +181,16 @@ def otlp_records(folder, signal):
                 except ValueError:
                     continue  # the line that the collector writes now
                 for resource in message.get(resources, []):
+                    service = next(
+                        (a.get("value", {}).get("stringValue") for a in resource.get("resource", {}).get("attributes", []) if a.get("key") == "service.name"),
+                        None,
+                    )
                     for scope in resource.get(scopes, []):
                         for record in scope.get(records, []):
                             record["attrs"] = {
                                 a["key"]: next(iter(a.get("value", {}).values()), None) for a in record.get("attributes", [])
                             }
+                            record["service"] = service
                             yield record
 
 
@@ -201,7 +207,10 @@ def stack_telemetry(folder, conversation_id, org_slug, started, ended):
     fallbacks, logs_through = 0, 0
     for record in otlp_records(folder, "logs"):
         at = int(record.get("timeUnixNano") or record.get("observedTimeUnixNano") or 0)
-        logs_through = max(logs_through, at)
+        # Only the backend logs a fallback: a later log of codesearch does
+        # not show that the logs of the backend are in the files.
+        if record["service"] == "backend":
+            logs_through = max(logs_through, at)
         fallbacks += (
             record["attrs"].get("step") == "knowledge_plane.fallback"
             and (record["attrs"].get("ctxpipe.org.slug") == org_slug or record.get("traceId") in traces)
@@ -215,7 +224,7 @@ def stack_telemetry(folder, conversation_id, org_slug, started, ended):
         "clickhouseSpans": sum(span["attrs"].get("db.system.name") == "clickhouse" for span in spans),
         "modelCostUsd": sum(float(span["attrs"].get("gen_ai.usage.cost") or 0) for span in spans),
         "fallbackLogs": fallbacks,
-        # The time of the newest log record: the logs of the run are in the
+        # The time of the newest log record of the backend: the logs of the run are in the
         # files when a record after its end is (run.py reads the Workspace
         # snapshot after each run, and the backend logs that request).
         "logsThrough": logs_through / 1e9,
