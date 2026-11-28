@@ -768,6 +768,9 @@ importers:
         specifier: ^10.6.0
         version: 10.8.1
     devDependencies:
+      '@ctxpipe/aws-cdk-baseline':
+        specifier: npm:@ctxpipe/aws-cdk@3.2.0
+        version: '@ctxpipe/aws-cdk@3.2.0'
       '@types/node':
         specifier: ^26.0.0
         version: 26.6.6
@@ -1931,6 +1934,9 @@ packages:
   '@csstools/css-tokenizer@4.0.2':
     resolution: {integrity: sha512-OoKoR0f76dCY666JlcbhmVTs2drYj1GUXZTYTcbUgJjh9Nv41aFfZ21bPQTERm5+L5cBDo466NltB2lplS5GBw==}
     engines: {node: '>=20.19.0'}
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    resolution: {integrity: sha512-l2DqU006YsxIB9MQrNhr9VgncrNYU5ctNJ1swhPPn/GlYk1Ki9sSRizNXBnmkqFCyMADAsIWf6MTbaXcEUQTzw==}
 
   '@daveyplate/better-auth-tanstack@1.3.6':
     resolution: {integrity: sha512-GvIGdbjRMZCEfAffU7LeWpGpie4vSli8V9jmNFCQOziZZMEFbO4cd53HBFmAushC9oEYIyhSNZBgV2ADzW94Ww==}
@@ -16462,6 +16468,11 @@ snapshots:
 
   '@csstools/css-tokenizer@4.0.2':
     optional: true
+
+  '@ctxpipe/aws-cdk@3.2.0':
+    dependencies:
+      aws-cdk-lib: 2.277.0(constructs@10.8.1)
+      constructs: 10.8.1
 
   '@daveyplate/better-auth-tanstack@1.3.6(@tanstack/query-core@5.107.1)(@tanstack/react-query@5.107.1(@types/react@19.3.0)(react@19.3.1))(better-auth@1.7.25(@opentelemetry/api@1.9.1)(@tanstack/react-start@1.169.5(esbuild@0.28.2)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(rolldown@1.2.19)(rollup@4.68.3)(supports-color@10.2.2)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.2)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(webpack@5.105.4(esbuild@0.28.2)))(drizzle-kit@1.0.0-beta.22)(pg@8.23.1)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)(solid-js@1.9.19)(vitest@5.1.0))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)':
     dependencies:
