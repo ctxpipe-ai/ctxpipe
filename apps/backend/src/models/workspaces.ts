@@ -2284,58 +2284,93 @@ async function replaceKnowledgeChunks(
     )
       moved.push(row)
   }
-  const gone = [...existing.values()]
+  // In unit order, so that a batch of the delete holds few units.
+  const gone = [...existing.values()].sort((a, b) =>
+    a.unitId < b.unitId ? -1 : a.unitId > b.unitId ? 1 : 0,
+  )
   const keyTuple = (row: {
     unitId: string
     chunkHash: string
     occurrence: number
   }) => sql`(${row.unitId}, ${row.chunkHash}, ${row.occurrence}::integer)`
 
-  // Nine bind parameters per row; chunk text is at most a few kilobytes.
+  // A new chunk gets the embedding of an old chunk with the same hash when it
+  // is inserted. The lookup of these old chunks reads one table, so each plan
+  // is linear. A join of the new rows to the old ones is not: the statistics
+  // cannot see the uncommitted new rows, so the planner can select a nested
+  // loop that reads all chunks of the Workspace for each new chunk (CTX-1727).
+  const donors = new Map<string, { unitId: string; occurrence: number }>()
+  if (added.length > 0)
+    for (const row of await tx
+      .select({
+        chunkHash: chunks.chunkHash,
+        unitId: chunks.unitId,
+        occurrence: chunks.occurrence,
+      })
+      .from(chunks)
+      .where(
+        and(
+          eq(chunks.workspaceId, input.workspaceId),
+          isNotNull(chunks.embedding),
+          sql`${chunks.chunkHash} = any(${sql.param([...new Set(added.map((row) => row.chunkHash))])}::text[])`,
+        ),
+      ))
+      donors.set(row.chunkHash, row)
+  // Thirteen bind parameters per row; chunk text is at most a few kilobytes.
+  // The embedding of a new chunk is a lookup by the full key of the old
+  // chunk, so each index of the table finds it in a few rows.
   for (let start = 0; start < added.length; start += 1000) {
     await tx.insert(chunks).values(
-      added.slice(start, start + 1000).map((row) => ({
-        ...row,
-        orgId: input.orgId,
-        workspaceId: input.workspaceId,
-      })),
+      added.slice(start, start + 1000).map((row) => {
+        const donor = donors.get(row.chunkHash)
+        return {
+          ...row,
+          orgId: input.orgId,
+          workspaceId: input.workspaceId,
+          ...(donor && {
+            embedding: sql`(
+              SELECT o.embedding FROM workspace_knowledge_chunks AS o
+              WHERE o.workspace_id = ${input.workspaceId}
+                AND o.unit_id = ${donor.unitId}
+                AND o.chunk_hash = ${row.chunkHash}
+                AND o.occurrence = ${donor.occurrence}::integer
+            )`,
+          }),
+        }
+      }),
     )
   }
-  if (added.length > 0)
-    await tx.execute(sql`
-      UPDATE workspace_knowledge_chunks AS n
-      SET embedding = o.embedding
-      FROM workspace_knowledge_chunks AS o
-      WHERE n.workspace_id = ${input.workspaceId}
-        AND n.embedding IS NULL
-        AND o.workspace_id = ${input.workspaceId}
-        AND o.chunk_hash = n.chunk_hash
-        AND o.embedding IS NOT NULL
-    `)
+  // The update and the delete name the units of their batch: an index
+  // condition on the unit, so that each batch reads only the chunks of its
+  // units, whatever the join plan (CTX-1727).
+  const unitsOf = (batch: readonly { unitId: string }[]) =>
+    sql`${sql.param([...new Set(batch.map((row) => row.unitId))])}::text[]`
   for (let start = 0; start < moved.length; start += 1000) {
-    const values = moved
-      .slice(start, start + 1000)
-      .map(
-        (row) =>
-          sql`(${row.unitId}, ${row.chunkHash}, ${row.occurrence}::integer, ${row.ordinal}::integer, ${row.startLine}::integer, ${row.endLine}::integer)`,
-      )
+    const batch = moved.slice(start, start + 1000)
+    const values = batch.map(
+      (row) =>
+        sql`(${row.unitId}, ${row.chunkHash}, ${row.occurrence}::integer, ${row.ordinal}::integer, ${row.startLine}::integer, ${row.endLine}::integer)`,
+    )
     await tx.execute(sql`
       UPDATE workspace_knowledge_chunks AS c
       SET ordinal = v.ordinal, start_line = v.start_line, end_line = v.end_line
       FROM (VALUES ${sql.join(values, sql`, `)})
         AS v(unit_id, chunk_hash, occurrence, ordinal, start_line, end_line)
       WHERE c.workspace_id = ${input.workspaceId}
+        AND c.unit_id = any(${unitsOf(batch)})
         AND c.unit_id = v.unit_id
         AND c.chunk_hash = v.chunk_hash
         AND c.occurrence = v.occurrence
     `)
   }
   for (let start = 0; start < gone.length; start += 1000) {
+    const batch = gone.slice(start, start + 1000)
     await tx.execute(sql`
       DELETE FROM workspace_knowledge_chunks
       WHERE workspace_id = ${input.workspaceId}
+        AND unit_id = any(${unitsOf(batch)})
         AND (unit_id, chunk_hash, occurrence) IN (${sql.join(
-          gone.slice(start, start + 1000).map(keyTuple),
+          batch.map(keyTuple),
           sql`, `,
         )})
     `)
