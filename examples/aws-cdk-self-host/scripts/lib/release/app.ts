@@ -11,10 +11,8 @@ import { join } from "node:path"
 
 const exampleRoot = join(__dirname, "..", "..", "..")
 
-type Run = (command: string, args: string[], cwd: string) => void
-
 /** Runs a command with its output on this terminal; throws on a failure. */
-const run: Run = (command, args, cwd) => {
+const run = (command: string, args: string[], cwd: string) => {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" })
   if (result.status !== 0)
     throw new Error(
@@ -22,17 +20,30 @@ const run: Run = (command, args, cwd) => {
     )
 }
 
-/** Makes the app folder with `bin/app.ts`, `cdk.json` and the npm version. */
-export function makeApp(dir: string, version: string, exec: Run = run): void {
+// npm runs no install script of a package: the host holds the AWS and the
+// keychain access, and these installs are outside the rules of the pnpm
+// workspace (release age, build-script allowlist).
+const install = ["install", "--no-audit", "--no-fund", "--ignore-scripts"]
+
+/** The version of `name` that the lockfile of the workspace installed. */
+const lockedVersion = (name: string): string =>
+  (
+    JSON.parse(
+      readFileSync(
+        join(exampleRoot, "node_modules", name, "package.json"),
+        "utf8",
+      ),
+    ) as { version: string }
+  ).version
+
+/**
+ * Makes the app folder with `bin/app.ts`, `cdk.json` and the npm version. The
+ * other dependencies are the exact versions of the workspace lockfile.
+ */
+export function makeApp(dir: string, version: string): void {
   mkdirSync(join(dir, "bin"), { recursive: true })
   copyFileSync(join(exampleRoot, "bin", "app.ts"), join(dir, "bin", "app.ts"))
   copyFileSync(join(exampleRoot, "cdk.json"), join(dir, "cdk.json"))
-  const example = JSON.parse(
-    readFileSync(join(exampleRoot, "package.json"), "utf8"),
-  ) as {
-    dependencies: Record<string, string>
-    devDependencies: Record<string, string>
-  }
   writeFileSync(
     join(dir, "package.json"),
     `${JSON.stringify(
@@ -41,32 +52,24 @@ export function makeApp(dir: string, version: string, exec: Run = run): void {
         private: true,
         dependencies: {
           "@ctxpipe/aws-cdk": version,
-          "aws-cdk-lib": example.dependencies["aws-cdk-lib"],
-          constructs: example.dependencies.constructs,
+          "aws-cdk-lib": lockedVersion("aws-cdk-lib"),
+          constructs: lockedVersion("constructs"),
         },
         devDependencies: {
-          "aws-cdk": example.devDependencies["aws-cdk"],
-          tsx: example.devDependencies.tsx,
+          "aws-cdk": lockedVersion("aws-cdk"),
+          tsx: lockedVersion("tsx"),
         },
       },
       null,
       2,
     )}\n`,
   )
-  exec("npm", ["install", "--no-audit", "--no-fund"], dir)
+  run("npm", install, dir)
 }
 
 /** Installs another version of `@ctxpipe/aws-cdk` in the app folder. */
-export function upgradeApp(
-  dir: string,
-  version: string,
-  exec: Run = run,
-): void {
-  exec(
-    "npm",
-    ["install", "--no-audit", "--no-fund", `@ctxpipe/aws-cdk@${version}`],
-    dir,
-  )
+export function upgradeApp(dir: string, version: string): void {
+  run("npm", [...install, `@ctxpipe/aws-cdk@${version}`], dir)
 }
 
 /** The version of `@ctxpipe/aws-cdk` that the app folder has installed. */
@@ -82,8 +85,10 @@ export function installedVersion(dir: string): string {
 }
 
 /**
- * The commit of `main` whose images the installed version runs: the release
- * build stamps it (`scripts/release/stamp-aws-cdk-image-tag.mjs`).
+ * The commit whose images the installed version runs: the build of the
+ * package stamps it (`packages/aws-cdk/scripts/stamp-image-tag.mjs`). It
+ * throws when the stamp is not a full commit sha (a tag such as `latest`
+ * binds to no commit).
  */
 export function installedImageTag(dir: string): string {
   const stamp = readFileSync(
@@ -97,9 +102,11 @@ export function installedImageTag(dir: string): string {
     ),
     "utf8",
   )
-  const tag = /PINNED_SERVICE_IMAGE_TAG = "([^"]+)"/.exec(stamp)?.[1]
+  const tag = /PINNED_SERVICE_IMAGE_TAG = "([0-9a-f]{40})"/.exec(stamp)?.[1]
   if (!tag)
-    throw new Error("The installed @ctxpipe/aws-cdk has no image tag stamp.")
+    throw new Error(
+      "The installed @ctxpipe/aws-cdk has no image tag stamp of a commit.",
+    )
   return tag
 }
 
@@ -108,9 +115,8 @@ export function deploy(
   dir: string,
   context: Record<string, string>,
   tags: Record<string, string>,
-  exec: Run = run,
 ): void {
-  exec(
+  run(
     "npx",
     [
       "cdk",

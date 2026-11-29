@@ -5,8 +5,6 @@
  * route that it uses; the release test runs them against a real stack.
  */
 
-const timeout = () => AbortSignal.timeout(60_000)
-
 /** A browser session: the cookies of one user against one origin. */
 export class Session {
   private readonly cookies = new Map<string, string>()
@@ -173,7 +171,7 @@ export async function mcpCall(
 ): Promise<unknown> {
   const response = await fetch(new URL(`/mcp${query}`, origin), {
     method: "POST",
-    signal: timeout(),
+    signal: AbortSignal.timeout(60_000),
     headers: {
       authorization: `Bearer ${apiKey}`,
       "content-type": "application/json",
@@ -215,15 +213,11 @@ export async function callTool<T>(
   apiKey: string,
   name: string,
   args: Record<string, unknown>,
-  query = "",
 ): Promise<T> {
-  const result = (await mcpCall(
-    origin,
-    apiKey,
-    "tools/call",
-    { name, arguments: args },
-    query,
-  )) as ToolResult
+  const result = (await mcpCall(origin, apiKey, "tools/call", {
+    name,
+    arguments: args,
+  })) as ToolResult
   const text = result.content?.find((part) => part.type === "text")?.text ?? ""
   if (result.isError) throw new Error(`${name}: ${text.slice(0, 500)}`)
   if (result.structuredContent !== undefined)

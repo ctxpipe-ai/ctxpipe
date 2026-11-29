@@ -117,23 +117,25 @@ The scripts read `-c stackName=…` and `-c domainName=…` first, then `CDK_STA
 
 ## Release test
 
-`release-test` tests the upgrade that a self-hoster does. It installs `@ctxpipe/aws-cdk` from npm, not from this workspace, in a temporary folder with `bin/app.ts` and `cdk.json` of this example. The run does these steps:
+`release-test` tests the upgrade that a self-hoster does. It installs `@ctxpipe/aws-cdk` from npm, not from this workspace, in a temporary folder with `bin/app.ts` and `cdk.json` of this example. npm runs no install script, and the other dependencies are the exact versions of the workspace lockfile. The run does these steps:
 
-1. It deploys the `--from` version (default: npm `latest`) as a new stack `CtxpipeRelease-<run id>` on `r<run id>.<zone name>`.
-2. It seeds the stack: one user, the organization `release-test`, an API key, and one small public repository.
-3. It installs the `--to` version (default: npm `canary`) in the same folder, and deploys the same stack again.
-4. It checks that the upgrade kept the stateful resources (Aurora, Neptune, EFS, the ClickHouse volume, the cold-parts bucket) and the seed (the user, the organization, the repository, the API key on MCP).
-5. It runs the smoke with a new API key. It makes a Workspace of the public `.ai/memory` folder of this repository, and waits for its hydrate and its knowledge projection.
-6. It asks four questions of `apps/backend/evals/knowledge/fixtures/ctxpipe-memory.dataset.json` with `search_knowledge` over MCP. A question passes when the answer is not partial and a file that answers it is in the first 10 hits. Then `get_related` from the first answer must give results and not be partial.
-7. It signs up and signs in a second user, and it runs one chat turn in the Workspace.
-8. It always runs the teardown. Then it deletes the decision key secret and the SES identities of the run, and it sweeps the account. The sweep fails the run when a resource of the run is left: a stack, an instance, a volume, a snapshot, an Elastic IP, a network interface, an EFS, a bucket, a secret, an SES identity, or a DNS record in the zone.
+1. Before it spends money, it checks that the AWS credentials are of the account in `--account-id`. It installs the `--to` version in a second folder and records the commit of its images. With `--require-checkout-match`, it stops when that version is not the code of the checkout (see below).
+2. It deploys the `--from` version (default: npm `latest`) as a new stack `CtxpipeRelease-<run id>` on `r<run id>.<zone name>`.
+3. It seeds the stack: one user, the organization `release-test`, an API key, and one small public repository.
+4. It installs the `--to` version (default: npm `canary`) in the same folder, and deploys the same stack again.
+5. It checks that the upgrade kept the stateful resources (Aurora, Neptune, EFS, the ClickHouse volume, the cold-parts bucket) and the seed (the user, the organization, the repository, the API key on MCP).
+6. It runs the smoke with a new API key. It makes a Workspace of the public `.ai/memory` folder of this repository, and waits for its hydrate and its knowledge projection.
+7. It asks four questions of `apps/backend/evals/knowledge/fixtures/ctxpipe-memory.dataset.json` with `search_knowledge` over MCP. A question passes when the answer is not partial and a file that answers it is in the first 10 hits. Then `get_related` from the first answer must give results and not be partial.
+8. It signs up and signs in a second user, and it runs one chat turn in the Workspace.
+9. It always runs the teardown. Then it deletes the DNS records under the run's domain (the stack delete keeps the validation record of its certificate), the decision key secret and the SES identities of the run. It sweeps the account again each minute until nothing of the run is left, for at most 20 minutes. The sweep fails the run when a resource of the run is left: a stack, an instance, a volume, a snapshot, an Elastic IP, a network interface, an EFS, a bucket, a secret, an SES identity, or a DNS record in the zone.
 
-The run writes a JSON report (`--report`, default `release-test-report.json`): the versions, each step with its time and its error, and the leftovers. It exits 1 when a step fails. A failed check after the upgrade does not stop the run, so the report shows all failed checks.
+The run writes a JSON report (`--report`, default `release-test-report.json`): the versions, the models, each step with its time and its error, the start and end times, and the leftovers. It exits 1 when a step fails, when a step did not run, or with `--keep`. A failed check after the upgrade does not stop the run, so the report shows all failed checks. For the cost of a run, read the Cost Explorer cost of the account from the start to the end time of the report, one day later. The account runs only release tests, and Bedrock bills into it. The OpenRouter decision calls of one run cost cents.
 
 Give these values with a flag or an environment variable:
 
 | Flag | Variable | Value |
 | --- | --- | --- |
+| `--account-id` | `SELFHOST_ACCOUNT_ID` | The id of the AWS account of the runs. The run stops before any spend when the credentials are of another account |
 | `--zone-id` | `SELFHOST_ZONE_ID` | A public Route53 hosted zone of the account that the runs share. The run adds its records and the teardown removes them |
 | `--zone-name` | `SELFHOST_ZONE_NAME` | The domain of that zone |
 | `--inbox-command` | `SELFHOST_INBOX_COMMAND` | A command that gets `<address> --link <url prefix> --timeout <seconds>` and prints the first link of the newest mail to the address that starts with the prefix (for example `factory inbox wait`) |
@@ -148,6 +150,7 @@ An account in the SES sandbox can send only to a verified address. Thus the run 
 ```bash
 AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
   pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
+  --account-id 111111111111 \
   --zone-id Z0123456789ABCDEF --zone-name selfhost-test.example.com \
   --inbox-command "factory inbox wait" --email-domain agents.example.com
 ```

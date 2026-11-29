@@ -500,14 +500,18 @@ const definitions = () => [
   // The release test of @ctxpipe/aws-cdk on AWS (CTX-1746): it deploys npm
   // `latest`, upgrades it to npm `canary`, and proves the product. It costs
   // AWS and model money, so only its input selects it (`selectBy`): the
-  // changelog changes only in a version PR. A host runs it with the values of
-  // its prerequisite and stores the pass; CI never runs it. The run checks
-  // that the canary is the code of the checkout (`--require-checkout-match`).
+  // changelog changes only in a version PR. A host runs it with the
+  // `SELFHOST_*` values and the AWS profile of the example's README, "Release
+  // test", and stores the pass; CI never runs it. The run checks that the
+  // canary is the code of the checkout (`--require-checkout-match`). Each wait
+  // of the run has its own limit, so the run reaches its teardown before the
+  // limit of the check (`timeoutMinutes`).
   {
     family: "build",
     lane: "selfhost-release",
     file: "packages/aws-cdk/CHANGELOG.md",
-    root: "examples/aws-cdk-self-host",
+    root: "",
+    timeoutMinutes: 240,
     inputs: ["packages/aws-cdk/CHANGELOG.md"],
     selectBy: "inputs",
     prerequisites: ["bun"],
@@ -543,6 +547,7 @@ export function listProjects() {
     ({
       commands: _commands,
       cacheable: _cacheable,
+      timeoutMinutes: _timeoutMinutes,
       uncached,
       prerequisites,
       runtime,
@@ -568,9 +573,15 @@ export const projectCommands = () =>
   )
 
 // Runs each check's commands in order; the check fails at the first command
-// that fails.
+// that fails, or at its limit (30 minutes, or its `timeoutMinutes`).
 export function runProjects(checks) {
   const commands = projectCommands()
+  const limits = new Map(
+    definitions().map((check) => [
+      `${check.family}:${check.lane}:${check.file}`,
+      (check.timeoutMinutes ?? 30) * 60_000,
+    ]),
+  )
   const records = checks.map(({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
@@ -578,7 +589,7 @@ export function runProjects(checks) {
     for (const [command, ...args] of commands.get(id)) {
       const run = logged(log.path, command, args, {
         cwd: root,
-        timeout: 1_800_000,
+        timeout: limits.get(id),
       })
       if (run.error || run.status !== 0) {
         failure = `${command === process.execPath ? "node" : command} ${args.join(" ")} failed (${run.error?.message ?? run.signal ?? `exit ${run.status}`}); see the log`

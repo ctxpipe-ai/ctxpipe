@@ -21,7 +21,7 @@ import { HttpResponse, http } from "msw"
 import { clientConfig } from "../aws"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
-import { sweep } from "./sweep"
+import { deleteRecordsUnder, sweep } from "./sweep"
 
 /*
  * A fake account at the HTTP level. Each API answers from `account` below;
@@ -158,14 +158,20 @@ const server = setupFetchMocks(
   }),
   http.get(
     `https://elasticfilesystem.${region}.amazonaws.com/2015-02-01/file-systems`,
-    () =>
-      HttpResponse.json({
-        FileSystems: account.fileSystems.map((fs) => ({
+    // One file system on each page, so the sweep must read every page.
+    ({ request }) => {
+      const at = Number(new URL(request.url).searchParams.get("Marker") ?? 0)
+      return HttpResponse.json({
+        FileSystems: account.fileSystems.slice(at, at + 1).map((fs) => ({
           FileSystemId: fs.id,
           LifeCycleState: "available",
           Tags: [{ Key: tag.key, Value: fs.run }],
         })),
-      }),
+        ...(at + 1 < account.fileSystems.length && {
+          NextMarker: String(at + 1),
+        }),
+      })
+    },
   ),
   // Aurora and Neptune share the RDS API.
   http.post(`https://rds.${region}.amazonaws.com/`, async ({ request }) => {
@@ -233,6 +239,23 @@ const server = setupFetchMocks(
             "",
           )}</ResourceRecordSets><IsTruncated>false</IsTruncated><MaxItems>300</MaxItems></ListResourceRecordSetsResponse>`,
       ),
+  ),
+  http.post(
+    "https://route53.amazonaws.com/2013-04-01/hostedzone/:zone/rrset",
+    async ({ request }) => {
+      const body = await request.text()
+      const deleted = [
+        ...body.matchAll(
+          /<Action>DELETE<\/Action><ResourceRecordSet><Name>([^<]+)<\/Name><Type>([^<]+)<\/Type>/g,
+        ),
+      ].map(([, name, type]) => `${name} ${type}`)
+      account.records = account.records.filter(
+        (r) => !deleted.includes(`${r.name} ${r.type}`),
+      )
+      return xml(
+        `<ChangeResourceRecordSetsResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><ChangeInfo><Id>/change/C1</Id><Status>PENDING</Status><SubmittedAt>2026-11-29T00:00:00Z</SubmittedAt></ChangeInfo></ChangeResourceRecordSetsResponse>`,
+      )
+    },
   ),
 )
 
@@ -307,9 +330,10 @@ describe("the leftover sweep", () => {
         { id: "eni-run", vpc: "vpc-run" },
         { id: "eni-other", vpc: "vpc-other" },
       ],
+      // The file system of the run is on the second page.
       fileSystems: [
-        { id: "fs-run", run: "r1" },
         { id: "fs-other", run: "r2" },
+        { id: "fs-run", run: "r1" },
       ],
       clusterSnapshots: [
         { id: "aurora-final", cluster: "aurora-run" },
@@ -342,5 +366,25 @@ describe("the leftover sweep", () => {
         "DNS record: r1.selfhost-test.example.com. A",
       ].sort(),
     )
+  })
+
+  test("the DNS cleanup deletes the records of the run, and no record of the zone or of another run", async () => {
+    account.records = [
+      ...empty().records,
+      { name: "_a1b2.r1.selfhost-test.example.com.", type: "CNAME" },
+      { name: "r1.selfhost-test.example.com.", type: "A" },
+      { name: "_c3d4.r12.selfhost-test.example.com.", type: "CNAME" },
+    ]
+
+    await deleteRecordsUnder(
+      clients.route53,
+      "Z1",
+      "r1.selfhost-test.example.com",
+    )
+
+    expect(account.records).toEqual([
+      ...empty().records,
+      { name: "_c3d4.r12.selfhost-test.example.com.", type: "CNAME" },
+    ])
   })
 })

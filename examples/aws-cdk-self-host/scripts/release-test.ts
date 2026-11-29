@@ -4,8 +4,7 @@
  * a self-hoster does:
  *
  *  1. deploy the `--from` version (default: npm `latest`) with this example app;
- *  2. seed it: a user, the organization, an API key, and one repository or
- *     Workspace of a public repository;
+ *  2. seed it: a user, the organization, an API key, and one repository;
  *  3. upgrade the same stack to the `--to` version (default: npm `canary`);
  *  4. check that the stateful resources and the seed are still there, run the
  *     smoke, make a Workspace of the public fixture, wait for its hydrate and
@@ -13,11 +12,12 @@
  *     sign up a second user, and run one chat turn;
  *  5. always tear down, then sweep the account for leftovers of the run.
  *
- * It writes a JSON report (`--report`) and exits 1 when a step fails.
+ * It writes a JSON report (`--report`) and exits 1 when a step fails, when a
+ * step did not run, or with `--keep`.
  *
  * Usage:
  *   AWS_PROFILE=… pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
- *     --zone-id Z… --zone-name selfhost-test.example.com \
+ *     --account-id 1… --zone-id Z… --zone-name selfhost-test.example.com \
  *     --inbox-command "factory inbox wait" --email-domain agents.example.com \
  *     [--from latest] [--to canary] [--require-checkout-match] [--keep] [--report out.json]
  *
@@ -45,6 +45,7 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
 import { SESv2Client } from "@aws-sdk/client-sesv2"
+import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
 
 import { clientConfig, errorName } from "./lib/aws"
 import {
@@ -64,12 +65,11 @@ import {
   chatTurn,
   mcpCall,
 } from "./lib/release/product"
-import { sweep } from "./lib/release/sweep"
+import { deleteRecordsUnder, sweep } from "./lib/release/sweep"
 import { runSmoke, waitForStatus } from "./lib/smoke"
 import { stackInventory } from "./lib/stack"
 
 const repoRoot = join(__dirname, "..", "..", "..")
-const exampleRoot = join(__dirname, "..")
 
 // The fixture: the public `.ai/memory` folder of this repository and its
 // questions (apps/backend/evals/knowledge). Each question names the files
@@ -87,13 +87,12 @@ const dataset = JSON.parse(
   questions: { id: string; text: string; gold: string[] }[]
 }
 const fixture = dataset.corpora[0]?.contextRepo
-const questionIds = [
+const questions = [
   "orm-dist-tag",
   "lint-format-tools",
   "memory-mcp",
   "local-dev-infra",
-]
-const questions = questionIds.map((id) => {
+].map((id) => {
   const question = dataset.questions.find((q) => q.id === id)
   if (!question || question.gold.length === 0)
     throw new Error(`No fixture question ${id}.`)
@@ -104,6 +103,7 @@ const questions = questionIds.map((id) => {
 const legacyRepository = "https://github.com/octocat/Hello-World"
 
 type Options = {
+  accountId: string
   from: string
   to: string
   zoneId: string
@@ -132,6 +132,7 @@ function parseOptions(argv: string[]): Options {
     throw new Error(`Give ${flag}${variable ? ` or set ${variable}` : ""}.`)
   }
   return {
+    accountId: value("--account-id", "SELFHOST_ACCOUNT_ID"),
     from: value("--from", undefined, "latest"),
     to: value("--to", undefined, "canary"),
     zoneId: value("--zone-id", "SELFHOST_ZONE_ID"),
@@ -259,12 +260,15 @@ async function main(): Promise<void> {
   const secrets = new SecretsManagerClient(config)
   const ses = new SESv2Client(config)
   const cfn = new CloudFormationClient(config)
+  const route53 = new Route53Client(config)
   const inbox = commandInbox(options.inboxCommand)
   const verifyPrefix = `${origin}/.auth/api/v1/auth/verify-email`
 
   const phases: Phase[] = []
   const facts: Record<string, unknown> = {}
   const startedAt = new Date()
+  // The errors that a phase recorded; the outer catch records each other one.
+  const recorded = new WeakSet<object>()
   const phase = async <T>(name: string, body: () => Promise<T>): Promise<T> => {
     const start = Date.now()
     console.log(`\n== ${name}`)
@@ -286,6 +290,7 @@ async function main(): Promise<void> {
         detail,
       })
       console.error(`${name} failed: ${detail}`)
+      if (error instanceof Error) recorded.add(error)
       throw error
     }
   }
@@ -303,8 +308,40 @@ async function main(): Promise<void> {
   )
   const appDir = mkdtempSync(join(tmpdir(), "ctxpipe-release-"))
   let secretArn: string | undefined
+  // True only when the last step after the upgrade ran.
+  let completed = false
+  const deployAndWait = async (context: Record<string, string>) => {
+    deploy(appDir, context, { [tag.key]: tag.value })
+    await waitForStatus({
+      baseUrl: origin,
+      timeoutMs: 20 * 60_000,
+      pollMs: 15_000,
+      log: console.log,
+    })
+  }
 
   try {
+    await phase("sandbox account", async () => {
+      const { Account } = await new STSClient(config).send(
+        new GetCallerIdentityCommand({}),
+      )
+      if (Account !== options.accountId)
+        throw new Error(
+          "The AWS credentials are not of the account in --account-id; the run spends nothing.",
+        )
+    })
+    // Before any spend: the candidate must be the code of the checkout.
+    await phase(`candidate ${toVersion}`, async () => {
+      const candidateDir = mkdtempSync(join(tmpdir(), "ctxpipe-candidate-"))
+      makeApp(candidateDir, toVersion)
+      const sha = installedImageTag(candidateDir)
+      const changes = sourceChanges(repoRoot, sha)
+      facts.candidate = { imageTag: sha, sourceChangesAgainstCheckout: changes }
+      if (options.requireCheckoutMatch && changes.length > 0)
+        throw new Error(
+          `The candidate (${sha.slice(0, 9)}) is not the code of this checkout: ${changes.join(", ")}`,
+        )
+    })
     secretArn = await phase("decision-key-secret", async () => {
       const out = await secrets.send(
         new CreateSecretCommand({
@@ -330,17 +367,10 @@ async function main(): Promise<void> {
       decisionProvider: "openrouter",
       decisionApiKeySecretArn: secretArn ?? "",
     }
-    const tags = { [tag.key]: tag.value }
 
     await phase(`deploy ${fromVersion}`, async () => {
       makeApp(appDir, fromVersion)
-      deploy(appDir, context, tags)
-      await waitForStatus({
-        baseUrl: origin,
-        timeoutMs: 20 * 60_000,
-        pollMs: 15_000,
-        log: console.log,
-      })
+      await deployAndWait(context)
     })
 
     const ownerSession = new Session(origin)
@@ -401,28 +431,15 @@ async function main(): Promise<void> {
       return { org, apiKey, repositoryId: created.id }
     })
 
-    const before = await stackInventory(cfn, stackName)
-
-    await phase(`upgrade to ${toVersion}`, async () => {
+    const before = await phase(`upgrade to ${toVersion}`, async () => {
+      const inventory = await stackInventory(cfn, stackName)
       upgradeApp(appDir, toVersion)
       if (installedVersion(appDir) !== toVersion)
         throw new Error(
           `npm installed ${installedVersion(appDir)}, not ${toVersion}.`,
         )
-      const sha = installedImageTag(appDir)
-      const changes = sourceChanges(repoRoot, sha)
-      facts.candidate = { imageTag: sha, sourceChangesAgainstCheckout: changes }
-      if (options.requireCheckoutMatch && changes.length > 0)
-        throw new Error(
-          `The candidate (${sha.slice(0, 9)}) is not the code of this checkout: ${changes.join(", ")}`,
-        )
-      deploy(appDir, context, tags)
-      await waitForStatus({
-        baseUrl: origin,
-        timeoutMs: 20 * 60_000,
-        pollMs: 15_000,
-        log: console.log,
-      })
+      await deployAndWait(context)
+      return inventory
     })
 
     await check("stateful resources kept", async () => {
@@ -498,6 +515,8 @@ async function main(): Promise<void> {
       })
     })
 
+    const branch = workspace.defaultBranch ?? "main"
+    const firstQuestion = questions[0]?.text ?? "ADR"
     type Hits = {
       hits: { ref: string; served?: { sha?: string } }[]
       partial?: boolean
@@ -509,14 +528,12 @@ async function main(): Promise<void> {
         query,
         workspaces: [workspace.slug],
         // A named branch is served only by the knowledge plane.
-        branch: workspace.defaultBranch ?? "main",
+        branch,
         limit,
       })
     await phase("knowledge plane ready", async () => {
       await until("the knowledge projection of the Workspace", 30, async () =>
-        (await search(questions[0]?.text ?? "ADR", 1)).hits.length > 0
-          ? true
-          : undefined,
+        (await search(firstQuestion, 1)).hits.length > 0 ? true : undefined,
       )
     })
 
@@ -534,8 +551,8 @@ async function main(): Promise<void> {
       })
 
     await check("get_related from an answer", async () => {
-      const seed = (await search(questions[0]?.text ?? "ADR", 1)).hits[0]?.ref
-      if (!seed) throw new Error("search_knowledge gave no seed.")
+      const seedRef = (await search(firstQuestion, 1)).hits[0]?.ref
+      if (!seedRef) throw new Error("search_knowledge gave no seed.")
       const related = await callTool<{
         partial: boolean
         partialReason?: string
@@ -543,15 +560,15 @@ async function main(): Promise<void> {
       }>(origin, apiKey, "get_related", {
         org: orgSlug,
         workspace: workspace.slug,
-        branch: workspace.defaultBranch ?? "main",
-        seeds: [seed],
+        branch,
+        seeds: [seedRef],
       })
       if (related.partial)
         throw new Error(`get_related is partial: ${related.partialReason}`)
       if (related.results.length === 0)
-        throw new Error(`get_related found nothing near ${seed}.`)
+        throw new Error(`get_related found nothing near ${seedRef}.`)
       facts.related = {
-        seed,
+        seed: seedRef,
         results: related.results.map((r) => r.ref).slice(0, 5),
       }
     })
@@ -577,8 +594,17 @@ async function main(): Promise<void> {
       )
       facts.chatAnswer = answer.slice(0, 300)
     })
-  } catch {
-    // The phase recorded the failure; the teardown still runs.
+    completed = true
+  } catch (error) {
+    // A phase recorded its own failure; record each other error. The
+    // teardown still runs.
+    if (!(error instanceof Error && recorded.has(error)))
+      phases.push({
+        name: "outside a phase",
+        ok: false,
+        seconds: 0,
+        detail: error instanceof Error ? error.message : String(error),
+      })
   } finally {
     if (options.keep)
       console.log(
@@ -589,11 +615,16 @@ async function main(): Promise<void> {
         const result = spawnSync(
           "npx",
           ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
-          { cwd: exampleRoot, stdio: "inherit" },
+          { cwd: join(__dirname, ".."), stdio: "inherit" },
         )
         if (result.status !== 0)
           throw new Error(`teardown exit ${result.status}`)
       }).catch(() => undefined)
+      // The stack delete keeps the DNS validation records of its
+      // certificate. Each record under the run's domain is of the run.
+      await phase("delete run DNS records", () =>
+        deleteRecordsUnder(route53, options.zoneId, domainName),
+      ).catch(() => undefined)
       await phase("delete run secrets and identities", async () => {
         if (secretArn)
           await secrets
@@ -610,25 +641,32 @@ async function main(): Promise<void> {
           await deleteAddress(ses, address)
       }).catch(() => undefined)
       await phase("leftover sweep", async () => {
-        const left = await sweep(
-          {
-            cfn,
-            ec2: new EC2Client(config),
-            efs: new EFSClient(config),
-            rds: new RDSClient(config),
-            neptune: new NeptuneClient(config),
-            s3: new S3Client(config),
-            secrets,
-            ses,
-            route53: new Route53Client(config),
-          },
-          {
-            tag,
-            inventory: await stackInventory(cfn, stackName),
-            identities: [owner.email, newcomer.email, options.zoneName],
-            zone: { id: options.zoneId, name: options.zoneName },
-          },
-        )
+        const clients = {
+          cfn,
+          ec2: new EC2Client(config),
+          efs: new EFSClient(config),
+          rds: new RDSClient(config),
+          neptune: new NeptuneClient(config),
+          s3: new S3Client(config),
+          secrets,
+          ses,
+          route53,
+        }
+        const target = {
+          tag,
+          inventory: await stackInventory(cfn, stackName),
+          identities: [owner.email, newcomer.email, options.zoneName],
+          zone: { id: options.zoneId, name: options.zoneName },
+        }
+        // A delete can still be in progress (a final snapshot, an ENI):
+        // sweep again until nothing is left, for at most 20 minutes.
+        let left = await sweep(clients, target)
+        const deadline = Date.now() + 20 * 60_000
+        while (left.length > 0 && Date.now() < deadline) {
+          console.log(`Still deleting: ${left.join("; ")}`)
+          await sleep(60_000)
+          left = await sweep(clients, target)
+        }
         facts.leftovers = left
         if (left.length > 0)
           throw new Error(`Left in the account: ${left.join("; ")}`)
@@ -638,9 +676,12 @@ async function main(): Promise<void> {
       runId,
       stackName,
       region: options.region,
+      // The cost: the sandbox account runs only release tests, so its Cost
+      // Explorer cost from startedAt to endedAt is the cost of the run.
       startedAt: startedAt.toISOString(),
+      endedAt: new Date().toISOString(),
       minutes: Math.round((Date.now() - startedAt.getTime()) / 60_000),
-      ok: phases.length > 0 && phases.every((p) => p.ok),
+      ok: completed && !options.keep && phases.every((p) => p.ok),
       phases,
       ...facts,
     }

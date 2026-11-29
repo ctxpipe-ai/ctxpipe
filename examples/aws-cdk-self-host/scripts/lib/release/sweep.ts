@@ -4,33 +4,39 @@ import {
 } from "@aws-sdk/client-cloudformation"
 import {
   DescribeAddressesCommand,
-  DescribeInstancesCommand,
-  DescribeNetworkInterfacesCommand,
-  DescribeSnapshotsCommand,
-  DescribeVolumesCommand,
-  DescribeVpcsCommand,
   type EC2Client,
   type Filter,
+  paginateDescribeInstances,
+  paginateDescribeNetworkInterfaces,
+  paginateDescribeSnapshots,
+  paginateDescribeVolumes,
+  paginateDescribeVpcs,
 } from "@aws-sdk/client-ec2"
-import { DescribeFileSystemsCommand, type EFSClient } from "@aws-sdk/client-efs"
 import {
-  DescribeDBClusterSnapshotsCommand as DescribeNeptuneSnapshotsCommand,
-  DescribeDBClustersCommand as DescribeNeptuneClustersCommand,
+  type EFSClient,
+  paginateDescribeFileSystems,
+} from "@aws-sdk/client-efs"
+import {
   type NeptuneClient,
+  paginateDescribeDBClusterSnapshots as paginateNeptuneSnapshots,
+  paginateDescribeDBClusters as paginateNeptuneClusters,
 } from "@aws-sdk/client-neptune"
 import {
-  DescribeDBClusterSnapshotsCommand,
-  DescribeDBClustersCommand,
   type RDSClient,
+  paginateDescribeDBClusterSnapshots,
+  paginateDescribeDBClusters,
 } from "@aws-sdk/client-rds"
 import {
+  ChangeResourceRecordSetsCommand,
   ListResourceRecordSetsCommand,
+  type RRType,
+  type ResourceRecordSet,
   type Route53Client,
 } from "@aws-sdk/client-route-53"
 import { HeadBucketCommand, type S3Client } from "@aws-sdk/client-s3"
 import {
-  ListSecretsCommand,
   type SecretsManagerClient,
+  paginateListSecrets,
 } from "@aws-sdk/client-secrets-manager"
 import {
   GetEmailIdentityCommand,
@@ -70,10 +76,15 @@ type SweepTarget = {
   zone: { id: string; name: string }
 }
 
-const hasTag = (
-  tags: { Key?: string; Value?: string }[] | undefined,
-  tag: SweepTarget["tag"],
-) => (tags ?? []).some((t) => t.Key === tag.key && t.Value === tag.value)
+/** Each item of each page; the sweep reads every page of each listing. */
+async function all<P, T>(
+  pages: AsyncIterable<P>,
+  items: (page: P) => T[] | undefined,
+): Promise<T[]> {
+  const out: T[] = []
+  for await (const page of pages) out.push(...(items(page) ?? []))
+  return out
+}
 
 export async function sweep(
   clients: SweepClients,
@@ -95,115 +106,112 @@ export async function sweep(
       )
   }
 
-  const ec2 = clients.ec2
-  for (const reservation of (
-    await ec2.send(
-      new DescribeInstancesCommand({
-        Filters: [
-          tagFilter,
-          {
-            Name: "instance-state-name",
-            Values: ["pending", "running", "stopping", "stopped"],
-          },
-        ],
-      }),
-    )
-  ).Reservations ?? [])
-    for (const instance of reservation.Instances ?? [])
-      left.push(
-        `EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`,
-      )
+  const ec2 = { client: clients.ec2 }
+  for (const instance of await all(
+    paginateDescribeInstances(ec2, {
+      Filters: [
+        tagFilter,
+        {
+          Name: "instance-state-name",
+          Values: ["pending", "running", "stopping", "stopped"],
+        },
+      ],
+    }),
+    (page) => page.Reservations?.flatMap((r) => r.Instances ?? []),
+  ))
+    left.push(`EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`)
 
   const volumes = new Set<string>()
-  for (const filter of [
-    tagFilter,
-    { Name: "volume-id", Values: inventory.volumeIds },
-  ]) {
-    if (filter.Values?.length === 0) continue
-    try {
-      for (const volume of (
-        await ec2.send(new DescribeVolumesCommand({ Filters: [filter] }))
-      ).Volumes ?? [])
-        if (volume.VolumeId)
-          volumes.add(`EBS volume: ${volume.VolumeId} (${volume.State})`)
-    } catch (error) {
-      // A filter by the id of a deleted volume can fail with NotFound.
-      if (errorName(error) !== "InvalidVolume.NotFound") throw error
-    }
-  }
-  left.push(...volumes)
-
   const snapshots = new Set<string>()
   for (const filter of [
     tagFilter,
     { Name: "volume-id", Values: inventory.volumeIds },
   ]) {
     if (filter.Values?.length === 0) continue
-    for (const snapshot of (
-      await ec2.send(
-        new DescribeSnapshotsCommand({ OwnerIds: ["self"], Filters: [filter] }),
-      )
-    ).Snapshots ?? [])
+    try {
+      for (const volume of await all(
+        paginateDescribeVolumes(ec2, { Filters: [filter] }),
+        (page) => page.Volumes,
+      ))
+        volumes.add(`EBS volume: ${volume.VolumeId} (${volume.State})`)
+    } catch (error) {
+      // A filter by the id of a deleted volume can fail with NotFound.
+      if (errorName(error) !== "InvalidVolume.NotFound") throw error
+    }
+    for (const snapshot of await all(
+      paginateDescribeSnapshots(ec2, { OwnerIds: ["self"], Filters: [filter] }),
+      (page) => page.Snapshots,
+    ))
       snapshots.add(`EBS snapshot: ${snapshot.SnapshotId} (${snapshot.State})`)
   }
-  left.push(...snapshots)
+  left.push(...volumes, ...snapshots)
 
+  // DescribeAddresses has no pages.
   for (const address of (
-    await ec2.send(new DescribeAddressesCommand({ Filters: [tagFilter] }))
+    await clients.ec2.send(
+      new DescribeAddressesCommand({ Filters: [tagFilter] }),
+    )
   ).Addresses ?? [])
     left.push(`Elastic IP: ${address.PublicIp} (${address.AllocationId})`)
 
-  const vpcs =
-    (await ec2.send(new DescribeVpcsCommand({ Filters: [tagFilter] }))).Vpcs ??
-    []
+  const vpcs = await all(
+    paginateDescribeVpcs(ec2, { Filters: [tagFilter] }),
+    (page) => page.Vpcs,
+  )
   for (const vpc of vpcs) left.push(`VPC: ${vpc.VpcId}`)
   const vpcIds = [
     ...new Set([...inventory.vpcIds, ...vpcs.flatMap((v) => v.VpcId ?? [])]),
   ]
   if (vpcIds.length > 0)
-    for (const eni of (
-      await ec2.send(
-        new DescribeNetworkInterfacesCommand({
-          Filters: [{ Name: "vpc-id", Values: vpcIds }],
-        }),
-      )
-    ).NetworkInterfaces ?? [])
+    for (const eni of await all(
+      paginateDescribeNetworkInterfaces(ec2, {
+        Filters: [{ Name: "vpc-id", Values: vpcIds }],
+      }),
+      (page) => page.NetworkInterfaces,
+    ))
       left.push(`Network interface: ${eni.NetworkInterfaceId} (${eni.Status})`)
 
-  for (const fs of (await clients.efs.send(new DescribeFileSystemsCommand({})))
-    .FileSystems ?? [])
+  for (const fs of await all(
+    paginateDescribeFileSystems({ client: clients.efs }, {}),
+    (page) => page.FileSystems,
+  ))
     if (
-      hasTag(fs.Tags, tag) ||
+      (fs.Tags ?? []).some((t) => t.Key === tag.key && t.Value === tag.value) ||
       inventory.efsIds.includes(fs.FileSystemId ?? "")
     )
       left.push(`EFS: ${fs.FileSystemId} (${fs.LifeCycleState})`)
 
+  const rds = { client: clients.rds }
+  const neptune = { client: clients.neptune }
   for (const [label, clusters, snaps, ids] of [
     [
       "Aurora",
-      () => clients.rds.send(new DescribeDBClustersCommand({})),
+      () => all(paginateDescribeDBClusters(rds, {}), (page) => page.DBClusters),
       () =>
-        clients.rds.send(
-          new DescribeDBClusterSnapshotsCommand({ SnapshotType: "manual" }),
+        all(
+          paginateDescribeDBClusterSnapshots(rds, { SnapshotType: "manual" }),
+          (page) => page.DBClusterSnapshots,
         ),
       inventory.rdsClusterIds,
     ],
     [
       "Neptune",
-      () => clients.neptune.send(new DescribeNeptuneClustersCommand({})),
       () =>
-        clients.neptune.send(
-          new DescribeNeptuneSnapshotsCommand({ SnapshotType: "manual" }),
+        all(paginateNeptuneClusters(neptune, {}), (page) => page.DBClusters),
+      () =>
+        all(
+          paginateNeptuneSnapshots(neptune, { SnapshotType: "manual" }),
+          (page) => page.DBClusterSnapshots,
         ),
       inventory.neptuneClusterIds,
     ],
   ] as const) {
-    for (const cluster of (await clusters()).DBClusters ?? [])
+    for (const cluster of await clusters())
       if (ids.includes(cluster.DBClusterIdentifier ?? ""))
         left.push(
           `${label} cluster: ${cluster.DBClusterIdentifier} (${cluster.Status})`,
         )
-    for (const snapshot of (await snaps()).DBClusterSnapshots ?? [])
+    for (const snapshot of await snaps())
       if (ids.includes(snapshot.DBClusterIdentifier ?? ""))
         left.push(`${label} snapshot: ${snapshot.DBClusterSnapshotIdentifier}`)
   }
@@ -221,17 +229,19 @@ export async function sweep(
     }
   }
 
-  for (const secret of (
-    await clients.secrets.send(
-      new ListSecretsCommand({
+  for (const secret of await all(
+    paginateListSecrets(
+      { client: clients.secrets },
+      {
         IncludePlannedDeletion: true,
         Filters: [
           { Key: "tag-key", Values: [tag.key] },
           { Key: "tag-value", Values: [tag.value] },
         ],
-      }),
-    )
-  ).SecretList ?? [])
+      },
+    ),
+    (page) => page.SecretList,
+  ))
     left.push(`Secret: ${secret.Name}`)
 
   for (const identity of target.identities) {
@@ -245,25 +255,59 @@ export async function sweep(
     }
   }
   const apex = `${target.zone.name.replace(/\.$/, "")}.`
-  let start: { name?: string; type?: string } = {}
+  for (const record of await records(clients.route53, target.zone.id))
+    if (
+      !(record.Name === apex && (record.Type === "NS" || record.Type === "SOA"))
+    )
+      left.push(`DNS record: ${record.Name} ${record.Type}`)
+  return left
+}
+
+/** Each record of the hosted zone (Route53 has no paginator for them). */
+async function records(
+  route53: Route53Client,
+  zoneId: string,
+): Promise<ResourceRecordSet[]> {
+  const out: ResourceRecordSet[] = []
+  let start: { name?: string; type?: RRType } = {}
   for (;;) {
-    const page = await clients.route53.send(
+    const page = await route53.send(
       new ListResourceRecordSetsCommand({
-        HostedZoneId: target.zone.id,
+        HostedZoneId: zoneId,
         StartRecordName: start.name,
-        StartRecordType: start.type as never,
+        StartRecordType: start.type,
       }),
     )
-    for (const record of page.ResourceRecordSets ?? [])
-      if (
-        !(
-          record.Name === apex &&
-          (record.Type === "NS" || record.Type === "SOA")
-        )
-      )
-        left.push(`DNS record: ${record.Name} ${record.Type}`)
-    if (!page.IsTruncated) break
+    out.push(...(page.ResourceRecordSets ?? []))
+    if (!page.IsTruncated) return out
     start = { name: page.NextRecordName, type: page.NextRecordType }
   }
-  return left
+}
+
+/**
+ * Deletes each record of the zone at `domain` or below it: the records of
+ * one run (its domain is `<run id>.<zone>`). The stack delete keeps the DNS
+ * validation record of its certificate.
+ */
+export async function deleteRecordsUnder(
+  route53: Route53Client,
+  zoneId: string,
+  domain: string,
+): Promise<void> {
+  const name = `${domain.replace(/\.$/, "")}.`
+  const mine = (await records(route53, zoneId)).filter(
+    (record) => record.Name === name || record.Name?.endsWith(`.${name}`),
+  )
+  if (mine.length === 0) return
+  await route53.send(
+    new ChangeResourceRecordSetsCommand({
+      HostedZoneId: zoneId,
+      ChangeBatch: {
+        Changes: mine.map((record) => ({
+          Action: "DELETE",
+          ResourceRecordSet: record,
+        })),
+      },
+    }),
+  )
 }
