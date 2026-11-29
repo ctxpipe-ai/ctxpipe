@@ -155,6 +155,17 @@ function parseOptions(argv: string[]): Options {
 
 type Phase = { name: string; ok: boolean; seconds: number; detail: string }
 
+/** The facts of the report (`--report`); a step that did not run gives none. */
+type Facts = {
+  versions?: { from: string; to: string }
+  models?: Record<string, string>
+  candidate?: { imageTag: string; sourceChangesAgainstCheckout: string[] }
+  seed?: { repository: string; tools: string[] }
+  related?: { seed: string; results: string[] }
+  chatAnswer?: string
+  leftovers?: string[]
+}
+
 const npmVersion = (spec: string): string => {
   const out = spawnSync(
     "npm",
@@ -265,7 +276,7 @@ async function main(): Promise<void> {
   const verifyPrefix = `${origin}/.auth/api/v1/auth/verify-email`
 
   const phases: Phase[] = []
-  const facts: Record<string, unknown> = {}
+  const facts: Facts = {}
   const startedAt = new Date()
   // The errors that a phase recorded; the outer catch records each other one.
   const recorded = new WeakSet<object>()
@@ -294,8 +305,8 @@ async function main(): Promise<void> {
       throw error
     }
   }
-  // A check after the upgrade that does not stop the run: its failure is a
-  // finding, and the steps after it still run.
+  // A step that does not stop the run (a check after the upgrade, a step of
+  // the teardown): its failure is a finding, and the steps after it still run.
   const check = (name: string, body: () => Promise<void>) =>
     phase(name, body).catch(() => undefined)
 
@@ -319,6 +330,111 @@ async function main(): Promise<void> {
       log: console.log,
     })
   }
+
+  // The teardown, the sweep and the report, once: at the end of the run, or
+  // when a signal stops it (the limit of the check, or Ctrl-C).
+  let finishing: Promise<void> | undefined
+  const finish = () =>
+    (finishing ??= (async () => {
+      if (options.keep)
+        console.log(
+          `\nKeeping the stack (--keep): teardown -c stackName=${stackName}`,
+        )
+      else {
+        await check("teardown", async () => {
+          const result = spawnSync(
+            "npx",
+            ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
+            { cwd: join(__dirname, ".."), stdio: "inherit" },
+          )
+          if (result.status !== 0)
+            throw new Error(`teardown exit ${result.status}`)
+        })
+        // The stack delete keeps the DNS validation records of its
+        // certificate. Each record under the run's domain is of the run.
+        await check("delete run DNS records", () =>
+          deleteRecordsUnder(route53, options.zoneId, domainName),
+        )
+        await check("delete run secrets and identities", async () => {
+          if (secretArn)
+            await secrets
+              .send(
+                new DeleteSecretCommand({
+                  SecretId: secretArn,
+                  ForceDeleteWithoutRecovery: true,
+                }),
+              )
+              .catch((error) => {
+                if (errorName(error) !== "ResourceNotFoundException")
+                  throw error
+              })
+          for (const address of [owner.email, newcomer.email])
+            await deleteAddress(ses, address)
+        })
+        await check("leftover sweep", async () => {
+          const clients = {
+            cfn,
+            ec2: new EC2Client(config),
+            efs: new EFSClient(config),
+            rds: new RDSClient(config),
+            neptune: new NeptuneClient(config),
+            s3: new S3Client(config),
+            secrets,
+            ses,
+            route53,
+          }
+          const target = {
+            tag,
+            inventory: await stackInventory(cfn, stackName),
+            identities: [owner.email, newcomer.email, options.zoneName],
+            zone: { id: options.zoneId },
+            domain: domainName,
+          }
+          // A delete can still be in progress (a final snapshot, an ENI):
+          // sweep again until nothing is left, for at most 20 minutes.
+          let left = await sweep(clients, target)
+          const deadline = Date.now() + 20 * 60_000
+          while (left.length > 0 && Date.now() < deadline) {
+            console.log(`Still deleting: ${left.join("; ")}`)
+            await sleep(60_000)
+            left = await sweep(clients, target)
+          }
+          facts.leftovers = left
+          if (left.length > 0)
+            throw new Error(`Left in the account: ${left.join("; ")}`)
+        })
+      }
+      const report = {
+        runId,
+        stackName,
+        region: options.region,
+        // The cost: the sandbox account runs only release tests, so its Cost
+        // Explorer cost from startedAt to endedAt is the cost of the run.
+        startedAt: startedAt.toISOString(),
+        endedAt: new Date().toISOString(),
+        minutes: Math.round((Date.now() - startedAt.getTime()) / 60_000),
+        ok: completed && !options.keep && phases.every((p) => p.ok),
+        phases,
+        ...facts,
+      }
+      writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`)
+      console.log(`\nReport: ${options.report}`)
+      for (const p of phases)
+        console.log(
+          `${p.ok ? "PASS" : "FAIL"} ${p.name} (${p.seconds} s)${p.detail ? `: ${p.detail}` : ""}`,
+        )
+      process.exitCode = report.ok ? 0 : 1
+    })())
+  for (const signal of ["SIGINT", "SIGTERM"] as const)
+    process.once(signal, () => {
+      phases.push({
+        name: `stopped by ${signal}`,
+        ok: false,
+        seconds: 0,
+        detail: "The run stopped before its end.",
+      })
+      void finish().finally(() => process.exit(1))
+    })
 
   try {
     await phase("sandbox account", async () => {
@@ -606,92 +722,7 @@ async function main(): Promise<void> {
         detail: error instanceof Error ? error.message : String(error),
       })
   } finally {
-    if (options.keep)
-      console.log(
-        `\nKeeping the stack (--keep): teardown -c stackName=${stackName}`,
-      )
-    else {
-      await phase("teardown", async () => {
-        const result = spawnSync(
-          "npx",
-          ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
-          { cwd: join(__dirname, ".."), stdio: "inherit" },
-        )
-        if (result.status !== 0)
-          throw new Error(`teardown exit ${result.status}`)
-      }).catch(() => undefined)
-      // The stack delete keeps the DNS validation records of its
-      // certificate. Each record under the run's domain is of the run.
-      await phase("delete run DNS records", () =>
-        deleteRecordsUnder(route53, options.zoneId, domainName),
-      ).catch(() => undefined)
-      await phase("delete run secrets and identities", async () => {
-        if (secretArn)
-          await secrets
-            .send(
-              new DeleteSecretCommand({
-                SecretId: secretArn,
-                ForceDeleteWithoutRecovery: true,
-              }),
-            )
-            .catch((error) => {
-              if (errorName(error) !== "ResourceNotFoundException") throw error
-            })
-        for (const address of [owner.email, newcomer.email])
-          await deleteAddress(ses, address)
-      }).catch(() => undefined)
-      await phase("leftover sweep", async () => {
-        const clients = {
-          cfn,
-          ec2: new EC2Client(config),
-          efs: new EFSClient(config),
-          rds: new RDSClient(config),
-          neptune: new NeptuneClient(config),
-          s3: new S3Client(config),
-          secrets,
-          ses,
-          route53,
-        }
-        const target = {
-          tag,
-          inventory: await stackInventory(cfn, stackName),
-          identities: [owner.email, newcomer.email, options.zoneName],
-          zone: { id: options.zoneId, name: options.zoneName },
-        }
-        // A delete can still be in progress (a final snapshot, an ENI):
-        // sweep again until nothing is left, for at most 20 minutes.
-        let left = await sweep(clients, target)
-        const deadline = Date.now() + 20 * 60_000
-        while (left.length > 0 && Date.now() < deadline) {
-          console.log(`Still deleting: ${left.join("; ")}`)
-          await sleep(60_000)
-          left = await sweep(clients, target)
-        }
-        facts.leftovers = left
-        if (left.length > 0)
-          throw new Error(`Left in the account: ${left.join("; ")}`)
-      }).catch(() => undefined)
-    }
-    const report = {
-      runId,
-      stackName,
-      region: options.region,
-      // The cost: the sandbox account runs only release tests, so its Cost
-      // Explorer cost from startedAt to endedAt is the cost of the run.
-      startedAt: startedAt.toISOString(),
-      endedAt: new Date().toISOString(),
-      minutes: Math.round((Date.now() - startedAt.getTime()) / 60_000),
-      ok: completed && !options.keep && phases.every((p) => p.ok),
-      phases,
-      ...facts,
-    }
-    writeFileSync(options.report, `${JSON.stringify(report, null, 2)}\n`)
-    console.log(`\nReport: ${options.report}`)
-    for (const p of phases)
-      console.log(
-        `${p.ok ? "PASS" : "FAIL"} ${p.name} (${p.seconds} s)${p.detail ? `: ${p.detail}` : ""}`,
-      )
-    process.exitCode = report.ok ? 0 : 1
+    await finish()
   }
 }
 

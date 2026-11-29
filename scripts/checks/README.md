@@ -322,6 +322,7 @@ No pass carries in these cases, and the checks run:
 - The LLM stage or the package intent step of main's delta fell back.
 - A key of the check is quarantined at the head or at the merge revision: in the PR store, or by the Results writer (`cache.quarantined` of a lookup).
 - A definition of checks changed. Then the LLM job does not run.
+- The check has `selectBy` with `ownInputs` (the release test on AWS). Only its own inputs select it, so main's delta omits it also when main changed an input of its key.
 
 A later rule that runs a check takes its carry hit back: a job-scoped `ci.yaml` change, a definition change, or a runner canary. A check whose head pass does not carry is not in `rerun`. Its pass is of another key, so a failure contradicts nothing. But a failure of a check with a head pass of any class quarantines its head key in the PR store, also when no pass carried in that run. Then no later run of this PR carries that pass. The `No stored pass` count of the gate report leaves out such a check. A later rule that runs a check also takes back a carry hit of a test of the CI scripts. The gate report counts the `carry` hits and names them, with the head. When no pass carries, it gives the cause.
 

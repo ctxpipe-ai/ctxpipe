@@ -40,20 +40,25 @@ const canary = commit("canary")
 afterAll(() => rmSync(repo, { recursive: true, force: true }))
 
 describe("the candidate binding", () => {
-  test("a change only to tests or outside the package source keeps the candidate bound", () => {
+  test("a change only to tests, stories, docs or outside the deployed code keeps the candidate bound", () => {
     write("packages/aws-cdk/src/ctxpipe.test.ts", "test 2\n")
     write("packages/aws-cdk/src/nested/upgrade-safety.test.ts", "test\n")
     write("packages/aws-cdk/CHANGELOG.md", "## 4.0.0\n")
-    commit("tests and changelog")
+    write("apps/ui/src/home.stories.tsx", "story\n")
+    write("apps/ui/src/screenshots/home.screenshot.png", "png\n")
+    write("apps/docs/content/docs/index.mdx", "# Docs\n")
+    commit("tests, stories, docs and changelog")
 
     expect(sourceChanges(repo, canary)).toEqual([])
   })
 
-  test("a change to shipped source unbinds the candidate and names the file", () => {
+  test("a change to the construct or to the source of an image unbinds the candidate and names the file", () => {
     write("packages/aws-cdk/src/ctxpipe.ts", "export const a = 2\n")
+    write("apps/backend/src/server.ts", "export {}\n")
     commit("source")
 
     expect(sourceChanges(repo, canary)).toEqual([
+      "apps/backend/src/server.ts",
       "packages/aws-cdk/src/ctxpipe.ts",
     ])
   })

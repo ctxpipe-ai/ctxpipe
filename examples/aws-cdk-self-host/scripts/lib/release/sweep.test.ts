@@ -306,7 +306,8 @@ const target = {
     "agent+selfhost-r1-owner@inbox.example.com",
     "selfhost-test.example.com",
   ],
-  zone: { id: "Z1", name: "selfhost-test.example.com" },
+  zone: { id: "Z1" },
+  domain: "r1.selfhost-test.example.com",
 }
 
 describe("the leftover sweep", () => {
@@ -348,6 +349,8 @@ describe("the leftover sweep", () => {
       records: [
         ...empty().records,
         { name: "r1.selfhost-test.example.com.", type: "A" },
+        // A record of another run in the shared zone.
+        { name: "r12.selfhost-test.example.com.", type: "A" },
       ],
     }
 

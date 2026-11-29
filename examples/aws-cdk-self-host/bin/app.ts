@@ -33,7 +33,9 @@ const decisionProvider = ctx("decisionProvider")
 const decisionModel: CtxPipeProps["decisionModel"] =
   typeof decisionProvider === "string" && decisionProvider.length > 0
     ? {
-        provider: decisionProvider as "openrouter" | "openai" | "gemini",
+        provider: decisionProvider as NonNullable<
+          CtxPipeProps["decisionModel"]
+        >["provider"],
         apiKey: cdk.SecretValue.secretsManager(
           String(ctx("decisionApiKeySecretArn") ?? ""),
         ),

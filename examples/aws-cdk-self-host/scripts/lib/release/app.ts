@@ -1,15 +1,29 @@
 import { spawnSync } from "node:child_process"
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  copyFileSync,
+  readFileSync,
+  mkdirSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+} from "node:fs"
 import { join } from "node:path"
 
 /*
  * The example app as a self-hoster has it: a folder outside the workspace
- * that installs `@ctxpipe/aws-cdk` from npm, not the workspace copy. The
- * release test deploys one version, then installs the next one in the same
+ * with the npm tarball of `@ctxpipe/aws-cdk`, not the workspace copy. The
+ * release test deploys one version, then puts the next one in the same
  * folder and deploys again, as the README "Upgrading an existing stack" says.
+ *
+ * No npm install runs: the host holds the AWS and the keychain access, and
+ * an install resolves the dependency tree outside the rules of the pnpm
+ * workspace (release age, build-script allowlist). The tarball is only
+ * unpacked. Its two dependencies, `aws-cdk-lib` and `constructs`, and the
+ * `cdk` and `tsx` programs are the copies of the workspace lockfile.
  */
 
 const exampleRoot = join(__dirname, "..", "..", "..")
+const workspaceModules = join(exampleRoot, "node_modules")
 
 /** Runs a command with its output on this terminal; throws on a failure. */
 const run = (command: string, args: string[], cwd: string) => {
@@ -20,56 +34,38 @@ const run = (command: string, args: string[], cwd: string) => {
     )
 }
 
-// npm runs no install script of a package: the host holds the AWS and the
-// keychain access, and these installs are outside the rules of the pnpm
-// workspace (release age, build-script allowlist).
-const install = ["install", "--no-audit", "--no-fund", "--ignore-scripts"]
-
-/** The version of `name` that the lockfile of the workspace installed. */
-const lockedVersion = (name: string): string =>
-  (
-    JSON.parse(
-      readFileSync(
-        join(exampleRoot, "node_modules", name, "package.json"),
-        "utf8",
-      ),
-    ) as { version: string }
-  ).version
-
-/**
- * Makes the app folder with `bin/app.ts`, `cdk.json` and the npm version. The
- * other dependencies are the exact versions of the workspace lockfile.
- */
+/** Makes the app folder with `bin/app.ts`, `cdk.json` and the npm version. */
 export function makeApp(dir: string, version: string): void {
   mkdirSync(join(dir, "bin"), { recursive: true })
   copyFileSync(join(exampleRoot, "bin", "app.ts"), join(dir, "bin", "app.ts"))
   copyFileSync(join(exampleRoot, "cdk.json"), join(dir, "cdk.json"))
-  writeFileSync(
-    join(dir, "package.json"),
-    `${JSON.stringify(
-      {
-        name: "ctxpipe-self-host-release-test",
-        private: true,
-        dependencies: {
-          "@ctxpipe/aws-cdk": version,
-          "aws-cdk-lib": lockedVersion("aws-cdk-lib"),
-          constructs: lockedVersion("constructs"),
-        },
-        devDependencies: {
-          "aws-cdk": lockedVersion("aws-cdk"),
-          tsx: lockedVersion("tsx"),
-        },
-      },
-      null,
-      2,
-    )}\n`,
-  )
-  run("npm", install, dir)
+  mkdirSync(join(dir, "node_modules"), { recursive: true })
+  for (const name of ["aws-cdk-lib", "constructs"])
+    symlinkSync(
+      realpathSync(join(workspaceModules, name)),
+      join(dir, "node_modules", name),
+    )
+  upgradeApp(dir, version)
 }
 
-/** Installs another version of `@ctxpipe/aws-cdk` in the app folder. */
+/** Puts the npm tarball of another version of `@ctxpipe/aws-cdk` in the app folder. */
 export function upgradeApp(dir: string, version: string): void {
-  run("npm", [...install, `@ctxpipe/aws-cdk@${version}`], dir)
+  const target = join(dir, "node_modules", "@ctxpipe", "aws-cdk")
+  rmSync(target, { recursive: true, force: true })
+  mkdirSync(target, { recursive: true })
+  // `npm pack` of a registry version checks the integrity of the tarball
+  // and runs no script.
+  const packed = spawnSync(
+    "npm",
+    ["pack", `@ctxpipe/aws-cdk@${version}`, "--ignore-scripts", "--json"],
+    { cwd: dir, encoding: "utf8", stdio: ["ignore", "pipe", "inherit"] },
+  )
+  const file = (JSON.parse(packed.stdout || "[]") as { filename?: string }[])[0]
+    ?.filename
+  if (packed.status !== 0 || !file)
+    throw new Error(`npm pack @ctxpipe/aws-cdk@${version} failed.`)
+  run("tar", ["-xzf", file, "-C", target, "--strip-components=1"], dir)
+  rmSync(join(dir, file))
 }
 
 /** The version of `@ctxpipe/aws-cdk` that the app folder has installed. */
@@ -117,10 +113,11 @@ export function deploy(
   tags: Record<string, string>,
 ): void {
   run(
-    "npx",
+    join(workspaceModules, ".bin", "cdk"),
     [
-      "cdk",
       "deploy",
+      "--app",
+      `${join(workspaceModules, ".bin", "tsx")} bin/app.ts`,
       "--require-approval",
       "never",
       "--progress",
@@ -139,9 +136,11 @@ export function deploy(
 }
 
 /**
- * The files of `packages/aws-cdk/src` that differ between the commit `sha`
- * (the stamp of the installed candidate) and HEAD of the checkout. Test
- * files do not ship (the package publishes only `lib/`), so they do not
+ * The files of the code that the candidate deploys that differ between the
+ * commit `sha` (the stamp of the installed candidate) and HEAD of the
+ * checkout: the construct source, and the source of its images (the apps,
+ * `shared/`, the patches and the lockfile). A test, a story or a screenshot
+ * does not ship, and the docs site is not part of the stack, so they do not
  * count. An empty list means that the candidate is the code of the checkout.
  */
 export function sourceChanges(repoRoot: string, sha: string): string[] {
@@ -154,7 +153,14 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
       "HEAD",
       "--",
       "packages/aws-cdk/src",
-      ":(exclude,glob)packages/aws-cdk/src/**/*.test.ts",
+      "apps",
+      "shared",
+      "patches",
+      "pnpm-lock.yaml",
+      ":(exclude)apps/docs",
+      ...["**/*.test.*", "**/*.stories.*", "**/screenshots/**"].map(
+        (glob) => `:(exclude,glob)${glob}`,
+      ),
     ],
     { cwd: repoRoot, encoding: "utf8" },
   )

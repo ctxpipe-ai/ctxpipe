@@ -72,8 +72,10 @@ type SweepTarget = {
   inventory: StackInventory
   /** The SES identities of the run: the test addresses and the zone's domain. */
   identities: string[]
-  /** The hosted zone of the runs. It stays; only its NS and SOA records may stay in it. */
-  zone: { id: string; name: string }
+  /** The hosted zone that the runs share; it stays. */
+  zone: { id: string }
+  /** The domain of the run in the zone (`<run id>.<zone>`). No record at it or below it may stay. */
+  domain: string
 }
 
 /** Each item of each page; the sweep reads every page of each listing. */
@@ -254,12 +256,12 @@ export async function sweep(
       if (errorName(error) !== "NotFoundException") throw error
     }
   }
-  const apex = `${target.zone.name.replace(/\.$/, "")}.`
-  for (const record of await records(clients.route53, target.zone.id))
-    if (
-      !(record.Name === apex && (record.Type === "NS" || record.Type === "SOA"))
-    )
-      left.push(`DNS record: ${record.Name} ${record.Type}`)
+  for (const record of await runRecords(
+    clients.route53,
+    target.zone.id,
+    target.domain,
+  ))
+    left.push(`DNS record: ${record.Name} ${record.Type}`)
   return left
 }
 
@@ -284,6 +286,18 @@ async function records(
   }
 }
 
+/** The records of the zone at `domain` or below it. */
+async function runRecords(
+  route53: Route53Client,
+  zoneId: string,
+  domain: string,
+): Promise<ResourceRecordSet[]> {
+  const name = `${domain.replace(/\.$/, "")}.`
+  return (await records(route53, zoneId)).filter(
+    (record) => record.Name === name || record.Name?.endsWith(`.${name}`),
+  )
+}
+
 /**
  * Deletes each record of the zone at `domain` or below it: the records of
  * one run (its domain is `<run id>.<zone>`). The stack delete keeps the DNS
@@ -294,10 +308,7 @@ export async function deleteRecordsUnder(
   zoneId: string,
   domain: string,
 ): Promise<void> {
-  const name = `${domain.replace(/\.$/, "")}.`
-  const mine = (await records(route53, zoneId)).filter(
-    (record) => record.Name === name || record.Name?.endsWith(`.${name}`),
-  )
+  const mine = await runRecords(route53, zoneId, domain)
   if (mine.length === 0) return
   await route53.send(
     new ChangeResourceRecordSetsCommand({
