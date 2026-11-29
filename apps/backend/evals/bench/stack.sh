@@ -157,8 +157,10 @@ hydrate() {
   cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$twin $source $sha")) * 100) / 100")"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
-  out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"
-  mkdir -p "$out"
+  # A new folder for each attempt (mktemp), so that no attempt writes over
+  # the spend record of another.
+  mkdir -p "$state/hydrate"
+  out="$(mktemp -d "$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
   printf '%s' "$target" >"$out/target"
   printf '%s' "$cap" >"$out/cap"
   : >"$state/migrate.log"
