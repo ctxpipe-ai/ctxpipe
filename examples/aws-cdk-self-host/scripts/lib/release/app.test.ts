@@ -55,11 +55,13 @@ describe("the candidate binding", () => {
   test("a change to the construct or to the source of an image unbinds the candidate and names the file", () => {
     write("packages/aws-cdk/src/ctxpipe.ts", "export const a = 2\n")
     write("apps/backend/src/server.ts", "export {}\n")
+    write("pnpm-workspace.yaml", "packages: []\n")
     commit("source")
 
     expect(sourceChanges(repo, canary)).toEqual([
       "apps/backend/src/server.ts",
       "packages/aws-cdk/src/ctxpipe.ts",
+      "pnpm-workspace.yaml",
     ])
   })
 

@@ -127,7 +127,9 @@ export function deploy(
  * The files of the code that the candidate deploys that differ between the
  * commit `sha` (the stamp of the installed candidate) and HEAD of the
  * checkout: the construct source, and the source of its images (the apps,
- * `shared/`, the chat sandbox, the patches and the lockfile). A test, a story or a screenshot
+ * `shared/`, the chat sandbox, the patches, and the root files that the
+ * image builds read: the lockfile, the workspace manifests, `tsconfig.json`
+ * and `.dockerignore`). A test, a story or a screenshot
  * does not ship, and the docs site is not part of the stack, so they do not
  * count. An empty list means that the candidate is the code of the checkout.
  */
@@ -146,6 +148,10 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
       "scripts/chat-sandbox",
       "patches",
       "pnpm-lock.yaml",
+      "package.json",
+      "pnpm-workspace.yaml",
+      "tsconfig.json",
+      ".dockerignore",
       ":(exclude)apps/docs",
       ...["**/*.test.*", "**/*.stories.*", "**/screenshots/**"].map(
         (glob) => `:(exclude,glob)${glob}`,
