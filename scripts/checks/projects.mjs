@@ -499,8 +499,11 @@ const definitions = () => [
   })),
   // The release test of @ctxpipe/aws-cdk on AWS (CTX-1746): it deploys npm
   // `latest`, upgrades it to npm `canary`, and proves the product. It costs
-  // AWS and model money, so only its input selects it (`selectBy`): the
-  // changelog changes only in a version PR. A host runs it with the
+  // AWS and model money, so only its own input selects it (`selectBy` with
+  // `ownInputs`): the changelog changes only in a version PR. Its `inputs`
+  // are only its key: the code that the canary deploys (the construct, the
+  // images, the lockfile) and the harness. So a pass counts only for that
+  // code, and each new canary needs a new run. A host runs it with the
   // `SELFHOST_*` values and the AWS profile of the example's README, "Release
   // test", and stores the pass; CI never runs it. The run checks that the
   // canary is the code of the checkout (`--require-checkout-match`). Each wait
@@ -512,7 +515,17 @@ const definitions = () => [
     file: "packages/aws-cdk/CHANGELOG.md",
     root: "",
     timeoutMinutes: 240,
-    inputs: ["packages/aws-cdk/CHANGELOG.md"],
+    ownInputs: ["packages/aws-cdk/CHANGELOG.md"],
+    inputs: [
+      ...shared,
+      "packages/aws-cdk/src/**",
+      "apps/**",
+      "shared/**",
+      ".dockerignore",
+      "tsconfig.json",
+      "patches/**",
+      "examples/aws-cdk-self-host/**",
+    ],
     selectBy: "inputs",
     prerequisites: ["bun"],
     intent:

@@ -1254,9 +1254,9 @@ test("the browser trace maps page coverage to source lines through the build's s
 
 test("the inputs of each project check hold its file", () => {
   // Else a change to the file selects no check.
-  for (const { id, file, inputs } of listProjects())
+  for (const { id, file, inputs, ownInputs = [] } of listProjects())
     assert.ok(
-      inputs.some((input) => matchesInput(input, file)),
+      [...inputs, ...ownInputs].some((input) => matchesInput(input, file)),
       id,
     )
 })
