@@ -522,7 +522,9 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
               links: {
                 linkSourceBy: "source",
                 linkTargetsBy: ["target" as const],
-                linkColorBy: "predicate",
+                // One neutral tone for each edge (DESIGN.md: one accent).
+                // The width shows the confidence; the inspector names the
+                // predicate.
                 linkWidthBy: "confidence",
                 linkIncludeColumns: [
                   "predicate",
@@ -608,10 +610,11 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         pointDefaultSize: 7,
         pointSizeRange: isLargeGraph ? [1, 22] : [4, 12],
         linkDefaultColor: LINK_BASE,
+        linkColorStrategy: "single",
         linkDefaultWidth: isLargeGraph ? 0.5 : 0.8,
         linkWidthRange: isLargeGraph ? [0.25, 2.8] : [0.5, 3.2],
         linkWidthStrategy: "average",
-        hoveredLinkColor: "#f8fafc",
+        hoveredLinkColor: "#fafafa",
         hoveredLinkWidthIncrease: isLargeGraph ? 1.8 : 2.4,
         backgroundColor: PAGE_BG,
         fitViewOnInit: false,
