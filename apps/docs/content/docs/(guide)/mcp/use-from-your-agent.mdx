@@ -40,6 +40,13 @@ Each result of `search_knowledge` and `get_related`, and the front matter that
 `updatedAfter` gives only the units whose `updatedAt` is after the time that
 you give. Use it to find what changed since your last search.
 
+When your organization is on the knowledge plane, the first three hits of
+`search_knowledge` also give `linked`. It lists up to three documents that one
+relation connects to the hit and that are relevant to the query, for example
+an issue, a pull request, a chat topic, or a test. Each document has its title,
+the predicate, and the direction of the relation. `linked` also gives the
+`get_related` call that continues the walk from the hit.
+
 When your organization is on the knowledge plane, `get_related` also gives
 `claims`: what connects its top results. A claim is one of these:
 

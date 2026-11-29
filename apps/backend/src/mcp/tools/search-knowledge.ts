@@ -1,7 +1,9 @@
 import { z } from "zod"
 
-import type { KnowledgeHit } from "../../domain/workspaces/knowledge-search.js"
-import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
+import {
+  type SearchHit,
+  selectKnowledgeReader,
+} from "../../knowledge-reader/knowledge-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
@@ -44,8 +46,46 @@ const hitSchema = z.object({
     .string()
     .optional()
     .describe("The claims of the unit: predicate and target, at most five."),
+  linked: z
+    .object({
+      documents: z.array(
+        z.object({
+          ref: z.string(),
+          title: z.string().nullable(),
+          predicate: z.string(),
+          direction: z
+            .enum(["out", "in"])
+            .describe(
+              "out: the hit states the relation. in: the linked document states it.",
+            ),
+        }),
+      ),
+      expand: z
+        .string()
+        .describe("The get_related call that walks on from the hit."),
+    })
+    .optional()
+    .describe(
+      "Only on the first hits: the documents that one relation links to the hit and that are relevant to the query (issues, pull requests, chat topics, tests, callers), best first.",
+    ),
   served: servedSchema,
 })
+
+/** The `get_related` call that walks on from a hit, as one line. */
+function expandCall(input: {
+  workspace: string
+  ref: string
+  query: string
+  branch?: string
+}): string {
+  const args = {
+    workspace: input.workspace,
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+    seeds: [input.ref],
+    query: input.query,
+  }
+  return `get_related(${JSON.stringify(args)})`
+}
 
 /**
  * The claims of a unit on one line: at most five `PREDICATE target` pairs,
@@ -75,7 +115,10 @@ export const SEARCH_PAGE_LIMIT = 8
  * function too.
  */
 export function searchKnowledgePage(input: {
-  hits: readonly KnowledgeHit[]
+  hits: readonly SearchHit[]
+  /** The query and branch of the call, for the `expand` call of a hit. */
+  query: string
+  branch?: string
   workspaces: readonly {
     id: string
     slug: string
@@ -104,6 +147,24 @@ export function searchKnowledgePage(input: {
       endLine: hit.endLine,
       score: hit.score,
       ...(claims ? { claims } : {}),
+      ...(hit.linked?.length
+        ? {
+            linked: {
+              documents: hit.linked.map((link) => ({
+                ref: link.path,
+                title: link.title && truncateText(link.title, 100),
+                predicate: link.predicate,
+                direction: link.direction,
+              })),
+              expand: expandCall({
+                workspace: workspace.slug,
+                ref: hit.path,
+                query: input.query,
+                branch: input.branch,
+              }),
+            },
+          }
+        : {}),
       served: { ...workspace.served, sha: hit.projectionSha },
     }
   })
@@ -136,7 +197,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. Send independent calls in parallel.",
+    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. On the knowledge plane, the first hits also give their linked documents: the issues, pull requests, chat topics, tests and callers that one relation links to the hit and that are relevant to the query, with the get_related call that walks on. Read them before you decide that a hit is the full answer. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
@@ -249,6 +310,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ? new Date(input.updatedAfter)
               : undefined,
             limit: 50,
+            // Only the first page shows the first hits.
+            linked: input.cursor === undefined,
           })
     const { cursor, ...parameters } = input
     const binding = {
@@ -278,6 +341,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
       skipped,
       partialReason,
       notices: legacyKnowledgeNotices(workspaces, planeHeads),
+      query: input.query,
+      branch: input.branch,
       offset,
       limit: input.limit,
     })
