@@ -59,7 +59,8 @@ A client that supports resources lets you @-mention a file in your prompt.
 ## Organizations and Workspaces
 
 - Each call names one organization in the `org` argument. Use the slug from
-  your ctxpipe URL. Only `list_workspaces` can leave it out, and then it lists
+  your ctxpipe URL. When the connection reaches only one organization, a call
+  without `org` uses that organization. `list_workspaces` without `org` lists
   each organization of the connection.
 - The tools that read one Workspace take its `workspace` slug.
   `search_knowledge` takes a `workspaces` list. Without a list, it searches all
@@ -86,11 +87,11 @@ the default branch of each repository, or the pinned branch or tag.
 ## Exclude the repository that you work in
 
 Your agent works on a local branch with newer files than ctxpipe has. The agent
-must read that repository from disk, not from ctxpipe. `search_code` and
-`find_symbol` therefore need `excludeRepositories`: put the URL or the handle
-of your current repository in it, or send `[]` to exclude nothing. `read_file`
-and `list_files` take the same list, as an option. A ref into an excluded
-repository gives `excluded_repository`.
+must read that repository from disk, not from ctxpipe. Thus put the URL or the
+handle of your current repository in `excludeRepositories` of `search_code`
+and `find_symbol`. Without the list, the tools exclude nothing. `read_file` and
+`list_files` take the same list. A ref into an excluded repository gives
+`excluded_repository`.
 
 ## Good habits for an agent
 

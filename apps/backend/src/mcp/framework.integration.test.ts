@@ -903,8 +903,9 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     for (const slug of [seed.orgSlug, otherOrgs[1]?.slug, otherOrgs[2]?.slug])
       expect(message).toContain(String(slug))
     expect(message).not.toContain(String(otherOrgs[0]?.slug))
-    const example = /for example: probe_workspace (\{.*\})$/.exec(message)?.[1]
-    expect(JSON.parse(example ?? "null")).toMatchObject({
+    const example = /Send: probe_workspace (\{.*\})$/.exec(message)?.[1]
+    expect(JSON.parse(example ?? "null")).toEqual({
+      org: "<org>",
       workspace: "operations",
     })
     const retry = await call(client, "probe_workspace", {

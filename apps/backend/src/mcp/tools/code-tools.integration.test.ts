@@ -801,6 +801,22 @@ it("states the corrected call when an essential argument is missing (CTX-1732)",
   expect(retry.isError).not.toBe(true)
 })
 
+it("states the corrected call for a value of the wrong type too (CTX-1732)", async () => {
+  const result = await callTool({
+    name: "find_symbol",
+    arguments: { symbol: "charge", relation: "calls", limit: "5" },
+  })
+  expect(result.isError).toBe(true)
+  const error = result._meta?.[TOOL_ERROR_META_KEY] as { message: string }
+  expect(error).toMatchObject({ code: "invalid_argument" })
+  expect(error.message).toMatch(/^relation: .*limit: /)
+  expect(error.message).toMatch(
+    new RegExp(
+      `Send: find_symbol \\{"org":"${seed.orgSlug}","symbol":"charge","relation":"<relation>","limit":"<limit>"\\}$`,
+    ),
+  )
+})
+
 it("never requests an excluded repository in any mode or relation", async () => {
   let requestCount = 0
   server.use(

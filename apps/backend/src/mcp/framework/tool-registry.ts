@@ -143,30 +143,26 @@ export function withCallOrg<T>(
 }
 
 /**
- * The input schema that the SDK lists and checks. It lists the arguments and
- * the `required` keys of `canonical`, but each argument can be absent and
- * other keys pass. Thus a call that a client sends before it loads the
- * schema (CTX-1732) reaches `canonicalInput`, which fills the org and the
- * aliases and else states the corrected call. A value of the wrong type
- * still gets the validation error of the SDK.
+ * The input schema that the SDK lists and checks. It lists the JSON Schema
+ * of `canonical` (its arguments, defaults and `required` keys), but the SDK
+ * check accepts each object. Thus each call reaches `canonicalInput`, also a
+ * call that a client sends before it loads the schema (CTX-1732), and an
+ * error can state the corrected call.
  */
 function forgivingInputSchema(canonical: z.ZodObject) {
-  const entries = Object.entries(canonical.shape)
-  const required = entries
-    .filter(([, arg]) => !arg.safeParse(undefined).success)
-    .map(([key]) => key)
-  return z
-    .object(
-      Object.fromEntries(entries.map(([key, arg]) => [key, arg.optional()])),
-    )
-    .loose()
-    .meta(required.length ? { required } : {})
+  const listed = z.toJSONSchema(canonical, { io: "input" })
+  // The metadata replaces these keys of the generated JSON Schema.
+  return z.object({}).loose().meta({
+    properties: listed.properties,
+    required: listed.required,
+    additionalProperties: listed.additionalProperties,
+  })
 }
 
 /**
- * The call as `tool {json}`, with the arguments of `input` that `canonical`
- * accepts, in schema order. A schema default is left out. Each key of
- * `wrong` gets a `<key>` placeholder.
+ * The call as `tool {json}`, with the arguments of `input` in schema order.
+ * A schema default is left out. Each key of `wrong` gets a `<key>`
+ * placeholder.
  */
 function correctedCall(
   name: string,
@@ -196,7 +192,7 @@ function correctedCall(
  * The input of `run`: the arguments with each alias renamed, `org` filled
  * when the connection reaches exactly one org, and parsed by `canonical`. A
  * call that still does not parse gets `invalid_argument` (or `org_required`)
- * with the corrected call, so that one retry succeeds.
+ * with the problems and the corrected call, so that one retry succeeds.
  */
 async function canonicalInput(
   definition: Pick<
@@ -207,44 +203,44 @@ async function canonicalInput(
   args: Record<string, unknown>,
 ): Promise<Record<string, unknown>> {
   const input: Record<string, unknown> = { ...args }
-  // An alias replaces the argument: the SDK has already set its default.
+  // An alias names the argument only when the call does not name it too.
   for (const [alias, argument] of Object.entries(definition.aliases ?? {})) {
     if (input[alias] === undefined) continue
-    input[argument] = input[alias]
+    input[argument] ??= input[alias]
     delete input[alias]
   }
+  let orgs: string[] = []
   if (input.org === undefined && definition.org === "required") {
-    const slugs = (await listToolOrgs()).map((org) => org.slug)
-    const [only, ...more] = slugs
-    if (only === undefined) throw orgRequired()
-    if (more.length) {
-      const call = correctedCall(
-        definition.name,
-        canonical,
-        { ...input, org: only },
-        new Set(),
-      )
-      throw orgRequired(
-        `This call needs an org. This connection reaches ${slugs.join(", ")}. Send the call with the org of the question, for example: ${call}`,
-      )
+    orgs = (await listToolOrgs()).map((org) => org.slug)
+    if (!orgs.length) throw orgRequired()
+    if (orgs.length === 1) {
+      input.org = orgs[0]
+      orgs = []
     }
-    input.org = only
   }
-  const parsed = canonical.safeParse(input)
-  if (parsed.success) return parsed.data
-  const wrong = new Set(
-    parsed.error.issues.map((issue) => String(issue.path[0])),
+  // With several orgs, any org shows the other problems of the call.
+  const parsed = canonical.safeParse(
+    orgs.length ? { ...input, org: orgs[0] } : input,
   )
-  const problems = parsed.error.issues.map((issue) => {
+  if (parsed.success && !orgs.length) return parsed.data
+  const issues = parsed.success ? [] : parsed.error.issues
+  const wrong = new Set(issues.map((issue) => String(issue.path[0])))
+  const problems = issues.map((issue) => {
     const key = issue.path.join(".")
     return input[String(issue.path[0])] === undefined
       ? `${key} is missing.`
       : `${key}: ${issue.message}.`
   })
-  throw new McpToolError(
-    "invalid_argument",
-    `${problems.join(" ")} Send: ${correctedCall(definition.name, canonical, input, wrong)}`,
-  )
+  if (orgs.length) {
+    wrong.add("org")
+    problems.unshift(
+      `org is missing: this connection reaches ${orgs.join(", ")}. Name the org of the question.`,
+    )
+  }
+  const message = `${problems.join(" ")} Send: ${correctedCall(definition.name, canonical, input, wrong)}`
+  throw orgs.length
+    ? orgRequired(message)
+    : new McpToolError("invalid_argument", message)
 }
 
 /**
@@ -267,20 +263,29 @@ export function defineMcpReadTool<
     args: Record<string, unknown>,
   ): Promise<CallToolResult> => {
     const span = trace.getActiveSpan()
-    try {
-      const input = await canonicalInput(definition, canonical, args)
-      // Retrieval facts for the tool span (CTX-1137): the names of the
-      // arguments and the length of the query, never their values. A schema
-      // default counts as set.
+    // Retrieval facts for the tool span (CTX-1137): the names of the
+    // arguments and the length of the query, never their values. After the
+    // parse a schema default counts as set; a call that does not parse gives
+    // the names that it sent.
+    const describeArgs = (named: Record<string, unknown>) =>
       span?.setAttributes({
-        "ctxpipe.mcp.args": Object.keys(input)
-          .filter((key) => key !== "org" && input[key] !== undefined)
+        "ctxpipe.mcp.args": Object.keys(named)
+          .filter((key) => key !== "org" && named[key] !== undefined)
           .sort()
-          .join(","),
-        ...(typeof input.query === "string"
-          ? { "ctxpipe.mcp.query.length": input.query.length }
+          .join(",")
+          .slice(0, 512),
+        ...(typeof named.query === "string"
+          ? { "ctxpipe.mcp.query.length": named.query.length }
           : {}),
       })
+    try {
+      const input = await canonicalInput(definition, canonical, args).catch(
+        (error: unknown) => {
+          describeArgs(args)
+          throw error
+        },
+      )
+      describeArgs(input)
       const slug = typeof input.org === "string" ? input.org : undefined
       const output = await withCallOrg(slug, async (org) => {
         const context = { org } as ToolContext<Mode>
