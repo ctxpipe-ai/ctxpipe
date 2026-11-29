@@ -25,6 +25,7 @@ import {
 } from "../observability/attribution.js"
 import { getLogger } from "../observability/logger.js"
 import { recordApiKeyEvent } from "./api-key-events.js"
+import { limitApiKey } from "./api-key-rate-limit.js"
 import { isBanned, isOrgApiKeyMakerBanned, isTokenRevoked } from "./ban.js"
 import { callPrincipalFromContext, resolveCallOrg } from "./call-org.js"
 import { type AuthSession, type AuthUser, getAuth } from "./config.js"
@@ -537,6 +538,19 @@ async function verifyOrgApiKey(
   | { orgApiKey: NonNullable<AppEnv["Variables"]["orgApiKey"]> }
   | { refusal: OrgApiKeyRefusal }
 > {
+  // Count the key before Better Auth checks it, as the before hook does for
+  // a personal key (`config.ts`). A server call to verify has no path, so
+  // that hook cannot tell it.
+  const limited = await limitApiKey(apiKey)
+  if (limited) {
+    return {
+      refusal: {
+        reason: "rate_limited",
+        keyId: limited.keyId,
+        retryAfterSeconds: Math.ceil(limited.retryAfterMs / 1000),
+      },
+    }
+  }
   const verified = await getAuth()
     .api.verifyApiKey({ body: { key: apiKey } })
     .catch((err: unknown) => {
