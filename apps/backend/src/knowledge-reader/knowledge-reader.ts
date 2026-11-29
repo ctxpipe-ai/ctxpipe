@@ -48,8 +48,11 @@ export type SearchResult = {
    * `judge_unavailable`: Jev did not judge the hits, so they are in the
    * search order (ADR-068 "Open", the PoC choice of CTX-1406).
    * `total_timeout`: the time budget ended before the search ended.
+   * `projection_failed`: the last projection of the default branch of a
+   * Workspace failed, so the old stack answered from the previous index
+   * (CTX-1777).
    */
-  partialReason?: "judge_unavailable" | "total_timeout"
+  partialReason?: "judge_unavailable" | "total_timeout" | "projection_failed"
 }
 
 /** One `get_related` call on one Workspace, as of `now`. */
@@ -90,12 +93,6 @@ type KnowledgeSelection = {
    * `last_sha` and the tree version). Empty when the old stack answers.
    */
   planeHeads: ReadonlyMap<string, KnowledgeHead>
-  /**
-   * The Workspaces whose last projection of the default branch failed, when
-   * the old stack answers for them (CTX-1777). The read says so
-   * (`projectionFailureNote`).
-   */
-  failedProjections?: readonly string[]
 }
 
 /**
@@ -137,14 +134,14 @@ export async function selectKnowledgeReader(
       workspaceIds,
       notReadyIds,
     })
-    const failedProjections = await knowledgeRunFailed(orgId, notReadyIds)
-    if (failedProjections.length === 0) return legacy
+    const failed = await knowledgeRunFailed(orgId, notReadyIds)
+    if (failed.length === 0) return legacy
     log.warn({
       step: "knowledge_plane.projection_failed",
       orgId,
-      workspaceIds: failedProjections,
+      workspaceIds: failed,
     })
-    return { ...legacy, failedProjections }
+    return { ...legacy, reader: failedProjectionReader }
   }
   return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
 }
@@ -186,11 +183,22 @@ const projectionFailed = (branch: string) =>
   )
 
 /**
- * The note of a read that the old stack answers because the last projection
- * of the default branch of `workspaces` (slugs) failed (CTX-1777).
+ * The old stack for a read of a Workspace whose last projection of the
+ * default branch failed (CTX-1777). Its answers come from the previous
+ * index, so a search and a related read are partial, with the reason
+ * `projection_failed`.
  */
-export function projectionFailureNote(workspaces: readonly string[]): string {
-  return `The knowledge projection of the default branch failed for ${workspaces.map((slug) => `Workspace "${slug}"`).join(", ")}, so these answers come from the previous index. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed).`
+const failedProjectionReader: KnowledgeReader = {
+  ...legacyKnowledgeReader,
+  search: async (request) => ({
+    ...(await legacyKnowledgeReader.search(request)),
+    partialReason: "projection_failed",
+  }),
+  related: async (request) => ({
+    ...(await legacyKnowledgeReader.related(request)),
+    partial: true,
+    partialReason: "projection_failed",
+  }),
 }
 
 /** The error for a branch with no projection. */

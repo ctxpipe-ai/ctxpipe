@@ -274,11 +274,18 @@ it("logs the error of each failed attempt of the projection step, and a read of 
     await expect(
       selectKnowledgeReader(orgId, [failingId], "main"),
     ).rejects.toThrow(/The knowledge projection of the branch main failed/)
-    // A read with no branch: the old stack answers, and the read names the
-    // Workspace whose projection failed.
+    // A read with no branch: the old stack answers, its search is partial
+    // with the reason, and the reader logs the failed Workspace.
     const fallback = await selectKnowledgeReader(orgId, [failingId])
     expect(fallback.reader.stack).toBe("legacy")
-    expect(fallback.failedProjections).toEqual([failingId])
+    expect(
+      await fallback.reader.search({
+        orgId,
+        workspaceIds: [failingId],
+        query: "deploy keys",
+        limit: 5,
+      }),
+    ).toMatchObject({ partialReason: "projection_failed" })
     expect(
       events.filter(
         (event) => event.step === "knowledge_plane.projection_failed",

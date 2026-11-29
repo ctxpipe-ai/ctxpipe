@@ -5,10 +5,7 @@ import { z } from "zod"
 import { RELEVANCE_INTENTS } from "../../domain/workspaces/graph-relevance.js"
 import type { Ranking } from "../../domain/workspaces/related-ranking.js"
 import { SOURCE_TYPES } from "../../knowledge-plane/rows.js"
-import {
-  projectionFailureNote,
-  selectKnowledgeReader,
-} from "../../knowledge-reader/knowledge-reader.js"
+import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { READINGS } from "../../retrieval/jev/disagreement.js"
 import { fitPage } from "../framework/budget.js"
@@ -20,7 +17,6 @@ import { decodeCursorWithAnchor, encodeCursor } from "../framework/cursor.js"
 import {
   knowledgeNoticesSchema,
   legacyKnowledgeNotices,
-  projectionFailureSchema,
   withNotices,
 } from "../framework/legacy-knowledge.js"
 import {
@@ -299,14 +295,16 @@ export const getRelatedTool = defineMcpReadTool({
     cursor: z.string().optional(),
     truncated: z.boolean().optional(),
     notices: knowledgeNoticesSchema,
-    projectionFailure: projectionFailureSchema,
   }),
   describeResult: ({ results }) => scoredResult(results),
   async run(input, { org }) {
     const workspace = await resolveCallWorkspace(org, input.workspace)
     const legacyServed = requireServed(workspace)
-    const { reader, planeHeads, failedProjections } =
-      await selectKnowledgeReader(org.id, [workspace.id], input.branch)
+    const { reader, planeHeads } = await selectKnowledgeReader(
+      org.id,
+      [workspace.id],
+      input.branch,
+    )
     // The plane serves the SHA of its last full run of the branch.
     const planeHead = planeHeads.get(workspace.id)
     const served = {
@@ -388,9 +386,6 @@ export const getRelatedTool = defineMcpReadTool({
       results: page,
       ...(header.claims ? { claims: claimsOf(header.claims, page) } : {}),
       ...(notices.length ? { notices } : {}),
-      ...(failedProjections?.length
-        ? { projectionFailure: projectionFailureNote([workspace.slug]) }
-        : {}),
     })
     const { page, nextOffset, truncated } = fitPage(items, {
       offset,
