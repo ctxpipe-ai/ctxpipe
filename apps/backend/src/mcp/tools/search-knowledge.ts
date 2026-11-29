@@ -5,7 +5,7 @@ import {
   selectKnowledgeReader,
 } from "../../knowledge-reader/knowledge-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
-import { fitPage, truncateText } from "../framework/budget.js"
+import { fitPage, shrinkItem, truncateText } from "../framework/budget.js"
 import {
   listOrgWorkspaceSlugs,
   requireServed,
@@ -242,6 +242,9 @@ export function searchKnowledgePage(input: {
     offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
+    // A hit that does not fit alone first loses its linked documents: they
+    // are optional context, and the hit must stay on the page.
+    shrink: ({ linked, ...hit }) => (linked ? hit : shrinkItem(hit)),
     result: (fitted) => ({
       ...lead,
       served: servedOf(fitted),
@@ -398,6 +401,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       throw new McpToolError(
         "invalid_argument",
         `The org has ${slugs.length} Workspaces; a call searches at most ${MAX_DEFAULT_WORKSPACES}. Name them in workspaces.`,
+        { arguments: ["workspaces"] },
       )
     }
     const resolved = await Promise.all(

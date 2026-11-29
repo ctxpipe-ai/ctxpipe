@@ -425,6 +425,7 @@ export async function readFileByRef(
       throw new McpToolError(
         "invalid_argument",
         "A knowledge unit ref needs workspace. Name the Workspace, or read a repository file as <handle>:<path>.",
+        { arguments: ["workspace"] },
       )
     }
   }

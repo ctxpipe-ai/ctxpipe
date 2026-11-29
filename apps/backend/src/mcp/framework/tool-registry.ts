@@ -297,10 +297,13 @@ export function defineMcpReadTool<
         return definition.run(input as ToolInput<Shape, Mode>, context)
       }).catch((error: unknown) => {
         // A check of the tool itself (two arguments that do not agree) also
-        // gives the corrected call, so that one retry succeeds.
+        // gives the corrected call, so that one retry succeeds. Only an error
+        // that names the arguments to change gets it: else the call would
+        // be the same call.
         if (
           !(error instanceof McpToolError) ||
           error.code !== "invalid_argument" ||
+          error.arguments.length === 0 ||
           error.message.includes(" Send: ")
         )
           throw error
