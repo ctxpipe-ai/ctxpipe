@@ -253,8 +253,7 @@ export function WorkspaceActivity(props: {
                 variant="quiet"
                 size="sm"
                 onPress={() => setSearch({ scope: search.scope })}
-                // The negative margin keeps the button on the line of the filters.
-                className="-my-1.5"
+                className="flush-y"
               >
                 Reset
               </Button>
@@ -288,7 +287,8 @@ export function WorkspaceActivity(props: {
                     onPress={() => {
                       void listQuery.fetchNextPage()
                     }}
-                    // The negative margin keeps the row as high as a text line.
+                    // The negative margin keeps the row 18px high. `flush-y`
+                    // makes it 16px high and moves the content below it.
                     className="-my-1.5"
                   >
                     Load more
@@ -309,12 +309,12 @@ export function WorkspaceActivity(props: {
 }
 
 /**
- * The quiet house button of a filter menu. The negative block margin keeps
- * the row of the filters as high as a line of text. While the menu is open,
- * the trigger keeps its hover look.
+ * The quiet house button of a filter menu. `flush-y` keeps the row of the
+ * filters as high as a line of text. While the menu is open, the trigger keeps
+ * its hover look.
  */
 const quietMenuButtonClassName =
-  "-my-2 aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
+  "flush-y aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
 
 /** Picks one author of the heatmap window, or all authors. */
 function AuthorFilterMenu(props: {
@@ -597,11 +597,15 @@ function ActivityScopeMenu(props: {
       placement="bottom end"
       popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
     >
-      {/* The negative end margin (--px and the 1px border) puts the chevron
-          on the right edge of the heatmap below. */}
+      {/* The negative end margin (--control-px and the 1px border) puts the
+          chevron on the right edge of the heatmap below. Not `flush-e`: it
+          removes the glyph padding of the chevron and moves it about 3px. */}
       <Button
         variant="quiet"
-        className={cn(quietMenuButtonClassName, "-mr-[calc(var(--px)+1px)]")}
+        className={cn(
+          quietMenuButtonClassName,
+          "-mr-[calc(var(--control-px)+var(--control-border))]",
+        )}
         aria-label={`Show activity for: ${label}`}
       >
         {label}

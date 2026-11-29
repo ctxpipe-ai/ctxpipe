@@ -356,6 +356,82 @@
   z-index: 1;
 }
 
+/*
+ * The box of a house control: the house button, a tab and a skeleton button.
+ * The font size and the line height set its size. The block padding is
+ * --control-py. The inline padding --control-px adds half of the space between
+ * the line box and the cap height, so that the text has optically equal space
+ * on all four sides. A direct child icon is one line high and sits
+ * --control-py from the edge, so an icon-only control is square. A Tabler
+ * glyph fills 20/24 of its box and its stroke scales with it, so the padding
+ * --control-icon-inset sizes the glyph from the cap height (1.6cap), not the
+ * line height. The icon is a direct child svg, or a direct child with
+ * `data-slot="icon"` that holds an svg (for example an icon with a status
+ * dot). A control can change --control-py or its border (for example
+ * `border-0`). It does not set its own height or padding.
+ *
+ * Tailwind puts a custom utility before the core utilities, so a class at the
+ * call site (`border-0`, `px-0`, `flex`) overrides a declaration of `control`.
+ */
+@utility control {
+  --control-py: 0.5em;
+  --control-px: calc(var(--control-py) + (1lh - 1cap) / 2);
+  --control-icon-inset: calc((1lh - 1.6cap) / 2);
+  --control-border: 1px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--control-px);
+  box-sizing: border-box;
+  border-style: var(--tw-border-style);
+  border-width: var(--control-border);
+  padding-block: var(--control-py);
+  padding-inline: var(--control-px);
+
+  & > :is(svg, [data-slot="icon"]) {
+    flex-shrink: 0;
+    width: 1lh;
+    height: 1lh;
+    padding: var(--control-icon-inset);
+    margin-inline: calc(var(--control-py) - var(--control-px));
+  }
+}
+
+/*
+ * The flush utilities put the visible content of a `control` on the text
+ * column of its parent: the hover wash goes out past the column, and the
+ * content does not move in. A text edge removes the border and --control-px.
+ * An icon edge removes the border, --control-py and the glyph padding.
+ * CSS cannot see a text node, so put a label in an element when an icon is
+ * the only element child (for example `<span>Label</span><Icon />`).
+ */
+@utility flush-s {
+  margin-inline-start: calc(-1 * (var(--control-border) + var(--control-px)));
+
+  &:has(> :is(svg, [data-slot="icon"]):first-child) {
+    margin-inline-start: calc(
+      -1 *
+        (var(--control-border) + var(--control-py) + var(--control-icon-inset))
+    );
+  }
+}
+
+@utility flush-e {
+  margin-inline-end: calc(-1 * (var(--control-border) + var(--control-px)));
+
+  &:has(> :is(svg, [data-slot="icon"]):last-child) {
+    margin-inline-end: calc(
+      -1 *
+        (var(--control-border) + var(--control-py) + var(--control-icon-inset))
+    );
+  }
+}
+
+/* A control with `flush-y` is as high as a line of text in its row. */
+@utility flush-y {
+  margin-block: calc(-1 * (var(--control-border) + var(--control-py)));
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

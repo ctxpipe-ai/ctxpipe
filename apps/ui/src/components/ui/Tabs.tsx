@@ -15,7 +15,6 @@ import {
 } from "react-aria-components"
 import { tv } from "tailwind-variants"
 
-import { controlBoxClassName } from "@/components/ui/Button"
 import { focusRing } from "@/lib/react-aria-utils"
 
 const tabsStyles = tv({
@@ -78,8 +77,7 @@ export function TabList<T extends object>(props: TabListProps<T>) {
 const tabProps = tv({
   extend: focusRing,
   base: [
-    controlBoxClassName,
-    "border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+    "control border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
   ],
   variants: {
     isDisabled: {

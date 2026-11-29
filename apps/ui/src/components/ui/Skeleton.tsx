@@ -13,7 +13,6 @@ import {
   useSyncExternalStore,
 } from "react"
 
-import { controlBoxClassName } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
 
 /**
@@ -172,12 +171,9 @@ export function Skeleton({
  */
 export function SkeletonButton(props: { label: string; icon?: ReactNode }) {
   return (
-    <Skeleton
-      className={cn(
-        controlBoxClassName,
-        "shrink-0 rounded-md border-transparent text-sm *:invisible",
-      )}
-    >
+    // `inline-flex` replaces the `inline-block` of the bone: a bone class
+    // comes after `control` in the CSS.
+    <Skeleton className="control inline-flex shrink-0 rounded-md border-transparent text-sm *:invisible">
       {props.icon}
       <span>{props.label}</span>
     </Skeleton>

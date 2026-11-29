@@ -8,8 +8,6 @@
  * - `lg:` (≥1024px): chat + tools side by side
  */
 
-import { controlBoxClassName } from "@/components/ui/Button"
-
 /** Outer top inset — optically aligned with SideNav header. Add `flex-1` at call sites that should grow. */
 export const workspaceChromeOuterClassName =
   "flex min-h-0 min-w-0 flex-col pb-3 pt-[6.5px]"
@@ -24,16 +22,14 @@ export const workspaceChromeOuterClassName =
  * tabs beside it, and all tabs share one top edge and one baseline.
  */
 export const workspaceChromeTabClassName = [
-  controlBoxClassName,
-  "relative z-10 shrink-0",
+  "control relative z-10 shrink-0",
   "rounded-t-md border-white/[0.06] border-b-transparent bg-card",
   "text-sm font-medium text-foreground",
 ].join(" ")
 
 /** Idle tab. It takes the same box as the active tab. */
 export const workspaceChromeTabIdleClassName = [
-  controlBoxClassName,
-  "shrink-0 cursor-pointer",
+  "control shrink-0 cursor-pointer",
   "rounded-t-md border-transparent bg-transparent",
   "text-sm font-medium text-zinc-400",
   "transition-[color,background-color] hover:bg-teal-900/30 hover:text-zinc-50",

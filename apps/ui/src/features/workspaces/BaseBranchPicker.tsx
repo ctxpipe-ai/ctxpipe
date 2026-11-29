@@ -73,15 +73,13 @@ export function BaseBranchPicker(props: {
     >
       {/* Muted, in the UI font and at normal weight at rest (the composer
           footer sets medium), so that the prompt and the send button lead.
-          Hover and the open menu brighten it. The negative margin (the 1px
-          border, --py and the glyph padding of the icon slot) puts the icon
-          on the text column of the composer: the hover wash goes out past
-          the column, and the content does not move in. */}
+          Hover and the open menu brighten it. `flush-s` puts the icon on the
+          text column of the composer. */}
       <Button
         variant="quiet"
         size="sm"
         aria-describedby={descriptionId}
-        className="-ml-[calc(var(--py)+1px+(1lh-1.6cap)/2)] max-w-80 min-w-0 font-normal aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground max-sm:max-w-60"
+        className="flush-s max-w-80 min-w-0 font-normal aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground max-sm:max-w-60"
       >
         <IconGitBranch aria-hidden stroke={1.75} />
         <SelectValue className="min-w-0">

@@ -23,31 +23,13 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
 }
 
 /**
- * The box of a house control: the house button, a tab and a skeleton button.
- * The font size and the line height set its size. The block padding is --py.
- * The inline padding --px adds half of the space between the line box and the
- * cap height, so that the text has optically equal space on all four sides. A
- * direct child icon is one line high and sits --py from the edge, so an
- * icon-only control is square. A Tabler glyph fills 20/24 of its box and its
- * stroke scales with it, so a padding sizes the glyph from the cap height
- * (1.6cap), not the line height. The icon is a direct child svg, or a direct
- * child with `data-slot="icon"` that holds an svg (for example an icon with a
- * status dot). A control that uses this box can change --py or the border.
- * It does not set its own height or padding.
- */
-export const controlBoxClassName =
-  "inline-flex items-center justify-center [--py:0.5em] [--px:calc(var(--py)+(1lh-1cap)/2)] py-(--py) px-(--px) gap-(--px) box-border border *:[svg,[data-slot=icon]]:size-[1lh] *:[svg,[data-slot=icon]]:p-[calc((1lh-1.6cap)/2)] *:[svg,[data-slot=icon]]:shrink-0 *:[svg,[data-slot=icon]]:mx-[calc(var(--py)-var(--px))]"
-
-/**
  * The classes of the house button. Use them only for a React Aria control that
  * the `Button` cannot render, such as a `ToggleButton`.
  */
 export const buttonStyles = tv({
   extend: focusRing,
-  base: [
-    controlBoxClassName,
-    "relative border-transparent font-sans text-center transition rounded-md cursor-default [-webkit-tap-highlight-color:transparent]",
-  ],
+  // `control` (styles.css) gives the box of a house control.
+  base: "control relative border-transparent font-sans text-center transition rounded-md cursor-default [-webkit-tap-highlight-color:transparent]",
   variants: {
     variant: {
       primary:

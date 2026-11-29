@@ -57,15 +57,15 @@ export function HomeComposer(props: {
           placement="bottom start"
           popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
         >
-          {/* The negative margin (the 1px border and --px) puts the label on
-              the text column of the composer below: the hover wash goes out
-              past the column, and the label does not move in. */}
+          {/* `flush-s` puts the label on the text column of the composer
+              below. The label is in a span, so that `flush-s` does not take
+              the chevron as the first child. */}
           <Button
             variant="quiet"
-            className="-ml-[calc(var(--px)+1px)] aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
+            className="flush-s aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
             aria-label="Select workspace"
           >
-            {selected?.displayName ?? "Workspace"}
+            <span>{selected?.displayName ?? "Workspace"}</span>
             <IconChevronDown aria-hidden />
           </Button>
           <Menu aria-label="Workspaces" className="rounded-md">
