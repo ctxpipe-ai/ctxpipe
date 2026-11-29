@@ -35,11 +35,12 @@ const step = (command, args, fix, cwd = root, env = process.env) => {
 }
 // Pulls an image. A pull can fail for a short time in containerd ("failed
 // commit on ref ... rename ...") or at the registry, and the next pull of the
-// same image works. Thus a failed pull tries again, 3 tries in total, after a
-// wait of 1 s and then 3 s. Only the pull tries again: the other docker steps
-// do not.
+// same image works at once. Thus a failed pull tries again, 3 tries in
+// total, after a short wait of 200 ms and then 500 ms. The waits are short, so
+// that the tests of a failed pull do not wait long. Only the pull tries again:
+// the other docker steps do not.
 const pull = (args, fix) => {
-  const waits = [1_000, 3_000]
+  const waits = [200, 500]
   for (let tries = 1; ; tries++)
     try {
       return step("docker", ["pull", ...args], fix)
@@ -47,7 +48,7 @@ const pull = (args, fix) => {
       if (tries > waits.length)
         throw new Error(`After ${tries} tries: ${error.message}`)
       process.stderr.write(
-        `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1] / 1_000} s.\n`,
+        `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1]} ms.\n`,
       )
       // A synchronous wait: the prerequisites that pull are synchronous.
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
