@@ -56,6 +56,7 @@ export const searchCodeTool = defineMcpReadTool({
   description:
     "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
   org: "required",
+  aliases: { symbol: "query" },
   inputShape: {
     workspace: workspaceArgument
       .optional()
@@ -69,7 +70,7 @@ export const searchCodeTool = defineMcpReadTool({
       .describe(
         "Repository handles or git URLs to search. Omit it to search every linked repository in scope.",
       ),
-    excludeRepositories: excludeRepositoriesSchema,
+    excludeRepositories: excludeRepositoriesSchema.default([]),
     query: z
       .string()
       .min(1)
@@ -79,8 +80,9 @@ export const searchCodeTool = defineMcpReadTool({
       ),
     mode: z
       .enum(["literal", "regex", "structural"])
+      .default("literal")
       .describe(
-        "literal: exact text. regex: RE2. structural: ast-grep pattern, with language.",
+        "literal: exact text. regex: RE2. structural: ast-grep pattern, with language. Default literal.",
       ),
     language: z
       .string()

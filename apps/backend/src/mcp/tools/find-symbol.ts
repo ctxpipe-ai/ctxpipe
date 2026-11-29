@@ -31,6 +31,7 @@ export const findSymbolTool = defineMcpReadTool({
   description:
     "Exclude your current repository. Find SCIP symbol definitions, references, callers, or callees on the default branch. Send independent calls in parallel. Use returned refs with read_file in a Workspace that links the repository. Narrow the scope when repositories are skipped.",
   org: "required",
+  aliases: { rel: "relation", query: "symbol" },
   inputShape: {
     workspace: workspaceArgument
       .optional()
@@ -44,7 +45,7 @@ export const findSymbolTool = defineMcpReadTool({
       .describe(
         "Repository handles or git URLs to search. Omit it to use every linked repository in scope.",
       ),
-    excludeRepositories: excludeRepositoriesSchema,
+    excludeRepositories: excludeRepositoriesSchema.default([]),
     symbol: z
       .string()
       .min(1)
@@ -52,8 +53,9 @@ export const findSymbolTool = defineMcpReadTool({
       .describe("Symbol name or SCIP symbol id, for example PaymentService."),
     relation: z
       .enum(["definition", "references", "callers", "callees"])
+      .default("definition")
       .describe(
-        "definition: where the symbol is defined. references: where it is used. callers: who calls it. callees: what it calls.",
+        "definition: where the symbol is defined. references: where it is used. callers: who calls it. callees: what it calls. Default definition.",
       ),
     filePath: z
       .string()
