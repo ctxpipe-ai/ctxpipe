@@ -42,7 +42,11 @@ const decisionModel: CtxPipeProps["decisionModel"] =
       }
     : undefined
 
+// A version before 4.0.0 requires `orgSlug`, and 4.0.0 ignores it. The
+// release test deploys such a version (npm `latest`) with this app.
+const orgSlug = ctx("orgSlug")
 const ctxPipeProps: CtxPipeProps = {
+  ...(typeof orgSlug === "string" ? { orgSlug } : {}),
   size,
   modelProvider: { kind: "bedrock", models },
   decisionModel,

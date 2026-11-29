@@ -43,6 +43,7 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `modelEmbedding` | `modelProvider.models.embedding` → `MODEL_EMBEDDING_NAME` |
 | `modelVision`    | optional `modelProvider.models.vision` → `MODEL_VISION_NAME` |
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
+| `orgSlug` | optional, only for a version before 4.0.0, which requires it (4.0.0 ignores it): the slug of the one organization |
 | `auroraEngineVersion` | optional, only for an older version whose pinned Aurora minor AWS no longer offers for a new cluster (3.2.0 pins `16.4`): the engine version of the cluster, for example `16.13` |
 | `decisionProvider` | optional `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane |
 | `decisionApiKeySecretArn` | with `decisionProvider`: the ARN of the Secrets Manager secret that holds the decision provider's API key |

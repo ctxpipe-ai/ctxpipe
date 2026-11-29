@@ -21,7 +21,7 @@ import { volumeSnapshots } from "../knowledge-store"
  * delete with no snapshot fail.
  */
 
-export type LostResource = { field: string; id: string }
+type LostResource = { field: string; id: string }
 
 /**
  * The lost resources that the release declares (`<field> <id>`), and the

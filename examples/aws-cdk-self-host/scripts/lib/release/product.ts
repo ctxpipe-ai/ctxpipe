@@ -110,7 +110,7 @@ export class Session {
       throw new Error(`GET ${url.pathname}: HTTP ${response.status}`)
   }
 
-  /** `POST /.auth/api/v1/auth/organization/create`. The slug must be the construct's `orgSlug`. */
+  /** `POST /.auth/api/v1/auth/organization/create`. On a version before 4.0.0, the slug must be the construct's `orgSlug`. */
   createOrganization(name: string, slug: string) {
     return this.json<{ id: string; slug: string }>(
       "POST",
