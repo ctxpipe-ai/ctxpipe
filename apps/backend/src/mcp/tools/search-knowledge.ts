@@ -131,12 +131,48 @@ export function searchKnowledgePage(input: {
   }
 }
 
+/**
+ * The line that says the search found nothing relevant, or undefined
+ * (CTX-1665). It never removes a hit: the hits stay, so recall does not
+ * change. Two cases:
+ *
+ * - No hit, and the search ended (no partial reason).
+ * - The top hit has a p(answers) of Jev under 0.35. Only the plane gives
+ *   p(answers); the old stack gives a search score, and a partial result
+ *   (the time budget, a Jev failure) gives the search order, so neither gets
+ *   this line.
+ *
+ * The CTX-1561 threshold of 0.6 (reverted in #1133) said "no answer" and
+ * scored the search as empty, so it lost true answers: a gold document at
+ * rank 1 had 0.55. This line keeps the hits, and its value is far under the
+ * lowest top score of a true answer. In the kept knowledge eval runs (478
+ * plane searches), no question with a gold document in the top 5 had a top
+ * score under 0.43; 27 of the 66 no-answer searches had one under 0.35.
+ */
+function noRelevantMatch(input: {
+  hits: readonly { score: number }[]
+  judged: boolean
+  partial: boolean
+  searched: readonly string[]
+  filters: readonly string[]
+}): string | undefined {
+  if (input.partial || input.searched.length === 0) return undefined
+  const where = `Workspaces ${input.searched.join(", ")}${
+    input.filters.length ? ` with ${input.filters.join(", ")}` : ""
+  }`
+  if (input.hits.length === 0)
+    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.`
+  const top = Math.max(...input.hits.map((hit) => hit.score))
+  if (!input.judged || top >= 0.35) return undefined
+  return `No relevant match: the best hit in ${where} has p(answers) ${Number(top.toPrecision(2))}, under 0.35, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it, or say that the knowledge has no answer.`
+}
+
 /** Register this tool at the seven-tool cutover (ADR-051). */
 export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. Send independent calls in parallel.",
+    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. A noRelevantMatch line says when no hit is likely to answer; the hits stay. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
@@ -184,6 +220,12 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .describe("The cursor of the last result, for the next page."),
   },
   outputSchema: z.object({
+    noRelevantMatch: z
+      .string()
+      .optional()
+      .describe(
+        "Set on the first page when the search found no unit, or when no hit is likely to answer (a low p(answers)). The hits stay.",
+      ),
     hits: z.array(hitSchema),
     skipped: z.array(skippedSchema),
     cursor: z.string().optional(),
@@ -283,7 +325,24 @@ export const searchKnowledgeTool = defineMcpReadTool({
     })
     // The cursor comes before `truncated`, as in each page of the tool.
     const { truncated, ...fields } = page
+    const note =
+      offset === 0
+        ? noRelevantMatch({
+            hits,
+            judged: reader.stack === "plane",
+            partial: partialReason !== undefined,
+            searched: workspaces.map((workspace) => workspace.slug),
+            filters: (
+              ["kinds", "pathPrefix", "sources", "updatedAfter"] as const
+            ).flatMap((name) =>
+              input[name] === undefined
+                ? []
+                : [`${name} ${truncateText(JSON.stringify(input[name]), 120)}`],
+            ),
+          })
+        : undefined
     return {
+      ...(note ? { noRelevantMatch: note } : {}),
       ...fields,
       ...(nextOffset === null
         ? {}
