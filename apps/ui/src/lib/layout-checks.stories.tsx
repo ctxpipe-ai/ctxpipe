@@ -97,15 +97,19 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
   )
 }
 
-// Two buttons in a toolbar. In `broken`, the toolbar is so narrow that each
-// label wraps to two lines. (The shared `Tab` does not wrap: its tab list
+// A caption and two buttons in a toolbar. In `broken`, the toolbar is so
+// narrow that each label wraps to two lines. (The shared `Tab` does not wrap: its tab list
 // scrolls.)
 function NarrowToolbar({ broken }: { broken: boolean }) {
   return (
     <Toolbar
       aria-label="Repository source"
-      className={`flex-nowrap ${broken ? "w-40" : "w-80"}`}
+      className={`flex-nowrap items-center ${broken ? "w-56" : "w-[30rem]"}`}
     >
+      {/* Inline markup splits the caption into two texts: still one label. */}
+      <span className="text-sm text-zinc-400">
+        Pick a <strong className="text-zinc-200">source</strong>
+      </span>
       {["Select GitHub", "Paste URL"].map((label) => (
         <Button
           key={label}
@@ -300,7 +304,7 @@ export const WrapFound = meta.story({
       /^div\[role=toolbar\]\[aria-label="Repository source"\]/,
     )
     await expect(problems[0].detail).toMatch(
-      /^2 labels wrap to two or more lines in a [\d.]+ px wide toolbar: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
+      /^3 labels wrap to two or more lines in a [\d.]+ px wide toolbar: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\), "Pick a source" \(2 lines\)$/,
     )
   },
 })
