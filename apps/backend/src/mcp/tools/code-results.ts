@@ -69,7 +69,10 @@ export function mapCodeItems<I extends { repository: string }, O>(
  * next page. `truncated` is true when more results exist, or when the budget
  * or a cut snippet shortened the page.
  */
-export function pageCodeResults<T extends Record<string, unknown>>(input: {
+export function pageCodeResults<
+  T extends Record<string, unknown>,
+  E extends Record<string, unknown> = Record<never, never>,
+>(input: {
   answer: Pick<
     CodeResults<unknown>,
     "excluded" | "skipped" | "truncated" | "nextOffset" | "hint"
@@ -79,6 +82,8 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   binding: CursorBinding
   maxTokens: number
   cutSnippet?: boolean
+  /** Fields of the tool for the whole page, such as `served`. */
+  extra?: E
 }) {
   const { answer, mapped } = input
   const skipped = [...answer.skipped]
@@ -94,6 +99,7 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
     }
   }
   const fixed = {
+    ...(input.extra as E),
     excluded: answer.excluded,
     skipped,
     ...(answer.hint ? { hint: answer.hint } : {}),

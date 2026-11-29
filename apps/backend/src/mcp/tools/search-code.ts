@@ -16,6 +16,7 @@ import {
   skippedSchema,
   workspaceArgument,
 } from "../framework/schemas.js"
+import { queryWords, snippetAround } from "../framework/snippet.js"
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool } from "../framework/tool-registry.js"
 import { codeFileRef, mapCodeItems, pageCodeResults } from "./code-results.js"
@@ -37,7 +38,14 @@ const textFileSchema = z.object({
 })
 
 /** Matches that one file shows; `matchCount` counts all of them. */
-const MATCHES_PER_FILE = 3
+const MATCHES_PER_FILE = 2
+
+/**
+ * Characters of one text match: the line without its indent, around the
+ * match. A structural match can have more lines.
+ */
+const LINE_CHARS = 200
+const STRUCTURAL_CHARS = 1_000
 
 type FileHits = {
   repository: string
@@ -54,7 +62,7 @@ export const searchCodeTool = defineMcpReadTool({
   name: "search_code",
   title: "Search code",
   description:
-    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
+    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches; served gives the branch@sha of each repository once. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
   org: "required",
   inputShape: {
     workspace: workspaceArgument
@@ -109,9 +117,9 @@ export const searchCodeTool = defineMcpReadTool({
       .int()
       .min(1)
       .max(30)
-      .default(10)
+      .default(8)
       .describe(
-        "Files in one page (structural: matches). Default 10, at most 30.",
+        "Files in one page (structural: matches). Default 8, at most 30.",
       ),
     cursor: z
       .string()
@@ -120,10 +128,14 @@ export const searchCodeTool = defineMcpReadTool({
       .describe("The cursor of the last result, for the next page."),
   },
   outputSchema: z.object({
+    served: z
+      .array(z.object({ repository: z.string(), ...servedSchema.shape }))
+      .describe("The revision of each repository that the files come from."),
     files: z.array(
       z.object({
-        repository: z.string(),
-        ref: z.string(),
+        ref: z
+          .string()
+          .describe("<handle>:<path>. The handle names the repository."),
         language: z.string().nullable(),
         matchCount: z.number().int(),
         matches: z.array(
@@ -133,7 +145,6 @@ export const searchCodeTool = defineMcpReadTool({
             snippet: z.string(),
           }),
         ),
-        served: servedSchema,
       }),
     ),
     excluded: z.array(z.string()),
@@ -236,6 +247,7 @@ export const searchCodeTool = defineMcpReadTool({
       }
     })
     let cutSnippet = false
+    const words = queryWords(input.query)
     const mapped = mapCodeItems(
       grouped.results.map((hit, at) => ({ ...hit, at })),
       (hit) => {
@@ -244,9 +256,18 @@ export const searchCodeTool = defineMcpReadTool({
         )
         if (!source) throw new Error("Search returned an unknown repository")
         const matches = hit.matches.slice(0, MATCHES_PER_FILE).map((match) => {
-          const snippet = truncateText(match.snippet, 1_000)
-          if (snippet !== match.snippet) cutSnippet = true
-          return { ...match, snippet }
+          if (input.mode === "structural") {
+            const snippet = truncateText(match.snippet, STRUCTURAL_CHARS)
+            if (snippet !== match.snippet) cutSnippet = true
+            return { ...match, snippet }
+          }
+          // The words of the query place the cut, also in regex mode: a
+          // regex of the caller does not run here.
+          const line = match.snippet.trim()
+          return {
+            ...match,
+            snippet: snippetAround(line, words, LINE_CHARS),
+          }
         })
         return {
           repository: hit.repository,
@@ -254,17 +275,35 @@ export const searchCodeTool = defineMcpReadTool({
           language: hit.language,
           matchCount: hit.matches.length,
           matches,
-          served: { branch: source.branch, sha: source.sha },
         }
       },
     )
     mapped.indexes = mapped.indexes.map((at) => grouped.indexes[at] as number)
     mapped.failed.push(...grouped.failed)
+    // The provenance is once for each repository with a result, and the
+    // ref of a file names its repository.
+    const served = scope.repositories.flatMap((source) =>
+      mapped.results.some((file) => file.repository === source.handle)
+        ? [
+            {
+              repository: source.handle,
+              branch: source.branch,
+              sha: source.sha,
+            },
+          ]
+        : [],
+    )
     const { results, ...page } = pageCodeResults({
       answer,
-      mapped,
+      mapped: {
+        ...mapped,
+        results: mapped.results.map(
+          ({ repository: _repository, ...file }) => file,
+        ),
+      },
       offset,
       binding,
+      extra: { served },
       // ADR-051 deviation: the design allows 5,000 tokens; 4,000 keeps the
       // agent context smaller.
       maxTokens: 4_000,

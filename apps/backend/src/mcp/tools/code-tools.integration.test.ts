@@ -187,8 +187,11 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   })
   expect(result.isError).not.toBe(true)
   // One entry for each file: the match count, the language, and the first
-  // three matches.
+  // two matches. The served revision is once for each repository.
   expect(result.structuredContent).toMatchObject({
+    served: [
+      { repository: "example/alpha", branch: "main", sha: "a".repeat(40) },
+    ],
     files: [
       {
         ref: "example/alpha:src/index.ts",
@@ -197,9 +200,7 @@ it("searches literal text and returns a file ref, served revision, and skipped r
         matches: [
           { startLine: 3, endLine: 3, snippet: "charge(3)" },
           { startLine: 5, endLine: 5, snippet: "charge(5)" },
-          { startLine: 8, endLine: 8, snippet: "charge(8)" },
         ],
-        served: { branch: "main", sha: "a".repeat(40) },
       },
     ],
     excluded: [],
@@ -299,7 +300,7 @@ it("narrows a search to a path glob and sets the case rule", async () => {
       pattern: "charge($A)",
       lang: "typescript",
       globs: ["src/*.ts"],
-      limit: 11,
+      limit: 9,
     },
   ])
   const open = await call({ query: "x", mode: "literal", pathGlob: "src/{a" })
@@ -377,12 +378,14 @@ it("requires a language for structural search and converts ast-grep matches to f
         language: "TypeScript",
         matchCount: 1,
         matches: [{ startLine: 3, endLine: 3, snippet: "charge(1)" }],
-        served: { branch: "main", sha: "a".repeat(40) },
       },
+    ],
+    served: [
+      { repository: "example/alpha", branch: "main", sha: "a".repeat(40) },
     ],
   })
   expect(requests).toEqual([
-    { pattern: "charge($A)", lang: "typescript", limit: 11 },
+    { pattern: "charge($A)", lang: "typescript", limit: 9 },
   ])
   expect(JSON.stringify(result)).not.toContain(repositoryId)
 })
@@ -555,16 +558,22 @@ it("bounds large search results and marks truncation instead of returning respon
     },
   })
   expect(result.isError).not.toBe(true)
-  // Each snippet is cut to 1,000 characters, so three files of three
-  // matches fit in the budget.
-  expect(result.structuredContent).toMatchObject({
-    truncated: true,
-    files: [
-      { ref: "example/alpha:src/file-0.ts", matchCount: 3 },
-      { ref: "example/alpha:src/file-1.ts", matchCount: 3 },
-      { ref: "example/alpha:src/file-2.ts", matchCount: 3 },
-    ],
+  // Each line is cut to 200 characters around the match, and the page
+  // stops at the token budget.
+  const files = result.structuredContent?.files as Array<{
+    ref: string
+    matchCount: number
+    matches: Array<{ snippet: string }>
+  }>
+  expect(result.structuredContent?.truncated).toBe(true)
+  expect(files.length).toBeGreaterThan(3)
+  expect(files.length).toBeLessThan(30)
+  expect(files[0]).toMatchObject({
+    ref: "example/alpha:src/file-0.ts",
+    matchCount: 3,
   })
+  for (const match of files.flatMap((file) => file.matches))
+    expect(match.snippet.length).toBeLessThanOrEqual(200)
   expect(
     JSON.stringify({
       content: result.content,
@@ -1264,4 +1273,63 @@ it("describes every input of the code tools", async () => {
       expect(schema.description, `${name}.${key}`).toBeTruthy()
     }
   }
+})
+
+it("gives a compact first page for a common identifier, with the served revision once (CTX-1665)", async () => {
+  // Ten files with five matches each: indented lines of real code shape.
+  // The first line is long, and the match is at its end.
+  const lines = [
+    `        const columns = [${Array.from({ length: 30 }, (_, i) => `"column_${i}"`).join(", ")}]; await withOrgDbContext(orgId, read)`,
+    "  return withOrgDbContext(orgId, (db) =>",
+    "      await withOrgDbContext(seed.orgId, (db) => db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)))",
+    'import { getSystemDb, withOrgDbContext } from "../../db/client.js"',
+    "        const [row] = await withOrgDbContext(input.orgId, (db) => db.select().from(table).limit(1))",
+  ]
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: Array.from({ length: 10 }, (_, file) => ({
+            FileName: `apps/backend/src/models/module-${file}.ts`,
+            RepositoryID: zoektRepoId,
+            Language: "TypeScript",
+            LineMatches: lines.map((line, at) => ({
+              LineNumber: 10 + at * 7,
+              Line: Buffer.from(line).toString("base64"),
+            })),
+          })),
+        },
+      }),
+    ),
+  )
+  const result = await callTool({
+    name: "search_code",
+    arguments: {
+      org: seed.orgSlug,
+      query: "withOrgDbContext",
+      mode: "literal",
+      excludeRepositories: [],
+    },
+  })
+  expect(result.isError).not.toBe(true)
+  const files = result.structuredContent?.files as Array<{
+    matchCount: number
+    matches: Array<{ snippet: string }>
+  }>
+  // Eight files of two matches; the count gives the others.
+  expect(files).toHaveLength(8)
+  expect(files[0]).toMatchObject({
+    matchCount: 5,
+    matches: [
+      {
+        snippet: expect.stringMatching(/^….*withOrgDbContext\(orgId, read\)$/),
+      },
+      { snippet: "return withOrgDbContext(orgId, (db) =>" },
+    ],
+  })
+  const text = (result.content as Array<{ text: string }>)[0]?.text ?? ""
+  expect(text.split("a".repeat(40))).toHaveLength(2)
+  // About 2,420 tokens before CTX-1665 (ten files of three matches, with
+  // the full lines and the revision of each file); about 940 after.
+  expect(Math.ceil(text.length / 4)).toBeLessThanOrEqual(1_000)
 })
