@@ -1,6 +1,5 @@
 import net from "node:net"
 
-import { initLogger } from "evlog"
 import { afterEach, beforeEach, expect, it, vi } from "vitest"
 
 import { closeGraphDb, withGraphClient } from "./client.js"
@@ -11,12 +10,14 @@ import { closeGraphDb, withGraphClient } from "./client.js"
 // the error thrown while connecting was unhandled and the connect never settled.
 
 let store: net.Server
+let connections = 0
 
 beforeEach(async () => {
-  initLogger({ silent: true })
-  store = net.createServer((socket) =>
-    socket.on("data", () => socket.resetAndDestroy()),
-  )
+  connections = 0
+  store = net.createServer((socket) => {
+    connections += 1
+    socket.on("data", () => socket.resetAndDestroy())
+  })
   await new Promise<void>((resolve) => store.listen(0, "127.0.0.1", resolve))
   const { port } = store.address() as net.AddressInfo
   vi.stubEnv("GRAPH_DB_PROVIDER", "falkordb")
@@ -29,8 +30,12 @@ afterEach(async () => {
   await new Promise((resolve) => store.close(resolve))
 })
 
-it("rejects the connect when the store closes the connection", async () => {
-  await expect(
-    withGraphClient({ orgId: "org_1", orgSlug: "acme" }, async () => "used"),
-  ).rejects.toThrow()
+it("rejects the connect when the store closes the connection, and connects again on the next call", async () => {
+  const scope = { orgId: "org_1", orgSlug: "acme" }
+  const use = async () => "used"
+  // The reset arrives as a read error or as the close, depending on timing.
+  const closed = /ECONNRESET|Socket closed unexpectedly/
+  await expect(withGraphClient(scope, use)).rejects.toThrow(closed)
+  await expect(withGraphClient(scope, use)).rejects.toThrow(closed)
+  expect(connections).toBe(2)
 })

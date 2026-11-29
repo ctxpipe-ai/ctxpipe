@@ -5,7 +5,7 @@ import { dirname, join } from "node:path"
 import { asc, eq, sql } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { FalkorDB } from "falkordb"
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 
 import { madeUpPrivateKey } from "../../../test/made-up-key.js"
 import { withOrgIdContext } from "../../auth/withAuth.js"
@@ -22,11 +22,11 @@ import {
   persistWorkspaceIndexResult,
 } from "../../models/workspaces.js"
 import { workspaceHydrate } from "../../openworkflow/workflows/workspace-hydrate.js"
-import { closeGraphDb } from "../../platform/graph/client.js"
 import {
   type NativeHydrationFixture,
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
+import { withRefusedGraphStore } from "../../test/refused-graph-store.js"
 import {
   withCompleteWorkspaceGraph,
   workspaceGraphKey,
@@ -433,15 +433,9 @@ it(
       await commit(f, { write: { "doc-02.md": "# Doc 2\nChanged.\n" } })
       await f.resolveRevision(true)
       // The graph store refuses each connection during this run.
-      vi.stubEnv("GRAPH_DB_URI", "redis://127.0.0.1:1")
-      await closeGraphDb()
-      let failed: HydrateResult
-      try {
-        failed = await hydrate(f)
-      } finally {
-        vi.unstubAllEnvs()
-        await closeGraphDb()
-      }
+      const failed: HydrateResult = await withRefusedGraphStore(() =>
+        hydrate(f),
+      )
       expect(failed).toMatchObject({
         hydrated: true,
         writes: { mode: "partial", graphMode: "none" },
