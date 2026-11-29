@@ -16,7 +16,7 @@ import {
 } from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
 import { workspaces } from "../../db/schema/workspaces.js"
-import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
+import { servedKnowledgeHeads } from "../../knowledge-reader/knowledge-reader.js"
 import { MAX_CRASHED_STEP_ATTEMPTS } from "../crash-loop.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import {
@@ -225,7 +225,7 @@ it.each([
   120_000,
 )
 
-it("logs the error of each failed attempt of the projection step, and a read of the branch gives the failure (CTX-1777)", async () => {
+it("logs the error of each failed attempt of the projection step, and a read of the Workspace gives the failure (CTX-1777)", async () => {
   // Model settings that serve the plane, and a ClickHouse that refuses each
   // connection: the step fails in the writer.
   vi.stubEnv("MODEL_PROVIDER", "openrouter")
@@ -273,27 +273,12 @@ it("logs the error of each failed attempt of the projection step, and a read of 
       }),
     ])
     await expect(
-      selectKnowledgeReader(orgId, [failingId], "main"),
+      servedKnowledgeHeads(orgId, [failingId], "main"),
     ).rejects.toThrow(/The knowledge projection of the branch main failed/)
-    // A read with no branch: the old stack answers, its search is partial
-    // with the reason, and the reader logs the failed Workspace.
-    const fallback = await selectKnowledgeReader(orgId, [failingId])
-    expect(fallback.reader.stack).toBe("legacy")
-    expect(
-      await fallback.reader.search({
-        orgId,
-        workspaceIds: [failingId],
-        query: "deploy keys",
-        limit: 5,
-      }),
-    ).toMatchObject({ partialReason: "projection_failed" })
-    expect(
-      events.filter(
-        (event) => event.step === "knowledge_plane.projection_failed",
-      ),
-    ).toEqual([
-      expect.objectContaining({ level: "warn", workspaceIds: [failingId] }),
-    ])
+    // A read with no branch gives the failure too, not a time to wait.
+    await expect(servedKnowledgeHeads(orgId, [failingId])).rejects.toThrow(
+      /The knowledge projection of the default branch failed/,
+    )
   } finally {
     await worker.stop()
     vi.unstubAllEnvs()

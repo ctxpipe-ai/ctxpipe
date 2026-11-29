@@ -33,7 +33,7 @@ describe("bedrockModelProvider", () => {
       logger: { request: vi.fn() },
     } as never
     const invoke = async () => {
-      for await (const _chunk of provider.chat.chatStream(options)) {
+      for await (const _chunk of provider.chatStream(options)) {
         // Consume the adapter stream to run the provider request.
       }
     }

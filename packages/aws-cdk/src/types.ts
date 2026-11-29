@@ -177,11 +177,11 @@ export interface CtxPipeSandboxHostProps {
 
 export interface CtxPipeProps {
   /**
-   * Organization slug used by self-hosted deployment.
-   * For Neptune, this construct configures a single-org deployment and maps
-   * the cluster URI to GRAPH_DB_URI_<orgSlug>.
+   * @deprecated Ignored since 4.0.0: only Neptune used it, and the stack has
+   * no Neptune now. It stays optional, so that an app of 3.x compiles with
+   * no edit. Remove it from your props when you like.
    */
-  readonly orgSlug: string
+  readonly orgSlug?: string
   readonly modelProvider: CtxPipeModelProviderProps
   /** The decision model of the knowledge plane (`DECISION_MODEL_*`). */
   readonly decisionModel?: CtxPipeDecisionModelProps

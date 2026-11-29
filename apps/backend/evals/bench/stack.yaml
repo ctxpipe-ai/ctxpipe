@@ -94,15 +94,6 @@ services:
       - repo-cache:/data/repo-cache
       - indexer-cache:/data/indexer-cache
 
-  # Only for the hydrate, while main writes the old graph store: the hydrate
-  # of `../knowledge` waits for it. No reader of the CTX arm uses it (D5),
-  # and stack.sh removes it after the hydrate. Remove this service when the
-  # hydrate writes only the knowledge plane (CTX-1713).
-  falkordb:
-    extends: { file: ../../../../docker-compose.yml, service: falkordb }
-    profiles: [hydrate]
-    ports: ["127.0.0.1:6660:6379"]
-
 volumes:
   postgres:
   clickhouse:

@@ -32,7 +32,7 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
 
 ## The knowledge store
 
-The [new knowledge store](/docs/self-hosting/configuration#knowledge-store)
+The [knowledge store](/docs/self-hosting/configuration#knowledge-store)
 calls three models: an embedding model, an image model, and a decision model.
 The embedding model and the image model are on your model provider:
 
@@ -43,8 +43,8 @@ The embedding model and the image model are on your model provider:
 | `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
 
 You cannot change the embedding model of the knowledge store:
-`MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
-only. Each model provider is its own vector space: a change of the model
+`MODEL_EMBEDDING_NAME` sets only the embedding model of the model proxy
+(`/v1/embeddings`). Each model provider is its own vector space: a change of the model
 provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
 model of your model provider. It must take image input and a JSON schema.
 
@@ -70,9 +70,10 @@ V2 and the image model in the Amazon Bedrock console for your region.
 
 With `azure`, `openrouter` or `openai-like` with no key, `bedrock` with no AWS
 region, or no reachable decision model, the worker does not index a Workspace
-in the new knowledge store, and it logs the error
-`knowledge_plane.model_settings` at start. No Workspace becomes ready in the
-new knowledge store, and the old knowledge store answers.
+in the knowledge store, and it logs the error
+`knowledge_plane.model_settings` at start. No Workspace becomes ready, so
+knowledge search, related-item lookups, and the graph do not work. The
+knowledge tools give `workspace_not_ready` with the cause.
 
 ## Quick Start (OpenRouter)
 

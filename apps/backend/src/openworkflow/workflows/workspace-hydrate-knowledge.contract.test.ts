@@ -8,7 +8,6 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { getSystemDb, withOrgDbContext } from "../../db/client.js"
 import {
-  workspaceKnowledgeChunks,
   workspaceKnowledgeUnits,
   workspaces,
 } from "../../db/schema/workspaces.js"
@@ -30,8 +29,9 @@ import { workspaceHydrate } from "./workspace-hydrate.js"
 
 /*
  * The hydrate workflow queues the projection writer of the knowledge plane
- * after the old projections, for each org (ADR-069 decision 9, CTX-1712). The writer runs as its own workflow, outside the
- * Workspace hydrate lock (ADR-067 decision 3).
+ * after the Postgres projection, for each org (ADR-069 decision 9). The
+ * writer runs as its own workflow, outside the Workspace hydrate lock
+ * (ADR-067 decision 3).
  */
 
 let clickhouse: Awaited<ReturnType<typeof startClickHouse>> | undefined
@@ -174,33 +174,18 @@ it(
       async (f) => {
         await f.publish()
         const servingId = servingIdForKnowledgePath(f.workspaceId, path)
-        const { unit, chunks } = await withOrgDbContext(
-          f.org.id,
-          async (db) => ({
-            unit: (
-              await db
-                .select({
-                  title: workspaceKnowledgeUnits.title,
-                  body: workspaceKnowledgeUnits.body,
-                })
-                .from(workspaceKnowledgeUnits)
-                .where(eq(workspaceKnowledgeUnits.servingId, servingId))
-            )[0],
-            chunks: await db
-              .select({ text: workspaceKnowledgeChunks.text })
-              .from(workspaceKnowledgeChunks)
-              .where(eq(workspaceKnowledgeChunks.unitId, servingId)),
-          }),
+        const [unit] = await withOrgDbContext(f.org.id, (db) =>
+          db
+            .select({
+              title: workspaceKnowledgeUnits.title,
+              body: workspaceKnowledgeUnits.body,
+            })
+            .from(workspaceKnowledgeUnits)
+            .where(eq(workspaceKnowledgeUnits.servingId, servingId)),
         )
         expect(unit?.title).toBe("Push fails with a protocol error")
         expect(unit?.body).toContain(quote.replaceAll("\u0000", ""))
         expect(unit?.body).not.toContain("\u0000")
-        expect(chunks.map((chunk) => chunk.text).join("\n")).toContain(
-          "capabilities^{}report-status",
-        )
-        expect(chunks.some((chunk) => chunk.text.includes("\u0000"))).toBe(
-          false,
-        )
         await waitForKnowledgeState(f, {
           lastSha: f.sha,
           runStatus: "completed",
@@ -245,8 +230,8 @@ it(
         // The fixture cleanup restores the variable, also after a failure.
         process.env.CLICKHOUSE_URL = down
 
-        // The old stack does not wait for the knowledge plane: the hydrate
-        // completes in much less time than the retries of the writer.
+        // The hydrate does not wait for the knowledge plane: it completes in
+        // much less time than the retries of the writer.
         const handle = await f.runner.runWorkflow(workspaceHydrate.spec, {
           orgId: f.org.id,
           workspaceId: f.workspaceId,

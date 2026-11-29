@@ -533,7 +533,6 @@ describe("embedTexts", () => {
       expect(String(error)).toBe(
         "EmbeddingError: Embedding request failed: HTTP 400",
       )
-      expect(error).toMatchObject({ status: 400 })
     },
   )
 })

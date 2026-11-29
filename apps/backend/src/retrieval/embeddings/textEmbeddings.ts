@@ -39,7 +39,7 @@ import { RequestPacer } from "./requestPacer.js"
  */
 
 /**
- * A failure of the embedding call: an error status (`status`), an answer of
+ * A failure of the embedding call: an error status, an answer of
  * the wrong shape, or model settings with no route to a model. The
  * client throws it for each failure that does not retry. A 429, a 5xx and a
  * network error are `TransientHttpError`s and fetch errors, so that
@@ -49,12 +49,6 @@ import { RequestPacer } from "./requestPacer.js"
  */
 class EmbeddingError extends Error {
   override readonly name = "EmbeddingError"
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-  }
 }
 
 /**
@@ -376,7 +370,7 @@ function embeddingErrorOf(
     const message = `Embedding request failed: HTTP ${failure.status}${routing ? `: ${routing}` : ""}`
     return failure.status === 429 || failure.status >= 500
       ? new TransientHttpError(message, failure.status)
-      : new EmbeddingError(message, failure.status)
+      : new EmbeddingError(message)
   }
   if (failure.noAnswer || isRetryableFetchFailure(error))
     return new TypeError("fetch failed: the embedding request got no answer")

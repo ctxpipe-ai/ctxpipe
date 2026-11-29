@@ -522,7 +522,9 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
               links: {
                 linkSourceBy: "source",
                 linkTargetsBy: ["target" as const],
-                linkColorBy: "predicate",
+                // One neutral tone for each edge (DESIGN.md: one accent).
+                // The width shows the confidence; the inspector names the
+                // predicate.
                 linkWidthBy: "confidence",
                 linkIncludeColumns: [
                   "predicate",
@@ -608,10 +610,11 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         pointDefaultSize: 7,
         pointSizeRange: isLargeGraph ? [1, 22] : [4, 12],
         linkDefaultColor: LINK_BASE,
+        linkColorStrategy: "single",
         linkDefaultWidth: isLargeGraph ? 0.5 : 0.8,
         linkWidthRange: isLargeGraph ? [0.25, 2.8] : [0.5, 3.2],
         linkWidthStrategy: "average",
-        hoveredLinkColor: "#f8fafc",
+        hoveredLinkColor: "#fafafa",
         hoveredLinkWidthIncrease: isLargeGraph ? 1.8 : 2.4,
         backgroundColor: PAGE_BG,
         fitViewOnInit: false,
@@ -632,9 +635,16 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         showTopLabelsLimit: isLargeGraph ? 24 : 40,
         showDynamicLabelsLimit: isLargeGraph ? 20 : 40,
         showUnselectedPointLabels: false,
-        usePointColorStrategyForClusterLabels: true,
+        // Labels in one neutral text tone, so that each passes the text
+        // contrast floor on the dark canvas; the points keep the kind colors.
+        usePointColorStrategyForClusterLabels: false,
+        pointLabelColor: "rgb(212, 212, 216)",
+        // One size for each cluster label: scaled by its point count, a
+        // small cluster's label fell below the 12 px minimum (DESIGN.md).
+        scaleClusterLabels: false,
+        clusterLabelFontSize: 12,
         clusterLabelClassName:
-          "background: none; font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
+          "background: none; color: rgb(212, 212, 216); font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
         pointGreyoutOpacity: 0.15,
         disableLogging: import.meta.env.PROD,
         unknownColor: UNKNOWN_COLOR,
@@ -731,8 +741,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         {prepStage === "preparing" ? (
           <GraphWaitState
             title="Preparing graph"
-            detail={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
-            status="Building view"
+            counts={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
           />
         ) : null}
         {prepStage === "error" ? <GraphPrepFailed message={prepError} /> : null}
@@ -1293,17 +1302,6 @@ function ResetViewIcon() {
   )
 }
 
-/** Rotating phase labels — pure cosmetics; the real simulation doesn't expose
- * staged progress, but the rotation gives the user a "something's happening"
- * signal without lying about percentage. */
-const LAYOUT_PHASES = [
-  "Preparing layout",
-  "Placing nodes",
-  "Grouping connections",
-  "Settling",
-]
-const PHASE_ROTATION_MS = 2800
-
 function GraphPrepFailed({ message }: { message: string | null }) {
   return <GraphUnavailable title="Couldn’t prepare graph" message={message} />
 }
@@ -1325,8 +1323,8 @@ function GraphUnavailable({
   )
 }
 
-/** Thin wrapper around `GraphWaitState` that manages the elapsed timer +
- * phase rotation for the brief first-fit window. We hide only the initial
+/** Thin wrapper around `GraphWaitState` that manages the elapsed timer for
+ * the brief first-fit window. We hide only the initial
  * random scramble, then reveal while Cosmograph continues simulating. */
 function LayoutProgressOverlay({
   hidden,
@@ -1355,14 +1353,7 @@ function LayoutProgressOverlay({
 
   // Clamp at 99% so the bar never reads as "done" before the reveal fires.
   const progress = Math.min(99, (elapsed / estimatedMs) * 100)
-  const phase =
-    LAYOUT_PHASES[
-      Math.min(
-        LAYOUT_PHASES.length - 1,
-        Math.floor(elapsed / PHASE_ROTATION_MS),
-      )
-    ] ?? LAYOUT_PHASES[0]
-  const detail =
+  const counts =
     nodeCount > 0
       ? `${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`
       : undefined
@@ -1379,8 +1370,7 @@ function LayoutProgressOverlay({
     >
       <GraphWaitState
         title="Laying out graph"
-        detail={detail}
-        status={phase ?? "Settling"}
+        counts={counts}
         progress={progress}
       />
     </div>

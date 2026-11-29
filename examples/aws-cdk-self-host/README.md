@@ -11,7 +11,7 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 ## Prerequisites
 
 1. **AWS credentials** for a sandbox account with permissions to create the resources listed in the package README.
-2. **Region**: use one that supports Neptune and SES (for example `us-east-1`).
+2. **Region**: use one that supports SES (for example `us-east-1`).
 3. **Tooling**: Node.js 24+, pnpm 11, AWS CLI for the same account.
 4. From the repo root:
 
@@ -29,13 +29,12 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 ## Configuration
 
-The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: `orgSlug`, optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
+The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`acme`, `app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
-| `orgSlug`        | `orgSlug`                                                 |
 | `domainName`     | `customDomain.domainName`                                 |
 | `hostedZoneId`   | `customDomain.hostedZoneId`                               |
 | `modelFast`      | `modelProvider.models.fast` → `MODEL_FAST_NAME`           |
@@ -61,7 +60,6 @@ Do not commit secrets; pass any local overrides via `-c` only when needed.
 
 ```bash
 pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
-  -c orgSlug="acme" \
   -c size="small" \
   -c domainName="app.example.com" \
   -c hostedZoneId="Z0123456789ABCDEF"
@@ -88,7 +86,7 @@ VALIDATE_API_KEY=... pnpm --filter @ctxpipe/aws-cdk-self-host smoke https://app.
 `teardown` deletes the CloudFormation stack and then the resources that the removal policies keep:
 
 - the codesearch EFS file system (`RETAIN`)
-- the final Aurora and Neptune snapshots (`SNAPSHOT`)
+- the final Aurora snapshot (`SNAPSHOT`), and the final Neptune snapshot that a stack of a version before 4.0.0 left
 - the snapshot of the ClickHouse data volume (`SNAPSHOT`)
 - the cold-parts S3 bucket of ClickHouse (`RETAIN`), with its objects
 - the secrets in their recovery window, and the log groups of the stack
@@ -126,7 +124,7 @@ pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
 
 ### Expected runtime
 
-- `cdk deploy`: roughly 25–30 minutes on first run (Aurora, Neptune, SES custom resource).
+- `cdk deploy`: roughly 25–30 minutes on first run (Aurora, the ClickHouse knowledge store, SES custom resource).
 - `smoke`: polls `/.status` every 15 s for up to 20 minutes (ECS and migrations).
 - `cdk destroy` / `teardown`: roughly 10–15 minutes for the stack delete, plus a short orphan-purge pass.
 
@@ -138,10 +136,10 @@ pnpm --filter @ctxpipe/aws-cdk-self-host cdk deploy
 
 ## Cost note
 
-While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, Neptune, the ALB, the Fargate tasks, the sandbox host (EC2, `t4g.medium` at size `small`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is usually a few dollars per hour. Delete the stack when you are done.
+While the stack runs, these resources cost money all the time: the NAT gateway, Aurora, the ALB, the Fargate tasks, the sandbox host (EC2, `t4g.medium` at size `small`), and the ClickHouse knowledge store host (EC2, `t4g.large` at size `small`, with its EBS data volume). In `us-east-1`, the total is usually a few dollars per hour. Delete the stack when you are done.
 
-After a delete, these leftovers continue to cost storage: the EFS file system, the final Aurora and Neptune snapshots, the ClickHouse volume snapshot, and the cold-parts S3 bucket. Use `pnpm teardown`, not `cdk destroy` or the console, so that none of them stays.
+After a delete, these leftovers continue to cost storage: the EFS file system, the final Aurora snapshot, the ClickHouse volume snapshot, and the cold-parts S3 bucket. Use `pnpm teardown`, not `cdk destroy` or the console, so that none of them stays.
 
 ## Cleanup caveats
 
-The construct uses conservative removal policies. Aurora, Neptune, and the ClickHouse data volume take a snapshot on delete (`RemovalPolicy.SNAPSHOT`). The codesearch EFS file system and the cold-parts S3 bucket stay (`RemovalPolicy.RETAIN`). Secrets Manager keeps deleted secrets in a recovery window. `pnpm teardown` removes all of them.
+The construct uses conservative removal policies. Aurora and the ClickHouse data volume take a snapshot on delete (`RemovalPolicy.SNAPSHOT`). A stack of a version before 4.0.0 also left a final Neptune snapshot. The codesearch EFS file system and the cold-parts S3 bucket stay (`RemovalPolicy.RETAIN`). Secrets Manager keeps deleted secrets in a recovery window. `pnpm teardown` removes all of them.

@@ -122,8 +122,8 @@ const knowledgePurgeWorkflow = (version: string | undefined) =>
         if ((wait === "workspace" || wait === "org") && ++idle >= IDLE_CHECKS)
           return step.run({ name: `${wait}-kept` }, async () => {
             // A kept Workspace row means no delete. A kept organization row
-            // can be a slow delete (the hook purges codesearch and FalkorDB
-            // before Better Auth deletes the row), so the run of the next day
+            // can be a slow delete (the hook purges codesearch before Better
+            // Auth deletes the row), so the run of the next day
             // stays: it purges after the delete, and it never deletes while
             // the row is there.
             if (wait === "workspace") await cancelQueuedPurges(input)

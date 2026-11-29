@@ -6,7 +6,6 @@
   },
   "context": {
     "stackName": "CtxpipeSelfHostE2E",
-    "orgSlug": "acme",
     "domainName": "app.example.com",
     "hostedZoneId": "Z0123456789ABCDEF",
     "size": "small",

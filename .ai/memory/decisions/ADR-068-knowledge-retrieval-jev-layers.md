@@ -1,6 +1,6 @@
 # ADR-068: Knowledge retrieval: one hybrid search, Jev judges each layer, disagreements are reasoned at query time
 
-**Status:** Accepted (the CTO, 2026-11-19; the code does not implement it yet; the evals of [ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md) tune it; amended 2026-11-26: decision calls through `decide()`, any decision model) | **Date:** 2026-11-19 | **Tags:** knowledge, retrieval, search, graph, jev, embeddings, images, mcp
+**Status:** Accepted (the CTO, 2026-11-19; built; amended 2026-11-26 by CTX-1713: the flag is gone; the evals of [ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md) tune it; amended 2026-11-26: decision calls through `decide()`, any decision model) | **Date:** 2026-11-19 | **Tags:** knowledge, retrieval, search, graph, jev, embeddings, images, mcp
 
 ## Context
 
