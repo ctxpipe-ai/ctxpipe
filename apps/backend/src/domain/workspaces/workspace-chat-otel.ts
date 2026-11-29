@@ -23,6 +23,9 @@ type WorkspaceChatGenerationRecord = {
   finishReason: string | null
   tools: string[]
   text?: string
+  /** The length of the answer text; the turn log keeps no text. */
+  contentChars: number
+  deltaKinds: Record<string, number>
 }
 
 type WorkspaceChatToolRecord = {
@@ -248,11 +251,13 @@ export function recordWorkspaceChatProxyGeneration(
     finishReason: string | null
     tools: string[]
     text?: string
+    deltaKinds?: Record<string, number>
     responseModel?: string
     usage?: WorkspaceChatCompletionUsage
   },
 ): void {
   const state = turns.get(turnId)
+  const deltaKinds = input.deltaKinds ?? {}
   const generation: WorkspaceChatGenerationRecord = {
     index: state?.generations.length ?? 0,
     ttfbMs: input.ttfbMs,
@@ -260,11 +265,17 @@ export function recordWorkspaceChatProxyGeneration(
     finishReason: input.finishReason,
     tools: input.tools,
     ...(input.text?.trim() ? { text: input.text } : {}),
+    contentChars: input.text?.length ?? 0,
+    deltaKinds,
   }
   if (!state) return
   state.generationSpan?.setAttributes({
     "workspace_chat.generation.ttfb_ms": input.ttfbMs,
     "workspace_chat.generation.duration_ms": input.durationMs,
+    "workspace_chat.generation.content_chars": generation.contentChars,
+    "workspace_chat.generation.delta_kinds": Object.entries(deltaKinds)
+      .map(([kind, count]) => `${kind}:${count}`)
+      .join(","),
     ...(input.finishReason
       ? { "gen_ai.response.finish_reasons": input.finishReason }
       : {}),
@@ -353,7 +364,7 @@ export function finishWorkspaceChatTurn(
   const generationSummary = state.generations
     .map(
       (generation) =>
-        `${generation.index}:ttfb=${generation.ttfbMs},ms=${generation.durationMs},reason=${generation.finishReason ?? "-"},tools=${generation.tools.join("+") || "-"}`,
+        `${generation.index}:ttfb=${generation.ttfbMs},ms=${generation.durationMs},reason=${generation.finishReason ?? "-"},tools=${generation.tools.join("+") || "-"},chars=${generation.contentChars}`,
     )
     .join(";")
   const toolSummary = state.tools

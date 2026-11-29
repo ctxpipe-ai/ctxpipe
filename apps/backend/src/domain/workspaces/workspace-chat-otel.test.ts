@@ -164,6 +164,49 @@ describe("workspace chat otel turn summary", () => {
     expect(summary?.ttftMs).toBeGreaterThanOrEqual(0)
   })
 
+  it("records the content length and the delta kinds of each generation, not its text (CTX-1786)", () => {
+    beginWorkspaceChatTurn("conv_kinds", "run_kinds")
+    beginWorkspaceChatProxyGeneration("run_kinds")
+    recordWorkspaceChatProxyGeneration("run_kinds", {
+      ttfbMs: 700,
+      durationMs: 1800,
+      finishReason: "stop",
+      tools: [],
+      deltaKinds: { empty: 70 },
+    })
+    beginWorkspaceChatProxyGeneration("run_kinds")
+    recordWorkspaceChatProxyGeneration("run_kinds", {
+      ttfbMs: 40,
+      durationMs: 90,
+      finishReason: "stop",
+      tools: [],
+      text: "The beta tag.",
+      deltaKinds: { empty: 3, content: 2 },
+    })
+    const summary = finishWorkspaceChatTurn("run_kinds")
+    expect(
+      summary?.generations.map(({ contentChars, deltaKinds }) => ({
+        contentChars,
+        deltaKinds,
+      })),
+    ).toEqual([
+      { contentChars: 0, deltaKinds: { empty: 70 } },
+      { contentChars: 13, deltaKinds: { empty: 3, content: 2 } },
+    ])
+    const generations = exporter
+      .getFinishedSpans()
+      .filter((span) => span.name.startsWith("generation #"))
+    expect(
+      generations.map((span) => ({
+        chars: span.attributes["workspace_chat.generation.content_chars"],
+        kinds: span.attributes["workspace_chat.generation.delta_kinds"],
+      })),
+    ).toEqual([
+      { chars: 0, kinds: "empty:70" },
+      { chars: 13, kinds: "empty:3,content:2" },
+    ])
+  })
+
   describe("time to the first model call", () => {
     beforeEach(() => {
       vi.useFakeTimers()

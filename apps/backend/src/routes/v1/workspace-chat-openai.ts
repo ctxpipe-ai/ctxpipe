@@ -320,6 +320,7 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
         finishReason: observer.finishReason,
         tools: observer.tools,
         text: observer.text,
+        deltaKinds: observer.deltaKinds,
         status,
         model: contract.modelBase,
         responseModel: observer.responseModel,

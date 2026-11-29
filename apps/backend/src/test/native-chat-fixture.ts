@@ -54,6 +54,8 @@ export async function withNativeChatFixture<T>(
     reply?: string
     /** Sends the text reply in deltas of this many characters. */
     replyDeltaSize?: number
+    /** The data of each event of a streamed reply, as the provider sends it. */
+    replyChunks?: unknown[]
     /** A tool call to answer instead of the text reply (one per request). */
     toolCall?: (
       request: Record<string, unknown>,
@@ -137,6 +139,13 @@ export async function withNativeChatFixture<T>(
             res.write(
               `data: ${JSON.stringify({ id: `completion-${modelRequests.length}`, object: "chat.completion.chunk", created: 1, model: request.model, choices: [choice] })}\n\n`,
             )
+          res.end("data: [DONE]\n\n")
+          return
+        }
+        if (options.replyChunks && request.stream) {
+          res.writeHead(200, { "content-type": "text/event-stream" })
+          for (const chunk of options.replyChunks)
+            res.write(`data: ${JSON.stringify(chunk)}\n\n`)
           res.end("data: [DONE]\n\n")
           return
         }
