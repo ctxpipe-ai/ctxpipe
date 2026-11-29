@@ -78,6 +78,11 @@ patchedDependencies:
   # message: the message stays free of content, and only a fixed routing message reaches a span. It keeps `is_byok` of the usage
   # (`isByok`), so that the cost of a bring-your-own-key call holds the provider charge (`gatewayCost`).
   '@tanstack/ai-openrouter@1.1.2': patches/@tanstack__ai-openrouter@1.1.2.patch
+  # Backport of falkordb 6.9.0 (falkordb updates are held, see the deps preset). While `connect()` runs, falkordb
+  # forwarded each client error to an instance that no one can listen on yet: the unhandled 'error' threw before the
+  # redis client rejected its pending commands, and `connect()` never settled when a store accepted the connection and
+  # then closed it. Now that failure rejects `connect()`, and the patch closes the client of a failed connect.
+  falkordb@6.6.2: patches/falkordb@6.6.2.patch
   # @tanstack/ai 1.x imports fast-json-patch. Its package ships index.ts beside index.js, without the src/ that
   # index.ts imports, and tsx loads index.ts: every tsx run that reaches @tanstack/ai (src/db/migrate.ts in CI and
   # db:migrate, the tests that spawn `--import tsx`) fails with "Cannot find module './src/core'". The patch
