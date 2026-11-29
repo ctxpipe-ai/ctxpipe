@@ -57,7 +57,8 @@ test("a digest that is not a sha256 digest fails the pin check", () => {
 
 // A fake `docker` that logs each call. FAKE_PLATFORM is the server platform,
 // FAKE_PRESENT=1 means that the image is already local, FAKE_BROWSERS is the
-// listing of /ms-playwright in it.
+// listing of /ms-playwright in it, and FAKE_PULL_FAILS is the number of pulls
+// that fail before a pull succeeds.
 const playwrightCore = createRequire(
   createRequire(join(root, "apps/ui/package.json")).resolve(
     "playwright/package.json",
@@ -80,6 +81,10 @@ require("node:fs").appendFileSync(${JSON.stringify(log)}, process.argv.slice(2).
 if (command === "version") process.stdout.write(process.env.FAKE_PLATFORM)
 if (command === "image" && process.env.FAKE_PRESENT !== "1") process.exit(1)
 if (command === "run") process.stdout.write(process.env.FAKE_BROWSERS)
+if (command === "pull") {
+  const pulls = require("node:fs").readFileSync(${JSON.stringify(log)}, "utf8").match(/^pull /gm).length
+  if (pulls <= Number(process.env.FAKE_PULL_FAILS ?? 0)) process.exit(1)
+}
 `,
       { mode: 0o755 },
     )
@@ -119,6 +124,40 @@ test("visual-container pulls the pinned image when Docker does not have it", () 
       ),
     )
   })
+})
+
+// A transient containerd or registry error fails one pull, and the next pull
+// of the same image works.
+test("visual-container pulls again after a failed pull", () => {
+  withDocker(
+    { FAKE_PLATFORM: "linux/arm64", FAKE_PULL_FAILS: "1" },
+    (result, calls) => {
+      assert.equal(result.status, 0, result.stdout + result.stderr)
+      const commands = calls()
+        .trim()
+        .split("\n")
+        .map((call) => call.split(" ")[0])
+      assert.deepEqual(commands, ["info", "version", "image", "pull", "pull", "run", "rm"])
+    },
+  )
+})
+
+test("visual-container fails with the pull command after three failed pulls", () => {
+  withDocker(
+    { FAKE_PLATFORM: "linux/arm64", FAKE_PULL_FAILS: "3" },
+    (result, calls) => {
+      assert.equal(result.status, 1)
+      assert.equal(calls().match(/^pull /gm).length, 3)
+      assert.ok(!/^run /m.test(calls()))
+      assert.match(result.stdout, /3 tries/)
+      assert.ok(
+        result.stdout.includes(
+          `Run: docker pull ${pin.image}:${pin.tag}@${pin.digest}`,
+        ),
+        result.stdout,
+      )
+    },
+  )
 })
 
 test("visual-container does not pull an image that Docker has", () => {

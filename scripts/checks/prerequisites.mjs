@@ -33,6 +33,26 @@ const step = (command, args, fix, cwd = root, env = process.env) => {
       `${command} ${args.join(" ")} failed (${result.error?.message ?? `exit ${result.status}`}). ${fix}`,
     )
 }
+// Pulls an image. A pull can fail for a short time in containerd ("failed
+// commit on ref ... rename ...") or at the registry, and the next pull of the
+// same image works. Thus a failed pull tries again, 3 tries in total, after a
+// wait of 1 s and then 3 s. Only the pull tries again: the other docker steps
+// do not.
+const pull = (args, fix) => {
+  const waits = [1_000, 3_000]
+  for (let tries = 1; ; tries++)
+    try {
+      return step("docker", ["pull", ...args], fix)
+    } catch (error) {
+      if (tries > waits.length)
+        throw new Error(`After ${tries} tries: ${error.message}`)
+      process.stderr.write(
+        `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1] / 1_000} s.\n`,
+      )
+      // A synchronous wait: the prerequisites that pull are synchronous.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
+    }
+}
 const quiet = (command, args, fix, env = process.env) => {
   try {
     return execFileSync(command, args, {
@@ -267,7 +287,7 @@ export const prerequisites = {
           }
         }
         if (pinned()) continue
-        step("docker", ["pull", image], fix)
+        pull([image], fix)
         if (!pinned())
           throw new Error(`${image} does not have the pinned digest. ${fix}`)
       }
@@ -295,9 +315,8 @@ export const prerequisites = {
       try {
         quiet("docker", ["image", "inspect", image], "")
       } catch {
-        step(
-          "docker",
-          ["pull", "--platform", visualPin.platform, image],
+        pull(
+          ["--platform", visualPin.platform, image],
           `Run: docker pull ${image}`,
         )
       }
