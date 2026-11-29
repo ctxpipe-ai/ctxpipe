@@ -155,13 +155,22 @@ function noRelevantMatch(input: {
   filters: readonly string[]
   /** Workspaces or knowledge that the search did not read. */
   incomplete: boolean
+  skipped: readonly Skipped[]
 }): string | undefined {
   const cutoff = 0.35
   if (input.partial) return undefined
   if (input.searched.length === 0)
-    return input.incomplete
-      ? "No relevant match: no Workspace was ready to search. The skipped Workspaces name why."
-      : undefined
+    return input.skipped.length
+      ? `No relevant match: no Workspace was ready to search (skipped: ${truncateText(
+          input.skipped
+            .map(
+              (entry) =>
+                `${entry.workspace ?? entry.repository} ${entry.reason}`,
+            )
+            .join(", "),
+          300,
+        )}).`
+      : "No relevant match: the org has no Workspace to search."
   // At most 400 characters of what was searched, also with 50 kinds and
   // 50 sources: the line must fit the page budget.
   const where = truncateText(
@@ -358,6 +367,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
                     ],
               ),
               incomplete: skipped.length > 0 || notices.length > 0,
+              skipped,
             })
           : undefined,
       offset,

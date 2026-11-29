@@ -265,6 +265,14 @@ describe("search_knowledge through the MCP client", () => {
       noRelevantMatch:
         'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
     })
+    // An org with no Workspace.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
+    )
+    expect((await call()).structuredContent).toMatchObject({
+      hits: [],
+      noRelevantMatch: "No relevant match: the org has no Workspace to search.",
+    })
   })
 
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {
@@ -398,7 +406,7 @@ describe("search_knowledge through the MCP client", () => {
       { workspace: "handbook", reason: "not_ready" },
     ])
     expect(result.structuredContent?.noRelevantMatch).toBe(
-      "No relevant match: no Workspace was ready to search. The skipped Workspaces name why.",
+      "No relevant match: no Workspace was ready to search (skipped: decisions not_ready, handbook not_ready).",
     )
   })
 
