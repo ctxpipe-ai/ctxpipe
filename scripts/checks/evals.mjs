@@ -116,7 +116,8 @@ const stack = join(root, "apps/backend/evals/bench/stack.sh")
 // The `bench-smoke` prerequisite: the smoke tier has a verdict for the tool
 // surface of this checkout, or this host can run the tier. CI never runs it:
 // a paid run is only for an agent host. The tier runs on the bench stack,
-// which must be up and hydrated. The Harbor
+// which must be up, hydrated and indexed; the recorder reads the spans of
+// each run from the span files of the stack. The Harbor
 // environment gets exactly the hash-pinned packages of this checkout before
 // each run, because run.py gives it the keys.
 export function prepareSmoke() {
@@ -126,15 +127,6 @@ export function prepareSmoke() {
     throw new Error(
       `No smoke verdict for the tool surface ${hash.slice(0, 12)} of this checkout, and CI does not run the smoke tier. Run factory check on an agent host: the check runs the tier there (at most $3 of model spend, once for each tool surface).`,
     )
-  for (const variable of [
-    "HYPERDX_ACCESS_KEY",
-    "HYPERDX_CF_ACCESS_CLIENT_ID",
-    "HYPERDX_CF_ACCESS_CLIENT_SECRET",
-  ])
-    if (!process.env[variable])
-      throw new Error(
-        `The smoke tier needs ${variable}: the recorder reads the server spans of each run from HyperDX, and without them each run is invalid. Set the HyperDX values of an agent host (ops/observability/USING.md, "Agent hosts").`,
-      )
   const status = spawnSync(stack, ["status"], { encoding: "utf8" })
   if (status.error || status.status !== 0)
     throw new Error(
@@ -161,11 +153,12 @@ export function prepareSmoke() {
   }
 }
 
-// A key of the host for the smoke tier: the environment variable, else the
-// login keychain item. The runner reads it at run time, and only run.py gets
-// it, in its environment: not in an argument, a log or a file.
+// A key of the host for the smoke tier: the environment variable (when the
+// key has one), else the login keychain item. The runner reads it at run
+// time, and only run.py gets it, in its environment: not in an argument, a
+// log or a file.
 function hostKey(variable, item, fix) {
-  if (process.env[variable]) return process.env[variable]
+  if (variable && process.env[variable]) return process.env[variable]
   try {
     return execFileSync(
       "security",
@@ -177,7 +170,7 @@ function hostKey(variable, item, fix) {
     ).trim()
   } catch {
     throw new Error(
-      `The smoke tier needs ${variable} or the login keychain item ${item}: ${fix}`,
+      `The smoke tier needs ${variable ? `${variable} or ` : ""}the login keychain item ${item}: ${fix}`,
     )
   }
 }
@@ -251,8 +244,10 @@ function runSmokeTier(hash) {
       "factory-model-provider",
       'store the OpenRouter key of factory eval once: security add-generic-password -s factory-model-provider -a "$USER" -w',
     )
+    // Only the key of the bench stack: no variable, because a variable of
+    // the host can hold the key of the production bench org.
     const key = hostKey(
-      "ORGBENCH_API_KEY",
+      null,
       "orgbench-local-api-key",
       "run apps/backend/evals/bench/stack.sh up, which makes it.",
     )

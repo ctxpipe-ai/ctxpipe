@@ -16,7 +16,7 @@
       "models": ["haiku"],
       "trials": 1,
       "capUsd": 3,
-      "runCapUsd": 0.15,
+      "runCapUsd": 0.3,
       "serverReserveUsd": 0.02,
       "verdict": {
         "maxArgErrorRate": 0.5,

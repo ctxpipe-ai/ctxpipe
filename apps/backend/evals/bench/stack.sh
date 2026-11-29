@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
 # The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
-# host, with the twin hydrated once, and the backend of a checkout on them.
-# See README.md, "The bench stack".
+# host, with the twin hydrated and its repositories indexed once, and the
+# backend of a checkout on them. See README.md, "The bench stack".
 #
-#   stack.sh up [TWIN]                start the stores; hydrate TWIN (default: the twin of run.py) and
-#                                     make the org key when they are not there yet
+#   stack.sh up [TWIN]                start the stores; hydrate TWIN (default: the twin of run.py), index
+#                                     its repositories and make the org key when they are not there yet
 #   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
 #   stack.sh backend start CHECKOUT [--name NAME --port PORT]
 #                                     start the backend of CHECKOUT on the stack (one for each name);
@@ -25,9 +25,12 @@ state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
 default_twin=zulip-v2
-# The environment of the spans of the backend in HyperDX (stack.yaml, the
-# service otel); a named backend adds its name (`slot`).
+# The URL of the backend for the MCP proxy of a trial (a container), and the
+# environment of its spans: record.py reads that environment from the span
+# files of the stack ($state/otel, stack.yaml, the service otel).
+mcp_url="http://host.docker.internal:$port/mcp"
 telemetry_env=local-bench
+codesearch=http://127.0.0.1:7660
 # The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
 # each model call of the stack goes only to these providers, as in `factory eval`.
 allowlist=azure,amazon-bedrock,google-vertex,typesafe
@@ -49,10 +52,11 @@ twin_value() {
 
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
 
+# The project name is explicit: a COMPOSE_PROJECT_NAME of the environment
+# (host dev) must not move the stack into another project.
 compose() {
-  ORGBENCH_STACK_GIT="$state/git" \
-    ORGBENCH_OTLP_CLIENT_ID="${otlp_id:-unset}" ORGBENCH_OTLP_CLIENT_SECRET="${otlp_secret:-unset}" \
-    docker compose -f "$bench/stack.yaml" --profile bench "$@"
+  ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+    docker compose -p ctxpipe-bench -f "$bench/stack.yaml" --profile bench "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
@@ -68,6 +72,7 @@ model_key() {
 
 auth_secret() {
   if [ ! -s "$state/auth-secret" ]; then
+    mkdir -p "$state"
     (umask 077 && openssl rand -hex 32 >"$state/auth-secret")
   fi
   cat "$state/auth-secret"
@@ -113,31 +118,16 @@ state_set() {
   mv "$state/state.new" "$state/state"
 }
 
-# The creation time of the Postgres volume: a new volume needs a new hydrate and a new key.
-volume_id() { docker volume inspect ctxpipe-bench_postgres --format '{{.CreatedAt}}' 2>/dev/null || true; }
-
-# The Access token telemetry-local of the collector, into otlp_id and
-# otlp_secret, and into otlp_error the problem when otel.ctxpipe.dev does
-# not take it: without the spans, each run of the CTX arm is invalid
-# (record.py).
-otlp_check() {
-  otlp_error=""
-  local fix="store the Access token telemetry-local (production Secrets Manager cloudflare/access/telemetry-local) once:
-  security add-generic-password -U -s orgbench-telemetry-local -a client-id -w
-  security add-generic-password -U -s orgbench-telemetry-local -a client-secret -w"
-  otlp_id="${ORGBENCH_OTLP_CLIENT_ID:-$(keychain orgbench-telemetry-local client-id)}" || true
-  otlp_secret="${ORGBENCH_OTLP_CLIENT_SECRET:-$(keychain orgbench-telemetry-local client-secret)}" || true
-  if [ -z "$otlp_id" ] || [ -z "$otlp_secret" ]; then
-    otlp_error="no OTLP token: $fix"
-    return
-  fi
-  # The headers go to curl on a pipe, not as arguments.
-  local code
-  code="$(printf 'CF-Access-Client-Id: %s\nCF-Access-Client-Secret: %s\n' "$otlp_id" "$otlp_secret" |
-    curl -s -o /dev/null -w '%{http_code}' -H @- -H 'Content-Type: application/json' \
-      -d '{"resourceSpans":[]}' https://otel.ctxpipe.dev/v1/traces)" || true
-  [ "$code" = 200 ] || otlp_error="otel.ctxpipe.dev refuses the OTLP token (HTTP $code): $fix"
-}
+# The creation time of a volume of the stack.
+volume() { docker volume inspect "ctxpipe-bench_$1" --format '{{.CreatedAt}}' 2>/dev/null || true; }
+# The Postgres volume: a new volume needs a new key.
+volume_id() { volume postgres; }
+# The volumes of the hydrate (Postgres and the knowledge plane in ClickHouse),
+# and of the code index (the published rows in Postgres, the Zoekt shards,
+# and the checkouts with the SCIP files of codesearch). A new volume needs a
+# new hydrate or a new index.
+hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
+index_volumes() { echo "$(volume postgres) $(volume zoekt-index) $(volume repo-cache)"; }
 
 migrate() {
   local checkout="$1" database="$2"
@@ -147,12 +137,14 @@ migrate() {
     fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
 }
 
-# The spend of the earlier attempts of the hydrate $1: the spend of each
+# The spend of the earlier attempts of the hydrate of $1 (the twin, its
+# context repo and SHA), on each volume: the spend of each
 # attempt (hydrate.json), or its full cap when it stopped with no record.
 hydrate_spent() {
   local total=0 dir
   for dir in "$state"/hydrate/*/; do
-    [ "$(cat "$dir/target" 2>/dev/null)" = "$1" ] || continue
+    # The twin, its context repo and SHA: a new volume does not reset the cap.
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
     total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
   done
   echo "$total"
@@ -161,7 +153,7 @@ hydrate_spent() {
 hydrate() {
   local twin="$1" target="$2" source="$3" sha="$4" org="$5" workspace="$6" name="$7"
   local cap out
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$target")) * 100) / 100")"
+  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$twin $source $sha")) * 100) / 100")"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   out="$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)"
@@ -185,12 +177,34 @@ hydrate() {
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
 }
 
+# The repositories of the Workspace of org $1 in codesearch: "SERVED TOTAL
+# ISSUES", where SERVED repositories serve the commit that their git source
+# pins, and ISSUES of them have no full SCIP index (complete_with_issues).
+indexed() {
+  psql_owner -d ctxpipe -F ' ' -c "select count(*) filter (where r.last_ingested_hash = s.scope->>'commit'), count(*),
+      count(*) filter (where r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues')
+    from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
+    where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'"
+}
+
+# Index the repositories of the Workspace at their pins in codesearch, with
+# only the codesearch steps of an ingestion (index-repos.ts): no model call.
+# `--rebuild` indexes each repository again, also one that serves its pin.
+index_repos() {
+  local org="$1" workspace="$2" rebuild="${3:-}" log
+  log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
+  echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
+  local started=$SECONDS status=0
+  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+    OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
+    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $rebuild >"$log" 2>&1 || status=$?
+  [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
+  echo "stack.sh: indexed in $((SECONDS - started)) s" >&2
+}
+
 up() {
   local twin="${1:-$default_twin}"
-  mkdir -p "$state/git"
-  # The stores and the hydrate need no token; status fails until it is there.
-  otlp_check
-  [ -z "$otlp_error" ] || echo "stack.sh: $otlp_error" >&2
+  mkdir -p "$state/git" "$state/otel"
   local source sha org workspace name
   source="$(twin_value "$twin" t.context.repo)"
   sha="$(twin_value "$twin" t.workspaceSha)"
@@ -209,12 +223,27 @@ up() {
     fail "$source has no commit $sha (workspaceSha of $twin in arms.json)"
 
   compose up --detach --build --wait postgres clickhouse git otel >&2
+  # Codesearch is built from this checkout only when its image is missing:
+  # its indexes stay valid for each checkout.
+  compose up --detach --wait codesearch >&2
 
   # Only a hydrate migrates the hydrated database, with the checkout of this
   # script: a later `up` from a branch does not change it.
-  local target="$twin $source $sha $(volume_id)"
+  local target="$twin $source $sha $(hydrate_volumes)"
   [ "$(state_get hydrated)" = "$target" ] ||
     hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
+
+  # A repository that serves its pin already is not indexed again, unless
+  # codesearch or Postgres has a new volume since the last index, or it has
+  # a gap in its SCIP index (then each up tries again).
+  local served total gaps
+  read -r served total gaps <<<"$(indexed "$org" "$workspace")"
+  if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
+    index_repos "$org" "$workspace" --rebuild
+  elif [ "$served" != "$total" ] || [ "${gaps:-0}" != 0 ]; then
+    index_repos "$org" "$workspace"
+  fi
+  state_set indexed "$org $(index_volumes)"
 
   # The org key of the CTX arm on this stack, in the login keychain item
   # orgbench-local-api-key. mint-key.ts writes it to a file of mode 0600,
@@ -238,16 +267,19 @@ status() {
   org="$(twin_value "$twin" t.ctxOrg)"
   workspace="$(twin_value "$twin" t.ctxWorkspace)"
   local fix="run: apps/backend/evals/bench/stack.sh up $twin"
-  otlp_check
-  [ -z "$otlp_error" ] || fail "$otlp_error"
   running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
-  [ "$running" = "clickhouse git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
-  [ "$(state_get hydrated)" = "$twin $source $sha $(volume_id)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
+  [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
+  [ "$(state_get hydrated)" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d ctxpipe -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
+  local repos indexed_repos total issues
+  read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
+  repos="$indexed_repos of $total repositories serve their pin in codesearch (${issues:-0} with no full SCIP index)"
+  [ "$indexed_repos" = "$total" ] && [ "$(state_get indexed)" = "$org $(index_volumes)" ] ||
+    fail "$repos, indexed for the volumes $(state_get indexed | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
   { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
-  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
+  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; $repos; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
 }
 
 # The slot of a backend: the options `--name NAME --port PORT` of a build of a
@@ -300,6 +332,14 @@ backend_start() {
   local checkout
   checkout="$(cd "${1:?stack.sh backend start CHECKOUT}" && pwd)"
   [ -d "$checkout/apps/backend/node_modules" ] || fail "$checkout has no node_modules: run pnpm install there"
+  # The secret scrubber of the backend is the converter of the checkout
+  # (ADR-072): the server does not start without it. Cargo reuses an earlier
+  # build, and builds with the Rust of the pin (rust-toolchain.toml), with
+  # only PATH and HOME, as `pnpm checks:prepare converter` does.
+  if [ -d "$checkout/apps/backend/converter" ]; then
+    backend_env "$checkout/apps/backend/converter" -- cargo build --release --locked >"$state/converter.log" 2>&1 ||
+      fail "the converter of $checkout did not build: $state/converter.log"
+  fi
   mkdir -p "$state"
   # One backend at a time: the lock is the pid file, made with noclobber.
   if ! (set -o noclobber && echo "$$" >"$b_pid_file") 2>/dev/null; then
@@ -311,18 +351,20 @@ backend_start() {
   # A server that this script did not start must not answer for the checkout.
   ! curl -s -o /dev/null "http://127.0.0.1:$b_port/.status" ||
     fail "a server that this script did not start listens on port $b_port; stop it first"
-  otlp_id=unset otlp_secret=unset
   # Each backend reads a fresh copy of the hydrated database, with the
   # migrations of its checkout: a migration of a branch never reaches the
-  # copy of the next one.
-  psql_owner -d postgres -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
+  # copy of the next one. A copy needs a template with no session: codesearch
+  # keeps its idle sessions to the hydrated database, and opens them again
+  # at its next query.
+  psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'ctxpipe' and pid <> pg_backend_pid()" \
+    -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
   : >"$state/migrate.log"
   migrate "$checkout" "$b_db"
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
   backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
-    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" \
+    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
     AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
@@ -396,7 +438,6 @@ case "${1:-}" in
       b_pid_file="$file"
       backend_stop
     done
-    otlp_id=unset otlp_secret=unset
     compose --profile hydrate down >&2
     ;;
   *) fail "usage: stack.sh up|status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | down" ;;

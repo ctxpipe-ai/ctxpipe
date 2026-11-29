@@ -25,7 +25,9 @@ of the two sidecars):
                         key of the bench stack (the keychain item orgbench-local-api-key). Only the MCP proxy gets it.
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
-                        the recorder reads the server spans of the CTX arm from HyperDX
+                        the recorder reads the server spans of the CTX arm from HyperDX;
+                        not needed for the bench stack (--telemetry-env local-bench),
+                        whose spans are files on this host
 """
 
 import argparse
@@ -268,7 +270,7 @@ def main():
     parser.add_argument("--arms", help="comma-separated arms (default: the tier, else b1plus,ctx,oracle)")
     parser.add_argument("--trials", type=int, help="trials of each arm (default: the tier, else 1; ORACLE: 1)")
     parser.add_argument("--mcp-url", default="https://app.ctxpipe.ai/mcp", help="the MCP of the CTX arm with no --candidate (D4: production)")
-    parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans")
+    parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans (local-bench: the span files of the bench stack)")
     parser.add_argument("--candidate", action="append", default=[], metavar="REF", help="a generation: a candidate build (a git ref) against the kept build on the bench stack; give it once for each candidate")
     parser.add_argument("--kept", default="origin/main", metavar="REF", help="the kept build of a generation (default: origin/main)")
     parser.add_argument("--no-tool-search-arm", action="store_true", help="a generation also runs the diagnostic arm: the kept build with Claude Code tool search off")

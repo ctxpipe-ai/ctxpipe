@@ -1,6 +1,5 @@
 import assert from "node:assert/strict"
-import { spawn, spawnSync } from "node:child_process"
-import { once } from "node:events"
+import { spawnSync } from "node:child_process"
 import {
   existsSync,
   mkdirSync,
@@ -467,9 +466,10 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
 
 // A stand-in for `harbor run --config FILE --yes`: it starts no container
 // and makes no model call. It writes the files of a run that record.py reads,
-// and logs the keys that it got from run.py.
+// with the span of the tool call and a later log record in the span files of
+// the bench stack, and logs the keys that it got from run.py.
 const standInHarbor = `#!/usr/bin/env python3
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
 trial = Path(config["jobs_dir"]) / config["job_name"] / "trial-1"
@@ -484,24 +484,18 @@ result = {"type": "result", "subtype": "success", "is_error": False, "num_turns"
 for name, body in (("MODEL_GATEWAY_OUT", {"usd": 0.0, "requests": 0, "refused": 0}), ("MCP_PROXY_OUT", {"toolCalls": 1, "toolCallsAnswered": 1, "statuses": {"200": 1}})):
     Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
     (Path(os.environ[name]) / ("spend.json" if name == "MODEL_GATEWAY_OUT" else "calls.json")).write_text(json.dumps(body))
+span = {"traceId": "a" * 32, "name": "mcp.tool search_knowledge", "attributes": [{"key": "ctxpipe.mcp.conversation.id", "value": {"stringValue": config["job_name"]}}, {"key": "ctxpipe.mcp.tool", "value": {"stringValue": "search_knowledge"}}]}
+otel = Path(os.environ["HOME"]) / ".cache" / "ctxpipe-bench" / "stack" / "otel"
+otel.mkdir(parents=True, exist_ok=True)
+with open(otel / "traces.jsonl", "a") as spans:
+    spans.write(json.dumps({"resourceSpans": [{"scopeSpans": [{"spans": [span]}]}]}) + "\\n")
+# The log of the snapshot request that run.py sends after the run: the
+# recorder waits for a log record after the end of the run.
+with open(otel / "logs.jsonl", "a") as logs:
+    logs.write(json.dumps({"resourceLogs": [{"resource": {"attributes": [{"key": "service.name", "value": {"stringValue": "backend"}}, {"key": "deployment.environment", "value": {"stringValue": "local-bench"}}]}, "scopeLogs": [{"logRecords": [{"timeUnixNano": str(int((time.time() + 60) * 1e9)), "attributes": []}]}]}]}) + "\\n")
 keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
 with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
     log.write(json.dumps(keys) + "\\n")
-`
-
-// A stand-in for the HyperDX MCP, in its own process (the test runs the
-// check synchronously): one span for each run, and no fallback log.
-const standInHyperdx = `
-const reply = (value) => JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(value) }] } })
-const row = { toolSpans: 1, tools: ["search_knowledge"], errors: [], jevCalls: 0, clickhouseSpans: 0, modelCostUsd: 0, fallbackLogs: 0 }
-require("node:http").createServer((request, response) => {
-  let body = ""
-  request.on("data", (part) => (body += part))
-  request.on("end", () => {
-    const tool = JSON.parse(body).params.name
-    response.end(reply(tool === "clickstack_list_sources" ? { connections: [{ id: "c" }] } : { result: { data: [row] } }))
-  })
-}).listen(0, "127.0.0.1", function () { console.log(this.address().port) })
 `
 
 // A stand-in for uv: it logs its arguments and changes no Python.
@@ -510,27 +504,31 @@ echo "$*" >> "$HOME/uv.log"
 `
 
 // Stand-ins for the environment of the bench stack (stack.sh): Docker, the
-// login keychain, curl and Bun. Each logs its arguments. Docker answers for a
-// stack that is up and hydrated (STACK_DOWN: one that is not), curl for an
-// OTLP token that otel.ctxpipe.dev takes, and Bun runs no migration and
-// serves no request: its server only marks itself up until it stops.
+// login keychain, curl, Cargo and Bun. Each logs its arguments. Docker answers for a
+// stack that is up, hydrated and indexed (STACK_DOWN: one that is not), and
+// Bun runs no migration and serves no request: its server only marks itself
+// up until it stops.
 const standInStackTools = {
   docker: `#!/bin/sh
 echo "$*" >> "$HOME/docker.log"
 case "$*" in
-  *" ps "*) [ -n "$STACK_DOWN" ] || printf 'postgres\\nclickhouse\\ngit\\notel\\n' ;;
+  *" ps "*) [ -n "$STACK_DOWN" ] || printf 'postgres\\nclickhouse\\ncodesearch\\ngit\\notel\\n' ;;
   "volume inspect"*) echo volume-1 ;;
   *"select last_sha"*) echo "$STACK_SHA" ;;
+  *last_ingested_hash*) echo "8 8 0" ;;
 esac
 `,
   security: `#!/bin/sh
-echo "keychain-value"
+case "$*" in
+  *orgbench-local-api-key*) echo "org-key-of-the-stack" ;;
+  *) echo "keychain-value" ;;
+esac
 `,
   curl: `#!/bin/sh
-case "$*" in
-  *otel.ctxpipe.dev*) cat >/dev/null; printf 200 ;;
-  *) [ -f "$HOME/backend-up" ] ;;
-esac
+[ -f "$HOME/backend-up" ]
+`,
+  cargo: `#!/bin/sh
+echo "$PWD $*" >> "$HOME/cargo.log"
 `,
   bun: `#!/bin/sh
 case "$*" in
@@ -546,25 +544,21 @@ esac
 
 test("the OrgBench smoke check runs the smoke tier on the bench stack when the tool surface has no verdict, and reads the verdict otherwise", async () => {
   const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
-  const hyperdx = spawn(process.execPath, ["-e", standInHyperdx], {
-    stdio: ["ignore", "pipe", "inherit"],
-  })
-  const [port] = await once(hyperdx.stdout, "data")
   const tools = join(home, "tools")
   mkdirSync(tools)
   writeFileSync(join(tools, "uv"), standInUv, { mode: 0o755 })
   for (const [name, body] of Object.entries(standInStackTools))
     writeFileSync(join(tools, name), body, { mode: 0o755 })
   const bench = join(home, ".cache", "ctxpipe-bench")
-  // The bench stack holds the twin of the smoke tier and the org key of its
-  // volume (stack.sh up wrote this state).
+  // The bench stack holds the twin of the smoke tier, the org key of its
+  // volume, and the code index of its volumes (stack.sh up wrote this state).
   const twin = JSON.parse(
     readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
   ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
   writeFileSync(
     join(bench, "stack", "state"),
-    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1\nkey=${twin.ctxOrg} volume-1\n`,
+    `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
   )
   // The Harbor environment of the host: a Python 3.11 or newer, and the
   // stand-in harbor next to it (run.py starts the harbor of its Python).
@@ -597,15 +591,15 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
           ...env,
           HOME: home,
           PATH: `${tools}:${env.PATH}`,
-          HYPERDX_MCP_URL: `http://127.0.0.1:${String(port).trim()}/api/mcp`,
-          HYPERDX_ACCESS_KEY: "hyperdx-key",
-          HYPERDX_CF_ACCESS_CLIENT_ID: "hyperdx-id",
-          HYPERDX_CF_ACCESS_CLIENT_SECRET: "hyperdx-secret",
+          // No HyperDX value: the recorder reads the spans of the stack
+          // from its span files.
           STACK_SHA: twin.workspaceSha,
           // The keys of the host, and the model endpoint: nothing listens on
           // port 9, so no model request leaves the host.
           MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
-          ORGBENCH_API_KEY: "org-key-of-the-stack",
+          // A variable of the host with the production bench key: the check
+          // reads only the keychain item of the stack.
+          ORGBENCH_API_KEY: "production-bench-key",
           ORGBENCH_MODEL_BASE_URL: "http://127.0.0.1:9",
           ...extra,
         },
@@ -634,11 +628,6 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     assert.equal(inCi.origin, "prerequisite")
     assert.match(inCi.message, /CI does not run the smoke tier/)
     assert.deepEqual(harborRuns(), [])
-    // On a host without the HyperDX values, the check stops before a run:
-    // without the server spans, each run is invalid.
-    const [noSpans] = records(run({ HYPERDX_ACCESS_KEY: "" }))
-    assert.equal(noSpans.origin, "prerequisite")
-    assert.match(noSpans.message, /needs HYPERDX_ACCESS_KEY/)
     // A bench stack that is not up fails the prerequisite with the command
     // that starts it, and nothing runs.
     const [stackDown] = records(run({ STACK_DOWN: "1" }))
@@ -673,6 +662,11 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
       "stopped",
     ])
     assert.ok(!existsSync(join(home, "backend-up")))
+    // The backend got the converter of its checkout: its secret scrubber.
+    assert.equal(
+      readFileSync(join(home, "cargo.log"), "utf8"),
+      `${join(root, "apps/backend/converter")} build --release --locked\n`,
+    )
     const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
     assert.equal(verdict.pass, true)
     assert.equal(verdict.numbers.tasksWithZeroMcpCalls, 0)
@@ -710,7 +704,6 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     assert.equal(servers().length, 2)
     assert.ok(!existsSync(join(bench, "smoke", `${surface.hash}.lock`)))
   } finally {
-    hyperdx.kill()
     rmSync(home, { recursive: true, force: true })
   }
 })
