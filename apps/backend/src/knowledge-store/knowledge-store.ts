@@ -1942,15 +1942,16 @@ async function search(
   // all of them: a filter in each branch evaluated the tree view again for
   // each term (CTX-1576). Only the parameter names go into the SQL text.
   const termCap = 1000
+  const termChunks = uniqueTerms
+    .map(
+      (_, i) => `SELECT {term${i}:String} AS word,
+        workspace_id, doc_key, version, ordinal
+      FROM chunks
+      WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+    )
+    .join(" UNION ALL ")
   const termMatches = `SELECT word, workspace_id, doc_key, version, ordinal
-    FROM (${uniqueTerms
-      .map(
-        (_, i) => `SELECT {term${i}:String} AS word,
-          workspace_id, doc_key, version, ordinal
-        FROM chunks
-        WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-      )
-      .join(" UNION ALL ")})
+    FROM (${termChunks})
     WHERE ${inSearchable}
     ORDER BY word, cityHash64(workspace_id, doc_key, version, ordinal)
     LIMIT ${termCap} BY word`
@@ -1960,26 +1961,14 @@ async function search(
   // does not change a weight. The branches of the terms read only the text
   // index and the sort key, and the filter on the view applies one time to
   // all of them, as in `termMatches`. Each term gets a row, also a term
-  // that no active chunk has: its title boost needs its weight. On 1
-  // million chunks (knowledgeSearchBenchmark), the filter on the view made
-  // the lexical query about 2 times slower (p50 124 ms to 250-280 ms),
-  // mostly for N: it reads the key of each chunk. FINAL and argMax do not
-  // apply: `chunks` is a plain MergeTree, and a file version is a hash,
-  // not an order.
+  // that no active chunk has: its title boost needs its weight.
   const inActive = inView(active)
   const termWeights = `SELECT word, found,
       log(1 + (total - found + 0.5) / (found + 0.5)) AS idf
     FROM (SELECT arrayJoin({queryTerms:Array(String)}) AS word) AS words
     LEFT JOIN (
       SELECT word, count() AS found
-      FROM (${uniqueTerms
-        .map(
-          (_, i) => `SELECT {term${i}:String} AS word,
-            workspace_id, doc_key, version
-          FROM chunks
-          WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-        )
-        .join(" UNION ALL ")})
+      FROM (${termChunks})
       WHERE ${inActive}
       GROUP BY word
     ) AS counts USING (word)
