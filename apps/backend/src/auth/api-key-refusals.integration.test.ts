@@ -2,16 +2,26 @@ import { eq } from "drizzle-orm"
 import { initLogger } from "evlog"
 import { evlog } from "evlog/hono"
 import { Hono } from "hono"
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  beforeEach,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../test/db.js"
 import { recordSpans } from "../../test/spans.js"
 import type { AppEnv } from "../app/env.js"
 import { parseEnv } from "../config/env.js"
 import { getSystemDb } from "../db/client.js"
+import { apiKeyRequestWindows } from "../db/schema/api_key_request_windows.js"
 import { apikeys } from "../db/schema/auth.js"
 import { backendOtelMiddleware } from "../observability/http.js"
 import { contextStorage } from "../test/hono-test-logger.js"
+import { API_KEY_RATE_LIMIT } from "./api-key-rate-limit.js"
 import { getAuth } from "./config.js"
 import {
   requireAuth,
@@ -161,20 +171,47 @@ describe("API key refusal events (Postgres)", () => {
     expect(exported).not.toContain(secret)
   }
 
-  /** A new personal key whose expiry date is in the past. */
-  async function expiredPersonalKey() {
+  /** A new personal key of the seeded user. */
+  async function newPersonalKey(name: string) {
     const created = await getAuth().api.createApiKey({
-      body: { name: "refusal-test-personal" },
+      body: { name },
       headers: new Headers({
         origin: process.env.AUTH_BASE_URL ?? "http://localhost:3000",
         cookie: s().cookie,
       }),
     })
+    return { id: created.id, key: created.key }
+  }
+
+  /** A new personal key whose expiry date is in the past. */
+  async function expiredPersonalKey() {
+    const created = await newPersonalKey("refusal-test-personal")
     await getSystemDb()
       .update(apikeys)
       .set({ expiresAt: new Date(Date.now() - 60_000) })
       .where(eq(apikeys.id, created.id))
     return created.key
+  }
+
+  /** Use all requests of the hourly window of a key, from now. */
+  async function fillWindow(apiKeyId: string) {
+    await getSystemDb().insert(apiKeyRequestWindows).values({
+      apiKeyId,
+      windowStart: new Date(),
+      requestCount: API_KEY_RATE_LIMIT.maxRequests,
+    })
+  }
+
+  /** The columns that a Better Auth check of a key writes. */
+  async function keyRow(id: string) {
+    const [row] = await getSystemDb()
+      .select({
+        lastRequest: apikeys.lastRequest,
+        updatedAt: apikeys.updatedAt,
+      })
+      .from(apikeys)
+      .where(eq(apikeys.id, id))
+    return row
   }
 
   /** A new org key, so that a test can break it without the shared seed key. */
@@ -247,10 +284,7 @@ describe("API key refusal events (Postgres)", () => {
 
   it("logs the reason rate_limited with the id of the key", async () => {
     const created = await newOrgKey()
-    await getSystemDb()
-      .update(apikeys)
-      .set({ requestCount: 1_000_000, lastRequest: new Date() })
-      .where(eq(apikeys.id, created.id))
+    await fillWindow(created.id)
 
     const response = await mcp(created.key)
 
@@ -266,6 +300,61 @@ describe("API key refusal events (Postgres)", () => {
       "ctxpipe.auth.refusal_reason": "rate_limited",
     })
     noSecretAnywhere(created.key)
+
+    // The key gets in again when the hour of its window ends.
+    vi.useFakeTimers({ toFake: ["Date"] })
+    try {
+      vi.setSystemTime(Date.now() + API_KEY_RATE_LIMIT.windowMs)
+      expect((await mcp(created.key)).status).toBe(200)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it("gives 429 to a personal key at its hourly limit on /mcp", async () => {
+    const created = await newPersonalKey("refusal-test-limited")
+    await fillWindow(created.id)
+
+    const refused = await mcp(created.key)
+    expect(refused.status).toBe(429)
+    expect(Number(refused.headers.get("retry-after"))).toBe(3600)
+    expect(refusalEvent()).toMatchObject({
+      "ctxpipe.auth.refusal_reason": "rate_limited",
+      "ctxpipe.api_key.id": created.id,
+    })
+
+    noSecretAnywhere(created.key)
+  })
+
+  it("refuses a key at its limit on the Better Auth get-session endpoint before the key check writes the row", async () => {
+    const created = await newPersonalKey("refusal-test-get-session")
+    await fillWindow(created.id)
+    const before = await keyRow(created.id)
+
+    const response = await getAuth().handler(
+      new Request(
+        new URL(
+          "/.auth/api/v1/auth/get-session",
+          process.env.AUTH_BASE_URL ?? "http://localhost:3000",
+        ),
+        { headers: { "x-api-key": created.key } },
+      ),
+    )
+
+    expect(response.status).toBe(429)
+    expect(await keyRow(created.id)).toEqual(before)
+  })
+
+  it("accepts a key that the Better Auth limiter counted past its limit", async () => {
+    // The Better Auth limiter refused this row until the key was idle for an
+    // hour. Its count no longer refuses a request.
+    const created = await newOrgKey()
+    await getSystemDb()
+      .update(apikeys)
+      .set({ requestCount: 1_000_000, lastRequest: new Date() })
+      .where(eq(apikeys.id, created.id))
+
+    expect((await mcp(created.key)).status).toBe(200)
   })
 
   it("logs the reason expired for an expired personal key on REST", async () => {
@@ -371,10 +460,7 @@ describe("API key refusal events (Postgres)", () => {
     noSecretAnywhere(expired.key)
 
     const limited = await newOrgKey()
-    await getSystemDb()
-      .update(apikeys)
-      .set({ requestCount: 1_000_000, lastRequest: new Date() })
-      .where(eq(apikeys.id, limited.id))
+    await fillWindow(limited.id)
     events.length = 0
     const limitedResponse = await mcpBearer(limited.key)
     expect(limitedResponse.status).toBe(429)

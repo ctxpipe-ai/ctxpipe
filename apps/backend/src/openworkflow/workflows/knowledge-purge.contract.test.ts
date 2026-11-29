@@ -135,6 +135,7 @@ async function seed(scope: KnowledgeScope): Promise<void> {
         path: "kept.md",
         status: "active",
         kind: "note",
+        chunks: 1,
         observedAt,
         createdAt: null,
         updatedAt: null,

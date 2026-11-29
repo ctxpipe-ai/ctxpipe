@@ -146,6 +146,7 @@ const entryOf = (rows: DocumentRows, version: string): TreeEntry => ({
   path: rows.document.path,
   status: "active",
   kind: rows.document.kind,
+  chunks: rows.chunks.length,
   observedAt: rows.document.observedAt,
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   updatedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -293,6 +294,7 @@ describe("KnowledgeStore", () => {
       "0011_tree_overlays.sql",
       "0012_document_source_time.sql",
       "0013_document_times.sql",
+      "0014_chunk_counts.sql",
     ])
   })
 
@@ -1209,6 +1211,7 @@ describe("users and mutations", () => {
       expect(found.get("doc.md\0v1")).toEqual({
         status: "active",
         kind: "note",
+        chunks: 2,
         observedAt,
         createdAt: null,
         updatedAt: null,

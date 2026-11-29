@@ -63,12 +63,13 @@ export async function writePlaneDocuments(
     scope,
     branch,
     treeVersion,
-    versions.map(({ document, version }) => ({
+    versions.map(({ document, version, chunks }) => ({
       docKey: document.docKey,
       version,
       path: document.path,
       status: "active",
       kind: document.kind,
+      chunks: chunks.length,
       observedAt: document.observedAt,
       createdAt: document.createdAt,
       updatedAt: document.updatedAt,
