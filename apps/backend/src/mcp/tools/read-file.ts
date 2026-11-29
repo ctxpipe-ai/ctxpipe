@@ -334,7 +334,8 @@ function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
     ...fields.filter((entry) => !isScalar(entry)),
   ]) {
     const next = { ...fitted, [key]: value }
-    if (!fits({ ...next, moreFields: fields.length })) continue
+    // The count when this field shows and each field after it does not.
+    if (!fits({ ...next, moreFields: fields.length - added - 1 })) continue
     fitted = next
     added += 1
   }
