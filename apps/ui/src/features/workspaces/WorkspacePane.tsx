@@ -734,8 +734,10 @@ function PaneIcon(props: { icon: ReactNode; busy?: boolean; title?: string }) {
     >
       {props.icon}
       {props.busy ? (
+        // The dot sits on the corner of the glyph, which is inside the
+        // padding that the tab box gives the icon slot.
         <span
-          className="ctx-indexing-dot absolute -top-0.5 -right-0.5"
+          className="ctx-indexing-dot absolute top-[calc((1lh-1.6cap)/2-0.125rem)] right-[calc((1lh-1.6cap)/2-0.125rem)]"
           aria-hidden
         />
       ) : null}

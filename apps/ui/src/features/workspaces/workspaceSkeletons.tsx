@@ -141,8 +141,11 @@ export function WorkspaceSurfaceSkeleton(props: { paneOpen: boolean }) {
                 key={index}
                 className={workspaceChromeIconTabClassName(selected)}
               >
-                {/* The bone takes the place of the tab icon. */}
-                <Skeleton data-slot="icon" />
+                {/* The bone takes the place of the tab icon and fills the
+                    glyph box of the icon slot. */}
+                <span data-slot="icon">
+                  <Skeleton className="block size-full" />
+                </span>
               </div>
             ))}
           </div>

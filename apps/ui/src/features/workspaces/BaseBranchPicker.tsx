@@ -87,7 +87,7 @@ export function BaseBranchPicker(props: {
         <SelectValue className="min-w-0">
           {() => <BranchName name={value} className="font-sans" />}
         </SelectValue>
-        <IconChevronDown aria-hidden stroke={1.75} />
+        <IconChevronDown aria-hidden stroke={2} />
       </Button>
       <span id={descriptionId} className="sr-only">
         The conversation starts from this branch, and its pull request targets

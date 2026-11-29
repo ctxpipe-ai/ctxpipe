@@ -154,6 +154,20 @@ export const IconOnly = meta.story({
     expect(boxes.map((box) => box.height)).toEqual([36, 36, 30, 30])
     // The padding uses the cap height, so the width can have a fraction.
     for (const box of boxes) expect(box.width).toBeCloseTo(box.height, 1)
+    // The icon slot is one line high (20px and 16px). Its padding makes the
+    // glyph box 1.6cap of Geist: about 15.9px and 13.6px.
+    const glyphs = Array.from(
+      canvasElement.querySelectorAll("button > svg"),
+    ).map((svg) => {
+      const style = getComputedStyle(svg)
+      return (
+        Number.parseFloat(style.height) -
+        2 * Number.parseFloat(style.paddingTop)
+      )
+    })
+    expect(glyphs).toHaveLength(4)
+    for (const [index, glyph] of glyphs.entries())
+      expect(glyph).toBeCloseTo(index < 2 ? 15.9 : 13.6, 0)
   },
 })
 
