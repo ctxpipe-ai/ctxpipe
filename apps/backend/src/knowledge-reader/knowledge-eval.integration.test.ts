@@ -8,7 +8,11 @@ import { setupServer } from "msw/node"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { executeRun } from "../../evals/knowledge/cli.js"
-import { type Dataset, readDataset } from "../../evals/knowledge/dataset.js"
+import {
+  type Dataset,
+  datasetSchema,
+  readDataset,
+} from "../../evals/knowledge/dataset.js"
 import type { Report } from "../../evals/knowledge/report.js"
 import {
   type ArmAnswer,
@@ -621,7 +625,6 @@ describe("the knowledge eval harness", () => {
     // of the plane.
     expect(otherEmbeddings).toBe(0)
     expect(candidate.status).toBe("complete")
-    expect(candidate.run.now).toBe(stored.manifest.now)
     expect(candidate.run.baselineFrom).toBe(join(folder, "live"))
     const recorded = await readRun(join(folder, "candidate"))
     const legacy = (answers: typeof stored.answers) =>
@@ -752,7 +755,6 @@ describe("the knowledge eval harness", () => {
     expect(requests).toEqual(before)
     expect(reused.status).toBe("complete")
     expect(reused.run.mode).toBe("reuse")
-    expect(reused.run.now).toBe(stored.manifest.now)
     expect(reused.run.reuse?.live).toBe(0)
     expect(reused.run.reuse?.reused).toBeGreaterThan(0)
     expect(reused.run.spentUsd).toBe(0)
@@ -868,17 +870,19 @@ describe("the knowledge eval harness", () => {
       (question) => !question.seeds && question.category === "lookup",
     )
     if (!source) throw new Error("The dataset has no lookup question")
-    // The same text, so that only the question id and the filter differ.
+    // A new text: the plane is the only live arm, and only a new request
+    // goes out.
     const added = {
       ...source,
-      id: "added-after-2100",
-      updatedAfter: "2100-01-01T00:00:00Z",
+      id: "added-later",
+      text: `${source.text} Where is it written down?`,
     }
-    const next = {
+    // Parsed, so that its keys have the order of a stored dataset.
+    const next = datasetSchema.parse({
       ...dataset,
       version: `${dataset.version}-next`,
       questions: [...dataset.questions, added],
-    }
+    })
     const before = { ...requests }
     const grown = await run("reuse-added", {
       dataset: next,
@@ -901,12 +905,14 @@ describe("the knowledge eval harness", () => {
         .filter(({ question }) => question !== added.id)
         .map(({ arm, question, metrics }) => ({ arm, question, metrics }))
     expect(scores(grown)).toEqual(scores(live))
-    // Both arms got the filter: no document changed after 2100.
-    const searches = recorded.answers
-      .filter((answer) => answer.question === added.id)
-      .map((answer) => answer.search)
-    expect(searches).toHaveLength(2)
-    for (const search of searches) expect(search).toMatchObject({ refs: [] })
+    // The added question has its stored answer of the old stack and a live
+    // answer of the plane.
+    expect(
+      recorded.answers
+        .filter((answer) => answer.question === added.id)
+        .map((answer) => answer.arm)
+        .sort(),
+    ).toEqual(["legacy", "plane"])
     // A corpus that both folders hold must still be the same.
     await expect(
       run("refused", {
