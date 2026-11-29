@@ -483,6 +483,8 @@ async function ask(
     const { page } = searchKnowledgePage({
       query: question.text,
       hits: result.hits,
+      org: target.org.slug,
+      query: question.text,
       workspaces: [{ ...target.workspace, served: target.served }],
       skipped: [],
       partialReason: result.partialReason,

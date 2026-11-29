@@ -1,7 +1,9 @@
 import { z } from "zod"
 
-import type { KnowledgeHit } from "../../domain/workspaces/knowledge-search.js"
-import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
+import {
+  type SearchHit,
+  selectKnowledgeReader,
+} from "../../knowledge-reader/knowledge-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
@@ -51,7 +53,47 @@ const hitSchema = z.object({
     .describe(
       "The heading path of the chunk, then its text around the words of the query.",
     ),
+  linked: z
+    .object({
+      documents: z.array(
+        z.object({
+          ref: z.string(),
+          title: z.string().nullable(),
+          predicate: z.string(),
+          direction: z
+            .enum(["out", "in"])
+            .describe(
+              "out: the hit states the relation. in: the linked document states it.",
+            ),
+        }),
+      ),
+      expand: z
+        .string()
+        .describe("The get_related call that walks on from the hit."),
+    })
+    .optional()
+    .describe(
+      "Only on the first hits: the documents that one relation links to the hit and that are relevant to the query (issues, pull requests, chat topics, tests, callers), best first.",
+    ),
 })
+
+/** The `get_related` call that walks on from a hit, as one line. */
+function expandCall(input: {
+  org: string
+  workspace: string
+  ref: string
+  query: string
+  branch?: string
+}): string {
+  const args = {
+    org: input.org,
+    workspace: input.workspace,
+    ...(input.branch === undefined ? {} : { branch: input.branch }),
+    seeds: [input.ref],
+    query: input.query,
+  }
+  return `get_related(${JSON.stringify(args)})`
+}
 
 /**
  * The snippet of a hit: the context line of its chunk, a blank line, then
@@ -61,7 +103,7 @@ const hitSchema = z.object({
  * keeps that form, so that the eval checks read its context line. With a
  * heading path, the context line leaves out the title: the hit gives it.
  */
-function hitSnippet(hit: KnowledgeHit, words: readonly string[]): string {
+function hitSnippet(hit: SearchHit, words: readonly string[]): string {
   const width = 360
   const split = hit.text.indexOf("\n\n")
   const line = split > 0 ? hit.text.slice(0, split) : ""
@@ -104,9 +146,15 @@ export const SEARCH_PAGE_LIMIT = 5
  * function too.
  */
 export function searchKnowledgePage(input: {
-  /** The query: the snippet of each hit is the text around its words. */
+  hits: readonly SearchHit[]
+  /**
+   * The org slug, query and branch of the call. The snippet of each hit is
+   * the text around the words of the query; the `expand` call of a hit
+   * names all three.
+   */
+  org: string
   query: string
-  hits: readonly KnowledgeHit[]
+  branch?: string
   workspaces: readonly {
     id: string
     slug: string
@@ -139,6 +187,25 @@ export function searchKnowledgePage(input: {
       score: Number(hit.score.toPrecision(2)),
       claims: claimSummary(hit.claims) ?? null,
       snippet: hitSnippet(hit, words),
+      ...(hit.linked?.length
+        ? {
+            linked: {
+              documents: hit.linked.map((link) => ({
+                ref: link.path,
+                title: link.title && truncateText(link.title, 100),
+                predicate: link.predicate,
+                direction: link.direction,
+              })),
+              expand: expandCall({
+                org: input.org,
+                workspace: workspace.slug,
+                ref: hit.path,
+                query: input.query,
+                branch: input.branch,
+              }),
+            },
+          }
+        : {}),
     }
   })
   // The provenance is once for each Workspace with a hit: the reader serves
@@ -250,7 +317,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref and its lines, and the served branch@sha of each Workspace once. A noRelevantMatch line says when no hit is likely to answer; the hits stay. Send independent calls in parallel.",
+    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref and its lines, and the served branch@sha of each Workspace once. On the knowledge plane, the first hits also give their linked documents: the issues, pull requests, chat topics, tests and callers that one relation links to the hit and that are relevant to the query, with the get_related call that walks on. Read them before you decide that a hit is the full answer. A noRelevantMatch line says when no hit is likely to answer; the hits stay. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
@@ -372,6 +439,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ? new Date(input.updatedAfter)
               : undefined,
             limit: 50,
+            // Only the first page shows the first hits.
+            linked: input.cursor === undefined,
           })
     const { cursor, ...parameters } = input
     const binding = {
@@ -429,6 +498,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
               skipped,
             })
           : undefined,
+      org: org.slug,
+      branch: input.branch,
       offset,
       limit: input.limit,
     })

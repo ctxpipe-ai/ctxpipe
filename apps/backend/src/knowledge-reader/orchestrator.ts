@@ -92,6 +92,18 @@ export const ORCHESTRATOR_DEFAULTS = {
    * 0.8 or more is "yes" (CTX-1684).
    */
   scopedAt: 0.8,
+  /**
+   * The linked context of `search_knowledge` (CTX-1665): the first
+   * `linkedHits` hits each get at most `linkedPerHit` linked documents from
+   * one layer of the walk, which follows at most `linkedFanOut` relations of
+   * each hit. Thus Jev judges at most 24 candidates: one call. The walk ends
+   * `linkedBudgetMs` after it starts, or at the end of the search budget;
+   * then no hit has linked documents.
+   */
+  linkedHits: 3,
+  linkedPerHit: 3,
+  linkedFanOut: 8,
+  linkedBudgetMs: 2_000,
 }
 
 /**
@@ -312,6 +324,11 @@ export async function traverse(input: {
   intent: string
   vector: number[]
   seeds: readonly JudgeInput[]
+  /**
+   * The judgments of the seeds, in their order, when the caller has them
+   * already: then no Jev call judges the seeds again.
+   */
+  seedJudgments?: readonly Judgment[]
   /** The relations of the seeds (`readFrontier`). */
   seedRelations: Promise<FrontierRelation[]>
   /**
@@ -345,11 +362,10 @@ export async function traverse(input: {
     depth: 0,
     parent: null,
   }))
-  const seedJudge = judge(
-    input.seeds,
-    input.question,
-    input.intent,
-    deadline,
+  const seedJudge = (
+    input.seedJudgments
+      ? Promise.resolve(input.seedJudgments)
+      : judge(input.seeds, input.question, input.intent, deadline)
   ).then((judged) => {
     seeds.forEach((seed, index) => {
       seed.pAnswers = judged[index]?.pAnswers ?? 0

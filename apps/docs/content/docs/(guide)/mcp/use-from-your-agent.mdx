@@ -44,6 +44,13 @@ When your organization is on the knowledge plane, the front matter that
 `read_file` gives also has each other field of the file. For example, a GitHub
 issue gives its `state` and `stateReason`, and a pull request gives `merged`.
 
+When your organization is on the knowledge plane, the first three hits of
+`search_knowledge` also give `linked`. It lists up to three documents that one
+relation connects to the hit and that are relevant to the query, for example
+an issue, a pull request, a chat topic, or a test. Each document has its title,
+the predicate, and the direction of the relation. `linked` also gives the
+`get_related` call that continues the walk from the hit.
+
 When your organization is on the knowledge plane, `get_related` also gives
 `claims`: what connects its top results. A claim is one of these:
 
