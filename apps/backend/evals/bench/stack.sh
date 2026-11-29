@@ -299,8 +299,18 @@ backend_start() {
   # One backend at a time: the lock is the pid file, made with noclobber.
   if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
     backend_pid >/dev/null && fail "the backend of $(state_get backend) runs; stop it first (stack.sh backend stop)"
-    rm -f "$state/backend.pid"
-    (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null || fail "another backend starts now"
+    # Only one start takes over a stale lock (an exclusive folder), and it
+    # removes the pid file only when the process of the file is still gone.
+    mkdir "$state/backend.takeover" 2>/dev/null ||
+      fail "another backend starts now (if none does, remove $state/backend.takeover)"
+    local stale
+    stale="$(cat "$state/backend.pid" 2>/dev/null)" || true
+    { [ -n "$stale" ] && kill -0 "$stale" 2>/dev/null; } || rm -f "$state/backend.pid"
+    if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
+      rmdir "$state/backend.takeover"
+      fail "another backend starts now"
+    fi
+    rmdir "$state/backend.takeover"
   fi
   trap 'rm -f "$state/backend.pid"' EXIT
   # A server that this script did not start must not answer for the checkout.
