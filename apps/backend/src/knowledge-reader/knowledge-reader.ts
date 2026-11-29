@@ -90,6 +90,12 @@ type KnowledgeSelection = {
    * `last_sha` and the tree version). Empty when the old stack answers.
    */
   planeHeads: ReadonlyMap<string, KnowledgeHead>
+  /**
+   * The Workspaces whose last projection of the default branch failed, when
+   * the old stack answers for them (CTX-1777). The read says so
+   * (`projectionFailureNote`).
+   */
+  failedProjections?: readonly string[]
 }
 
 /**
@@ -115,7 +121,7 @@ export async function selectKnowledgeReader(
     const heads = await readyKnowledgeHeads(orgId, workspaceIds, branch)
     const missing = workspaceIds.filter((id) => !heads.has(id))
     if (missing.length > 0)
-      throw (await knowledgeRunFailed(orgId, missing, branch))
+      throw (await knowledgeRunFailed(orgId, missing, branch)).length > 0
         ? projectionFailed(branch)
         : unknownBranch(branch)
     return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
@@ -131,7 +137,14 @@ export async function selectKnowledgeReader(
       workspaceIds,
       notReadyIds,
     })
-    return legacy
+    const failedProjections = await knowledgeRunFailed(orgId, notReadyIds)
+    if (failedProjections.length === 0) return legacy
+    log.warn({
+      step: "knowledge_plane.projection_failed",
+      orgId,
+      workspaceIds: failedProjections,
+    })
+    return { ...legacy, failedProjections }
   }
   return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
 }
@@ -171,6 +184,14 @@ const projectionFailed = (branch: string) =>
     "workspace_not_ready",
     `The knowledge projection of the branch ${branch} failed, so the branch has no knowledge projection yet. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed). The projection runs again on its retry, after a new commit on the branch, or after the next hydrate of the Workspace.`,
   )
+
+/**
+ * The note of a read that the old stack answers because the last projection
+ * of the default branch of `workspaces` (slugs) failed (CTX-1777).
+ */
+export function projectionFailureNote(workspaces: readonly string[]): string {
+  return `The knowledge projection of the default branch failed for ${workspaces.map((slug) => `Workspace "${slug}"`).join(", ")}, so these answers come from the previous index. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed).`
+}
 
 /** The error for a branch with no projection. */
 const unknownBranch = (branch: string) =>

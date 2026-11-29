@@ -1,7 +1,10 @@
 import { z } from "zod"
 
 import type { KnowledgeHit } from "../../domain/workspaces/knowledge-search.js"
-import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
+import {
+  projectionFailureNote,
+  selectKnowledgeReader,
+} from "../../knowledge-reader/knowledge-reader.js"
 import { knowledgeViewKey } from "../../models/knowledge-state.js"
 import { fitPage, truncateText } from "../framework/budget.js"
 import {
@@ -14,6 +17,7 @@ import {
   type KnowledgeNotice,
   knowledgeNoticesSchema,
   legacyKnowledgeNotices,
+  projectionFailureSchema,
 } from "../framework/legacy-knowledge.js"
 import {
   branchArgument,
@@ -85,6 +89,8 @@ export function searchKnowledgePage(input: {
   partialReason?: string
   /** The Workspaces whose main-era knowledge the hits do not include. */
   notices?: KnowledgeNotice[]
+  /** The note of a failed projection (`projectionFailureNote`). */
+  projectionFailure?: string
   offset: number
   limit: number
 }) {
@@ -113,6 +119,9 @@ export function searchKnowledgePage(input: {
       ? { partial: true, partialReason: input.partialReason }
       : {}),
     ...(input.notices?.length ? { notices: input.notices } : {}),
+    ...(input.projectionFailure
+      ? { projectionFailure: input.projectionFailure }
+      : {}),
   }
   const { page, nextOffset, truncated } = fitPage(items, {
     offset: input.offset,
@@ -194,6 +203,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .describe("True when the hits are in the search order only."),
     partialReason: z.string().optional(),
     notices: knowledgeNoticesSchema,
+    projectionFailure: projectionFailureSchema,
   }),
   describeResult: ({ hits }) => scoredResult(hits),
   async run(input, { org }) {
@@ -217,11 +227,12 @@ export const searchKnowledgeTool = defineMcpReadTool({
       skipped.push({ workspace: workspace.slug, reason: "not_ready" })
       return []
     })
-    const { reader, planeHeads } = await selectKnowledgeReader(
-      org.id,
-      servedWorkspaces.map((workspace) => workspace.id),
-      input.branch,
-    )
+    const { reader, planeHeads, failedProjections } =
+      await selectKnowledgeReader(
+        org.id,
+        servedWorkspaces.map((workspace) => workspace.id),
+        input.branch,
+      )
     // The plane serves the SHA of its last full run of the branch.
     const workspaces = servedWorkspaces.map((workspace) => {
       const head = planeHeads.get(workspace.id)
@@ -278,6 +289,13 @@ export const searchKnowledgeTool = defineMcpReadTool({
       skipped,
       partialReason,
       notices: legacyKnowledgeNotices(workspaces, planeHeads),
+      projectionFailure: failedProjections?.length
+        ? projectionFailureNote(
+            workspaces
+              .filter((workspace) => failedProjections.includes(workspace.id))
+              .map((workspace) => workspace.slug),
+          )
+        : undefined,
       offset,
       limit: input.limit,
     })

@@ -197,31 +197,42 @@ export async function readyKnowledgeHeads(
 }
 
 /**
- * True when the last run of `branch` failed (`failKnowledgeRun`) in one of
- * `workspaceIds`. A read of the branch then gives the failure, not only a
- * missing head.
+ * The Workspaces of `workspaceIds` whose last run of `branch` failed
+ * (`failKnowledgeRun`); without `branch`, the last run of the default
+ * branch. A read then gives the failure, not only a missing head.
  */
 export async function knowledgeRunFailed(
   orgId: string,
   workspaceIds: readonly string[],
-  branch: string,
-): Promise<boolean> {
-  if (workspaceIds.length === 0) return false
+  branch?: string,
+): Promise<string[]> {
+  if (workspaceIds.length === 0) return []
+  const ids = [...workspaceIds]
   const rows = await withOrgDbContext(orgId, (db) =>
-    db
-      .select({ workspaceId: knowledgeBranchHeads.workspaceId })
-      .from(knowledgeBranchHeads)
-      .where(
-        and(
-          eq(knowledgeBranchHeads.organizationId, orgId),
-          inArray(knowledgeBranchHeads.workspaceId, [...workspaceIds]),
-          eq(knowledgeBranchHeads.branch, branch),
-          eq(knowledgeBranchHeads.runStatus, "failed"),
-        ),
-      )
-      .limit(1),
+    branch === undefined
+      ? db
+          .select({ workspaceId: knowledgeState.workspaceId })
+          .from(knowledgeState)
+          .where(
+            and(
+              eq(knowledgeState.organizationId, orgId),
+              inArray(knowledgeState.workspaceId, ids),
+              eq(knowledgeState.runStatus, "failed"),
+            ),
+          )
+      : db
+          .select({ workspaceId: knowledgeBranchHeads.workspaceId })
+          .from(knowledgeBranchHeads)
+          .where(
+            and(
+              eq(knowledgeBranchHeads.organizationId, orgId),
+              inArray(knowledgeBranchHeads.workspaceId, ids),
+              eq(knowledgeBranchHeads.branch, branch),
+              eq(knowledgeBranchHeads.runStatus, "failed"),
+            ),
+          ),
   )
-  return rows.length > 0
+  return rows.map((row) => row.workspaceId)
 }
 
 /**

@@ -30,6 +30,13 @@ export const knowledgeNoticesSchema = z
     "Workspaces with knowledge from before Workspaces that the response does not include, and the action that adds it.",
   )
 
+export const projectionFailureSchema = z
+  .string()
+  .optional()
+  .describe(
+    "The knowledge projection of a Workspace failed, so the old index answered for it (CTX-1777).",
+  )
+
 /** Why the knowledge is missing, and what an owner or admin does about it. */
 function legacyKnowledgeMessage(
   workspace: Pick<CallWorkspace, "slug" | "legacyKnowledgeFiles">,
