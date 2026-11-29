@@ -383,9 +383,8 @@ function leadingMarkers(scope: Element): Marker[] {
  * wrap.
  */
 function wrapProblems(root: Element): LayoutProblem[] {
-  // A native radio has its text in the label around it.
   const controls =
-    "button, [role=button], [role=tab], [role=radio], label:has(input[type=radio]), [role=menuitem], [role=option]"
+    "button, [role=button], [role=tab], [role=radio], [role=menuitem], [role=option]"
   type Texts = ReturnType<typeof textRects>
   // The wrapped labels of one group of controls (a tab list, a toolbar)
   // are one problem.
@@ -429,7 +428,14 @@ function wrapProblems(root: Element): LayoutProblem[] {
       owner
     groups.set(group, [...(groups.get(group) ?? []), { lines, label }])
   }
-  for (const control of root.querySelectorAll(controls)) {
+  // A native radio has its text in its labels: around it, or with `for`.
+  const radioLabels = [
+    ...root.querySelectorAll<HTMLInputElement>("input[type=radio]"),
+  ].flatMap((input) => [...(input.labels ?? [])])
+  for (const control of new Set([
+    ...root.querySelectorAll(controls),
+    ...radioLabels,
+  ])) {
     if (!visible(control) || control.parentElement?.closest(controls)) continue
     const blocks = blocksOf(textRects(control))
     // A control with more than one block of text (a choice with a
