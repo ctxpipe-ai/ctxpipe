@@ -8,6 +8,7 @@ import {
 } from "@modelcontextprotocol/sdk/types.js"
 import { z } from "zod"
 
+import { isMarkdownPath } from "../../domain/workspaces/layout.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpResourceRead } from "../correlation.js"
 import {
@@ -126,7 +127,9 @@ async function readWorkspaceFile(
       contents: [
         {
           uri: uri.href,
-          mimeType: file.ref.endsWith(".md") ? "text/markdown" : "text/plain",
+          mimeType: isMarkdownPath(file.ref, { anyCase: true })
+            ? "text/markdown"
+            : "text/plain",
           text: file.content,
           _meta: {
             served: file.served,

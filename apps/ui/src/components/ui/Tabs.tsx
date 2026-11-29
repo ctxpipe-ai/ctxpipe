@@ -76,8 +76,10 @@ export function TabList<T extends object>(props: TabListProps<T>) {
 // a button label from its button edge.
 const tabProps = tv({
   extend: focusRing,
+  // shrink-0 and whitespace-nowrap keep a short label on one line in a
+  // narrow track; the track scrolls instead.
   base: [
-    "control border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+    "control border-0 shrink-0 whitespace-nowrap group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
   ],
   variants: {
     isDisabled: {

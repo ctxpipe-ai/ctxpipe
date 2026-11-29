@@ -231,6 +231,7 @@ const entryOf = (rows: DocumentRows, version: string): TreeEntry => ({
   path: rows.document.path,
   status: "active",
   kind: rows.document.kind,
+  chunks: rows.chunks.length,
   observedAt: rows.document.observedAt,
   createdAt: rows.document.createdAt,
   updatedAt: rows.document.updatedAt,
@@ -346,18 +347,20 @@ const filler =
     const docKey = `concat({prefix:String}, leftPad(toString(number), 5, '0'), '.md')`
     await client.command({
       query: `INSERT INTO documents (org_id, workspace_id, doc_key, version,
-          kind, status, title, path, observed_at)
+          kind, status, title, path, chunks, observed_at)
         SELECT {orgId:String}, {workspace:String}, ${docKey}, 'v1',
-          {kind:String}, 'active', '', '', now64(3)
+          {kind:String}, 'active', '', '', {chunks:UInt32}, now64(3)
         FROM numbers({count:UInt32})`,
       query_params: params,
       clickhouse_settings: settings,
     })
     await client.command({
       query: `INSERT INTO trees (org_id, workspace_id, branch, doc_key,
-          tree_version, kind, path, version, status, doc_kind, observed_at)
+          tree_version, kind, path, version, status, doc_kind, chunks,
+          observed_at)
         SELECT {orgId:String}, {workspace:String}, 'main', ${docKey}, 1,
-          'file', '', 'v1', 'active', {kind:String}, now64(3)
+          'file', ${docKey}, 'v1', 'active', {kind:String}, {chunks:UInt32},
+          now64(3)
         FROM numbers({count:UInt32})`,
       query_params: params,
       clickhouse_settings: settings,
@@ -567,6 +570,147 @@ describe("search", () => {
     await fill("guide", "a-rare-", 1, "zebracorn", queryVector)
     const hits = await searchIn(url, { terms: ["the", "of", "zebracorn"] })
     expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
+  })
+
+  describe("term weights over the tree view (CTX-1773)", () => {
+    // Tree version 1 has 30 documents with the term "alpha". Tree version 2
+    // gives each of them a new file version without it, and adds one
+    // document with "alpha" and one with "beta". The old file versions
+    // stay in the tables until the cleanup. When the weights count them,
+    // "alpha" is common and "beta" is rare, and the lexical order changes
+    // when they go.
+    const scope = { orgId: orgA.orgId, workspaceId: workspace }
+    const head2 = { ...orgA, heads: [{ ...head, treeVersion: 2 }] }
+    const query = {
+      vector: queryVector,
+      terms: ["alpha", "beta"],
+      chunksPerDocument: 2,
+    }
+    const stale = Array.from({ length: 30 }, (_, i) => `stale-${i}.md`)
+
+    /** A database with the two tree versions. Returns its URL. */
+    async function staleDatabase(): Promise<string> {
+      const url = await clickHouse.freshDatabase()
+      const writer = createKnowledgeStore(url)
+      try {
+        await seed(
+          writer,
+          scope,
+          stale.map((key) =>
+            document(key, [{ text: "alpha words", embedding: nearQuery(1) }]),
+          ),
+        )
+        await seed(
+          writer,
+          scope,
+          [
+            ...stale.map((key) =>
+              document(key, [{ text: "plain words", embedding: nearQuery(1) }]),
+            ),
+            document("a-alpha.md", [{ text: "alpha", embedding: opposite }]),
+            document("b-beta.md", [{ text: "beta", embedding: opposite }]),
+          ],
+          { version: "v2", treeVersion: 2 },
+        )
+      } finally {
+        await writer.close()
+      }
+      return url
+    }
+
+    /** Searches the database `url` at tree version 2. */
+    async function searchAt2(url: string) {
+      const reader = createKnowledgeStore(url)
+      try {
+        return await reader.search(head2, query)
+      } finally {
+        await reader.close()
+      }
+    }
+
+    /** Deletes the old file versions of the database `url`. */
+    async function cleanUpStale(url: string): Promise<void> {
+      const writer = createKnowledgeStore(url)
+      try {
+        const removed = await writer.cleanUp(scope, {
+          heads: [{ branch: "main", treeVersion: 2 }],
+          replacedBefore: new Date(Date.now() + 60_000),
+          unusedBefore: new Date(Date.now() + 60_000),
+        })
+        expect(removed.fileVersions).toBe(stale.length)
+      } finally {
+        await writer.close()
+      }
+    }
+
+    it("a cleanup or a merge does not change the scores", async () => {
+      const url = await staleDatabase()
+      const before = await searchAt2(url)
+      // The two term documents are equal, so the key decides: "a-alpha.md"
+      // is first.
+      expect(hitKeys(before).slice(0, 2)).toEqual(["a-alpha.md", "b-beta.md"])
+      await cleanUpStale(url)
+      expect(await searchAt2(url)).toEqual(before)
+      // The merge removes the rows that the DELETE hid.
+      for (const table of ["chunks", "documents", "trees"])
+        await rawClient(url).command({
+          query: `OPTIMIZE TABLE ${table} FINAL`,
+        })
+      expect(await searchAt2(url)).toEqual(before)
+    })
+
+    it("rows of an earlier release, with no chunk count, give the weights of all chunks of the Workspaces, as before", async () => {
+      const counted = await staleDatabase()
+      const uncounted = await staleDatabase()
+      // An earlier release writes no chunk count (migration 0014).
+      for (const table of ["documents", "trees"])
+        await rawClient(uncounted).command({
+          query: `ALTER TABLE ${table} UPDATE chunks = NULL WHERE true`,
+          clickhouse_settings: {
+            [ORG_SETTING]: orgA.orgId,
+            mutations_sync: "2",
+          },
+        })
+      // The weights count the old file versions too, as before CTX-1773:
+      // "alpha" is common, so "b-beta.md" is first.
+      expect(hitKeys(await searchAt2(uncounted)).slice(0, 2)).toEqual([
+        "b-beta.md",
+        "a-alpha.md",
+      ])
+      // With no old file version, all chunks of the Workspace are the
+      // chunks of the view: both ways give the same hits and scores.
+      await cleanUpStale(counted)
+      await cleanUpStale(uncounted)
+      const hits = await searchAt2(counted)
+      expect(hitKeys(hits).slice(0, 2)).toEqual(["a-alpha.md", "b-beta.md"])
+      expect(await searchAt2(uncounted)).toEqual(hits)
+    })
+  })
+
+  it("lexical: a query term that only a title has gives its title boost", async () => {
+    // Both chunks have "alpha". Only the title of "b-title.md" has
+    // "titleonly", and no chunk has it. Without the weight of that term,
+    // the two chunks are equal and "a-plain.md" is first by key. 500
+    // chunks near the query vector fill the vector order, so only the
+    // lexical order places the two.
+    const url = await clickHouse.freshDatabase()
+    await filler(url)("guide", "v-near-", 500, "plain words", nearQuery(1))
+    const writer = createKnowledgeStore(url)
+    try {
+      await seed(writer, { orgId: orgA.orgId, workspaceId: workspace }, [
+        document("a-plain.md", [{ text: "alpha", embedding: opposite }]),
+        document("b-title.md", [{ text: "alpha", embedding: opposite }], {
+          title: "titleonly",
+        }),
+      ])
+    } finally {
+      await writer.close()
+    }
+    const hits = await searchIn(url, { terms: ["alpha", "titleonly"] })
+    expect(hitKeys(hits).filter((key) => !key.startsWith("v-near-"))).toEqual([
+      "b-title.md",
+      "a-plain.md",
+    ])
   })
 
   it("fusion: a lexical chunk with a small share of the query terms counts less than a vector chunk at the same place", async () => {
@@ -849,7 +993,10 @@ describe("read spans (CTX-1688)", () => {
     const reads = spans
       .finishedSpans()
       .filter((span) => span.name.startsWith("clickhouse "))
+    // The head has no count of case duplicate rows, so the neighbors read
+    // the hidden copies (CTX-1697).
     expect(reads.map((span) => span.name).sort()).toEqual([
+      "clickhouse hidden_copies",
       "clickhouse search.chunks",
       "clickhouse search.documents",
       "clickhouse search.lexical",

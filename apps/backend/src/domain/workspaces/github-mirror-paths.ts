@@ -35,6 +35,10 @@ export async function listGithubMirrorFiles(
       {
         path,
         repository,
+        /** `pulls` or `issues`. */
+        folder,
+        /** The file name: one pull request or issue. */
+        name,
         lowercasePath: `github/${folder}/${repository}/${name}`,
       },
     ]

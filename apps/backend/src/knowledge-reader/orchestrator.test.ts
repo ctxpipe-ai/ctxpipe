@@ -111,6 +111,8 @@ describe("judge", () => {
 
   beforeEach(() => {
     calls.length = 0
+    // A gateway in front of OpenRouter.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://jev-gateway.test/api/v1")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
     // Each candidate gets a p(answers) from its own text and the texts of
@@ -176,11 +178,10 @@ describe("judge", () => {
     const inputs = Array.from({ length: 30 }, (_, index) =>
       input(`kn_${((index * 37) % 101).toString(36).padStart(3, "0")}${index}`),
     )
-    const meter = () => ({ jevCalls: 0, jevCandidates: 0, embeddingCalls: 0 })
-    const ranked = await judge(inputs, "q", "search", Infinity, meter())
+    const ranked = await judge(inputs, "q", "search", Infinity)
     const rankedCalls = calls.splice(0).sort()
     const reordered = [...inputs.slice(20), ...inputs.slice(0, 20)]
-    const other = await judge(reordered, "q", "search", Infinity, meter())
+    const other = await judge(reordered, "q", "search", Infinity)
 
     expect(calls.sort()).toEqual(rankedCalls)
     expect(rankedCalls).toHaveLength(2)

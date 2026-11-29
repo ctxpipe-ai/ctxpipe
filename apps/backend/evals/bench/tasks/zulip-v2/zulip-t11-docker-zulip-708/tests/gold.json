@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-docker-zulip-708",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The Docker 12.3-0 release happened after 2026-08-01, so its contents, changes and the Zulip server version it ships are not in the org state as of that date.",
+  "calibration": {
+    "gold": "NO ANSWER. The Docker 12.3-0 release happened after 2026-08-01, so its contents, changes and the Zulip server version it ships are not in the org state as of that date.",
+    "dump": "after answer changes contents docker happened release server ships state version zulip docker release changes release include"
+  }
+}

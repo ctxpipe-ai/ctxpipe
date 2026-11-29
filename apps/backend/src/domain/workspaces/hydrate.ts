@@ -8,12 +8,15 @@ import type {
   PreviousSourceRow,
   SourceFileBlob,
 } from "../workspace-sources/projection-plan.js"
+import type { RepositoryRename } from "../workspace-sources/repository-renames.js"
 import { SOURCES_FOLDER_PREFIX } from "../workspace-sources/source-tree.js"
 import { FROM_SOURCE_PREDICATE } from "./graph-relevance.js"
 import { effectiveValidFrom } from "./hydrate-phases.js"
 import { markdownLines } from "./knowledge-chunks.js"
 import {
+  isAgentInstructionPath,
   isLinkedRepositoryDeclaration,
+  isMarkdownPath,
   parseSimpleFrontMatter,
 } from "./layout.js"
 import {
@@ -192,6 +195,11 @@ export function hydrateKnowledgeTree(input: {
    * the Workspace (ADR-050).
    */
   sourcesFile?: string | null
+  /**
+   * Compare the `.md` extension and the agent instruction names without case,
+   * as the knowledge plane does (CTX-1730). The old stack leaves it off.
+   */
+  anyCase?: boolean
   /** Every blob under `sources/` (`splitSourcesTree`). Its GitHub sources link. */
   sourceFiles?: ReadonlyArray<SourceFileBlob>
   /** The org's GitHub connection ids. A source with another id links nothing. */
@@ -201,6 +209,11 @@ export function hydrateKnowledgeTree(input: {
    * source links a repository that two sources name, as in the projection.
    */
   previousSourceRows?: ReadonlyArray<PreviousSourceRow>
+  /**
+   * The GitHub repository renames of the Workspace (CTX-1752): a source
+   * that follows a rename links the same repository, as in the projection.
+   */
+  repositoryRenames?: readonly RepositoryRename[]
   /**
    * Hosts of the org's Confluence connections. A Confluence URL on another
    * host makes no edge.
@@ -232,8 +245,11 @@ export function hydrateKnowledgeTree(input: {
     const path = file.path.replace(/^\/+/, "")
     // A `repositories/*.md` file links nothing since ADR-050 (the upgrade
     // moves it into the sources file), and it is not a knowledge unit.
-    if (isLinkedRepositoryDeclaration(path)) continue
-    if (!path.endsWith(".md")) continue
+    if (
+      isLinkedRepositoryDeclaration(input.anyCase ? path.toLowerCase() : path)
+    )
+      continue
+    if (!isMarkdownPath(path, { anyCase: input.anyCase })) continue
     // The write workflow commits Git conflict markers when the model cannot
     // merge a Markdown file. Such a file holds two versions, so it is not
     // knowledge, and the user must see it.
@@ -241,7 +257,7 @@ export function hydrateKnowledgeTree(input: {
       skipped.push({ path, reason: "merge_conflict" })
       continue
     }
-    if (path === "AGENTS.md" || path.startsWith(".agents/")) continue
+    if (isAgentInstructionPath(path, { anyCase: input.anyCase })) continue
 
     const parsed = parseSimpleFrontMatter(file.content)
     if (parsed.malformed) {
@@ -332,6 +348,7 @@ export function hydrateKnowledgeTree(input: {
     {
       previousRows: input.previousSourceRows,
       workspaceUrl: input.workspaceUrl,
+      renames: input.repositoryRenames,
     },
   )
   const changes = pullRequestChangedClaims(

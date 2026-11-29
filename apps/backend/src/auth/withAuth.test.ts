@@ -1,4 +1,3 @@
-import type { RequestLogger } from "evlog"
 import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
@@ -182,6 +181,15 @@ function createMockDb(input: {
         }),
       }
     }),
+    // The hourly limit of an API key counts each key; no key here is at its
+    // limit (`api-key-rate-limit.ts`).
+    insert: vi.fn(() => ({
+      select: vi.fn(() => ({
+        onConflictDoUpdate: vi.fn(() => ({
+          returning: vi.fn(async () => [{ apiKeyId: "key_counted" }]),
+        })),
+      })),
+    })),
   }
 }
 
@@ -195,7 +203,7 @@ function createBaseApp(): Hono<AppEnv> {
       error() {},
       warn: warnMock,
       info() {},
-    } as unknown as RequestLogger)
+    } as unknown as AppEnv["Variables"]["log"])
     c.set("env", {
       AUTH_BASE_URL: "https://backend.example.com",
       AUTH_ISSUER: "https://auth.example.com",

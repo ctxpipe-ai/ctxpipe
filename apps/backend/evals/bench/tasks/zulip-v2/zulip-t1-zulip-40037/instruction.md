@@ -1,0 +1,3 @@
+Instead of guessing at how to correctly fix the string that's set for `settings.JITSI_SERVER_URL` so that it's a URL that can be parsed by the web app, we should just treat it as a configuration error. The setting is checked for the URL set for `JITSI_SERVER_URL` on the server. Which files of the organization's repositories must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

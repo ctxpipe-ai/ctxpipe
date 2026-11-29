@@ -1,6 +1,50 @@
 # ADR-031: GitHub pull-request scoped mirror
 
-**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+**Status:** Accepted (revised 2026-10-03, 2026-10-13, 2026-10-25, 2026-11-26, 2026-11-29) (sync repository and scope file superseded by [ADR-050](ADR-050-workspace-sources-config-file.md)) | **Date:** 2026-09-16 | **Tags:** connectors, github, git, graph, ingestion, workspaces
+
+## Revision (2026-11-29): a repository rename moves the mirrors
+
+The mirror folders stay named by the lowercase `owner/repo` of GitHub. A
+folder keyed by the repository id was rejected (CTO, 2026-11-29). When a
+linked repository is renamed or moved to another owner on GitHub, ctxpipe
+moves its mirrors to the new name:
+
+- **Trigger:** the `repository` webhook with the action `renamed` or
+  `transferred`. The fan-out finds each Workspace of the installation's orgs
+  whose linked repositories hold the old name. GitHub must confirm the
+  rename (ADR-050, revision 2026-11-29, decision 3). Then one
+  `github_repository_rename` host write job starts for each Workspace. Its
+  plan asks GitHub again, and renames to the current name.
+- **One commit:** the job moves `github/pulls/<old>/` and
+  `github/issues/<old>/` to the new name, and changes the `repository` value
+  of the source file of the repository (ADR-050, revision 2026-11-29), in one
+  direct host commit through the write broker. Thus the scope check
+  (`assertConnectorMirrorScope`) and the fan-out match the new name together.
+  A moved file gets the new `repository` and `url` in its front matter, so
+  that its change edges target the repository under its new name.
+- **Case:** the match of the old folder ignores case, so a mixed-case folder
+  from before 2026-10-20 moves too.
+- **Merge:** when the new folder already has a file with the same name (the
+  same pull request or issue), the copy with the later `updatedAt` stays. On a
+  tie, the copy in the new folder stays.
+- **No new backfill:** the projection reads the rename from the job row. The
+  link keeps its pin, so hydrate starts no backfill for the new name, and the
+  unlink retraction does not run for the old name.
+- **Before hydrate:** the fan-out of the mirror webhooks also finds a
+  Workspace whose rename job made a commit that hydrate did not project yet.
+  The fan-out of a second rename also finds a Workspace whose first rename
+  job did not run yet. The job of the second rename then matches each earlier
+  name, and its job row keeps each of them.
+- **Idempotent:** the job plans on the tree that it pushes on. When no source
+  file of the Workspace names the old repository, the job changes nothing. A
+  repeated or late webhook is thus a no-op.
+- **One listing:** the job uses the mirror path listing
+  (`github-mirror-paths.ts`), the same as the unlink retraction and the
+  cleanup of CTX-1693.
+- **Known gap:** a webhook between the rename on GitHub and the rename commit
+  finds no Workspace. The mirror writes that pull request or issue again at
+  its next event. A transfer that also renames the repository gives an old
+  name that GitHub does not know, so it changes nothing.
 
 ## Revision (2026-11-26): the unlink retraction deletes the mirrors
 

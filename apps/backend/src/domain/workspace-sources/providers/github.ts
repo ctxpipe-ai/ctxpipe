@@ -11,7 +11,7 @@ import type { SourceScopeDefinition } from "./scope.js"
 export const GITHUB_SOURCE_MAX_REPOSITORIES = 100
 
 /** One GitHub repository as `owner/name`. */
-const repositoryNameSchema = z
+export const githubRepositoryNameSchema = z
   .string()
   .regex(
     /^[A-Za-z0-9](?:[A-Za-z0-9-]{0,38})\/[A-Za-z0-9._-]{1,100}$/,
@@ -33,8 +33,11 @@ const refSchema = z
  * (branch or tag). Without `ref`, ctxpipe reads the default branch.
  */
 const repositoryItemSchema = z.union([
-  repositoryNameSchema,
-  z.strictObject({ name: repositoryNameSchema, ref: refSchema.optional() }),
+  githubRepositoryNameSchema,
+  z.strictObject({
+    name: githubRepositoryNameSchema,
+    ref: refSchema.optional(),
+  }),
 ])
 
 function itemName(item: z.infer<typeof repositoryItemSchema>): string {
@@ -103,7 +106,7 @@ export const githubSourceScope: SourceScopeDefinition = {
  * provenance of a unit is for one repository.
  */
 const githubFileScopeSchema = z.strictObject({
-  repository: repositoryNameSchema,
+  repository: githubRepositoryNameSchema,
   ref: refSchema.optional(),
 })
 

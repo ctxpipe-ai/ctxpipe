@@ -14,6 +14,10 @@ import {
   SOURCES_TREE_READ,
   splitSourcesTree,
 } from "../../domain/workspace-sources/source-tree.js"
+import {
+  caseCopies,
+  hideCaseDuplicateUnits,
+} from "../../domain/workspaces/case-duplicates.js"
 import { nativeFolderSetChanged } from "../../domain/workspaces/folder-list.js"
 import {
   projectWorkspaceGraph,
@@ -58,12 +62,12 @@ import {
 } from "../../domain/workspaces/workspace-format.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
 import { listOrgConnections } from "../../models/org-connections.js"
-import { getOrgFeature } from "../../models/org-features.js"
 import {
   loadKnowledgeProjectionSource,
   reingestedRepositories,
 } from "../../models/workspace-export.js"
 import { listWorkspaceSourceRows } from "../../models/workspace-sources.js"
+import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { reserveHydrateWrites } from "../../models/workspace-write-planning.js"
 import {
   commitHydrateProjection,
@@ -216,13 +220,10 @@ export function defineWorkspaceHydrateWorkflow() {
       // applies the tip that the Workspace wants when it starts).
       if (queueKnowledgeProjection)
         await step.run({ name: "enqueue-knowledge-projection" }, async () => {
-          if ((await getOrgFeature(input.orgId, "knowledge_plane")) === "off")
-            return false
           await enqueueWorkflow(knowledgeProjection.spec, {
             orgId: input.orgId,
             workspaceId: input.workspaceId,
           })
-          return true
         })
       // One event for each run: its outcome, and what it read and wrote. The
       // workflow logger emits a wide event only when it has a `step`.
@@ -565,6 +566,20 @@ export function defineWorkspaceHydrateWorkflow() {
                 })),
               )
             : []
+          // The GitHub renames that the projection reads (CTX-1752): the
+          // linked set and the CHANGED lookup follow them too.
+          const repositoryRenames = pending.postgres
+            ? await step.run(
+                { name: "list-github-repository-renames" },
+                async () =>
+                  (
+                    await listGithubRepositoryRenames({
+                      orgId: input.orgId,
+                      workspaceId: workspace.id,
+                    })
+                  ).map(({ fromUrl, toUrl }) => ({ fromUrl, toUrl })),
+              )
+            : []
           // The main-era knowledge in Postgres joins the projection as
           // read-only files that are not in git: below format 3 all of
           // it, and at format 3 or more that of each GitHub source
@@ -585,6 +600,7 @@ export function defineWorkspaceHydrateWorkflow() {
             const options = {
               previousRows: previousSourceRows,
               workspaceUrl: revision.remote.url,
+              renames: repositoryRenames,
             }
             onlyRepositoryUrls = new Set(
               [
@@ -630,14 +646,25 @@ export function defineWorkspaceHydrateWorkflow() {
                 sourcesFile,
                 sourceFiles,
                 previousSourceRows,
+                repositoryRenames,
                 githubConnectionIds: new Set(githubConnectionIds),
                 confluenceSiteHosts: new Set(confluenceSiteHosts),
               })
             : // The active projection of this revision is reused: its units stay in Postgres, and the run reports
               // only how many there are (below). Their bodies are not read.
               { units: [], linked: [], skipped: [] }
+          // Paths that differ only in case are one file on a checkout that
+          // ignores case: the units keep the copy that changed last, by the
+          // `updatedAt` of each unit (CTX-1697). People and outside agents
+          // commit to the Workspace directly, so the projection, not a write
+          // check, handles them.
+          const shownPath = caseCopies(
+            hydrated.units.map((unit) => unit.path),
+            new Map(hydrated.units.map((unit) => [unit.path, unit.updatedAt])),
+          )
           const parsed = {
             ...hydrated,
+            units: hideCaseDuplicateUnits(hydrated.units, shownPath),
             skipped: markLegacyOverlaySkips(hydrated.skipped, legacyPaths),
           }
           if (legacyPaths.size)
@@ -651,6 +678,8 @@ export function defineWorkspaceHydrateWorkflow() {
           log.set({
             workspaceId: workspace.id,
             desiredSha,
+            // A count only: the paths can be customer content.
+            ...(pending.postgres && { caseDuplicates: shownPath.size }),
           })
 
           let activated = !pending.postgres

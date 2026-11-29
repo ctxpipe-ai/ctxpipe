@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t1-zulip-40327",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:web/styles/app_variables.css",
+    "zulip:web/styles/popovers.css",
+    "zulip:web/styles/zulip.css"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:web/styles/app_variables.css\nzulip:web/styles/popovers.css\nzulip:web/styles/zulip.css\n",
+    "dump": "## Files\n\nzulip:web/styles/app_variables.css\nzulip:web/styles/popovers.css\nzulip:web/styles/zulip.css\nzulip:web/styles/alerts.css\nzulip:web/styles/animate.css\nzulip:web/styles/app_components.css\nzulip:web/styles/banners.css\nzulip:web/styles/blueslip.css\nzulip:web/styles/box_resize.css\nzulip:web/styles/buttons.css\nzulip:web/styles/color_picker.css\nzulip:web/styles/components.css\nzulip:web/styles/compose.css\nzulip:web/styles/dark_theme.css\nzulip:web/styles/drafts.css\nzulip:web/styles/image_upload_widget.css\nzulip:web/styles/inbox.css\nzulip:web/styles/informational_overlays.css\nzulip:web/styles/input_pill.css\nzulip:web/styles/inputs.css\nzulip:web/styles/left_sidebar.css\nzulip:web/styles/lightbox.css\nzulip:web/styles/message_edit_history.css\n"
+  }
+}

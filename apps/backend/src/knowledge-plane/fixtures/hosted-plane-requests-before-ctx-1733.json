@@ -1,0 +1,209 @@
+{
+  "image": {
+    "url": "https://openrouter.ai/api/v1/chat/completions",
+    "authorization": "Bearer hosted-key",
+    "body": {
+      "model": "openai/gpt-6.1-terra",
+      "messages": [
+        {
+          "role": "system",
+          "content": "You convert one image into text for a search index. Return JSON that matches the schema.\n\ndescription: two to four sentences that say what the image shows and what it is for.\ntext: every legible word in the image, in reading order, one line for each block of text. Copy the text exactly. Do not translate or correct it.\ndiagram: fill it when the image is a diagram whose boxes, shapes or lifelines are connected by lines or arrows (architecture, network, data flow, flowchart, state machine, sequence). Else set kind \"none\" and leave all of its lists empty.\n\nFor a graph diagram (kind \"graph\"):\n1. groups: each container, boundary, cluster, lane or zone that holds other shapes, with its exact title. parent is the id of the group that holds it, or \"\".\n2. nodes: every shape that has a label, also the shapes inside groups and the icons with a caption. Use the exact label. group is the id of the innermost group that holds the node, or \"\". Give each node a short unique id.\n3. edges: go through the nodes one at a time. For each node, list every line or arrow that starts at it. from is the node at the tail and to is the node at the arrowhead. Follow each line to its end, also where it bends or crosses another line. label is the exact text on the line, or \"\". arrow is \"forward\" for one arrowhead, \"both\" for arrowheads at both ends, and \"none\" for a line with no arrowhead. A line that ends at the border of a group connects to the id of the group.\n4. direction: the main direction of the flow: \"LR\" (left to right), \"RL\", \"TB\" (top to bottom) or \"BT\".\nThen count again: each line or arrow of the image is in edges exactly once.\n\nFor a sequence diagram (kind \"sequence\"):\n1. participants: the lifelines from left to right, with their exact labels.\n2. messages: every arrow between lifelines, from top to bottom, in that order. from is the lifeline at the tail and to is the lifeline at the arrowhead. A message to the same lifeline has the same from and to. label is the exact text. reply is true for a dashed return arrow.\n\nDo not add shapes, lines or text that are not in the image. Leave the lists of the other diagram kind empty."
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image_url",
+              "image_url": {
+                "url": "data:image/png;base64,YSB0aW55IHBuZw=="
+              }
+            }
+          ]
+        }
+      ],
+      "response_format": {
+        "type": "json_schema",
+        "json_schema": {
+          "name": "image_reading",
+          "strict": true,
+          "schema": {
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "type": "object",
+            "properties": {
+              "description": {
+                "type": "string"
+              },
+              "text": {
+                "type": "string"
+              },
+              "diagram": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string",
+                    "enum": ["none", "graph", "sequence"]
+                  },
+                  "direction": {
+                    "type": "string",
+                    "enum": ["TB", "LR", "BT", "RL"]
+                  },
+                  "groups": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "parent": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "label", "parent"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "nodes": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "group": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "label", "group"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "edges": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "arrow": {
+                          "type": "string",
+                          "enum": ["forward", "both", "none"]
+                        }
+                      },
+                      "required": ["from", "to", "label", "arrow"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "participants": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        }
+                      },
+                      "required": ["id", "label"],
+                      "additionalProperties": false
+                    }
+                  },
+                  "messages": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "from": {
+                          "type": "string"
+                        },
+                        "to": {
+                          "type": "string"
+                        },
+                        "label": {
+                          "type": "string"
+                        },
+                        "reply": {
+                          "type": "boolean"
+                        }
+                      },
+                      "required": ["from", "to", "label", "reply"],
+                      "additionalProperties": false
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "direction",
+                  "groups",
+                  "nodes",
+                  "edges",
+                  "participants",
+                  "messages"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": ["description", "text", "diagram"],
+            "additionalProperties": false
+          }
+        }
+      },
+      "provider": {
+        "data_collection": "deny",
+        "zdr": true,
+        "only": ["azure", "typesafe"],
+        "require_parameters": true
+      }
+    }
+  },
+  "query": {
+    "url": "https://openrouter.ai/api/v1/embeddings",
+    "authorization": "Bearer hosted-key",
+    "body": {
+      "model": "openai/text-embedding-3-large",
+      "input": ["How do I rotate the deploy key?"],
+      "dimensions": 1024,
+      "encoding_format": "float",
+      "provider": {
+        "data_collection": "deny",
+        "zdr": true,
+        "only": ["azure", "typesafe"],
+        "sort": "latency"
+      }
+    }
+  },
+  "texts": {
+    "url": "https://openrouter.ai/api/v1/embeddings",
+    "authorization": "Bearer hosted-key",
+    "body": {
+      "model": "openai/text-embedding-3-large",
+      "input": [
+        "Deploy keys (part 1 of 2)\n\nRotate the key in the console.",
+        "Deploy keys (part 2 of 2)\n\nThen restart the worker."
+      ],
+      "dimensions": 1024,
+      "encoding_format": "float",
+      "provider": {
+        "data_collection": "deny",
+        "zdr": true,
+        "only": ["azure", "typesafe"]
+      }
+    }
+  }
+}

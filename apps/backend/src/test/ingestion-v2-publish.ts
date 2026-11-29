@@ -497,7 +497,7 @@ beforeAll(async () => {
     throw new Error("DATABASE_URL is required for the ingestion v2 publish")
   initDb(databaseUrl)
   stubGithubApp()
-  server.listen({ onUnhandledRequest: "bypass" })
+  server.listen({ onUnhandledFrame: "bypass" })
   folder = mkdtempSync(join(tmpdir(), "ingestion-v2-publish-"))
   remotes = join(folder, "remotes")
   const gitConfig = join(folder, "gitconfig")

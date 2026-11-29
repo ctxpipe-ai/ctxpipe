@@ -177,7 +177,7 @@ describe("evlog redact and OTLP drain", () => {
         return HttpResponse.json({})
       }),
     )
-    server.listen({ onUnhandledRequest: "bypass" })
+    server.listen({ onUnhandledFrame: "bypass" })
     const stdout: string[] = []
     const stderr: string[] = []
     const writeOut = process.stdout.write.bind(process.stdout)
@@ -302,7 +302,7 @@ describe("evlog redact and OTLP drain", () => {
         return HttpResponse.json({})
       }),
     )
-    server.listen({ onUnhandledRequest: "bypass" })
+    server.listen({ onUnhandledFrame: "bypass" })
     stubRuntimeEnv()
     vi.stubEnv(
       "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
@@ -414,7 +414,7 @@ describe("evlog redact and OTLP drain", () => {
         return HttpResponse.json({})
       }),
     )
-    server.listen({ onUnhandledRequest: "bypass" })
+    server.listen({ onUnhandledFrame: "bypass" })
     await flushEvlog()
     const provider = new NodeTracerProvider()
     provider.register({ propagator: null })

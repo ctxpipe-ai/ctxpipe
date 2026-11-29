@@ -57,7 +57,7 @@ const server = setupServer(
 
 describe("Notion source migration hook (Postgres)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_notion_migrate")
   })
   afterAll(async () => {

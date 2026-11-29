@@ -84,7 +84,7 @@ let clickHouse: Awaited<ReturnType<typeof startClickHouse>>
 let store: KnowledgeStore
 
 beforeAll(async () => {
-  msw.listen({ onUnhandledRequest: "bypass" })
+  msw.listen({ onUnhandledFrame: "bypass" })
   clickHouse = await startClickHouse()
 }, 240_000)
 

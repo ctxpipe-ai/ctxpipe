@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util"
 import { normalizeWorkspaceRepositoryUrl } from "../workspaces/slug.js"
 import { gitSourceScopeUrl, sourceRepositoryUrls } from "./providers/git.js"
 import { githubSourceScopeRepositories } from "./providers/github.js"
+import { isGithubRename, type RepositoryRename } from "./repository-renames.js"
 import { parseSourceFile } from "./source-file-text.js"
 import {
   checkSourcePath,
@@ -157,6 +158,11 @@ type SourceRowsInput = {
   previousRows?: ReadonlyArray<PreviousSourceRow>
   /** The managed paths of a valid source (the provider adapter's). */
   managedPaths?: (entry: SourceEntry) => readonly string[]
+  /**
+   * The GitHub repository renames of the Workspace (CTX-1752): a source file
+   * can follow a rename of its repository.
+   */
+  renames?: readonly RepositoryRename[]
 }
 
 /**
@@ -492,6 +498,7 @@ function refuseRepositoryChanges(
   entries: ReadonlyMap<string, ProjectedEntry>,
   yamlKeys: ReadonlySet<string>,
   previous: ReadonlyArray<PreviousSourceRow>,
+  renames: readonly RepositoryRename[],
 ): void {
   for (const row of rows) {
     const entry = entries.get(row.sourceKey)
@@ -517,8 +524,12 @@ function refuseRepositoryChanges(
           )
         : []
     const named = sourceRepositoryKeys(entry)
+    // A GitHub rename of the repository is the same link (CTX-1752).
+    const renamed =
+      entry.provider === "github" && isGithubRename(renames, linked, named)
     if (
       linked.length &&
+      !renamed &&
       (linked.length !== named.length ||
         linked.some((repository) => !named.includes(repository)))
     ) {
@@ -541,7 +552,7 @@ function applyCrossSourceRules(
   yamlKeys: ReadonlySet<string>,
   input: Pick<
     SourceRowsInput,
-    "previousRows" | "managedPaths" | "workspaceUrl"
+    "previousRows" | "managedPaths" | "workspaceUrl" | "renames"
   >,
 ): void {
   const workspace = input.workspaceUrl
@@ -561,7 +572,13 @@ function applyCrossSourceRules(
           }) ?? []),
   })
   const previous = input.previousRows ?? []
-  refuseRepositoryChanges(rows, entries, yamlKeys, previous)
+  refuseRepositoryChanges(
+    rows,
+    entries,
+    yamlKeys,
+    previous,
+    input.renames ?? [],
+  )
   const currentKeys = new Set(rows.map((row) => row.sourceKey))
   const previousKeys = new Set(previous.map((row) => row.sourceKey))
   const heldBefore = previous.filter((row) => HOLDING_STATUSES.has(row.status))

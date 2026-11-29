@@ -1,3 +1,5 @@
+import { readFileSync } from "node:fs"
+
 import {
   type ClickHouseClient,
   ClickHouseError,
@@ -8,6 +10,7 @@ import {
 import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { CONNECTOR_MIRROR_ROOTS } from "../domain/codeIngestion/connectorMirrorPaths.js"
+import { LINEAR_ID_KEY_PREFIX } from "../domain/codeIngestion/referenceResolver.js"
 
 /**
  * The per-query custom setting that holds the org of a statement. The row
@@ -144,6 +147,12 @@ export type WorkspaceHead = TreeHead & {
    * decision 5).
    */
   base?: TreeHead
+  /**
+   * The count of the tree rows of the head after the first row of their
+   * folded path (CTX-1697). A read of a default branch with 0 does not
+   * fold. Absent or null: not known, so the read folds.
+   */
+  caseDuplicateRows?: number | null
 }
 
 /**
@@ -195,6 +204,12 @@ export type FileVersionRows = DocumentRows & {
 export type StoredFileVersion = {
   status: "active" | "failed"
   kind: string
+  /**
+   * The count of the chunks of the file version. The term weights of the
+   * search add it up over the tree view (CTX-1773). Null for a file version
+   * of an earlier release, which did not store it.
+   */
+  chunks: number | null
   observedAt: Date
   /** The times that the file states (`FileDocument`). */
   createdAt: Date | null
@@ -485,9 +500,9 @@ export type KnowledgeStore = {
   /**
    * Each relation target that is a reference key with no document of the
    * view (`ref:<key>`), with each document that states it. Such a key has
-   * no row: it is a missing link of its own kind. A `MENTIONS` key is not
-   * in the list: a mention that names no document is not a broken link
-   * (CTX-1502).
+   * no row: it is a missing link of its own kind. A `MENTIONS` key and a
+   * Linear id key are not in the list: a mention (CTX-1502) or a Linear id
+   * (CTX-1716) that names no document is not a broken link.
    */
   listUnresolvedReferences(
     scope: KnowledgeReadScope,
@@ -538,10 +553,20 @@ export type KnowledgeStore = {
 /**
  * A ClickHouse client for `url`. The client logs to the console, so its log
  * is off: each error goes to the caller instead. The migrations use it too.
+ * When `CLICKHOUSE_PASSWORD_FILE` is set, the password of the user in `url`
+ * comes from that file: Docker Compose generates it (CTX-1712). It is read
+ * from `process.env`, not `parseEnv`, because the migrate job has no app env
+ * (`AUTH_SECRET`).
  */
 export function createClickHouseClient(url: string): ClickHouseClient {
+  const file = process.env.CLICKHOUSE_PASSWORD_FILE?.trim()
+  const withPassword = new URL(url)
+  if (file)
+    withPassword.password = encodeURIComponent(
+      readFileSync(file, "utf8").trim(),
+    )
   return createClient({
-    url,
+    url: withPassword.toString(),
     application: "ctxpipe-knowledge-store",
     log: { level: ClickHouseLogLevel.OFF },
   })
@@ -784,6 +809,7 @@ async function deleteVersions(
 type StoredVersionRecord = FileVersionKey & {
   status: "active" | "failed"
   kind: string
+  chunks: number | null
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -800,7 +826,7 @@ async function findFileVersions(
     for (const row of await select<StoredVersionRecord>(
       client,
       scope,
-      `SELECT doc_key AS docKey, version, status, kind,
+      `SELECT doc_key AS docKey, version, status, kind, chunks,
          observed_at AS observedAt, created_at AS createdAt,
          updated_at AS updatedAt, expires_at AS expiresAt
        FROM documents
@@ -811,6 +837,7 @@ async function findFileVersions(
       found.set(fileVersionId(row), {
         status: row.status,
         kind: row.kind,
+        chunks: row.chunks,
         observedAt: new Date(row.observedAt),
         createdAt: toDate(row.createdAt),
         updatedAt: toDate(row.updatedAt),
@@ -886,6 +913,7 @@ type TableRows = {
     source: string
     summary: string
     mime: string
+    chunks: number
     created_at: string | null
     updated_at: string | null
     expires_at: string | null
@@ -913,6 +941,7 @@ type TableRows = {
     version: string
     status: "active" | "failed"
     doc_kind: string
+    chunks: number | null
     observed_at: string
     created_at: string | null
     updated_at: string | null
@@ -1014,7 +1043,7 @@ async function insertRows(
     client,
     scope,
     "documents",
-    versions.map(({ document, version, error }) => ({
+    versions.map(({ document, version, error, chunks }) => ({
       ...owner,
       doc_key: document.docKey,
       version,
@@ -1027,6 +1056,7 @@ async function insertRows(
       source: document.source,
       summary: document.summary,
       mime: document.mime,
+      chunks: chunks.length,
       created_at: isoOrNull(document.createdAt),
       updated_at: isoOrNull(document.updatedAt),
       expires_at: isoOrNull(document.expiresAt),
@@ -1063,6 +1093,7 @@ async function writeTree(
       version: entry.version,
       status: entry.status,
       doc_kind: entry.kind,
+      chunks: entry.chunks,
       observed_at: entry.observedAt.toISOString(),
       created_at: isoOrNull(entry.createdAt),
       updated_at: isoOrNull(entry.updatedAt),
@@ -1077,6 +1108,7 @@ type TreeRecord = FileVersionKey & {
   inherit: boolean
   status: "active" | "failed"
   kind: string
+  chunks: number | null
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -1099,7 +1131,7 @@ async function readTree(
     "tree",
     // The rows of the tree itself, with its `inherit` rows: no view.
     `SELECT doc_key AS docKey, version, path, status,
-       doc_kind AS kind, observed_at AS observedAt, created_at AS createdAt,
+       doc_kind AS kind, chunks, observed_at AS observedAt, created_at AS createdAt,
        updated_at AS updatedAt, expires_at AS expiresAt,
        deleted_at AS deletedAt,
        kind = 'inherit' AS inherit
@@ -1511,7 +1543,11 @@ async function runSelectIn<T>(
     const result = await client.query({
       query,
       query_params: {
+        // No hidden copies, unless the read gives them (`copyParams`).
+        hiddenKeys: [],
+        shownKeys: [],
         ...params,
+        foldCase: foldsCase(scope),
         orgId: scope.orgId,
         workspaceIds: scope.heads.map((head) => head.workspaceId),
         // The full tree of each Workspace: the base of an overlay, else the
@@ -1586,7 +1622,7 @@ const inWorkspaces =
 
 /** The columns of a row of the tree view. */
 const treeColumns = `workspace_id, branch, doc_key, kind, path, version,
-  status, doc_kind, observed_at, created_at, updated_at, expires_at,
+  status, doc_kind, chunks, observed_at, created_at, updated_at, expires_at,
   deleted_at`
 
 /**
@@ -1605,7 +1641,8 @@ const newestRows = (branches: string, versions: string) =>
    LIMIT 1 BY workspace_id, doc_key`
 
 /**
- * The tree view of the heads of a read (ADR-071 decisions 4 and 5). The
+ * The tree rows of the heads of a read, one for each path (ADR-071
+ * decisions 4 and 5), before the case fold of {@link treeView}. The
  * view of the default branch is its tree. The view of another branch B is
  * the view of the default branch, minus each path of the overlay of B, plus
  * the overlay rows of B: an overlay row wins (layer 1), and an `inherit`
@@ -1614,11 +1651,8 @@ const newestRows = (branches: string, versions: string) =>
  * A read with no overlay has no layer 1. A full tree can keep an `inherit`
  * row from the time when it was an overlay (a branch that became the
  * default branch): its path is not in the tree, so the view drops it too.
- *
- * This is the one place of the tree rule. Each read of the view starts with
- * `WITH tree_view AS (${treeView})`.
  */
-const treeView = `SELECT ${treeColumns} FROM (
+const treePaths = `SELECT ${treeColumns} FROM (
     SELECT ${treeColumns}, 1 AS layer FROM (
       ${newestRows("overlayBranches", "overlayVersions")}
     ) WHERE kind != 'inherit'
@@ -1629,6 +1663,112 @@ const treeView = `SELECT ${treeColumns} FROM (
   )
   ORDER BY workspace_id, doc_key, layer
   LIMIT 1 BY workspace_id, doc_key`
+
+/** The folded form of `path`: NFC, then lowercase (`foldPath`). */
+const foldedPath = "lowerUTF8(normalizeUTF8NFC(path))"
+
+/**
+ * The order of the rows of one folded path, the row that the view shows
+ * first (CTX-1697): a file before a tombstone, then the order of
+ * `compareCopies` in `domain/workspaces/case-duplicates.ts`: the newest
+ * `updated_at` (the time that an agent sees, CTX-1710: the time that the
+ * file states, else the last commit that changed the path), then the
+ * canonical path, then the byte order.
+ */
+const caseOrder = `kind != 'file', updated_at DESC NULLS LAST,
+  path != ${foldedPath}, path`
+
+/**
+ * The tree view of the heads of a read (ADR-071 decision 5): the rows of
+ * {@link treePaths}, with one row for each path that is equal after case
+ * folding when the parameter `foldCase` is true (CTX-1697). Git can hold
+ * two such paths, and they are one file on a checkout that ignores case.
+ * With `foldCase` false, each path keeps its row. The fold sorts the whole
+ * view (25 ms on 100k paths), so a read folds only when a head can show a
+ * case duplicate ({@link foldsCase}).
+ *
+ * This is the one place of the tree rule. Each read of the view starts with
+ * `WITH tree_view AS (${treeView})`.
+ */
+const treeView = `SELECT ${treeColumns} FROM (${treePaths})
+  ORDER BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key),
+    ${caseOrder}
+  LIMIT 1 BY workspace_id, if({foldCase:Bool}, ${foldedPath}, doc_key)`
+
+/**
+ * True when the view of a head can hold two rows whose paths are equal
+ * after case folding: the tree of a default branch has such rows (also a
+ * tombstone, which a link can name), or their count is not known. The
+ * view of an overlay holds the newer files of the default branch beside the
+ * rows of the branch, so no count of one tree shows them: it always folds.
+ */
+const foldsCase = (scope: KnowledgeReadScope) =>
+  scope.heads.some((head) => head.base || head.caseDuplicateRows !== 0)
+
+/**
+ * The document key of each path that the view hides because it shows
+ * another path that is equal after case folding, to the document key that
+ * it shows (CTX-1697). A document key holds its Workspace, so one map
+ * serves a read of many Workspaces. Empty when the read does not fold.
+ */
+type HiddenCopies = ReadonlyMap<string, string>
+
+async function readHiddenCopies(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+): Promise<HiddenCopies> {
+  if (!foldsCase(scope)) return new Map()
+  const rows = await selectIn<{ hidden: string; shown: string }>(
+    client,
+    scope,
+    "hidden_copies",
+    `SELECT doc_key AS hidden, shown FROM (
+       SELECT doc_key, first_value(doc_key) OVER (
+         PARTITION BY workspace_id, ${foldedPath} ORDER BY ${caseOrder}
+       ) AS shown
+       FROM (${treePaths})
+     ) WHERE doc_key != shown`,
+    {},
+  )
+  return new Map(rows.map((row) => [row.hidden, row.shown]))
+}
+
+/**
+ * The query parameters of {@link relationsOf} for `copies`: a relation to
+ * a hidden copy goes to the copy that the view shows.
+ */
+const copyParams = (copies: HiddenCopies) => ({
+  hiddenKeys: [...copies.keys()],
+  shownKeys: [...copies.values()],
+})
+
+/** `refs` with each hidden copy as the copy that the view shows, one time each. */
+function shownRefs(refs: DocumentRef[], copies: HiddenCopies): DocumentRef[] {
+  if (copies.size === 0) return refs
+  const shown = new Map<string, DocumentRef>()
+  for (const ref of refs) {
+    const docKey = copies.get(ref.docKey) ?? ref.docKey
+    shown.set(documentId({ ...ref, docKey }), { ...ref, docKey })
+  }
+  return [...shown.values()]
+}
+
+/**
+ * The refs of {@link shownRefs}, then the hidden copies of each of them, so
+ * that a query also finds the in-relations to a hidden copy.
+ */
+function shownRefsAndCopies(
+  refs: DocumentRef[],
+  copies: HiddenCopies,
+): DocumentRef[] {
+  const shown = shownRefs(refs, copies)
+  const byKey = new Map(shown.map((ref) => [ref.docKey, ref]))
+  const hidden = [...copies].flatMap(([docKey, shownKey]) => {
+    const ref = byKey.get(shownKey)
+    return ref ? [{ ...ref, docKey }] : []
+  })
+  return [...shown, ...hidden]
+}
 
 /** The tree rows of the view that hold a file version (not a tombstone). */
 const viewFiles = `SELECT workspace_id, doc_key, version, created_at
@@ -1663,15 +1803,25 @@ const viewDocumentColumns = `v.doc_key AS docKey, v.doc_kind AS kind,
   v.created_at AS createdAt, v.updated_at AS updatedAt,
   v.expires_at AS expiresAt, v.observed_at AS observedAt`
 
+/** The target of the relation `r`, as the copy that the view shows. */
+const shownTarget = `transform(r.dst_doc, {hiddenKeys:Array(String)},
+  {shownKeys:Array(String)}, r.dst_doc)`
+
 /**
  * The relations of the file versions of `sources` (a subquery with the
  * columns of {@link viewFiles}), with the columns of a relation. A relation
  * with `valid_from_introduced` takes as its `valid_from` the `created_at`
  * of its source row: the claim holds from the time that the document began.
+ *
+ * A relation to a hidden copy (the parameters of {@link copyParams}) goes
+ * to the copy that the view shows, and a relation of a document to its own
+ * hidden copy is not returned (CTX-1697). The conditions that a caller adds
+ * on `r.dst_doc` see the stored target.
  */
 const relationsOf = (table: "relations" | "relations_in", sources: string) =>
   `SELECT r.workspace_id AS workspace_id, r.src_doc AS src_doc,
-     r.src_chunk AS src_chunk, r.predicate AS predicate, r.dst_doc AS dst_doc,
+     r.src_chunk AS src_chunk, r.predicate AS predicate,
+     ${shownTarget} AS dst_doc,
      r.confidence AS confidence,
      if(r.valid_from_introduced, s.created_at, r.valid_from) AS valid_from,
      r.valid_to AS valid_to, r.source AS source, r.alt_text AS alt_text,
@@ -1681,7 +1831,9 @@ const relationsOf = (table: "relations" | "relations_in", sources: string) =>
      ON s.workspace_id = r.workspace_id AND s.doc_key = r.src_doc
      AND s.version = r.src_version
    WHERE r.org_id = {orgId:String}
-     AND r.workspace_id IN {workspaceIds:Array(String)}`
+     AND r.workspace_id IN {workspaceIds:Array(String)}
+     AND NOT (has({hiddenKeys:Array(String)}, r.dst_doc)
+       AND ${shownTarget} = r.src_doc)`
 
 /** A time in the text form of a `DateTime64(3, 'UTC')` parameter. */
 const clickHouseTime = (time: Date) =>
@@ -1723,11 +1875,13 @@ const refTuples = (refs: DocumentRef[]) =>
  *    chunks through the text index. The score of a chunk is the sum of the
  *    IDF weights of its matched terms, plus 4 times the weights of the
  *    terms in the title of its document. The IDF of a term is the BM25
- *    IDF from the count of the chunks of the Workspaces that have it, so
- *    a common word such as
- *    "a" weighs almost nothing. The text index gives each count without a
- *    read of the text column. A function on `text` in the SELECT list would
- *    read the full text column. The lexical query does not need the query
+ *    IDF from the count of the chunks of the active file versions of the
+ *    view that have it, so a common word such as "a" weighs almost
+ *    nothing. A file version that no tree row of the view uses does not
+ *    count, so a cleanup or a merge does not change a score (CTX-1773).
+ *    The text index gives each count without a read of the text column. A
+ *    function on `text` in the SELECT list would read the full text
+ *    column. The lexical query does not need the query
  *    vector, so it starts before the vector is ready (`vector` can be a
  *    promise).
  * 3. RRF (k = 60) fuses the two orders, with a lower weight for a lexical
@@ -1776,52 +1930,96 @@ async function search(
   const params = {
     ...filters,
     ...Object.fromEntries(uniqueTerms.map((term, i) => [`term${i}`, term])),
+    queryTerms: uniqueTerms,
   }
-  // The tree rows that the search can find: active, and in the filters.
-  const searchable = `kind = 'file' AND status = 'active'
-    AND (empty({kinds:Array(String)}) OR has({kinds:Array(String)}, doc_kind))
+  // The active file versions of the view: the chunks of the term weights.
+  const active = "kind = 'file' AND status = 'active'"
+  // The filters of the search on a tree row.
+  const filtered = `(empty({kinds:Array(String)})
+      OR has({kinds:Array(String)}, doc_kind))
     AND startsWith(path, {pathPrefix:String})
     AND (empty({sources:Array(String)}) OR has({sources:Array(String)},
       ifNull(arrayFirst(root -> path = root OR startsWith(path, concat(root, '/')),
         {mirrorRoots:Array(Nullable(String))}), 'authored')))
     AND ({updatedAfter:Nullable(DateTime64(3, 'UTC'))} IS NULL
       OR updated_at > {updatedAfter:Nullable(DateTime64(3, 'UTC'))})`
+  // The tree rows that the search can find: active, and in the filters.
   const inSearchable = `(workspace_id, doc_key, version) IN (
-    SELECT workspace_id, doc_key, version FROM tree_view WHERE ${searchable})`
-  // For each term, at most 1000 chunks of searchable documents: the cap
-  // before the score. The cap takes the chunks in the order of a hash of
-  // their key: a fixed sample, so the same query always takes the same
-  // chunks (ADR-068, CTX-1547). The branches of the terms read only the text
-  // index and the sort key. The filter and the cap then apply one time to
-  // all of them: a filter in each branch evaluated the tree view again for
-  // each term (CTX-1576). Only the parameter names go into the SQL text.
+    SELECT workspace_id, doc_key, version FROM tree_view
+    WHERE ${active} AND ${filtered})`
+  // The chunks of each term. The branches of the terms read only the text
+  // index and the sort key. Only the parameter names go into the SQL text.
+  const termChunks = uniqueTerms
+    .map(
+      (_, i) => `SELECT {term${i}:String} AS word,
+        workspace_id, doc_key, version, ordinal
+      FROM chunks
+      WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+    )
+    .join(" UNION ALL ")
+  // The chunks of each term in searchable documents, with the counts of the
+  // BM25 IDF of the terms (CTX-1773): `total` (N) is the count of the
+  // chunks of the active file versions of the view, and `found` (n) is the
+  // count of them that have each term. A file version that no tree row of
+  // the view uses does not count, so a cleanup or a merge does not change a
+  // score. The filters do not apply to the counts, so a filter does not
+  // change a weight. The view is read one time: the matched chunks of each
+  // file version join its active tree row, and window sums over all rows
+  // give the counts. N adds up the chunk counts of the tree rows, so no
+  // read of the chunks counts it (a count of the chunks of the view
+  // doubled the time of the lexical query on 1 million chunks).
+  //
+  // A tree row of an earlier release has no chunk count (migration 0014).
+  // When an active row of the view has none, the counts are those of all
+  // chunks of the Workspaces (`workspaceCounts`), as before CTX-1773: a
+  // cleanup or a merge can then change a score, but no weight is wrong.
+  // The rebuild of the projection version 16 writes the counts.
+  //
+  // For each term, at most 1000 chunks: the cap before the score. The cap
+  // takes the chunks in the order of a hash of their key: a fixed sample,
+  // so the same query always takes the same chunks (ADR-068, CTX-1547). The
+  // filter and the cap apply one time to all terms: a filter in each branch
+  // evaluated the tree view again for each term (CTX-1576).
   const termCap = 1000
-  const termMatches = `SELECT word, workspace_id, doc_key, version, ordinal
-    FROM (${uniqueTerms
-      .map(
-        (_, i) => `SELECT {term${i}:String} AS word,
-          workspace_id, doc_key, version, ordinal
-        FROM chunks
-        WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-      )
-      .join(" UNION ALL ")})
-    WHERE ${inSearchable}
+  const termMatches = `SELECT hit.1 AS word, workspace_id, doc_key, version,
+      hit.2 AS ordinal,
+      if(uncounted = 0, counted, assumeNotNull(workspaceChunks)) AS total,
+      if(uncounted = 0, mapFromArrays(sums.1, sums.2), workspaceFound) AS found
+    FROM (
+      SELECT workspace_id, doc_key, version, searchable, hits,
+        sum(ifNull(chunks, 0)) OVER () AS counted,
+        countIf(chunks IS NULL) OVER () AS uncounted,
+        sumMap(arrayMap(hit -> hit.1, hits),
+          arrayMap(hit -> toUInt64(1), hits)) OVER () AS sums
+      FROM (
+        SELECT workspace_id, doc_key, version, chunks,
+          ${filtered} AS searchable
+        FROM tree_view WHERE ${active}
+      ) AS view
+      LEFT JOIN (
+        SELECT workspace_id, doc_key, version,
+          groupArray((word, ordinal)) AS hits
+        FROM (${termChunks})
+        GROUP BY workspace_id, doc_key, version
+      ) AS matched USING (workspace_id, doc_key, version)
+    )
+    ARRAY JOIN hits AS hit
+    WHERE searchable
     ORDER BY word, cityHash64(workspace_id, doc_key, version, ordinal)
     LIMIT ${termCap} BY word`
-  // The BM25 IDF of each term: ln(1 + (N - n + 0.5) / (n + 0.5)), with N the
-  // chunks of the Workspaces and n the chunks that have the term. The counts
-  // read only the text index and the sort key, not the tree view.
-  const termWeights = `SELECT word, found,
-      log(1 + (total - found + 0.5) / (found + 0.5)) AS idf
-    FROM (${uniqueTerms
-      .map(
-        (_, i) => `SELECT {term${i}:String} AS word, count() AS found
-        FROM chunks
-        WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-      )
-      .join(" UNION ALL ")}) AS counts
-    CROSS JOIN (SELECT count() AS total FROM chunks
-      WHERE ${inWorkspaces}) AS totals`
+  // The counts of all chunks of the Workspaces, for a view with a row of an
+  // earlier release: `workspaceChunks` (N) and `workspaceFound` (n of each
+  // term). They read only the text index and the sort key.
+  const workspaceCounts = `(SELECT count() FROM chunks WHERE ${inWorkspaces})
+      AS workspaceChunks,
+    (SELECT mapFromArrays(groupArray(word), groupArray(found))
+      FROM (${uniqueTerms
+        .map(
+          (_, i) => `SELECT {term${i}:String} AS word, count() AS found
+          FROM chunks
+          WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+        )
+        .join(" UNION ALL ")})) AS workspaceFound`
   const vectorOrder = async () => {
     const queryVector = await vector
     return selectIn<ChunkKey>(
@@ -1859,27 +2057,34 @@ async function search(
           "search.lexical",
           // The score: the weights of the matched terms of the chunk, plus 4
           // times the weights of the query terms in the title of its document
-          // (the title boost, CTX-1564). The weights are one scalar map, so
-          // their counts run once.
+          // (the title boost, CTX-1564). The weight of a term is the BM25 IDF:
+          // ln(1 + (N - n + 0.5) / (n + 0.5)). A term that no chunk has keeps
+          // its weight for the title boost. An uncapped term is in 1 to 1000
+          // chunks.
           // A parallel sum adds the weights in another order on each run, so
           // the score is rounded: equal scores then sort by the key.
-          `WITH tree_view AS (${treeView}),
-             (SELECT (CAST((groupArray(word), groupArray(idf)),
-                 'Map(String, Float64)'),
-                 groupArrayIf(word, found BETWEEN 1 AND ${termCap}),
-                 sumIf(idf, found BETWEEN 1 AND ${termCap}))
-               FROM (${termWeights})) AS terms,
-             terms.1 AS weights, terms.2 AS uncapped, terms.3 AS uncappedWeight
+          `WITH tree_view AS (${treeView}), ${workspaceCounts}
            SELECT matches.workspace_id AS workspaceId,
              matches.doc_key AS docKey, matches.version AS version,
              matches.ordinal AS ordinal,
-             round(if(uncappedWeight = 0, 1,
-               matches.uncappedMatch / uncappedWeight), 9) AS share
+             round(if(matches.uncappedWeight = 0, 1,
+               matches.uncappedMatch / matches.uncappedWeight), 9) AS share
            FROM (
              SELECT workspace_id, doc_key, version, ordinal,
+               any(weights) AS termWeights,
                sum(weights[word]) AS weight,
-               sumIf(weights[word], has(uncapped, word)) AS uncappedMatch
-             FROM (${termMatches})
+               sumIf(weights[word], has(uncapped, word)) AS uncappedMatch,
+               any(arraySum(term -> weights[term], uncapped)) AS uncappedWeight
+             FROM (
+               SELECT word, workspace_id, doc_key, version, ordinal,
+                 mapFromArrays({queryTerms:Array(String)}, arrayMap(
+                   term -> log(1 + (total - found[term] + 0.5)
+                     / (found[term] + 0.5)),
+                   {queryTerms:Array(String)})) AS weights,
+                 arrayFilter(term -> found[term] BETWEEN 1 AND ${termCap},
+                   {queryTerms:Array(String)}) AS uncapped
+               FROM (${termMatches})
+             )
              GROUP BY workspace_id, doc_key, version, ordinal
            ) AS matches
            INNER JOIN (
@@ -1891,18 +2096,17 @@ async function search(
              AND documents.version = matches.version
            ORDER BY round(matches.weight + 4 * arraySum(
                word -> if(has(splitByNonAlpha(documents.title), word),
-                 weights[word], 0),
-               mapKeys(weights)), 9) DESC,
-             workspaceId, docKey, ordinal
-           SETTINGS use_index_for_in_with_subqueries = 0`,
+                 matches.termWeights[word], 0),
+               {queryTerms:Array(String)}), 9) DESC,
+             workspaceId, docKey, ordinal`,
           params,
         ),
   ])
 
   // RRF with a weight for each lexical place (CTX-1564). The share of a
   // lexical chunk is the part of the summed weight of the uncapped query
-  // terms that it has. An uncapped term is in 1 to 1000 chunks of the
-  // Workspaces (before the filters, as the term counts), so the cap of its
+  // terms that it has. An uncapped term is in 1 to 1000 active chunks of
+  // the view (before the filters, as the term counts), so the cap of its
   // branch never cuts a chunk, and the share is exact. A common term and a
   // term that no chunk has do not count. A query with no uncapped term
   // gives each lexical chunk the share 1. For a question in sentences, most
@@ -1982,7 +2186,7 @@ async function search(
             hits: [...byDocument.values()].flatMap((chunks) =>
               chunks.slice(0, 1),
             ),
-            searchable,
+            searchable: `${active} AND ${filtered}`,
             filters,
             vector: await vector,
             chunksPerDocument,
@@ -2102,6 +2306,9 @@ async function searchNeighbors(
     )
   const seedVersions =
     "(workspace_id, doc_key, version) IN {seeds:Array(Tuple(String, String, String))}"
+  // A relation to a hidden copy of a seed or of a neighbor counts as a
+  // relation to the copy that the view shows (CTX-1697).
+  const copies = await readHiddenCopies(client, scope)
   // `exact`: the neighbor must be in the view at `version`. A relation to a
   // document key names no version.
   const neighbors = await selectIn<
@@ -2162,7 +2369,8 @@ async function searchNeighbors(
     {
       ...input.filters,
       seeds: versions(input.seeds),
-      seedDocs: refTuples(input.seeds),
+      seedDocs: refTuples(shownRefsAndCopies(input.seeds, copies)),
+      ...copyParams(copies),
       hits: refTuples(input.hits),
       prefix: REFERENCE_TARGET_PREFIX,
       fromSource: "FROM_SOURCE",
@@ -2287,7 +2495,9 @@ const resolvedTarget = (alias: string) =>
  * link. Each other one gets the confidence of {@link mentionConfidence}, so
  * a key that many files mention (the name of the whole project) is weak.
  * The mentions of one target by one file give one relation, with the
- * chunk and the confidence of the strongest.
+ * chunk and the confidence of the strongest. A Linear id key with no
+ * document is not returned either (CTX-1716): a mirror with a project scope
+ * does not write the team and the labels of its issues.
  *
  * With `direction` `out`, the query reads no in-relations (CTX-1688). The
  * claims of the search hits are out-relations only. For a hub document,
@@ -2302,6 +2512,9 @@ async function readFrontier(
 ): Promise<FrontierRelation[]> {
   assertReadScope(scope)
   if (refs.length === 0) return []
+  // A frontier document is the copy that the view shows; its hidden copies
+  // find the in-relations to them (CTX-1697).
+  const copies = await readHiddenCopies(client, scope)
   const edgeColumns = `workspace_id, src_doc, src_chunk, predicate, dst_doc,
     confidence, valid_from, valid_to, source, alt_text, observed_at`
   const isKey = (column: string) => `startsWith(${column}, {prefix:String})`
@@ -2366,7 +2579,7 @@ ${direction === "out" ? "" : inCtes}     edges AS (
        ) AS keys
          ON keys.workspace_id = o.workspace_id AND keys.target = o.dst_doc
        WHERE ${isKey("o.dst_doc")}
-         AND NOT (o.predicate = 'MENTIONS' AND empty(keys.doc_key))
+         AND NOT (${optionalTarget("o")} AND empty(keys.doc_key))
 ${direction === "out" ? "" : inBranches}
      )
      SELECT DISTINCT direction, via_key AS viaKey,
@@ -2378,8 +2591,9 @@ ${direction === "out" ? "" : inBranches}
      FROM edges
      ORDER BY direction DESC, workspaceId, srcDoc, srcChunk, predicate, dstDoc`,
     {
-      refs: refTuples(refs),
+      refs: refTuples(shownRefsAndCopies(refs, copies)),
       prefix: REFERENCE_TARGET_PREFIX,
+      ...copyParams(copies),
     },
   )
   // The neighbor documents and the mention counts are two more queries, in
@@ -2395,7 +2609,7 @@ ${direction === "out" ? "" : inBranches}
     neighborRefs.set(documentId(ref), ref)
   }
   const [neighbors, stats] = await Promise.all([
-    readDocuments(client, scope, [...neighborRefs.values()]),
+    readDocuments(client, scope, [...neighborRefs.values()], copies),
     readMentionStats(client, scope, [...mentionKeys.values()]),
   ])
   const neighborOf = new Map(
@@ -2441,6 +2655,14 @@ ${direction === "out" ? "" : inBranches}
 /** The id of a (Workspace, key target) pair of a mention. */
 const keyId = (workspaceId: string, target: string) =>
   JSON.stringify([workspaceId, target])
+
+/**
+ * True for the relation `alias` when a key target of it that names no
+ * document is no relation and no broken link: a `MENTIONS` key (CTX-1502)
+ * or a Linear id key (CTX-1716).
+ */
+const optionalTarget = (alias: string) =>
+  `(${alias}.predicate = 'MENTIONS' OR startsWith(${alias}.dst_doc, '${REFERENCE_TARGET_PREFIX}${LINEAR_ID_KEY_PREFIX}'))`
 
 /**
  * The key target of the `MENTIONS` relation `alias`, else `''`. Only a
@@ -2584,9 +2806,16 @@ const missingDocument = (
 async function readDocuments(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
-  refs: DocumentRef[],
+  requested: DocumentRef[],
+  /** The hidden copies, when the caller read them. */
+  known?: HiddenCopies,
 ): Promise<{ workspaceId: string; document: KnowledgeDocument }[]> {
   assertReadScope(scope)
+  // A hidden copy reads as the copy that the view shows (CTX-1697).
+  const refs = shownRefs(
+    requested,
+    known ?? (await readHiddenCopies(client, scope)),
+  )
   // The length of a string of a query parameter in the URL: the client
   // escapes a backslash and a quote, then the URL encodes the text.
   const urlLength = (value: string) =>
@@ -2650,7 +2879,7 @@ async function readEvidence(
   assertReadScope(scope)
   if (refs.length === 0) return []
   const params = {
-    refs: refTuples(refs),
+    refs: refTuples(shownRefs(refs, await readHiddenCopies(client, scope))),
     queryVector: vector,
     chunksPerDocument,
   }
@@ -2704,7 +2933,11 @@ async function readGraph(
   limit: number,
 ): Promise<KnowledgeGraph> {
   assertReadScope(scope)
-  const params = { limit: limit + 1, prefix: REFERENCE_TARGET_PREFIX }
+  const params = {
+    limit: limit + 1,
+    prefix: REFERENCE_TARGET_PREFIX,
+    ...copyParams(await readHiddenCopies(client, scope)),
+  }
   const [documents, relations] = await Promise.all([
     selectIn<DocumentRecord>(
       client,
@@ -2717,9 +2950,10 @@ async function readGraph(
     ),
     // A relation to a reference key gets the documents of the key
     // (ADR-066 decision 5). Two keys of one target give one relation when
-    // all its fields are the same. A `MENTIONS` key with no document is no
-    // relation. The view shows the confidence of the rule of a mention, not
-    // the weight of `readFrontier`: the graph view does not rank.
+    // all its fields are the same. A `MENTIONS` key or a Linear id key with
+    // no document is no relation. The view shows the confidence of the rule
+    // of a mention, not the weight of `readFrontier`: the graph view does
+    // not rank.
     selectIn<RelationRecord>(
       client,
       scope,
@@ -2733,7 +2967,7 @@ async function readGraph(
        FROM (${relationsOf("relations", viewFiles)}) AS rel
        LEFT JOIN (${keyTargets("1")}) AS keys
          ON keys.workspace_id = rel.workspace_id AND keys.target = rel.dst_doc
-       WHERE NOT (rel.predicate = 'MENTIONS'
+       WHERE NOT (${optionalTarget("rel")}
          AND startsWith(rel.dst_doc, {prefix:String}) AND empty(keys.doc_key))
        ORDER BY srcDoc, srcChunk, predicate, dstDoc
        LIMIT {limit:UInt32}`,
@@ -2747,7 +2981,7 @@ async function readGraph(
   }
 }
 
-const listDocumentStatuses = (
+const listDocumentStatuses = async (
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
 ) =>
@@ -2770,7 +3004,11 @@ const listDocumentStatuses = (
            SELECT workspace_id, doc_key FROM tree_view)
      )
      ORDER BY docKey`,
-    { prefix: REFERENCE_TARGET_PREFIX },
+    // A relation to a hidden copy is not a missing target (CTX-1697).
+    {
+      prefix: REFERENCE_TARGET_PREFIX,
+      ...copyParams(await readHiddenCopies(client, scope)),
+    },
   )
 
 const listUnresolvedReferences = (
@@ -2785,7 +3023,7 @@ const listUnresolvedReferences = (
      SELECT DISTINCT rel.src_doc AS srcDoc, rel.dst_doc AS dstDoc
      FROM (${relationsOf("relations", viewFiles)}) AS rel
      WHERE startsWith(rel.dst_doc, {prefix:String})
-       AND rel.predicate != 'MENTIONS'
+       AND NOT ${optionalTarget("rel")}
        AND (rel.workspace_id, rel.dst_doc) NOT IN (
          SELECT workspace_id, target FROM (${keyTargets("1")}))
      ORDER BY srcDoc, dstDoc`,

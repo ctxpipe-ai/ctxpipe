@@ -91,7 +91,7 @@ describe("Linear token refresh with rotating refresh tokens (Postgres + msw)", (
       throw new Error("DATABASE_URL is required for this integration test")
     }
     seed = await seedOrg()
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     connectionId = `con_linear_race_${Date.now().toString(36)}`
     await withOrgDbContext(seed.orgId, (db) =>
       db.insert(connections).values({

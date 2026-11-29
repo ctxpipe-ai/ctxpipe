@@ -3,6 +3,10 @@ import { HttpResponse, http } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import {
+  advanceTimersAndNetwork,
+  settleNetwork,
+} from "../../../../../shared/msw-fake-timers.js"
 import { installRelativeFetch } from "../workspaces/relative-fetch-test"
 import {
   type ConnectionUsageResponse,
@@ -19,6 +23,9 @@ vi.hoisted(() => {
 })
 
 const server = setupServer()
+// Steps of the 5 s poll: one poll per step at most.
+const advance = (ms: number) =>
+  advanceTimersAndNetwork({ vi, server }, ms, 5_000)
 let restoreFetch = () => {}
 
 /**
@@ -93,7 +100,7 @@ const usedIn: ListQuery = {
 
 describe("refresh after a source pull request merges", () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterAll(() => {
@@ -111,9 +118,14 @@ describe("refresh after a source pull request merges", () => {
     }) => Promise<void>,
   ) {
     let hits = 0
+    let firstRead = () => {}
+    const read = new Promise<void>((resolve) => {
+      firstRead = resolve
+    })
     server.use(
       http.get(`http://localhost:3000${list.path}`, () => {
         hits += 1
+        firstRead()
         return HttpResponse.json(list.body(state(hits)))
       }),
     )
@@ -124,7 +136,9 @@ describe("refresh after a source pull request merges", () => {
     const observer = list.observer(queryClient)
     const unsubscribe = observer.subscribe(() => {})
     try {
-      await vi.waitFor(() => expect(hits).toBe(1))
+      // A wait in real time: `vi.waitFor` would move the fake clock.
+      await read
+      await settleNetwork({ server })
       await run({ hits: () => hits, refetch: () => observer.refetch() })
     } finally {
       unsubscribe()
@@ -142,16 +156,16 @@ describe("refresh after a source pull request merges", () => {
     await observe(usedIn, afterMerge, async ({ hits, refetch }) => {
       await refetch()
       expect(hits()).toBe(2)
-      await vi.advanceTimersByTimeAsync(5_000)
+      await advance(5_000)
       expect(hits()).toBe(3)
 
       // The window is 2 minutes: 5 s reads for 115 s more, then it stops.
-      await vi.advanceTimersByTimeAsync(115_000)
+      await advance(115_000)
       expect(hits()).toBeGreaterThan(20)
-      await vi.advanceTimersByTimeAsync(10_000)
+      await advance(10_000)
       const capped = hits()
       expect(capped).toBeLessThanOrEqual(27)
-      await vi.advanceTimersByTimeAsync(10 * 60_000)
+      await advance(10 * 60_000)
       expect(hits()).toBe(capped)
     })
   })
@@ -168,7 +182,7 @@ describe("refresh after a source pull request merges", () => {
     }
     await observe(sourcesList, afterMerge, async ({ hits, refetch }) => {
       await refetch()
-      await vi.advanceTimersByTimeAsync(5_000)
+      await advance(5_000)
       expect(hits()).toBe(3)
     })
   })
@@ -179,7 +193,7 @@ describe("refresh after a source pull request merges", () => {
       (hit) => (hit === 1 ? { open: [40, 41] } : { open: [41] }),
       async ({ hits, refetch }) => {
         await refetch()
-        await vi.advanceTimersByTimeAsync(5_000)
+        await advance(5_000)
         expect(hits()).toBe(3)
       },
     )
@@ -191,7 +205,7 @@ describe("refresh after a source pull request merges", () => {
       () => "merged",
       async ({ hits, refetch }) => {
         await refetch()
-        await vi.advanceTimersByTimeAsync(60_000)
+        await advance(60_000)
         expect(hits()).toBe(2)
       },
     )

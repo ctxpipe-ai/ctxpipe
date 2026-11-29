@@ -94,7 +94,7 @@ describe("seedWorkspaceDetailFromList", () => {
 describe("openWorkspaceConversation", () => {
   beforeAll(() => {
     installMemorySessionStorage()
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterEach(() => server.resetHandlers())

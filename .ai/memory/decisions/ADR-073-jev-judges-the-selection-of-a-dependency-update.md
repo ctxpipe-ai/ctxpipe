@@ -63,6 +63,27 @@ Rule (factory PR #762, `49c9c1b1`): when a project and one of its direct depende
 
 A bake-off on the six labeled cases (#1041, #1043, #1068, #1070, #1092, #1099; 3 runs each, threshold 0.3) kept every regression in every run. Before the rule, #1099 had recall 0 in each run. The rule changed groups only on #1099 (17 groups, 256 checks; 16 of them were already kept). On the other five cases, the counts changed only by the variance from run to run.
 
+## Revision 2026-11-29: a patch change is a change of the patched package
+
+PR #1169 (TanStack AI 1.x) changed two patch files and the `patchedDependencies` of the lockfile and of `pnpm-workspace.yaml`. The package rule read each `patchedDependencies` change as "cannot read", so it selected whole lanes: all 2,550 checks before the LLM stage, about 950 after it, with 795 screenshots, and Jev judged no group.
+
+Rule (factory PR #782, `01de6ab8`):
+
+- An added, changed or removed patch of `name@version` is a change of that package. Then the package rule selects its importers, and Jev judges them.
+- The evidence of such a group holds the diff of the old and the new patch file, in at most half of the evidence budget. A patch file that the step cannot read gives evidence `none` (fail wide).
+- A patch with no exact version, and each other section or key that the step cannot read, keeps the whole-lane rule.
+- The migration rule also names the tables of the statements in a `DO $$ ... $$` block. `EXECUTE`, a function call that can write, and a body that the step could read differently from PostgreSQL keep the whole lane.
+
+On the #1169 diff, the selection went from about 950 checks (795 screenshots) to about 210 checks (67 screenshots), and Jev judged 8 groups. A bake-off on the six labeled cases (3 runs each, threshold 0.3) kept every regression in every run. ctxpipe pins that release.
+
+## Revision 2026-11-29: a package version that is not on the host comes from the registry
+
+The CI job "Merge gate LLM selection" installs no packages: it holds the model key and runs no repository script. Thus the evidence step found neither version of a changed package on the runner, every group got evidence `none`, and Jev made no call in CI (measured on ctxpipe PR #1205). The bake-offs above ran on a host with a pnpm store, so they did not show this.
+
+Rule (factory PR #789, `15932099`): when a version is not on the host, the factory fetches its tarball from `https://registry.npmjs.org/` only, with no credential and no redirect. It verifies the tarball against the integrity of the lockfile entry before it reads any byte, unpacks only code, type declarations, `package.json` and changelogs as data, and caches the copy. No package code runs. A scope that an npm configuration sends to another registry, a missing or weak integrity, a failed fetch or a tar entry that leaves the folder gives evidence `none` (fail wide).
+
+On #1205 in a setup like CI, Jev judged the 2 groups (2 calls, $0.0001), and the fetch took about 1 s. On #1043 with no store, the factory fetched 51 versions in about 9 s, and the evidence of all 208 groups was the same as with the store. A bake-off on the six labeled cases kept every regression in every run. ctxpipe pins that release.
+
 ## Consequences
 
 - Some dependency updates keep more checks than before. On #1043, Jev keeps about 290 to 460 checks; the old judge kept about 65. The old judge found both regressions of that case, but by chance.

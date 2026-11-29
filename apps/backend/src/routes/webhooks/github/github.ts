@@ -32,6 +32,7 @@ import { maybeEnqueueNotionSyncOnConfigPush } from "./github-notion-push.js"
 import { maybeActivatePagerdutySyncOnConfigPush } from "./github-pagerduty-push.js"
 import { maybeEnqueueGithubPrMirror } from "./github-pr-mirror-events.js"
 import { enqueuePushTipChecks } from "./github-push-tip-check.js"
+import { maybeEnqueueGithubRepositoryRename } from "./github-repository-rename-events.js"
 import { maybeEnqueueUpgradeScanForPullRequest } from "./github-upgrade-pr.js"
 import {
   logGithubWebhookNoOrganization,
@@ -444,6 +445,11 @@ export async function processGithubWebhookPayload(
       return
     case "repository":
       await processRepositoryEvent(payload, ctx, opts?.connectionId)
+      await maybeEnqueueGithubRepositoryRename({
+        payload,
+        githubConnectionId: opts?.connectionId,
+        deliveryId: opts?.deliveryId,
+      })
       return
     case "installation":
       await processInstallationEvent(

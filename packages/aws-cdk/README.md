@@ -51,7 +51,25 @@ new CtxPipe(stack, "CtxPipe", {
 
 Before deploy, enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for the target region (model access / one-time enablement). Use model IDs your account can invoke; mismatches fail at runtime, not at `cdk deploy`.
 
-**Embeddings on Bedrock:** The backend only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
+**Embeddings on Bedrock (old knowledge store):** `models.embedding` sets the embedding model of the old knowledge store. The new knowledge store always uses Titan Text Embeddings V2 on Bedrock. The old knowledge store only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
+
+### Decision model (knowledge plane)
+
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The image model is GPT-6.1 Terra through the geographic inference profile of the region (for example `us.openai.gpt-6.1-terra`), which can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+
+```ts
+new CtxPipe(stack, "CtxPipe", {
+  // ...orgSlug, customDomain, modelProvider (kind: "bedrock")
+  decisionModel: {
+    provider: "gemini", // "openrouter" | "openai" | "gemini"
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
+    model: "gemini-decision-1", // optional; the default model of the provider
+    // baseUrl: optional, for example of an OpenAI-compatible server
+  },
+});
+```
+
+The construct keeps the key in its own Secrets Manager secret (`DecisionModelSecret`). It gives the backend and the worker `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY`.
 
 ## Model provider
 
@@ -193,7 +211,7 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 
 ## Knowledge store
 
-`CtxPipe` always deploys ClickHouse 26.10 for the new knowledge store (ADR-066). The new knowledge store is off for every organization, and while it is off the backend and the worker do not use ClickHouse.
+`CtxPipe` always deploys ClickHouse 26.10 for the new knowledge store (ADR-066). The new knowledge store is on for every organization. After a deploy, the worker indexes each Workspace in ClickHouse, and Neptune answers for a Workspace until its index is complete. The new knowledge store needs model settings that can serve it: `modelProvider.kind: "openai-like"` with its key, or `modelProvider.kind: "bedrock"` with a `decisionModel`. With other settings, Neptune continues to answer.
 
 - One Graviton EC2 host in an Auto Scaling group of one, in the first private subnet. ClickHouse runs in Docker on the host network, from the same pinned image as Docker Compose.
 - An encrypted gp3 EBS volume for the new parts and the cache of the old parts. The host attaches it when it boots, so a replacement host keeps the data. A stack delete keeps a snapshot.

@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-docker-zulip-709",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The contents and changelog of helm release 2.3.0 are not in the organization state as of 2026-08-01, because the release happened after that date.",
+  "calibration": {
+    "gold": "NO ANSWER. The contents and changelog of helm release 2.3.0 are not in the organization state as of 2026-08-01, because the release happened after that date.",
+    "dump": "after answer because changelog contents happened organization release state release changes release include"
+  }
+}

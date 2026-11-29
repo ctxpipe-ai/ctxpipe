@@ -106,6 +106,8 @@ const writeJobKindSchema = z.enum([
   "ownership_migration",
   "unlink_retraction",
   "github_mirror_cleanup",
+  "case_repair",
+  "github_repository_rename",
 ])
 
 /** Shared enqueue + workflow input. Kind-specific fields stay on the payload. */
@@ -121,6 +123,10 @@ export const workspaceWriteJobInputSchema = writeJobBaseSchema.extend({
   displayName: z.string().trim().min(1).optional(),
   retractRepositoryUrl: z.string().min(1).optional(),
   retractSourcePath: z.string().min(1).optional(),
+  renameFromUrls: z.array(z.string().min(1)).min(1).optional(),
+  renameToRepository: z.string().min(1).optional(),
+  renameRepositoryId: z.number().int().positive().optional(),
+  renameConnectionId: z.string().min(1).optional(),
   conflictParentSha: z.string().nullable().optional(),
   remoteTipSha: z.string().nullable().optional(),
   mergeFiles: z.array(gitFileChangeSchema).optional(),

@@ -1,0 +1,56 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "dev"
+base_time = "2026-08-17T19:28:01Z"
+sources_needed = ["chat", "repo:zulip-flutter", "tracker:zulip-flutter"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = false
+repos = ["zulip/zulip-flutter"]
+gold_context = [
+  "repos/zulip-flutter/lib/model/message.dart",
+  "repos/zulip-flutter/lib/model/message_list.dart",
+  "repos/zulip-flutter/test/model/message_list_test.dart",
+  "repos/zulip-flutter/test/model/message_test.dart",
+  "chat/zulip/48/2501514.md",
+  "github/issues/zulip/zulip-flutter/1884.md",
+  "github/issues/zulip/zulip-flutter/2397.md",
+  "github/issues/zulip/zulip-flutter/455.md",
+  "github/issues/zulip/zulip-flutter/514.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/message.dart",
+  "https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/lib/model/message_list.dart",
+  "https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/test/model/message_list_test.dart",
+  "https://github.com/zulip/zulip-flutter/blob/5b88ca8a4e4d35f621fbfa086f0277e17990367a/test/model/message_test.dart",
+  "https://chat.zulip.org/#narrow/channel/48/near/2501514",
+  "https://github.com/zulip/zulip-flutter/issues/1884",
+  "https://github.com/zulip/zulip-flutter/issues/2397",
+  "https://github.com/zulip/zulip-flutter/issues/455",
+  "https://github.com/zulip/zulip-flutter/issues/514",
+]
+grader = "file-set-f1"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/zulip/zulip-flutter/pull/2428"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

@@ -26,6 +26,40 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
   When `MODEL_PROVIDER=bedrock`, embeddings use the native Bedrock Runtime API. Only **Cohere** embed models work. Other Bedrock embedding models do not work yet. On AWS CDK, the default is `cohere.embed-v4:0` when you do not set `models.embedding`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
 </Callout>
 
+## The knowledge store
+
+The [new knowledge store](/docs/self-hosting/configuration#knowledge-store)
+calls three models: an embedding model, an image model, and a decision model.
+The embedding model and the image model are on your model provider:
+
+| `MODEL_PROVIDER` | Embedding model (1024 dimensions) | Default image model (`MODEL_VISION_NAME`) |
+| ---------------- | --------------------------------- | ----------------------------------------- |
+| `openrouter`, or `openai-like` on `openrouter.ai` | `openai/text-embedding-3-large` | `openai/gpt-6.1-terra` |
+| `openai-like` on another URL (OpenAI or a compatible server) | `text-embedding-3-large` | `gpt-6.1-terra` |
+| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
+
+You cannot change the embedding model of the knowledge store:
+`MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
+only. Each model provider is its own vector space: a change of the model
+provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
+model of your model provider. It must take image input and a JSON schema.
+
+On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
+
+On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
+another model provider, the data terms of that provider apply.
+
+The decision model is Jev on OpenRouter by default. Only OpenRouter serves
+Jev, so with another model provider you must set a decision model (see
+[Decision model](#decision-model)). On Bedrock, enable Titan Text Embeddings
+V2 and the image model in the Amazon Bedrock console for your region.
+
+With `azure`, `openrouter` or `openai-like` with no key, `bedrock` with no AWS
+region, or no reachable decision model, the worker does not index a Workspace
+in the new knowledge store, and it logs the error
+`knowledge_plane.model_settings` at start. No Workspace becomes ready in the
+new knowledge store, and the old knowledge store answers.
+
 ## Quick Start (OpenRouter)
 
 The default setup uses OpenRouter. Set your API key and start the stack:
@@ -56,6 +90,37 @@ LLM and embeddings both use OpenRouter by default. You do not need extra configu
 \*\*Default `MODEL_PROVIDER_URL` is `https://openrouter.ai/api/v1` for `openai-like` and `openrouter` so bundled default model IDs stay valid.
 
 Each model call to OpenRouter allows only zero data retention (ZDR) endpoints, with no data collection. A model with no ZDR endpoint fails. A call goes to OpenRouter when `MODEL_PROVIDER` is `openrouter`, or when `MODEL_PROVIDER_URL` is on `openrouter.ai`. Another OpenAI-compatible API does not get these routing fields.
+
+## Decision model
+
+The knowledge plane asks a decision model typed yes/no questions, for example "Does this candidate help answer the question?". A decision model answers with a probability, not with text. A chat model cannot replace it.
+
+ctxpipe supports three decision providers:
+
+| `DECISION_MODEL_PROVIDER` | Default `DECISION_MODEL_NAME` | Endpoint |
+| ------------------------- | ----------------------------- | -------- |
+| `openrouter` (default)    | `typesafe/jev-1.14` (Jev)     | OpenRouter Decisions API. Each call allows only ZDR endpoints. |
+| `openai`                  | `gpt-6-luna`                  | OpenAI Decisions API (`/v1/decisions`), or a compatible server at `DECISION_MODEL_URL`. |
+| `gemini`                  | `gemini-decision-1`           | Gemini Decisions API (`/v1beta/decisions`). |
+
+| Variable                  | Required | Default | Description |
+| ------------------------- | -------- | ------- | ----------- |
+| `DECISION_MODEL_PROVIDER` | No       | `openrouter` | `openrouter` \| `openai` \| `gemini`. |
+| `DECISION_MODEL_NAME`     | No       | See the table above | The decision model ID of the provider. |
+| `DECISION_MODEL_URL`      | No       | The endpoint of the provider | The base URL, for example of an OpenAI-compatible server. |
+| `DECISION_MODEL_API_KEY`  | Yes\*    | - | The API key of the decision provider. |
+
+\*When you do not set `DECISION_MODEL_API_KEY`, the decision model is Jev on OpenRouter, with `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`. This works only when `MODEL_PROVIDER` is `openrouter`, or `openai-like` on `openrouter.ai`.
+
+Bedrock has no decision model. With `MODEL_PROVIDER=bedrock`, set a decision provider and its key. Your embedding and image calls stay on Bedrock (see [The knowledge store](#the-knowledge-store)).
+
+```bash
+MODEL_PROVIDER=bedrock
+DECISION_MODEL_PROVIDER=openai
+DECISION_MODEL_API_KEY=sk-...
+```
+
+ctxpipe tunes and tests the knowledge plane on Jev. ctxpipe does not test the OpenAI and Gemini decision models, and makes no claim about the quality of their results. Another decision model can give other probabilities for the same question.
 
 ## How to Pick Models
 

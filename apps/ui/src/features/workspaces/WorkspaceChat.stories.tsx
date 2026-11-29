@@ -1,16 +1,17 @@
-import { useQueryClient } from "@tanstack/react-query"
 import { useNavigate, useParams } from "@tanstack/react-router"
 import { HttpResponse, http } from "msw"
 import { StrictMode, useState } from "react"
 import { expect, userEvent, waitFor, within } from "storybook/test"
 
 import { Button } from "@/components/ui/Button"
+import type { ChatMessage } from "@/features/chat/types"
 import {
   conversationAguiTextEvents,
   installAguiWebSocket,
 } from "@/mocks/conversation-agui"
 import { signedInHandlers } from "@/mocks/handlers"
 import {
+  conversationChatHandler,
   conversationDetailHandler,
   conversationDetailLoadingHandler,
   workspaceShellHandlers,
@@ -57,82 +58,6 @@ const meta = preview.meta({
 export const ComposeEmpty = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(...workspaceShellHandlers())
-  },
-})
-
-/**
- * Chat panel of a Workspace in an org with the knowledge_plane flag off: the
- * composer of a new conversation has no base branch picker, so the
- * conversation starts from the default branch. The send button keeps its
- * place at the bottom right.
- */
-export const ComposeWithoutBaseBranchPicker = meta.story({
-  beforeEach: ({ msw }) => {
-    msw.use(...workspaceShellHandlers({ knowledgePlane: "off" }))
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByRole("button", { name: "Find unused files" })
-    expect(canvas.queryByRole("button", { name: /main/ })).toBeNull()
-  },
-})
-
-const stalePickPrepares: { conversationId: string; baseBranch?: string }[] = []
-
-/**
- * The member picked a base branch in this composer, and then the
- * knowledge_plane flag of the org went off. The kept pick does not reach the
- * server: the composer starts a new conversation, which the server prepares
- * on the default branch.
- */
-export const ComposeIgnoresPickWhenFlagIsOff = meta.story({
-  render: function Render(args) {
-    const queryClient = useQueryClient()
-    // The compose target that an earlier visit with the picker left.
-    useState(() =>
-      queryClient.setQueryData(
-        ["workspace-compose-conversation", args.orgSlug, args.workspace.id],
-        { conversationId: "conv_kept_pick", baseBranch: "release/2026-11" },
-      ),
-    )
-    return <WorkspaceChat {...args} />
-  },
-  parameters: {
-    visual: {
-      skip: "Behavior test: it ends in the same state as ComposeWithoutBaseBranchPicker.",
-    },
-  },
-  beforeEach: ({ msw }) => {
-    stalePickPrepares.length = 0
-    msw.use(
-      http.post(
-        ({ request }) =>
-          /\/api\/v1\/conversations\/[^/]+\/prepare$/.test(
-            new URL(request.url).pathname,
-          ),
-        async ({ request }) => {
-          const body = (await request.json()) as { baseBranch?: string }
-          stalePickPrepares.push({
-            conversationId:
-              new URL(request.url).pathname.split("/").at(-2) ?? "",
-            baseBranch: body.baseBranch,
-          })
-          return new HttpResponse(null, { status: 204 })
-        },
-      ),
-      ...workspaceShellHandlers({ knowledgePlane: "off" }),
-    )
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await canvas.findByRole("button", { name: "Find unused files" })
-    await waitFor(() => expect(stalePickPrepares.length).toBeGreaterThan(0))
-    // No prepare goes to the conversation of the kept pick, or names its branch.
-    for (const prepare of stalePickPrepares) {
-      expect(prepare.conversationId).not.toBe("conv_kept_pick")
-      expect(prepare.baseBranch).toBeUndefined()
-    }
-    expect(canvas.queryByRole("button", { name: /release/ })).toBeNull()
   },
 })
 
@@ -851,6 +776,11 @@ const SEND_WAIT_MS = 8_000
 const lateErrorConversationId = "conv_late"
 const lateErrorFirstAnswer = "First answer should remain"
 
+// The stored transcript of the conversation. A new conversation has no
+// messages until its first send, as on the backend. The first run of the play
+// stores the sent question and the streamed answer under their own ids.
+const lateErrorMessages: ChatMessage[] = []
+
 const lateErrorDetail = {
   ...docsConversationDetail,
   conversation: {
@@ -858,18 +788,7 @@ const lateErrorDetail = {
     id: lateErrorConversationId,
     name: "New conversation",
   },
-  messages: [
-    {
-      id: "msg_user_late",
-      role: "user" as const,
-      parts: [{ type: "text" as const, content: "What is in this Workspace?" }],
-    },
-    {
-      id: "msg_assistant_late",
-      role: "assistant" as const,
-      parts: [{ type: "text" as const, content: lateErrorFirstAnswer }],
-    },
-  ],
+  messages: lateErrorMessages,
 }
 
 function ComposeHarness() {
@@ -895,38 +814,9 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   tags: ["required"],
   render: () => <ComposeHarness />,
   beforeEach: ({ msw }) => {
-    // The first turn streams the answer with the id that the server keeps.
-    const socket = installAguiWebSocket((threadId, runId, index) =>
-      index === 0
-        ? conversationAguiTextEvents({
-            threadId,
-            runId,
-            messageId: "msg_assistant_late",
-            text: lateErrorFirstAnswer,
-          })
-        : [
-            { type: "RUN_STARTED", threadId, runId },
-            { type: "RUN_ERROR", runId, message: "late failure" },
-          ],
-    )
-    // A new conversation has no transcript on the server before its first
-    // turn. The load when the chat opens can end before or after the first
-    // send starts. If it returned the answer, the thread could show it twice.
-    const messages = () =>
-      socket.runFrames.length > 0 ? lateErrorDetail.messages : []
+    lateErrorMessages.length = 0
     msw.use(
-      http.get(
-        ({ request }) =>
-          /\/api\/v1\/conversations\/[^/]+\/chat$/.test(
-            new URL(request.url).pathname,
-          ),
-        () =>
-          HttpResponse.json({
-            messages: messages(),
-            activeRun: null,
-            interrupts: null,
-          }),
-      ),
+      conversationChatHandler(lateErrorMessages),
       http.get(
         ({ request }) =>
           /\/api\/v1\/conversations\/[^/]+$/.test(
@@ -940,13 +830,11 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
               ...lateErrorDetail.conversation,
               id,
             },
-            messages: messages(),
           })
         },
       ),
       ...workspaceShellHandlers(),
     )
-    return () => socket.restore()
   },
   parameters: {
     intent:
@@ -959,32 +847,64 @@ export const LateErrorDoesNotClobberSuccess = meta.story({
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await userEvent.type(
-      await canvas.findByPlaceholderText(
-        /what should ctxpipe do in this workspace/i,
-      ),
-      "What is in this Workspace?",
-    )
-    await userEvent.click(canvas.getByRole("button", { name: /send/i }))
-    await waitFor(
-      () => expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible(),
-      { timeout: SEND_WAIT_MS },
-    )
-    const followUp = await canvas.findByPlaceholderText(
-      /continue the conversation/i,
-      undefined,
-      { timeout: SEND_WAIT_MS },
-    )
-    await waitFor(
-      () => {
-        expect(canvas.getByRole("button", { name: /^send$/i })).toBeEnabled()
-      },
-      { timeout: SEND_WAIT_MS },
-    )
-    await userEvent.type(followUp, "This send should fail")
-    await userEvent.click(canvas.getByRole("button", { name: /^send$/i }))
-    await waitFor(() => canvas.getByRole("alert"), { timeout: SEND_WAIT_MS })
-    expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible()
+    const socket = installAguiWebSocket((threadId, runId, index) => {
+      if (index > 0)
+        return [
+          { type: "RUN_STARTED", threadId, runId },
+          { type: "RUN_ERROR", runId, message: "late failure" },
+        ]
+      const frame = socket.runFrames[0] as {
+        messages: Array<{ id: string; role: string; content: string }>
+      }
+      for (const sent of frame.messages.filter((m) => m.role === "user"))
+        lateErrorMessages.push({
+          id: sent.id,
+          role: "user",
+          parts: [{ type: "text", content: sent.content }],
+        })
+      lateErrorMessages.push({
+        id: "msg_first",
+        role: "assistant",
+        parts: [{ type: "text", content: lateErrorFirstAnswer }],
+      })
+      return conversationAguiTextEvents({
+        threadId,
+        runId,
+        messageId: "msg_first",
+        text: lateErrorFirstAnswer,
+      })
+    })
+    try {
+      await userEvent.type(
+        await canvas.findByPlaceholderText(
+          /what should ctxpipe do in this workspace/i,
+        ),
+        "What is in this Workspace?",
+      )
+      await userEvent.click(canvas.getByRole("button", { name: /send/i }))
+      await waitFor(
+        () => expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible(),
+        { timeout: SEND_WAIT_MS },
+      )
+      const followUp = await canvas.findByPlaceholderText(
+        /continue the conversation/i,
+        undefined,
+        { timeout: SEND_WAIT_MS },
+      )
+      await waitFor(
+        () => {
+          expect(canvas.getByRole("button", { name: /^send$/i })).toBeEnabled()
+        },
+        { timeout: SEND_WAIT_MS },
+      )
+      await userEvent.type(followUp, "This send should fail")
+      await userEvent.click(canvas.getByRole("button", { name: /^send$/i }))
+      await waitFor(() => canvas.getByRole("alert"), { timeout: SEND_WAIT_MS })
+      expect(canvas.getByText(lateErrorFirstAnswer)).toBeVisible()
+      expect(canvas.getByText("What is in this Workspace?")).toBeVisible()
+    } finally {
+      socket.restore()
+    }
   },
 })
 

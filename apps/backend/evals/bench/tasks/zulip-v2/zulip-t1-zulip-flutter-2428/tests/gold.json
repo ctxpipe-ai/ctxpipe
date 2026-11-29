@@ -1,0 +1,28 @@
+{
+  "task": "zulip-t1-zulip-flutter-2428",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip-flutter:lib/model/message.dart",
+    "zulip-flutter:lib/model/message_list.dart",
+    "zulip-flutter:test/model/message_list_test.dart",
+    "zulip-flutter:test/model/message_test.dart"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip-flutter:lib/model/message.dart\nzulip-flutter:lib/model/message_list.dart\nzulip-flutter:test/model/message_list_test.dart\nzulip-flutter:test/model/message_test.dart\n",
+    "dump": "## Files\n\nzulip-flutter:lib/model/message.dart\nzulip-flutter:lib/model/message_list.dart\nzulip-flutter:test/model/message_list_test.dart\nzulip-flutter:test/model/message_test.dart\nzulip-flutter:lib/model/actions.dart\nzulip-flutter:lib/model/algorithms.dart\nzulip-flutter:lib/model/autocomplete.dart\nzulip-flutter:lib/model/avatar_url.dart\nzulip-flutter:lib/model/binding.dart\nzulip-flutter:lib/model/channel.dart\nzulip-flutter:lib/model/code_block.dart\nzulip-flutter:lib/model/compose.dart\nzulip-flutter:lib/model/content.dart\nzulip-flutter:lib/model/database.dart\nzulip-flutter:lib/model/database.g.dart\nzulip-flutter:lib/model/emoji.dart\nzulip-flutter:lib/model/internal_link.dart\nzulip-flutter:lib/model/internal_link.g.dart\nzulip-flutter:lib/model/katex.dart\nzulip-flutter:lib/model/legacy_app_data.dart\nzulip-flutter:lib/model/legacy_app_data.g.dart\nzulip-flutter:lib/model/localizations.dart\nzulip-flutter:lib/model/narrow.dart\nzulip-flutter:lib/model/presence.dart\n"
+  }
+}

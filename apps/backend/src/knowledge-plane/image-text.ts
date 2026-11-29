@@ -7,11 +7,13 @@
 //
 // One vision model reads the images: "We just pick one and go with that"
 // (the CTO, 2026-11-20). `MODEL_VISION_NAME` sets it (`imageTextModel`).
-// The request goes to OpenRouter with `zdr: true` and
-// `data_collection: "deny"`, and with no provider pin: OpenRouter can fall
-// back to another ZDR endpoint of the model. The projection keeps each
+// The call goes through `chat()` with the adapter of the install's model
+// provider. On OpenRouter it has `zdr: true` and `data_collection: "deny"`,
+// and no provider pin: OpenRouter can fall back to another ZDR endpoint of
+// the model. The projection keeps each
 // reading in a cache by blob SHA and model (`imageTexts`), so a rebuild
 // calls no model.
+import { chat } from "@tanstack/ai"
 import { z } from "zod"
 
 import { assertNotInOrgDbContext } from "../db/client.js"
@@ -20,15 +22,19 @@ import type {
   KnowledgeStore,
 } from "../knowledge-store/knowledge-store.js"
 import { mapPool } from "../lib/mapPool.js"
+import { oneShotThreadId } from "../lib/oneShotThreadId.js"
 import { parseJson } from "../lib/parseJson.js"
 import {
   TransientHttpError,
   withTransientHttpRetry,
 } from "../lib/withTransientHttpRetry.js"
-import { gatewayCost } from "../observability/gatewayCost.js"
-import { openRouterSettings } from "../retrieval/services/modelProvider.js"
-import { visionModelFromEnv } from "../retrieval/services/modelTierSpecs.js"
-import { openRouterProvider } from "../retrieval/services/openRouterProvider.js"
+import {
+  adapterFailure,
+  defaultVisionModel,
+  type ObservedAnswer,
+  planeModelRoute,
+  planeVisionAdapter,
+} from "../retrieval/services/planeModels.js"
 import { scrubForModel } from "../retrieval/services/scrubForModel.js"
 
 /**
@@ -40,11 +46,15 @@ export const IMAGE_TEXT_PROMPT_VERSION = 1
 /**
  * The vision model: `MODEL_VISION_NAME`, else GPT-6.1 Terra, the choice of
  * the vision eval (the best edge F1, the lowest cost and the lowest latency
- * in three runs). A change of the model gives new cache entries and keeps
- * the old ones correct, because the cache key holds the model.
+ * in three runs), with the model id of the install's model provider
+ * (`defaultVisionModel`). A change of the model gives new cache entries and
+ * keeps the old ones correct, because the cache key holds the model.
  */
 export function imageTextModel(): string {
-  return visionModelFromEnv(process.env)
+  return (
+    process.env.MODEL_VISION_NAME?.trim() ||
+    defaultVisionModel(planeModelRoute())
+  )
 }
 
 // scope-allow: the prompt stays beside its version, IMAGE_TEXT_PROMPT_VERSION.
@@ -219,7 +229,7 @@ export function imageText(reading: ImageReading): string {
 /**
  * The failure of one vision call. The message holds no request or response
  * text, because both can be customer content.
- * - `config`: the backend model settings cannot reach OpenRouter.
+ * - `config`: the backend model settings have no route to a model.
  * - `network`: no answer (DNS, connection, TLS), after the retries.
  * - `timeout`: no full answer within the time limit.
  * - `http`: an error status, after the retries of a 429 or a 5xx.
@@ -246,68 +256,81 @@ type ImageReadResult = {
 }
 
 /**
- * Read one image with the vision model `model`. The key and the base URL
- * come from the backend model settings, which must point at OpenRouter
- * (`openRouterSettings`). A 429, a 5xx and a network error retry, up to
+ * Read one image with the vision model `model`, through the `chat()`
+ * activity of TanStack AI with the adapter of the install's model provider
+ * (`planeVisionAdapter`). A 429, a 5xx and a network error retry, up to
  * three attempts. A failure throws a `VisionError`. The call must not run
  * inside an org database transaction.
  */
 export async function readImage(
   image: { bytes: Buffer; mimeType: string },
   options: {
-    /** The OpenRouter model id. It must take an image and a JSON schema. */
+    /** The model id of the provider. It must take an image and a JSON schema. */
     model: string
     /** The first backoff of a retry. */
     backoffMs?: number
   },
 ): Promise<ImageReadResult> {
   assertNotInOrgDbContext()
-  const settings = openRouterSettings()
-  if (!settings)
+  const route = planeModelRoute()
+  if (!route)
     throw new VisionError(
       "config",
-      "The vision model needs MODEL_PROVIDER openrouter or openai-like, an OpenRouter MODEL_PROVIDER_URL, and MODEL_PROVIDER_API_KEY.",
+      "The vision model needs MODEL_PROVIDER openrouter or openai-like with MODEL_PROVIDER_API_KEY, or bedrock with an AWS region.",
     )
   // The image stays as it is (ADR-072); the prompt text is scrubbed.
-  const body = JSON.stringify(
-    await scrubForModel({
-      model: options.model,
+  const prompt = await scrubForModel(PROMPT)
+  const send = async (): Promise<ImageReadResult> => {
+    const observed: ObservedAnswer = {}
+    const { adapter, modelOptions } = planeVisionAdapter(
+      route,
+      options.model,
+      observed,
+      180_000,
+    )
+    const answer = await chat({
+      adapter,
+      threadId: oneShotThreadId("knowledge-plane.image-text"),
+      systemPrompts: [prompt],
       messages: [
-        { role: "system", content: PROMPT },
         {
           role: "user",
           content: [
             {
-              type: "image_url",
-              image_url: {
-                url: `data:${image.mimeType};base64,${image.bytes.toString("base64")}`,
+              type: "image",
+              source: {
+                type: "data",
+                value: image.bytes.toString("base64"),
+                mimeType: image.mimeType,
               },
             },
           ],
         },
       ],
-      response_format: {
-        type: "json_schema",
-        json_schema: {
-          name: "image_reading",
-          strict: true,
-          schema: z.toJSONSchema(readingSchema),
-        },
-      },
-      // Each ZDR endpoint of the model that takes the JSON schema can answer.
-      provider: { ...openRouterProvider(), require_parameters: true },
-    }),
-  )
+      outputSchema: readingSchema,
+      modelOptions,
+      // No log of the SDK: an error can hold the text of the answer.
+      debug: false,
+    }).catch((error: unknown) => {
+      throw visionErrorOf(error)
+    })
+    const reading = readingSchema.safeParse(answer)
+    if (!reading.success)
+      throw new VisionError(
+        "invalid-answer",
+        "The vision model gave an answer out of the reading schema.",
+      )
+    return {
+      reading: reading.data,
+      provider: observed.provider ?? null,
+      costUsd: observed.costUsd ?? null,
+    }
+  }
   try {
-    return await withTransientHttpRetry(
-      () =>
-        send(
-          `${settings.base.replace(/\/+$/, "")}/chat/completions`,
-          settings.apiKey,
-          body,
-        ),
-      { retries: 2, baseDelayMs: options.backoffMs ?? 2_000 },
-    )
+    return await withTransientHttpRetry(send, {
+      retries: 2,
+      baseDelayMs: options.backoffMs ?? 2_000,
+    })
   } catch (error) {
     if (error instanceof VisionError) throw error
     if (error instanceof TransientHttpError)
@@ -316,64 +339,40 @@ export async function readImage(
         `The vision model answered ${error.status}.`,
         error.status,
       )
-    if (error instanceof Error && error.name === "TimeoutError")
-      throw new VisionError(
-        "timeout",
-        "The vision model did not answer in time.",
-      )
     throw new VisionError("network", "The vision model could not be reached.")
   }
 }
 
-const answerSchema = z.object({
-  provider: z.string().optional(),
-  usage: z.unknown().optional(),
-  choices: z
-    .array(z.object({ message: z.object({ content: z.unknown() }) }))
-    .min(1),
-})
-
-async function send(
-  url: string,
-  apiKey: string,
-  body: string,
-): Promise<ImageReadResult> {
-  const response = await fetch(url, {
-    method: "POST",
-    signal: AbortSignal.timeout(180_000),
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-      "content-type": "application/json",
-    },
-    body,
-  })
-  if (response.status === 429 || response.status >= 500)
-    throw new TransientHttpError(
-      `The vision model answered ${response.status}.`,
-      response.status,
+/**
+ * The error of a failed `chat()` call, with no text of the answer: an error
+ * of the adapter can quote it. A 429, a 5xx and a network error retry
+ * (`withTransientHttpRetry`). Each other failure with no status is an
+ * answer out of the schema.
+ */
+function visionErrorOf(error: unknown): Error {
+  const failure = adapterFailure(error)
+  if (failure.status !== undefined)
+    return failure.status === 429 || failure.status >= 500
+      ? new TransientHttpError(
+          `The vision model answered ${failure.status}.`,
+          failure.status,
+        )
+      : new VisionError(
+          "http",
+          `The vision model answered ${failure.status}.`,
+          failure.status,
+        )
+  if (failure.noAnswer === "timeout")
+    return new VisionError(
+      "timeout",
+      "The vision model did not answer in time.",
     )
-  if (!response.ok)
-    throw new VisionError(
-      "http",
-      `The vision model answered ${response.status}.`,
-      response.status,
-    )
-  // A network error while the body arrives throws here, and it retries.
-  const answer = answerSchema.safeParse(parseJson(await response.text()))
-  const content = answer.data?.choices[0]?.message.content
-  const reading = readingSchema.safeParse(
-    typeof content === "string" ? parseJson(content) : null,
+  if (failure.noAnswer === "network")
+    return new TypeError("fetch failed: the vision model gave no answer")
+  return new VisionError(
+    "invalid-answer",
+    "The vision model gave an answer out of the reading schema.",
   )
-  if (!answer.success || !reading.success)
-    throw new VisionError(
-      "invalid-answer",
-      "The vision model gave an answer out of the reading schema.",
-    )
-  return {
-    reading: reading.data,
-    provider: answer.data.provider ?? null,
-    costUsd: gatewayCost(answer.data.usage) ?? null,
-  }
 }
 
 /** The image work of one run, for its metrics. */

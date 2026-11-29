@@ -24,7 +24,6 @@ import { parseEnv } from "../config/env.js"
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
 import { connectionDirectory, connections } from "../db/schema/connections.js"
-import { orgFeatures } from "../db/schema/org_features.js"
 import { repositories } from "../db/schema/repositories.js"
 import { orgFirstWorkspaces, workspaces } from "../db/schema/workspaces.js"
 import { resolveWorkspaceReadRevision } from "../domain/workspaces/resolve-revision.js"
@@ -40,6 +39,8 @@ import { connectOpenWorkflowBackend } from "../openworkflow/storable-backend.js"
 import { knowledgeProjection } from "../openworkflow/workflows/knowledge-projection.js"
 import { knowledgePurge } from "../openworkflow/workflows/knowledge-purge.js"
 import { repositoryIndex } from "../openworkflow/workflows/repository-index.js"
+import { workspaceCaseMerge } from "../openworkflow/workflows/workspace-case-merge.js"
+import { workspaceCaseRepair } from "../openworkflow/workflows/workspace-case-repair.js"
 import { workspaceHydrate } from "../openworkflow/workflows/workspace-hydrate.js"
 import { workspaceIndex } from "../openworkflow/workflows/workspace-index.js"
 import { workspaceTipCheck } from "../openworkflow/workflows/workspace-tip-check.js"
@@ -75,6 +76,13 @@ export type NativeHydrationOptions = {
         }) => { text: string } | { tool: string; args: Record<string, unknown> }
       }
   count?: number
+  /**
+   * The units that the hydrate makes, when it is not one for each file: two
+   * paths that differ only in case give one unit (CTX-1697).
+   */
+  units?: number
+  /** The files that the hydrate skips, for example front matter that is not valid. */
+  skipped?: number
   /** The Workspace root folder (CTX-709); the repository root when absent. */
   rootPath?: string
   traceGitCommands?: boolean
@@ -123,10 +131,11 @@ export type NativeHydrationOptions = {
   confluenceResponses?: Record<string, { status?: number; body: unknown }>
   embeddings?: "ready" | "failed" | "empty"
   /**
-   * Run the knowledge plane of ADR-067 too: the org flag `knowledge_plane`
-   * is `shadow`, and the worker writes to this ClickHouse URL. The fixture
-   * worker then uses the namespace of the file, where the hydrate queues the
-   * knowledge projection.
+   * Run the knowledge plane of ADR-067 too: the worker writes to this
+   * ClickHouse URL. The fixture worker then uses the namespace of the file,
+   * where the hydrate queues the knowledge projection. Without it, the
+   * hydrate still queues the projection, and no worker of the fixture runs
+   * it.
    */
   knowledgePlane?: { clickhouseUrl: string }
   missingTip?: boolean
@@ -192,7 +201,9 @@ async function createNativeHydrationFixture(
     ...(options.semanticMergeResolution
       ? { SANDBOX_PROVIDER: "unsandboxed" }
       : {}),
-    MODEL_PROVIDER: "openai-like",
+    // The knowledge plane needs settings that send its calls to OpenRouter
+    // (planeModelsReachable). Here the gateway at the fixture URL is it.
+    MODEL_PROVIDER: options.knowledgePlane ? "openrouter" : "openai-like",
     MODEL_PROVIDER_API_KEY: "fixture-only",
     MODEL_PROVIDER_URL: "https://hydrate-model.test/v1",
     ...(options.knowledgePlane
@@ -717,7 +728,7 @@ async function createNativeHydrationFixture(
     if (new URL(request.url).hostname === "api.github.com")
       options.onGithubRequest?.(request.method, request.url)
   })
-  listenWithDockerOutsideMsw(server, { onUnhandledRequest: "error" })
+  listenWithDockerOutsideMsw(server, { onUnhandledFrame: "error" })
   initDb(databaseUrl)
   const namespaceId =
     options.namespaceId ??
@@ -732,6 +743,10 @@ async function createNativeHydrationFixture(
   if (options.knowledgePlane) {
     runner.implementWorkflow(knowledgeProjection.spec, knowledgeProjection.fn)
     runner.implementWorkflow(knowledgePurge.spec, knowledgePurge.fn)
+    // The tip check queues the case duplicate repair (CTX-1697) in the
+    // namespace of the app, which is the namespace of this worker here.
+    runner.implementWorkflow(workspaceCaseRepair.spec, workspaceCaseRepair.fn)
+    runner.implementWorkflow(workspaceCaseMerge.spec, workspaceCaseMerge.fn)
   }
   const worker = runner.newWorker({ concurrency: 2 })
   const gitTrace = join(tmpdir(), `ctxpipe-hydration-trace-${id}.jsonl`)
@@ -789,6 +804,15 @@ async function createNativeHydrationFixture(
     })())
   try {
     git("init", "-b", "main")
+    // The bare remote and the git config of the fixture live in this work
+    // tree. Without the exclude, each `git add -A` of a test walks the bare
+    // remote, and commits its object files. A push to the remote can start a
+    // detached `git gc --auto`, which deletes loose objects while such a walk
+    // runs ("unable to stat 'remote.git/objects/...'").
+    writeFileSync(
+      join(directory, ".git", "info", "exclude"),
+      "/remote.git/\n/fixture-git-config\n",
+    )
     git("config", "user.name", "Contract")
     git("config", "user.email", "contract@example.test")
     const expected =
@@ -884,14 +908,6 @@ async function createNativeHydrationFixture(
       await getSystemDb()
         .insert(organizations)
         .values({ ...org, createdAt: new Date() })
-    if (options.knowledgePlane)
-      await withOrgDbContext(org.id, (db) =>
-        db.insert(orgFeatures).values({
-          organizationId: org.id,
-          feature: "knowledge_plane",
-          value: "shadow",
-        }),
-      )
     if (github && !adopt) {
       await withOrgDbContext(org.id, (db) =>
         db.insert(connections).values({
@@ -1032,8 +1048,8 @@ async function createNativeHydrationFixture(
         // The 7,000-file tree takes about 30 s on a laptop and more on a CI runner.
         expect(await handle.result({ timeoutMs: 120_000 })).toMatchObject({
           hydrated: true,
-          units: count,
-          skipped: 0,
+          units: options.units ?? count,
+          skipped: options.skipped ?? 0,
         })
         const run = await backend.getWorkflowRun({
           workflowRunId: handle.workflowRun.id,

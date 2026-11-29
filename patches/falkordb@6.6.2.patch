@@ -1,0 +1,42 @@
+diff --git a/dist/src/falkordb.js b/dist/src/falkordb.js
+index 1482303c8af89807faf3e3dcb4ae998bf54aea19..43a2b148824a7517e6adcd8b4ec2d8062969fd09 100644
+--- a/dist/src/falkordb.js
++++ b/dist/src/falkordb.js
+@@ -34,12 +34,34 @@ class FalkorDB extends events_1.EventEmitter {
+         const falkordb = new FalkorDB();
+         // Create initial redis single client
+         const redisClient = (0, redis_1.createClient)(redisOption);
++        // Forward errors once connected (backport of falkordb 6.9.0). Nobody can
++        // listen on `falkordb` before it is returned, so an error while
++        // connecting threw an unhandled 'error' and `connect()` never settled.
++        // Those failures reach the caller as the rejection of `connect()`.
++        let connected = false;
+         await redisClient
+-            .on('error', err => falkordb.emit('error', err)) // Forward errors
++            .on('error', err => { if (connected) falkordb.emit('error', err); })
+             .connect();
+         // Create FalkorDB client wrapper
+-        const client = await clientFactory(redisClient);
+-        await client.init(falkordb);
++        let client;
++        try {
++            client = await clientFactory(redisClient);
++            await client.init(falkordb);
++        }
++        catch (err) {
++            // The caller gets no instance to close, so close what is open here
++            try {
++                if (client)
++                    await client.disconnect();
++                else
++                    redisClient.destroy();
++            }
++            catch {
++                // Already closed
++            }
++            throw err;
++        }
++        connected = true;
+         // Set the client to the FalkorDB instance after it was initialized
+         falkordb.#client = client;
+         return falkordb;
