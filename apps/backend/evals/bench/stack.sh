@@ -408,7 +408,11 @@ backend_start() {
   psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'ctxpipe' and pid <> pg_backend_pid()" \
     -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
   : >"$state/migrate$b_suffix.log"
-  migrate "$checkout" "$b_db"
+  # The knowledge plane in ClickHouse is shared by each backend. The
+  # migrations of the checkout bring it up to the schema of that checkout. A
+  # ClickHouse migration only adds a nullable column or a table, so an older
+  # backend on the stack still reads it (CTX-1782).
+  migrate "$checkout" "$b_db" CLICKHOUSE_URL="$clickhouse"
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
