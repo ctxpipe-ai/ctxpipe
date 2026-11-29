@@ -19,7 +19,7 @@ import {
   textEmbeddingConfig,
 } from "../embeddings/textEmbeddings.js"
 import { decideNoul } from "../jev/client.js"
-import { generateEmbeddings, getModel } from "./modelProvider.js"
+import { getModel } from "./modelProvider.js"
 import { scrubForModel } from "./scrubForModel.js"
 
 // The secrets are made at run time from random bytes: they are not real,
@@ -582,7 +582,6 @@ describe("the model clients", () => {
       messages: [{ role: "user", content: text }],
       stream: false,
     })
-    await generateEmbeddings([text])
     await embedTexts([
       { text, documentTitle: text, chunkIndex: 0, chunkCount: 1 },
     ])
@@ -602,7 +601,7 @@ describe("the model clients", () => {
       stream: false,
     }).catch(() => undefined)
 
-    expect(sent).toHaveLength(6)
+    expect(sent).toHaveLength(5)
     for (const body of sent) {
       for (const { rule, value } of all) {
         // No line of a secret (a private key has many) is in the request.

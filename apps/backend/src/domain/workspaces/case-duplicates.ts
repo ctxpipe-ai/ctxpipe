@@ -1,5 +1,3 @@
-import { type SQLWrapper, sql } from "drizzle-orm"
-
 import { type HydrateUnit, resolveHydrateLink } from "./hydrate.js"
 import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
 
@@ -16,10 +14,6 @@ import { WORKSPACE_LINK_SCHEME } from "./mirror-units.js"
 export function foldPath(path: string): string {
   return path.normalize("NFC").toLowerCase()
 }
-
-/** {@link foldPath} of a text column of Postgres. */
-export const foldedPathSql = (column: SQLWrapper) =>
-  sql`lower(normalize(${column}, NFC))`
 
 /** The count of paths that a read does not show: each copy after the first. */
 export function caseDuplicateCount(paths: Iterable<string>): number {

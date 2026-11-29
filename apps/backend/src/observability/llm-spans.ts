@@ -8,7 +8,7 @@ import { maskCredentialsDeep } from "../domain/workspaces/mask-credentials.js"
  */
 
 /** The usage of a model call. `cost` is in USD, as the gateway (OpenRouter) reports it. */
-export type LlmUsage = {
+type LlmUsage = {
   input?: number
   output?: number
   cost?: number

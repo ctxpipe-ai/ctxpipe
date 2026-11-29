@@ -1,6 +1,6 @@
 // Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
 
-exports[`the knowledge reader seam > on: the output of both tools has the shape of the old stack 1`] = `
+exports[`the plane reader through the MCP tools > the output of both tools keeps its shape 1`] = `
 {
   "hits": [
     {
@@ -26,7 +26,7 @@ exports[`the knowledge reader seam > on: the output of both tools has the shape 
 }
 `;
 
-exports[`the knowledge reader seam > on: the output of both tools has the shape of the old stack 2`] = `
+exports[`the plane reader through the MCP tools > the output of both tools keeps its shape 2`] = `
 {
   "claims": [
     {

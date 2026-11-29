@@ -17,7 +17,8 @@ export function planeModelsReachable(): boolean {
 /**
  * Logs one error at the start of the worker when the model settings cannot
  * serve the plane. No Workspace of such an install becomes ready (the
- * projection checks the same settings), so its orgs keep the old stack.
+ * projection checks the same settings), so its knowledge reads give
+ * `workspace_not_ready`.
  */
 export function checkKnowledgePlaneModelSettings(): void {
   const problem = knowledgePlaneSettingsProblem(process.env)
@@ -26,6 +27,6 @@ export function checkKnowledgePlaneModelSettings(): void {
     step: "knowledge_plane.model_settings",
     problem,
     message:
-      "The knowledge plane needs MODEL_PROVIDER openrouter or openai-like with MODEL_PROVIDER_API_KEY, or bedrock with an AWS region (the embedding and image models), and a decision model: Jev with OpenRouter model settings, else DECISION_MODEL_PROVIDER and DECISION_MODEL_API_KEY. A MODEL_PROVIDER_ALLOWLIST must include typesafe when the decision model is Jev. Without them, no Workspace becomes ready on the plane, and the old knowledge stack answers.",
+      "The knowledge plane needs MODEL_PROVIDER openrouter or openai-like with MODEL_PROVIDER_API_KEY, or bedrock with an AWS region (the embedding and image models), and a decision model: Jev with OpenRouter model settings, else DECISION_MODEL_PROVIDER and DECISION_MODEL_API_KEY. A MODEL_PROVIDER_ALLOWLIST must include typesafe when the decision model is Jev. Without them, no Workspace becomes ready on the plane, and the knowledge tools give workspace_not_ready.",
   })
 }

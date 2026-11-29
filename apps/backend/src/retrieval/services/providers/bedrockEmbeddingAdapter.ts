@@ -22,7 +22,7 @@ export const COHERE_EMBED_V4_MAX_TEXTS = 96
 
 /**
  * The largest `output_dimension` of Cohere Embed v4 (256, 512, 1024 or
- * 1536). The old knowledge store asks for it, and pads it to 2000.
+ * 1536). The model proxy asks for it, and pads it to 2000.
  */
 export const COHERE_EMBED_V4_MAX_DIMENSIONS = 1536
 
@@ -32,15 +32,6 @@ export const COHERE_EMBED_V4_MAX_DIMENSIONS = 1536
  */
 export function isCohereEmbedV4(model: string): boolean {
   return /^(?:[a-z-]+\.)?cohere\.embed-v4(?::|$)/i.test(model)
-}
-
-/**
- * A throttle of Bedrock: the AWS SDK gives it as `ThrottlingException`. The
- * plane path (`embedTexts`) sees it as a `TransientHttpError` 429, because
- * its errors hold no text of the answer.
- */
-export function isBedrockThrottle(error: unknown): boolean {
-  return (error as { name?: unknown } | null)?.name === "ThrottlingException"
 }
 
 /**

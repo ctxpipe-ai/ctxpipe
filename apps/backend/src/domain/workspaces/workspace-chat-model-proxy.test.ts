@@ -86,3 +86,41 @@ describe("observeWorkspaceChatCompletionStream cost", () => {
     ).toBe(0.0021)
   })
 })
+
+describe("observeWorkspaceChatCompletionStream deltas", () => {
+  it("counts the kinds of deltas of a streamed answer (CTX-1786)", () => {
+    // gpt-oss on Bedrock hides its reasoning: each reasoning token is a
+    // delta with no field.
+    const observer = observeWorkspaceChatCompletionStream()
+    const chunk = (delta: Record<string, unknown>, finish?: string) =>
+      `data: ${JSON.stringify({ choices: [{ index: 0, delta, finish_reason: finish ?? null }] })}\n\n`
+    observer.push(
+      new TextEncoder().encode(
+        [
+          chunk({ role: "assistant", content: "" }),
+          chunk({}),
+          chunk({}),
+          chunk({ reasoning: "Look up the tag." }),
+          chunk({ content: "The beta " }),
+          chunk({ content: "dist-tag." }),
+          chunk({
+            tool_calls: [
+              { index: 0, function: { name: "read", arguments: "" } },
+            ],
+          }),
+          chunk({}, "stop"),
+          `data: ${JSON.stringify({ choices: [], usage: { completion_tokens: 71 } })}\n\n`,
+          "data: [DONE]\n\n",
+        ].join(""),
+      ),
+    )
+    observer.end()
+    expect(observer.text).toBe("The beta dist-tag.")
+    expect(observer.deltaKinds).toEqual({
+      empty: 4,
+      reasoning: 1,
+      content: 2,
+      tool_calls: 1,
+    })
+  })
+})

@@ -302,7 +302,7 @@ it("merges consecutive roles through the host provider", async () => {
       })
     }),
   )
-  const { chat: adapter } = bedrockModelProvider({
+  const adapter = bedrockModelProvider({
     models: ["fast-model"],
     apiKey: "",
     env: { MODEL_BEDROCK_AWS_REGION: "us-east-1" },

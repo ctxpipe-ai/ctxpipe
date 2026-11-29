@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest"
 
-import { decodeCursor, decodeCursorWithAnchor, encodeCursor } from "./cursor.js"
+import { decodeCursor, encodeCursor } from "./cursor.js"
 
 const bound = {
   orgId: "org_a",
@@ -13,58 +13,6 @@ describe("cursor", () => {
   it("round-trips the offset for the same org, Workspace, SHA and scope", () => {
     const cursor = encodeCursor({ ...bound, offset: 20 })
     expect(decodeCursor(cursor, bound)).toBe(20)
-  })
-
-  it("round-trips the anchor time and omits it when none is set", () => {
-    const anchored = encodeCursor({
-      ...bound,
-      offset: 5,
-      anchor: 1_760_000_000_000,
-    })
-    expect(decodeCursorWithAnchor(anchored, bound)).toEqual({
-      offset: 5,
-      anchor: 1_760_000_000_000,
-    })
-    expect(
-      decodeCursorWithAnchor(encodeCursor({ ...bound, offset: 5 }), bound),
-    ).toEqual({ offset: 5, anchor: undefined })
-  })
-
-  it("keeps the bytes of an old-stack cursor, and refuses a cursor of the other stack", () => {
-    const legacy = encodeCursor({ ...bound, offset: 3 })
-    expect(encodeCursor({ ...bound, stack: "legacy", offset: 3 })).toBe(legacy)
-    const plane = encodeCursor({ ...bound, stack: "plane", offset: 3 })
-    expect(decodeCursor(plane, { ...bound, stack: "plane" })).toBe(3)
-    for (const [cursor, expected] of [
-      [plane, bound],
-      [legacy, { ...bound, stack: "plane" as const }],
-    ] as const)
-      expect(() => decodeCursor(cursor, expected)).toThrowError(
-        expect.objectContaining({
-          code: "stale_cursor",
-          message: expect.stringContaining("other knowledge stack"),
-        }),
-      )
-  })
-
-  it("gives invalid_cursor for an anchor that is not a number", () => {
-    const forged = Buffer.from(
-      JSON.stringify({ v: 1, s: "x", q: "y", o: 1, t: "now" }),
-    ).toString("base64url")
-    expect(() => decodeCursorWithAnchor(forged, bound)).toThrowError(
-      expect.objectContaining({ code: "invalid_cursor" }),
-    )
-  })
-
-  it("gives invalid_cursor for an anchor outside the date range", () => {
-    const valid = encodeCursor({ ...bound, offset: 1, anchor: 1 })
-    const payload = JSON.parse(Buffer.from(valid, "base64url").toString("utf8"))
-    const forged = Buffer.from(
-      JSON.stringify({ ...payload, t: 9e15 }),
-    ).toString("base64url")
-    expect(() => decodeCursorWithAnchor(forged, bound)).toThrowError(
-      expect.objectContaining({ code: "invalid_cursor" }),
-    )
   })
 
   it("is opaque: no id, SHA or scope in clear text", () => {

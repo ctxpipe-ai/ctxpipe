@@ -100,10 +100,8 @@ expiresAt: 2027-01-01
 `expiresAt` is a hint for the agent. A search still returns the unit after
 that time, with its `expiresAt`.
 
-On the default reader, related results (`get_related`) give less confidence
-to older facts on every intent, through the half-life of their source. The
-`change` intent also ranks newer changes first. Search does not use the age of
-a fact.
+Search and related results (`get_related`) do not rank by the age of a fact.
+Each result gives its times, and your agent compares them.
 
 ## Skipped files
 

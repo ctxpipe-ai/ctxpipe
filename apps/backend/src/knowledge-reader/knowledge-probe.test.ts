@@ -47,7 +47,6 @@ beforeEach(async () => {
   vi.stubEnv("MODEL_FAST_NAME", "openai/fast-model")
   vi.stubEnv("MODEL_MEDIUM_NAME", "openai/fast-model?reasoning.effort=high")
   vi.stubEnv("MODEL_HIGH_NAME", "openai/high-model")
-  vi.stubEnv("MODEL_EMBEDDING_NAME", "openai/text-embedding-3-large")
   out = await mkdtemp(join(tmpdir(), "knowledge-probe-"))
 })
 afterEach(async () => {
@@ -290,13 +289,7 @@ function gateway(options: {
       return HttpResponse.json({
         data: body.input.map((_, index) => ({
           embedding: Array.from(
-            {
-              // The current stack asks for 2000 dimensions.
-              length:
-                body.dimensions === 2000
-                  ? 2000
-                  : (options.dimensions ?? body.dimensions ?? 1024),
-            },
+            { length: options.dimensions ?? body.dimensions ?? 1024 },
             () => 0.1,
           ),
           index,
@@ -408,12 +401,6 @@ describe("the provider probe", () => {
         pass: true,
       }),
       expect.objectContaining({
-        name: "embedding-current-stack",
-        pass: true,
-        status: 200,
-        provider: "Azure",
-      }),
-      expect.objectContaining({
         name: "allowlist-control-without-only",
         pass: true,
         status: 200,
@@ -465,7 +452,7 @@ describe("the provider probe", () => {
     })
     // The batch is one request with 2048 document chunks (the input limit
     // of the API), each with the context line of the projection.
-    expect(bodies.embeddings).toHaveLength(7)
+    expect(bodies.embeddings).toHaveLength(6)
     expect(bodies.embeddings[1]?.input).toHaveLength(2048)
     expect(bodies.embeddings[1]?.input.at(-1)).toBe(
       "Checkerboard (part 2048 of 2048)\n\nSquare 2048 of the checkerboard is blue.",
@@ -504,20 +491,15 @@ describe("the provider probe", () => {
       provider: { ...visionControl?.provider, zdr: true },
     })
 
-    // Each chat model goes out alone (no fallback models) with the block,
-    // and so does the embedding call of the current stack. The allowlist
-    // pair is the query request of the plane client to a model outside the
-    // list: only the `only` field differs.
+    // Each chat model goes out alone (no fallback models) with the block.
+    // The allowlist pair is the query request of the plane client to a model
+    // outside the list: only the `only` field differs.
     expect(bodies.tiers).toEqual([
       { model: "openai/fast-model", provider: BLOCK },
       { model: "openai/high-model", provider: BLOCK },
       { model: "anthropic/claude-haiku-4-5", provider: BLOCK },
     ])
-    const [, , , , legacy, outside, outsideRefused] = bodies.embeddings
-    expect(legacy).toMatchObject({
-      model: "openai/text-embedding-3-large",
-      provider: BLOCK,
-    })
+    const [, , , , outside, outsideRefused] = bodies.embeddings
     const { provider: queryProvider, ...query } = bodies.embeddings[0] ?? {}
     expect(outside).toEqual({
       ...query,
@@ -647,7 +629,6 @@ describe("the provider probe", () => {
       "chat openai/fast-model": true,
       "chat openai/high-model": true,
       "chat anthropic/claude-haiku-4-5": true,
-      "embedding-current-stack": true,
       "allowlist-control-without-only": true,
       "allowlist-refused-outside-list": true,
       "provider-allowlist": true,
@@ -734,7 +715,7 @@ describe("the provider probe", () => {
     // only the provider list.
     expect(result.checks.map((check) => [check.pass, check.status])).toEqual([
       [true, 200],
-      ...Array.from({ length: 15 }, () => [false, null]),
+      ...Array.from({ length: 14 }, () => [false, null]),
       [true, null],
     ])
     expect(result.checks[2]?.error).toBe(

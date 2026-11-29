@@ -65,12 +65,18 @@ export function observeWorkspaceChatCompletionStream(): {
   finishReason: string | null
   tools: string[]
   text: string
+  /**
+   * The number of deltas of each kind: `content`, `reasoning`, `tool_calls`,
+   * or `empty` (no field with a value, for example a hidden reasoning token).
+   */
+  deltaKinds: Record<string, number>
   responseModel: string | null
   usage: WorkspaceChatCompletionUsage | null
 } {
   const decoder = new TextDecoder()
   let buffer = ""
   let text = ""
+  const deltaKinds: Record<string, number> = {}
   const tools = new Set<string>()
   let finishReason: string | null = null
   let responseModel: string | null = null
@@ -90,6 +96,9 @@ export function observeWorkspaceChatCompletionStream(): {
     },
     get text() {
       return text
+    },
+    get deltaKinds() {
+      return { ...deltaKinds }
     },
     push(chunk) {
       buffer += decoder.decode(chunk, { stream: true })
@@ -133,6 +142,11 @@ export function observeWorkspaceChatCompletionStream(): {
             ? (record.message as Record<string, unknown>)
             : null
       if (typeof delta?.content === "string") text += delta.content
+      if (record.delta && typeof record.delta === "object") {
+        const kinds = deltaKindsOf(record.delta as Record<string, unknown>)
+        for (const kind of kinds.length > 0 ? kinds : ["empty"])
+          deltaKinds[kind] = (deltaKinds[kind] ?? 0) + 1
+      }
       const calls = Array.isArray(delta?.tool_calls) ? delta.tool_calls : []
       for (const call of calls) {
         if (!call || typeof call !== "object") continue
@@ -143,6 +157,19 @@ export function observeWorkspaceChatCompletionStream(): {
   }
 }
 
+function deltaKindsOf(delta: Record<string, unknown>): string[] {
+  const kinds: string[] = []
+  if (typeof delta.content === "string" && delta.content) kinds.push("content")
+  if (
+    (typeof delta.reasoning === "string" && delta.reasoning) ||
+    (typeof delta.reasoning_content === "string" && delta.reasoning_content)
+  )
+    kinds.push("reasoning")
+  if (Array.isArray(delta.tool_calls) && delta.tool_calls.length > 0)
+    kinds.push("tool_calls")
+  return kinds
+}
+
 export function recordWorkspaceChatProxyCompletion(
   turnId: string | undefined,
   input: {
@@ -151,6 +178,7 @@ export function recordWorkspaceChatProxyCompletion(
     finishReason: string | null
     tools: string[]
     text?: string
+    deltaKinds?: Record<string, number>
     status: number
     model?: string
     responseModel?: string | null
@@ -165,8 +193,12 @@ export function recordWorkspaceChatProxyCompletion(
     ttfbMs: input.ttfbMs,
     finishReason: input.finishReason,
     tools: input.tools,
+    // The length of the answer text and the kinds of its deltas, never the
+    // text (CTX-1786).
+    contentChars: input.text?.length ?? 0,
+    deltaKinds: input.deltaKinds,
     model: input.model,
-    message: `workspace chat generation ttfbMs=${input.ttfbMs} durationMs=${input.durationMs} finishReason=${input.finishReason ?? "-"} tools=${input.tools.join(",") || "-"}`,
+    message: `workspace chat generation ttfbMs=${input.ttfbMs} durationMs=${input.durationMs} finishReason=${input.finishReason ?? "-"} tools=${input.tools.join(",") || "-"} contentChars=${input.text?.length ?? 0}`,
   })
   if (!turnId) return
   recordWorkspaceChatProxyGeneration(turnId, {
@@ -175,6 +207,7 @@ export function recordWorkspaceChatProxyCompletion(
     finishReason: input.finishReason,
     tools: input.tools,
     ...(input.text?.trim() ? { text: input.text } : {}),
+    deltaKinds: input.deltaKinds,
     responseModel: input.responseModel ?? undefined,
     usage: input.usage ?? undefined,
   })

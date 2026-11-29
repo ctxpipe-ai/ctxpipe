@@ -4,9 +4,9 @@ import {
   type ConverseCommandInput,
   ConverseStreamCommand,
 } from "@aws-sdk/client-bedrock-runtime"
+import { embed } from "@tanstack/ai"
 
 import type { AppEnv } from "../../app/env.js"
-import { embedOnBedrock } from "../../retrieval/services/modelProvider.js"
 import {
   modelParamsFromSpec,
   modelSpecBase,
@@ -16,6 +16,11 @@ import {
   createBedrockClient,
   withBedrockClient,
 } from "../../retrieval/services/providers/bedrockConverse.js"
+import {
+  COHERE_EMBED_V4_MAX_DIMENSIONS,
+  CohereV4BedrockEmbedding,
+  isCohereEmbedV4,
+} from "../../retrieval/services/providers/bedrockEmbeddingAdapter.js"
 import { resolveBedrockRegion } from "../../retrieval/services/providers/bedrockRegion.js"
 import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 
@@ -221,17 +226,36 @@ export async function handleBedrockEmbedding(
         : String(input ?? ""),
   )
 
-  const [embedding] = await embedOnBedrock([text], {
-    model: modelId,
-    region: resolveBedrockRegion({
-      MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
-      AWS_REGION: process.env.AWS_REGION,
-      AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
-    }),
-    purpose: "query",
-    // The caller does not say what it embeds: a document, as before.
-    inputType: "search_document",
+  // One call of the `embed()` activity, with the retries of the AWS SDK: the
+  // proxy is not paced. The caller does not say what it embeds: a document,
+  // as before. Cohere Embed v4 gives 1536 dimensions, and the vector gets
+  // zeros up to the 2000 of the proxy.
+  const result = await embed({
+    adapter: new CohereV4BedrockEmbedding(
+      resolveBedrockRegion({
+        MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
+        AWS_REGION: process.env.AWS_REGION,
+        AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
+      }),
+      modelId,
+      "query",
+    ),
+    input: [text],
+    dimensions: isCohereEmbedV4(modelId)
+      ? COHERE_EMBED_V4_MAX_DIMENSIONS
+      : undefined,
+    modelOptions: { inputType: "search_document" },
+    // No log of the SDK: an error can hold response text, and that can echo
+    // the input.
+    debug: false,
   })
+  const vector = result.embeddings[0]?.vector ?? []
+  if (vector.length === 0 || vector.length > 2000)
+    throw new Error(`Expected 2000 dimensions, got ${vector.length}`)
+  const embedding = [
+    ...vector,
+    ...new Array<number>(2000 - vector.length).fill(0),
+  ]
 
   return Response.json({
     object: "list",

@@ -13,7 +13,7 @@ vi.mock("@better-auth/api-key", async (importOriginal) => {
   return { ...actual, apiKey: apiKeySpy }
 })
 
-// Side-effect collaborator: Postgres + codesearch + Falkor. The hook's job is
+// Side-effect collaborator: Postgres + codesearch. The hook's job is
 // to call it; wrappers live inside purge, not this module.
 vi.mock("../domain/repositoryDeletion.js", () => ({
   purgeOrgDataBeforeAuthDelete: purgeOrgDataBeforeAuthDeleteMock,
