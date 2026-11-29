@@ -57,8 +57,9 @@ const corpusSchema = z.strictObject({
   /**
    * A context repo that this folder holds as files (CTX-1754): the path of
    * its commits manifest, from `evals/knowledge/`. The hydrate builds the
-   * repo (`corpus build`) and reads it at `contextRepo.url` through a URL
-   * rewrite to the built folder, so the URL needs no server.
+   * repo (`buildFixtureRepo` in `corpus.ts`) and reads it at
+   * `contextRepo.url` through a URL rewrite to the built folder, so the URL
+   * needs no server.
    */
   fixture: path.optional(),
 })
