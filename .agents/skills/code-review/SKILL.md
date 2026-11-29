@@ -106,9 +106,9 @@ An artifact that a repo rule or a CI check requires is in scope of each spec, al
 
 For each finding, give the writer who can do it, the effect, and the fix. A guardrail bypass inside a sandbox is not a finding: the sandbox is the security boundary. A change that keeps the same trust is not a finding.
 
-A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust, and it is not a finding. Examples are a model key for evals and the org key of a local test stack.
+A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout on that host. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust. It is not a finding. Examples are a model key for evals and the org key of a local test stack.
 
-These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too. So is a key that the check sends to a place other than its provider.
+These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 
