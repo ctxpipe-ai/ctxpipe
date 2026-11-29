@@ -70,7 +70,7 @@ export function TabList<T extends object>(props: TabListProps<T>) {
 
 const tabProps = tv({
   extend: focusRing,
-  base: "group relative flex items-center cursor-default rounded-md px-3 py-1.5 text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+  base: "group relative flex shrink-0 items-center whitespace-nowrap cursor-default rounded-md px-3 max-sm:px-2.5 py-1.5 text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
   variants: {
     isDisabled: {
       true: "text-neutral-200 dark:text-neutral-600 forced-colors:text-[GrayText] selected:text-white dark:selected:text-neutral-500 forced-colors:selected:text-[HighlightText] selected:bg-neutral-200 dark:selected:bg-neutral-600 forced-colors:selected:bg-[GrayText]",

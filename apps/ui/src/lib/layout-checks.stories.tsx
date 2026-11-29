@@ -1,8 +1,10 @@
 import { IconCheck, IconInfoCircle } from "@tabler/icons-react"
 import { expect } from "storybook/test"
 
+import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { Toolbar } from "@/components/ui/Toolbar"
 
 import preview from "../../.storybook/preview"
 import { layoutProblems } from "./layout-checks"
@@ -92,6 +94,28 @@ function Checklist({ box }: { box: "size-4" | "size-5" }) {
         Nested detail
       </p>
     </dialog>
+  )
+}
+
+// Two buttons in a toolbar. In `broken`, the toolbar is so narrow that each
+// label wraps to two lines. (The shared `Tab` does not wrap: its tab list
+// scrolls.)
+function NarrowToolbar({ broken }: { broken: boolean }) {
+  return (
+    <Toolbar
+      aria-label="Repository source"
+      className={`flex-nowrap ${broken ? "w-40" : "w-80"}`}
+    >
+      {["Select GitHub", "Paste URL"].map((label) => (
+        <Button
+          key={label}
+          variant="secondary"
+          className="h-auto min-h-9 flex-1 py-1.5"
+        >
+          {label}
+        </Button>
+      ))}
+    </Toolbar>
   )
 }
 
@@ -248,6 +272,50 @@ export const ContrastFixed = meta.story({
     },
   },
   render: () => <Text className="text-zinc-300" />,
+  play: async ({ canvasElement }) => {
+    await expect(await problemsIn(canvasElement)).toEqual([])
+  },
+})
+
+/**
+ * Test fixture that proves the wrap layout check: the two button labels wrap
+ * in a narrow toolbar.
+ */
+export const WrapFound = meta.story({
+  render: () => <NarrowToolbar broken />,
+  parameters: {
+    visual: {
+      allow: {
+        wrap: "A fixture that breaks the rule; its play proves the check.",
+      },
+    },
+    review: {
+      kind: "component",
+    },
+  },
+  play: async ({ canvasElement }) => {
+    const problems = await problemsIn(canvasElement)
+    await expect(problems.map((problem) => problem.rule)).toEqual(["wrap"])
+    await expect(problems[0].element).toMatch(
+      /^div\[role=toolbar\]\[aria-label="Repository source"\]/,
+    )
+    await expect(problems[0].detail).toMatch(
+      /^2 labels wrap to two or more lines in a [\d.]+ px wide toolbar: "Select GitHub" \(2 lines\), "Paste URL" \(2 lines\)$/,
+    )
+  },
+})
+
+/**
+ * Test fixture that proves the wrap layout check: the button labels fit on
+ * one line.
+ */
+export const WrapFixed = meta.story({
+  parameters: {
+    review: {
+      kind: "component",
+    },
+  },
+  render: () => <NarrowToolbar broken={false} />,
   play: async ({ canvasElement }) => {
     await expect(await problemsIn(canvasElement)).toEqual([])
   },
