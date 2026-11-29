@@ -115,12 +115,12 @@ function CatalogContent(
         />
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label="Close"
           className="ml-auto sm:ml-0"
           onPress={props.onClose}
         >
-          <IconX className="size-4 shrink-0" aria-hidden />
+          <IconX aria-hidden />
         </Button>
       </div>
 

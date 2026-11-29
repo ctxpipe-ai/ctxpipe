@@ -12,6 +12,7 @@ import {
   DisclosurePanel,
 } from "react-aria-components"
 
+import { Button } from "@/components/ui/Button"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
@@ -51,27 +52,19 @@ export function ConversationTurnChangesCard(props: {
         <span className="font-medium text-foreground">{title}</span>
         <LineCounts additions={additions} deletions={deletions} />
         <span className="flex-1" />
-        <AriaButton
+        <Button
+          variant="quiet"
+          size="sm"
           aria-label={collapsed ? "Show changed files" : "Hide changed files"}
           aria-expanded={!collapsed}
           onPress={() => setCollapsed(!collapsed)}
-          className={cn(
-            "flex size-7 cursor-default items-center justify-center rounded-md text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
-            focusVisibleClassName,
-          )}
         >
-          <IconSelector className="size-4" aria-hidden />
-        </AriaButton>
-        <AriaButton
-          onPress={() => props.onOpenDiff()}
-          className={cn(
-            "flex h-7 cursor-default items-center gap-1.5 rounded-md px-2 text-muted-foreground outline-0 hover:bg-foreground/[0.06] hover:text-foreground",
-            focusVisibleClassName,
-          )}
-        >
-          <IconFileDiff className="size-4" aria-hidden />
+          <IconSelector aria-hidden />
+        </Button>
+        <Button variant="quiet" size="sm" onPress={() => props.onOpenDiff()}>
+          <IconFileDiff aria-hidden />
           Open diff
-        </AriaButton>
+        </Button>
       </div>
       {collapsed ? null : (
         <DisclosureGroup allowsMultipleExpanded className="mt-2">

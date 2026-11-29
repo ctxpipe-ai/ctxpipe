@@ -32,12 +32,6 @@
       "count": 1
     },
     {
-      "file": "src/components/ai-elements/prompt-input.tsx",
-      "code": 2322,
-      "message": "Type '\"default\"' is not assignable to type '\"destructive\" | \"ghost\" | \"outline\" | \"primary\" | \"quiet\" | \"secondary\"'.",
-      "count": 1
-    },
-    {
       "file": "src/components/ui/AlertDialog.tsx",
       "code": 6133,
       "message": "'React' is declared but its value is never read.",
@@ -59,12 +53,6 @@
       "file": "src/components/ui/Link.tsx",
       "code": 6133,
       "message": "'React' is declared but its value is never read.",
-      "count": 1
-    },
-    {
-      "file": "src/components/ui/TagGroup.tsx",
-      "code": 2322,
-      "message": "Type '{ slot: string; size: string; className: TVReturnType<{ isFocusVisible: { false: SlotsClassValue<undefined, \"cursor-default rounded-full transition-[background-color] p-0.5 flex items-center justify-center bg-transparent text-[inherit] border-0 hover:bg-black/10 dark:hover:bg-white/10 pressed:bg-black/20 dark:presse...' is not assignable to type 'IntrinsicAttributes & ButtonProps & RefAttributes<HTMLButtonElement>'.\n  Property 'size' does not exist on type 'IntrinsicAttributes & ButtonProps & RefAttributes<HTMLButtonElement>'.",
       "count": 1
     },
     {

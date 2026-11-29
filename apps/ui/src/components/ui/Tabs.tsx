@@ -43,8 +43,11 @@ export function Tabs(props: TabsProps) {
   )
 }
 
+// The track of the segmented control. A tab has the default control box, so
+// the track is 1 + 4 + 34 + 4 + 1 = 44px at text-sm. The 4px padding gives
+// room for the focus ring of a tab.
 const tabListStyles = tv({
-  base: "flex max-w-full p-1 -m-1 overflow-x-auto overflow-y-clip [scrollbar-width:none]",
+  base: "flex max-w-full p-1 rounded-md border border-transparent bg-zinc-800 overflow-x-auto overflow-y-clip [scrollbar-width:none]",
   variants: {
     orientation: {
       horizontal: "flex-row",
@@ -54,8 +57,8 @@ const tabListStyles = tv({
 })
 
 /**
- * The row of `Tab` items of `Tabs`. It scrolls sideways when the tabs do not
- * fit.
+ * The track of `Tab` items of `Tabs`, a segmented control. It scrolls sideways
+ * when the tabs do not fit.
  */
 export function TabList<T extends object>(props: TabListProps<T>) {
   return (
@@ -68,9 +71,17 @@ export function TabList<T extends object>(props: TabListProps<T>) {
   )
 }
 
+// A tab has the box of the house button with no border. The track padding
+// adds to the tab box, so the label sits 4px farther from the track edge than
+// a button label from its button edge.
 const tabProps = tv({
   extend: focusRing,
-  base: "group relative flex shrink-0 items-center whitespace-nowrap cursor-default rounded-md px-3 max-sm:px-2.5 py-1.5 text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+  // shrink-0 and whitespace-nowrap keep a short label on one line in a
+  // narrow track. Below sm, text-xs makes the whole box smaller with the
+  // label, so that three tabs fit on a phone.
+  base: [
+    "control border-0 shrink-0 whitespace-nowrap max-sm:text-xs group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+  ],
   variants: {
     isDisabled: {
       true: "text-neutral-200 dark:text-neutral-600 forced-colors:text-[GrayText] selected:text-white dark:selected:text-neutral-500 forced-colors:selected:text-[HighlightText] selected:bg-neutral-200 dark:selected:bg-neutral-600 forced-colors:selected:bg-[GrayText]",

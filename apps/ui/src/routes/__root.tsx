@@ -10,6 +10,7 @@ import { TanStackRouterDevtoolsPanel } from "@tanstack/react-router-devtools"
 import type { ReactNode } from "react"
 import { Toaster } from "sonner"
 
+import { Button } from "@/components/ui/Button"
 import { getConfluenceForgeRuntimeConfig } from "@/lib/confluenceForgeRuntimeConfig"
 import { getHyperDxDocumentContext } from "@/lib/hyperdxRuntimeConfig"
 import { Providers } from "@/providers"
@@ -81,13 +82,9 @@ function RootErrorComponent({ reset }: ErrorComponentProps) {
     <main className="min-h-screen bg-background text-foreground">
       <div className="mx-auto max-w-3xl px-6 py-16">
         <p className="text-sm text-muted-foreground">Something went wrong</p>
-        <button
-          type="button"
-          className="mt-4 rounded-md border border-border px-3 py-1.5 text-sm"
-          onClick={() => reset()}
-        >
+        <Button variant="secondary" className="mt-4" onPress={() => reset()}>
           Try again
-        </button>
+        </Button>
       </div>
     </main>
   )

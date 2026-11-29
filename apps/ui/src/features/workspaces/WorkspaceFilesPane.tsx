@@ -244,8 +244,6 @@ function WorkspaceProjectionFilesPane(props: {
   )
 }
 
-const FILES_HEADER_ICON_BUTTON_CLASS =
-  "size-6 min-h-6 min-w-6 p-0 leading-none [&_svg]:block"
 const TREE_WIDTH_MIN = 140
 const TREE_WIDTH_MAX = 360
 const TREE_WIDTH_DEFAULT = 208
@@ -811,32 +809,30 @@ function WorkspaceFilesPaneContent(props: {
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
         <div
           className={cn(
-            "flex h-8 shrink-0 items-center gap-1 pr-1",
+            // The icon buttons have no gap between them: the padding of each
+            // button gives the space between the icons.
+            "flex h-8 shrink-0 items-center pr-1",
             props.treeCollapsed ? "pl-1" : "pl-3",
           )}
         >
           {props.treeCollapsed ? (
             <Button
               variant="quiet"
-              size="icon-sm"
+              size="sm"
               aria-label="Show tree"
               onPress={props.onToggleTree}
               // Hide tree mounts this button. It fades in, so the user sees where the tree went.
-              className={cn(
-                FILES_HEADER_ICON_BUTTON_CLASS,
-                "animate-in fade-in duration-100 ease-out",
-              )}
+              className="animate-in fade-in duration-100 ease-out"
             >
-              <IconLayoutSidebarLeftExpand
-                className="size-4"
-                stroke={1.6}
-                aria-hidden
-              />
+              <IconLayoutSidebarLeftExpand stroke={1.6} aria-hidden />
             </Button>
           ) : null}
           {fileName ? (
             <span
-              className="min-w-0 flex-1 truncate text-sm"
+              className={cn(
+                "min-w-0 flex-1 truncate text-sm",
+                props.treeCollapsed && "ml-1",
+              )}
               title={props.activeFile ?? undefined}
             >
               {fileName}
@@ -851,7 +847,7 @@ function WorkspaceFilesPaneContent(props: {
             <>
               <Button
                 variant="quiet"
-                size="icon-sm"
+                size="sm"
                 aria-label="Save"
                 isDisabled={!dirty || jobMutation.isPending}
                 preventFocusOnPress
@@ -861,35 +857,28 @@ function WorkspaceFilesPaneContent(props: {
                   pendingSavePathRef.current = null
                   flushSave(path)
                 }}
-                className={FILES_HEADER_ICON_BUTTON_CLASS}
               >
-                <IconDeviceFloppy className="size-4" stroke={1.6} aria-hidden />
+                <IconDeviceFloppy stroke={1.6} aria-hidden />
               </Button>
               <Button
                 variant="quiet"
-                size="icon-sm"
+                size="sm"
                 aria-label="Undo"
                 isDisabled={!editorHistory.canUndo}
                 preventFocusOnPress
                 onPress={() => fileEditorRef.current?.undo()}
-                className={FILES_HEADER_ICON_BUTTON_CLASS}
               >
-                <IconArrowBackUp className="size-4" stroke={1.6} aria-hidden />
+                <IconArrowBackUp stroke={1.6} aria-hidden />
               </Button>
               <Button
                 variant="quiet"
-                size="icon-sm"
+                size="sm"
                 aria-label="Redo"
                 isDisabled={!editorHistory.canRedo}
                 preventFocusOnPress
                 onPress={() => fileEditorRef.current?.redo()}
-                className={FILES_HEADER_ICON_BUTTON_CLASS}
               >
-                <IconArrowForwardUp
-                  className="size-4"
-                  stroke={1.6}
-                  aria-hidden
-                />
+                <IconArrowForwardUp stroke={1.6} aria-hidden />
               </Button>
             </>
           ) : null}
@@ -1203,7 +1192,7 @@ function GitFilePreviewBody(props: {
           <p className="text-xs text-amber-200">Agent updated this file.</p>
           <Button
             variant="quiet"
-            className="h-7 px-2 text-xs"
+            size="sm"
             onPress={() => {
               setLoadedBody(data.body)
               setAgentUpdated(false)

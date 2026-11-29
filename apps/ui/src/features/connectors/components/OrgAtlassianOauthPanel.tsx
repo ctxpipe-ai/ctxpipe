@@ -85,7 +85,8 @@ function AtlassianThreeLoSetupGuide({
               <Button
                 type="button"
                 variant="quiet"
-                size="icon-sm"
+                size="sm"
+                // The button is a cell that fills the height of the value row.
                 className={
                   copyState === "copied"
                     ? "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-emerald-600 transition-colors hover:bg-emerald-500/10 hover:text-emerald-600 dark:text-emerald-400 dark:hover:text-emerald-400"
@@ -107,15 +108,9 @@ function AtlassianThreeLoSetupGuide({
                 onPress={() => void onCopyCallback()}
               >
                 {copyState === "copied" ? (
-                  <IconCheck
-                    className="h-4 w-4 transition-opacity"
-                    aria-hidden
-                  />
+                  <IconCheck className="transition-opacity" aria-hidden />
                 ) : (
-                  <IconCopy
-                    className="h-4 w-4 transition-opacity"
-                    aria-hidden
-                  />
+                  <IconCopy className="transition-opacity" aria-hidden />
                 )}
               </Button>
             </div>

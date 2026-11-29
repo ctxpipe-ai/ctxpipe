@@ -71,16 +71,15 @@ export const ConversationScrollButton = ({
     !isAtBottom && (
       <Button
         className={cn(
-          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full border-0 bg-muted hover:bg-muted-foreground/30 dark:border-0 dark:bg-muted dark:hover:bg-muted-foreground/30",
+          "absolute bottom-4 left-[50%] translate-x-[-50%] rounded-full border-transparent bg-muted hover:bg-muted-foreground/30 dark:border-transparent dark:bg-muted dark:hover:bg-muted-foreground/30",
           className,
         )}
         onClick={handleScrollToBottom}
-        size="icon"
         type="button"
         variant="outline"
         {...props}
       >
-        <ArrowDownIcon className="size-4" />
+        <ArrowDownIcon />
       </Button>
     )
   )

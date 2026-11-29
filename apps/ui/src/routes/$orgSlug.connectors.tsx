@@ -281,7 +281,7 @@ export function ConnectorsPageContent({ orgSlug }: { orgSlug: string }) {
               isDisabled={connectBlocked}
               onPress={() => setCatalogOpen(true)}
             >
-              <IconPlus className="size-4" aria-hidden />
+              <IconPlus aria-hidden />
               Add connection
             </Button>
           )

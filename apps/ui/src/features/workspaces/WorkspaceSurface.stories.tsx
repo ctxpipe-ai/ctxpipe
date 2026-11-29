@@ -631,6 +631,14 @@ const minWidth = (canvasElement: HTMLElement, width: "48rem" | "64rem") =>
     .matches ?? true
 
 /** The conversation has no pull request yet, so its header shows Create PR. */
+/** The alpha of a computed CSS color, such as `rgba(…, 0.1)` or `oklab(… / 0.1)`. */
+const colorAlpha = (color: string) => {
+  const alpha =
+    /\/\s*([\d.]+)\)$/.exec(color) ??
+    /rgba\((?:[^,]+,){3}\s*([\d.]+)\)/.exec(color)
+  return alpha ? Number(alpha[1]) : 1
+}
+
 const noPrHandlers = () =>
   workspaceShellHandlers({
     conversation: {
@@ -1002,7 +1010,8 @@ export const SharedPublishPending = meta.story({
 /**
  * Workspace page in the org shell, with a conversation and the Files pane open.
  * Create PR shows one time, at the top right of the conversation header, with
- * its git-pull-request icon. The buttons there have no border.
+ * its git-pull-request icon. The buttons there have no visible outline, only a
+ * faint hairline.
  */
 export const SingleCreatePr = meta.story({
   tags: ["required"],
@@ -1041,8 +1050,12 @@ export const SingleCreatePr = meta.story({
     ).not.toBeNull()
     const actions = createPr.parentElement
     if (!actions) throw new Error("The publish actions are missing")
+    // A house button has a 1px border. On a CTA it is at most a faint
+    // hairline (10% alpha), not an outline.
     for (const button of within(actions).getAllByRole("button"))
-      expect(getComputedStyle(button).borderTopWidth).toBe("0px")
+      expect(
+        colorAlpha(getComputedStyle(button).borderTopColor),
+      ).toBeLessThanOrEqual(0.1)
     if (minWidth(canvasElement, "64rem")) {
       // The tools pane is open beside the conversation: only the conversation
       // header has Create PR.
@@ -1146,9 +1159,9 @@ export const CreatePrMatchesPaneTriggers = meta.story({
       trigger.top + trigger.height / 2,
       0,
     )
-    // A trigger has the active tab box: 38px wide, 37px tall.
-    expect(trigger.width).toBe(38)
-    expect(trigger.height).toBe(37)
+    // A trigger has the tab box: a square of 36px, as a default house button.
+    expect(trigger.width).toBeCloseTo(36, 1)
+    expect(trigger.height).toBe(36)
     expect(getComputedStyle(createPr).fontSize).toBe("12px")
     expect(getComputedStyle(createPr).fontWeight).toBe("400")
   },

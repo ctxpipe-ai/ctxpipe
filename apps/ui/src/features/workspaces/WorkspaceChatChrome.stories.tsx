@@ -548,7 +548,8 @@ export const CtaButtonStyle = meta.story({
     expect(face.fontSize).toBe("12px")
     expect(face.fontWeight).toBe("400")
     await document.fonts.ready
-    expect(sync.getBoundingClientRect().height).toBeLessThanOrEqual(28)
+    // A small house button: 30px, lower than the 36px tab row.
+    expect(sync.getBoundingClientRect().height).toBe(30)
     expect(sync.querySelector("svg.tabler-icon-external-link")).toBeNull()
     const rest = face.backgroundColor
     await userEvent.hover(sync)

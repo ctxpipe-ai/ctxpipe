@@ -109,7 +109,7 @@ function BranchLabel(props: { branch: ConversationBranchChrome }) {
   // The cap keeps the width for the title, which leads the header. A phone
   // has no width for the branches next to the title and the actions.
   const labelClassName = cn(
-    "ml-3 inline-flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted-foreground max-sm:hidden",
+    "inline-flex min-w-0 items-center gap-1.5 text-xs font-normal text-muted-foreground max-sm:hidden",
     base ? "max-w-72" : "max-w-48",
   )
   return href ? (
@@ -181,7 +181,7 @@ export function WorkspaceChatChrome(props: {
               workspaceChromeTabClassName,
               // On a narrow screen the title tab gives way (the title and the
               // branch truncate), so the actions stay inside the header.
-              "min-w-0 max-w-[min(100%,24rem)] shrink px-3",
+              "min-w-0 max-w-[min(100%,24rem)] shrink",
             )}
           >
             {typeof props.title === "string" ? (
@@ -192,9 +192,9 @@ export function WorkspaceChatChrome(props: {
             {props.branch ? <BranchLabel branch={props.branch} /> : null}
           </div>
           {props.headerExtra || showWriteBadge || ctaHasActions ? (
-            <div className="ml-auto flex min-w-0 items-end gap-1">
+            <div className="ml-auto flex min-w-0 items-center gap-1">
               {showWriteBadge ? (
-                <span className="inline-flex h-[37px] shrink-0 items-center">
+                <span className="inline-flex shrink-0 items-center">
                   <ChromeTooltip
                     trigger={
                       <span
@@ -217,7 +217,6 @@ export function WorkspaceChatChrome(props: {
               {ctaHasActions && props.cta ? (
                 <ConversationCtaActions
                   cta={props.cta}
-                  className={workspaceChromeTabStripClassName}
                   hintOrgSlug={props.hintOrgSlug}
                 />
               ) : null}
@@ -241,15 +240,14 @@ export function WorkspaceChatChrome(props: {
 }
 
 /**
- * The CTA button: Sync, Create PR and Show PR use the primary Button variant
- * (light face, dark text, hover and pressed states). This only shrinks it to
- * 27px, centered on the 37px trigger row (5px above and below).
+ * The CTA buttons (Sync, Create PR and Show PR) are small house buttons, 30px
+ * high, in the vertical center of the 36px tab row. The filled CTA face is the
+ * `cta` token: the primary face, a little dimmer in dark mode.
  */
-const ctaClassName =
-  "my-[5px] h-[27px] gap-1.5 border-0 px-2.5 text-xs font-normal leading-none"
-
-/** The CTA face is the `cta` token: the primary face, a little dimmer in dark mode. */
 const ctaPrimaryClassName = "bg-cta hover:bg-cta/90 pressed:bg-cta/80"
+
+/** The quiet CTA shows its border as a hairline, as the filled faces do. */
+const ctaQuietClassName = "dark:border-white/10"
 
 function ctaPlan(cta: ConversationCtaChrome) {
   const prExists =
@@ -282,7 +280,7 @@ export function ConversationCtaActions(props: {
   const showCreatePr = plan.pullRequest === "create"
   if (!showCommit && !showPrLink && !showCreatePr) return null
   return (
-    <div className={cn("flex shrink-0 items-end gap-1", props.className)}>
+    <div className={cn("flex shrink-0 items-center gap-1", props.className)}>
       {showCommit ? (
         // A span trigger: the tooltip shows on hover also while Sync is disabled.
         <ChromeTooltip
@@ -291,6 +289,7 @@ export function ConversationCtaActions(props: {
         >
           <Button
             variant={plan.sync === "cta" ? "primary" : "quiet"}
+            size="sm"
             isDisabled={!commitPush.enabled || commitPush.pending}
             isPending={commitPush.pending}
             onPress={commitPush.onPress}
@@ -299,12 +298,11 @@ export function ConversationCtaActions(props: {
                 ? "Syncing: commit and push in progress"
                 : "Sync: commit and push your changes"
             }
-            className={cn(
-              ctaClassName,
-              plan.sync === "cta" ? ctaPrimaryClassName : "border",
-            )}
+            className={
+              plan.sync === "cta" ? ctaPrimaryClassName : ctaQuietClassName
+            }
           >
-            <IconCloudUpload className="size-4" stroke={1.6} aria-hidden />
+            <IconCloudUpload stroke={1.6} aria-hidden />
             {commitPush.pending ? "Syncing…" : "Sync"}
           </Button>
         </ChromeTooltip>
@@ -312,16 +310,16 @@ export function ConversationCtaActions(props: {
       {showPrLink ? (
         <Button
           variant={plan.sync === "cta" ? "quiet" : "primary"}
+          size="sm"
           href={pullRequest.href ?? undefined}
           target="_blank"
           rel="noopener noreferrer"
           aria-label="Show PR (opens in a new tab)"
-          className={cn(
-            ctaClassName,
-            plan.sync === "cta" ? "border" : ctaPrimaryClassName,
-          )}
+          className={
+            plan.sync === "cta" ? ctaQuietClassName : ctaPrimaryClassName
+          }
         >
-          <IconGitPullRequest className="size-4" stroke={1.6} aria-hidden />
+          <IconGitPullRequest stroke={1.6} aria-hidden />
           Show PR
         </Button>
       ) : showCreatePr ? (
@@ -329,12 +327,13 @@ export function ConversationCtaActions(props: {
           <Button
             ref={createPrRef}
             variant="primary"
+            size="sm"
             isDisabled={pullRequest.pending}
             isPending={pullRequest.pending}
             onPress={pullRequest.onPress}
-            className={cn(ctaClassName, ctaPrimaryClassName)}
+            className={ctaPrimaryClassName}
           >
-            <IconGitPullRequest className="size-4" stroke={1.6} aria-hidden />
+            <IconGitPullRequest stroke={1.6} aria-hidden />
             {pullRequest.pending ? "Creating PR…" : "Create PR"}
           </Button>
           {props.hintOrgSlug ? (

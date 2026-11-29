@@ -58,7 +58,8 @@ function CopyableUrl({
           <Button
             type="button"
             variant="quiet"
-            size="icon-sm"
+            size="sm"
+            // The button is a cell that fills the height of the value row.
             className={
               copyState === "copied"
                 ? "h-full min-h-10 w-11 shrink-0 rounded-md px-0 text-emerald-600 hover:bg-emerald-500/10 dark:text-emerald-400"
@@ -71,9 +72,9 @@ function CopyableUrl({
             onPress={() => void copy()}
           >
             {copyState === "copied" ? (
-              <IconCheck className="h-4 w-4" aria-hidden />
+              <IconCheck aria-hidden />
             ) : (
-              <IconCopy className="h-4 w-4" aria-hidden />
+              <IconCopy aria-hidden />
             )}
           </Button>
         </div>
