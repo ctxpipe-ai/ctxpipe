@@ -237,6 +237,21 @@ describe("search_knowledge through the MCP client", () => {
     const found = await call({ workspaces: ["handbook"] })
     expect(found.structuredContent?.hits).toHaveLength(1)
     expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
+    // A Workspace that is not ready is skipped: the line does not say that
+    // the knowledge has no answer.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(workspaces)
+        .set({ activeProjectionSha: null })
+        .where(eq(workspaces.id, workspaceId)),
+    )
+    const skipped = await call({ pathPrefix: "missing/" })
+    expect(skipped.structuredContent).toMatchObject({
+      hits: [],
+      skipped: [{ workspace: "handbook", reason: "not_ready" }],
+      noRelevantMatch:
+        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
+    })
   })
 
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {

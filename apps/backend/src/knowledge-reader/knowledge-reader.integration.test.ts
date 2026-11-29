@@ -1933,25 +1933,17 @@ describe("the knowledge reader seam", () => {
   it("on: search_knowledge says plainly when no hit is likely to answer, and keeps the hits (CTX-1665)", async () => {
     // Jev gives each of these documents a p(answers) of 0.1: none says
     // "answer".
-    const weak = structured(
-      await searchCall({
-        workspaces: ["ready"],
-        kinds: ["Service", "Database", "Note"],
-      }),
-    )
+    const weakResult = await searchCall({
+      workspaces: ["ready"],
+      kinds: ["Service", "Database", "Note"],
+    })
+    const weak = structured(weakResult)
     expect((weak.hits as unknown[]).length).toBeGreaterThan(0)
     expect(weak.noRelevantMatch).toBe(
       'No relevant match: the best hit in Workspaces ready with kinds ["Service","Database","Note"] has p(answers) 0.1, under 0.35, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it, or say that the knowledge has no answer.',
     )
     // The line comes first in the text that the agent reads.
-    const text = (
-      (
-        await searchCall({
-          workspaces: ["ready"],
-          kinds: ["Service", "Database", "Note"],
-        })
-      ).content as Array<{ text: string }>
-    )[0]?.text
+    const text = (weakResult.content as Array<{ text: string }>)[0]?.text
     expect(text?.startsWith("noRelevantMatch: ")).toBe(true)
     // A hit that answers (0.9): no line.
     const strong = structured(await searchCall({ workspaces: ["ready"] }))

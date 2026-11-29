@@ -85,6 +85,8 @@ export function searchKnowledgePage(input: {
   partialReason?: string
   /** The Workspaces whose main-era knowledge the hits do not include. */
   notices?: KnowledgeNotice[]
+  /** The line of `noRelevantMatch`, first in the page. */
+  noRelevantMatch?: string
   offset: number
   limit: number
 }) {
@@ -108,6 +110,10 @@ export function searchKnowledgePage(input: {
     }
   })
   const { skipped } = input
+  // The line comes first in the text that the agent reads.
+  const lead = input.noRelevantMatch
+    ? { noRelevantMatch: input.noRelevantMatch }
+    : {}
   const annotations = {
     ...(input.partialReason
       ? { partial: true, partialReason: input.partialReason }
@@ -118,10 +124,11 @@ export function searchKnowledgePage(input: {
     offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
-    result: (fitted) => ({ hits: fitted, skipped, ...annotations }),
+    result: (fitted) => ({ ...lead, hits: fitted, skipped, ...annotations }),
   })
   return {
     page: {
+      ...lead,
       hits: page,
       skipped,
       ...annotations,
@@ -133,38 +140,36 @@ export function searchKnowledgePage(input: {
 
 /**
  * The line that says the search found nothing relevant, or undefined
- * (CTX-1665). It never removes a hit: the hits stay, so recall does not
- * change. Two cases:
- *
- * - No hit, and the search ended (no partial reason).
- * - The top hit has a p(answers) of Jev under 0.35. Only the plane gives
- *   p(answers); the old stack gives a search score, and a partial result
- *   (the time budget, a Jev failure) gives the search order, so neither gets
- *   this line.
- *
- * The CTX-1561 threshold of 0.6 (reverted in #1133) said "no answer" and
- * scored the search as empty, so it lost true answers: a gold document at
- * rank 1 had 0.55. This line keeps the hits, and its value is far under the
- * lowest top score of a true answer. In the kept knowledge eval runs (478
- * plane searches), no question with a gold document in the top 5 had a top
- * score under 0.43; 27 of the 66 no-answer searches had one under 0.35.
+ * (CTX-1665). It never removes a hit, so recall does not change. It comes
+ * when an ended search has no hit, or when the top hit of the plane has a
+ * p(answers) under the cutoff. `answerScores`: the stack gives the
+ * p(answers) of Jev in score order (the plane). A partial result has the
+ * search order, so it gets no line. ADR-051 section 11 gives the reason for
+ * the cutoff.
  */
 function noRelevantMatch(input: {
   hits: readonly { score: number }[]
-  judged: boolean
+  answerScores: boolean
   partial: boolean
   searched: readonly string[]
   filters: readonly string[]
+  /** Workspaces or knowledge that the search did not read. */
+  incomplete: boolean
 }): string | undefined {
+  const cutoff = 0.35
   if (input.partial || input.searched.length === 0) return undefined
   const where = `Workspaces ${input.searched.join(", ")}${
     input.filters.length ? ` with ${input.filters.join(", ")}` : ""
   }`
-  if (input.hits.length === 0)
-    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.`
-  const top = Math.max(...input.hits.map((hit) => hit.score))
-  if (!input.judged || top >= 0.35) return undefined
-  return `No relevant match: the best hit in ${where} has p(answers) ${Number(top.toPrecision(2))}, under 0.35, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it, or say that the knowledge has no answer.`
+  const verdict = input.incomplete
+    ? "The skipped Workspaces and the notices name what the search did not read."
+    : undefined
+  const top = input.hits[0]?.score
+  if (top === undefined)
+    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. ${verdict ?? "If none matches, the knowledge has no answer."}`
+  if (!input.answerScores || top >= cutoff) return undefined
+  // Rounded down, so that the score in the text is under the cutoff too.
+  return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${verdict ? `. ${verdict}` : ", or say that the knowledge has no answer."}`
 }
 
 /** Register this tool at the seven-tool cutover (ADR-051). */
@@ -314,35 +319,38 @@ export const searchKnowledgeTool = defineMcpReadTool({
       ]),
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0
+    const notices = legacyKnowledgeNotices(workspaces, planeHeads)
     const { page, nextOffset } = searchKnowledgePage({
       hits,
       workspaces,
       skipped,
       partialReason,
-      notices: legacyKnowledgeNotices(workspaces, planeHeads),
+      notices,
+      noRelevantMatch:
+        offset === 0
+          ? noRelevantMatch({
+              hits,
+              answerScores: reader.stack === "plane",
+              partial: partialReason !== undefined,
+              searched: workspaces.map((workspace) => workspace.slug),
+              filters: (
+                ["kinds", "pathPrefix", "sources", "updatedAfter"] as const
+              ).flatMap((name) =>
+                input[name] === undefined
+                  ? []
+                  : [
+                      `${name} ${truncateText(JSON.stringify(input[name]), 120)}`,
+                    ],
+              ),
+              incomplete: skipped.length > 0 || notices.length > 0,
+            })
+          : undefined,
       offset,
       limit: input.limit,
     })
     // The cursor comes before `truncated`, as in each page of the tool.
     const { truncated, ...fields } = page
-    const note =
-      offset === 0
-        ? noRelevantMatch({
-            hits,
-            judged: reader.stack === "plane",
-            partial: partialReason !== undefined,
-            searched: workspaces.map((workspace) => workspace.slug),
-            filters: (
-              ["kinds", "pathPrefix", "sources", "updatedAfter"] as const
-            ).flatMap((name) =>
-              input[name] === undefined
-                ? []
-                : [`${name} ${truncateText(JSON.stringify(input[name]), 120)}`],
-            ),
-          })
-        : undefined
     return {
-      ...(note ? { noRelevantMatch: note } : {}),
       ...fields,
       ...(nextOffset === null
         ? {}
