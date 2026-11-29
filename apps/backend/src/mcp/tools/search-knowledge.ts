@@ -136,7 +136,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. Send independent calls in parallel.",
+    "Use when the question is about more than literal code text: why, who decided, conventions, standards, ADRs, issues, PRs, chat discussions, docs, owners, or how a feature works. Search it first, and before a design choice. It searches the organization knowledge: issues, PRs, chat, docs, ADRs, and the knowledge about the code that ctxpipe writes. Returns the best chunk of each matching unit with a file ref. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
