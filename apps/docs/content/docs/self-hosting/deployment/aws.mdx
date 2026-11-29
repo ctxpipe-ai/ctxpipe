@@ -88,7 +88,7 @@ Enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.
 Workspace chat and ingestion on Bedrock need an OpenAI model for each tier, for example `openai.gpt-oss-120b-1:0`. See [Workspace chat on Bedrock](/docs/self-hosting/models).
 
 <Callout type="info" title="Bedrock embeddings of the model proxy (Cohere only)">
-  `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store always uses Titan Text Embeddings V2 on Bedrock. The model proxy supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
+  `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store uses Cohere Embed v4 on Bedrock in a US or EU stack region, through the inference profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). In another region, it uses Titan Text Embeddings V2 in the region, so the text stays in the region. The model proxy supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
 </Callout>
 
 <Callout type="warn" title="Organizations SCPs can still block Bedrock">
@@ -116,7 +116,7 @@ new CtxPipe(stack, "CtxPipe", {
 
 #### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The image model is GPT-6.1 Terra through the geographic inference profile of the region (for example `us.openai.gpt-6.1-terra`), which can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The image model is GPT-6.1 Terra through the geographic inference profile of the region (for example `us.openai.gpt-6.1-terra`), which can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {

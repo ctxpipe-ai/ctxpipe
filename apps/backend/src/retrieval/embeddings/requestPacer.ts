@@ -46,4 +46,44 @@ export class RequestPacer {
     this.rate = Math.max(this.rate / 2, 1 / 60)
     this.next = Math.max(this.next, performance.now() + 1000 / this.rate)
   }
+
+  /**
+   * Send `request` at its turn. A throttle (`isThrottle`) sends it again at
+   * its next turn, with no attempt cap: a turn comes at least once a
+   * minute, so a throttled caller waits and continues. Each other error
+   * goes to the caller.
+   */
+  async send<T>(
+    request: () => Promise<T>,
+    isThrottle: (error: unknown) => boolean,
+  ): Promise<T> {
+    for (;;) {
+      const round = await this.turn()
+      try {
+        const answer = await request()
+        this.answered()
+        return answer
+      } catch (error) {
+        if (!isThrottle(error)) throw error
+        this.throttled(round)
+      }
+    }
+  }
+}
+
+const pacers = new Map<string, RequestPacer>()
+
+/**
+ * The pacer of the requests to `model` in this process. The quota of a model
+ * is for the account, so all requests of the process to one model share one
+ * pacer. Another model id (for example an inference profile) has its own
+ * quota, and thus its own pacer.
+ */
+export function pacerOf(model: string): RequestPacer {
+  let pacer = pacers.get(model)
+  if (!pacer) {
+    pacer = new RequestPacer()
+    pacers.set(model, pacer)
+  }
+  return pacer
 }

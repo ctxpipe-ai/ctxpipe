@@ -22,7 +22,7 @@ import {
   planeModelRoute,
 } from "../services/planeModels.js"
 import { scrubForModel } from "../services/scrubForModel.js"
-import { RequestPacer } from "./requestPacer.js"
+import { pacerOf } from "./requestPacer.js"
 
 /*
  * The embedding client of the knowledge plane (ADR-068 decisions 1, 5 and 7).
@@ -186,25 +186,16 @@ export async function embedTexts(
   // cut can remove the end of a secret, and then no rule finds it.
   const inputs = await scrubForModel(rawInputs)
 
-  const pacer = config.paced ? ingestPacer : undefined
+  const pacer = config.paced ? pacerOf(config.model) : undefined
   const embedBatch = async (texts: string[]): Promise<number[][]> => {
-    for (let attempt = 1; ;) {
-      const round = await pacer?.turn()
+    const send = () => {
+      onRequest?.()
+      return embedRequest(texts, config, "ingest")
+    }
+    for (let attempt = 1; ; attempt++) {
       try {
-        onRequest?.()
-        const vectors = await embedRequest(texts, config, "ingest")
-        pacer?.answered()
-        return vectors
+        return await (pacer ? pacer.send(send, isThrottle) : send())
       } catch (err) {
-        if (
-          pacer &&
-          round !== undefined &&
-          err instanceof TransientHttpError &&
-          err.status === 429
-        ) {
-          pacer.throttled(round)
-          continue
-        }
         // A 429, a 5xx and a network error of fetch (no answer) retry. The
         // message of a network error holds no input text.
         if (!isRetryableFetchFailure(err) || attempt >= config.maxAttempts)
@@ -212,7 +203,6 @@ export async function embedTexts(
         await sleep(
           Math.min(config.backoffMs * 2 ** (attempt - 1), config.maxBackoffMs),
         )
-        attempt++
       }
     }
   }
@@ -241,12 +231,10 @@ export async function embedTexts(
   ).flat()
 }
 
-/**
- * The pacer of the paced ingest requests in this process. The process has
- * one embedding model, and its quota is for the account, so all ingest
- * requests of the process share one pacer.
- */
-const ingestPacer = new RequestPacer()
+/** A throttle of the provider: the pacer sends the request again. */
+function isThrottle(err: unknown): boolean {
+  return err instanceof TransientHttpError && err.status === 429
+}
 
 /**
  * Embed one search question (the query path), as it is, up to
