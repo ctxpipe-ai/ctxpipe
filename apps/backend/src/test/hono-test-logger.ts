@@ -7,7 +7,7 @@ import { createLogger } from "../observability/logger.js"
 /**
  * A logger for `c.set("log", …)` in a route test. evlog types `c.var.log` as
  * the request logger of its middleware, which also has `fork`. Route code does
- * not call `fork`, so a plain logger is sufficient.
+ * not call `fork`, thus a plain logger is enough.
  */
 export function createTestLogger(
   context?: Record<string, unknown>,
