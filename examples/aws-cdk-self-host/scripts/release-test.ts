@@ -19,7 +19,7 @@
  *   AWS_PROFILE=… pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
  *     --account-id 1… --zone-id Z… --zone-name selfhost-test.example.com \
  *     --inbox-command "factory inbox wait" --email-domain agents.example.com \
- *     [--from latest] [--to canary] [--require-checkout-match] [--keep] [--report out.json]
+ *     [--from latest] [--to canary] [--size small] [--require-checkout-match] [--keep] [--report out.json]
  *
  * The install runs its models on Bedrock through the task role. Only the
  * decisions of the knowledge plane go to OpenRouter, with the key of the
@@ -33,8 +33,11 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
+import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs"
 import { EC2Client } from "@aws-sdk/client-ec2"
+import { ECSClient } from "@aws-sdk/client-ecs"
 import { EFSClient } from "@aws-sdk/client-efs"
+import { ElasticLoadBalancingV2Client } from "@aws-sdk/client-elastic-load-balancing-v2"
 import { NeptuneClient } from "@aws-sdk/client-neptune"
 import { RDSClient } from "@aws-sdk/client-rds"
 import { Route53Client } from "@aws-sdk/client-route-53"
@@ -55,6 +58,7 @@ import {
   createDecisionKeySecret,
   deleteDecisionKeySecret,
 } from "./lib/release/decision-key"
+import { type DeployFailure, deployFailure } from "./lib/release/deploy-failure"
 import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
 import {
   type Repository,
@@ -64,7 +68,11 @@ import {
   chatTurn,
   mcpCall,
 } from "./lib/release/product"
-import { deleteRecordsUnder, sweep } from "./lib/release/sweep"
+import {
+  deleteRecordsUnder,
+  deleteRunLogGroups,
+  sweep,
+} from "./lib/release/sweep"
 import { runSmoke, waitForStatus } from "./lib/smoke"
 import { stackInventory } from "./lib/stack"
 
@@ -109,6 +117,7 @@ type Options = {
   zoneName: string
   inboxCommand: string
   emailDomain: string
+  size: string
   requireCheckoutMatch: boolean
   keep: boolean
   report: string
@@ -138,6 +147,7 @@ function parseOptions(argv: string[]): Options {
     zoneName: value("--zone-name", "SELFHOST_ZONE_NAME"),
     inboxCommand: value("--inbox-command", "SELFHOST_INBOX_COMMAND"),
     emailDomain: value("--email-domain", "SELFHOST_EMAIL_DOMAIN"),
+    size: value("--size", undefined, "small"),
     requireCheckoutMatch: argv.includes("--require-checkout-match"),
     keep: argv.includes("--keep"),
     report: value(
@@ -157,12 +167,15 @@ type Phase = { name: string; ok: boolean; seconds: number; detail: string }
 /** The facts of the report (`--report`); a step that did not run gives none. */
 type Facts = {
   versions?: { from: string; to: string }
+  size?: string
   models?: Record<string, string>
   candidate?: { imageTag: string; sourceChangesAgainstCheckout: string[] }
   seed?: { repository: string; tools: string[] }
   related?: { seed: string; results: string[] }
   chatAnswer?: string
   fromAurora?: { engineVersion: string; reason: string }
+  /** For each failed deploy, read before the teardown; or the error of that read. */
+  deployFailures?: (DeployFailure | { error: string })[]
   leftovers?: string[]
 }
 
@@ -261,6 +274,7 @@ async function main(): Promise<void> {
   const ses = new SESv2Client(config)
   const cfn = new CloudFormationClient(config)
   const route53 = new Route53Client(config)
+  const logs = new CloudWatchLogsClient(config)
   const inbox = commandInbox(options.inboxCommand)
   const verifyPrefix = `${origin}/.auth/api/v1/auth/verify-email`
 
@@ -315,6 +329,7 @@ async function main(): Promise<void> {
   const toVersion = npmVersion(options.to)
   facts.versions = { from: fromVersion, to: toVersion }
   facts.models = MODELS
+  facts.size = options.size
   console.log(
     `Run ${runId}: ${fromVersion} → ${toVersion}, stack ${stackName}, ${origin}`,
   )
@@ -324,13 +339,30 @@ async function main(): Promise<void> {
   // True only when the last step after the upgrade ran.
   let completed = false
   const deployAndWait = async (context: Record<string, string>) => {
-    deploy(appDir, context, { [tag.key]: tag.value })
-    await waitForStatus({
-      baseUrl: origin,
-      timeoutMs: 20 * 60_000,
-      pollMs: 15_000,
-      log: console.log,
-    })
+    try {
+      deploy(appDir, context, { [tag.key]: tag.value })
+      await waitForStatus({
+        baseUrl: origin,
+        timeoutMs: 20 * 60_000,
+        pollMs: 15_000,
+        log: console.log,
+      })
+    } catch (error) {
+      // The teardown deletes the evidence: read it first.
+      const failure = await deployFailure(
+        {
+          cfn,
+          ecs: new ECSClient(config),
+          elb: new ElasticLoadBalancingV2Client(config),
+        },
+        stackName,
+      ).catch((readError: unknown) => ({
+        error:
+          readError instanceof Error ? readError.message : String(readError),
+      }))
+      facts.deployFailures = [...(facts.deployFailures ?? []), failure]
+      throw error
+    }
   }
 
   // The teardown, the sweep and the report, once: at the end of the run, or
@@ -357,6 +389,10 @@ async function main(): Promise<void> {
         await cleanUp("delete run DNS records", () =>
           deleteRecordsUnder(route53, options.zoneId, domainName),
         )
+        // A rollback keeps log groups that the stack no longer lists.
+        await cleanUp("delete run log groups", () =>
+          deleteRunLogGroups(logs, stackName, startedAt),
+        )
         await cleanUp("delete run secrets and identities", async () => {
           if (secretArn) await deleteDecisionKeySecret(secrets, secretArn)
           for (const address of [owner.email, newcomer.email])
@@ -365,6 +401,7 @@ async function main(): Promise<void> {
         await cleanUp("leftover sweep", async () => {
           const clients = {
             cfn,
+            logs,
             ec2: new EC2Client(config),
             efs: new EFSClient(config),
             rds: new RDSClient(config),
@@ -376,6 +413,8 @@ async function main(): Promise<void> {
           }
           const target = {
             tag,
+            stackName,
+            since: startedAt,
             inventory: await stackInventory(cfn, stackName),
             identities: [owner.email, newcomer.email, options.zoneName],
             zone: { id: options.zoneId },
@@ -468,7 +507,7 @@ async function main(): Promise<void> {
       orgSlug,
       domainName,
       hostedZoneId: options.zoneId,
-      size: "small",
+      size: options.size,
       ...MODELS,
       decisionProvider: "openrouter",
       decisionApiKeySecretArn: secretArn ?? "",

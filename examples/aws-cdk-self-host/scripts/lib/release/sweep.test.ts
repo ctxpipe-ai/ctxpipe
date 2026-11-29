@@ -8,6 +8,7 @@ import {
 } from "bun:test"
 
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
+import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs"
 import { EC2Client } from "@aws-sdk/client-ec2"
 import { EFSClient } from "@aws-sdk/client-efs"
 import { NeptuneClient } from "@aws-sdk/client-neptune"
@@ -21,7 +22,7 @@ import { HttpResponse, http } from "msw"
 import { clientConfig } from "../aws"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
-import { deleteRecordsUnder, sweep } from "./sweep"
+import { deleteRecordsUnder, deleteRunLogGroups, sweep } from "./sweep"
 
 /*
  * A fake account at the HTTP level. Each API answers from `account` below;
@@ -46,6 +47,8 @@ type Account = {
   secrets: { name: string; run: string }[]
   identities: string[]
   records: { name: string; type: string }[]
+  /** `created`: the creation time in ms. */
+  logGroups: { name: string; created: number }[]
 }
 const empty = (): Account => ({
   volumes: [],
@@ -61,6 +64,7 @@ const empty = (): Account => ({
     { name: "selfhost-test.example.com.", type: "NS" },
     { name: "selfhost-test.example.com.", type: "SOA" },
   ],
+  logGroups: [],
 })
 let account = empty()
 
@@ -156,6 +160,30 @@ const server = setupFetchMocks(
       )
     }
     throw new Error(`unexpected EC2 action ${action}`)
+  }),
+  http.post(`https://logs.${region}.amazonaws.com/`, async ({ request }) => {
+    const action = request.headers.get("x-amz-target")?.split(".")[1]
+    const body = (await request.json()) as {
+      logGroupNamePrefix?: string
+      logGroupName?: string
+    }
+    const json = (value: object) =>
+      HttpResponse.json(value, {
+        headers: { "content-type": "application/x-amz-json-1.1" },
+      })
+    if (action === "DescribeLogGroups")
+      return json({
+        logGroups: account.logGroups
+          .filter((g) => g.name.startsWith(body.logGroupNamePrefix ?? ""))
+          .map((g) => ({ logGroupName: g.name, creationTime: g.created })),
+      })
+    if (action === "DeleteLogGroup") {
+      account.logGroups = account.logGroups.filter(
+        (g) => g.name !== body.logGroupName,
+      )
+      return json({})
+    }
+    throw new Error(`unexpected CloudWatch Logs action ${action}`)
   }),
   http.get(
     `https://elasticfilesystem.${region}.amazonaws.com/2015-02-01/file-systems`,
@@ -279,6 +307,7 @@ afterAll(() => {
 const config = clientConfig(region)
 const clients = {
   cfn: new CloudFormationClient(config),
+  logs: new CloudWatchLogsClient(config),
   ec2: new EC2Client(config),
   efs: new EFSClient(config),
   rds: new RDSClient(config),
@@ -300,8 +329,16 @@ const inventory: StackInventory = {
   vpcIds: ["vpc-run"],
   ecsClusterArns: [],
 }
+// A stack name of the real length: Lambda keeps only its first 25
+// characters, "CtxpipeRelease-r261129035".
+const stackName = "CtxpipeRelease-r2611290359888b"
+const since = new Date("2026-11-29T03:59:00Z")
+const before = since.getTime() - 60_000
+const after = since.getTime() + 60_000
 const target = {
   tag,
+  stackName,
+  since,
   inventory,
   identities: [
     "agent+selfhost-r1-owner@inbox.example.com",
@@ -356,6 +393,26 @@ describe("the leftover sweep", () => {
         // A record of another run in the shared zone.
         { name: "r12.selfhost-test.example.com.", type: "A" },
       ],
+      logGroups: [
+        // Kept by a rollback: the stack no longer lists it.
+        {
+          name: `${stackName}-BackendTaskdockertlsLogGroup-Ab12`,
+          created: after,
+        },
+        {
+          name: "/aws/lambda/CtxpipeRelease-r261129035-MigrateOnDeploy-Cd34",
+          created: after,
+        },
+        // A run that started earlier in the same 10 minutes.
+        {
+          name: "/aws/lambda/CtxpipeRelease-r261129035-MigrateOnDeploy-Ef56",
+          created: before,
+        },
+        {
+          name: "CtxpipeRelease-r2611290350ac8d-BackendTaskbackendLogGroup-Gh78",
+          created: before,
+        },
+      ],
     }
 
     expect((await sweep(clients, target)).sort()).toEqual(
@@ -372,8 +429,31 @@ describe("the leftover sweep", () => {
         "Secret: ctxpipe-release-test/r1/decision-api-key",
         "SES identity: selfhost-test.example.com",
         "DNS record: r1.selfhost-test.example.com. A",
+        `Log group: ${stackName}-BackendTaskdockertlsLogGroup-Ab12`,
+        "Log group: /aws/lambda/CtxpipeRelease-r261129035-MigrateOnDeploy-Cd34",
       ].sort(),
     )
+  })
+
+  test("the log group cleanup deletes the log groups of the run, and no log group of an earlier run", async () => {
+    const earlier = [
+      {
+        name: "/aws/lambda/CtxpipeRelease-r261129035-MigrateOnDeploy-Ef56",
+        created: before,
+      },
+    ]
+    account.logGroups = [
+      { name: `${stackName}-UiTaskuiLogGroup-Ij90`, created: after },
+      {
+        name: "/aws/lambda/CtxpipeRelease-r261129035-HostedZoneName-Kl12",
+        created: after,
+      },
+      ...earlier,
+    ]
+
+    await deleteRunLogGroups(clients.logs, stackName, since)
+
+    expect(account.logGroups).toEqual(earlier)
   })
 
   test("the DNS cleanup deletes the records of the run, and no record of the zone or of another run", async () => {
