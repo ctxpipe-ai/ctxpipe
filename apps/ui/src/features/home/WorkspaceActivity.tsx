@@ -597,15 +597,11 @@ function ActivityScopeMenu(props: {
       placement="bottom end"
       popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
     >
-      {/* The negative end margin (--control-px and the 1px border) puts the
-          chevron on the right edge of the heatmap below. Not `flush-e`: it
-          removes the glyph padding of the chevron and moves it about 3px. */}
+      {/* `flush-e` puts the chevron glyph on the right edge of the heatmap
+          below. */}
       <Button
         variant="quiet"
-        className={cn(
-          quietMenuButtonClassName,
-          "-mr-[calc(var(--control-px)+var(--control-border))]",
-        )}
+        className={cn(quietMenuButtonClassName, "flush-e")}
         aria-label={`Show activity for: ${label}`}
       >
         {label}
