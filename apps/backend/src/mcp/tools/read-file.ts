@@ -101,10 +101,13 @@ const frontMatterSchema = z
       )
       .optional(),
     moreClaims: z.number().int().optional(),
-    omittedFields: z
-      .array(z.string())
+    moreFields: z
+      .number()
+      .int()
       .optional()
-      .describe("Fields of the file that do not fit in this read."),
+      .describe(
+        "The count of fields of the file that do not fit in this read.",
+      ),
   })
   .catchall(z.unknown())
   .describe(
@@ -309,40 +312,34 @@ async function readRepositoryFile(
  * The front matter inside its token budget. The fields that ctxpipe parses
  * come first; undefined when they do not fit. Then each field of the file
  * that fits: the texts, numbers and booleans (such as `state`) first, then
- * the lists and maps. `omittedFields` names the fields that do not fit.
+ * the lists and maps. `moreFields` counts the fields that do not fit; each
+ * check keeps room for it.
  */
 function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
-  const fits = (candidate: FrontMatter) =>
-    measureResult({ frontMatter: candidate }).tokens <= MAX_FRONT_MATTER_TOKENS
   const entries = Object.entries(frontMatter)
   const isParsed = ([key]: [string, unknown]) => key in frontMatterSchema.shape
   const isScalar = ([, value]: [string, unknown]) =>
     !value || typeof value !== "object"
+  const fields = entries.filter((entry) => !isParsed(entry))
+  const fits = (candidate: FrontMatter) =>
+    measureResult({
+      frontMatter: { ...candidate, moreFields: fields.length },
+    }).tokens <= MAX_FRONT_MATTER_TOKENS
   let fitted = Object.fromEntries(entries.filter(isParsed)) as FrontMatter
   if (!fits(fitted)) return undefined
-  const fields = entries.filter((entry) => !isParsed(entry))
-  const added: string[] = []
-  const omitted: string[] = []
-  const withMarker = () =>
-    omitted.length ? { ...fitted, omittedFields: omitted } : fitted
+  let added = 0
   for (const [key, value] of [
     ...fields.filter(isScalar),
     ...fields.filter((entry) => !isScalar(entry)),
   ]) {
     const next = { ...fitted, [key]: value }
-    if (fits(omitted.length ? { ...next, omittedFields: omitted } : next)) {
-      fitted = next
-      added.push(key)
-    } else omitted.push(key)
+    if (!fits(next)) continue
+    fitted = next
+    added += 1
   }
-  // The marker counts too: give up the last fields until it fits.
-  while (!fits(withMarker()) && added.length) {
-    const key = added.pop() as string
-    const { [key]: _left, ...rest } = fitted
-    fitted = rest as FrontMatter
-    omitted.unshift(key)
-  }
-  return fits(withMarker()) ? withMarker() : fitted
+  return added < fields.length
+    ? { ...fitted, moreFields: fields.length - added }
+    : fitted
 }
 
 /** The lines of a text; a final newline does not make an empty last line. */
