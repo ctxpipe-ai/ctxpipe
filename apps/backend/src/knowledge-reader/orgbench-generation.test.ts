@@ -121,6 +121,27 @@ describe("the BYOK check of a run", () => {
     expect(result).toBeNull()
     expect(asked).toEqual([])
   })
+
+  it("fails a Claude answer through a model host that is not OpenRouter, which has no record to read", () => {
+    const check = (answers: string[]) =>
+      JSON.parse(
+        python(
+          "import os, record; os.environ.pop('ANTHROPIC_BASE_URL', None); print(json.dumps(record.byok_check(json.loads(sys.argv[2]), 'anthropic/claude-haiku-5-5', token='model-key')))",
+          JSON.stringify(answers),
+        ),
+      )
+    expect(check(["gen-1-a"]).notByok).toEqual([
+      {
+        id: null,
+        provider: null,
+        byok: null,
+        reason:
+          "1 Claude answers, and the model key is not an OpenRouter key: no generation record to read",
+      },
+    ])
+    // A run with no answer (a harness that never reached the gateway) has nothing to check.
+    expect(check([])).toEqual({ generations: 0, checked: 0, notByok: [] })
+  })
 })
 
 const python = (code: string, ...args: string[]) =>

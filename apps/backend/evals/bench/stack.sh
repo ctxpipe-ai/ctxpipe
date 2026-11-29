@@ -322,7 +322,8 @@ checkout() {
   dir="$HOME/.cache/ctxpipe-bench/checkouts/$sha"
   if [ ! -e "$dir.ready" ]; then
     [ -d "$dir" ] || git -C "$repo" worktree add --detach --quiet "$dir" "$sha" >&2
-    (cd "$dir" && pnpm install --frozen-lockfile >&2) || fail "pnpm install failed in $dir"
+    # Only PATH and HOME: the scripts of a candidate branch get no key of the caller.
+    backend_env "$dir" -- pnpm install --frozen-lockfile >&2 || fail "pnpm install failed in $dir"
     touch "$dir.ready"
   fi
   echo "$dir"

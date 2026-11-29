@@ -123,15 +123,21 @@ def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, w
     no record after `wait_seconds` (also after a 429, a 5xx or a connection
     error), and an answer with no generation id (`unidentified`), are not
     shown to be BYOK, so they fail too.
-    Returns None for a model that is not Claude, or a model host that is not
-    OpenRouter; else the count of generations and the failures.
+    A Claude answer through a model host that is not OpenRouter has no
+    record to read, so it fails too. Returns None for a model that is not
+    Claude; else the count of generations, the count read and the failures.
     """
     base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
     token = token or os.environ.get("ANTHROPIC_AUTH_TOKEN")
     # `api`: a stand-in of the generation API in a test.
     api = api or (f"{base}/v1/generation" if base.startswith("https://openrouter.ai/") else None)
-    if not model_id.startswith("anthropic/") or not token or not api:
+    if not model_id.startswith("anthropic/"):
         return None
+    answers = len(generations) + unidentified
+    if not token or not api:
+        # No generation record to read: a Claude answer is not shown to be BYOK.
+        failed = [{"id": None, "provider": None, "byok": None, "reason": f"{answers} Claude answers, and the model key is not an OpenRouter key: no generation record to read"}] if answers else []
+        return {"generations": len(generations), "checked": 0, "notByok": failed}
     found, failed, pending = {}, [], [g for g in generations if isinstance(g, str)]
     for g in [g for g in pending if not re.fullmatch(r"gen-[A-Za-z0-9-]{1,80}", g)]:
         failed.append({"id": g[:100], "provider": None, "byok": None, "reason": "not a generation id"})
