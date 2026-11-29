@@ -695,7 +695,9 @@ async function main(): Promise<void> {
         branch,
         limit,
       })
-    await phase("knowledge plane ready", async () => {
+    // A check: a plane that is not ready fails each retrieval check with its
+    // own reason, and the sign-up and the chat turn still run.
+    await check("knowledge plane ready", async () => {
       await until("the knowledge projection of the Workspace", 30, async () =>
         (await search(firstQuestion, 1)).hits.length > 0 ? true : undefined,
       )
