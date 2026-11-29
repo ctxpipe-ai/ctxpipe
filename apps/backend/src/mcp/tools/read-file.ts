@@ -62,34 +62,24 @@ const MAX_FRONT_MATTER_TOKENS = 1_500
 const MAX_FRONT_MATTER_ITEMS = 20
 
 /**
- * The front matter fields that ctxpipe gives in its own form. The other
- * fields of the file come as the file states them.
+ * A front matter value of the file, cut to the limits of one read. Below
+ * `depth` 3 a list or a map gives `"…"`, so a YAML alias that points back to
+ * its own map cannot recurse without end.
  */
-const PARSED_FRONT_MATTER_FIELDS = new Set([
-  "kind",
-  "title",
-  "source",
-  "createdAt",
-  "updatedAt",
-  "expiresAt",
-  "claims",
-  "moreClaims",
-])
-
-/** A front matter value, cut to the limits of one read. */
-function boundedValue(value: unknown): unknown {
+function boundedValue(value: unknown, depth = 0): unknown {
   if (typeof value === "string")
     return truncateText(value, MAX_FRONT_MATTER_TEXT)
-  if (Array.isArray(value))
-    return value.slice(0, MAX_FRONT_MATTER_ITEMS).map(boundedValue)
-  if (value instanceof Date) return value.toISOString()
-  if (value && typeof value === "object")
-    return Object.fromEntries(
-      Object.entries(value)
+  if (!value || typeof value !== "object") return value
+  if (depth >= 3) return "…"
+  return Array.isArray(value)
+    ? value
         .slice(0, MAX_FRONT_MATTER_ITEMS)
-        .map(([key, item]) => [key, boundedValue(item)]),
-    )
-  return value
+        .map((item) => boundedValue(item, depth + 1))
+    : Object.fromEntries(
+        Object.entries(value)
+          .slice(0, MAX_FRONT_MATTER_ITEMS)
+          .map(([key, item]) => [key, boundedValue(item, depth + 1)]),
+      )
 }
 
 const frontMatterSchema = z
@@ -142,8 +132,9 @@ function frontMatterOf(unit: {
         ? { source: truncateText(claim.source, MAX_FRONT_MATTER_TEXT) }
         : {}),
     }))
+  // A field that ctxpipe parses replaces the field of the file with that name.
   const fields = Object.entries(unit.attributes ?? {})
-    .filter(([key]) => !PARSED_FRONT_MATTER_FIELDS.has(key))
+    .filter(([key]) => !(key in frontMatterSchema.shape))
     .slice(0, MAX_FRONT_MATTER_ITEMS)
   return {
     ...Object.fromEntries(
@@ -310,6 +301,25 @@ async function readRepositoryFile(
   return Buffer.from(bytes).toString("utf-8")
 }
 
+/**
+ * The front matter inside its token budget: all of it, else without the
+ * lists and maps of the file fields. Thus the parsed fields and a field such
+ * as `state` show also for a large pull request. Undefined when neither fits.
+ */
+function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
+  const scalars = Object.fromEntries(
+    Object.entries(frontMatter).filter(
+      ([key, value]) =>
+        key in frontMatterSchema.shape || !value || typeof value !== "object",
+    ),
+  ) as FrontMatter
+  return [frontMatter, scalars].find(
+    (candidate) =>
+      measureResult({ frontMatter: candidate }).tokens <=
+      MAX_FRONT_MATTER_TOKENS,
+  )
+}
+
 /** The lines of a text; a final newline does not make an empty last line. */
 function splitLines(text: string): string[] {
   const lines = text.split(/\r?\n/)
@@ -458,13 +468,12 @@ export async function readFileByRef(
   const first = Math.max(startLine, lineOffset + 1)
   // The front matter comes once: with the page that starts at the body.
   const wantsFrontMatter = frontMatter && first === lineOffset + 1
-  const fitsBudget =
-    frontMatter !== undefined &&
-    measureResult({ frontMatter }).tokens <= MAX_FRONT_MATTER_TOKENS
+  const fitted =
+    wantsFrontMatter && frontMatter ? fitFrontMatter(frontMatter) : undefined
   const header = !wantsFrontMatter
     ? {}
-    : fitsBudget
-      ? { frontMatter }
+    : fitted
+      ? { frontMatter: fitted }
       : { frontMatterOmitted: true }
   const page = fitPage(lines, {
     offset: first - lineOffset - 1,
