@@ -266,14 +266,19 @@ export function defineMcpReadTool<
     // Retrieval facts for the tool span (CTX-1137): the names of the
     // arguments and the length of the query, never their values. After the
     // parse a schema default counts as set; a call that does not parse gives
-    // the names that it sent.
+    // the argument and alias names that it sent. Other keys are free text
+    // of the client, so the span does not get them.
     const describeArgs = (named: Record<string, unknown>) =>
       span?.setAttributes({
         "ctxpipe.mcp.args": Object.keys(named)
-          .filter((key) => key !== "org" && named[key] !== undefined)
+          .filter(
+            (key) =>
+              key !== "org" &&
+              named[key] !== undefined &&
+              (key in canonical.shape || key in (definition.aliases ?? {})),
+          )
           .sort()
-          .join(",")
-          .slice(0, 512),
+          .join(","),
         ...(typeof named.query === "string"
           ? { "ctxpipe.mcp.query.length": named.query.length }
           : {}),
