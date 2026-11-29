@@ -7,15 +7,19 @@ import { stringify } from "yaml"
 
 import { measuredGitFetch } from "../../services/git/fetch-bytes.js"
 import { workspaceRelativePath } from "../../services/git/root-folder.js"
+import { joinAreaSource } from "./area-file.js"
 import { parseYamlObject, splitFrontMatter } from "./front-matter.js"
 import {
+  AREA_PATH,
   disallowedPathReason,
+  fileSources,
   HOST_FIELDS,
   type PatchRejection,
   type PatchRule,
   type PatchStepInput,
   type PatchStepResult,
   readBlobs,
+  sourceIdentity,
   validatePatchStep,
 } from "./patch-validator.js"
 import { runGit } from "./run-git.js"
@@ -1084,6 +1088,8 @@ export type IngestConflictResolver = (
 /**
  * Resolve the paths that more than one shard changes, one round for each
  * further version: round `n` merges version `n` into the result so far.
+ * The host joins an area file that another source shares
+ * (`joinAreaSource`); the model merges each other path.
  * Then the patch validator checks the merged files as one step on `tree`
  * (the pinned revision plus the other shards' ops). A model wrote them, so
  * they get the same checks as a step's files. The merged files get the
@@ -1118,17 +1124,36 @@ async function mergeConflicts(
       await text(`${input.pinnedRevision}:${conflict.path}`).catch(() => null),
     )
   }
+  const source = sourceIdentity(input.merge.sourcePath)
   for (let round = 1; ; round++) {
     const open = input.conflicts.filter((c) => c.versions.length > round)
     if (!open.length) break
     const asked: IngestMergeConflict[] = []
-    for (const conflict of open)
+    for (const conflict of open) {
+      const sofar = current.get(conflict.path) ?? null
+      const incoming = await text(conflict.versions[round] ?? null)
+      // An area file that another source shares: the host joins the
+      // evidence of this source with no model (concept section 5.3).
+      const joined =
+        sofar !== null &&
+        AREA_PATH.test(
+          workspaceRelativePath(input.rootPath, conflict.path) ?? "",
+        ) &&
+        fileSources(sofar).some((s) => s !== source)
+          ? joinAreaSource({ current: sofar, incoming, source })
+          : undefined
+      if (joined !== undefined) {
+        current.set(conflict.path, joined)
+        continue
+      }
       asked.push({
         path: conflict.path,
         base: base.get(conflict.path) ?? null,
-        current: current.get(conflict.path) ?? null,
-        incoming: await text(conflict.versions[round] ?? null),
+        current: sofar,
+        incoming,
       })
+    }
+    if (!asked.length) continue
     const resolved = await input.merge.resolve(asked)
     const paths = new Set(resolved.map((file) => file.path))
     if (

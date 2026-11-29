@@ -1,6 +1,8 @@
 import { posix } from "node:path"
 import { isDeepStrictEqual } from "node:util"
 
+import { splitFrontMatter } from "./front-matter.js"
+
 /**
  * Instruction-area files (concept section 5, ADR-052 section 4). An area file
  * is shared: more than one source repository adds evidence to it. This module
@@ -404,4 +406,142 @@ export function checkAreaChange(input: {
     freshEvidence: [...new Set(fresh)],
     freshPatterns,
   }
+}
+
+const HUMAN_BLOCK = /<!-- ctxpipe:human -->[\s\S]*?<!-- \/ctxpipe:human -->/g
+/** The validator adds host fields of at most 1 KiB to a file of at most 64 KiB. */
+const MAX_JOINED_BYTES = 63 * 1024
+
+function ruleLines(rule: AreaRule): string {
+  return [
+    `- ${rule.text}`,
+    `  - topic: \`${rule.key}\` = \`${rule.value}\`${rule.core ? " (core)" : ""}`,
+    ...[...rule.sources].map(
+      ([url, e]) =>
+        `  - source \`${url}\`, ${e.basis}${e.pattern === undefined ? "" : ` from \`${e.pattern}\``}: ${e.paths.map((p) => `\`${p}\``).join(", ")}`,
+    ),
+  ].join("\n")
+}
+
+/** The body of an area file, in the format of `renderAreaFile` in areas-lib.mjs. */
+function renderAreaBody(area: AreaFile, human: string[]): string {
+  const parts = [
+    `# ${area.title}`,
+    `## Summary\n\n${area.summary}`,
+    `## Rules\n\n${area.rules
+      .filter((r) => r.section === "rules")
+      .map(ruleLines)
+      .join("\n\n")}`,
+  ]
+  if (area.notes.length)
+    parts.push(
+      `## Repository notes\n\n${area.notes.map((n) => `- \`${n.source}\`: ${n.text}`).join("\n")}`,
+    )
+  const replaced = area.rules.filter((r) => r.section === "replaced")
+  if (replaced.length)
+    parts.push(`## Being replaced\n\n${replaced.map(ruleLines).join("\n\n")}`)
+  const tail = human.length ? `\n${human.join("\n\n")}\n` : ""
+  return `\n${parts.join("\n\n")}\n${tail}`
+}
+
+const valueKey = (value: string) =>
+  value.toLowerCase().replace(/[^a-z0-9]/g, "")
+
+/**
+ * Join the area file of a run into the area file that other sources share
+ * on the default branch (concept section 5.3), with no model. Runs that
+ * start from one pin each write a new area file. At publish, the file of a
+ * later run conflicts with the shared file of an earlier run. A model merge
+ * of the two files changes the summary or the rules of the other sources,
+ * so the validator withholds it, and the evidence of the later run is lost.
+ *
+ * The result is `current` without the evidence and notes of `source`, plus
+ * the evidence and notes of `source` in `incoming` (null: the source leaves
+ * the file). The front matter, the title, the summary, the human sections,
+ * and the rules and notes of each other source stay as they are. A rule of
+ * `source` whose topic key the file has joins that rule. If the value or
+ * the section is different, the rule becomes a note. A rule or note that
+ * the limits of the file (60 rules, 100 notes, 63 KiB) do not take stays
+ * out, as in the skill script.
+ *
+ * Returns undefined when a file is not in the area format. Then the caller
+ * uses the semantic merge.
+ */
+export function joinAreaSource(input: {
+  current: string
+  incoming: string | null
+  source: string
+}): string | undefined {
+  const read = (text: string) => {
+    const front = splitFrontMatter(text)
+    if (!front) return undefined
+    const human = [...front.body.matchAll(HUMAN_BLOCK)].map((m) => m[0])
+    const area = parseAreaBody(front.body.replace(HUMAN_BLOCK, ""))
+    if ("error" in area) return undefined
+    return {
+      front: text.slice(0, text.length - front.body.length),
+      human,
+      area,
+    }
+  }
+  const current = read(input.current)
+  const incoming = input.incoming === null ? null : read(input.incoming)
+  if (!current || incoming === undefined) return undefined
+  const { source } = input
+
+  const rules: AreaRule[] = []
+  for (const rule of current.area.rules) {
+    const sources = new Map(rule.sources)
+    sources.delete(source)
+    if (sources.size) rules.push({ ...rule, sources })
+  }
+  const notes = current.area.notes.filter((n) => n.source !== source)
+  // The additions of `source`, in order, so that the size limit can take
+  // back the last ones.
+  const added: Array<{ rule: AreaRule } | { note: AreaNote }> = []
+  const addNote = (text: string) => {
+    if (text.length > 300 || notes.length >= MAX_NOTES) return
+    if (notes.some((n) => n.source === source && n.text === text)) return
+    const note = { source, text }
+    notes.push(note)
+    added.push({ note })
+  }
+  for (const note of incoming?.area.notes ?? [])
+    if (note.source === source) addNote(note.text)
+  for (const rule of incoming?.area.rules ?? []) {
+    const evidence = rule.sources.get(source)
+    if (!evidence) continue
+    const known = rules.find((r) => r.key === rule.key)
+    if (!known) {
+      if (rules.length >= MAX_RULES) continue
+      const own = { ...rule, sources: new Map([[source, evidence]]) }
+      rules.push(own)
+      added.push({ rule: own })
+    } else if (valueKey(known.value) !== valueKey(rule.value))
+      addNote(
+        `Uses \`${rule.value}\` for \`${rule.key}\`; the shared rule says \`${known.value}\`.`,
+      )
+    else if (known.section !== rule.section)
+      addNote(
+        rule.section === "replaced"
+          ? `The practice \`${rule.key}\` falls in this repository.`
+          : `This repository follows \`${rule.key}\`, which the shared file lists as being replaced.`,
+      )
+    else {
+      known.sources.set(source, evidence)
+      added.push({ rule: known })
+    }
+  }
+  const render = () =>
+    `${current.front}${renderAreaBody({ ...current.area, rules, notes }, current.human)}`
+  let text = render()
+  while (Buffer.byteLength(text) > MAX_JOINED_BYTES && added.length) {
+    const last = added.pop()
+    if (!last) break
+    if ("note" in last) notes.splice(notes.indexOf(last.note), 1)
+    else if (last.rule.sources.size > 1) last.rule.sources.delete(source)
+    else rules.splice(rules.indexOf(last.rule), 1)
+    text = render()
+  }
+  return text
 }
