@@ -117,22 +117,35 @@ describe("the BYOK check of a run", () => {
   it("reads a late record again at the next start, and counts the run when it shows the BYOK key", async () => {
     const late = {
       valid: false,
-      invalidReasons: ["BYOK: a generation record of OpenRouter was not read yet"],
+      invalidReasons: [
+        "BYOK: a generation record of OpenRouter was not read yet",
+      ],
       byok: { generations: 2, checked: 1, notByok: [], unread: ["gen-2-b"] },
     }
     // A run of the older runner, with the late id in `notByok`.
     const older = {
       valid: false,
-      invalidReasons: ["BYOK: 1 Claude answers did not use the Anthropic key of the account"],
+      invalidReasons: [
+        "BYOK: 1 Claude answers did not use the Anthropic key of the account",
+      ],
       byok: {
         generations: 1,
         checked: 0,
-        notByok: [{ id: "gen-3-c", provider: null, byok: null, reason: "no generation record" }],
+        notByok: [
+          {
+            id: "gen-3-c",
+            provider: null,
+            byok: null,
+            reason: "no generation record",
+          },
+        ],
       },
     }
     const missing = {
       valid: false,
-      invalidReasons: ["BYOK: a generation record of OpenRouter was not read yet"],
+      invalidReasons: [
+        "BYOK: a generation record of OpenRouter was not read yet",
+      ],
       byok: { generations: 1, checked: 0, notByok: [], unread: ["gen-4-d"] },
     }
     const { result } = await withStandIn(
@@ -141,7 +154,12 @@ describe("the BYOK check of a run", () => {
         "gen-3-c": { provider_name: "Google Vertex", is_byok: false },
       },
       "runs = json.loads(sys.argv[3]); changed = run.reread(runs, api=sys.argv[2], token='model-key', wait_seconds=0); print(json.dumps([changed, runs]))",
-      JSON.stringify([late, older, missing, { valid: true, invalidReasons: [], byok: null }]),
+      JSON.stringify([
+        late,
+        older,
+        missing,
+        { valid: true, invalidReasons: [], byok: null },
+      ]),
     )
     const [changed, runs] = result
     expect(changed).toBe(true)
@@ -151,8 +169,12 @@ describe("the BYOK check of a run", () => {
       byok: { generations: 2, checked: 2, notByok: [], unread: [] },
     })
     expect(runs[1].valid).toBe(false)
-    expect(runs[1].byok.notByok).toEqual([{ id: "gen-3-c", provider: "Google Vertex", byok: false }])
-    expect(runs[1].invalidReasons).toEqual(["BYOK: 1 Claude answers did not use the Anthropic key of the account"])
+    expect(runs[1].byok.notByok).toEqual([
+      { id: "gen-3-c", provider: "Google Vertex", byok: false },
+    ])
+    expect(runs[1].invalidReasons).toEqual([
+      "BYOK: 1 Claude answers did not use the Anthropic key of the account",
+    ])
     expect(runs[2]).toEqual(missing)
     expect(runs[3]).toEqual({ valid: true, invalidReasons: [], byok: null })
   })
