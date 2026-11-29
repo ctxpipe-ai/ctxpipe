@@ -7,12 +7,15 @@
 -- other fields of its file version. The search adds up the copies over the
 -- view.
 --
--- The projection version 16 rebuilds each Workspace on its next run. The
--- rebuild writes each file version again, and this fills the new columns.
--- Until then, the rows have 0.
+-- A row that an earlier release wrote has no count (NULL). The previous
+-- release also writes such rows while both releases run (ADR-053). When an
+-- active row of the view has no count, the search counts as before: all
+-- chunks of the Workspaces. The projection version 16 rebuilds each
+-- Workspace on its next run, and the rebuild writes each row again with its
+-- count.
 --
 -- Each statement is idempotent: a second run changes nothing.
 
-ALTER TABLE documents ADD COLUMN IF NOT EXISTS chunks UInt32 DEFAULT 0 AFTER mime;
+ALTER TABLE documents ADD COLUMN IF NOT EXISTS chunks Nullable(UInt32) AFTER mime;
 
-ALTER TABLE trees ADD COLUMN IF NOT EXISTS chunks UInt32 DEFAULT 0 AFTER doc_kind;
+ALTER TABLE trees ADD COLUMN IF NOT EXISTS chunks Nullable(UInt32) AFTER doc_kind;

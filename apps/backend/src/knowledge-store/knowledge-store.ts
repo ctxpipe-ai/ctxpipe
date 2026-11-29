@@ -206,9 +206,10 @@ export type StoredFileVersion = {
   kind: string
   /**
    * The count of the chunks of the file version. The term weights of the
-   * search add it up over the tree view (CTX-1773).
+   * search add it up over the tree view (CTX-1773). Null for a file version
+   * of an earlier release, which did not store it.
    */
-  chunks: number
+  chunks: number | null
   observedAt: Date
   /** The times that the file states (`FileDocument`). */
   createdAt: Date | null
@@ -808,7 +809,7 @@ async function deleteVersions(
 type StoredVersionRecord = FileVersionKey & {
   status: "active" | "failed"
   kind: string
-  chunks: number
+  chunks: number | null
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -940,7 +941,7 @@ type TableRows = {
     version: string
     status: "active" | "failed"
     doc_kind: string
-    chunks: number
+    chunks: number | null
     observed_at: string
     created_at: string | null
     updated_at: string | null
@@ -1107,7 +1108,7 @@ type TreeRecord = FileVersionKey & {
   inherit: boolean
   status: "active" | "failed"
   kind: string
-  chunks: number
+  chunks: number | null
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -1968,6 +1969,12 @@ async function search(
   // read of the chunks counts it (a count of the chunks of the view
   // doubled the time of the lexical query on 1 million chunks).
   //
+  // A tree row of an earlier release has no chunk count (migration 0014).
+  // When an active row of the view has none, the counts are those of all
+  // chunks of the Workspaces (`workspaceCounts`), as before CTX-1773: a
+  // cleanup or a merge can then change a score, but no weight is wrong.
+  // The rebuild of the projection version 16 writes the counts.
+  //
   // For each term, at most 1000 chunks: the cap before the score. The cap
   // takes the chunks in the order of a hash of their key: a fixed sample,
   // so the same query always takes the same chunks (ADR-068, CTX-1547). The
@@ -1975,10 +1982,13 @@ async function search(
   // evaluated the tree view again for each term (CTX-1576).
   const termCap = 1000
   const termMatches = `SELECT hit.1 AS word, workspace_id, doc_key, version,
-      hit.2 AS ordinal, total, mapFromArrays(sums.1, sums.2) AS found
+      hit.2 AS ordinal,
+      if(uncounted = 0, counted, assumeNotNull(workspaceChunks)) AS total,
+      if(uncounted = 0, mapFromArrays(sums.1, sums.2), workspaceFound) AS found
     FROM (
       SELECT workspace_id, doc_key, version, searchable, hits,
-        sum(chunks) OVER () AS total,
+        sum(ifNull(chunks, 0)) OVER () AS counted,
+        countIf(chunks IS NULL) OVER () AS uncounted,
         sumMap(arrayMap(hit -> hit.1, hits),
           arrayMap(hit -> toUInt64(1), hits)) OVER () AS sums
       FROM (
@@ -1997,6 +2007,19 @@ async function search(
     WHERE searchable
     ORDER BY word, cityHash64(workspace_id, doc_key, version, ordinal)
     LIMIT ${termCap} BY word`
+  // The counts of all chunks of the Workspaces, for a view with a row of an
+  // earlier release: `workspaceChunks` (N) and `workspaceFound` (n of each
+  // term). They read only the text index and the sort key.
+  const workspaceCounts = `(SELECT count() FROM chunks WHERE ${inWorkspaces})
+      AS workspaceChunks,
+    (SELECT mapFromArrays(groupArray(word), groupArray(found))
+      FROM (${uniqueTerms
+        .map(
+          (_, i) => `SELECT {term${i}:String} AS word, count() AS found
+          FROM chunks
+          WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+        )
+        .join(" UNION ALL ")})) AS workspaceFound`
   const vectorOrder = async () => {
     const queryVector = await vector
     return selectIn<ChunkKey>(
@@ -2040,7 +2063,7 @@ async function search(
           // chunks.
           // A parallel sum adds the weights in another order on each run, so
           // the score is rounded: equal scores then sort by the key.
-          `WITH tree_view AS (${treeView})
+          `WITH tree_view AS (${treeView}), ${workspaceCounts}
            SELECT matches.workspace_id AS workspaceId,
              matches.doc_key AS docKey, matches.version AS version,
              matches.ordinal AS ordinal,
