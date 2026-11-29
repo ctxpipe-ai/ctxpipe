@@ -34,9 +34,16 @@ export function unavailableResponse(reason: string, message: string) {
 }
 
 /**
+ * The AWS credentials of the backend (on ECS, the task role). One provider
+ * for all calls: it keeps the credentials until they expire, so a call does
+ * not fetch them again from the container endpoint.
+ */
+const awsCredentials = fromNodeProviderChain()
+
+/**
  * The SigV4 headers of a call to Bedrock, signed with the AWS credentials of
- * the backend (on ECS, the task role). No credential goes to a sandbox: the
- * sandbox calls only this proxy. Null when the backend has no credentials.
+ * the backend. No credential goes to a sandbox: the sandbox calls only this
+ * proxy. Null when the backend has no credentials.
  */
 async function bedrockSignedHeaders(
   target: string,
@@ -47,7 +54,7 @@ async function bedrockSignedHeaders(
   const signer = new SignatureV4({
     service: "bedrock",
     region,
-    credentials: fromNodeProviderChain(),
+    credentials: awsCredentials,
     sha256: Sha256,
   })
   try {

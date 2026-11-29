@@ -20,21 +20,23 @@ import type {
 
 const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-type WorkspaceChatOpenCodeProvider = Exclude<ModelProviderKind, "azure">
+/**
+ * Where the model proxy sends a call. On Bedrock, the proxy signs each call
+ * with SigV4 for its region; each other provider gets the API key.
+ */
+type WorkspaceChatUpstream =
+  | { provider: "bedrock"; bedrockRegion: string; upstreamBaseUrl: string }
+  | { provider: "openai-like" | "openrouter"; upstreamBaseUrl: string }
 
 type WorkspaceChatOpenCodeContract =
-  | {
+  | ({
       ok: true
       tier: ModelTier
       modelSpec: string
       modelBase: string
       opencodeModel: string
-      provider: WorkspaceChatOpenCodeProvider
-      upstreamBaseUrl: string
-      /** On Bedrock, the region whose SigV4 signature each call gets. */
-      bedrockRegion: string | undefined
       modelParams: ModelParams | undefined
-    }
+    } & WorkspaceChatUpstream)
   | {
       ok: false
       status: 503
@@ -417,12 +419,15 @@ export function workspaceChatOpenCodeContract(
 
   // On Bedrock, the proxy signs each call with the AWS credentials of the
   // backend (the ECS task role), and it needs no API key.
-  let upstreamBaseUrl: string
-  let bedrockRegion: string | undefined
+  let upstream: WorkspaceChatUpstream
   if (provider === "bedrock") {
     try {
-      bedrockRegion = resolveBedrockRegion(env)
-      upstreamBaseUrl = `https://bedrock-runtime.${bedrockRegion}.amazonaws.com/openai/v1`
+      const bedrockRegion = resolveBedrockRegion(env)
+      upstream = {
+        provider,
+        bedrockRegion,
+        upstreamBaseUrl: `https://bedrock-runtime.${bedrockRegion}.amazonaws.com/openai/v1`,
+      }
     } catch (error) {
       return {
         ok: false,
@@ -440,7 +445,11 @@ export function workspaceChatOpenCodeContract(
         "Workspace chat needs MODEL_PROVIDER_API_KEY for the configured model provider.",
     }
   } else {
-    upstreamBaseUrl = env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE
+    upstream = {
+      provider,
+      upstreamBaseUrl:
+        env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE,
+    }
   }
 
   const modelSpec = tierModelSpecFromEnv(tier, env)
@@ -456,9 +465,7 @@ export function workspaceChatOpenCodeContract(
     modelSpec,
     modelBase,
     opencodeModel: workspaceChatOpenCodeModel(modelBase),
-    provider,
-    upstreamBaseUrl,
-    bedrockRegion,
     modelParams,
+    ...upstream,
   }
 }

@@ -126,6 +126,7 @@ describe("workspaceChatOpenCodeContract", () => {
     ).toMatchObject({
       ok: true,
       provider: "bedrock",
+      bedrockRegion: "eu-central-1",
       modelBase: "openai.gpt-oss-120b-1:0",
       upstreamBaseUrl:
         "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1",

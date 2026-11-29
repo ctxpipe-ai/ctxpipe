@@ -337,13 +337,14 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
       ingestStep: token.ingest?.step,
       orgId: token.orgId,
     })
-    // On Bedrock too, the body goes unchanged to an OpenAI-compatible
-    // Chat Completions API, so the tools and tool calls of a turn stay.
+    // On Bedrock too, the OpenAI body goes to an OpenAI-compatible Chat
+    // Completions API, so the tools and tool calls of a turn stay.
     return forwardToUpstream(c, "/v1/chat/completions", forwarded, {
       conversationId: token.conversationId,
       step: "workspace-chat-model-proxy",
       origin: contract.upstreamBaseUrl,
-      bedrockRegion: contract.bedrockRegion,
+      bedrockRegion:
+        contract.provider === "bedrock" ? contract.bedrockRegion : undefined,
       observe: (chunk) => {
         markTtfb()
         observer.push(chunk)

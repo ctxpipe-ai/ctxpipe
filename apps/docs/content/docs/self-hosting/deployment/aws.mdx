@@ -86,7 +86,7 @@ For Bedrock, set `kind: "bedrock"` and the tier model IDs only. The construct gr
 
 Enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for your stack region before you use chat or embeddings.
 
-Workspace chat and ingestion on Bedrock use the [Chat Completions API of Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) (`bedrock-runtime.{region}.amazonaws.com/openai/v1`). The backend signs each call with the task role. The chat sandbox holds no AWS credential. This API serves only OpenAI models, so each tier (`fast`, `medium`, `high`) must be one of them, for example `openai.gpt-oss-120b-1:0`. With a model that the API does not serve, such as an Anthropic model, a chat turn fails with the error of Bedrock.
+Workspace chat and ingestion on Bedrock need an OpenAI model for each tier, for example `openai.gpt-oss-120b-1:0`. See [Workspace chat on Bedrock](/docs/self-hosting/models).
 
 <Callout type="info" title="Bedrock embeddings of the old knowledge store (Cohere only)">
   `models.embedding` sets the embedding model of the old knowledge store. The new knowledge store always uses Titan Text Embeddings V2 on Bedrock. The old knowledge store supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
