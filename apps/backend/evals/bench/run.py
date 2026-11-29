@@ -50,6 +50,7 @@ from record import (
     PANEL_GRADERS,
     byok_check,
     panel_problem,
+    read_json,
     record_run,
     run_cost,
     run_key,
@@ -250,6 +251,23 @@ def reread(runs, **check):
     return changed
 
 
+def stopped_cost(gateway_dir, config, run_cap):
+    """The cost of a run with no record: an invocation stopped during the run.
+
+    The model gateway wrote the spend of the agent after each answer
+    (`spend.json`), so that part counts as measured. The server calls and
+    the judge panel keep their reserve. `run_cap`: the cap of the tier or of
+    --run-cap-usd, else the cap of the model of the run id. With no spend
+    file, or no known cap, the run keeps its full reserve.
+    """
+    reserve = float((gateway_dir / "reserve.txt").read_text())
+    spend = read_json(gateway_dir / "spend.json")
+    cap = run_cap if run_cap is not None else config["models"].get(gateway_dir.name.split("-")[1], {}).get("runCapUsd")
+    if not isinstance(spend.get("usd"), (int, float)) or cap is None:
+        return reserve
+    return min(reserve, reserve - cap + spend["usd"])
+
+
 def interleaved(arms, index):
     """The arms of the task at `index`: the CTX arms of a generation take turns to run first, so no build always runs first."""
     ctx = [a for a in arms if a.startswith("ctx:")]
@@ -382,10 +400,9 @@ def main():
     # An infrastructure error (a model API error, a harness crash) runs
     # again. Each other result counts, also an error of the own service.
     done = {run_key(r) for r in runs if r["errorClass"] != "infra"}
-    # A run with no record (an invocation that stopped during the run) keeps its full reserve.
     recorded = {r["runId"] for r in runs}
     spent = sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
-        float(path.read_text()) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
+        stopped_cost(path.parent, config, run_cap) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
     )
     # A run that did not use the BYOK key stopped its batch: the folder cannot go on.
     if failed := [r["runId"] for r in runs if (r.get("byok") or {}).get("notByok")]:

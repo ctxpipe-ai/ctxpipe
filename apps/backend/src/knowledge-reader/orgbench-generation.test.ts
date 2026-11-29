@@ -241,6 +241,37 @@ const python = (code: string, ...args: string[]) =>
   )
 
 describe("a generation", () => {
+  it("counts the measured agent spend of a run that a stopped invocation left, and the reserve of its other parts", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orgbench-stopped-"))
+    const gateway = (name: string, reserve: number, spend?: object) => {
+      mkdirSync(join(dir, name))
+      writeFileSync(join(dir, name, "reserve.txt"), String(reserve))
+      if (spend)
+        writeFileSync(join(dir, name, "spend.json"), JSON.stringify(spend))
+      return join(dir, name)
+    }
+    const cost = (path: string, runCap: string) =>
+      Number(
+        python(
+          "import run; from pathlib import Path; print(run.stopped_cost(Path(sys.argv[2]), {'models': {'sonnet': {'runCapUsd': 1}}}, json.loads(sys.argv[3])))",
+          path,
+          runCap,
+        ),
+      )
+    // The agent part of the reserve (the run cap) becomes the spend of the gateway.
+    expect(
+      cost(gateway("bench-sonnet-ctx-kept-a", 1.92, { usd: 0.25 }), "null"),
+    ).toBeCloseTo(1.17)
+    expect(
+      cost(gateway("bench-sonnet-ctx-kept-b", 1.42, { usd: 0.1 }), "0.5"),
+    ).toBeCloseTo(1.02)
+    // No spend file, or a model with no known cap: the full reserve.
+    expect(cost(gateway("bench-sonnet-ctx-kept-c", 1.92), "null")).toBe(1.92)
+    expect(
+      cost(gateway("bench-opus-ctx-kept-d", 1.92, { usd: 0.1 }), "null"),
+    ).toBe(1.92)
+  })
+
   it("gives each CTX arm its turn to run first, task by task", () => {
     const arms = ["b1plus", "ctx:kept", "ctx:c1", "ctx:c2"]
     const order = JSON.parse(
