@@ -8,9 +8,8 @@ import {
 } from "react-aria-components"
 import { tv } from "tailwind-variants"
 
-// No gap: the padding of each house button gives the space between the icons.
 const styles = tv({
-  base: "flex flex-wrap",
+  base: "flex flex-wrap gap-2",
   variants: {
     orientation: {
       horizontal: "flex-row items-center",

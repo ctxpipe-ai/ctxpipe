@@ -134,9 +134,11 @@ function ConversationDiffList(props: {
 
   return (
     <div className="flex h-full min-h-0 min-w-0 flex-col">
+      {/* No gap: the padding of each house button gives the space between
+          the icons. */}
       <Toolbar
         aria-label="Diff options"
-        className="h-10 shrink-0 flex-nowrap border-b border-white/[0.06] px-2"
+        className="h-10 shrink-0 flex-nowrap gap-0 border-b border-white/[0.06] px-2"
       >
         {props.scope}
         {props.base ? (

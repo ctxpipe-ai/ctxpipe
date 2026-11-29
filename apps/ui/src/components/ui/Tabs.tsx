@@ -77,9 +77,10 @@ export function TabList<T extends object>(props: TabListProps<T>) {
 const tabProps = tv({
   extend: focusRing,
   // shrink-0 and whitespace-nowrap keep a short label on one line in a
-  // narrow track; the track scrolls instead.
+  // narrow track. Below sm, text-xs makes the whole box smaller with the
+  // label, so that three tabs fit on a phone.
   base: [
-    "control border-0 shrink-0 whitespace-nowrap group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+    "control border-0 shrink-0 whitespace-nowrap max-sm:text-xs group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
   ],
   variants: {
     isDisabled: {
