@@ -47,6 +47,8 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 
 Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-oss-120b-1:0?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
 
+The embeddings use Cohere Embed v4. `modelEmbedding` (`cohere.embed-v4:0`) is the model of the old knowledge store. The new knowledge store uses Cohere Embed v4 through the inference profile of the geography of your region (`us.cohere.embed-v4:0` in a US region, `eu.cohere.embed-v4:0` in an EU region, else `global.cohere.embed-v4:0`). Enable Cohere Embed v4 in the Bedrock console. At the default quotas of a new AWS account, the first knowledge projection of a Workspace of 2,000 chunks takes about 5 minutes.
+
 Workspace chat and ingestion send each tier to the Bedrock Chat Completions API, so each tier must be an OpenAI model that this API serves. The example uses `openai.gpt-oss-120b-1:0`, because a new AWS account can call it. A new account gets the GPT-6 models (for example `openai.gpt-6-luna`) only after AWS enables them for the account. Until then, a call answers `403` with "is not available for this account".
 
 Do not commit secrets; pass any local overrides via `-c` only when needed.

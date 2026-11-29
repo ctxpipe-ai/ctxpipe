@@ -1,13 +1,11 @@
 import { createHash } from "node:crypto"
-import http2 from "node:http2"
-import type { AddressInfo } from "node:net"
 import { resolve } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { createClient } from "@clickhouse/client"
 import { config } from "dotenv"
 import { eq } from "drizzle-orm"
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import { afterAll, beforeAll, expect, it } from "vitest"
 
 import { closeDb, getSystemDb, initDb, withOrgDbContext } from "../db/client.js"
 import { organizations } from "../db/schema/auth.js"
@@ -20,6 +18,12 @@ import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { readyKnowledgeHeads } from "../models/knowledge-state.js"
 import { createLogger, withLogger } from "../observability/logger.js"
 import {
+  type BedrockAnswer,
+  type BedrockRequest,
+  cohereEmbedAnswer,
+  startFakeBedrockRuntime,
+} from "../test/bedrock-runtime.js"
+import {
   knowledgeRowCounts,
   startClickHouse,
   userUrl,
@@ -28,17 +32,15 @@ import { Remote } from "../test/knowledge-remote.js"
 import { projectKnowledgePlane } from "./writer.js"
 
 /*
- * The first projection of a Workspace on Bedrock at the default quota of a
- * new AWS account (CTX-1777): Titan Text Embeddings V2 takes 60 calls a
- * minute. A local HTTP/2 server is the Bedrock endpoint (the AWS SDK sends
- * InvokeModel over HTTP/2, and msw stops that request). It answers at a
- * fixed rate and throttles each call over it, as Bedrock does. The time
- * goes 40 times faster: 40 calls a second, with a burst of 60 calls. The
- * Workspace has the size of the Workspace of the release test that found
- * the bug: 177 files and 1,863 chunks. The writer, Git, Postgres and
- * ClickHouse are real. The test takes about 50 seconds: a smaller
- * Workspace finishes in the burst of the fake Bedrock, and a higher rate is
- * above the first rate of the pacer, so neither shows the pacing.
+ * The first projection of a Workspace on Bedrock at the default quotas of a
+ * new AWS account (CTX-1777, CTX-1785). The plane embeds with Cohere Embed
+ * v4 through the US inference profile: 20 calls and 300,000 tokens a
+ * minute, and up to 96 texts in one call. A local HTTP/2 server is the
+ * Bedrock endpoint (`startFakeBedrockRuntime`). It answers within both
+ * quotas and throttles each call over them, as Bedrock does. The time goes
+ * 40 times faster. The Workspace has the size of the Workspace of the
+ * release test that found the bug: 177 files and 1,863 chunks of about
+ * 1,900 characters. The writer, Git, Postgres and ClickHouse are real.
  */
 
 const here = fileURLToPath(new URL(".", import.meta.url))
@@ -48,9 +50,8 @@ const suffix = `${Date.now()}_${Math.random().toString(36).slice(2)}`
 const orgId = `org_test_kquota_${suffix}`
 const workspaceId = `ws_test_kquota_${suffix}`
 
-/** The calls a second that the fake Bedrock answers, and its burst. */
-const RATE = 40
-const BURST = 60
+/** How much faster the time of the fake Bedrock goes. */
+const SPEED = 40
 
 /** A vector that only the text of the input decides. */
 function vectorOf(text: string): number[] {
@@ -62,56 +63,54 @@ function vectorOf(text: string): number[] {
 }
 
 /**
+ * A quota of one minute: the bucket fills at `perMinute` (in the time of
+ * the fake), up to `perMinute`.
+ */
+function minuteQuota(perMinute: number) {
+  let left = perMinute
+  let filledAt = performance.now()
+  return (cost: number): boolean => {
+    const now = performance.now()
+    left = Math.min(
+      perMinute,
+      left + ((now - filledAt) / 60_000) * SPEED * perMinute,
+    )
+    filledAt = now
+    if (left < cost) return false
+    left -= cost
+    return true
+  }
+}
+const calls = minuteQuota(20)
+const tokens = minuteQuota(300_000)
+
+/**
  * The calls of the fake Bedrock: `answered` counts the answers of each input
- * text, and `throttled` the calls that got a ThrottlingException.
+ * text, `throttled` the calls that got a ThrottlingException, and
+ * `batchSizes` the texts of each call.
  */
 const bedrock = {
   answered: new Map<string, number>(),
   throttled: 0,
-}
-let tokens = BURST
-let filledAt = performance.now()
-
-/** One token for each call: the bucket fills at RATE, up to BURST. */
-function takeToken(): boolean {
-  const now = performance.now()
-  tokens = Math.min(BURST, tokens + ((now - filledAt) / 1000) * RATE)
-  filledAt = now
-  if (tokens < 1) return false
-  tokens -= 1
-  return true
+  batchSizes: [] as number[],
 }
 
-const server = http2.createServer((request, response) => {
-  let text = ""
-  request.on("data", (part: Buffer) => {
-    text += part.toString("utf8")
-  })
-  request.on("end", () => {
-    response.setHeader("content-type", "application/json")
-    if (!takeToken()) {
-      bedrock.throttled++
-      response.statusCode = 429
-      response.setHeader("x-amzn-errortype", "ThrottlingException")
-      response.end(
-        JSON.stringify({
-          message: "Too many requests, please wait before trying again.",
-        }),
-      )
-      return
-    }
-    const { inputText } = JSON.parse(text) as { inputText: string }
-    bedrock.answered.set(inputText, (bedrock.answered.get(inputText) ?? 0) + 1)
-    response.end(
-      JSON.stringify({
-        embedding: vectorOf(inputText),
-        inputTextTokenCount: 9,
-      }),
-    )
-  })
-})
+function answer(request: BedrockRequest): BedrockAnswer {
+  const { texts } = request.body as { texts: string[] }
+  bedrock.batchSizes.push(texts.length)
+  // The fake counts one token for each 4 bytes of UTF-8.
+  const cost = Math.ceil(Buffer.byteLength(texts.join(""), "utf8") / 4)
+  if (!calls(1) || !tokens(cost)) {
+    bedrock.throttled++
+    return "throttle"
+  }
+  for (const text of texts)
+    bedrock.answered.set(text, (bedrock.answered.get(text) ?? 0) + 1)
+  return cohereEmbedAnswer(request.body, vectorOf)
+}
 
 let stopClickHouse: (() => Promise<void>) | undefined
+let stopBedrock: (() => Promise<void>) | undefined
 let store: KnowledgeStore
 let adminUrl: string
 let remote: Remote | undefined
@@ -145,24 +144,11 @@ beforeAll(async () => {
   store = createKnowledgeStore(
     userUrl(adminUrl, "ctxpipe_writer", "writer-test"),
   )
-  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done))
-  const { port } = server.address() as AddressInfo
-  vi.stubEnv("MODEL_PROVIDER", "bedrock")
-  vi.stubEnv("MODEL_PROVIDER_API_KEY", "")
-  vi.stubEnv("MODEL_BEDROCK_AWS_REGION", "us-east-1")
-  // No Bedrock API key: the AWS SDK takes a defined (also an empty)
-  // AWS_BEARER_TOKEN_BEDROCK as bearer auth.
-  vi.stubEnv("BEDROCK_API_KEY", undefined)
-  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", undefined)
-  // The default AWS chain reads these, as from an ECS task role.
-  vi.stubEnv("AWS_ACCESS_KEY_ID", "fixture-access")
-  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
-  vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", `http://127.0.0.1:${port}`)
+  stopBedrock = (await startFakeBedrockRuntime(answer)).close
 }, 240_000)
 
 afterAll(async () => {
-  vi.unstubAllEnvs()
-  await new Promise((done) => server.close(done))
+  await stopBedrock?.()
   await store?.close()
   await stopClickHouse?.()
   await remote?.remove()
@@ -174,8 +160,9 @@ afterAll(async () => {
 })
 
 /**
- * 177 Markdown files with 10 or 11 sections each: one chunk for each
- * section (ADR-051), 1,863 in all. Each chunk has its own text.
+ * 177 Markdown files with 10 or 11 sections each: one chunk of about 1,900
+ * characters for each section (ADR-051), 1,863 in all. Each chunk has its
+ * own text.
  */
 function workspaceFiles(): { files: Record<string, string>; chunks: number } {
   const files: Record<string, string> = {}
@@ -188,7 +175,7 @@ function workspaceFiles(): { files: Record<string, string>; chunks: number } {
       ...Array.from({ length: sections }, (_, section) =>
         [
           `## Part ${section}`,
-          `The service ${file}-${section} writes its events to the queue. ${"Each consumer reads them in order. ".repeat(12)}`,
+          `The service ${file}-${section} writes its events to the queue. ${"Each consumer reads them in order. ".repeat(52)}`,
         ].join("\n\n"),
       ),
     ].join("\n\n")
@@ -196,10 +183,11 @@ function workspaceFiles(): { files: Record<string, string>; chunks: number } {
   return { files, chunks }
 }
 
-it("projects a Workspace of 1,863 chunks on Bedrock at the default quota: it paces the calls, retries each throttle, and embeds each chunk once", async () => {
+it("projects a Workspace of 1,863 chunks on Bedrock at the default quotas in a few minutes: it sends batches of 96 texts, paces them, retries each throttle, and embeds each chunk once", async () => {
   remote = await Remote.create()
   const { files, chunks } = workspaceFiles()
   const tip = await remote.commit(files)
+  const start = performance.now()
 
   const summary = await withLogger(createLogger({}), () =>
     projectKnowledgePlane({
@@ -215,6 +203,8 @@ it("projects a Workspace of 1,863 chunks on Bedrock at the default quota: it pac
     }),
   )
 
+  // In the time of Bedrock: the release test waits 30 minutes.
+  const minutes = ((performance.now() - start) * SPEED) / 60_000
   expect(summary.mode).toBe("full")
   expect(
     (await readyKnowledgeHeads(orgId, [workspaceId])).get(workspaceId)?.sha,
@@ -233,9 +223,17 @@ it("projects a Workspace of 1,863 chunks on Bedrock at the default quota: it pac
   } finally {
     await admin.close()
   }
-  // The fake Bedrock throttled the calls over its rate, and the pacer kept
-  // the throttles few: before CTX-1777, Bedrock throttled 4 to 7 calls for
-  // each answer, and the projection stopped after 381 answers.
+  // About 940,000 tokens at 300,000 tokens a minute: the projection
+  // waits for the quota, and it is done well within the 30 minutes.
+  expect(minutes).toBeGreaterThan(2)
+  expect(minutes).toBeLessThan(10)
+  // Batches of at most 96 texts: 20 batches, not 1,863 calls of one text.
+  expect(Math.max(...bedrock.batchSizes)).toBe(96)
+  expect(bedrock.batchSizes.length - bedrock.throttled).toBe(
+    Math.ceil(chunks / 96),
+  )
+  // The fake Bedrock throttled the calls over the quota, and the pacer kept
+  // the throttles few.
   expect(bedrock.throttled).toBeGreaterThan(0)
-  expect(bedrock.throttled).toBeLessThan(chunks * 0.1)
+  expect(bedrock.throttled).toBeLessThan(40)
 }, 600_000)

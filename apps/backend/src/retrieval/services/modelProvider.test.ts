@@ -1,25 +1,6 @@
 import type { Mock } from "vitest"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
-const mockBedrockSend = vi.hoisted(() => vi.fn())
-
-vi.mock("@aws-sdk/client-bedrock-runtime", () => {
-  class MockInvokeModelCommand {
-    input: unknown
-    constructor(input: unknown) {
-      this.input = input
-    }
-  }
-  class MockBedrockRuntimeClient {
-    send = mockBedrockSend
-    destroy() {}
-  }
-  return {
-    BedrockRuntimeClient: MockBedrockRuntimeClient,
-    InvokeModelCommand: MockInvokeModelCommand,
-  }
-})
-
 function fakeEmbeddingResponse(): Response {
   const embedding = new Array(2000).fill(0.01)
   return new Response(JSON.stringify({ data: [{ embedding }] }), {
@@ -28,18 +9,10 @@ function fakeEmbeddingResponse(): Response {
   })
 }
 
-function fakeCohereEmbedResponse(dimensions = 1536): Uint8Array {
-  const embedding = new Array(dimensions).fill(0.02)
-  return new TextEncoder().encode(
-    JSON.stringify({ embeddings: { float: [embedding] } }),
-  )
-}
-
 describe("modelProvider", () => {
   const savedEnv = { ...process.env }
 
   beforeEach(() => {
-    mockBedrockSend.mockReset()
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(fakeEmbeddingResponse()))
   })
 
@@ -63,50 +36,6 @@ describe("modelProvider", () => {
     const sent = init.headers as Headers
     expect(sent.get("api-key")).toBe("azure-key")
     expect(sent.has("Authorization")).toBe(false)
-  })
-
-  it("generateEmbedding uses native Bedrock InvokeModel for bedrock", async () => {
-    process.env.MODEL_PROVIDER = "bedrock"
-    delete process.env.MODEL_PROVIDER_API_KEY
-    process.env.MODEL_BEDROCK_AWS_REGION = "us-west-2"
-    process.env.MODEL_EMBEDDING_NAME = "cohere.embed-v4:0"
-    mockBedrockSend.mockResolvedValue({ body: fakeCohereEmbedResponse() })
-    vi.resetModules()
-    const { generateEmbedding } = await import("./modelProvider.js")
-    const embedding = await generateEmbedding("hello")
-
-    expect(mockBedrockSend).toHaveBeenCalled()
-    const command = mockBedrockSend.mock.calls[0]?.[0] as {
-      input?: { modelId?: string; body?: string }
-    }
-    expect(command.input?.modelId).toBe("cohere.embed-v4:0")
-    const body = JSON.parse(String(command.input?.body)) as {
-      texts?: string[]
-      output_dimension?: number
-    }
-    expect(body.texts).toEqual(["hello"])
-    expect(body.output_dimension).toBe(1536)
-    expect(embedding).toHaveLength(2000)
-  })
-
-  it("generateEmbedding keeps inference-profile model id and cohere settings", async () => {
-    process.env.MODEL_PROVIDER = "bedrock"
-    delete process.env.MODEL_PROVIDER_API_KEY
-    process.env.MODEL_BEDROCK_AWS_REGION = "us-west-2"
-    process.env.MODEL_EMBEDDING_NAME = "global.cohere.embed-v4:0"
-    mockBedrockSend.mockResolvedValue({ body: fakeCohereEmbedResponse() })
-    vi.resetModules()
-    const { generateEmbedding } = await import("./modelProvider.js")
-    await generateEmbedding("hello")
-
-    const command = mockBedrockSend.mock.calls[0]?.[0] as {
-      input?: { modelId?: string; body?: string }
-    }
-    expect(command.input?.modelId).toBe("global.cohere.embed-v4:0")
-    const body = JSON.parse(String(command.input?.body)) as {
-      output_dimension?: number
-    }
-    expect(body.output_dimension).toBe(1536)
   })
 
   it("generateEmbedding strips query params from embedding model name", async () => {

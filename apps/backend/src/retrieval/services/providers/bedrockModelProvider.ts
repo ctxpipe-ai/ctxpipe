@@ -4,7 +4,6 @@ import {
 } from "@aws-sdk/client-bedrock-runtime"
 
 import { bedrockConverseInput, withBedrockClient } from "./bedrockConverse.js"
-import { invokeBedrockEmbedding } from "./bedrockEmbeddings.js"
 import {
   HostTextAdapter,
   messageText,
@@ -92,9 +91,5 @@ export function bedrockModelProvider(
       }
     }),
     fetch: bedrockFetchNotSupported(),
-    embed: async (text: string, signal?: AbortSignal) => {
-      const modelId = opts.models[0] ?? ""
-      return invokeBedrockEmbedding(text, modelId, opts.env, signal)
-    },
   }
 }

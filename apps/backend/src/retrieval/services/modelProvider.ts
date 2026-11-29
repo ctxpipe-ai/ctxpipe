@@ -1,12 +1,13 @@
+import { embed } from "@tanstack/ai"
 import { z } from "zod"
 
 import { assertNotInOrgDbContext } from "../../db/client.js"
-import { mapPool } from "../../lib/mapPool.js"
 import { gatewayCost } from "../../observability/gatewayCost.js"
 import {
   type LlmUsage,
   withLlmGeneration,
 } from "../../observability/llm-spans.js"
+import { pacerOf } from "../embeddings/requestPacer.js"
 import {
   type ModelParams,
   mergeModelParams,
@@ -22,8 +23,15 @@ import {
   withProviderBlock,
 } from "./openRouterProvider.js"
 import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
+import type { EmbeddingPurpose } from "./planeModels.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
+import {
+  BedrockEmbedding,
+  COHERE_EMBED_V4_MAX_TEXTS,
+  isCohereEmbedV4,
+} from "./providers/bedrockEmbeddingAdapter.js"
 import { bedrockModelProvider } from "./providers/bedrockModelProvider.js"
+import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
 import { openAILikeModelProvider } from "./providers/openAILikeModelProvider.js"
 import { openrouterModelProvider } from "./providers/openrouterModelProvider.js"
 import type {
@@ -211,8 +219,6 @@ export function getModel(tier: ModelTier, options?: GetModelOptions) {
 
 /** Max texts per OpenAI-compatible `/embeddings` request. */
 const EMBEDDING_BATCH_SIZE = 64
-/** Bounded concurrency when the provider only exposes single-text `embed`. */
-const EMBEDDING_SINGLE_CONCURRENCY = 8
 
 function chunkArray<T>(items: T[], size: number): T[][] {
   if (items.length === 0) return []
@@ -276,19 +282,28 @@ function addUsage(
   }
 }
 
-/**
- * Generates 2000-dimensional embeddings for many texts.
- * OpenAI-compatible providers receive `input: string[]` in chunks; providers that
- * only expose single-text `embed` (e.g. Bedrock) use bounded concurrency.
- */
 /** The embedding model id that `generateEmbeddings` calls. */
 export function embeddingModelId(): string {
   return modelSpecBase(modelEnvSchema.parse(process.env).MODEL_EMBEDDING_NAME)
 }
 
-export async function generateEmbeddings(
+/**
+ * The 2000-dimensional embeddings of many texts for the old knowledge store
+ * (the ingest path). OpenAI-compatible providers receive `input: string[]`
+ * in chunks. Bedrock gets batches through `embed()`, paced
+ * (`bedrockEmbeddings`).
+ */
+export function generateEmbeddings(
   rawTexts: string[],
   signal?: AbortSignal,
+): Promise<number[][]> {
+  return embedForOldStore(rawTexts, signal, "ingest")
+}
+
+async function embedForOldStore(
+  rawTexts: string[],
+  signal: AbortSignal | undefined,
+  purpose: EmbeddingPurpose,
 ): Promise<number[][]> {
   if (rawTexts.length === 0) return []
   assertNotInOrgDbContext()
@@ -337,16 +352,15 @@ export async function generateEmbeddings(
       usageSoFar: () => usage,
     },
     async () => {
-      const providerResult = providerFn(callOpts)
-
-      if (providerResult.embed) {
-        const embedOne = providerResult.embed
-        return mapPool(texts, EMBEDDING_SINGLE_CONCURRENCY, async (text) =>
-          assertEmbeddingDims(await embedOne(text, signal)),
+      if (env.MODEL_PROVIDER === "bedrock")
+        return bedrockEmbeddings(
+          texts,
+          embeddingModel,
+          resolveBedrockRegion(callOpts.env),
+          purpose,
+          signal,
         )
-      }
-
-      const { fetch: doFetch } = providerResult
+      const { fetch: doFetch } = providerFn(callOpts)
       const out = new Array<number[]>(texts.length)
 
       for (const [chunkOffset, chunk] of chunkArray(
@@ -406,14 +420,76 @@ export async function generateEmbeddings(
 }
 
 /**
- * Generates a 2000-dimensional embedding for text using an OpenAI-compatible
- * embeddings API (OpenRouter, OpenAI, Vertex, Bedrock, Ollama /v1/embeddings, etc.).
+ * The embeddings of the old knowledge store on Bedrock (CTX-1785): the
+ * Cohere model of `MODEL_EMBEDDING_NAME` through the `embed()` activity,
+ * with up to 96 texts in each call. Cohere Embed v4 gives 1536 dimensions,
+ * and each vector gets zeros up to 2000. Each ingest request waits for its
+ * turn of the pacer of the model, and a throttle sends it again at its next
+ * turn (CTX-1777); the AWS SDK does not retry it. A query is not paced, and
+ * the AWS SDK retries a throttled query.
+ */
+async function bedrockEmbeddings(
+  texts: string[],
+  model: string,
+  region: string,
+  purpose: EmbeddingPurpose,
+  signal: AbortSignal | undefined,
+): Promise<number[][]> {
+  const adapter = new BedrockEmbedding(
+    { region, auth: "sigv4" },
+    model,
+    purpose === "query" ? undefined : 1,
+  )
+  const pacer = purpose === "ingest" ? pacerOf(model) : undefined
+  const vectors: number[][] = []
+  for (const batch of chunkArray(texts, COHERE_EMBED_V4_MAX_TEXTS)) {
+    const request = () =>
+      embed({
+        adapter,
+        input: batch,
+        dimensions: isCohereEmbedV4(model) ? 1536 : undefined,
+        modelOptions: { inputType: "search_document" },
+        abortSignal: signal,
+        // No log of the SDK: an error can hold response text, and that can
+        // echo the input.
+        debug: false,
+      })
+    const result = await (pacer
+      ? pacer.send(
+          request,
+          (error) =>
+            (error as { name?: unknown })?.name === "ThrottlingException",
+        )
+      : request())
+    if (result.embeddings.length !== batch.length)
+      throw new Error(
+        `Expected ${batch.length} embeddings, got ${result.embeddings.length}`,
+      )
+    const ordered = new Array<number[]>(batch.length)
+    for (const { vector, index } of result.embeddings) ordered[index] = vector
+    for (const [index, vector] of ordered.entries()) {
+      if (!vector || vector.length > EMBEDDING_DIMENSIONS)
+        throw new Error(
+          `Expected ${EMBEDDING_DIMENSIONS} dimensions at index ${vectors.length + index}, got ${vector?.length ?? 0}`,
+        )
+      vectors.push([
+        ...vector,
+        ...new Array<number>(EMBEDDING_DIMENSIONS - vector.length).fill(0),
+      ])
+    }
+  }
+  return vectors
+}
+
+/**
+ * The 2000-dimensional embedding of one search question for the old
+ * knowledge store. It is not paced (`bedrockEmbeddings`).
  */
 export async function generateEmbedding(
   text: string,
   signal?: AbortSignal,
 ): Promise<number[]> {
-  const [embedding] = await generateEmbeddings([text], signal)
+  const [embedding] = await embedForOldStore([text], signal, "query")
   if (!embedding) {
     throw new Error("Expected 1 embedding, got 0")
   }

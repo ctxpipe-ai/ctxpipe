@@ -40,7 +40,7 @@ The embedding model and the image model are on your model provider:
 | ---------------- | --------------------------------- | ----------------------------------------- |
 | `openrouter`, or `openai-like` on `openrouter.ai` | `openai/text-embedding-3-large` | `openai/gpt-6.1-terra` |
 | `openai-like` on another URL (OpenAI or a compatible server) | `text-embedding-3-large` | `gpt-6.1-terra` |
-| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
+| `bedrock` | Cohere Embed v4 through the inference profile of your geography: `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`; in other Regions, `global.cohere.embed-v4:0` | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
 
 You cannot change the embedding model of the knowledge store:
 `MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
@@ -50,23 +50,36 @@ model of your model provider. It must take image input and a JSON schema.
 
 On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
 
-On Bedrock, Titan Text Embeddings V2 takes one text in each call. The default
-quota of a new AWS account is 60 calls a minute (Service Quotas, Amazon
-Bedrock: "On-demand model inference requests per minute for Amazon Titan Text
-Embeddings V2"). The worker paces its calls to the quota and retries each
-throttled call, so the first projection of a Workspace embeds about 45 to 60
-chunks a minute. For example, a Workspace with 2,000 chunks (about 200
-Markdown files) gets its first projection in about 35 to 45 minutes. A later projection
-embeds only the changed chunks. To make the first projection faster, ask AWS
-for a higher quota; the worker uses it with no change of settings.
+On Bedrock, Cohere Embed v4 takes up to 96 texts in each call. The
+knowledge store uses the inference profile of your geography (`us.` or
+`eu.`), which can process text in another Region of the same geography.
+Bedrock has no other geographic profile of the model, so in a Region outside
+the US and the EU, the knowledge store uses the global profile, which can
+process text in any commercial Region.
+
+The default quotas of a new AWS account for these profiles are 20 calls and
+300,000 tokens a minute (Service Quotas, Amazon Bedrock: "Cross-region model
+inference tokens per minute for Cohere Embed V4"). The worker paces its calls
+to the quota and retries each throttled call. A chunk has at most 2,048
+characters, about 500 tokens, so the first projection of a Workspace embeds
+about 400 to 500 chunks a minute. For example, a Workspace with 2,000 chunks
+(about 200 Markdown files) gets its first projection in about 5 minutes. A
+later projection embeds only the changed chunks. To make the first
+projection faster, ask AWS for a higher tokens-per-minute quota; the worker
+uses it with no change of settings.
+
+An install that stores Titan Text Embeddings V2 vectors (a canary release
+before Cohere Embed v4) indexes each Workspace again after the upgrade,
+because the embedding model is part of the projection version. Until that
+projection is done, a search of that Workspace can give weaker results.
 
 On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.
 
 The decision model is Jev on OpenRouter by default. Only OpenRouter serves
 Jev, so with another model provider you must set a decision model (see
-[Decision model](#decision-model)). On Bedrock, enable Titan Text Embeddings
-V2 and the image model in the Amazon Bedrock console for your region.
+[Decision model](#decision-model)). On Bedrock, enable Cohere Embed v4 and
+the image model in the Amazon Bedrock console for your region.
 
 With `azure`, `openrouter` or `openai-like` with no key, `bedrock` with no AWS
 region, or no reachable decision model, the worker does not index a Workspace
