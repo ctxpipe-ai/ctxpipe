@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t1-zulip-terminal-1658",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip-terminal:tests/model/test_model.py",
+    "zulip-terminal:zulipterminal/api_types.py",
+    "zulip-terminal:zulipterminal/model.py"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip-terminal:tests/model/test_model.py\nzulip-terminal:zulipterminal/api_types.py\nzulip-terminal:zulipterminal/model.py\n",
+    "dump": "## Files\n\nzulip-terminal:tests/model/test_model.py\nzulip-terminal:zulipterminal/api_types.py\nzulip-terminal:zulipterminal/model.py\nzulip-terminal:zulipterminal/__init__.py\nzulip-terminal:zulipterminal/cli/__init__.py\nzulip-terminal:zulipterminal/cli/run.py\nzulip-terminal:zulipterminal/config/__init__.py\nzulip-terminal:zulipterminal/config/color.py\nzulip-terminal:zulipterminal/config/keys.py\nzulip-terminal:zulipterminal/config/markdown_examples.py\nzulip-terminal:zulipterminal/config/regexes.py\nzulip-terminal:zulipterminal/config/symbols.py\nzulip-terminal:zulipterminal/config/themes.py\nzulip-terminal:zulipterminal/config/ui_mappings.py\nzulip-terminal:zulipterminal/config/ui_sizes.py\nzulip-terminal:zulipterminal/core.py\nzulip-terminal:zulipterminal/helper.py\nzulip-terminal:zulipterminal/platform_code.py\nzulip-terminal:zulipterminal/scripts/__init__.py\nzulip-terminal:zulipterminal/scripts/render_symbols.py\nzulip-terminal:zulipterminal/server_url.py\nzulip-terminal:zulipterminal/themes/THEME_CONTRIBUTING.md\nzulip-terminal:zulipterminal/themes/__init__.py\n"
+  }
+}

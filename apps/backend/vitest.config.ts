@@ -33,12 +33,25 @@ export default defineConfig({
     // keys in its URL (ClickHouse takes up to 1 MiB), so the tests that write
     // 1000 documents need the limit of ClickHouse.
     execArgv: ["--max-http-header-size=1048576"],
+    // A known msw bug, mswjs/interceptors#893. A timer aborts a request
+    // while its mocked body streams. The mocked socket then emits "close"
+    // before "error", and undici throws `assert(!this.aborted)`. The fetch
+    // has already rejected with the abort, so the test sees the right
+    // result. This filter ignores only that late assertion. Remove it when
+    // #893 is fixed.
+    onUnhandledError: (error) =>
+      !(
+        error.name === "AssertionError" &&
+        error.message.includes("assert(!this.aborted)") &&
+        (error.stack ?? "").includes("@mswjs/interceptors")
+      ),
     include: ["src/**/*.test.ts"],
     globalSetup: [
       "src/test/global-setup-containers.ts",
       "src/test/global-setup-converter.ts",
     ],
     setupFiles: [
+      "../../shared/test-fetch-new-connections.ts",
       "src/test/setup-git.ts",
       "src/test/setup-test-containers.ts",
       "src/test/setup-evlog.ts",

@@ -234,7 +234,7 @@ beforeAll(async () => {
     name: "Knowledge writer",
     createdAt: new Date(),
   })
-  msw.listen({ onUnhandledRequest: "bypass" })
+  msw.listen({ onUnhandledFrame: "bypass" })
   const clickhouse = await startClickHouse()
   stopClickHouse = clickhouse.stop
   const adminUrl = await clickhouse.freshDatabase()
@@ -265,7 +265,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-  vi.stubEnv("MODEL_PROVIDER", "openai-like")
+  // A gateway in front of OpenRouter: the route of hosted.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://embeddings.test/api/v1")
   embeddings.requests = 0
   embeddings.failAt = 0
@@ -423,6 +424,35 @@ async function viewRows(workspaceId: string): Promise<Record<Table, Row[]>> {
       })
     ).json<Row>()
   return result
+}
+
+/**
+ * The chunk counts of the file rows of the trees and of the documents of
+ * `workspaceId`: the stored count and the count of chunk rows of the file
+ * version (CTX-1773).
+ */
+async function chunkCounts(
+  workspaceId: string,
+): Promise<{ table: string; stored: number; rows: number }[]> {
+  const counted = `SELECT doc_key, version, count() AS rows FROM chunks
+    WHERE org_id = {orgId:String} AND workspace_id = {workspaceId:String}
+    GROUP BY doc_key, version`
+  return (
+    await admin.query({
+      query: `SELECT 'trees' AS table, t.chunks AS stored, c.rows AS rows
+        FROM trees AS t LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE t.org_id = {orgId:String}
+          AND t.workspace_id = {workspaceId:String} AND t.kind = 'file'
+        UNION ALL
+        SELECT 'documents' AS table, d.chunks AS stored, c.rows AS rows
+        FROM documents AS d LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE d.org_id = {orgId:String}
+          AND d.workspace_id = {workspaceId:String}`,
+      query_params: { orgId, workspaceId },
+      format: "JSONEachRow",
+      clickhouse_settings: { [ORG_SETTING]: orgId },
+    })
+  ).json<{ table: string; stored: number; rows: number }>()
 }
 
 /**
@@ -757,6 +787,15 @@ describe("projectKnowledgePlane", () => {
       )
       for (const table of [...tables])
         expect(left[table], table).toEqual(right[table])
+      // Each file version and each file row of a tree keeps the count of
+      // the chunks of its file version (CTX-1773).
+      for (const workspace of [stepwise, rebuilt]) {
+        const counts = await chunkCounts(workspace)
+        expect(counts.filter((row) => row.stored !== Number(row.rows))).toEqual(
+          [],
+        )
+        expect(counts.some((row) => row.stored > 0)).toBe(true)
+      }
       // A document gets the time of the commit that introduced its file. A
       // change of the file keeps it; a rename is a new file. An image gets
       // the Git times of its path too (CTX-1710). A mirror file gets the
@@ -884,6 +923,33 @@ describe("projectKnowledgePlane", () => {
         "x.md": Remote.timeOf(0).toISOString(),
         "y.md": Remote.timeOf(0).toISOString(),
       })
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a file that ends in .MD or .Md is a knowledge file, parsed and linked as .md (CTX-1730)", async () => {
+    const remote = await Remote.create()
+    try {
+      const tip = await remote.commit({
+        "upper.MD": "# Upper\n\nSee [mixed](mixed.Md).\n",
+        "mixed.Md": "# Mixed\n",
+        "Agents.MD": "# Instructions\n",
+        "repositories/api.MD": "# A linked repository\n",
+      })
+      const workspaceId = await newWorkspace()
+      await run(remote, workspaceId, tip)
+      // Agent instructions and a linked repository declaration are not
+      // knowledge files in any case, so they have no document.
+      const paths = ["upper.MD", "mixed.Md", "Agents.MD", "repositories/api.MD"]
+      const rows = await content(workspaceId, paths)
+      expect(rows.documents.map((row) => row.doc_key).sort()).toEqual([
+        "mixed.Md",
+        "upper.MD",
+      ])
+      expect(
+        rows.relations.map((row) => [row.src_doc, row.dst_doc]),
+      ).toContainEqual(["upper.MD", "mixed.Md"])
     } finally {
       await remote.remove()
     }

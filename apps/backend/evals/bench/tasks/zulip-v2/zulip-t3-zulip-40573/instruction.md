@@ -1,0 +1,3 @@
+Previously, `message_link_url`, `stream_message_url`, and `pm_message_url` only accepted dictionaries of an unspecified structure (`dict[str, Any]`). Why would those helper functions need to take both a message object and a dict? I believe a cleaner refactor would be to update all callers to pass a message object. Which earlier discussion proposed changing them to accept Message objects, and why?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

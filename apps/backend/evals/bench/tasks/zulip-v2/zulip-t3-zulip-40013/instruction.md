@@ -1,0 +1,3 @@
+Bot avatar upload behavior in the bot management modal should match user profile picture uploads: hover to upload/delete, Uppy editor cropping, and immediate save without clicking `Save changes`. Deleting the user-uploaded avatar resets the bot avatar to either the gravatar or Jdenticon. Why is bot avatar management being changed this way, and which earlier issues decided it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

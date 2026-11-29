@@ -330,18 +330,19 @@ On our hosted service, the first index run of a Workspace took about
 worker runs other jobs at the same time. A Workspace with no commit yet gets
 its index run after its first hydrate.
 
-The index runs and the searches send content to three models on OpenRouter:
-the text of each Workspace file to the embedding model
-`openai/text-embedding-3-large`, each image to the image model
+The index runs and the searches send content to three models: the text of
+each Workspace file to the embedding model, each image to the image model
 (`MODEL_VISION_NAME`), and the questions and candidate text to the decision
-model (Jev). Each call asks for an endpoint with zero data retention. On
+model (Jev by default; see
+[Model configuration](/docs/self-hosting/models#the-knowledge-store)). Each
+call to OpenRouter asks for an endpoint with zero data retention. On
 Docker Compose, set `MODEL_PROVIDER_ALLOWLIST` before the deploy to limit the
 upstream providers that OpenRouter can use (see
 [Model configuration](/docs/self-hosting/models)).
 
 Before you deploy, make sure that:
 
-- the model settings reach OpenRouter
+- the model settings can serve the new knowledge store
   ([Model configuration](/docs/self-hosting/models#the-knowledge-store)). If
   they do not, the worker logs `knowledge_plane.model_settings`, and the old
   knowledge store continues to answer;
@@ -372,6 +373,24 @@ cdk deploy
 `cdk deploy` runs the migrate task. Then it updates the ECS services. Do not retag services to `:latest` or mix image SHAs from different package versions. See [AWS](/docs/self-hosting/deployment/aws).
 
 The migrate task of this release also creates the `ctxpipe_app` runtime role. The services then read a new runtime secret with the `ctxpipe_app` URL. The earlier `DATABASE_URL` secret keeps the owner URL, so a rollback to the earlier task definitions still works. You do not run `psql` or add `CtxPipe` props. Image-only retags without a package bump skip that role split.
+
+### The canary channel
+
+The npm dist-tag `latest` holds the stable release. Use it for production.
+
+The npm dist-tag `canary` holds a snapshot of `main`. Each merge to `main`
+that changes `@ctxpipe/aws-cdk` publishes a new canary. The canary pins the
+images of that merge. We do not test a canary on AWS before we publish it.
+Use it only when you want each change before the stable release.
+
+```bash
+pnpm add @ctxpipe/aws-cdk@canary
+```
+
+Run the same command again to get the newest canary. To go back to the stable
+release, run `pnpm add @ctxpipe/aws-cdk@latest`. A canary can run migrations
+that the stable release does not have yet. Take a database snapshot before
+you go back.
 
 ### AWS CDK knowledge store host
 

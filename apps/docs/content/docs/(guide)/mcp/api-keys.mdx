@@ -20,7 +20,8 @@ bot, or a host that accepts only a fixed header.
 Use an organization key for shared automation. It continues to work when the
 person who created it leaves the organization.
 
-A new key expires after 30 days by default, and allows 1,000 requests per hour.
+A new key expires after 30 days by default, and allows 5,000 requests in each
+hour. On `/mcp`, a key at its limit gets HTTP 429 with a `Retry-After` header.
 You can create a key that never expires, but treat it as a long-lived secret.
 ctxpipe shows the secret one time only. Give each key a name.
 

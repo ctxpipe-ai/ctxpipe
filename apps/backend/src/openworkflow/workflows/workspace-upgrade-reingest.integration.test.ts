@@ -267,7 +267,7 @@ beforeAll(async () => {
   admin = await seedOrg()
   stubGithubApp()
   vi.stubEnv("SANDBOX_PROVIDER", "docker")
-  server.listen({ onUnhandledRequest: "bypass" })
+  server.listen({ onUnhandledFrame: "bypass" })
   folder = mkdtempSync(join(tmpdir(), "upgrade-reingest-"))
   remotes = join(folder, "remotes")
   const gitConfig = join(folder, "gitconfig")
@@ -1041,7 +1041,8 @@ it(
   "drops the main-era knowledge of each repository that the re-ingestion did, and keeps the others",
   { timeout: 420_000 },
   async () => {
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://reingest-embeddings.test/v1")
     server.use(

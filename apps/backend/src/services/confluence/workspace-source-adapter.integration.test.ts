@@ -86,7 +86,7 @@ const confluenceRow = (
 
 describe("Confluence source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_confluence")
   })
   afterEach(() => {

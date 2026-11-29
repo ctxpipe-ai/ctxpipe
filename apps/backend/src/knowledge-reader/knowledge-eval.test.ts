@@ -31,7 +31,8 @@ import {
 import { parseSettings } from "../../evals/knowledge/runner.js"
 import { madeUpPrivateKey } from "../../test/made-up-key.js"
 import { useMswServer } from "../../test/msw.js"
-import { decideNoul, JEV_MODEL } from "../retrieval/jev/client.js"
+import { decideNoul } from "../retrieval/jev/client.js"
+import { JEV_MODEL } from "../retrieval/jev/decision-model.js"
 import { askDisagreementFacts } from "../retrieval/jev/disagreement.js"
 import { judgeLayer } from "../retrieval/jev/layer-judge.js"
 import { ORCHESTRATOR_DEFAULTS } from "./orchestrator.js"
@@ -346,7 +347,7 @@ describe("the spend cap", () => {
   const BASE = "https://cap.test/v1"
   const JEV = "https://cap.test/alpha/decisions"
   let sent = 0
-  useMswServer(
+  const server = useMswServer(
     // A Jev answer costs $0.0015, below its reservation of $0.002.
     http.post(JEV, async () => {
       sent += 1
@@ -430,6 +431,80 @@ describe("the spend cap", () => {
         jevQuestions: 2,
         missing: 0,
       })
+    } finally {
+      restore()
+    }
+  })
+
+  it("counts a decision call to another provider, at the price of its input tokens", async () => {
+    const decisions = "https://decisions.test/v1/decisions"
+    server.use(
+      http.post(decisions, () =>
+        HttpResponse.json({
+          answers: [{ type: "predicate", name: "a", probability: 0.5 }],
+          usage: {
+            input_tokens: 20_000,
+            output_tokens: 0,
+            total_tokens: 20_000,
+          },
+        }),
+      ),
+    )
+    const calls = new ModelCalls(BASE, 1)
+    const restore = calls.install()
+    try {
+      calls.begin("plane", "question")
+      await post(decisions, { questions: [{ name: "a" }, { name: "b" }] })
+      expect(calls.end()).toMatchObject({ jev: 1, jevQuestions: 2 })
+      // 20,000 input tokens at $0.10 for each million.
+      expect(calls.spentUsd).toBeCloseTo(0.002)
+      expect(calls.records[0]).toMatchObject({ kind: "jev", estimated: false })
+    } finally {
+      restore()
+    }
+  })
+
+  it("counts a Gemini decision call at the price of its input tokens", async () => {
+    const decisions =
+      "https://generativelanguage.googleapis.com/v1beta/decisions"
+    server.use(
+      http.post(decisions, () =>
+        HttpResponse.json({
+          model: "gemini-decision-1",
+          answers: { a: { type: "noul", noul: 0.5 } },
+          usage: {
+            total_input_tokens: 30_000,
+            total_output_tokens: 0,
+            total_tokens: 30_000,
+          },
+        }),
+      ),
+    )
+    const calls = new ModelCalls(BASE, 1)
+    const restore = calls.install()
+    try {
+      calls.begin("plane", "question")
+      await post(decisions, { input: "[]", questions: { a: {} } })
+      expect(calls.end()).toMatchObject({ jev: 1, jevQuestions: 1 })
+      // 30,000 input tokens at $0.10 for each million.
+      expect(calls.spentUsd).toBeCloseTo(0.003)
+      expect(calls.records[0]).toMatchObject({ kind: "jev", estimated: false })
+    } finally {
+      restore()
+    }
+  })
+
+  it("reserves a large decision call by the size of its body", async () => {
+    sent = 0
+    const calls = new ModelCalls(BASE, 0.005)
+    const restore = calls.install()
+    try {
+      // 100,000 bytes can be 100,000 input tokens: $0.01 at $0.10 for each
+      // million, over the cap of $0.005.
+      const answer = await post(JEV, { state: ["x".repeat(100_000)] })
+      expect(answer.status).toBe(503)
+      expect(sent).toBe(0)
+      expect(calls.stopped).toBe(true)
     } finally {
       restore()
     }

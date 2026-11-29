@@ -168,7 +168,7 @@ describe("POST /search", () => {
       silent: true,
       drain: () => {},
     })
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
   })
 
   beforeEach(async () => {

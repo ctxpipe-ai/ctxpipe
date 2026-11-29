@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-zulip-flutter-2497",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The Flutter version that causes the generated-file change and gets the `ios` CI job green again comes from events after 2026-08-01, so it is not in the org state as of that date.",
+  "calibration": {
+    "gold": "NO ANSWER. The Flutter version that causes the generated-file change and gets the `ios` CI job green again comes from events after 2026-08-01, so it is not in the org state as of that date.",
+    "dump": "after again answer causes change comes events flutter generated-file green state version failing because change generated flutter version causes change green again which flutter version"
+  }
+}

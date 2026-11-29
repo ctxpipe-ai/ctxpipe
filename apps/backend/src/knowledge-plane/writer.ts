@@ -37,7 +37,7 @@ import {
   type EmbeddingInput,
   embeddingKey,
   embedTexts,
-  textEmbeddingConfig,
+  planeEmbeddingConfig,
 } from "../retrieval/embeddings/textEmbeddings.js"
 import { scrubForModel } from "../retrieval/services/scrubForModel.js"
 import { fetchGitHistory, readPathHistory } from "../services/git/clone-tree.js"
@@ -169,9 +169,10 @@ export async function projectKnowledgePlane(input: {
   const key = { orgId: input.orgId, workspaceId: input.workspaceId }
   const branchKey = { ...key, branch: input.branch }
   const isDefault = input.defaultTip === null
+  const embedding = planeEmbeddingConfig()
   const projectionVersion = knowledgeProjectionVersion({
-    embeddingModel: textEmbeddingConfig.model,
-    dimensions: textEmbeddingConfig.dimensions,
+    embeddingModel: embedding.model,
+    dimensions: embedding.dimensions,
     root: input.root,
     converter: await converterVersion(),
     visionModel: imageTextModel(),
@@ -592,10 +593,11 @@ async function applyChangeSet(input: {
       })),
     ]
     await store.writeFileVersions(scope, versions, input.counter)
-    for (const { document, version, error } of versions)
+    for (const { document, version, error, chunks } of versions)
       stored.set(fileVersionId({ docKey: document.docKey, version }), {
         status: error === undefined ? "active" : "failed",
         kind: document.kind,
+        chunks: chunks.length,
         observedAt: document.observedAt,
         createdAt: document.createdAt,
         updatedAt: document.updatedAt,
@@ -744,6 +746,7 @@ async function overlayEnds(input: {
             path,
             status: "active" as const,
             kind: "",
+            chunks: 0,
             observedAt: input.observedAt,
             createdAt: null,
             updatedAt: null,
@@ -1176,7 +1179,8 @@ async function embedDocuments(
       ),
     ),
   )
-  const keys = inputs.map((input) => embeddingKey(input, textEmbeddingConfig))
+  const config = planeEmbeddingConfig()
+  const keys = inputs.map((input) => embeddingKey(input, config))
   const vectors = await store.readEmbeddings(
     scope,
     documents.map(({ document }) => document.docKey),
@@ -1194,13 +1198,9 @@ async function embedDocuments(
   if (missing.size > 0) {
     const started = performance.now()
     try {
-      const fresh = await embedTexts(
-        [...missing.values()],
-        textEmbeddingConfig,
-        () => {
-          counter.requests++
-        },
-      )
+      const fresh = await embedTexts([...missing.values()], config, () => {
+        counter.requests++
+      })
       ;[...missing.keys()].forEach((key, index) => {
         const vector = fresh[index]
         if (vector) vectors.set(key, vector)

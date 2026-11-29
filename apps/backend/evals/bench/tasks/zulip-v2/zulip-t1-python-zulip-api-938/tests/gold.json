@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t1-python-zulip-api-938",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "python-zulip-api:zulip/README.md",
+    "python-zulip-api:zulip/zulip/__init__.py",
+    "python-zulip-api:zulip/zulip/examples/send-message"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\npython-zulip-api:zulip/README.md\npython-zulip-api:zulip/zulip/__init__.py\npython-zulip-api:zulip/zulip/examples/send-message\n",
+    "dump": "## Files\n\npython-zulip-api:zulip/README.md\npython-zulip-api:zulip/zulip/__init__.py\npython-zulip-api:zulip/zulip/examples/send-message\npython-zulip-api:zulip/CHANGELOG.md\npython-zulip-api:zulip/MANIFEST.in\npython-zulip-api:zulip/integrations/__init__.py\npython-zulip-api:zulip/integrations/bridge_between_zulips/README.md\npython-zulip-api:zulip/integrations/bridge_between_zulips/interrealm_bridge_config.py\npython-zulip-api:zulip/integrations/bridge_between_zulips/run-interrealm-bridge\npython-zulip-api:zulip/integrations/bridge_with_irc/README.md\npython-zulip-api:zulip/integrations/bridge_with_irc/doc.md\npython-zulip-api:zulip/integrations/bridge_with_irc/irc-mirror.py\npython-zulip-api:zulip/integrations/bridge_with_irc/irc_mirror_backend.py\npython-zulip-api:zulip/integrations/bridge_with_irc/requirements.txt\npython-zulip-api:zulip/integrations/bridge_with_matrix/README.md\npython-zulip-api:zulip/integrations/bridge_with_matrix/__init__.py\npython-zulip-api:zulip/integrations/bridge_with_matrix/doc.md\npython-zulip-api:zulip/integrations/bridge_with_matrix/matrix_bridge.conf\npython-zulip-api:zulip/integrations/bridge_with_matrix/matrix_bridge.py\npython-zulip-api:zulip/integrations/bridge_with_matrix/requirements.txt\npython-zulip-api:zulip/integrations/bridge_with_matrix/todo.md\npython-zulip-api:zulip/integrations/bridge_with_slack/README.md\npython-zulip-api:zulip/integrations/bridge_with_slack/bridge_with_slack_config.py\n"
+  }
+}

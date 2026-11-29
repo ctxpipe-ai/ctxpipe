@@ -553,3 +553,91 @@ export async function freezeCorpora(
     `${JSON.stringify({ ...existing, corpora }, null, 2)}\n`,
   )
 }
+
+/**
+ * A small context repo that this repository holds as plain files, for the
+ * made-up Linear cases of CTX-1754. A checkout on macOS cannot hold two paths
+ * that differ only in case, so the files of the folder have their own names,
+ * and the manifest gives the path of each file in the commit.
+ */
+const fixtureRepoSchema = z.strictObject({
+  commits: z
+    .array(
+      z.strictObject({
+        date: z.iso.datetime({ offset: true }),
+        message: z.string().min(1),
+        /** Each path of the commit → its file, relative to the manifest. */
+        files: z.record(z.string().min(1), z.string().min(1)),
+      }),
+    )
+    .min(1),
+})
+
+/**
+ * Write the commits of the manifest `file` into the bare repository `out`,
+ * with a fixed author, committer and date for each commit, so that the same
+ * files give the same SHA on each host. Each commit holds the tree of the
+ * commit before it, with its files added or replaced. Returns the SHA of
+ * `main`. The hydrate builds it for each corpus with a `fixture`, and reads
+ * it through a URL rewrite to `out` (`buildFixtures` in `hydrate.ts`).
+ */
+export async function buildFixtureRepo(
+  file: string,
+  out: string,
+): Promise<string> {
+  const manifest = fixtureRepoSchema.parse(
+    JSON.parse(await readFile(file, "utf8")),
+  )
+  const folder = dirname(resolve(file))
+  // Git runs in `out`, so each path that it gets is absolute.
+  const repo = resolve(out)
+  const index = join(repo, "fixture-index")
+  const env = {
+    ...process.env,
+    GIT_CONFIG_GLOBAL: "/dev/null",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_INDEX_FILE: index,
+  }
+  await mkdir(repo, { recursive: true })
+  await rm(index, { force: true })
+  await git(repo, ["init", "-q", "--bare", "--initial-branch=main"], env)
+  let parent: string | null = null
+  for (const commit of manifest.commits) {
+    const entries: string[] = []
+    for (const [path, source] of Object.entries(commit.files)) {
+      const full = resolve(folder, source)
+      if (!full.startsWith(`${folder}${sep}`))
+        throw new Error(`The file ${source} is outside ${folder}.`)
+      const blob = await git(
+        repo,
+        ["hash-object", "-w", "--stdin"],
+        env,
+        await readFile(full, "utf8"),
+      )
+      entries.push(`100644 blob ${blob}\t${path}`)
+    }
+    // NUL ends each entry, so no path can add another entry.
+    await git(
+      repo,
+      ["update-index", "--add", "-z", "--index-info"],
+      env,
+      `${entries.join("\0")}\0`,
+    )
+    const tree = await git(repo, ["write-tree"], env)
+    parent = await git(
+      repo,
+      [
+        "commit-tree",
+        tree,
+        ...(parent ? ["-p", parent] : []),
+        "-m",
+        commit.message,
+      ],
+      { ...env, ...author(commit.date) },
+    )
+  }
+  if (!parent) throw new Error("The manifest has no commit.")
+  await git(repo, ["update-ref", "refs/heads/main", parent], env)
+  await rm(index, { force: true })
+  return parent
+}

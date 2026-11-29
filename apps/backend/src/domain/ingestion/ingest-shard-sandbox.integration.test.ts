@@ -126,7 +126,7 @@ beforeAll(async () => {
   const databaseUrl = process.env.DATABASE_URL
   if (!databaseUrl) throw new Error("DATABASE_URL is required for this test")
   initDb(databaseUrl)
-  server.listen({ onUnhandledRequest: "error" })
+  server.listen({ onUnhandledFrame: "error" })
   stubGithubApp()
   vi.stubEnv("AUTH_SECRET", AUTH_SECRET)
   vi.stubEnv("AUTH_BASE_URL", "https://backend.example.com")

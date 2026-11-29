@@ -181,7 +181,7 @@ describeWithDatabase("repository-index after a lost GitHub access", () => {
         publicKeyEncoding: { type: "spki", format: "pem" },
       }).privateKey,
     )
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restorePlainGitNetwork = usePlainGitNetwork({
       lookup: async () => [{ address: "140.82.112.3" }],
     })

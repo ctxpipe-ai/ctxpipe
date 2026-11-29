@@ -20,9 +20,11 @@ import { isKnowledgePath } from "./parse-file.js"
  * in code and of product names (CTX-1579). 12: the document times
  * `created_at`, `updated_at` and `expires_at` (CTX-1710). 13: the case
  * duplicate counts of each head (CTX-1697). 14: the Linear id keys, and the
- * `PART_OF` and `HAS_LABEL` relations of a Linear issue (CTX-1716).
+ * `PART_OF` and `HAS_LABEL` relations of a Linear issue (CTX-1716). 15: a
+ * `.md` extension in any case is a knowledge file (CTX-1730). 16: the chunk
+ * count of each file version and tree row (CTX-1773).
  */
-export const KNOWLEDGE_PROJECTION_CODE_VERSION = 14
+export const KNOWLEDGE_PROJECTION_CODE_VERSION = 16
 
 /**
  * The projection version of the knowledge plane (ADR-067 decision 4): the

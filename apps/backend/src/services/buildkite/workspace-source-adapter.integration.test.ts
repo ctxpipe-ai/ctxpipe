@@ -176,7 +176,7 @@ async function storedConfig(connectionId: string) {
 
 describe("Buildkite source adapter (Postgres + msw)", () => {
   beforeAll(async () => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     seed = await seedSourcesOrg("wsrc_buildkite")
     env = parseEnv(process.env)
   })

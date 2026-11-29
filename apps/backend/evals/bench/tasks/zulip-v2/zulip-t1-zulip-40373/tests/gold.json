@@ -1,0 +1,26 @@
+{
+  "task": "zulip-t1-zulip-40373",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:templates/zerver/integrations/catalog.html",
+    "zulip:web/styles/portico/integrations.css"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:templates/zerver/integrations/catalog.html\nzulip:web/styles/portico/integrations.css\n",
+    "dump": "## Files\n\nzulip:templates/zerver/integrations/catalog.html\nzulip:web/styles/portico/integrations.css\nzulip:templates/zerver/integrations/asana.md\nzulip:templates/zerver/integrations/atolio.md\nzulip:templates/zerver/integrations/big-blue-button.md\nzulip:templates/zerver/integrations/capistrano.md\nzulip:templates/zerver/integrations/constructor-groups.md\nzulip:templates/zerver/integrations/discourse.md\nzulip:templates/zerver/integrations/doc.html\nzulip:templates/zerver/integrations/email.md\nzulip:templates/zerver/integrations/errbot.md\nzulip:templates/zerver/integrations/giphy.md\nzulip:templates/zerver/integrations/github-actions.md\nzulip:templates/zerver/integrations/hubot.md\nzulip:templates/zerver/integrations/hubot_common.md\nzulip:templates/zerver/integrations/include/change-zulip-config-file.md\nzulip:templates/zerver/integrations/include/congrats.md\nzulip:templates/zerver/integrations/include/create-a-generic-bot.md\nzulip:templates/zerver/integrations/include/create-an-incoming-webhook.md\nzulip:templates/zerver/integrations/include/create-channel.md\nzulip:templates/zerver/integrations/include/download-python-bindings.md\nzulip:templates/zerver/integrations/include/event-filtering-additional-feature.md\n"
+  }
+}

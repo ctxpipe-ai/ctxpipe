@@ -1,6 +1,7 @@
-import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { existsSync, readFileSync } from "node:fs"
+import { relative, resolve } from "node:path"
 
+import type { Client } from "../constants.js"
 import { CLIENT_LABELS } from "../constants.js"
 import { applyOperations } from "../fs-operations.js"
 import { isObject } from "../mcp/json.js"
@@ -9,9 +10,15 @@ import {
   buildMemoryArtifactOperations,
   createOperationContext,
 } from "../mcp/mcp-operations.js"
-import { isInside, trustedPath } from "../system.js"
+import {
+  goesThroughSymlink,
+  isInside,
+  realTarget,
+  trustedPath,
+} from "../system.js"
 import { extractWorkspaceCwd, readStdinJson } from "./capture.js"
 import { buildMemoryHookOperations } from "./hooks.js"
+import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import {
   buildMemoryUpgradeOperations,
   findLegacyMemoryEntries,
@@ -25,7 +32,9 @@ import {
  * is: in the repository and in the home directory. In a repository that has
  * `.ai/memory`, they also apply the `memory init` upgrade and write the repo
  * capture hook of each host that has a repo 0.2.0 entry. In another
- * directory, they only remove the entries. A second run finds no 0.2.0 entry
+ * directory, they only remove the entries. In each repository that has
+ * `.ai/memory`, they also move the 0.2.0 lesson and decision records into the
+ * ADR-024 layout (see records.ts). A second run finds no 0.2.0 entry or record
  * and changes nothing.
  *
  * A home entry does not become a user-scope capture hook: such a hook writes
@@ -73,9 +82,9 @@ function repair(cwd: string): string {
   process.env.PATH = path
   const context = createOperationContext({ cwd })
   const entries = findLegacyMemoryEntries(context)
-  if (entries.length === 0) {
-    return "This setup has no 0.2.0 memory entry to repair."
-  }
+  // The 0.2.0 records move in each repository with memory, also when no
+  // 0.2.0 entry is left there (for example when a home hook runs).
+  const records = buildLegacyRecordMove(context)
   // A repo 0.2.0 entry becomes the repo capture hook of its host, and it
   // starts the `memory init` steps in a repository with memory. A home entry
   // is only removed. A file that is also a home file (the repository is the
@@ -118,6 +127,7 @@ function repair(cwd: string): string {
     ...(repairRepo ? buildMemoryArtifactOperations({ context }) : []),
     ...buildMemoryHookOperations({ clients: hosts, scope: "repo", context }),
     ...upgradeOps.filter((op) => !isRemoval(op)),
+    ...records.operations,
     // The `claude mcp remove` command first: it can fail, and then each file
     // entry stays for the retry.
     ...upgradeOps.filter((op) => op.type === "run"),
@@ -127,17 +137,15 @@ function repair(cwd: string): string {
   // through a symlink, also to a target in the repository (for example
   // .git/config) or in the home directory. This includes each file with a
   // 0.2.0 entry, also ~/.claude.json, which the `claude` CLI changes. The ops
-  // hold patterns.md (a read) and lessons-learned.md. Refuse a JSON file that
-  // does not parse too: the write would replace it with an empty object.
+  // hold patterns.md (a read), lessons-learned.md, and the moved records.
+  // Refuse a JSON file that does not parse too: the write would replace it
+  // with an empty object.
   for (const path of new Set([
     ...entryFiles,
     ...operations.flatMap((op) => ("path" in op ? [op.path] : [])),
   ])) {
     const root = isInside(context.cwd, path) ? context.cwd : context.homeDir
-    if (
-      !isInside(root, path) ||
-      realTarget(path) !== join(realpathSync(root), relative(root, path))
-    ) {
+    if (goesThroughSymlink(root, path)) {
       throw new Error(`${displayPath(path, context)} goes through a symlink`)
     }
   }
@@ -148,6 +156,24 @@ function repair(cwd: string): string {
   }
 
   applyOperations(operations)
+  return [
+    entries.length > 0
+      ? entrySummary(operations, hosts, isRemoval)
+      : records.lessons + records.decisions > 0
+        ? ""
+        : "This setup has no 0.2.0 memory entry to repair.",
+    describeRecordMove(records).moved,
+    describeRecordMove(records).kept,
+  ]
+    .filter(Boolean)
+    .join(" ")
+}
+
+function entrySummary(
+  operations: Operation[],
+  hosts: Client[],
+  isRemoval: (op: Operation) => boolean,
+): string {
   const done =
     hosts.length > 0
       ? `Removed the 0.2.0 memory entries and wrote the capture hooks of this repository for ${hosts.map((host) => CLIENT_LABELS[host]).join(", ")}.`
@@ -177,12 +203,4 @@ function assertJsonObject(path: string, context: OperationContext): void {
   if (!isObject(value)) {
     throw new Error(`${displayPath(path, context)} is not a JSON object`)
   }
-}
-
-/** The real path of `path`, also when it does not exist yet (the real path of its nearest existing parent). */
-function realTarget(path: string): string {
-  if (existsSync(path)) return realpathSync(path)
-  const parent = dirname(path)
-  if (parent === path) return path
-  return join(realTarget(parent), basename(path))
 }

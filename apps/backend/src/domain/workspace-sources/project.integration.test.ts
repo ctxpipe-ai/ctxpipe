@@ -85,6 +85,7 @@ sources:
       added: [],
       changed: [],
       removed: [],
+      renames: [],
     })
 
     const second = await repo.commit({
@@ -134,6 +135,7 @@ sources:
       removed: [],
       changed: [],
       added: [],
+      renames: [],
     })
 
     const removed = await repo.commit({ ".ctxpipe/sources.yaml": null })
@@ -227,6 +229,7 @@ sources:
       added: [],
       changed: [],
       removed: [],
+      renames: [],
     })
 
     // Change one file.

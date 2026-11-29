@@ -1,0 +1,33 @@
+{
+  "task": "zulip-t3-zulip-terminal-1662",
+  "family": "T3",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/194",
+      "aliases": ["gh:zulip-terminal#194"]
+    }
+  ],
+  "claims": [
+    "The divider was added to separate pinned streams in the stream list using a `urwid.Divider()`.",
+    "It is not actually a StreamButton and lacks its attributes, so bugs appeared after it was added; the faked `stream_name` and `stream_id` attributes in `view.py` were added to handle this.",
+    "The tests did not fail when the Divider was added, so the issue asked for new or modified tests that expect a Divider may be in the stream list.",
+    "The issue asked to ensure the Divider has the expected properties, at least the faked attributes, in tests that use them on list elements."
+  ],
+  "reference": "The issue on adding or modifying tests to expect a Divider in the stream list explains this: after pinned streams were separated by a `urwid.Divider()`, bugs appeared because the Divider masquerades as a StreamButton but lacks its attributes. The faked `stream_name` and `stream_id` attributes in `view.py` cover this, and the tests should have failed when the Divider was added, so more or modified tests were requested (github/issues/zulip/zulip-terminal/194.md).",
+  "calibration": {
+    "gold": "The issue on adding or modifying tests to expect a Divider in the stream list explains this: after pinned streams were separated by a `urwid.Divider()`, bugs appeared because the Divider masquerades as a StreamButton but lacks its attributes. The faked `stream_name` and `stream_id` attributes in `view.py` cover this, and the tests should have failed when the Divider was added, so more or modified tests were requested (github/issues/zulip/zulip-terminal/194.md).\n\n- The divider was added to separate pinned streams in the stream list using a `urwid.Divider()`.\n- It is not actually a StreamButton and lacks its attributes, so bugs appeared after it was added; the faked `stream_name` and `stream_id` attributes in `view.py` were added to handle this.\n- The tests did not fail when the Divider was added, so the issue asked for new or modified tests that expect a Divider may be in the stream list.\n- The issue asked to ensure the Divider has the expected properties, at least the faked attributes, in tests that use them on list elements.\n\nSources: https://github.com/zulip/zulip-terminal/issues/194",
+    "dump": "actually added adding after appeared asked attributes because cover divider elements ensure expect expected explains failed faked github handle issue issues lacks least masquerades modified modifying pinned properties requested separate separated should stream stream_id stream_name streambutton streams tests urwid using zulip zulip-terminal\n\nhttps://github.com/zulip/zulip-terminal/issues/194\nhttps://github.com/zulip/zulip-terminal/pull/1412\nhttps://github.com/zulip/zulip-terminal/pull/1378\nhttps://github.com/zulip/zulip-terminal/pull/1386\nhttps://github.com/zulip/zulip-terminal/pull/1428\nhttps://github.com/zulip/zulip-terminal/pull/1357\nhttps://github.com/zulip/zulip-terminal/pull/1454"
+  }
+}

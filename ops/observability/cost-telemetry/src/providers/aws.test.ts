@@ -9,10 +9,10 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import type { CostRow } from "../rows"
 import { useEnv } from "../test-env"
+import { setupFetchMocks } from "../test-msw"
 import { due, rows } from "./aws"
 
 const DAYS = ["2026-09-24", "2026-09-25", "2026-09-26"]
@@ -20,7 +20,7 @@ const FETCH_AT = new Date("2026-09-26T12:17:00.000Z")
 const CE = /https:\/\/ce\.us-east-1\.amazonaws\.com\/?$/
 const STS = /https:\/\/sts\.us-east-1\.amazonaws\.com\/?$/
 
-const server = setupServer()
+const server = setupFetchMocks()
 // The task role, as the default credential chain reads it (the env provider comes first in that chain).
 useEnv({
   AWS_ACCESS_KEY_ID: "AKIATASKROLE",
@@ -28,14 +28,14 @@ useEnv({
 })
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   setSystemTime()
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("aws rows", () => {

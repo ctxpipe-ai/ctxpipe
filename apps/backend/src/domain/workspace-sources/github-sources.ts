@@ -7,6 +7,7 @@ import {
 } from "./projection-plan.js"
 import { gitSourceScopeUrl, sourceRepositoryUrls } from "./providers/git.js"
 import { githubSourceScopeRepositories } from "./providers/github.js"
+import type { RepositoryRename } from "./repository-renames.js"
 import { checkSourcePath } from "./source-file.js"
 import { SOURCES_FOLDER_PREFIX } from "./source-tree.js"
 import { SOURCES_FILE_PATH } from "./sources-file.js"
@@ -38,6 +39,8 @@ export function githubSourceRepositories(
     /** The rows of the previous projected revision: they decide the winners. */
     previousRows?: ReadonlyArray<PreviousSourceRow>
     workspaceUrl?: string | null
+    /** The GitHub repository renames of the Workspace (CTX-1752). */
+    renames?: readonly RepositoryRename[]
   } = {},
 ): DeclaredGithubRepository[] {
   const rows = resolveSourceRows({
@@ -49,6 +52,7 @@ export function githubSourceRepositories(
         : new Map([...connectionIds].map((id) => [id, { id, type: "github" }])),
     previousRows: options.previousRows,
     workspaceUrl: options.workspaceUrl,
+    renames: options.renames,
   })
   const linked = new Set<string>()
   return linkingOrder(rows).flatMap((row) => {

@@ -1,7 +1,7 @@
 import type { ModelTier } from "../../retrieval/services/providers/providerTypes.js"
+import { WORKSPACE_CHAT_OPENCODE_CLI } from "../workspaces/workspace-chat-opencode-cli.js"
 import {
   WORKSPACE_CHAT_CREDENTIAL_PLACEHOLDER,
-  WORKSPACE_CHAT_OPENCODE_CLI,
   workspaceChatOpenCodeProvider,
 } from "../workspaces/workspace-chat-opencode-contract.js"
 import { INGEST_AGENT_USER } from "./ingest-prepare.js"

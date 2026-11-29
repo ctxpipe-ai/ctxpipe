@@ -11,6 +11,7 @@ import {
   type PlannedSourceRow,
   unmatchedSourceDetail,
 } from "../domain/workspace-sources/projection-plan.js"
+import type { RepositoryRename } from "../domain/workspace-sources/repository-renames.js"
 import { sourceProviderSchema } from "../domain/workspace-sources/sources-file.js"
 import { normalizeWorkspaceRepositoryUrl } from "../domain/workspaces/slug.js"
 import { generateObjectId } from "../lib/id.js"
@@ -68,6 +69,11 @@ export async function replaceWorkspaceSourceRows(input: {
    * conversion moves an entry of `.ctxpipe/sources.yaml` to a file.
    */
   movedFrom?: ReadonlyMap<string, string>
+  /**
+   * The GitHub repository renames of the Workspace (CTX-1752): a renamed
+   * repository keeps the pin of its old URL.
+   */
+  renames?: readonly RepositoryRename[]
 }): Promise<{
   removed: WorkspaceSourceRow[]
   changed: Array<{ before: WorkspaceSourceRow; after: PlannedSourceRow }>
@@ -108,6 +114,7 @@ export async function replaceWorkspaceSourceRows(input: {
         planned: plan,
         workspaceUrl: workspace?.url ?? null,
         movedFrom: input.movedFrom,
+        renames: input.renames,
       })
       const byKey = new Map(existing.map((row) => [row.sourceKey, row]))
       if (removed.length)

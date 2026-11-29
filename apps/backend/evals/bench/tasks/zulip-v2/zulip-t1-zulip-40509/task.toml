@@ -1,0 +1,48 @@
+schema_version = "1.4"
+artifacts = []
+
+[metadata]
+twin = "zulip-v2"
+snapshot = "2026-08-01T00:00:00Z"
+family = "T1"
+split = "dev"
+base_time = "2026-10-28T07:30:54Z"
+sources_needed = ["repo:zulip", "tracker:zulip"]
+answerable_at_t = true
+lexical_hook = true
+probe_hit = true
+repos = ["zulip/zulip"]
+gold_context = [
+  "repos/zulip/starlight_help/src/content/docs/archive-a-channel.mdx",
+  "repos/zulip/starlight_help/src/content/docs/change-the-privacy-of-a-channel.mdx",
+  "repos/zulip/starlight_help/src/content/docs/configure-who-can-subscribe.mdx",
+  "repos/zulip/starlight_help/src/content/docs/configure-who-can-unsubscribe-others.mdx",
+  "github/pulls/zulip/zulip/38596--3427153901.md",
+]
+gold_urls = [
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/archive-a-channel.mdx",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/change-the-privacy-of-a-channel.mdx",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/configure-who-can-subscribe.mdx",
+  "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/configure-who-can-unsubscribe-others.mdx",
+  "https://github.com/zulip/zulip/pull/38596",
+]
+grader = "file-set-f1"
+expected_pass_band = [0.3, 0.7]
+events = ["https://github.com/zulip/zulip/pull/40509"]
+
+[verifier]
+timeout_sec = 120.0
+environment_mode = "shared"
+network_mode = "no-network"
+
+[agent]
+timeout_sec = 900.0
+# No egress in the agent phase: run.py allows only the model gateway and the
+# MCP proxy (CTX arm). The install of Claude Code runs before this phase, with network.
+network_mode = "allowlist"
+allowed_hosts = []
+
+[environment]
+network_mode = "public"
+build_timeout_sec = 600.0
+os = "linux"

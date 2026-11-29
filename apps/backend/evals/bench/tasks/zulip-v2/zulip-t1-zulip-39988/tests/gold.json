@@ -1,0 +1,27 @@
+{
+  "task": "zulip-t1-zulip-39988",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:web/src/markdown.ts",
+    "zulip:web/third/marked/lib/marked.cjs",
+    "zulip:zerver/tests/fixtures/markdown_test_cases.json"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:web/src/markdown.ts\nzulip:web/third/marked/lib/marked.cjs\nzulip:zerver/tests/fixtures/markdown_test_cases.json\n",
+    "dump": "## Files\n\nzulip:web/src/markdown.ts\nzulip:web/third/marked/lib/marked.cjs\nzulip:zerver/tests/fixtures/markdown_test_cases.json\nzulip:web/src/about_zulip.ts\nzulip:web/src/abstract_gif_network.ts\nzulip:web/src/activity.ts\nzulip:web/src/activity_ui.ts\nzulip:web/src/add_group_members_pill.ts\nzulip:web/src/add_stream_options_popover.ts\nzulip:web/src/add_subscribers_pill.ts\nzulip:web/src/admin.ts\nzulip:web/src/alert_popup.ts\nzulip:web/src/alert_words.ts\nzulip:web/src/alert_words_ui.ts\nzulip:web/src/animate.ts\nzulip:web/src/assets.d.ts\nzulip:web/src/attachments.ts\nzulip:web/src/attachments_ui.ts\nzulip:web/src/audible_notifications.ts\nzulip:web/src/avatar.ts\nzulip:web/src/background_task.ts\nzulip:web/src/banners.ts\nzulip:web/src/base_page_params.ts\n"
+  }
+}

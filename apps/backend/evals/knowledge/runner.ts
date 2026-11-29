@@ -179,6 +179,12 @@ const armAnswerSchema = z.object({
               predicate: z.string(),
               by: z.enum(["edge", "reading"]),
               confidence: z.number(),
+              /**
+               * The time window of a stored claim (check 9). Absent in a run
+               * from before CTX-1754.
+               */
+              validFrom: z.string().nullable().optional(),
+              validTo: z.string().nullable().optional(),
             }),
           )
           .optional(),
@@ -477,6 +483,9 @@ async function ask(
       query: question.text,
       // The most that a search gives: search recall@50 reads all of it.
       limit: 50,
+      ...(question.updatedAfter
+        ? { updatedAfter: new Date(question.updatedAfter) }
+        : {}),
     })
     const latencyMs = performance.now() - started
     quiet.after()
@@ -533,15 +542,16 @@ async function ask(
         .filter((ref) => target.hubs.has(ref)),
       ...(ranking.claims
         ? {
-            claims: ranking.claims.map(
-              ({ from, to, predicate, by, confidence }) => ({
-                from,
-                to,
-                predicate,
-                by,
-                confidence,
-              }),
-            ),
+            claims: ranking.claims.map((claim) => ({
+              from: claim.from,
+              to: claim.to,
+              predicate: claim.predicate,
+              by: claim.by,
+              confidence: claim.confidence,
+              ...(claim.by === "edge"
+                ? { validFrom: claim.validFrom, validTo: claim.validTo }
+                : {}),
+            })),
           }
         : {}),
       ...(ranking.partialReason

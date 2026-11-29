@@ -105,7 +105,7 @@ Customer-facing documentation lives in [`apps/docs/content/docs/`](apps/docs/con
 
 Every adversarial review of a diff is three axes — **Standards**, **Spec**, and **Simplicity** — and Security when triggered. `factory check` runs these critics ([`code-review`](.agents/skills/code-review/SKILL.md)) and stores verdicts for the merge gate. Do not start review sub-agents or run `/code-review` by hand, and never review spec-only. Simplicity names the job, the thinnest machine, and leftover machinery; spec-match is not a defense ([`simplicity-audit`](.agents/skills/simplicity-audit/SKILL.md)).
 
-Fix or dispute each finding. A hold ends when a later review no longer raises the finding (Security too). Ask the human only about an escalated finding that you do not fix: the lead puts a CTO dismissal in the PR's `## Decisions` list; an accepted Security risk is `factory risk propose`. Never write, approve or merge a register entry yourself, or open a PR or edit a ticket, AGENTS.md, an ADR or a skill to avoid a finding. The CTO changes rules.
+Fix or dispute each finding. A hold ends when a later review no longer raises the finding (Security too). Ask the human only about an escalated finding that you do not fix: the lead puts a CTO dismissal in the PR's `## Decisions` list; an accepted Security risk is `factory risk propose`. Never open a PR or edit a ticket, AGENTS.md, an ADR or a skill to avoid a finding. The CTO changes rules.
 
 ## Architecture decisions & ADRs
 
@@ -189,7 +189,7 @@ Test through the module's public interface with its real collaborators. Fake the
 ## Package releases
 
 - Changes that should ship in **`@ctxpipe/aws-cdk`** must include a new `.changeset/*.md` file created with `pnpm changeset` (patch/minor/major + short summary).
-- Every PR carries a changeset; an internal change gets an empty one ([ADR-020](.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), item 5).
+- Every PR carries a changeset; an internal change gets an empty one. A non-empty one starts its summary with `feature: `, `improvement: ` or `fix: ` ([ADR-020](.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), items 5 and 7).
 - Releases use [Changesets](https://github.com/changesets/changesets): merge to `main` opens a **version packages** PR via `.github/workflows/deploy.yaml`; merging that PR publishes to npm.
-- `packages/aws-cdk/src/pinned-service-image-tag.ts` is generated during `@ctxpipe/aws-cdk` build by `scripts/release/stamp-aws-cdk-image-tag.mjs` (`IMAGE_TAG`/`GITHUB_SHA`, fallback to latest known `main` SHA via git refs, then `latest`).
+- `packages/aws-cdk/src/pinned-service-image-tag.ts` is generated during `@ctxpipe/aws-cdk` build by `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.

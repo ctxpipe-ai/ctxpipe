@@ -52,7 +52,7 @@ function listenForWorkspaceHttp() {
 
 describe("ensureWorkspaceRouteData", () => {
   beforeAll(() => {
-    server.listen({ onUnhandledRequest: "error" })
+    server.listen({ onUnhandledFrame: "error" })
     restoreFetch = installRelativeFetch()
   })
   afterEach(() => {

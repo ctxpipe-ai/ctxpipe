@@ -2,7 +2,15 @@
   "tiers": {
     "smoke": {
       "splits": ["dev"],
-      "tasks": null,
+      "tasks": [
+        "zulip-t1-python-zulip-api-938",
+        "zulip-t1-zulip-39902",
+        "zulip-t1-zulip-40028",
+        "zulip-t1-zulip-40037",
+        "zulip-t1-zulip-40373",
+        "zulip-t1-zulip-desktop-1544",
+        "zulip-t10a-zulip-40046"
+      ],
       "size": 20,
       "arms": ["ctx"],
       "models": ["haiku"],
