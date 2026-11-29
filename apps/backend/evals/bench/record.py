@@ -86,7 +86,10 @@ def panel_judgment(task_dir, facts):
         command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
         command += ["--cap-usd", str(PANEL_CAP_USD)]
         done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
-        return read_json(out) if done.returncode == 0 else {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:]}
+        if done.returncode == 0:
+            return read_json(out)
+        # Exit code 4: a Claude answer of the panel did not use the BYOK key (`taskset.ts`).
+        return {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:], "notByok": done.returncode == 4}
 
 
 def read_trial_json(path):
@@ -108,7 +111,7 @@ def read_trial_json(path):
     return value if isinstance(value, dict) else {}
 
 
-def byok_check(generations, model_id, *, api=None, token=None, wait_seconds=120):
+def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, wait_seconds=120):
     """The BYOK check of a run: each Claude generation must come from Anthropic with the Anthropic key of the account.
 
     The CTO requires that each Claude call of OrgBench uses the Anthropic key
@@ -117,7 +120,9 @@ def byok_check(generations, model_id, *, api=None, token=None, wait_seconds=120)
     (`generations` of spend.json). This reads the generation record of each
     id from OpenRouter (`GET /api/v1/generation`): its `provider_name` and
     `is_byok`. A record can come up to a minute after the answer. An id with
-    no record after `wait_seconds` is not shown to be BYOK, so it fails too.
+    no record after `wait_seconds` (also after a 429, a 5xx or a connection
+    error), and an answer with no generation id (`unidentified`), are not
+    shown to be BYOK, so they fail too.
     Returns None for a model that is not Claude, or a model host that is not
     OpenRouter; else the count of generations and the failures.
     """
@@ -139,9 +144,12 @@ def byok_check(generations, model_id, *, api=None, token=None, wait_seconds=120)
                 with urllib.request.urlopen(request, timeout=30) as response:
                     data = json.load(response)["data"]
             except urllib.error.HTTPError as error:
-                if error.code == 404:
+                # No record yet (404), or a limit or an error of OpenRouter: try again until the deadline.
+                if error.code == 404 or error.code == 429 or error.code >= 500:
                     continue
                 raise
+            except (urllib.error.URLError, TimeoutError):
+                continue
             found[g] = {"provider": data.get("provider_name"), "byok": data.get("is_byok")}
             pending.remove(g)
         if not pending or time.time() > deadline:
@@ -149,6 +157,8 @@ def byok_check(generations, model_id, *, api=None, token=None, wait_seconds=120)
         time.sleep(5)
     failed += [{"id": g, **r} for g, r in found.items() if r["provider"] != "Anthropic" or r["byok"] is not True]
     failed += [{"id": g, "provider": None, "byok": None, "reason": "no generation record"} for g in pending]
+    if unidentified:
+        failed.append({"id": None, "provider": None, "byok": None, "reason": f"{unidentified} answers with no generation id"})
     return {"generations": len(generations), "checked": len(found), "notByok": failed}
 
 
@@ -494,7 +504,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "facts": facts.get("facts"),
         # The claims rubric of the judge panel (T3, T4): the score of each
         # claim, and the spend of the judgment.
-        "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error")},
+        "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error"), "notByok": panel.get("notByok", False)},
         "panelCostUsd": panel and panel.get("spentUsd", 0),
         "tokens": {
             "input": usage.get("input_tokens", 0),
@@ -508,6 +518,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "gatewayRefused": gateway.get("refused"),
         # The OpenRouter generation of each answer (the BYOK check of run.py).
         "generations": gateway.get("generations", []),
+        "unidentifiedAnswers": gateway.get("unidentified", 0),
         # Claude Code tool search: the tool `ToolSearch` is in the tools of the
         # session (the init event), and the MCP tools are deferred.
         "toolSearch": "ToolSearch" in init_tools,

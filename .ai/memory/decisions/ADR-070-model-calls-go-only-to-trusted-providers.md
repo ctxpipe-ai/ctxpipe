@@ -1,6 +1,10 @@
 # ADR-070: Each hosted model call goes only to a trusted provider, with ZDR
 
-**Status:** Accepted (the CTO, 2026-11-20) | **Date:** 2026-11-21 | **Tags:** models, openrouter, privacy, zdr, hosted, self-host
+**Status:** Accepted (the CTO, 2026-11-20; amended 2026-11-29) | **Date:** 2026-11-21 | **Tags:** models, openrouter, privacy, zdr, hosted, self-host
+
+## Amendment (2026-11-29): Claude calls of the eval tools use the Anthropic BYOK key
+
+The CTO requires that each Claude call of an eval uses the Anthropic key of the account in OpenRouter (BYOK). The Anthropic key of the account is exclusive, so OpenRouter refuses a Claude call that the allowlist of production (no `anthropic`) sends elsewhere. Thus a Claude call of `askJson` (`evals/knowledge/chat.ts`: the drafters, the judge panels, the probe and the judge of OrgBench, and the panels of the knowledge evals) goes only to Anthropic (`order: ["anthropic"]`, `allow_fallbacks: false`, `data_collection: "deny"`), with no `zdr` filter, because OpenRouter lists no ZDR endpoint of Anthropic. The call runs under the terms of the account with Anthropic. `askJson` fails a Claude answer that did not come from Anthropic with the BYOK key. The model gateway of an OrgBench run sends Claude Code the same way ([ADR-075](ADR-075-orgbench-org-scale-agent-benchmark.md), revision of 2026-11-29). Each other model of the eval tools, and each call of the backend, keeps the provider block of decision 1. The allowlist of production does not change.
 
 ## Context
 

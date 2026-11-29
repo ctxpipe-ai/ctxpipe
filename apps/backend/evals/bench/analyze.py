@@ -34,8 +34,11 @@ BASELINE = "b1plus"
 # The kept build of a generation, and the diagnostic arm: the kept build with
 # Claude Code tool search off. Each candidate build is `ctx:c1`, `ctx:c2`, ...
 KEPT, NO_TOOL_SEARCH = "ctx:kept", "ctx:kept-no-tool-search"
-# The candidates of a generation that go to the holdout confirmation.
-HOLDOUT_CANDIDATES = 2
+
+
+def build_of(arm):
+    """The build that a CTX arm reads: `kept` for the kept arm, the diagnostic arm and the arm `ctx` of a run with no generation, else the name of the candidate."""
+    return "kept" if arm in ("ctx", KEPT, NO_TOOL_SEARCH) else arm.split(":")[1]
 
 
 def failure_class(run, arm):
@@ -204,11 +207,11 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
     """
     rows = []
     for arm in sorted(a for a in by_arm if a.startswith("ctx:") and a != KEPT):
-        name = arm.split(":")[1]
+        name = build_of(arm)
         runs = by_arm[arm]
         mcp_calls = sum(r["mcpCalls"] for r in runs)
         rule = keep_rule(runs, by_arm[KEPT], tasks_meta, rules, name in l0_wins)
-        build = (builds or {}).get(name, (builds or {}).get("kept") if arm == NO_TOOL_SEARCH else None) or {}
+        build = (builds or {}).get(name, {})
         rows.append({
             "arm": arm,
             "ref": build.get("ref"),
@@ -223,7 +226,8 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
         })
     order = {"keep": 0, "inconclusive": 1}
     ranked = sorted((r for r in rows if r["verdict"] in order), key=lambda r: (order[r["verdict"]], -(r["keep"]["guards"][0]["delta"] or 0)))
-    return {"rows": rows, "top": [r["arm"] for r in ranked[:HOLDOUT_CANDIDATES]]}
+    # The top two go to the holdout confirmation.
+    return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
 
 
 def sentinel_drift(runs, rules):

@@ -27,24 +27,31 @@ const replySchema = z.object({
  * model goes only to Anthropic, with the Anthropic key of the account in
  * OpenRouter (BYOK): the CTO requires that each Claude call of an eval uses
  * that key ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md),
- * revision of 2026-11-29). The allowlist of production does not hold
- * Anthropic, and OpenRouter lists no ZDR endpoint of Anthropic, so this
- * block has no `zdr` and no allowlist; it keeps `data_collection: "deny"`.
+ * revision of 2026-11-29; ADR-070, the exception of the eval tools). The
+ * allowlist of production does not hold Anthropic, and OpenRouter lists no
+ * ZDR endpoint of Anthropic, so this block has no `zdr` and no allowlist;
+ * it keeps `data_collection: "deny"`. It has the shape of the route of the
+ * model gateway of OrgBench (`order` with no fallback).
  * Each other model gets the provider block of ADR-070.
  */
-function evalProvider(model: string): Record<string, unknown> {
-  return openRouterModelId(model).startsWith("anthropic/")
-    ? {
-        data_collection: "deny",
-        only: ["anthropic"],
-        order: ["anthropic"],
-        allow_fallbacks: false,
-      }
+function evalProvider(model: string):
+  | ReturnType<typeof openRouterProvider>
+  | {
+      data_collection: "deny"
+      order: ["anthropic"]
+      allow_fallbacks: false
+    } {
+  return isClaude(model)
+    ? { data_collection: "deny", order: ["anthropic"], allow_fallbacks: false }
     : openRouterProvider()
 }
 
+/** A Claude model of OpenRouter (`anthropic/…`). */
+const isClaude = (model: string) =>
+  openRouterModelId(model).startsWith("anthropic/")
+
 /** A Claude call of the eval tools did not use the Anthropic key of the account (BYOK). */
-class NotByokError extends Error {}
+export class NotByokError extends Error {}
 
 /**
  * The model answered, but not in the schema. A caller can drop that one
@@ -310,7 +317,7 @@ export async function askJson<T>(input: {
     )
   const reply = replySchema.safeParse(await response.json())
   if (
-    openRouterModelId(input.model).startsWith("anthropic/") &&
+    isClaude(input.model) &&
     (reply.data?.provider !== "Anthropic" || reply.data.usage?.is_byok !== true)
   )
     throw new NotByokError(

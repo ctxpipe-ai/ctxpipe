@@ -1726,7 +1726,6 @@ describe("the judge panel", () => {
     expect(providers).toEqual([
       {
         data_collection: "deny",
-        only: ["anthropic"],
         order: ["anthropic"],
         allow_fallbacks: false,
       },

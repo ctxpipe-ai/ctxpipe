@@ -37,8 +37,8 @@ configs:
       # response of 200 has no full usage (an error with no usage costs
       # nothing). One request at a time, so the spend can never go
       # over the budget. /out/spend.json holds the spend after each request,
-      # and the generation id of each answer (OpenRouter `X-Generation-Id`,
-      # for the BYOK check of run.py).
+      # the generation id of each answer (OpenRouter `X-Generation-Id`, for
+      # the BYOK check of run.py), and the count of answers with no id.
       # A Claude request goes only to Anthropic, where OpenRouter uses the
       # Anthropic key of the account (BYOK): with no provider preference,
       # OpenRouter spreads Claude over Anthropic, Bedrock and Vertex.
@@ -68,7 +68,7 @@ configs:
       DROP = {"host", "connection", "content-length", "transfer-encoding", "accept-encoding", "x-api-key", "authorization", "anthropic-beta"}
       lock = threading.Lock()
       ROUTE = {"order": ["anthropic"], "allow_fallbacks": False} if MODEL.startswith("anthropic/") else None
-      spend = {"usd": 0.0, "requests": 0, "refused": 0, "generations": []}
+      spend = {"usd": 0.0, "requests": 0, "refused": 0, "generations": [], "unidentified": 0}
 
 
       def rates(prompt_tokens):
@@ -203,8 +203,11 @@ configs:
               upstream.request("POST", UPSTREAM.path.rstrip("/") + self.path, body, headers)
               response = upstream.getresponse()
               # Only an answer has a generation record; a refused route has none.
-              if response.status == 200 and (generation := response.getheader("x-generation-id")):
-                  spend["generations"].append(generation)
+              if response.status == 200:
+                  if generation := response.getheader("x-generation-id"):
+                      spend["generations"].append(generation)
+                  else:
+                      spend["unidentified"] += 1
               self.to_client(self.send_response, response.status)
               for k, v in response.getheaders():
                   if k.lower() not in {"connection", "content-length", "transfer-encoding"}:

@@ -44,7 +44,7 @@ from pathlib import Path
 
 import corpus
 import tiers
-from analyze import KEPT, NO_TOOL_SEARCH, analyze, write_report
+from analyze import KEPT, NO_TOOL_SEARCH, analyze, build_of, write_report
 from record import (
     PANEL_CAP_USD,
     PANEL_GRADERS,
@@ -63,8 +63,6 @@ CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
 # production, and more agents overload it.
 MAX_AGENTS = 4
-# The port of the first build of a generation on the bench stack; each next build takes the next port.
-BUILD_PORT = 3670
 
 
 # Harbor gives the instruction to the agent as one environment value, and
@@ -198,7 +196,7 @@ def harbor_env(args, config, arm, model, run_id, endpoint):
     if arm["mcp"]:
         env.update(
             MCP_PROXY_UPSTREAM=endpoint["url"],
-            MCP_PROXY_KEY=os.environ[endpoint["keyVar"]],
+            MCP_PROXY_KEY=os.environ["CTXPIPE_API_KEY"],
             MCP_PROXY_CONVERSATION_ID=run_id,
             MCP_PROXY_TOOLS=",".join(arm["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
@@ -250,8 +248,9 @@ def start_builds(builds):
     endpoints = {}
     for index, (name, ref) in enumerate(builds.items()):
         checkout = stack("checkout", ref)
-        started = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(BUILD_PORT + index)))
-        endpoints[name] = {"url": started["mcpUrl"], "keyVar": "CTXPIPE_API_KEY", "telemetry": started["telemetryEnv"], "ref": ref, "sha": Path(checkout).name}
+        # The first build of a generation takes port 3670, each next one the next port.
+        started = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
+        endpoints[name] = {"url": started["mcpUrl"], "telemetry": started["telemetryEnv"], "ref": ref, "sha": Path(checkout).name}
         print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {started['mcpUrl']} (spans {started['telemetryEnv']})", flush=True)
     return endpoints
 
@@ -314,7 +313,7 @@ def main():
         # same hydrated store (README.md, "Generations").
         if "ctx" not in arms:
             raise SystemExit("--candidate needs the arm ctx")
-        builds = {KEPT.split(":")[1]: args.kept} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
+        builds = {build_of(KEPT): args.kept} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
         ctx_arms = [f"ctx:{name}" for name in builds] + ([NO_TOOL_SEARCH] if args.no_tool_search_arm else [])
         arms = [a for a in arms if a != "ctx"] + ctx_arms
     elif args.no_tool_search_arm:
@@ -356,15 +355,22 @@ def main():
     spent = sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
         float(path.read_text()) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
     )
-    endpoints = {"kept": {"url": args.mcp_url, "keyVar": "CTXPIPE_API_KEY", "telemetry": args.telemetry_env}}
+    # A run that did not use the BYOK key stopped its batch: the folder cannot go on.
+    if failed := [r["runId"] for r in runs if (r.get("byok") or {}).get("notByok")]:
+        raise SystemExit(f"{len(failed)} runs of {args.out} did not use the Anthropic BYOK key (for example {failed[0]}): start a new run folder after the fix")
+    endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
-    state = {"spent": spent, "reserved": 0.0, "running": 0, "stop": None, "status": 0, "corpus": None, "byok": [0, 0]}
+    state = {"spent": spent, "reserved": 0.0, "running": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0}
 
     def append(run):
         with lock:
             runs.append(run)
             with runs_path.open("a") as f:
                 f.write(json.dumps(run) + "\n")
+
+    def stop_at_cap(reserve):
+        state["stop"] = f"stop: ${state['spent']:.3f} spent, the next run can cost ${reserve:.2f}, cap ${cap_usd}"
+        state["status"] = state["status"] or 3
 
     def admit(reserve):
         """Wait for an agent slot and for the cap: the spend, the reserves of the runs in flight and `reserve`."""
@@ -377,14 +383,28 @@ def main():
                     state["reserved"] += reserve
                     return True
                 if state["running"] == 0:
-                    state["stop"] = f"stop: ${state['spent']:.3f} spent, the next run can cost ${reserve:.2f}, cap ${cap_usd}"
-                    state["status"] = state["status"] or 3
+                    stop_at_cap(reserve)
                     return False
                 lock.wait()
 
-    def release(reserve, cost):
+    def renew(reserve):
+        """The reserve of the next attempt of a run, which keeps its agent slot: wait only for the cap."""
         with lock:
-            state["running"] -= 1
+            while True:
+                if state["stop"]:
+                    return False
+                if state["spent"] + state["reserved"] + reserve <= cap_usd:
+                    state["reserved"] += reserve
+                    return True
+                # Only this run is in flight: no other run frees a reserve.
+                if state["running"] == 1:
+                    stop_at_cap(reserve)
+                    return False
+                lock.wait()
+
+    def settle(reserve, cost):
+        """The end of an attempt: its cost replaces its reserve; the run keeps its slot."""
+        with lock:
             state["reserved"] -= reserve
             state["spent"] += cost
             lock.notify_all()
@@ -397,10 +417,10 @@ def main():
             return state["corpus"]
 
     def run_job(job, reserve):
-        """The attempts of one run; the slot of the first attempt is admitted already.
+        """The attempts of one run, in the agent slot that `admit` gave it.
 
-        When an attempt fails in the runner itself, its slot keeps its full
-        reserve as spend, and the batch stops.
+        When an attempt fails in the runner itself, it keeps its full reserve
+        as spend, and the batch stops.
         """
         held = [reserve]
         try:
@@ -412,19 +432,23 @@ def main():
             raise
         finally:
             if held[0]:
-                release(held[0], held[0])
+                settle(held[0], held[0])
+            with lock:
+                state["running"] -= 1
+                lock.notify_all()
 
     def attempts(job, reserve, held):
         model_name, model, arm_name, task, trial, cached, cache_path = job
         base = arm_name.split(":")[0]
         arm = config["arms"][base]
-        endpoint = endpoints["kept" if arm_name in ("ctx", KEPT, NO_TOOL_SEARCH) else arm_name.split(":")[1]] if arm["mcp"] else None
+        endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
+        key = os.environ.get("CTXPIPE_API_KEY") if arm["mcp"] else None
         task_dir = args.tasks_dir / task
         files = corpus_dir() if arm["mountCorpus"] or arm["goldContext"] else None
         run = None
         for attempt in range(1, 4):
             if attempt > 1:
-                if not admit(reserve):
+                if not renew(reserve):
                     return
                 held[0] = reserve
             run_id = f"bench-{model_name}-{arm_name.replace(':', '-')}-{task}-t{trial}-{int(time.time())}"
@@ -436,7 +460,7 @@ def main():
             snapshot = {}
             if arm["mcp"]:
                 (args.out / "mcp" / run_id).mkdir(parents=True)
-                snapshot["before"] = workspace_snapshot(endpoint["url"], os.environ[endpoint["keyVar"]], twin["ctxOrg"], twin["ctxWorkspace"])
+                snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
             started = time.time()
             print(f"run {run_id}", flush=True)
             # Agents at a time write their Harbor output to a log of each run.
@@ -449,7 +473,7 @@ def main():
                 )
             ended = time.time()
             if arm["mcp"]:
-                snapshot["after"] = workspace_snapshot(endpoint["url"], os.environ[endpoint["keyVar"]], twin["ctxOrg"], twin["ctxWorkspace"])
+                snapshot["after"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
             run = record_run(
                 out=args.out, run_id=run_id, model=model_name, arm=arm_name, task=task, trial=trial,
                 attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"],
@@ -457,23 +481,29 @@ def main():
                 org_slug=twin["ctxOrg"], task_dir=task_dir, snapshot=snapshot,
             )
             # Each Claude generation of the run must use the Anthropic key of
-            # the account (BYOK); the judge panel checks its own calls.
-            run["byok"] = byok_check(run["generations"], model["id"])
-            panel_error = (run.get("panel") or {}).get("error") or ""
-            not_byok = (run["byok"] or {}).get("notByok", []) + ([{"panel": "the judge panel answered without BYOK"}] if "BYOK" in panel_error else [])
+            # the account (BYOK). The judge panel checks its own calls, and
+            # its judgment fails with exit code 4 when one did not (`taskset.ts judge`).
+            run["byok"] = byok_check(run["generations"], model["id"], unidentified=run["unidentifiedAnswers"])
+            if (run.get("panel") or {}).get("notByok") and run["byok"] is not None:
+                run["byok"]["notByok"].append({"reason": "the judge panel got a Claude answer that did not use the BYOK key"})
+            not_byok = (run["byok"] or {}).get("notByok", [])
+            if not_byok:
+                # The run counts in no report: its spend did not use the BYOK key.
+                run["valid"] = False
+                run["invalidReasons"].append(f"BYOK: {len(not_byok)} Claude answers did not use the Anthropic key of the account")
             if base == "b1plus" and task in sentinel:
                 run["sentinel"] = True
                 run["cachedScore"] = cached["score"] if cached else None
             append(run)
             cost = run_cost(run)
             held[0] = 0
-            release(reserve, cost)
+            settle(reserve, cost)
             with lock:
                 if run["byok"]:
-                    state["byok"][0] += run["byok"]["generations"]
-                    state["byok"][1] += run["byok"]["checked"]
+                    state["generations"] += run["byok"]["generations"]
+                    state["checked"] += run["byok"]["checked"]
                 if not_byok:
-                    state["stop"] = f"BYOK check failed: {len(not_byok)} Claude generations of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
+                    state["stop"] = f"BYOK check failed: {len(not_byok)} Claude answers of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
                     state["status"] = 4
                 spent_now = state["spent"]
             # A tier with aggregate results only prints no score of a task.
@@ -483,18 +513,24 @@ def main():
                 break
             with lock:
                 state["status"] = state["status"] or 1
-        if cache_path and run and run["errorClass"] is None and not not_byok:
+        if cache_path and run and run["errorClass"] is None and run["valid"]:
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(run))
 
     try:
         if builds:
             endpoints = start_builds(builds)
-        (args.out / "invocation.json").write_text(json.dumps({
+        invocation = args.out / "invocation.json"
+        builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
+        new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"]} for name, e in endpoints.items()} if builds else None
+        # A record names its build only by its arm: a folder keeps the builds of its first invocation.
+        if runs and invocation.is_file() and builds_of(json.loads(invocation.read_text()).get("builds")) != builds_of(new_builds):
+            raise SystemExit(f"{args.out} holds the runs of other builds (invocation.json): give the same --kept and --candidate commits, or start a new run folder")
+        invocation.write_text(json.dumps({
             "twin": args.twin, "tasksDir": str(args.tasks_dir), "tier": args.tier, "aggregateOnly": aggregate_only,
             "repos": repos, "corpus": corpus.snapshot(twin, args.repos), "mcpUrl": endpoints["kept"]["url"], "telemetryEnv": endpoints["kept"]["telemetry"],
             # The builds of a generation: each name with its ref, SHA, MCP and span environment.
-            "builds": {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"]} for name, e in endpoints.items()} if builds else None,
+            "builds": new_builds,
             "surface": smoke and smoke.surface["hash"],
         }, indent=2))
         def jobs():
@@ -562,8 +598,8 @@ def main():
                 subprocess.run([str(BENCH / "stack.sh"), "backend", "stop", "--name", name], check=False)
         if runs:
             print(write_report(args.out))
-        if state["byok"][0]:
-            print(f"BYOK check: {state['byok'][1]} of {state['byok'][0]} Claude generations read from OpenRouter, {'none failed' if state['status'] != 4 else 'a failure stopped the batch'}.")
+        if state["generations"]:
+            print(f"BYOK check: {state['checked']} of {state['generations']} Claude generations read from OpenRouter, {'none failed' if state['status'] != 4 else 'a failure stopped the batch'}.")
 
 
 if __name__ == "__main__":

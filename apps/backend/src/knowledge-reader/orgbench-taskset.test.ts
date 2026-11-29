@@ -327,7 +327,9 @@ describe("the claims rubric of the judge panel", () => {
       return HttpResponse.json({
         choices: [{ message: { content: JSON.stringify({ claims }) } }],
         ...openRouterRoute(body.model, { cost: 0.001 }),
-        ...(claudeRoute && body.model.startsWith("anthropic/") ? claudeRoute : {}),
+        ...(claudeRoute && body.model.startsWith("anthropic/")
+          ? claudeRoute
+          : {}),
       })
     }),
   )
@@ -377,16 +379,23 @@ describe("the claims rubric of the judge panel", () => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")
     const judge = () =>
-      judgeClaims({ question: "Why?", claims: ["A fact."], answer: "It is so." })
+      judgeClaims({
+        question: "Why?",
+        claims: ["A fact."],
+        answer: "It is so.",
+      })
     providers.length = 0
     await judge()
-    expect(providers.find((p) => p.model.startsWith("anthropic/"))?.provider).toEqual({
+    expect(
+      providers.find((p) => p.model.startsWith("anthropic/"))?.provider,
+    ).toEqual({
       data_collection: "deny",
-      only: ["anthropic"],
       order: ["anthropic"],
       allow_fallbacks: false,
     })
-    expect(providers.find((p) => p.model.startsWith("openai/"))?.provider).toEqual({
+    expect(
+      providers.find((p) => p.model.startsWith("openai/"))?.provider,
+    ).toEqual({
       data_collection: "deny",
       zdr: true,
       only: ["azure", "google-vertex"],
@@ -394,7 +403,9 @@ describe("the claims rubric of the judge panel", () => {
     try {
       // The account key of OpenRouter answered, or another provider.
       claudeRoute = { provider: "Anthropic", usage: { is_byok: false } }
-      await expect(judge()).rejects.toThrow(/without the Anthropic key of the account \(BYOK\)/)
+      await expect(judge()).rejects.toThrow(
+        /without the Anthropic key of the account \(BYOK\)/,
+      )
       claudeRoute = { provider: "Google", usage: { is_byok: true } }
       await expect(judge()).rejects.toThrow(/answered from Google/)
     } finally {

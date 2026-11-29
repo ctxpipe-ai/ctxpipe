@@ -893,7 +893,6 @@ describe("the drafter", () => {
       // OpenRouter lists no ZDR endpoint of Anthropic (ADR-075, 2026-11-29).
       expect(body.provider).toEqual({
         data_collection: "deny",
-        only: ["anthropic"],
         order: ["anthropic"],
         allow_fallbacks: false,
       })

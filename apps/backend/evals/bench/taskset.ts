@@ -35,6 +35,7 @@ import {
   buildConverter,
   dataBlock,
   modelProviderProblem,
+  NotByokError,
   OutOfSchemaError,
 } from "../knowledge/chat.js"
 import { planSchema } from "../knowledge/corpus.js"
@@ -1566,6 +1567,11 @@ export async function orgbenchTasks(argv: string[]): Promise<number> {
       throw new SetupError("Use orgbench draft, label, probe, build or judge.")
     return await run({ ...values, out: values.out, capUsd })
   } catch (error) {
+    // The recorder of a run reads exit code 4 (record.py, `panel_judgment`).
+    if (error instanceof NotByokError) {
+      process.stderr.write(`${error.message}\n`)
+      return 4
+    }
     if (!(error instanceof SetupError)) throw error
     process.stderr.write(
       `${error.message} See apps/backend/evals/bench/README.md.\n`,

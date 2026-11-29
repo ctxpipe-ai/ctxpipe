@@ -1,6 +1,6 @@
 import { execFile, execFileSync } from "node:child_process"
-import { createServer } from "node:http"
 import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:http"
 import type { AddressInfo } from "node:net"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
@@ -23,9 +23,11 @@ type Generation = { provider_name: string; is_byok: boolean }
 async function byokCheck(
   records: Record<string, Generation>,
   ids: string[],
-  model = "anthropic/claude-haiku-5-5",
+  { model = "anthropic/claude-haiku-5-5", unidentified = 0 } = {},
 ) {
   const asked: string[] = []
+  // A node:http stand-in, not msw: the client is a python3 child process,
+  // which msw cannot see.
   const server = createServer((request, response) => {
     const url = new URL(request.url ?? "", "http://stand-in")
     const id = url.searchParams.get("id") ?? ""
@@ -41,11 +43,12 @@ async function byokCheck(
   try {
     const { stdout } = await promisify(execFile)("python3", [
       "-c",
-      "import json, sys; sys.path.insert(0, sys.argv[1]); import record; print(json.dumps(record.byok_check(json.loads(sys.argv[2]), sys.argv[3], api=sys.argv[4], token='model-key', wait_seconds=0)))",
+      "import json, sys; sys.path.insert(0, sys.argv[1]); import record; print(json.dumps(record.byok_check(json.loads(sys.argv[2]), sys.argv[3], unidentified=int(sys.argv[5]), api=sys.argv[4], token='model-key', wait_seconds=0)))",
       BENCH,
       JSON.stringify(ids),
       model,
       `http://127.0.0.1:${port}/api/v1/generation`,
+      String(unidentified),
     ])
     return { result: JSON.parse(stdout), asked }
   } finally {
@@ -97,8 +100,24 @@ describe("the BYOK check of a run", () => {
     ])
   })
 
+  it("fails a run whose gateway had an answer with no generation id", async () => {
+    const { result } = await byokCheck({ "gen-1-a": byok }, ["gen-1-a"], {
+      unidentified: 2,
+    })
+    expect(result.notByok).toEqual([
+      {
+        id: null,
+        provider: null,
+        byok: null,
+        reason: "2 answers with no generation id",
+      },
+    ])
+  })
+
   it("does not check a model that is not Claude", async () => {
-    const { result, asked } = await byokCheck({}, ["gen-1-a"], "openai/gpt-6")
+    const { result, asked } = await byokCheck({}, ["gen-1-a"], {
+      model: "openai/gpt-6",
+    })
     expect(result).toBeNull()
     expect(asked).toEqual([])
   })
@@ -107,7 +126,12 @@ describe("the BYOK check of a run", () => {
 const python = (code: string, ...args: string[]) =>
   execFileSync(
     "python3",
-    ["-c", `import json, sys; sys.path.insert(0, sys.argv[1]); ${code}`, BENCH, ...args],
+    [
+      "-c",
+      `import json, sys; sys.path.insert(0, sys.argv[1]); ${code}`,
+      BENCH,
+      ...args,
+    ],
     { encoding: "utf8" },
   )
 
@@ -200,10 +224,15 @@ describe("a generation", () => {
     writeFileSync(
       join(dir, "runs.jsonl"),
       arms
-        .flatMap((arm) => ids.map((task, i) => JSON.stringify(run(arm, task, i))))
+        .flatMap((arm) =>
+          ids.map((task, i) => JSON.stringify(run(arm, task, i))),
+        )
         .join("\n"),
     )
-    python("import analyze; from pathlib import Path; analyze.write_report(Path(sys.argv[2]))", dir)
+    python(
+      "import analyze; from pathlib import Path; analyze.write_report(Path(sys.argv[2]))",
+      dir,
+    )
     const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
     const generation = report.groups[0].generation
     const rows = Object.fromEntries(
@@ -225,7 +254,9 @@ describe("a generation", () => {
       ref: "origin/main",
       verdict: "diagnostic",
     })
-    expect(report.groups[0].arms["ctx:kept-no-tool-search"].toolSearchRuns).toBe(0)
+    expect(
+      report.groups[0].arms["ctx:kept-no-tool-search"].toolSearchRuns,
+    ).toBe(0)
     expect(report.groups[0].arms["ctx:kept"].toolSearchRuns).toBe(12)
     expect(generation.top).toEqual(["ctx:c1", "ctx:c3"])
     const markdown = readFileSync(join(dir, "report.md"), "utf8")
