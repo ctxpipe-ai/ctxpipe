@@ -204,6 +204,11 @@ export type FileVersionRows = DocumentRows & {
 export type StoredFileVersion = {
   status: "active" | "failed"
   kind: string
+  /**
+   * The count of the chunks of the file version. The term weights of the
+   * search add it up over the tree view (CTX-1773).
+   */
+  chunks: number
   observedAt: Date
   /** The times that the file states (`FileDocument`). */
   createdAt: Date | null
@@ -803,6 +808,7 @@ async function deleteVersions(
 type StoredVersionRecord = FileVersionKey & {
   status: "active" | "failed"
   kind: string
+  chunks: number
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -819,7 +825,7 @@ async function findFileVersions(
     for (const row of await select<StoredVersionRecord>(
       client,
       scope,
-      `SELECT doc_key AS docKey, version, status, kind,
+      `SELECT doc_key AS docKey, version, status, kind, chunks,
          observed_at AS observedAt, created_at AS createdAt,
          updated_at AS updatedAt, expires_at AS expiresAt
        FROM documents
@@ -830,6 +836,7 @@ async function findFileVersions(
       found.set(fileVersionId(row), {
         status: row.status,
         kind: row.kind,
+        chunks: row.chunks,
         observedAt: new Date(row.observedAt),
         createdAt: toDate(row.createdAt),
         updatedAt: toDate(row.updatedAt),
@@ -905,6 +912,7 @@ type TableRows = {
     source: string
     summary: string
     mime: string
+    chunks: number
     created_at: string | null
     updated_at: string | null
     expires_at: string | null
@@ -932,6 +940,7 @@ type TableRows = {
     version: string
     status: "active" | "failed"
     doc_kind: string
+    chunks: number
     observed_at: string
     created_at: string | null
     updated_at: string | null
@@ -1033,7 +1042,7 @@ async function insertRows(
     client,
     scope,
     "documents",
-    versions.map(({ document, version, error }) => ({
+    versions.map(({ document, version, error, chunks }) => ({
       ...owner,
       doc_key: document.docKey,
       version,
@@ -1046,6 +1055,7 @@ async function insertRows(
       source: document.source,
       summary: document.summary,
       mime: document.mime,
+      chunks: chunks.length,
       created_at: isoOrNull(document.createdAt),
       updated_at: isoOrNull(document.updatedAt),
       expires_at: isoOrNull(document.expiresAt),
@@ -1082,6 +1092,7 @@ async function writeTree(
       version: entry.version,
       status: entry.status,
       doc_kind: entry.kind,
+      chunks: entry.chunks,
       observed_at: entry.observedAt.toISOString(),
       created_at: isoOrNull(entry.createdAt),
       updated_at: isoOrNull(entry.updatedAt),
@@ -1096,6 +1107,7 @@ type TreeRecord = FileVersionKey & {
   inherit: boolean
   status: "active" | "failed"
   kind: string
+  chunks: number
   observedAt: string
   createdAt: string | null
   updatedAt: string | null
@@ -1118,7 +1130,7 @@ async function readTree(
     "tree",
     // The rows of the tree itself, with its `inherit` rows: no view.
     `SELECT doc_key AS docKey, version, path, status,
-       doc_kind AS kind, observed_at AS observedAt, created_at AS createdAt,
+       doc_kind AS kind, chunks, observed_at AS observedAt, created_at AS createdAt,
        updated_at AS updatedAt, expires_at AS expiresAt,
        deleted_at AS deletedAt,
        kind = 'inherit' AS inherit
@@ -1609,7 +1621,7 @@ const inWorkspaces =
 
 /** The columns of a row of the tree view. */
 const treeColumns = `workspace_id, branch, doc_key, kind, path, version,
-  status, doc_kind, observed_at, created_at, updated_at, expires_at,
+  status, doc_kind, chunks, observed_at, created_at, updated_at, expires_at,
   deleted_at`
 
 /**
@@ -1919,29 +1931,23 @@ async function search(
     ...Object.fromEntries(uniqueTerms.map((term, i) => [`term${i}`, term])),
     queryTerms: uniqueTerms,
   }
-  // The active file versions of the view: the chunks that the term weights
-  // count.
+  // The active file versions of the view: the chunks of the term weights.
   const active = "kind = 'file' AND status = 'active'"
-  // The tree rows that the search can find: active, and in the filters.
-  const searchable = `${active}
-    AND (empty({kinds:Array(String)}) OR has({kinds:Array(String)}, doc_kind))
+  // The filters of the search on a tree row.
+  const filtered = `(empty({kinds:Array(String)})
+      OR has({kinds:Array(String)}, doc_kind))
     AND startsWith(path, {pathPrefix:String})
     AND (empty({sources:Array(String)}) OR has({sources:Array(String)},
       ifNull(arrayFirst(root -> path = root OR startsWith(path, concat(root, '/')),
         {mirrorRoots:Array(Nullable(String))}), 'authored')))
     AND ({updatedAfter:Nullable(DateTime64(3, 'UTC'))} IS NULL
       OR updated_at > {updatedAfter:Nullable(DateTime64(3, 'UTC'))})`
-  const inView = (where: string) => `(workspace_id, doc_key, version) IN (
-    SELECT workspace_id, doc_key, version FROM tree_view WHERE ${where})`
-  const inSearchable = inView(searchable)
-  // For each term, at most 1000 chunks of searchable documents: the cap
-  // before the score. The cap takes the chunks in the order of a hash of
-  // their key: a fixed sample, so the same query always takes the same
-  // chunks (ADR-068, CTX-1547). The branches of the terms read only the text
-  // index and the sort key. The filter and the cap then apply one time to
-  // all of them: a filter in each branch evaluated the tree view again for
-  // each term (CTX-1576). Only the parameter names go into the SQL text.
-  const termCap = 1000
+  // The tree rows that the search can find: active, and in the filters.
+  const inSearchable = `(workspace_id, doc_key, version) IN (
+    SELECT workspace_id, doc_key, version FROM tree_view
+    WHERE ${active} AND ${filtered})`
+  // The chunks of each term. The branches of the terms read only the text
+  // index and the sort key. Only the parameter names go into the SQL text.
   const termChunks = uniqueTerms
     .map(
       (_, i) => `SELECT {term${i}:String} AS word,
@@ -1950,30 +1956,47 @@ async function search(
       WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
     )
     .join(" UNION ALL ")
-  const termMatches = `SELECT word, workspace_id, doc_key, version, ordinal
-    FROM (${termChunks})
-    WHERE ${inSearchable}
+  // The chunks of each term in searchable documents, with the counts of the
+  // BM25 IDF of the terms (CTX-1773): `total` (N) is the count of the
+  // chunks of the active file versions of the view, and `found` (n) is the
+  // count of them that have each term. A file version that no tree row of
+  // the view uses does not count, so a cleanup or a merge does not change a
+  // score. The filters do not apply to the counts, so a filter does not
+  // change a weight. The view is read one time: the matched chunks of each
+  // file version join its active tree row, and window sums over all rows
+  // give the counts. N adds up the chunk counts of the tree rows, so no
+  // read of the chunks counts it (a count of the chunks of the view
+  // doubled the time of the lexical query on 1 million chunks).
+  //
+  // For each term, at most 1000 chunks: the cap before the score. The cap
+  // takes the chunks in the order of a hash of their key: a fixed sample,
+  // so the same query always takes the same chunks (ADR-068, CTX-1547). The
+  // filter and the cap apply one time to all terms: a filter in each branch
+  // evaluated the tree view again for each term (CTX-1576).
+  const termCap = 1000
+  const termMatches = `SELECT hit.1 AS word, workspace_id, doc_key, version,
+      hit.2 AS ordinal, total, mapFromArrays(sums.1, sums.2) AS found
+    FROM (
+      SELECT workspace_id, doc_key, version, searchable, hits,
+        sum(chunks) OVER () AS total,
+        sumMap(arrayMap(hit -> hit.1, hits),
+          arrayMap(hit -> toUInt64(1), hits)) OVER () AS sums
+      FROM (
+        SELECT workspace_id, doc_key, version, chunks,
+          ${filtered} AS searchable
+        FROM tree_view WHERE ${active}
+      ) AS view
+      LEFT JOIN (
+        SELECT workspace_id, doc_key, version,
+          groupArray((word, ordinal)) AS hits
+        FROM (${termChunks})
+        GROUP BY workspace_id, doc_key, version
+      ) AS matched USING (workspace_id, doc_key, version)
+    )
+    ARRAY JOIN hits AS hit
+    WHERE searchable
     ORDER BY word, cityHash64(workspace_id, doc_key, version, ordinal)
     LIMIT ${termCap} BY word`
-  // The BM25 IDF of each term: ln(1 + (N - n + 0.5) / (n + 0.5)), with N the
-  // chunks of the active file versions of the view and n the chunks of them
-  // that have the term (CTX-1773). The filters do not apply, so a filter
-  // does not change a weight. The branches of the terms read only the text
-  // index and the sort key, and the filter on the view applies one time to
-  // all of them, as in `termMatches`. Each term gets a row, also a term
-  // that no active chunk has: its title boost needs its weight.
-  const inActive = inView(active)
-  const termWeights = `SELECT word, found,
-      log(1 + (total - found + 0.5) / (found + 0.5)) AS idf
-    FROM (SELECT arrayJoin({queryTerms:Array(String)}) AS word) AS words
-    LEFT JOIN (
-      SELECT word, count() AS found
-      FROM (${termChunks})
-      WHERE ${inActive}
-      GROUP BY word
-    ) AS counts USING (word)
-    CROSS JOIN (SELECT count() AS total FROM chunks
-      WHERE ${inWorkspaces} AND ${inActive}) AS totals`
   const vectorOrder = async () => {
     const queryVector = await vector
     return selectIn<ChunkKey>(
@@ -2011,27 +2034,34 @@ async function search(
           "search.lexical",
           // The score: the weights of the matched terms of the chunk, plus 4
           // times the weights of the query terms in the title of its document
-          // (the title boost, CTX-1564). The weights are one scalar map, so
-          // their counts run once.
+          // (the title boost, CTX-1564). The weight of a term is the BM25 IDF:
+          // ln(1 + (N - n + 0.5) / (n + 0.5)). A term that no chunk has keeps
+          // its weight for the title boost. An uncapped term is in 1 to 1000
+          // chunks.
           // A parallel sum adds the weights in another order on each run, so
           // the score is rounded: equal scores then sort by the key.
-          `WITH tree_view AS (${treeView}),
-             (SELECT (CAST((groupArray(word), groupArray(idf)),
-                 'Map(String, Float64)'),
-                 groupArrayIf(word, found BETWEEN 1 AND ${termCap}),
-                 sumIf(idf, found BETWEEN 1 AND ${termCap}))
-               FROM (${termWeights})) AS terms,
-             terms.1 AS weights, terms.2 AS uncapped, terms.3 AS uncappedWeight
+          `WITH tree_view AS (${treeView})
            SELECT matches.workspace_id AS workspaceId,
              matches.doc_key AS docKey, matches.version AS version,
              matches.ordinal AS ordinal,
-             round(if(uncappedWeight = 0, 1,
-               matches.uncappedMatch / uncappedWeight), 9) AS share
+             round(if(matches.uncappedWeight = 0, 1,
+               matches.uncappedMatch / matches.uncappedWeight), 9) AS share
            FROM (
              SELECT workspace_id, doc_key, version, ordinal,
+               any(weights) AS termWeights,
                sum(weights[word]) AS weight,
-               sumIf(weights[word], has(uncapped, word)) AS uncappedMatch
-             FROM (${termMatches})
+               sumIf(weights[word], has(uncapped, word)) AS uncappedMatch,
+               any(arraySum(term -> weights[term], uncapped)) AS uncappedWeight
+             FROM (
+               SELECT word, workspace_id, doc_key, version, ordinal,
+                 mapFromArrays({queryTerms:Array(String)}, arrayMap(
+                   term -> log(1 + (total - found[term] + 0.5)
+                     / (found[term] + 0.5)),
+                   {queryTerms:Array(String)})) AS weights,
+                 arrayFilter(term -> found[term] BETWEEN 1 AND ${termCap},
+                   {queryTerms:Array(String)}) AS uncapped
+               FROM (${termMatches})
+             )
              GROUP BY workspace_id, doc_key, version, ordinal
            ) AS matches
            INNER JOIN (
@@ -2043,10 +2073,9 @@ async function search(
              AND documents.version = matches.version
            ORDER BY round(matches.weight + 4 * arraySum(
                word -> if(has(splitByNonAlpha(documents.title), word),
-                 weights[word], 0),
-               mapKeys(weights)), 9) DESC,
-             workspaceId, docKey, ordinal
-           SETTINGS use_index_for_in_with_subqueries = 0`,
+                 matches.termWeights[word], 0),
+               {queryTerms:Array(String)}), 9) DESC,
+             workspaceId, docKey, ordinal`,
           params,
         ),
   ])
@@ -2134,7 +2163,7 @@ async function search(
             hits: [...byDocument.values()].flatMap((chunks) =>
               chunks.slice(0, 1),
             ),
-            searchable,
+            searchable: `${active} AND ${filtered}`,
             filters,
             vector: await vector,
             chunksPerDocument,

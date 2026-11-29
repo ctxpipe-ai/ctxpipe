@@ -231,6 +231,7 @@ const entryOf = (rows: DocumentRows, version: string): TreeEntry => ({
   path: rows.document.path,
   status: "active",
   kind: rows.document.kind,
+  chunks: rows.chunks.length,
   observedAt: rows.document.observedAt,
   createdAt: rows.document.createdAt,
   updatedAt: rows.document.updatedAt,
@@ -346,18 +347,20 @@ const filler =
     const docKey = `concat({prefix:String}, leftPad(toString(number), 5, '0'), '.md')`
     await client.command({
       query: `INSERT INTO documents (org_id, workspace_id, doc_key, version,
-          kind, status, title, path, observed_at)
+          kind, status, title, path, chunks, observed_at)
         SELECT {orgId:String}, {workspace:String}, ${docKey}, 'v1',
-          {kind:String}, 'active', '', '', now64(3)
+          {kind:String}, 'active', '', '', {chunks:UInt32}, now64(3)
         FROM numbers({count:UInt32})`,
       query_params: params,
       clickhouse_settings: settings,
     })
     await client.command({
       query: `INSERT INTO trees (org_id, workspace_id, branch, doc_key,
-          tree_version, kind, path, version, status, doc_kind, observed_at)
+          tree_version, kind, path, version, status, doc_kind, chunks,
+          observed_at)
         SELECT {orgId:String}, {workspace:String}, 'main', ${docKey}, 1,
-          'file', ${docKey}, 'v1', 'active', {kind:String}, now64(3)
+          'file', ${docKey}, 'v1', 'active', {kind:String}, {chunks:UInt32},
+          now64(3)
         FROM numbers({count:UInt32})`,
       query_params: params,
       clickhouse_settings: settings,
