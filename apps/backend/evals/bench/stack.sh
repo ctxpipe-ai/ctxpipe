@@ -52,11 +52,12 @@ keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
 
 # The project name is explicit, and Compose gets no other value of the
 # environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
-# example POSTGRES_PASSWORD of host dev) must not change the stack.
+# example POSTGRES_PASSWORD of host dev), also from an .env file, must not
+# change the stack.
 compose() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
     ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
-    docker compose -p ctxpipe-bench -f "$bench/stack.yaml" --profile bench "$@"
+    docker compose -p ctxpipe-bench --env-file /dev/null -f "$bench/stack.yaml" --profile bench "$@"
 }
 
 psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
