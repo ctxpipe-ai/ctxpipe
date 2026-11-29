@@ -75,11 +75,23 @@ The splits follow the rule of the drafted sets: one holdout question for the two
 
 **A fixture corpus.** A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. The corpus names this manifest (`fixture`, from `evals/knowledge/`). The hydrate builds the repository (`buildFixtureRepo` in `corpus.ts`) in a temporary folder, with a fixed author, committer and date for each commit, so that the same files give the same SHA on each host. It stops when the SHA is not the frozen SHA of the corpus. Then it reads the repository at the URL of the dataset through a URL rewrite to the built folder, as for a private context repo. Nothing serves the URL (`https://fixtures.invalid/…`), so a fork needs no server and no copy. A change of a file of the corpus gives another SHA, and thus a new dataset version.
 
-**The baseline of `backstage-2` (2026-11-29).** The replay run (`run --reuse-from` the CTX-1757 baseline of `backstage-1`, and `--kept` its report) is the baseline of the dataset (ADR-069). It reused 217 recorded calls and sent 58 new calls, for $0.0128. 34 of them are the calls of the 5 new questions. The hydrate cost $0: the stores held each embedding. The run folder is kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/run-backstage-v2-reuse`).
+**The baseline of `backstage-2` (2026-11-29).** The baseline of a new dataset version is the kept generation on it (ADR-069). It came in two replay runs, and the run folders are kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/`):
 
-- **The old questions.** 67 of the 68 answers of the 34 old questions (two arms) have the same scores as in the kept run. On the holdout of these questions, the plane has the same recall@5 (0.917) and an nDCG@10 of 0.886 against 0.905. The change is one answer: the plane nDCG@10 of `backstage-cross-source-21` (0.387 against 0.613). The kept run was made 18 minutes before the cleanup of the earlier projection of the Backstage Workspace. The IDF of the plane search counts the chunk rows of the Workspace, so the kept search counted the old rows too. Thus 15 old questions sent changed Jev requests. A `rescore` of the kept run with its own code now gives the same 15 changed requests, so the change comes from the store, not from the code of CTX-1754.
-- **The new questions** (plane against the old stack): `linear-label-issues` recall@5 0.750 against 0.500, traversal recall 1.000 against 0.000; `linear-sub-issue-parent` (holdout) recall@5 1.000 against 0.000, traversal recall 1.000 against 0.000; `linear-changed-after` 1.000 on both arms; `linear-resend-design` disagreements shown 1.000; `linear-case-copy` 1.000 on both arms.
-- **The checks.** Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. Both arms leave PLAT-38 out of the answer of `linear-changed-after`, and neither arm shows the second copy of PLAT-60. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
+1. **`run-backstage-v1-refresh`**, `backstage-1` with `--reuse-from` the CTX-1757 baseline: $0.0119 (217 calls reused, 25 sent). The CTX-1757 baseline ran 18 minutes before the cleanup of the earlier projection of the Backstage Workspace. The IDF of the plane search counts the chunk rows of the Workspace, so its searches counted the old rows too, and 15 of its questions now send changed Jev requests. A `rescore` of it with its own code gives the same 15 changed requests, so the change comes from the store, not from the code. The refreshed run gives the same holdout recall@5 (0.917) and an nDCG@10 of 0.898 against 0.905. Two plane answers changed (`backstage-multi-hop-20`, `backstage-cross-source-13`).
+2. **`run-backstage-v2-baseline`**, `backstage-2` with `--reuse-from` run 1: $0.0016 (238 calls reused, 33 sent). Each sent call is a call of a new question. Each of the 68 answers of the 34 old questions (two arms) has the scores of run 1. A `rescore` of it with no model call ($0) gives the same scores for each of the 78 answers. The hydrate cost $0: the stores held each embedding.
+
+| Question | Arm | recall@5 | nDCG@10 | traversal recall | Other |
+| --- | --- | ---: | ---: | ---: | --- |
+| `linear-label-issues` | old stack | 0.500 | 0.536 | 0.000 | |
+| | plane | 0.750 | 0.962 | 1.000 | |
+| `linear-sub-issue-parent` (holdout) | old stack | 0.000 | 0.185 | 0.000 | |
+| | plane | 1.000 | 0.544 | 1.000 | |
+| `linear-changed-after` | both | 1.000 | 1.000 | | PLAT-38 is out on both arms |
+| `linear-resend-design` | old stack | 1.000 | 0.877 | 1.000 | |
+| | plane | 1.000 | 0.920 | 1.000 | disagreements shown 1.000 |
+| `linear-case-copy` | both | 1.000 | 1.000 | | no arm shows the second copy |
+
+Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
 
 ### Hill-climb by generations
 
