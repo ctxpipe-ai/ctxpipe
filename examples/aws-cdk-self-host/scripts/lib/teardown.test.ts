@@ -41,6 +41,11 @@ const stacks: {
    * already had the name: only a CREATE_FAILED event names them.
    */
   failed?: Resource[]
+  /**
+   * The resources whose create a rollback cancelled. The stack made them,
+   * and kept the retained ones (DELETE_SKIPPED).
+   */
+  cancelled?: Resource[]
 }[] = [
   {
     id: stackId("E2E", 2),
@@ -61,6 +66,7 @@ const stacks: {
       { type: "AWS::EC2::Volume", id: "vol-rolled-back" },
     ],
     failed: [{ type: "AWS::Logs::LogGroup", id: "log-group-of-another-owner" }],
+    cancelled: [{ type: "AWS::S3::Bucket", id: "e2e-coldbucket-cancelled" }],
   },
   {
     id: stackId("E2E", 1),
@@ -167,6 +173,31 @@ const server = setupFetchMocks(
                   Timestamp: "2026-11-01T00:00:00Z",
                 }),
               ),
+            )
+            .concat(
+              (stack?.cancelled ?? []).flatMap((resource) => [
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-cancelled`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "CREATE_FAILED",
+                  ResourceStatusReason: "Resource creation cancelled",
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-skipped`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "DELETE_SKIPPED",
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+              ]),
             )
             .join("")}</StackEvents>`,
         )
@@ -313,6 +344,7 @@ describe("teardown of the knowledge store leftovers", () => {
       "vol-rolled-back",
     ])
     expect(inventory.bucketNames.sort()).toEqual([
+      "e2e-coldbucket-cancelled",
       "e2e-coldbucket-live",
       "e2e-coldbucket-old",
       "e2e-coldbucket-rolled-back",
@@ -334,6 +366,17 @@ describe("teardown of the knowledge store leftovers", () => {
     )
 
     expect(logGroupNames).not.toContain("log-group-of-another-owner")
+  })
+
+  test("a resource whose create a rollback cancelled is in the inventory", async () => {
+    // The stack made the bucket, and the rollback kept it (DELETE_SKIPPED).
+    // No event of it reaches CREATE_COMPLETE.
+    const { bucketNames } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
+
+    expect(bucketNames).toContain("e2e-coldbucket-cancelled")
   })
 
   test("without the history, the inventory holds only the resources that the stacks list now", async () => {
