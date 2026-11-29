@@ -518,15 +518,16 @@ const definitions = () => [
     ownInputs: ["packages/aws-cdk/CHANGELOG.md"],
     inputs: [
       ...shared,
-      "packages/aws-cdk/src/**",
-      "apps/**",
-      "shared/**",
-      "scripts/chat-sandbox/**",
-      "scripts/checks/ui-bundled-imports.mjs",
-      "packages/visual-review/package.json",
-      ".dockerignore",
-      "tsconfig.json",
-      "patches/**",
+      // The same list as the checkout match of the run; a folder ends in `/`.
+      ...JSON.parse(
+        readFileSync(
+          join(
+            root,
+            "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
+          ),
+          "utf8",
+        ),
+      ).paths.map((path) => (path.endsWith("/") ? `${path}**` : path)),
       "examples/aws-cdk-self-host/**",
     ],
     selectBy: "inputs",

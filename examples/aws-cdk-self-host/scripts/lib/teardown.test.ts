@@ -34,6 +34,8 @@ const stacks: {
   name: string
   status: string
   resources: Resource[]
+  /** The resources that only the events name: a rollback removed them. */
+  removed?: Resource[]
 }[] = [
   {
     id: stackId("E2E", 2),
@@ -48,6 +50,10 @@ const stacks: {
         type: "AWS::ECS::Cluster",
         id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
       },
+    ],
+    removed: [
+      { type: "AWS::S3::Bucket", id: "e2e-coldbucket-rolled-back" },
+      { type: "AWS::EC2::Volume", id: "vol-rolled-back" },
     ],
   },
   {
@@ -116,6 +122,40 @@ const server = setupFetchMocks(
             )
             .join("")}</StackSummaries>`,
         )
+      if (action === "DescribeStackEvents") {
+        const stack = stacks.find(
+          (candidate) => candidate.id === form.get("StackName"),
+        )
+        // The first event of a create has no physical id yet.
+        return wrap(
+          `<StackEvents>${[
+            ...(stack?.resources ?? []),
+            ...(stack?.removed ?? []),
+          ]
+            .flatMap((resource) => [
+              member({
+                StackId: stack?.id ?? "",
+                EventId: `${resource.id}-1`,
+                StackName: stack?.name ?? "",
+                LogicalResourceId: resource.id,
+                ResourceType: resource.type,
+                ResourceStatus: "CREATE_IN_PROGRESS",
+                Timestamp: "2026-11-01T00:00:00Z",
+              }),
+              member({
+                StackId: stack?.id ?? "",
+                EventId: `${resource.id}-2`,
+                StackName: stack?.name ?? "",
+                LogicalResourceId: resource.id,
+                PhysicalResourceId: resource.id,
+                ResourceType: resource.type,
+                ResourceStatus: "CREATE_COMPLETE",
+                Timestamp: "2026-11-01T00:00:00Z",
+              }),
+            ])
+            .join("")}</StackEvents>`,
+        )
+      }
       if (action === "ListStackResources") {
         const name = form.get("StackName") ?? ""
         listed.push(name)
@@ -259,10 +299,17 @@ describe("teardown of the knowledge store leftovers", () => {
       stackId("E2E", 1),
       stackId("E2E", 2),
     ])
-    expect(inventory.volumeIds.sort()).toEqual(["vol-live", "vol-old"])
+    // The rollback of an update removed a bucket and a volume from the
+    // live stack: only its events still name them.
+    expect(inventory.volumeIds.sort()).toEqual([
+      "vol-live",
+      "vol-old",
+      "vol-rolled-back",
+    ])
     expect(inventory.bucketNames.sort()).toEqual([
       "e2e-coldbucket-live",
       "e2e-coldbucket-old",
+      "e2e-coldbucket-rolled-back",
     ])
     expect(inventory.logGroupNames).toEqual(["/aws/lambda/E2E-Handler"])
     expect(inventory.vpcIds).toEqual(["vpc-live"])

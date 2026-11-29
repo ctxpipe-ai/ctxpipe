@@ -126,13 +126,11 @@ export function deploy(
 /**
  * The files of the code that the candidate deploys that differ between the
  * commit `sha` (the stamp of the installed candidate) and HEAD of the
- * checkout: the construct source, and the source of its images (the apps,
- * `shared/`, the chat sandbox, the patches, and the files outside them that
- * the image builds read: the lockfile, the workspace manifests, the
- * manifest of `packages/visual-review` that the installs read,
- * `tsconfig.json`, `.dockerignore`, and the script that the UI build runs). A test, a story or a screenshot
- * does not ship, and the docs site is not part of the stack, so they do not
- * count. An empty list means that the candidate is the code of the checkout.
+ * checkout: the construct source and each file that its image builds read
+ * (`deployed-code.json`; the key of the release check reads the same list,
+ * `scripts/checks/projects.mjs`). A test, a story or a screenshot does not
+ * ship, and the docs site is not part of the stack, so they do not count.
+ * An empty list means that the candidate is the code of the checkout.
  */
 export function sourceChanges(repoRoot: string, sha: string): string[] {
   const result = spawnSync(
@@ -143,18 +141,11 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
       sha,
       "HEAD",
       "--",
-      "packages/aws-cdk/src",
-      "apps",
-      "shared",
-      "scripts/chat-sandbox",
-      "patches",
-      "pnpm-lock.yaml",
-      "package.json",
-      "pnpm-workspace.yaml",
-      "tsconfig.json",
-      ".dockerignore",
-      "scripts/checks/ui-bundled-imports.mjs",
-      "packages/visual-review/package.json",
+      ...(
+        JSON.parse(
+          readFileSync(join(__dirname, "deployed-code.json"), "utf8"),
+        ) as { paths: string[] }
+      ).paths,
       ":(exclude)apps/docs",
       ...["**/*.test.*", "**/*.stories.*", "**/screenshots/**"].map(
         (glob) => `:(exclude,glob)${glob}`,
