@@ -73,12 +73,7 @@ The panel removed more time questions than in v0: the majority did not find that
 
 The splits follow the rule of the drafted sets: one holdout question for the two multi-hop questions, and none for a category with one question. No metric reads a time order of the results: `get_related` stays ranked by relevance.
 
-**A fixture corpus.** A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. The corpus names this manifest (`fixture`, from `evals/knowledge/`). The hydrate builds the repository (`corpus build`) in a temporary folder, with a fixed author, committer and date for each commit, so that the same files give the same SHA on each host. It stops when the SHA is not the frozen SHA of the corpus. Then it reads the repository at the URL of the dataset through a URL rewrite to the built folder, as for a private context repo. Nothing serves the URL (`https://fixtures.invalid/…`), so a fork needs no server and no copy. A change of a file of the corpus gives another SHA, and thus a new dataset version. To look at the repository, build it yourself:
-
-```sh
-bun --no-env-file evals/knowledge/cli.ts corpus build \
-  --plan evals/knowledge/fixtures/linear-v0-context/commits.json --out DIR/linear-v0-context.git
-```
+**A fixture corpus.** A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. The corpus names this manifest (`fixture`, from `evals/knowledge/`). The hydrate builds the repository (`buildFixtureRepo` in `corpus.ts`) in a temporary folder, with a fixed author, committer and date for each commit, so that the same files give the same SHA on each host. It stops when the SHA is not the frozen SHA of the corpus. Then it reads the repository at the URL of the dataset through a URL rewrite to the built folder, as for a private context repo. Nothing serves the URL (`https://fixtures.invalid/…`), so a fork needs no server and no copy. A change of a file of the corpus gives another SHA, and thus a new dataset version.
 
 **The baseline of `backstage-2` (2026-11-29).** The replay run (`run --reuse-from` the CTX-1757 baseline of `backstage-1`, and `--kept` its report) is the baseline of the dataset (ADR-069). It reused 217 recorded calls and sent 58 new calls, for $0.0128. 34 of them are the calls of the 5 new questions. The hydrate cost $0: the stores held each embedding. The run folder is kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/run-backstage-v2-reuse`).
 

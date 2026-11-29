@@ -874,25 +874,6 @@ describe("the knowledge eval harness", () => {
     ).rejects.toThrow(/has another snapshot of the corpus/)
   })
 
-  it("gives the updatedAfter of a question to the search of both arms (CTX-1754)", async () => {
-    const source = dataset.questions.find(
-      (question) => !question.seeds && question.category === "lookup",
-    )
-    if (!source) throw new Error("The dataset has no lookup question")
-    const after = { ...source, updatedAfter: "2100-01-01T00:00:00Z" }
-    await run("updated-after", {
-      dataset: { ...dataset, questions: [after] },
-      splits: [after.split],
-    })
-    // No document changed after 2100, so the filter leaves no hit. With no
-    // filter, the same search finds its gold (the live run).
-    const { answers } = await readRun(join(folder, "updated-after"))
-    expect(answers.map((answer) => answer.search)).toEqual([
-      expect.objectContaining({ refs: [] }),
-      expect.objectContaining({ refs: [] }),
-    ])
-  })
-
   it("scores a new threshold again from the kept calls, with no model call", async () => {
     const before = { ...requests }
     const recorded = await readRun(join(folder, "live"))

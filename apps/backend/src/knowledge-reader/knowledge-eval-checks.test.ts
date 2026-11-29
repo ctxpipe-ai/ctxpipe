@@ -115,6 +115,11 @@ const answer = (
   }
 }
 
+/** A claim between two `get_related` results, as a run keeps it. */
+type RelatedClaim = NonNullable<
+  Extract<NonNullable<ArmAnswer["related"]>, { refs: string[] }>["claims"]
+>[number]
+
 /** The checks of the legacy arm for `answers` of `questions`. */
 const checksOf = (questions: Question[], answers: ArmAnswer[]): CheckValues =>
   regressionChecks({
@@ -469,8 +474,11 @@ describe("the regression checks", () => {
       seeds: [claim.from],
       claims: [claim],
     })
-    const withClaims = (claims: Record<string, unknown>[] | undefined) => ({
-      ...answer("legacy", q.id, { refs: [] }),
+    const withClaims = (
+      claims: RelatedClaim[] | undefined,
+      arm: Arm = "legacy",
+    ): ArmAnswer => ({
+      ...answer(arm, q.id, { refs: [] }),
       related: {
         refs: [claim.from, claim.to],
         scores: [0.5, 0.5],
@@ -478,14 +486,18 @@ describe("the regression checks", () => {
         ...(claims ? { claims } : {}),
       },
     })
-    const shown = {
+    const shown: RelatedClaim = {
       ...claim,
       validFrom: "2026-10-01T00:00:00.000Z",
       by: "edge",
       confidence: 1,
     }
-    const check = (claims: Record<string, unknown>[] | undefined) =>
-      checksOf([q], [withClaims(claims) as ArmAnswer]).claimWindows
+    const check = (claims: RelatedClaim[] | undefined, arm: Arm = "legacy") =>
+      regressionChecks({
+        questions: new Map([[q.id, q]]),
+        answers: [withClaims(claims, arm)],
+        scored: [withClaims(claims, arm)],
+      })[arm].claimWindows
     expect(check([shown])).toBe(1)
     // No window, another window, a model reading, or the other direction
     // does not show the stored claim.
@@ -499,23 +511,19 @@ describe("the regression checks", () => {
     // The old stack gives no claims, so it has no value. The plane gives no
     // claims when its walk fails or is partial: it misses the claim.
     expect(check(undefined)).toBeNull()
-    const planeChecks = (related: ArmAnswer) =>
+    expect(check(undefined, "plane")).toBe(0)
+    const failed: ArmAnswer = {
+      ...withClaims(undefined, "plane"),
+      related: { error: "failed", latencyMs: 1 },
+    }
+    expect(
       regressionChecks({
         questions: new Map([[q.id, q]]),
-        answers: [related],
-        scored: [related],
-      }).plane.claimWindows
-    const plane = { ...withClaims(undefined), arm: "plane" } as ArmAnswer
-    expect(planeChecks(plane)).toBe(0)
-    expect(
-      planeChecks({
-        ...plane,
-        related: { error: "failed", latencyMs: 1 },
-      } as ArmAnswer),
+        answers: [failed],
+        scored: [failed],
+      }).plane.claimWindows,
     ).toBe(0)
-    expect(
-      planeChecks({ ...withClaims([shown]), arm: "plane" } as ArmAnswer),
-    ).toBe(1)
+    expect(check([shown], "plane")).toBe(1)
     const plain = question("plain", { seeds: ["docs/plain.md"] })
     expect(
       checksOf(

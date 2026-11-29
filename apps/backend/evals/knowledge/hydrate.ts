@@ -174,16 +174,16 @@ async function buildFixtures(dataset: Dataset): Promise<{
   rewrites: { key: string; value: string }[]
   remove: () => void
 }> {
-  const corpora = dataset.corpora.filter((corpus) => corpus.fixture)
+  const corpora = dataset.corpora.flatMap((corpus) =>
+    corpus.fixture ? [{ corpus, fixture: corpus.fixture }] : [],
+  )
   if (corpora.length === 0) return { rewrites: [], remove: () => {} }
   const folder = mkdtempSync(join(tmpdir(), "knowledge-eval-fixtures-"))
   try {
     const rewrites = []
-    for (const corpus of corpora) {
+    for (const { corpus, fixture } of corpora) {
       const repo = join(folder, `${corpus.id}.git`)
-      const manifest = fileURLToPath(
-        new URL(corpus.fixture ?? "", import.meta.url),
-      )
+      const manifest = fileURLToPath(new URL(fixture, import.meta.url))
       const sha = await buildFixtureRepo(manifest, repo)
       if (sha !== corpus.contextRepo.sha)
         throw new Error(

@@ -18,7 +18,6 @@
  *     --models A,B,C --out FILE [--cap-usd 5]
  *   bun evals/knowledge/cli.ts corpus sources|issues|chat|freeze --plan FILE \
  *     --out FILE|DIR
- *   bun evals/knowledge/cli.ts corpus build --plan COMMITS.json --out DIR
  *   bun evals/knowledge/cli.ts probe --out DIR [--setting NAME=VALUE ...]
  *     [--cap-usd 1]
  *   bun evals/knowledge/cli.ts latency --out DIR [--runs 50] [--cap-usd 2]
@@ -53,7 +52,6 @@ import {
   modelProviderProblem,
 } from "./chat.js"
 import {
-  buildFixtureRepo,
   exportCorpusChat,
   freezeCorpora,
   importCorpusMirrors,
@@ -611,9 +609,7 @@ async function draft(values: {
 /**
  * One step of the public corpora (`corpus.ts`). `GITHUB_TOKEN` must be able
  * to make and push to the private repositories of the plan's owner. The
- * `chat` step reads only public chat, so it needs no token. The `build` step
- * writes a fixture context repo from the commits manifest that `--plan`
- * gives (`buildFixtureRepo`), and needs no token.
+ * `chat` step reads only public chat, so it needs no token.
  */
 async function corpus(
   step: string | undefined,
@@ -621,10 +617,6 @@ async function corpus(
   out: string,
 ) {
   if (!plan) throw new SetupError("corpus needs --plan.")
-  if (step === "build") {
-    process.stdout.write(`${await buildFixtureRepo(plan, out)}\n`)
-    return 0
-  }
   const parsed = planSchema.parse(await readJson(plan))
   const log = (line: string) => process.stderr.write(`${line}\n`)
   if (step === "chat") {
@@ -648,8 +640,7 @@ async function corpus(
   else if (step === "issues")
     await writeJson(out, await importCorpusMirrors(parsed, access, log))
   else if (step === "freeze") await freezeCorpora(parsed, access, out)
-  else
-    throw new SetupError("Use corpus sources, issues, chat, freeze or build.")
+  else throw new SetupError("Use corpus sources, issues, chat or freeze.")
   return 0
 }
 

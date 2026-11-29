@@ -578,7 +578,8 @@ const fixtureRepoSchema = z.strictObject({
  * with a fixed author, committer and date for each commit, so that the same
  * files give the same SHA on each host. Each commit holds the tree of the
  * commit before it, with its files added or replaced. Returns the SHA of
- * `main`. The hydrate fetches it over Git smart HTTP (see the README).
+ * `main`. The hydrate builds it for each corpus with a `fixture`, and reads
+ * it through a URL rewrite to `out` (`buildFixtures` in `hydrate.ts`).
  */
 export async function buildFixtureRepo(
   file: string,
