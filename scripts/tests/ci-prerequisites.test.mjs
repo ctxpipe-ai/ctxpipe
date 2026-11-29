@@ -150,10 +150,15 @@ test("contract images does not pull an image it already has", async () => {
   )
 })
 
-test("contract images fails with the pull command when the pull fails", async () => {
-  const { result } = await contractDocker({ pull: "fail" })
+test("contract images fails with the pull command after three failed pulls", async () => {
+  const { result, calls } = await contractDocker({ pull: "fail" })
   assert.equal(result.status, 1)
   const [first] = await pinnedRefs()
+  assert.deepEqual(
+    calls.filter((call) => call.startsWith("pull ")),
+    [`pull ${first}`, `pull ${first}`, `pull ${first}`],
+  )
+  assert.match(result.stdout, /3 tries/)
   assert.ok(result.stdout.includes(`docker pull ${first}`), result.stdout)
 })
 
