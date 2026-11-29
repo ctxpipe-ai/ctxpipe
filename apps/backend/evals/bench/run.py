@@ -62,7 +62,7 @@ BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
 # production, and more agents overload it.
-MAX_AGENTS = 4
+MAX_AGENTS = 8
 
 
 # Harbor gives the instruction to the agent as one environment value, and
