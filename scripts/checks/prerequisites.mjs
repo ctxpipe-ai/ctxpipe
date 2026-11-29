@@ -127,7 +127,7 @@ export const prerequisites = {
   opencode: {
     prepare: () => {
       const expected = declared(
-        "apps/backend/src/domain/workspaces/workspace-chat-opencode-contract.ts",
+        "apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts",
         /WORKSPACE_CHAT_OPENCODE_CLI = "opencode-ai@([^"]+)"/,
       )
       const found = quiet(

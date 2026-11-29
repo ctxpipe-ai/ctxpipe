@@ -537,6 +537,49 @@ describe("the hydrate of the knowledge eval harness", () => {
     expect(git.requests.slice(before)).toEqual([])
   })
 
+  it("builds a fixture context repo and reads it through a rewrite to the built folder, with no server (CTX-1754)", async () => {
+    vi.stubEnv("CLICKHOUSE_URL", writerUrl)
+    const sha = "5fb439aafc680a672c8cd01f39bcec94f8155f42"
+    const fixture = {
+      id: "fixture",
+      source: "made-up Linear mirror",
+      // Nothing serves this URL: only the rewrite reaches the repository.
+      contextRepo: {
+        url: "https://fixtures.invalid/linear-v0-context.git",
+        sha,
+        root: "",
+      },
+      workspace: "fixture-v0",
+      fixture: "fixtures/linear-v0-context/commits.json",
+    }
+    const of = { ...dataset, corpora: [fixture], questions: [] }
+    const before = git.requests.length
+    const hydrated = await hydrate(new ModelCalls(MODEL_URL, 1), of)
+    expect(hydrated.targets).toEqual({
+      "fixture-v0": {
+        orgId: org.id,
+        orgSlug: org.slug,
+        workspace: "fixture-v0",
+      },
+    })
+    expect(hydrated.failedDocuments).toEqual({ fixture: 0 })
+    expect(git.requests.slice(before)).toEqual([])
+    // A pin that the files do not give stops the hydrate before any store.
+    await expect(
+      hydrate(new ModelCalls(MODEL_URL, 1), {
+        ...of,
+        corpora: [
+          {
+            ...fixture,
+            contextRepo: { ...fixture.contextRepo, sha: "e".repeat(40) },
+          },
+        ],
+      }),
+    ).rejects.toThrow(
+      `The fixture of fixture gives the SHA ${sha}, and the dataset pins ${"e".repeat(40)}.`,
+    )
+  })
+
   it("projects both stacks again when the root changes at the same SHA", async () => {
     vi.stubEnv("CLICKHOUSE_URL", writerUrl)
     const before = embeddingBodies.length

@@ -52,8 +52,8 @@ You cannot close a finding alone. When you think that a blocker or should-fix fi
 6. A finding that you fix, Security too: commit the fix and run `factory check`. The hold ends when a later review of the same critic, on a diff that still has the held hunk, does not raise the finding again. Do not ask a person about a finding that you fixed.
 7. Any other escalated finding: ask the human in your conversation. Show them that text. Do not ask in a ticket or a PR comment. Record only a decision that the human states there.
 8. The CTO says that a finding that is not a Security finding does not stand: the lead writes the CTO's words into the `## Decisions` list of the PR description, as `- <the claim in words> (f:<8 hex>): "<the CTO's words>" (CTO, YYYY-MM-DD)`. Then run `factory check` again. The critic gets the decision, and its review ends the hold. Never write a decision that the CTO did not state. When the CTO says that the finding stands, fix it (step 6).
-9. A Security finding that is not fixed: the risk register is only for an accepted risk. When the human accepts the risk, run `factory risk propose --finding <id> --reasons "<their words>" --decider <their role>`. Give the id of the `ESCALATED` line. It opens a PR in the private factory repo and prints the PR link as its last line. Show the human that link, so that they can open it. A ctxpipe developer approves and merges it. After that PR merges, run `factory check` again: the entry ends the hold.
-10. Never write, approve or merge a register entry yourself, also when you act for a person. Do not quote the reasons of an entry in a dispute.
+9. A Security finding that is not fixed: the risk register is only for an accepted risk. When the human accepts the risk, run `factory risk propose --finding <id> --reasons "<their words>" --decider <their role>`. Give the id of the `ESCALATED` line. It opens a PR in the private factory repo and prints the PR link as its last line. Show the human that link, so that they can open it. It requires the PR approval of a human code owner. Never approve it yourself. After that approval, merge it. After that PR merges, run `factory check` again: the entry ends the hold.
+10. Do not quote the reasons of an entry in a dispute.
 
 ## The rules of each critic
 
@@ -102,9 +102,13 @@ An artifact that a repo rule or a CI check requires is in scope of each spec, al
 - It trusts data that a less trusted writer can make (PR code, a fork, an artifact found by name, a model answer) for a decision that needs trust.
 - It sends a secret, a customer identifier, or private data to a public artifact, a log, a PR comment, or an outside provider (_Customer privacy_ in `AGENTS.md`).
 - It runs new code at install, at check listing, or at check discovery.
-- In a dependency hunk, it moves a dependency to a source or a ref that a less trusted writer controls: a git, tarball or other registry source, a tag or branch in place of a commit, an image tag with no digest where the old line had one, or a new exception to the release-age or build-script rules of `pnpm-workspace.yaml`. A lockfile entry that adds an install script or a bin entry runs new code at install.
+- In a dependency hunk, it moves a dependency to a source or a ref that a less trusted writer controls: a git, tarball or other registry source, a tag or branch in place of a commit, an image tag with no digest where the old line had one, or a new exception to the release-age or build-script rules of `pnpm-workspace.yaml`. A lockfile entry that adds an install script runs new code at install. A new bin entry is a finding only when its name shadows a command. That is a system command, or a command that a package script, a hook, a CI step or the factory runs. pnpm puts `node_modules/.bin` first on the PATH of each script, so such a bin runs in place of that command. Any other bin runs only when someone calls it by its name.
 
 For each finding, give the writer who can do it, the effect, and the fix. A guardrail bypass inside a sandbox is not a finding: the sandbox is the security boundary. A change that keeps the same trust is not a finding.
+
+A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout on that host. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust. It is not a finding. Examples are a model key for evals and the org key of a local test stack.
+
+These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 

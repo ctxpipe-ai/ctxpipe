@@ -1,4 +1,5 @@
 import { connectorMirrorRoot } from "../../src/domain/codeIngestion/connectorMirrorPaths.js"
+import { foldPath } from "../../src/domain/workspaces/case-duplicates.js"
 import { markdownLines } from "../../src/domain/workspaces/knowledge-chunks.js"
 import { measureResult } from "../../src/mcp/framework/budget.js"
 import type { Question } from "./dataset.js"
@@ -23,6 +24,7 @@ export const CHECKS = [
   "coldSearchMs",
   "coldRelatedMs",
   "pageBytes",
+  "claimWindows",
 ] as const
 export type Check = (typeof CHECKS)[number]
 
@@ -82,6 +84,11 @@ export const CHECK_INFO: Record<
     better: "lower",
     unit: "bytes",
   },
+  claimWindows: {
+    name: "9. expected claims that get_related shows with their time window (share)",
+    better: "higher",
+    unit: "share",
+  },
 }
 
 /**
@@ -92,16 +99,18 @@ export const CHECK_INFO: Record<
  * `linear/projects/…/<title>--<id>.md`). Thus an item of a mirror is its
  * connector and the id of its last segment with `--`. A path with no such
  * segment (a GitHub issue, `github/issues/<owner>/<repo>/<n>.md`) is one item
- * by its path.
+ * by its path. Two paths that differ only in case are one file on a checkout
+ * that ignores case (CTX-1697), so the key folds the case first.
  */
 export function itemKey(ref: string): string {
-  const root = connectorMirrorRoot(ref)
-  const named = ref
-    .replace(/\.md$/i, "")
+  const folded = foldPath(ref)
+  const root = connectorMirrorRoot(folded)
+  const named = folded
+    .replace(/\.md$/, "")
     .split("/")
     .findLast((segment) => segment.includes("--"))
   const id = named?.slice(named.lastIndexOf("--") + 2)
-  return root && id ? `${root}\0${id}` : `path\0${ref}`
+  return root && id ? `${root}\0${id}` : `path\0${folded}`
 }
 
 /**
@@ -172,6 +181,50 @@ function hubSlots(
     ).length
   }
   return ratio(hubs, slots)
+}
+
+/** The same time, or both open. */
+const sameTime = (a: string | null | undefined, b: string | null) =>
+  a === b || (a != null && b !== null && Date.parse(a) === Date.parse(b))
+
+/**
+ * Check 9 (CTX-1754): the share of the expected claims of the questions
+ * (`claims`) that `get_related` shows as a stored claim with the same ends,
+ * predicate and time window. The old stack gives no claims, so it has no
+ * value. The plane gives no claims when its walk fails, is partial or has
+ * an empty top, so for the plane such an answer misses each expected claim.
+ * The check reads no order of the results.
+ */
+function claimWindows(
+  arm: Arm,
+  answers: readonly { question: Question; related: ArmAnswer["related"] }[],
+): number | null {
+  let expected = 0
+  let shown = 0
+  for (const { question, related } of answers) {
+    if (!question.claims) continue
+    const claims = related && !("error" in related) ? related.claims : undefined
+    if (!claims) {
+      if (arm === "plane") expected += question.claims.length
+      continue
+    }
+    for (const want of question.claims) {
+      expected += 1
+      if (
+        claims.some(
+          (claim) =>
+            claim.by === "edge" &&
+            claim.from === want.from &&
+            claim.to === want.to &&
+            claim.predicate === want.predicate &&
+            sameTime(claim.validFrom, want.validFrom) &&
+            sameTime(claim.validTo, want.validTo),
+        )
+      )
+        shown += 1
+    }
+  }
+  return ratio(shown, expected)
 }
 
 /**
@@ -278,6 +331,13 @@ export function regressionChecks(input: {
           0,
         ),
         pages.length,
+      ),
+      claimWindows: claimWindows(
+        arm,
+        scored.map(({ answer, question }) => ({
+          question,
+          related: answer.related,
+        })),
       ),
     }
   }

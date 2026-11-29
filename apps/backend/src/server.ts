@@ -8,7 +8,7 @@ import {
   refuseVercelSandboxRows,
   warnIfUnsandboxed,
 } from "./domain/workspaces/sandbox-provider.js"
-import { flushEvlog } from "./observability/logger.js"
+import { flushEvlog, log } from "./observability/logger.js"
 import { shutdownOtel } from "./observability/otel.js"
 import { scrubForModel } from "./retrieval/services/scrubForModel.js"
 import {
@@ -29,11 +29,20 @@ const app = createApp()
 // Before the server serves a request: `createApp` opened the database. The
 // top-level await holds the export, so Bun does not listen on a refusal.
 await refuseVercelSandboxRows()
-// The secret scrubber compiles its rules at start (about 3 s). Start it
-// before the first request, so that no model call waits for it. When it
-// cannot start, the server does not start: no model call can go out
-// unscrubbed (ADR-072).
-await scrubForModel("")
+// Start the secret scrubber now, but do not wait for it. Its rule compile
+// takes about 40 s on 0.25 vCPU, and a server that listens that late fails
+// the health check of the load balancer (CTX-1774). A model call before the
+// end of the compile waits in the queue of the scrubber, so no text goes to
+// a model unscrubbed (ADR-072). When the scrubber stops before it answers
+// this first request (it cannot start, or it fails during the compile), the
+// server stops, so that a deploy with a broken scrubber fails.
+scrubForModel("").catch((error: unknown) => {
+  log.error({
+    step: "secret-scrubber.start-failed",
+    message: error instanceof Error ? error.message : String(error),
+  })
+  void flushEvlog().finally(() => process.exit(1))
+})
 let shuttingDown = false
 
 async function shutdownResources() {
@@ -47,8 +56,10 @@ process.on("SIGINT", () => {
   void shutdownResources()
 })
 
+// ECS sends SIGTERM after the load balancer has drained the task. Without
+// the exit, ECS sends SIGKILL after the stop timeout (exit 137).
 process.on("SIGTERM", () => {
-  void shutdownResources()
+  void shutdownResources().finally(() => process.exit(0))
 })
 
 type ServerSocketData = ConversationWebSocketData | UiProxyWebSocketData

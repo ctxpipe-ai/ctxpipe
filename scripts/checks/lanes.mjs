@@ -47,10 +47,12 @@ const backendInputs = [
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
-// one) and the chat sandbox image.
+// one) and the chat sandbox image. The declared OpenCode version is in a
+// file of its own. Thus a change to the chat code selects only the tests that
+// run that code, and not the whole lane.
 const nativeInputs = [
   "scripts/ci/prerequisites.mjs",
-  "apps/backend/src/domain/workspaces/workspace-chat-opencode-contract.ts",
+  "apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts",
   "scripts/chat-sandbox/**",
   // The file converter that the knowledge-plane tests run (the
   // `converter` prerequisite builds it). Git lists no ignored `target/`.

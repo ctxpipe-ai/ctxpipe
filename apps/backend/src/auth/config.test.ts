@@ -55,7 +55,6 @@ type OrganizationPluginOptions = {
 }
 
 const THIRTY_DAYS_MS = 1000 * 60 * 60 * 24 * 30
-const ONE_HOUR_MS = 60 * 60 * 1000
 const API_KEY_ACTIONS = ["create", "read", "update", "delete"]
 
 function stubAuthEnv() {
@@ -86,7 +85,7 @@ describe("createBetterAuth", () => {
     purgeOrgDataBeforeAuthDeleteMock.mockClear()
   })
 
-  it("registers user and organization API-key configs with the same 30-day / 1k-per-hour policy", () => {
+  it("registers user and organization API-key configs with the same 30-day expiry and the Better Auth rate limit off", () => {
     const auth = createAuth()
     const apiKeyPlugin = getPlugin(auth, "api-key")
 
@@ -100,11 +99,7 @@ describe("createBetterAuth", () => {
           defaultExpiresIn: THIRTY_DAYS_MS,
           disableCustomExpiresTime: false,
         },
-        rateLimit: {
-          enabled: true,
-          timeWindow: ONE_HOUR_MS,
-          maxRequests: 1000,
-        },
+        rateLimit: { enabled: false },
       }),
       expect.objectContaining({
         configId: "organization",
@@ -114,11 +109,7 @@ describe("createBetterAuth", () => {
           defaultExpiresIn: THIRTY_DAYS_MS,
           disableCustomExpiresTime: false,
         },
-        rateLimit: {
-          enabled: true,
-          timeWindow: ONE_HOUR_MS,
-          maxRequests: 1000,
-        },
+        rateLimit: { enabled: false },
       }),
     ])
   })

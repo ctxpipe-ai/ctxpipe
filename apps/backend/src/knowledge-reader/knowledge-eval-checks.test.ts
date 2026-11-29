@@ -115,6 +115,11 @@ const answer = (
   }
 }
 
+/** A claim between two `get_related` results, as a run keeps it. */
+type RelatedClaim = NonNullable<
+  Extract<NonNullable<ArmAnswer["related"]>, { refs: string[] }>["claims"]
+>[number]
+
 /** The checks of the legacy arm for `answers` of `questions`. */
 const checksOf = (questions: Question[], answers: ArmAnswer[]): CheckValues =>
   regressionChecks({
@@ -426,6 +431,108 @@ describe("the regression checks", () => {
     expect(compact.pageBytes).toBeGreaterThan(0)
   })
 
+  it("1: counts the case copy of a Linear issue or an authored file as a second copy (CTX-1754)", () => {
+    const q = question("case")
+    const id = "0c5e8b2d-4a7f-4e19-9b3c-000000000060"
+    const copies = [
+      hit(`linear/issues/plat-60--${id}.md`, "PLAT-60\n\n30 days."),
+      hit(`linear/issues/PLAT-60--${id}.md`, "PLAT-60\n\n14 days."),
+    ]
+    expect(
+      checksOf([q], [answer("legacy", q.id, { hits: copies })]).duplicateSlots,
+    ).toBe(1 / 2)
+    expect(
+      checksOf([q], [answer("legacy", q.id, { hits: copies.slice(0, 1) })])
+        .duplicateSlots,
+    ).toBe(0)
+    // An authored file and its case copy are one item too.
+    expect(
+      checksOf(
+        [q],
+        [
+          answer("legacy", q.id, {
+            hits: [
+              hit("knowledge/teams/platform.md", "Platform\n\nOwns delivery."),
+              hit("Knowledge/Teams/Platform.md", "Platform\n\nOwns delivery."),
+            ],
+          }),
+        ],
+      ).duplicateSlots,
+    ).toBe(1 / 2)
+  })
+
+  it("9: needs each expected claim with its time window in the get_related claims", () => {
+    const claim = {
+      from: "knowledge/decisions/new.md",
+      to: "knowledge/decisions/old.md",
+      predicate: "SUPERSEDES",
+      validFrom: "2026-10-01T00:00:00Z",
+      validTo: null,
+    }
+    const q = question("window", {
+      gold: [claim.from, claim.to],
+      seeds: [claim.from],
+      claims: [claim],
+    })
+    const withClaims = (
+      claims: RelatedClaim[] | undefined,
+      arm: Arm = "legacy",
+    ): ArmAnswer => ({
+      ...answer(arm, q.id, { refs: [] }),
+      related: {
+        refs: [claim.from, claim.to],
+        scores: [0.5, 0.5],
+        latencyMs: 50,
+        ...(claims ? { claims } : {}),
+      },
+    })
+    const shown: RelatedClaim = {
+      ...claim,
+      validFrom: "2026-10-01T00:00:00.000Z",
+      by: "edge",
+      confidence: 1,
+    }
+    const check = (claims: RelatedClaim[] | undefined, arm: Arm = "legacy") =>
+      regressionChecks({
+        questions: new Map([[q.id, q]]),
+        answers: [withClaims(claims, arm)],
+        scored: [withClaims(claims, arm)],
+      })[arm].claimWindows
+    expect(check([shown])).toBe(1)
+    // No window, another window, a model reading, or the other direction
+    // does not show the stored claim.
+    expect(check([{ ...shown, validFrom: null }])).toBe(0)
+    expect(check([{ ...shown, validTo: "2026-12-01T00:00:00.000Z" }])).toBe(0)
+    expect(check([{ ...shown, by: "reading" }])).toBe(0)
+    expect(check([{ ...shown, from: claim.to, to: claim.from }])).toBe(0)
+    // A run from before CTX-1754 kept no window.
+    const { validFrom: _from, validTo: _to, ...old } = shown
+    expect(check([old])).toBe(0)
+    // The old stack gives no claims, so it has no value. The plane gives no
+    // claims when its walk fails or is partial: it misses the claim.
+    expect(check(undefined)).toBeNull()
+    expect(check(undefined, "plane")).toBe(0)
+    const failed: ArmAnswer = {
+      ...withClaims(undefined, "plane"),
+      related: { error: "failed", latencyMs: 1 },
+    }
+    expect(
+      regressionChecks({
+        questions: new Map([[q.id, q]]),
+        answers: [failed],
+        scored: [failed],
+      }).plane.claimWindows,
+    ).toBe(0)
+    expect(check([shown], "plane")).toBe(1)
+    const plain = question("plain", { seeds: ["docs/plain.md"] })
+    expect(
+      checksOf(
+        [plain],
+        [answer("legacy", plain.id, { refs: [] }, { refs: ["docs/plain.md"] })],
+      ).claimWindows,
+    ).toBeNull()
+  })
+
   it("gives no value for the page checks to a run from before the page was kept", () => {
     const q = question("old")
     const values = checksOf(
@@ -490,6 +597,40 @@ describe("the stale label and the report", () => {
     expect(check({ stale: ["docs/old.md"] })).toBeUndefined()
   })
 
+  it("refuses an expected claim with a ref that is not gold, or with no seeds (CTX-1754)", () => {
+    const check = (change: Partial<Question>) =>
+      datasetSchema
+        .safeParse({
+          ...datasetOf([question("x")]),
+          questions: [question("x", change)],
+        })
+        .error?.issues.map((issue) => issue.message)
+    const claim = {
+      from: "docs/x.md",
+      to: "docs/old.md",
+      predicate: "SUPERSEDES",
+      validFrom: "2026-10-01T00:00:00Z",
+      validTo: null,
+    }
+    expect(check({ seeds: ["docs/x.md"], claims: [claim] })).toEqual([
+      "Question x: claim ref docs/old.md is not gold.",
+    ])
+    expect(
+      check({ gold: ["docs/x.md", "docs/old.md"], claims: [claim] }),
+    ).toEqual([
+      "Question x: a question with expected claims needs seeds for get_related.",
+    ])
+    expect(
+      check({
+        gold: ["docs/x.md", "docs/old.md"],
+        seeds: ["docs/x.md"],
+        claims: [claim],
+        updatedAfter: "2026-10-15T00:00:00Z",
+      }),
+    ).toBeUndefined()
+    expect(check({ updatedAfter: "15 October 2026" })).toHaveLength(1)
+  })
+
   it("shows each check for both arms, and says what a replay measures", () => {
     const q = question("both")
     const answers = (["legacy", "plane"] as const).map((arm) =>
@@ -516,7 +657,7 @@ describe("the stale label and the report", () => {
     expect(section).toContain(
       "| 7. cold first search | lower | 50 ms | 50 ms |",
     )
-    expect(section.match(/^\| [1-8]\. /gm)).toHaveLength(9)
+    expect(section.match(/^\| [1-9]\. /gm)).toHaveLength(10)
     expect(section).toContain(
       "Check 7: the run waited 31000 ms with no call before the first search and the first get_related of each arm.",
     )
