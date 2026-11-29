@@ -29,15 +29,18 @@ export function KnowledgeGraphIntroCallout({
       ariaLabel="Knowledge graph tips"
       className="pointer-events-auto w-full max-w-sm px-3 py-3"
     >
-      <div className="flex items-start justify-between gap-2">
+      <div className="flex items-center justify-between gap-2">
         <p className="pr-1 text-sm font-medium text-foreground">
           Using this view
         </p>
+        {/* flush-e and flush-y put the glyph on the content edge of the panel
+            and on the center line of the title. */}
         <Button
           variant="quiet"
           size="sm"
           onPress={onDismiss}
           aria-label="Close tips"
+          className="flush-e flush-y"
         >
           <IconX className="text-muted-foreground" aria-hidden />
         </Button>

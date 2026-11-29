@@ -43,9 +43,9 @@ export function Tabs(props: TabsProps) {
   )
 }
 
-// The track of the segmented control. Its 1px border and 4px padding make the
-// track as high as a default button: 1 + 4 + 26 + 4 + 1 = 36px at text-sm.
-// The padding also gives room for the focus ring of a tab.
+// The track of the segmented control. A tab has the default control box, so
+// the track is 1 + 4 + 34 + 4 + 1 = 44px at text-sm. The 4px padding gives
+// room for the focus ring of a tab.
 const tabListStyles = tv({
   base: "flex max-w-full p-1 rounded-md border border-transparent bg-zinc-800 overflow-x-auto overflow-y-clip [scrollbar-width:none]",
   variants: {
