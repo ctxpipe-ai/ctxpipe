@@ -73,12 +73,14 @@ const hitSchema = z.object({
 
 /** The `get_related` call that walks on from a hit, as one line. */
 function expandCall(input: {
+  org: string
   workspace: string
   ref: string
   query: string
   branch?: string
 }): string {
   const args = {
+    org: input.org,
     workspace: input.workspace,
     ...(input.branch === undefined ? {} : { branch: input.branch }),
     seeds: [input.ref],
@@ -116,7 +118,8 @@ export const SEARCH_PAGE_LIMIT = 8
  */
 export function searchKnowledgePage(input: {
   hits: readonly SearchHit[]
-  /** The query and branch of the call, for the `expand` call of a hit. */
+  /** The org slug, query and branch of the call, for the `expand` call of a hit. */
+  org: string
   query: string
   branch?: string
   workspaces: readonly {
@@ -157,6 +160,7 @@ export function searchKnowledgePage(input: {
                 direction: link.direction,
               })),
               expand: expandCall({
+                org: input.org,
                 workspace: workspace.slug,
                 ref: hit.path,
                 query: input.query,
@@ -341,6 +345,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       skipped,
       partialReason,
       notices: legacyKnowledgeNotices(workspaces, planeHeads),
+      org: org.slug,
       query: input.query,
       branch: input.branch,
       offset,

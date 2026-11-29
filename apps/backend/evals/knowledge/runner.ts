@@ -482,6 +482,7 @@ async function ask(
     quiet.after()
     const { page } = searchKnowledgePage({
       hits: result.hits,
+      org: target.org.slug,
       query: question.text,
       workspaces: [{ ...target.workspace, served: target.served }],
       skipped: [],

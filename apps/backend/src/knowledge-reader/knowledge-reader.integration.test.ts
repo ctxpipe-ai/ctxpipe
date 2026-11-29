@@ -1706,7 +1706,7 @@ describe("the knowledge reader seam", () => {
       }),
     ).hits as Hit[]
     const expand = (ref: string) =>
-      `get_related({"workspace":"ready","seeds":["${ref}"],"query":"who owns checkout"})`
+      `get_related({"org":"${seed.orgSlug}","workspace":"ready","seeds":["${ref}"],"query":"who owns checkout"})`
     // The team states that it owns the service, and the database states that
     // the decision governs it. Jev explores both (hubs). The walk passes
     // through each kind, as the walk of get_related does.
@@ -1750,10 +1750,11 @@ describe("the knowledge reader seam", () => {
     const call = /^get_related\((.*)\)$/.exec(
       linkedOf(hits)["knowledge/teams/payments.md"]?.expand ?? "",
     )
-    const walked = await callTool(related, "get_related", {
-      org: seed.orgSlug,
-      ...JSON.parse(call?.[1] ?? "{}"),
-    })
+    const walked = await callTool(
+      related,
+      "get_related",
+      JSON.parse(call?.[1] ?? "{}"),
+    )
     expect(walked.isError).toBeFalsy()
     expect(
       (structured(walked).results as { ref: string }[]).map((r) => r.ref),
