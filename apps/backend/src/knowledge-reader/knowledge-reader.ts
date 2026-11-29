@@ -186,19 +186,25 @@ const projectionFailed = (branch: string) =>
  * The old stack for a read of a Workspace whose last projection of the
  * default branch failed (CTX-1777). Its answers come from the previous
  * index, so a search and a related read are partial, with the reason
- * `projection_failed`.
+ * `projection_failed` when the old stack gives no reason of its own.
  */
 const failedProjectionReader: KnowledgeReader = {
   ...legacyKnowledgeReader,
-  search: async (request) => ({
-    ...(await legacyKnowledgeReader.search(request)),
-    partialReason: "projection_failed",
-  }),
-  related: async (request) => ({
-    ...(await legacyKnowledgeReader.related(request)),
-    partial: true,
-    partialReason: "projection_failed",
-  }),
+  search: async (request) => {
+    const result = await legacyKnowledgeReader.search(request)
+    return {
+      ...result,
+      partialReason: result.partialReason ?? "projection_failed",
+    }
+  },
+  related: async (request) => {
+    const ranking = await legacyKnowledgeReader.related(request)
+    return {
+      ...ranking,
+      partial: true,
+      partialReason: ranking.partialReason ?? "projection_failed",
+    }
+  },
 }
 
 /** The error for a branch with no projection. */

@@ -267,6 +267,7 @@ it("logs the error of each failed attempt of the projection step, and a read of 
         level: "error",
         workflow: "knowledge-projection",
         workspaceId: failingId,
+        workflowRunId: failing.workflowRun.id,
         stepName: STEP,
         errMessage: expect.any(String),
       }),

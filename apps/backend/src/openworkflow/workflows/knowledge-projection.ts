@@ -75,9 +75,12 @@ const knowledgeProjectionWorkflow = (version: string | undefined) =>
           rebuild: z.boolean().optional(),
         })
         .strict(),
-      logFields: (input) => ({
+      // With the run id, so that the error of a failed step attempt names
+      // its run (CTX-1777).
+      logFields: (input, run) => ({
         orgId: input.orgId,
         workspaceId: input.workspaceId,
+        workflowRunId: run.id,
         ...(input.branch ? { branch: input.branch } : {}),
         ...(input.rebuild ? { rebuild: true } : {}),
       }),
