@@ -58,6 +58,30 @@ const MAX_FRONT_MATTER_TEXT = 200
 /** Tokens that the front matter may take; a larger one is left out. */
 const MAX_FRONT_MATTER_TOKENS = 1_500
 
+/** Items of a list, and fields of a map, that one front matter value shows. */
+const MAX_FRONT_MATTER_ITEMS = 20
+
+/**
+ * A front matter value of the file, cut to the limits of one read. Below
+ * `depth` 3 a list or a map gives `"…"`, so a YAML alias that points back to
+ * its own map cannot recurse without end.
+ */
+function boundedValue(value: unknown, depth = 0): unknown {
+  if (typeof value === "string")
+    return truncateText(value, MAX_FRONT_MATTER_TEXT)
+  if (!value || typeof value !== "object") return value
+  if (depth >= 3) return "…"
+  return Array.isArray(value)
+    ? value
+        .slice(0, MAX_FRONT_MATTER_ITEMS)
+        .map((item) => boundedValue(item, depth + 1))
+    : Object.fromEntries(
+        Object.entries(value)
+          .slice(0, MAX_FRONT_MATTER_ITEMS)
+          .map(([key, item]) => [key, boundedValue(item, depth + 1)]),
+      )
+}
+
 const frontMatterSchema = z
   .object({
     kind: z.string().optional(),
@@ -77,9 +101,17 @@ const frontMatterSchema = z
       )
       .optional(),
     moreClaims: z.number().int().optional(),
+    moreFields: z
+      .number()
+      .int()
+      .optional()
+      .describe(
+        "The count of fields of the file that do not fit in this read.",
+      ),
   })
+  .catchall(z.unknown())
   .describe(
-    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, times, and claims. Only on the page that starts at the body.",
+    "The front matter of a knowledge unit: kind, title, source, times, and claims as ctxpipe parsed them, and each other field of the file, such as the state and stateReason of an issue. Only on the page that starts at the body.",
   )
 type FrontMatter = z.infer<typeof frontMatterSchema>
 
@@ -92,6 +124,8 @@ function frontMatterOf(unit: {
   updatedAt: Date | null
   expiresAt: Date | null
   claims: readonly HydrateClaim[]
+  /** The front matter of the file (CTX-1677). The old stack has none. */
+  attributes?: Record<string, unknown>
 }): FrontMatter {
   const claims: NonNullable<FrontMatter["claims"]> = unit.claims
     .slice(0, MAX_FRONT_MATTER_CLAIMS)
@@ -105,7 +139,15 @@ function frontMatterOf(unit: {
         ? { source: truncateText(claim.source, MAX_FRONT_MATTER_TEXT) }
         : {}),
     }))
+  // A field that ctxpipe parses replaces the field of the file with that name.
+  // `fitFrontMatter` keeps the fields that fit in the budget.
+  const fields = Object.entries(unit.attributes ?? {}).filter(
+    ([key]) => !(key in frontMatterSchema.shape),
+  )
   return {
+    ...Object.fromEntries(
+      fields.map(([key, value]) => [key, boundedValue(value)]),
+    ),
     ...(unit.kind ? { kind: unit.kind } : {}),
     ...(unit.title
       ? { title: truncateText(unit.title, MAX_FRONT_MATTER_TEXT) }
@@ -217,7 +259,7 @@ async function readPlaneUnitFile(
     path,
   })
   if (!read) return null
-  const { unit, times, sha } = read
+  const { unit, times, attributes, sha } = read
   return {
     text: unit.body,
     lineOffset: (unit.bodyStartLine ?? 1) - 1,
@@ -228,6 +270,7 @@ async function readPlaneUnitFile(
       source: unit.source,
       ...times,
       claims: unit.claims,
+      attributes,
     }),
   }
 }
@@ -264,6 +307,41 @@ async function readRepositoryFile(
     )
   }
   return Buffer.from(bytes).toString("utf-8")
+}
+
+/**
+ * The front matter inside its token budget. The fields that ctxpipe parses
+ * come first; undefined when they do not fit. Then each field of the file
+ * that fits: the texts, numbers and booleans (such as `state`) first, then
+ * the lists and maps. `moreFields` counts the fields that do not fit; each
+ * check of a file field keeps room for it. Thus only the parsed fields
+ * decide if the front matter shows, and the count can pass the budget by
+ * its own few tokens only when no file field fits.
+ */
+function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
+  const entries = Object.entries(frontMatter)
+  const isParsed = ([key]: [string, unknown]) => key in frontMatterSchema.shape
+  const isScalar = ([, value]: [string, unknown]) =>
+    !value || typeof value !== "object"
+  const fields = entries.filter((entry) => !isParsed(entry))
+  const fits = (candidate: FrontMatter) =>
+    measureResult({ frontMatter: candidate }).tokens <= MAX_FRONT_MATTER_TOKENS
+  let fitted = Object.fromEntries(entries.filter(isParsed)) as FrontMatter
+  if (!fits(fitted)) return undefined
+  let added = 0
+  for (const [key, value] of [
+    ...fields.filter(isScalar),
+    ...fields.filter((entry) => !isScalar(entry)),
+  ]) {
+    const next = { ...fitted, [key]: value }
+    // The count when this field shows and each field after it does not.
+    if (!fits({ ...next, moreFields: fields.length - added - 1 })) continue
+    fitted = next
+    added += 1
+  }
+  return added < fields.length
+    ? { ...fitted, moreFields: fields.length - added }
+    : fitted
 }
 
 /** The lines of a text; a final newline does not make an empty last line. */
@@ -414,13 +492,12 @@ export async function readFileByRef(
   const first = Math.max(startLine, lineOffset + 1)
   // The front matter comes once: with the page that starts at the body.
   const wantsFrontMatter = frontMatter && first === lineOffset + 1
-  const fitsBudget =
-    frontMatter !== undefined &&
-    measureResult({ frontMatter }).tokens <= MAX_FRONT_MATTER_TOKENS
+  const fitted =
+    wantsFrontMatter && frontMatter ? fitFrontMatter(frontMatter) : undefined
   const header = !wantsFrontMatter
     ? {}
-    : fitsBudget
-      ? { frontMatter }
+    : fitted
+      ? { frontMatter: fitted }
       : { frontMatterOmitted: true }
   const page = fitPage(lines, {
     offset: first - lineOffset - 1,
@@ -466,7 +543,7 @@ export const readFileTool = defineMcpReadTool({
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
     "A unit ref is its path (knowledge/services/api.md) and needs workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, claims) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "Line numbers are file lines. A unit gives its front matter (kind, title, claims, and the other fields of the file, such as the state of an issue or a pull request) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",
