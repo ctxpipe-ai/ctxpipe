@@ -505,16 +505,17 @@ echo "$*" >> "$HOME/uv.log"
 
 // Stand-ins for the environment of the bench stack (stack.sh): Docker, the
 // login keychain, curl, Cargo and Bun. Each logs its arguments. Docker answers for a
-// stack that is up, hydrated and indexed (STACK_DOWN: one that is not), and
+// stack that is up, hydrated and indexed (the file stack-down in its home:
+// one that is not; stack.sh gives Compose no other variable), and
 // Bun runs no migration and serves no request: its server only marks itself
 // up until it stops.
 const standInStackTools = {
   docker: `#!/bin/sh
 echo "$*" >> "$HOME/docker.log"
 case "$*" in
-  *" ps "*) [ -n "$STACK_DOWN" ] || printf 'postgres\\nclickhouse\\ncodesearch\\ngit\\notel\\n' ;;
+  *" ps "*) [ -f "$HOME/stack-down" ] || printf 'postgres\\nclickhouse\\ncodesearch\\ngit\\notel\\n' ;;
   "volume inspect"*) echo volume-1 ;;
-  *"select last_sha"*) echo "$STACK_SHA" ;;
+  *"select last_sha"*) cat "$HOME/stack-sha" ;;
   *last_ingested_hash*) echo "8 8 0" ;;
 esac
 `,
@@ -556,6 +557,7 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     readFileSync(join(root, "apps/backend/evals/bench/arms.json"), "utf8"),
   ).twins["zulip-v2"]
   mkdirSync(join(bench, "stack"), { recursive: true })
+  writeFileSync(join(home, "stack-sha"), `${twin.workspaceSha}\n`)
   writeFileSync(
     join(bench, "stack", "state"),
     `hydrated=zulip-v2 ${twin.context.repo} ${twin.workspaceSha} volume-1 volume-1\nkey=${twin.ctxOrg} volume-1\nindexed=${twin.ctxOrg} volume-1 volume-1 volume-1\n`,
@@ -593,7 +595,6 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
           PATH: `${tools}:${env.PATH}`,
           // No HyperDX value: the recorder reads the spans of the stack
           // from its span files.
-          STACK_SHA: twin.workspaceSha,
           // The keys of the host, and the model endpoint: nothing listens on
           // port 9, so no model request leaves the host.
           MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
@@ -630,7 +631,9 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     assert.deepEqual(harborRuns(), [])
     // A bench stack that is not up fails the prerequisite with the command
     // that starts it, and nothing runs.
-    const [stackDown] = records(run({ STACK_DOWN: "1" }))
+    writeFileSync(join(home, "stack-down"), "")
+    const [stackDown] = records(run())
+    rmSync(join(home, "stack-down"))
     assert.equal(stackDown.origin, "prerequisite")
     assert.match(
       stackDown.message,
