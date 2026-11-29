@@ -331,10 +331,10 @@ def result_code(block):
 
 
 def transcript(stream_path):
-    """The result event, the tool calls, the MCP error codes, the served snapshots and the tool text of a Claude Code transcript."""
-    result, tools, names, errors, text, served = {}, collections.Counter(), {}, [], [], collections.Counter()
+    """The result event, the tool calls, the MCP error codes, the served snapshots, the tool text and the session tools of a Claude Code transcript."""
+    result, tools, names, errors, text, served, init_tools = {}, collections.Counter(), {}, [], [], collections.Counter(), []
     if not stream_path.is_file():
-        return result, tools, errors, served, ""
+        return result, tools, errors, served, "", init_tools
     for line in stream_path.read_text(errors="replace").splitlines():
         if not line.startswith("{"):
             continue
@@ -344,6 +344,8 @@ def transcript(stream_path):
             continue
         if event.get("type") == "result":
             result = event
+        if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("tools"), list):
+            init_tools = event["tools"]
         content = event.get("message", {}).get("content", [])
         for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_use":
@@ -356,7 +358,7 @@ def transcript(stream_path):
                     if block.get("is_error"):
                         errors.append(result_code(block))
                     served.update(f"{branch}@{sha}" for branch, sha in SERVED.findall(result_text(block)))
-    return result, tools, errors, served, "\n".join(text)
+    return result, tools, errors, served, "\n".join(text), init_tools
 
 
 def tree_hash(folder):
@@ -419,7 +421,7 @@ def read_json(path):
 def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, org_slug, task_dir, snapshot):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
-    result, tools, mcp_errors, served, tool_text = transcript(trial_dir / "agent" / "claude-code.txt")
+    result, tools, mcp_errors, served, tool_text, init_tools = transcript(trial_dir / "agent" / "claude-code.txt")
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
@@ -504,10 +506,11 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "gatewayCostUsd": gateway.get("usd"),
         "gatewayRequests": gateway.get("requests"),
         "gatewayRefused": gateway.get("refused"),
-        # The OpenRouter generation of each answer (the BYOK check of run.py),
-        # and the most deferred tools of one request (Claude Code tool search).
+        # The OpenRouter generation of each answer (the BYOK check of run.py).
         "generations": gateway.get("generations", []),
-        "deferredTools": gateway.get("deferredTools"),
+        # Claude Code tool search: the tool `ToolSearch` is in the tools of the
+        # session (the init event), and the MCP tools are deferred.
+        "toolSearch": "ToolSearch" in init_tools,
         "runCapUsd": cap_usd,
         "turns": result.get("num_turns"),
         "agentSeconds": round(result.get("duration_ms", 0) / 1000, 1),

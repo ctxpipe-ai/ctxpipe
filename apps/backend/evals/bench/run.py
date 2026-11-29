@@ -148,7 +148,7 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     }
     if arm_name == NO_TOOL_SEARCH:
         # The diagnostic arm: Claude Code sends each MCP tool in each request,
-        # with no deferred loading (tool search).
+        # with no ToolSearch tool and no deferred MCP tool (tool search).
         agent["env"] = {"ENABLE_TOOL_SEARCH": "false"}
     environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml")]}
     if arm["mcp"]:

@@ -94,8 +94,8 @@ def arm_summary(runs, pass_at, arm):
         # Runs that stopped at a limit: the gateway cap, the turn, dollar or time limit.
         "limitStops": sum(bool(r.get("gatewayRefused")) or str(r.get("stopReason") or "").startswith("error_max") for r in runs),
         "failureClasses": dict(collections.Counter(failure_class(r, arm) for r in runs if r["score"] < pass_at)),
-        # The most deferred tools of one request (Claude Code tool search; 0 when it is off).
-        "deferredToolsMax": max((r.get("deferredTools") or 0 for r in runs), default=0),
+        # The runs with Claude Code tool search on (`ToolSearch` in the session tools).
+        "toolSearchRuns": sum(bool(r.get("toolSearch")) for r in runs),
     }
     if arm["mcp"]:
         summary["mcp"] = {

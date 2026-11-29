@@ -187,7 +187,7 @@ describe("a generation", () => {
         wallSeconds: 1,
         agentSeconds: 1,
         turns: 1,
-        deferredTools: arm === "ctx:kept-no-tool-search" ? 0 : 7,
+        toolSearch: arm !== "ctx:kept-no-tool-search",
       }
     }
     const arms = [
@@ -225,7 +225,8 @@ describe("a generation", () => {
       ref: "origin/main",
       verdict: "diagnostic",
     })
-    expect(report.groups[0].arms["ctx:kept-no-tool-search"].deferredToolsMax).toBe(0)
+    expect(report.groups[0].arms["ctx:kept-no-tool-search"].toolSearchRuns).toBe(0)
+    expect(report.groups[0].arms["ctx:kept"].toolSearchRuns).toBe(12)
     expect(generation.top).toEqual(["ctx:c1", "ctx:c3"])
     const markdown = readFileSync(join(dir, "report.md"), "utf8")
     expect(markdown).toContain(
