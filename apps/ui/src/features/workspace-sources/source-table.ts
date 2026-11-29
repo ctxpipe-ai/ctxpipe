@@ -29,7 +29,7 @@ export const sourceRowStatusClassName =
   "col-start-2 row-span-2 row-start-1 @3xl:col-start-auto @3xl:row-span-1 @3xl:row-start-auto"
 
 export const sourceRowActionsClassName =
-  "col-start-3 row-span-2 row-start-1 flex justify-end gap-1 @3xl:col-start-auto @3xl:row-span-1 @3xl:row-start-auto"
+  "col-start-3 row-span-2 row-start-1 flex justify-end @3xl:col-start-auto @3xl:row-span-1 @3xl:row-start-auto"
 
 /** A detail line under the row, for example a status reason or a pending merge. */
 export const sourceRowNoteClassName =

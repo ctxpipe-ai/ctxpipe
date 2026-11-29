@@ -809,7 +809,9 @@ function WorkspaceFilesPaneContent(props: {
       <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden">
         <div
           className={cn(
-            "flex h-8 shrink-0 items-center gap-1 pr-1",
+            // The icon buttons have no gap between them: the padding of each
+            // button gives the space between the icons.
+            "flex h-8 shrink-0 items-center pr-1",
             props.treeCollapsed ? "pl-1" : "pl-3",
           )}
         >
@@ -827,7 +829,10 @@ function WorkspaceFilesPaneContent(props: {
           ) : null}
           {fileName ? (
             <span
-              className="min-w-0 flex-1 truncate text-sm"
+              className={cn(
+                "min-w-0 flex-1 truncate text-sm",
+                props.treeCollapsed && "ml-1",
+              )}
               title={props.activeFile ?? undefined}
             >
               {fileName}

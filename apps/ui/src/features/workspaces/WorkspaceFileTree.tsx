@@ -19,7 +19,9 @@ import {
 } from "./fileTreeMutations"
 import type { WorkspaceGitStatusItem } from "./types"
 
-const TREE_HEADER_CLASS = "flex h-8 shrink-0 items-center gap-1 px-1"
+// The icon buttons have no gap between them: the padding of each button gives
+// the space between the icons.
+const TREE_HEADER_CLASS = "flex h-8 shrink-0 items-center px-1"
 
 function TreeHeaderBusy(props: { label?: string }) {
   if (!props.label) return <span className="min-w-0 flex-1" />

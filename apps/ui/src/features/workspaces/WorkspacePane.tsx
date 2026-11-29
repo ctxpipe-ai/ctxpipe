@@ -283,7 +283,9 @@ export function WorkspacePane(props: {
                   ...renderProps,
                   className: cn(
                     workspaceChromeTabIdleClassName,
-                    "max-w-[min(100%,24rem)]",
+                    // The outline marks the tab of the hidden conversation.
+                    // The bottom border stays transparent on the card hairline.
+                    "max-w-[min(100%,24rem)] border-white/10 border-b-transparent",
                     // Maximize hides the conversation. Its title slides in here, so the user sees where it went.
                     "animate-in fade-in slide-in-from-left-1 duration-100 ease-out",
                     props.maximized ? "flex" : "hidden max-lg:flex",
@@ -293,9 +295,13 @@ export function WorkspacePane(props: {
             >
               <span className="truncate">{props.conversationTitle}</span>
             </RACButton>
+            {/* The strip fades out over its last 24px, so a tab that the
+                scroll cuts does not show a cut icon next to the actions.
+                The end padding keeps a tab out of the fade when all tabs
+                fit, and the scroll padding keeps a selected tab out of it. */}
             <TabList
               ref={fileTabListRef}
-              className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto overflow-y-hidden [scrollbar-width:none]"
+              className="flex min-w-0 flex-1 items-end gap-1 overflow-x-auto overflow-y-hidden pe-6 scroll-pe-6 [scrollbar-width:none] [mask-image:linear-gradient(to_right,#000_calc(100%-1.5rem),transparent_calc(100%-0.5rem))]"
             >
               {toolTabs.map((tab) => (
                 <PaneIconTab

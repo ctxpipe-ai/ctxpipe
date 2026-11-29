@@ -1158,7 +1158,8 @@ function GraphControlButton({
 
 function ToolRail({ children }: { children: ReactNode }) {
   return (
-    <FloatingPanel className="flex flex-col items-center gap-0.5 p-0.5 text-muted-foreground">
+    // No gap: the padding of each button gives the space between the icons.
+    <FloatingPanel className="flex flex-col items-center p-0.5 text-muted-foreground">
       {children}
     </FloatingPanel>
   )

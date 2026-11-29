@@ -27,9 +27,9 @@ function labelInset(element: HTMLElement, box: HTMLElement) {
  * Segmented control of the house tabs, as in the repository picker of a new
  * Workspace: Select GitHub, Create on GitHub and Paste URL in one track. The
  * user changes from Select GitHub to Paste URL, and the highlight moves to that
- * tab. The play checks that the track is 36px high, as a default button, and
- * that a tab label sits 13px from the track edge, as a button label from the
- * button edge.
+ * tab. The play checks that the track is a tab high plus the 4px track padding
+ * and the 1px track border on each side, and that a tab label sits as far from
+ * the tab edge as a button label from the button edge.
  */
 export const Segmented = meta.story({
   render: () => (
@@ -45,18 +45,16 @@ export const Segmented = meta.story({
     const canvas = within(canvasElement)
     await canvas.findByRole("tab", { name: "Select GitHub" })
     await document.fonts.ready
-    await waitFor(() =>
-      expect(canvas.getByRole("tablist").getBoundingClientRect().height).toBe(
-        36,
-      ),
-    )
-    // 1px border + 4px track padding + the 8px inline padding of the tab.
-    expect(
-      labelInset(
-        canvas.getByRole("tab", { name: "Select GitHub" }),
-        canvas.getByRole("tablist"),
-      ),
-    ).toBeCloseTo(13, 0)
+    const track = canvas.getByRole("tablist")
+    const tab = canvas.getByRole("tab", { name: "Select GitHub" })
+    // A tab is a default button box: a 20px line and 7px block padding.
+    await waitFor(() => expect(tab.getBoundingClientRect().height).toBe(34))
+    // The tab, the 4px track padding and the 1px track border on each side.
+    expect(track.getBoundingClientRect().height).toBe(44)
+    // The 12px inline padding of a button, the 4px track padding and the 1px
+    // track border.
+    expect(labelInset(tab, tab)).toBeCloseTo(12, 0)
+    expect(labelInset(tab, track)).toBeCloseTo(17, 0)
     await userEvent.click(canvas.getByRole("tab", { name: "Paste URL" }))
     await waitFor(() =>
       expect(canvas.getByRole("tab", { name: "Paste URL" })).toHaveAttribute(

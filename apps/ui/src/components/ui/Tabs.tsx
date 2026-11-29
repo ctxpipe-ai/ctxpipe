@@ -72,15 +72,14 @@ export function TabList<T extends object>(props: TabListProps<T>) {
   )
 }
 
-// A tab has the box of the house button with no border. --py is 4px less than
-// in a button, so that the track padding and the tab make the height of one
-// button, and the label sits as far from the track edge as a button label
-// from its button edge (1 + 4 + 8 = 13px).
+// A tab has the box of the house button with no border. The track padding
+// adds to the tab box, so the label sits 4px farther from the track edge than
+// a button label from its button edge.
 const tabProps = tv({
   extend: focusRing,
   base: [
     controlBoxClassName,
-    "[--py:calc(0.5em-0.25rem)] border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
+    "border-0 group relative cursor-default rounded-md text-sm font-medium transition-colors forced-color-adjust-none [-webkit-tap-highlight-color:transparent]",
   ],
   variants: {
     isDisabled: {

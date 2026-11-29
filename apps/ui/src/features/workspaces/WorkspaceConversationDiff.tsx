@@ -136,7 +136,7 @@ function ConversationDiffList(props: {
     <div className="flex h-full min-h-0 min-w-0 flex-col">
       <Toolbar
         aria-label="Diff options"
-        className="h-10 shrink-0 flex-nowrap gap-1 border-b border-white/[0.06] px-2"
+        className="h-10 shrink-0 flex-nowrap border-b border-white/[0.06] px-2"
       >
         {props.scope}
         {props.base ? (
