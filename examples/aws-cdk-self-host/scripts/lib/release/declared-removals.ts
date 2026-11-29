@@ -17,8 +17,9 @@ import { volumeSnapshots } from "../knowledge-store"
  * each such change with its reason (packages/aws-cdk/src/
  * upgrade-exceptions.json), and the release test reads the same list. It
  * accepts a lost resource only when the release declares its delete, and a
- * final snapshot of it exists. A replacement, an undeclared delete, and a
- * delete with no snapshot fail.
+ * final snapshot of it exists: complete, and made after the upgrade started.
+ * A replacement, an undeclared delete, and a delete with no such snapshot
+ * fail.
  */
 
 type LostResource = { field: string; id: string }
@@ -32,6 +33,7 @@ export async function lostResources(
   stackName: string,
   lost: readonly LostResource[],
   declared: Readonly<Record<string, string>>,
+  upgradeStart: Date,
 ): Promise<{ declared: string[]; undeclared: string[] }> {
   const result = { declared: [] as string[], undeclared: [] as string[] }
   if (lost.length === 0) return result
@@ -72,7 +74,9 @@ export async function lostResources(
       left.push(
         `${field} ${id}: ${name} is deleted, and the release declares no such removal`,
       )
-    else if (!(await hasFinalSnapshot(clients, resource.type, id)))
+    else if (
+      !(await hasFinalSnapshot(clients, resource.type, id, upgradeStart))
+    )
       left.push(`${field} ${id}: ${name} is deleted with no final snapshot`)
     else result.declared.push(`${field} ${id}`)
   }
@@ -83,9 +87,15 @@ async function hasFinalSnapshot(
   clients: { rds: RDSClient; ec2: EC2Client },
   type: string,
   id: string,
+  upgradeStart: Date,
 ): Promise<boolean> {
+  const fromUpgrade = (at: Date | undefined) =>
+    at !== undefined && at.getTime() >= upgradeStart.getTime()
   if (type === "AWS::EC2::Volume")
-    return (await volumeSnapshots(clients.ec2, [id])).length > 0
+    return (await volumeSnapshots(clients.ec2, [id])).some(
+      (snapshot) =>
+        snapshot.State === "completed" && fromUpgrade(snapshot.StartTime),
+    )
   if (type !== "AWS::RDS::DBCluster" && type !== "AWS::Neptune::DBCluster")
     return false
   // The RDS API lists Neptune cluster snapshots too.
@@ -95,7 +105,9 @@ async function hasFinalSnapshot(
   ))
     if (
       (page.DBClusterSnapshots ?? []).some(
-        (snapshot) => snapshot.Status === "available",
+        (snapshot) =>
+          snapshot.Status === "available" &&
+          fromUpgrade(snapshot.SnapshotCreateTime),
       )
     )
       return true

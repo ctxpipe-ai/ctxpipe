@@ -13,20 +13,35 @@ import { lostResources } from "./declared-removals"
  * A fake AWS account at the HTTP level, after an upgrade. The stack events
  * name four data resources that the upgrade lost. The live stack still has
  * the logical id of one of them (a replacement). Only the Neptune cluster
- * has a final snapshot.
+ * has a final snapshot from the upgrade; the other snapshots are older, or
+ * not complete.
  */
 
 const region = "us-east-1"
 const stackName = "E2E"
 const events = [
   { logical: "Neptune", type: "AWS::Neptune::DBCluster", id: "np-1" },
+  { logical: "OldNeptune", type: "AWS::Neptune::DBCluster", id: "np-2" },
   { logical: "Database", type: "AWS::RDS::DBCluster", id: "db-1" },
   { logical: "OldVolume", type: "AWS::EC2::Volume", id: "vol-1" },
   { logical: "Volume", type: "AWS::EC2::Volume", id: "vol-2" },
   { logical: "Volume", type: "AWS::EC2::Volume", id: "vol-2b" },
 ]
 const live = [{ logical: "Volume", type: "AWS::EC2::Volume", id: "vol-2b" }]
-const clusterSnapshots = [{ id: "np-1-final", cluster: "np-1" }]
+const upgradeStart = new Date("2026-11-29T18:00:00Z")
+const clusterSnapshots = [
+  { id: "np-1-old", cluster: "np-1", created: "2026-11-28T03:00:00Z" },
+  { id: "np-1-final", cluster: "np-1", created: "2026-11-29T18:30:00Z" },
+  { id: "np-2-old", cluster: "np-2", created: "2026-11-28T03:00:00Z" },
+]
+const volumeSnapshots = [
+  {
+    id: "snap-vol-1",
+    volume: "vol-1",
+    state: "pending",
+    started: "2026-11-29T18:30:00Z",
+  },
+]
 
 const xml = (body: string) =>
   new HttpResponse(`<?xml version="1.0" encoding="UTF-8"?>${body}`, {
@@ -94,7 +109,7 @@ const server = setupFetchMocks(
         .filter((snapshot) => snapshot.cluster === cluster)
         .map(
           (snapshot) =>
-            `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${snapshot.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${snapshot.cluster}</DBClusterIdentifier><Status>available</Status></DBClusterSnapshot>`,
+            `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${snapshot.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${snapshot.cluster}</DBClusterIdentifier><Status>available</Status><SnapshotCreateTime>${snapshot.created}</SnapshotCreateTime></DBClusterSnapshot>`,
         )
         .join("")}</DBClusterSnapshots></${action}Result></${action}Response>`,
     )
@@ -104,8 +119,17 @@ const server = setupFetchMocks(
     const action = form.get("Action")
     if (action !== "DescribeSnapshots")
       throw new Error(`unexpected EC2 action ${action}`)
+    const volumes = [...form.entries()]
+      .filter(([key]) => key.startsWith("Filter.1.Value."))
+      .map(([, value]) => value)
     return xml(
-      `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><snapshotSet/></${action}Response>`,
+      `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>r</requestId><snapshotSet>${volumeSnapshots
+        .filter((snapshot) => volumes.includes(snapshot.volume))
+        .map(
+          (snapshot) =>
+            `<item><snapshotId>${snapshot.id}</snapshotId><volumeId>${snapshot.volume}</volumeId><status>${snapshot.state}</status><startTime>${snapshot.started}</startTime></item>`,
+        )
+        .join("")}</snapshotSet></${action}Response>`,
     )
   }),
 )
@@ -124,7 +148,7 @@ afterAll(() => {
 })
 
 describe("the data resources that an upgrade lost", () => {
-  test("accepts only a declared delete with a final snapshot", async () => {
+  test("accepts only a declared delete with a complete snapshot from the upgrade", async () => {
     const config = clientConfig(region)
     const result = await lostResources(
       {
@@ -135,19 +159,24 @@ describe("the data resources that an upgrade lost", () => {
       stackName,
       [
         { field: "neptuneClusterIds", id: "np-1" },
+        { field: "neptuneClusterIds", id: "np-2" },
         { field: "rdsClusterIds", id: "db-1" },
         { field: "volumeIds", id: "vol-1" },
         { field: "volumeIds", id: "vol-2" },
       ],
       {
         "Neptune (AWS::Neptune::DBCluster) is deleted": "4.0.0 removes it.",
+        "OldNeptune (AWS::Neptune::DBCluster) is deleted":
+          "Declared, only an older snapshot.",
         "OldVolume (AWS::EC2::Volume) is deleted": "Declared, no snapshot.",
         "Volume (AWS::EC2::Volume) is deleted": "Declared, but replaced.",
       },
+      upgradeStart,
     )
 
     expect(result.declared).toEqual(["neptuneClusterIds np-1"])
     expect(result.undeclared).toEqual([
+      "neptuneClusterIds np-2: OldNeptune (AWS::Neptune::DBCluster) is deleted with no final snapshot",
       "rdsClusterIds db-1: Database (AWS::RDS::DBCluster) is deleted, and the release declares no such removal",
       "volumeIds vol-1: OldVolume (AWS::EC2::Volume) is deleted with no final snapshot",
       "volumeIds vol-2: Volume (AWS::EC2::Volume) is replaced",

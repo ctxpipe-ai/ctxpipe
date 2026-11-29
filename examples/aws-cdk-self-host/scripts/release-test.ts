@@ -589,7 +589,7 @@ async function main(): Promise<void> {
       return { org, apiKey, repositoryId: created.id }
     })
 
-    const before = await phase(`upgrade to ${toVersion}`, async () => {
+    const upgrade = await phase(`upgrade to ${toVersion}`, async () => {
       // Only the live resources: a resource that the upgrade replaced or
       // deleted then has no id in the inventory after it.
       const inventory = await stackInventory(cfn, stackName, { history: false })
@@ -606,8 +606,9 @@ async function main(): Promise<void> {
           error: error instanceof Error ? error.message : String(error),
         }))
       }
-      return inventory
+      return { inventory, since }
     })
+    const before = upgrade.inventory
 
     await check("stateful resources kept", async () => {
       const after = await stackInventory(cfn, stackName, { history: false })
@@ -639,6 +640,7 @@ async function main(): Promise<void> {
         stackName,
         lost,
         declared,
+        upgrade.since,
       )
       facts.declaredRemovals = removed
       if (undeclared.length > 0)
