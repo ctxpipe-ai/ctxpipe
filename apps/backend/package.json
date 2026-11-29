@@ -83,7 +83,7 @@
     "dockerode": "^5.0.1",
     "dotenv": "^18.0.10",
     "drizzle-orm": "beta",
-    "evlog": "^2.13.0",
+    "evlog": "^2.37.0",
     "falkordb": "^6.6.2",
     "graphql": "^17.1.0",
     "hono": "^4.13.19",
