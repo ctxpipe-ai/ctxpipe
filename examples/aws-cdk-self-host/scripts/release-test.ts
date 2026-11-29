@@ -58,6 +58,7 @@ import {
   createDecisionKeySecret,
   deleteDecisionKeySecret,
 } from "./lib/release/decision-key"
+import { lostResources } from "./lib/release/declared-removals"
 import { type DeployFailure, deployFailure } from "./lib/release/deploy-failure"
 import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
 import { type BackendStart, backendStarts } from "./lib/release/listen"
@@ -175,6 +176,8 @@ type Facts = {
   deployFailures?: (DeployFailure | { error: string })[]
   /** The backend tasks that the upgrade started: process start to listen. */
   upgradeBackendStarts?: BackendStart[] | { error: string }
+  /** The data resources that the upgrade deleted as the release declares. */
+  declaredRemovals?: string[]
   leftovers?: string[]
 }
 
@@ -612,10 +615,29 @@ async function main(): Promise<void> {
       ).flatMap((field) =>
         before[field]
           .filter((id) => !after[field].includes(id))
-          .map((id) => `${field} ${id}`),
+          .map((id) => ({ field, id })),
       )
-      if (lost.length > 0)
-        throw new Error(`The upgrade replaced or deleted: ${lost.join(", ")}`)
+      // A release can declare the delete of a resource that holds data, with
+      // the same list as the upgrade-safety test of the package.
+      const declared = (
+        JSON.parse(
+          readFileSync(
+            join(repoRoot, "packages/aws-cdk/src/upgrade-exceptions.json"),
+            "utf8",
+          ),
+        ) as { findings: Record<string, string> }
+      ).findings
+      const { declared: removed, undeclared } = await lostResources(
+        { cfn, rds: new RDSClient(config), ec2: new EC2Client(config) },
+        stackName,
+        lost,
+        declared,
+      )
+      facts.declaredRemovals = removed
+      if (undeclared.length > 0)
+        throw new Error(
+          `The upgrade replaced or deleted: ${undeclared.join("; ")}`,
+        )
     })
 
     const session = new Session(origin)

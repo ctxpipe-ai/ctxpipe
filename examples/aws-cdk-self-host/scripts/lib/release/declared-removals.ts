@@ -23,14 +23,18 @@ import { volumeSnapshots } from "../knowledge-store"
 
 export type LostResource = { field: string; id: string }
 
-/** The lost resources that the release does not accept, each with why. */
-export async function undeclaredLosses(
+/**
+ * The lost resources that the release declares (`<field> <id>`), and the
+ * ones that it does not accept, each with why.
+ */
+export async function lostResources(
   clients: { cfn: CloudFormationClient; rds: RDSClient; ec2: EC2Client },
   stackName: string,
   lost: readonly LostResource[],
   declared: Readonly<Record<string, string>>,
-): Promise<string[]> {
-  if (lost.length === 0) return []
+): Promise<{ declared: string[]; undeclared: string[] }> {
+  const result = { declared: [] as string[], undeclared: [] as string[] }
+  if (lost.length === 0) return result
   const named = new Map<string, { logical: string; type: string }>()
   for await (const page of paginateDescribeStackEvents(
     { client: clients.cfn },
@@ -54,7 +58,7 @@ export async function undeclaredLosses(
     for (const resource of page.StackResourceSummaries ?? [])
       if (resource.LogicalResourceId) live.add(resource.LogicalResourceId)
 
-  const left: string[] = []
+  const left = result.undeclared
   for (const { field, id } of lost) {
     const resource = named.get(id)
     if (!resource) {
@@ -70,8 +74,9 @@ export async function undeclaredLosses(
       )
     else if (!(await hasFinalSnapshot(clients, resource.type, id)))
       left.push(`${field} ${id}: ${name} is deleted with no final snapshot`)
+    else result.declared.push(`${field} ${id}`)
   }
-  return left
+  return result
 }
 
 async function hasFinalSnapshot(

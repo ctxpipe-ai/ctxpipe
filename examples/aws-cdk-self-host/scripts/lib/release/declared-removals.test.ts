@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw"
 
 import { clientConfig } from "../aws"
 import { setupFetchMocks } from "../test-msw"
-import { undeclaredLosses } from "./declared-removals"
+import { lostResources } from "./declared-removals"
 
 /*
  * A fake AWS account at the HTTP level, after an upgrade. The stack events
@@ -126,7 +126,7 @@ afterAll(() => {
 describe("the data resources that an upgrade lost", () => {
   test("accepts only a declared delete with a final snapshot", async () => {
     const config = clientConfig(region)
-    const left = await undeclaredLosses(
+    const result = await lostResources(
       {
         cfn: new CloudFormationClient(config),
         rds: new RDSClient(config),
@@ -146,7 +146,8 @@ describe("the data resources that an upgrade lost", () => {
       },
     )
 
-    expect(left).toEqual([
+    expect(result.declared).toEqual(["neptuneClusterIds np-1"])
+    expect(result.undeclared).toEqual([
       "rdsClusterIds db-1: Database (AWS::RDS::DBCluster) is deleted, and the release declares no such removal",
       "volumeIds vol-1: OldVolume (AWS::EC2::Volume) is deleted with no final snapshot",
       "volumeIds vol-2: Volume (AWS::EC2::Volume) is replaced",
