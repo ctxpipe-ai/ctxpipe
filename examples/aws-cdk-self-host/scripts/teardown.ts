@@ -222,7 +222,7 @@ async function remainingCosts(inventory: StackInventory): Promise<string[]> {
         problems.push(`ALB: ${lb.LoadBalancerName}`)
   }
 
-  for (const snapshot of await volumeSnapshots(ec2, inventory.volumeIds))
+  for (const snapshot of await volumeSnapshots(ec2, inventory))
     problems.push(`EBS snapshot: ${snapshot.SnapshotId} (${snapshot.State})`)
 
   for (const bucket of inventory.bucketNames) {
@@ -326,7 +326,7 @@ async function main(): Promise<void> {
   )
 
   const options = { dryRun, log }
-  await deleteVolumeSnapshots(new EC2Client(config), inventory.volumeIds, options)
+  await deleteVolumeSnapshots(new EC2Client(config), inventory, options)
   const s3 = new S3Client(config)
   for (const bucket of inventory.bucketNames) await deleteBucket(s3, bucket, options)
 

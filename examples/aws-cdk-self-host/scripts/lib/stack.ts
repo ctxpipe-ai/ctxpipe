@@ -27,6 +27,8 @@ const resourceTypes = {
 export type StackInventory = { [K in keyof typeof resourceTypes]: string[] } & {
   /** The id of the live stack, if one exists. */
   liveStackId: string | undefined
+  /** The ids of the live stack and of each deleted stack with the name. */
+  stackIds: string[]
 }
 
 export async function stackInventory(
@@ -77,5 +79,9 @@ export async function stackInventory(
       [...(ids.get(type) ?? [])],
     ]),
   ) as { [K in keyof typeof resourceTypes]: string[] }
-  return { ...inventory, liveStackId: stacks.find((stack) => stack.live)?.id }
+  return {
+    ...inventory,
+    liveStackId: stacks.find((stack) => stack.live)?.id,
+    stackIds: stacks.map((stack) => stack.id),
+  }
 }

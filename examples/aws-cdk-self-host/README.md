@@ -93,7 +93,7 @@ VALIDATE_API_KEY=... pnpm --filter @ctxpipe/aws-cdk-self-host smoke https://app.
 
 - the codesearch EFS file system (`RETAIN`)
 - the final Aurora snapshot (`SNAPSHOT`), and the final Neptune snapshot that a stack of a version before 4.0.0 left
-- the snapshot of the ClickHouse data volume (`SNAPSHOT`)
+- the snapshot of the ClickHouse data volume (`SNAPSHOT`), also when the rollback of a failed update deleted the volume: the teardown finds that snapshot by the stack id that CloudFormation tags on it
 - the cold-parts S3 bucket of ClickHouse (`RETAIN`), with its objects
 - the secrets in their recovery window, and the log groups of the stack
 

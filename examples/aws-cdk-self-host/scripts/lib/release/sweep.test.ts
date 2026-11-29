@@ -319,6 +319,7 @@ const clients = {
 }
 const inventory: StackInventory = {
   liveStackId: undefined,
+  stackIds: [],
   efsIds: ["fs-run"],
   rdsClusterIds: ["aurora-run"],
   neptuneClusterIds: [],
