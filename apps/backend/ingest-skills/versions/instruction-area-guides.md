@@ -1,0 +1,1 @@
+The instruction-areas skill also reads the guides in docs folders (for example `docs/contributing/` and `docs/processes/`), up to 256 KiB for each repository, so the area files can get rules from these guides.
