@@ -412,7 +412,8 @@ all knowledge, and the old knowledge stack is removed.
 
 Before you deploy, make sure that the model settings can serve the knowledge
 plane (see [Model configuration](/docs/self-hosting/models#the-knowledge-store)).
-With `azure`, with no model provider key, or with no decision model key (when
+With `azure`, with `bedrock` and no AWS region, with `openrouter` or
+`openai-like` and no model provider key, or with no decision model key (when
 the provider is not OpenRouter), no Workspace becomes ready, and knowledge
 search, related-item lookups, and the graph stop working. The worker log
 `knowledge_plane.model_settings` names the problem.
