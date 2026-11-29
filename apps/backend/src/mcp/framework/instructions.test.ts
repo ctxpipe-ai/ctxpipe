@@ -49,6 +49,25 @@ describe("buildServerInstructions", () => {
     )
   })
 
+  it("tells how to compose an answer, after the tool routing and before the orgs", () => {
+    const text = buildServerInstructions([
+      { slug: "acme", workspaces: ["payments"] },
+    ])
+    const answers = text.indexOf("\n\nAnswers:\n")
+    // The answer rules come after the tool routing.
+    expect(answers).toBeGreaterThan(text.indexOf("\n\nWhich tool:\n"))
+    expect(answers).toBeLessThan(text.indexOf("Orgs and Workspaces"))
+    const lines = text.slice(answers).split("\n")
+    expect(lines).toContain("Read a result with read_file before you cite it.")
+    expect(lines).toContain(
+      "When asked what must change, name every file: each edit site, its tests, and its callers.",
+    )
+    expect(lines).toContain("List only the documents that you read.")
+    expect(lines).toContain(
+      'When nothing relevant was found, say "no answer". Do not guess.',
+    )
+  })
+
   it("lists each org with its Workspace slugs", () => {
     const text = buildServerInstructions([
       { slug: "acme", workspaces: ["payments", "platform"] },

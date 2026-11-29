@@ -22,10 +22,12 @@ export const INSTRUCTION_RULES = [
 ].join("\n")
 
 /**
- * The fixed part of the instructions: the rules, then the tool routing. A
- * client that defers the tool schemas (Claude Code) shows the instructions at
- * the start of the session, so the routing tells the agent which tool to load
- * for a question.
+ * The fixed part of the instructions: the rules, then the tool routing,
+ * then how to compose an answer. A client that defers the tool schemas
+ * (Claude Code) shows the instructions at the start of the session, so the
+ * routing tells the agent which tool to load for a question. The
+ * instructions stay in the context of the agent, so the answer rules apply
+ * to each answer that uses ctxpipe.
  */
 export const FIXED_INSTRUCTIONS = [
   INSTRUCTION_RULES,
@@ -36,6 +38,12 @@ export const FIXED_INSTRUCTIONS = [
   "find_symbol: the definition, callers, or references of a symbol.",
   "read_file: read a hit before you rely on it.",
   "get_related: expand from a found ref when owners, decisions, or links matter.",
+  "",
+  "Answers:",
+  "Read a result with read_file before you cite it.",
+  "When asked what must change, name every file: each edit site, its tests, and its callers.",
+  "List only the documents that you read.",
+  'When nothing relevant was found, say "no answer". Do not guess.',
 ].join("\n")
 
 type InstructionOrg = { slug: string; workspaces: readonly string[] }
