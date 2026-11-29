@@ -57,9 +57,11 @@ Version 1 ([CTX-1589](https://linear.app/ctxpipe/issue/CTX-1589)) has the same s
 - `fixtures/corpora-v1.dataset.json` (version `1`) holds 90 questions. **Kubernetes** (`eval-v0-kubernetes-context` at `2ae27a27`) has 47: 4 lookups, 12 multi-hop, 10 across sources, 6 time, 9 disagreement and 6 no-answer. **Rust** (`eval-v0-rust-context` at `60102ff8`) has 43: 4 lookups, 12 multi-hop, 10 across sources, 3 time, 8 disagreement and 6 no-answer.
 - `fixtures/backstage-v1.dataset.json` (version `backstage-1`) holds 34 questions of Backstage (`eval-v0-backstage-context` at `a7f81344`): 4 lookups, 5 multi-hop, 9 across sources, 5 time, 5 disagreement and 6 no-answer.
 
-### The Linear cases (version `linear-0`)
+The panel removed more time questions than in v0: the majority did not find that their answer depends on the time. The ingest left out two documents of the Kubernetes context repo (the instruction areas of `kubernetes/kubernetes` and the API document of `cmd/kubelet`) and the instruction areas of `rust-lang/rust` and `backstage/backstage` ([CTX-1570](https://linear.app/ctxpipe/issue/CTX-1570)). No question asks about them.
 
-`fixtures/linear-v0.dataset.json` (version `linear-0`, [CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)) holds 5 questions that a person wrote about the corpus `linear`. The corpus is a small made-up context repo: the Linear mirror of one team (a team, a project, two labels, and eight issues, which the production renderers wrote) and two design records. No customer data is in it, and it is public, so a fork can run it. The context repos of the other datasets are private, so these cases are a dataset of their own: a run of them needs no private repository. The questions guard fixes that shipped:
+### The Linear cases (version `backstage-2`)
+
+`fixtures/backstage-v2.dataset.json` (version `backstage-2`, [CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)) holds the 34 questions of `backstage-1` with no change, and 5 questions that a person wrote about a second corpus, `linear`. The corpus is a small made-up context repo: the Linear mirror of one team (a team, a project, two labels, and eight issues, which the production renderers wrote) and two design records. No customer data is in it. The questions guard fixes that shipped:
 
 | Question | Category | What it guards |
 | --- | --- | --- |
@@ -71,31 +73,18 @@ Version 1 ([CTX-1589](https://linear.app/ctxpipe/issue/CTX-1589)) has the same s
 
 The splits follow the rule of the drafted sets: one holdout question for the two multi-hop questions, and none for a category with one question. No metric reads a time order of the results: `get_related` stays ranked by relevance.
 
-A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. `corpus build` writes the commits into a bare repository with a fixed author, committer and date for each commit, so that the same files give the SHA that the dataset pins on each host. A test checks that SHA. The hydrate fetches the SHA over Git smart HTTP with `--depth 1`, which a static file server cannot answer. Thus a CGI server runs `git http-backend` at the URL of the dataset (Python 3.14 or older has `--cgi`):
+**A fixture corpus.** A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. The corpus names this manifest (`fixture`, from `evals/knowledge/`). The hydrate builds the repository (`corpus build`) in a temporary folder, with a fixed author, committer and date for each commit, so that the same files give the same SHA on each host. It stops when the SHA is not the frozen SHA of the corpus. Then it reads the repository at the URL of the dataset through a URL rewrite to the built folder, as for a private context repo. Nothing serves the URL (`https://fixtures.invalid/…`), so a fork needs no server and no copy. A change of a file of the corpus gives another SHA, and thus a new dataset version. To look at the repository, build it yourself:
 
 ```sh
 bun --no-env-file evals/knowledge/cli.ts corpus build \
   --plan evals/knowledge/fixtures/linear-v0-context/commits.json --out DIR/linear-v0-context.git
-mkdir -p DIR/cgi-bin && ln -s "$(git --exec-path)/git-http-backend" DIR/cgi-bin/git
-cd DIR && GIT_PROJECT_ROOT="$PWD" GIT_HTTP_EXPORT_ALL=1 python3 -m http.server --cgi 8730 --bind 127.0.0.1
 ```
 
-A change of a file of the corpus gives another SHA, and thus a new dataset version.
+**The baseline of `backstage-2` (2026-11-29).** The replay run (`run --reuse-from` the CTX-1757 baseline of `backstage-1`, and `--kept` its report) is the baseline of the dataset (ADR-069). It reused 217 recorded calls and sent 58 new calls, for $0.0128. 34 of them are the calls of the 5 new questions. The hydrate cost $0: the stores held each embedding. The run folder is kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/run-backstage-v2-reuse`).
 
-**The baseline of `linear-0` (2026-11-29).** The first live run of the code of CTX-1754 (both arms, no kept run) is the baseline of the dataset. A `rescore` of it with no model call gave the same scores. Its run folder and the rescore folder are kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/run-linear-v0-live` and `rescore-linear-v0`). The hydrate cost $0.0003, the live run $0.0016, and the rescore $0.
-
-| Split | Questions | Metric | Old stack | Plane |
-| --- | ---: | --- | ---: | ---: |
-| dev | 4 | recall@5 | 0.875 | 1.000 |
-| dev | 4 | nDCG@10 | 0.853 | 0.976 |
-| dev | 4 | traversal recall | 0.500 | 1.000 |
-| dev | 4 | disagreements shown | n/a | 1.000 |
-| holdout | 1 | recall@5 | 0.000 | 1.000 |
-| holdout | 1 | traversal recall | 0.000 | 1.000 |
-
-Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. Both arms leave PLAT-38 out of the answer of `linear-changed-after`, and neither arm shows the second copy of PLAT-60. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
-
-The panel removed more time questions than in v0: the majority did not find that their answer depends on the time. The ingest left out two documents of the Kubernetes context repo (the instruction areas of `kubernetes/kubernetes` and the API document of `cmd/kubelet`) and the instruction areas of `rust-lang/rust` and `backstage/backstage` ([CTX-1570](https://linear.app/ctxpipe/issue/CTX-1570)). No question asks about them.
+- **The old questions.** 67 of the 68 answers of the 34 old questions (two arms) have the same scores as in the kept run. On the holdout of these questions, the plane has the same recall@5 (0.917) and an nDCG@10 of 0.886 against 0.905. The change is one answer: the plane nDCG@10 of `backstage-cross-source-21` (0.387 against 0.613). The kept run was made 18 minutes before the cleanup of the earlier projection of the Backstage Workspace. The IDF of the plane search counts the chunk rows of the Workspace, so the kept search counted the old rows too. Thus 15 old questions sent changed Jev requests. A `rescore` of the kept run with its own code now gives the same 15 changed requests, so the change comes from the store, not from the code of CTX-1754.
+- **The new questions** (plane against the old stack): `linear-label-issues` recall@5 0.750 against 0.500, traversal recall 1.000 against 0.000; `linear-sub-issue-parent` (holdout) recall@5 1.000 against 0.000, traversal recall 1.000 against 0.000; `linear-changed-after` 1.000 on both arms; `linear-resend-design` disagreements shown 1.000; `linear-case-copy` 1.000 on both arms.
+- **The checks.** Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. Both arms leave PLAT-38 out of the answer of `linear-changed-after`, and neither arm shows the second copy of PLAT-60. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
 
 ### Hill-climb by generations
 
@@ -230,7 +219,8 @@ Write each run folder outside the checkout, as in these examples. The folder hol
   - Each model request of the run that is the same as a recorded request of the folder gets the recorded answer, and sends no call. "The same" is the arm, the question, the kind of call and the request body with no `provider` block, as for `rescore`.
   - Only a new request goes out live, under the spend cap. Thus the scores move only where the code of the candidate changed a request. The noise of the embedding endpoint and of Jev on an unchanged request is gone, and a candidate costs cents.
   - The run uses the query time of the folder, because the requests hold it. With `--baseline-from` too, both folders must have the same query time.
-  - The run refuses the folder (exit 2) before any call when its dataset version, the snapshot of a corpus, or the labels of a question of the run differ.
+  - The run refuses the folder (exit 2) before any call when the snapshot of a corpus or the labels of a question differ, for a corpus or a question that both hold.
+  - The folder can be of an earlier dataset version (CTX-1754). A question or a corpus that the folder does not hold has no recorded call, so it goes out live. Thus a new version that adds questions gets its baseline at the cost of the new questions only. `--baseline-from` still needs the same version.
   - The mode of the run is `reuse`. A reused call answers at once, so the run gives no latency: the latency guards come only from a live run without the option. The report gives the count of reused calls and of new calls. The cost of each question counts the reused calls at their cost when they were made.
   - The new folder holds each call of the run, so a `rescore` of it replays.
 - `--kept` is the report of the last kept run. The report then compares the plane with it for each split and category, gives its guards against the kept guards, and gives the change of each question.
