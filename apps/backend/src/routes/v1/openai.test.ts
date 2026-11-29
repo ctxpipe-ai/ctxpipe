@@ -14,32 +14,13 @@ import {
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import {
+  cohereEmbedAnswer,
+  startFakeBedrockRuntime,
+} from "../../test/bedrock-runtime.js"
+import {
   contextStorage,
   withTestRequestLogger,
 } from "../../test/hono-test-logger.js"
-
-const mockBedrockSend = vi.hoisted(() => vi.fn())
-
-vi.mock("@aws-sdk/client-bedrock-runtime", () => {
-  class MockInvokeModelCommand {
-    input: unknown
-    constructor(input: unknown) {
-      this.input = input
-    }
-  }
-  class MockBedrockRuntimeClient {
-    send = mockBedrockSend
-    config: unknown
-    constructor(config: unknown) {
-      this.config = config
-    }
-    destroy() {}
-  }
-  return {
-    BedrockRuntimeClient: MockBedrockRuntimeClient,
-    InvokeModelCommand: MockInvokeModelCommand,
-  }
-})
 
 let openaiRoutes: typeof import("./openai.js").openaiRoutes
 
@@ -161,7 +142,6 @@ describe("v1/openai proxy", () => {
 
   beforeEach(() => {
     upstream = null
-    mockBedrockSend.mockReset()
   })
   afterEach(async () => {
     if (upstream) {
@@ -572,32 +552,39 @@ describe("v1/openai proxy", () => {
     expect(called).toBe(false)
   })
 
-  it("handles Bedrock embeddings via native InvokeModel", async () => {
-    const embedding = new Array(1536).fill(0.03)
-    mockBedrockSend.mockResolvedValue({
-      body: new TextEncoder().encode(
-        JSON.stringify({ embeddings: { float: [embedding] } }),
-      ),
-    })
-    const app = appWithRoutes({
-      authed: true,
-      orgId: "org_acme",
-      modelProvider: "bedrock",
-      bedrockRegion: "us-east-1",
-      allowedEmbeddingModels: ["cohere.embed-v4:0"],
-    })
-    const res = await app.request("/acme/api/v1/openai/v1/embeddings", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        model: "cohere.embed-v4:0",
-        input: "hello",
-      }),
-    })
-    expect(res.status).toBe(200)
-    expect(mockBedrockSend).toHaveBeenCalled()
-    const body = (await res.json()) as { data: Array<{ embedding: number[] }> }
-    expect(body.data[0]?.embedding).toHaveLength(2000)
+  it("handles Bedrock embeddings through the Bedrock embedding adapter", async () => {
+    // The AWS SDK sends InvokeModel over HTTP/2: a local HTTP/2 server is
+    // the Bedrock endpoint.
+    const fake = await startFakeBedrockRuntime((request) =>
+      cohereEmbedAnswer(request.body, () => new Array(1536).fill(0.03)),
+    )
+    try {
+      const app = appWithRoutes({
+        authed: true,
+        orgId: "org_acme",
+        modelProvider: "bedrock",
+        bedrockRegion: "us-east-1",
+        allowedEmbeddingModels: ["cohere.embed-v4:0"],
+      })
+      const res = await app.request("/acme/api/v1/openai/v1/embeddings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          model: "cohere.embed-v4:0",
+          input: "hello",
+        }),
+      })
+      expect(res.status).toBe(200)
+      const body = (await res.json()) as {
+        data: Array<{ embedding: number[] }>
+      }
+      expect(body.data[0]?.embedding).toHaveLength(2000)
+    } finally {
+      await fake.close()
+    }
+    expect(fake.requests.map((request) => request.url)).toEqual([
+      "/model/cohere.embed-v4%3A0/invoke",
+    ])
   })
 
   it("surfaces upstream 4xx responses to the caller", async () => {

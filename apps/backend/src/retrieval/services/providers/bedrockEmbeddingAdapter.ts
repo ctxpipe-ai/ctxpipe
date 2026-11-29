@@ -21,6 +21,12 @@ type EmbeddingOptions = Parameters<
 export const COHERE_EMBED_V4_MAX_TEXTS = 96
 
 /**
+ * The largest `output_dimension` of Cohere Embed v4 (256, 512, 1024 or
+ * 1536). The old knowledge store asks for it, and pads it to 2000.
+ */
+export const COHERE_EMBED_V4_MAX_DIMENSIONS = 1536
+
+/**
  * True for Cohere Embed v4 (`cohere.embed-v4:0`), also through an inference
  * profile (`us.`, `eu.`, `global.`, ...).
  */

@@ -26,6 +26,7 @@ import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
 import type { EmbeddingPurpose } from "./planeModels.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
 import {
+  COHERE_EMBED_V4_MAX_DIMENSIONS,
   COHERE_EMBED_V4_MAX_TEXTS,
   CohereV4BedrockEmbedding,
   isBedrockThrottle,
@@ -311,24 +312,7 @@ async function embedForOldStore(
   const texts = await scrubForModel(rawTexts)
 
   const env = modelEnvSchema.parse(process.env)
-  const embedUrl = `${resolveChatBaseUrl(env.MODEL_PROVIDER, env.MODEL_PROVIDER_URL).replace(/\/$/, "")}/embeddings`
-  const apiKey = env.MODEL_PROVIDER_API_KEY?.trim() ?? ""
   const embeddingModel = modelSpecBase(env.MODEL_EMBEDDING_NAME)
-
-  const callOpts: ProviderCallOpts = {
-    models: [embeddingModel],
-    apiKey,
-    env: {
-      MODEL_PROVIDER_URL: env.MODEL_PROVIDER_URL,
-      MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
-      AWS_REGION: process.env.AWS_REGION,
-      AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
-    },
-  }
-
-  let providerFn = openAILikeModelProvider
-  if (env.MODEL_PROVIDER === "azure") providerFn = azureModelProvider
-  if (env.MODEL_PROVIDER === "openrouter") providerFn = openrouterModelProvider
 
   let usage: LlmUsage | undefined
   return withLlmGeneration(
@@ -363,7 +347,16 @@ async function embedForOldStore(
           purpose,
           signal,
         })
-      const { fetch: doFetch } = providerFn(callOpts)
+      const embedUrl = `${resolveChatBaseUrl(env.MODEL_PROVIDER, env.MODEL_PROVIDER_URL).replace(/\/$/, "")}/embeddings`
+      let providerFn = openAILikeModelProvider
+      if (env.MODEL_PROVIDER === "azure") providerFn = azureModelProvider
+      if (env.MODEL_PROVIDER === "openrouter")
+        providerFn = openrouterModelProvider
+      const { fetch: doFetch } = providerFn({
+        models: [embeddingModel],
+        apiKey: env.MODEL_PROVIDER_API_KEY?.trim() ?? "",
+        env: { MODEL_PROVIDER_URL: env.MODEL_PROVIDER_URL },
+      })
       const out = new Array<number[]>(texts.length)
 
       for (const [chunkOffset, chunk] of chunkArray(
@@ -452,7 +445,9 @@ export async function embedOnBedrock(
       embed({
         adapter,
         input: batch,
-        dimensions: isCohereEmbedV4(call.model) ? 1536 : undefined,
+        dimensions: isCohereEmbedV4(call.model)
+          ? COHERE_EMBED_V4_MAX_DIMENSIONS
+          : undefined,
         modelOptions: { inputType: "search_document" },
         abortSignal: call.signal,
         // No log of the SDK: an error can hold response text, and that can
