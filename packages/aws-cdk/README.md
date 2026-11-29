@@ -51,7 +51,7 @@ new CtxPipe(stack, "CtxPipe", {
 
 Before deploy, enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for the target region (model access / one-time enablement). Use model IDs your account can invoke; mismatches fail at runtime, not at `cdk deploy`.
 
-**Workspace chat on Bedrock:** Workspace chat and ingestion on Bedrock need an OpenAI model for each tier, for example `openai.gpt-oss-120b-1:0`. See [Workspace chat on Bedrock](https://docs.ctxpipe.ai/docs/self-hosting/models).
+**Workspace chat on Bedrock:** see [Workspace chat on Bedrock](https://docs.ctxpipe.ai/docs/self-hosting/models) for the models that each tier can use.
 
 **Embeddings on Bedrock (old knowledge store):** `models.embedding` sets the embedding model of the old knowledge store. The new knowledge store always uses Titan Text Embeddings V2 on Bedrock. The old knowledge store only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
 

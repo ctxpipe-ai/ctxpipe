@@ -298,7 +298,6 @@ function sseEndMarker() {
 export async function handleNativeBedrockResponse(
   c: OpenAiProxyContext,
   responsePromise: Promise<Response>,
-  observer?: CompletionObserver,
 ) {
   const started = Date.now()
   try {
@@ -321,21 +320,14 @@ export async function handleNativeBedrockResponse(
       const errorBody = await response.json().catch(() => ({
         error: "bedrock request failed",
       }))
-      void observer?.onObservedComplete?.(response.status)
       return c.json(errorBody, response.status as 400 | 401 | 404 | 429 | 503)
     }
 
     if (contentType?.includes("text/event-stream")) {
-      return c.body(
-        observedBody(response, observer, c.req.raw.signal),
-        200,
-        Object.fromEntries(headers),
-      )
+      return new Response(response.body, { status: 200, headers })
     }
 
     const json = await response.json()
-    observer?.observe?.(new TextEncoder().encode(JSON.stringify(json)))
-    await observer?.onObservedComplete?.(response.status)
     return c.json(json, 200)
   } catch (err) {
     getLogger().error(err instanceof Error ? err : new Error(String(err)), {
@@ -344,7 +336,6 @@ export async function handleNativeBedrockResponse(
       orgId: c.get("orgId"),
       userId: c.get("user")?.id,
     })
-    void observer?.onObservedComplete?.(502)
     return c.json({ error: "bedrock request failed" }, 502)
   }
 }
