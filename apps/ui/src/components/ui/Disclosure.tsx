@@ -22,6 +22,16 @@ const disclosure = tv({
   base: "group min-w-50 font-sans rounded-md text-foreground",
 })
 
+/**
+ * The quiet style of a row button: a raw React Aria button that is a list row,
+ * a heading row, or a title, not a button face. Each caller adds only its own
+ * layout classes.
+ */
+export const rowButtonStyles = tv({
+  extend: focusRing,
+  base: "cursor-default rounded-md transition enabled:hover:bg-foreground/[0.06] enabled:hover:text-foreground pressed:bg-foreground/[0.08]",
+})
+
 const chevron = tv({
   base: "w-4 h-4 text-muted-foreground transition-transform ease-in-out",
   variants: {
@@ -85,10 +95,10 @@ export function DisclosureHeader({
       <RACButton
         slot="trigger"
         className={(renderProps) =>
-          focusRing({
+          rowButtonStyles({
             ...renderProps,
             className:
-              "group flex w-full cursor-default items-center justify-between gap-2 rounded-md px-2 py-1.5 text-left text-sm font-medium transition enabled:hover:bg-foreground/[0.06] enabled:hover:text-foreground pressed:bg-foreground/[0.08]",
+              "group flex w-full items-center justify-between gap-2 px-2 py-1.5 text-left text-sm font-medium",
           })
         }
       >

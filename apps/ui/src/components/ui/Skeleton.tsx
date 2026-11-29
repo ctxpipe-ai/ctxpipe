@@ -170,17 +170,12 @@ export function Skeleton({
  * label (and icon) of the loaded button, so that the bone has the width of the
  * button in any font.
  */
-export function SkeletonButton(props: {
-  label: string
-  icon?: ReactNode
-  className?: string
-}) {
+export function SkeletonButton(props: { label: string; icon?: ReactNode }) {
   return (
     <Skeleton
       className={cn(
         controlBoxClassName,
         "shrink-0 rounded-md border-transparent text-sm *:invisible",
-        props.className,
       )}
     >
       {props.icon}

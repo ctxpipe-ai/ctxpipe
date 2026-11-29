@@ -14,7 +14,11 @@ import { Button as AriaButton } from "react-aria-components"
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
-import { Disclosure, DisclosurePanel } from "@/components/ui/Disclosure"
+import {
+  Disclosure,
+  DisclosurePanel,
+  rowButtonStyles,
+} from "@/components/ui/Disclosure"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -54,10 +58,10 @@ function TileTrigger({
       aria-describedby={describedBy}
       slot="trigger"
       className={(renderProps) =>
-        focusRing({
+        rowButtonStyles({
           ...renderProps,
           className:
-            "inline-flex min-w-0 cursor-default items-center gap-3 rounded-md px-1.5 py-1.5 text-left text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+            "inline-flex min-w-0 items-center gap-3 px-1.5 py-1.5 text-left text-sm text-muted-foreground",
         })
       }
     >

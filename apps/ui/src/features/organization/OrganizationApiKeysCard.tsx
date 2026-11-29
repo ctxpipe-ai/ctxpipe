@@ -333,7 +333,10 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                   {isOrganization ? null : (
                     <SkeletonButton label="Organizations" />
                   )}
-                  <Skeleton className="h-9 w-24 shrink-0 rounded-md" />
+                  <SkeletonButton
+                    label="Revoke"
+                    icon={<IconTrash aria-hidden />}
+                  />
                 </div>
               ))}
             </div>

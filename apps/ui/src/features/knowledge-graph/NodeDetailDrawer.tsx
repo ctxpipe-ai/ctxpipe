@@ -10,7 +10,7 @@ import { type ReactNode, useMemo, useState } from "react"
 import { Button as RACButton } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
-import { focusRing } from "@/lib/react-aria-utils"
+import { rowButtonStyles } from "@/components/ui/Disclosure"
 import { cn } from "@/lib/utils"
 
 import { type ActivityBuckets, activityBuckets } from "./activity-buckets"
@@ -273,10 +273,10 @@ function NodeDetailDrawerBody({
             onPress={onFocus}
             aria-label={`Focus ${title} on the graph`}
             className={(renderProps) =>
-              focusRing({
+              rowButtonStyles({
                 ...renderProps,
                 className:
-                  "-ml-1 inline-flex max-w-full cursor-default items-center rounded-md px-1 text-left transition hover:bg-foreground/[0.06] pressed:bg-foreground/[0.08]",
+                  "-ml-1 inline-flex max-w-full items-center px-1 text-left",
               })
             }
           >
@@ -436,10 +436,10 @@ function NodeDetailDrawerBody({
                     <RACButton
                       onPress={() => onNeighborSelect(nid)}
                       className={(renderProps) =>
-                        focusRing({
+                        rowButtonStyles({
                           ...renderProps,
                           className:
-                            "inline-flex w-full cursor-default items-center gap-2 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+                            "inline-flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground",
                         })
                       }
                     >
@@ -611,10 +611,10 @@ function ClaimList({
             <RACButton
               onPress={() => onNeighborSelect(c.neighborId)}
               className={(renderProps) =>
-                focusRing({
+                rowButtonStyles({
                   ...renderProps,
                   className:
-                    "inline-flex w-full cursor-default flex-col items-stretch gap-0.5 rounded-md px-2 py-1.5 text-sm text-muted-foreground transition hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+                    "inline-flex w-full flex-col items-stretch gap-0.5 px-2 py-1.5 text-sm text-muted-foreground",
                 })
               }
             >
