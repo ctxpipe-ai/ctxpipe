@@ -1,6 +1,13 @@
 import { afterAll, describe, expect, test } from "bun:test"
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -67,5 +74,47 @@ describe("the candidate binding", () => {
 
   test("a commit that the checkout does not have fails with the fix", () => {
     expect(() => sourceChanges(repo, "0".repeat(40))).toThrow("Fetch main")
+  })
+})
+
+describe("the deployed code of the binding", () => {
+  // The Dockerfiles of the images that the stack runs. The `test` stage of
+  // codesearch does not ship, and the docs site is not part of the stack.
+  const checkout = join(__dirname, "..", "..", "..", "..", "..")
+  const dockerfiles = [
+    "apps/backend/Dockerfile",
+    "apps/backend/Dockerfile.worker",
+    "apps/ui/Dockerfile",
+    "apps/codesearch/Dockerfile",
+  ]
+  const copied = dockerfiles.flatMap((file) =>
+    readFileSync(join(checkout, file), "utf8")
+      .split(/^FROM /m)
+      .filter((stage) => !/^\S+(?: AS| as) test\b/.test(stage))
+      .flatMap((stage) =>
+        [...stage.matchAll(/^(?:COPY|ADD) (.+)$/gm)]
+          .map((match) => match[1]?.split(/\s+/) ?? [])
+          .filter((args) => !args.some((arg) => arg.startsWith("--from")))
+          .flatMap((args) =>
+            args
+              .filter((arg) => !arg.startsWith("--"))
+              .slice(0, -1)
+              .map((source) => source.replace(/\*$/, "").replace(/\/$/, "")),
+          ),
+      ),
+  )
+
+  test("a change to each file that the image builds copy unbinds the candidate", () => {
+    expect(copied.length).toBeGreaterThan(10)
+    const probes = [...new Set(copied)].map((source) =>
+      statSync(join(checkout, source)).isDirectory()
+        ? `${source}/probe.txt`
+        : source,
+    )
+    for (const probe of probes) write(probe, `changed ${probe}\n`)
+    commit("each copied file")
+
+    const changed = sourceChanges(repo, canary)
+    expect(probes.filter((probe) => !changed.includes(probe))).toEqual([])
   })
 })

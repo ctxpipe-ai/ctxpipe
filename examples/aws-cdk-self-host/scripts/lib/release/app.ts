@@ -128,7 +128,8 @@ export function deploy(
  * commit `sha` (the stamp of the installed candidate) and HEAD of the
  * checkout: the construct source, and the source of its images (the apps,
  * `shared/`, the chat sandbox, the patches, and the files outside them that
- * the image builds read: the lockfile, the workspace manifests,
+ * the image builds read: the lockfile, the workspace manifests, the
+ * manifest of `packages/visual-review` that the installs read,
  * `tsconfig.json`, `.dockerignore`, and the script that the UI build runs). A test, a story or a screenshot
  * does not ship, and the docs site is not part of the stack, so they do not
  * count. An empty list means that the candidate is the code of the checkout.
@@ -153,6 +154,7 @@ export function sourceChanges(repoRoot: string, sha: string): string[] {
       "tsconfig.json",
       ".dockerignore",
       "scripts/checks/ui-bundled-imports.mjs",
+      "packages/visual-review/package.json",
       ":(exclude)apps/docs",
       ...["**/*.test.*", "**/*.stories.*", "**/screenshots/**"].map(
         (glob) => `:(exclude,glob)${glob}`,

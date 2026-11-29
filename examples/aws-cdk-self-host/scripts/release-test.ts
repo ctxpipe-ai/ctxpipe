@@ -419,6 +419,8 @@ async function main(): Promise<void> {
             stackName,
             since: startedAt,
             inventory: await stackInventory(cfn, stackName),
+            // The stack makes the SES identity of its hosted zone
+            // (`ses.Identity.publicHostedZone` in the secrets construct).
             identities: [owner.email, newcomer.email, options.zoneName],
             zone: { id: options.zoneId },
             domain: domainName,
