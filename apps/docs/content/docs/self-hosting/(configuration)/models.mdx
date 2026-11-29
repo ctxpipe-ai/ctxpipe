@@ -61,9 +61,8 @@ The default quotas of a new AWS account for these profiles are 20 calls and
 300,000 tokens a minute (Service Quotas, Amazon Bedrock: "Cross-region model
 inference tokens per minute for Cohere Embed V4"). The worker paces its calls
 to the quota and retries each throttled call. A chunk has at most 2,048
-characters, about 500 tokens, so the first projection of a Workspace embeds
-about 400 to 500 chunks a minute. For example, a Workspace with 2,000 chunks
-(about 200 Markdown files) gets its first projection in about 5 minutes. A
+characters, about 500 tokens. For example, a Workspace with 2,000 chunks
+(about 200 Markdown files) gets its first projection in about 3 minutes. A
 later projection embeds only the changed chunks. To make the first
 projection faster, ask AWS for a higher tokens-per-minute quota; the worker
 uses it with no change of settings.
