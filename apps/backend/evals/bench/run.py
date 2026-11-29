@@ -467,7 +467,7 @@ def main():
             (args.out / "logs").mkdir(exist_ok=True)
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
                 subprocess.run(
-                    [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes"],
+                    [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
                     check=False, env=harbor_env(args, config, arm, model, run_id, endpoint),
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
