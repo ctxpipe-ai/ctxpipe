@@ -147,11 +147,11 @@ export async function sweep(
       if (errorName(error) !== "InvalidVolume.NotFound") throw error
     }
   }
-  // The snapshots that the teardown deletes (by volume and by stack id),
-  // and each other snapshot with the tag of the run.
+  // The snapshots that the teardown deletes (of the volumes of the
+  // inventory), and each other snapshot with the tag of the run.
   const snapshots = new Map<string, string>()
   for (const snapshot of [
-    ...(await volumeSnapshots(clients.ec2, inventory)),
+    ...(await volumeSnapshots(clients.ec2, inventory.volumeIds)),
     ...(await all(
       paginateDescribeSnapshots(ec2, {
         OwnerIds: ["self"],
@@ -329,18 +329,23 @@ async function records(
   zoneId: string,
 ): Promise<ResourceRecordSet[]> {
   const out: ResourceRecordSet[] = []
-  let start: { name?: string; type?: RRType } = {}
+  let start: { name?: string; type?: RRType; identifier?: string } = {}
   for (;;) {
     const page = await route53.send(
       new ListResourceRecordSetsCommand({
         HostedZoneId: zoneId,
         StartRecordName: start.name,
         StartRecordType: start.type,
+        StartRecordIdentifier: start.identifier,
       }),
     )
     out.push(...(page.ResourceRecordSets ?? []))
     if (!page.IsTruncated) return out
-    start = { name: page.NextRecordName, type: page.NextRecordType }
+    start = {
+      name: page.NextRecordName,
+      type: page.NextRecordType,
+      identifier: page.NextRecordIdentifier,
+    }
   }
 }
 

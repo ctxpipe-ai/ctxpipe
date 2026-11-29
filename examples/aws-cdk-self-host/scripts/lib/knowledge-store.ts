@@ -12,7 +12,6 @@ import {
 } from "@aws-sdk/client-s3"
 
 import { errorName } from "./aws"
-import type { StackInventory } from "./stack"
 
 /*
  * The two leftovers of the ClickHouse knowledge store after a stack delete:
@@ -21,56 +20,47 @@ import type { StackInventory } from "./stack"
  * own resources (stack.ts), so these functions touch nothing else.
  */
 
-type Volumes = Pick<StackInventory, "volumeIds" | "stackIds">
-
 type Options = { dryRun: boolean; log: (message: string) => void }
 
 /**
- * The snapshots in this account of the given volumes, and each snapshot
- * that CloudFormation tagged with the id of one of the stacks. A rollback
- * of an update that added a volume deletes the volume and keeps its
- * snapshot, and then the stack no longer lists the volume.
+ * The snapshots in this account of the given volumes. The inventory names
+ * also the volume that a rollback deleted, from the stack events, so its
+ * snapshot is here too.
  */
 export async function volumeSnapshots(
   ec2: EC2Client,
-  { volumeIds, stackIds }: Volumes,
+  volumeIds: string[],
 ): Promise<Snapshot[]> {
-  const snapshots = new Map<string, Snapshot>()
-  for (const filter of [
-    { Name: "volume-id", Values: volumeIds },
-    { Name: "tag:aws:cloudformation:stack-id", Values: stackIds },
-  ]) {
-    if (filter.Values.length === 0) continue
-    let nextToken: string | undefined
-    do {
-      const page = await ec2.send(
-        new DescribeSnapshotsCommand({
-          OwnerIds: ["self"],
-          Filters: [filter],
-          NextToken: nextToken,
-        }),
-      )
-      for (const snapshot of page.Snapshots ?? [])
-        if (snapshot.SnapshotId) snapshots.set(snapshot.SnapshotId, snapshot)
-      nextToken = page.NextToken
-    } while (nextToken)
-  }
-  return [...snapshots.values()]
+  if (volumeIds.length === 0) return []
+  const snapshots: Snapshot[] = []
+  let nextToken: string | undefined
+  do {
+    const page = await ec2.send(
+      new DescribeSnapshotsCommand({
+        OwnerIds: ["self"],
+        Filters: [{ Name: "volume-id", Values: volumeIds }],
+        NextToken: nextToken,
+      }),
+    )
+    snapshots.push(...(page.Snapshots ?? []))
+    nextToken = page.NextToken
+  } while (nextToken)
+  return snapshots
 }
 
 /**
- * Deletes each snapshot of `volumeSnapshots`. CloudFormation starts the
+ * Deletes each snapshot of the given volumes. CloudFormation starts the
  * snapshot on the stack delete, so it can still be pending: wait until it
  * is complete, then delete it.
  */
 export async function deleteVolumeSnapshots(
   ec2: EC2Client,
-  volumes: Volumes,
+  volumeIds: string[],
   { dryRun, log, pollMs = 15_000 }: Options & { pollMs?: number },
 ): Promise<void> {
   const deadline = Date.now() + 30 * 60_000
   for (;;) {
-    const snapshots = await volumeSnapshots(ec2, volumes)
+    const snapshots = await volumeSnapshots(ec2, volumeIds)
     const pending = snapshots.filter((snapshot) => snapshot.State === "pending")
     if (pending.length === 0 || dryRun) {
       for (const { SnapshotId: id, VolumeId: volume } of snapshots) {

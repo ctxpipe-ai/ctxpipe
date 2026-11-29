@@ -37,8 +37,7 @@ type Account = {
   stack?: string
   /** EC2 resources with their tag value (the run id). */
   volumes: { id: string; run: string }[]
-  /** `stack`: the value of the `aws:cloudformation:stack-id` tag. */
-  snapshots: { id: string; volume: string; run: string; stack?: string }[]
+  snapshots: { id: string; volume: string; run: string }[]
   addresses: { id: string; run: string }[]
   interfaces: { id: string; vpc: string }[]
   fileSystems: { id: string; run: string }[]
@@ -139,14 +138,7 @@ const server = setupFetchMocks(
       )
     if (action === "DescribeSnapshots")
       return wrap(
-        `<snapshotSet>${(filterValues(form, "tag:aws:cloudformation:stack-id")
-          ? account.snapshots.filter((s) =>
-              filterValues(form, "tag:aws:cloudformation:stack-id")?.includes(
-                s.stack ?? "",
-              ),
-            )
-          : byTagOr(form, account.snapshots, "volume", "volume-id")
-        )
+        `<snapshotSet>${byTagOr(form, account.snapshots, "volume", "volume-id")
           .map(
             (s) =>
               `<item><snapshotId>${s.id}</snapshotId><status>completed</status></item>`,
@@ -345,11 +337,11 @@ const clients = {
 }
 const inventory: StackInventory = {
   liveStackId: undefined,
-  stackIds: ["stack-r1"],
   efsIds: ["fs-run"],
   rdsClusterIds: ["aurora-run"],
   neptuneClusterIds: [],
-  volumeIds: ["vol-clickhouse"],
+  // The volume of the update that a rollback deleted, from the events.
+  volumeIds: ["vol-clickhouse", "vol-of-the-update"],
   bucketNames: ["cold-run"],
   secretArns: [],
   // The names that the stack events give: a log group that a rollback kept,
@@ -384,20 +376,9 @@ describe("the leftover sweep", () => {
       snapshots: [
         { id: "snap-of-clickhouse", volume: "vol-clickhouse", run: "" },
         { id: "snap-other", volume: "vol-other", run: "r2" },
-        // Kept by a rollback: its volume is not in the inventory, and it
-        // has only the stack id tag.
-        {
-          id: "snap-rolled-back",
-          volume: "vol-of-the-update",
-          run: "",
-          stack: "stack-r1",
-        },
-        {
-          id: "snap-other-stack",
-          volume: "vol-other-2",
-          run: "",
-          stack: "stack-r2",
-        },
+        // Kept by a rollback: it has no run tag, and only the events of the
+        // stack name its volume.
+        { id: "snap-rolled-back", volume: "vol-of-the-update", run: "" },
       ],
       addresses: [
         { id: "eipalloc-run", run: "r1" },

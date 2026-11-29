@@ -80,13 +80,7 @@ const stacks: {
   },
 ]
 
-/** `stack`: the stack id of the `aws:cloudformation:stack-id` tag. */
-let snapshots: {
-  id: string
-  volume: string
-  states: string[]
-  stack?: string
-}[] = []
+let snapshots: { id: string; volume: string; states: string[] }[] = []
 let buckets: Record<string, string[]> = {}
 const listed: string[] = []
 
@@ -196,17 +190,12 @@ const server = setupFetchMocks(
       )
     if (action === "DescribeSnapshots") {
       expect(form.get("Owner.1")).toBe("self")
-      const filter = form.get("Filter.1.Name")
-      const values = [...form.entries()]
+      expect(form.get("Filter.1.Name")).toBe("volume-id")
+      const volumes = [...form.entries()]
         .filter(([key]) => key.startsWith("Filter.1.Value."))
         .map(([, value]) => value)
-      const field = {
-        "volume-id": "volume",
-        "tag:aws:cloudformation:stack-id": "stack",
-      }[filter ?? ""] as "volume" | "stack" | undefined
-      if (!field) throw new Error(`unexpected snapshot filter ${filter}`)
       const items = snapshots
-        .filter((snapshot) => values.includes(snapshot[field] ?? ""))
+        .filter((snapshot) => volumes.includes(snapshot.volume))
         .map((snapshot) => {
           const state =
             snapshot.states.length > 1
@@ -295,10 +284,6 @@ describe("teardown of the knowledge store leftovers", () => {
     )
 
     expect(inventory.liveStackId).toBe(stackId("E2E", 2))
-    expect(inventory.stackIds.sort()).toEqual([
-      stackId("E2E", 1),
-      stackId("E2E", 2),
-    ])
     // The rollback of an update removed a bucket and a volume from the
     // live stack: only its events still name them.
     expect(inventory.volumeIds.sort()).toEqual([
@@ -342,7 +327,7 @@ describe("teardown of the knowledge store leftovers", () => {
 
     await deleteVolumeSnapshots(
       new EC2Client(clientConfig(region)),
-      { volumeIds: ["vol-live", "vol-old"], stackIds: [] },
+      ["vol-live", "vol-old"],
       quiet,
     )
 
@@ -353,30 +338,24 @@ describe("teardown of the knowledge store leftovers", () => {
     snapshots = [
       {
         id: "snap-rolled-back",
-        volume: "vol-of-the-update",
+        volume: "vol-rolled-back",
         states: ["completed"],
-        stack: stackId("E2E", 2),
       },
-      {
-        id: "snap-other-stack",
-        volume: "vol-other",
-        states: ["completed"],
-        stack: stackId("E2E-Other", 3),
-      },
+      { id: "snap-other", volume: "vol-other", states: ["completed"] },
     ]
+    // Only the events of the live stack name the volume of the rollback.
+    const { volumeIds } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
 
     await deleteVolumeSnapshots(
       new EC2Client(clientConfig(region)),
-      {
-        volumeIds: ["vol-live"],
-        stackIds: [stackId("E2E", 1), stackId("E2E", 2)],
-      },
+      volumeIds,
       quiet,
     )
 
-    expect(snapshots.map((snapshot) => snapshot.id)).toEqual([
-      "snap-other-stack",
-    ])
+    expect(snapshots.map((snapshot) => snapshot.id)).toEqual(["snap-other"])
   })
 
   test("a dry run deletes no snapshot", async () => {
@@ -385,7 +364,7 @@ describe("teardown of the knowledge store leftovers", () => {
 
     await deleteVolumeSnapshots(
       new EC2Client(clientConfig(region)),
-      { volumeIds: ["vol-live"], stackIds: [] },
+      ["vol-live"],
       {
         ...quiet,
         dryRun: true,
