@@ -140,9 +140,10 @@ function frontMatterOf(unit: {
         : {}),
     }))
   // A field that ctxpipe parses replaces the field of the file with that name.
-  const fields = Object.entries(unit.attributes ?? {})
-    .filter(([key]) => !(key in frontMatterSchema.shape))
-    .slice(0, MAX_FRONT_MATTER_ITEMS)
+  // `fitFrontMatter` keeps the fields that fit in the budget.
+  const fields = Object.entries(unit.attributes ?? {}).filter(
+    ([key]) => !(key in frontMatterSchema.shape),
+  )
   return {
     ...Object.fromEntries(
       fields.map(([key, value]) => [key, boundedValue(value)]),
@@ -313,7 +314,9 @@ async function readRepositoryFile(
  * come first; undefined when they do not fit. Then each field of the file
  * that fits: the texts, numbers and booleans (such as `state`) first, then
  * the lists and maps. `moreFields` counts the fields that do not fit; each
- * check keeps room for it.
+ * check of a file field keeps room for it. Thus only the parsed fields
+ * decide if the front matter shows, and the count can pass the budget by
+ * its own few tokens only when no file field fits.
  */
 function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
   const entries = Object.entries(frontMatter)
@@ -322,9 +325,7 @@ function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
     !value || typeof value !== "object"
   const fields = entries.filter((entry) => !isParsed(entry))
   const fits = (candidate: FrontMatter) =>
-    measureResult({
-      frontMatter: { ...candidate, moreFields: fields.length },
-    }).tokens <= MAX_FRONT_MATTER_TOKENS
+    measureResult({ frontMatter: candidate }).tokens <= MAX_FRONT_MATTER_TOKENS
   let fitted = Object.fromEntries(entries.filter(isParsed)) as FrontMatter
   if (!fits(fitted)) return undefined
   let added = 0
@@ -333,7 +334,7 @@ function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
     ...fields.filter((entry) => !isScalar(entry)),
   ]) {
     const next = { ...fitted, [key]: value }
-    if (!fits(next)) continue
+    if (!fits({ ...next, moreFields: fields.length })) continue
     fitted = next
     added += 1
   }
