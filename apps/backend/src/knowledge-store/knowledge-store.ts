@@ -1862,11 +1862,13 @@ const refTuples = (refs: DocumentRef[]) =>
  *    chunks through the text index. The score of a chunk is the sum of the
  *    IDF weights of its matched terms, plus 4 times the weights of the
  *    terms in the title of its document. The IDF of a term is the BM25
- *    IDF from the count of the chunks of the Workspaces that have it, so
- *    a common word such as
- *    "a" weighs almost nothing. The text index gives each count without a
- *    read of the text column. A function on `text` in the SELECT list would
- *    read the full text column. The lexical query does not need the query
+ *    IDF from the count of the chunks of the active file versions of the
+ *    view that have it, so a common word such as "a" weighs almost
+ *    nothing. A file version that no tree row of the view uses does not
+ *    count, so a cleanup or a merge does not change a score (CTX-1773).
+ *    The text index gives each count without a read of the text column. A
+ *    function on `text` in the SELECT list would read the full text
+ *    column. The lexical query does not need the query
  *    vector, so it starts before the vector is ready (`vector` can be a
  *    promise).
  * 3. RRF (k = 60) fuses the two orders, with a lower weight for a lexical
@@ -1915,9 +1917,13 @@ async function search(
   const params = {
     ...filters,
     ...Object.fromEntries(uniqueTerms.map((term, i) => [`term${i}`, term])),
+    queryTerms: uniqueTerms,
   }
+  // The active file versions of the view: the chunks that the term weights
+  // count.
+  const active = "kind = 'file' AND status = 'active'"
   // The tree rows that the search can find: active, and in the filters.
-  const searchable = `kind = 'file' AND status = 'active'
+  const searchable = `${active}
     AND (empty({kinds:Array(String)}) OR has({kinds:Array(String)}, doc_kind))
     AND startsWith(path, {pathPrefix:String})
     AND (empty({sources:Array(String)}) OR has({sources:Array(String)},
@@ -1925,8 +1931,9 @@ async function search(
         {mirrorRoots:Array(Nullable(String))}), 'authored')))
     AND ({updatedAfter:Nullable(DateTime64(3, 'UTC'))} IS NULL
       OR updated_at > {updatedAfter:Nullable(DateTime64(3, 'UTC'))})`
-  const inSearchable = `(workspace_id, doc_key, version) IN (
-    SELECT workspace_id, doc_key, version FROM tree_view WHERE ${searchable})`
+  const inView = (where: string) => `(workspace_id, doc_key, version) IN (
+    SELECT workspace_id, doc_key, version FROM tree_view WHERE ${where})`
+  const inSearchable = inView(searchable)
   // For each term, at most 1000 chunks of searchable documents: the cap
   // before the score. The cap takes the chunks in the order of a hash of
   // their key: a fixed sample, so the same query always takes the same
@@ -1948,19 +1955,36 @@ async function search(
     ORDER BY word, cityHash64(workspace_id, doc_key, version, ordinal)
     LIMIT ${termCap} BY word`
   // The BM25 IDF of each term: ln(1 + (N - n + 0.5) / (n + 0.5)), with N the
-  // chunks of the Workspaces and n the chunks that have the term. The counts
-  // read only the text index and the sort key, not the tree view.
+  // chunks of the active file versions of the view and n the chunks of them
+  // that have the term (CTX-1773). The filters do not apply, so a filter
+  // does not change a weight. The branches of the terms read only the text
+  // index and the sort key, and the filter on the view applies one time to
+  // all of them, as in `termMatches`. Each term gets a row, also a term
+  // that no active chunk has: its title boost needs its weight. On 1
+  // million chunks (knowledgeSearchBenchmark), the filter on the view made
+  // the lexical query about 2 times slower (p50 124 ms to 250-280 ms),
+  // mostly for N: it reads the key of each chunk. FINAL and argMax do not
+  // apply: `chunks` is a plain MergeTree, and a file version is a hash,
+  // not an order.
+  const inActive = inView(active)
   const termWeights = `SELECT word, found,
       log(1 + (total - found + 0.5) / (found + 0.5)) AS idf
-    FROM (${uniqueTerms
-      .map(
-        (_, i) => `SELECT {term${i}:String} AS word, count() AS found
-        FROM chunks
-        WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-      )
-      .join(" UNION ALL ")}) AS counts
+    FROM (SELECT arrayJoin({queryTerms:Array(String)}) AS word) AS words
+    LEFT JOIN (
+      SELECT word, count() AS found
+      FROM (${uniqueTerms
+        .map(
+          (_, i) => `SELECT {term${i}:String} AS word,
+            workspace_id, doc_key, version
+          FROM chunks
+          WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+        )
+        .join(" UNION ALL ")})
+      WHERE ${inActive}
+      GROUP BY word
+    ) AS counts USING (word)
     CROSS JOIN (SELECT count() AS total FROM chunks
-      WHERE ${inWorkspaces}) AS totals`
+      WHERE ${inWorkspaces} AND ${inActive}) AS totals`
   const vectorOrder = async () => {
     const queryVector = await vector
     return selectIn<ChunkKey>(
@@ -2040,8 +2064,8 @@ async function search(
 
   // RRF with a weight for each lexical place (CTX-1564). The share of a
   // lexical chunk is the part of the summed weight of the uncapped query
-  // terms that it has. An uncapped term is in 1 to 1000 chunks of the
-  // Workspaces (before the filters, as the term counts), so the cap of its
+  // terms that it has. An uncapped term is in 1 to 1000 active chunks of
+  // the view (before the filters, as the term counts), so the cap of its
   // branch never cuts a chunk, and the share is exact. A common term and a
   // term that no chunk has do not count. A query with no uncapped term
   // gives each lexical chunk the share 1. For a question in sentences, most

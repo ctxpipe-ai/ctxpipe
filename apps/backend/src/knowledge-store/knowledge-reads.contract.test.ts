@@ -569,6 +569,91 @@ describe("search", () => {
     expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
   })
 
+  it("lexical: the term weights count only the chunks of the tree view, so a cleanup or a merge does not change the scores (CTX-1773)", async () => {
+    // Tree version 1 has 30 documents with the term "alpha". Tree version 2
+    // gives each of them a new file version without it, and adds one
+    // document with "alpha" and one with "beta". The old file versions
+    // stay in the tables until the cleanup. When the weights count them,
+    // "alpha" is common and "beta" is rare, and the lexical order changes
+    // when they go.
+    const url = await clickHouse.freshDatabase()
+    const scope = { orgId: orgA.orgId, workspaceId: workspace }
+    const writer = createKnowledgeStore(url)
+    const stale = Array.from({ length: 30 }, (_, i) => `stale-${i}.md`)
+    const head2 = { ...orgA, heads: [{ ...head, treeVersion: 2 }] }
+    const query = {
+      vector: queryVector,
+      terms: ["alpha", "beta"],
+      chunksPerDocument: 2,
+    }
+    try {
+      await seed(
+        writer,
+        scope,
+        stale.map((key) =>
+          document(key, [{ text: "alpha words", embedding: nearQuery(1) }]),
+        ),
+      )
+      await seed(
+        writer,
+        scope,
+        [
+          ...stale.map((key) =>
+            document(key, [{ text: "plain words", embedding: nearQuery(1) }]),
+          ),
+          document("a-alpha.md", [{ text: "alpha", embedding: opposite }]),
+          document("b-beta.md", [{ text: "beta", embedding: opposite }]),
+        ],
+        { version: "v2", treeVersion: 2 },
+      )
+      const before = await writer.search(head2, query)
+      // The two term documents are equal, so the key decides: "a-alpha.md"
+      // is first.
+      expect(hitKeys(before).slice(0, 2)).toEqual(["a-alpha.md", "b-beta.md"])
+      const removed = await writer.cleanUp(scope, {
+        heads: [{ branch: "main", treeVersion: 2 }],
+        replacedBefore: new Date(Date.now() + 60_000),
+        unusedBefore: new Date(Date.now() + 60_000),
+      })
+      expect(removed.fileVersions).toBe(stale.length)
+      expect(await writer.search(head2, query)).toEqual(before)
+      // The merge removes the rows that the DELETE hid.
+      for (const table of ["chunks", "documents", "trees"])
+        await rawClient(url).command({
+          query: `OPTIMIZE TABLE ${table} FINAL`,
+        })
+      expect(await writer.search(head2, query)).toEqual(before)
+    } finally {
+      await writer.close()
+    }
+  })
+
+  it("lexical: a query term that only a title has gives its title boost", async () => {
+    // Both chunks have "alpha". Only the title of "b-title.md" has
+    // "titleonly", and no chunk has it. Without the weight of that term,
+    // the two chunks are equal and "a-plain.md" is first by key. 500
+    // chunks near the query vector fill the vector order, so only the
+    // lexical order places the two.
+    const url = await clickHouse.freshDatabase()
+    await filler(url)("guide", "v-near-", 500, "plain words", nearQuery(1))
+    const writer = createKnowledgeStore(url)
+    try {
+      await seed(writer, { orgId: orgA.orgId, workspaceId: workspace }, [
+        document("a-plain.md", [{ text: "alpha", embedding: opposite }]),
+        document("b-title.md", [{ text: "alpha", embedding: opposite }], {
+          title: "titleonly",
+        }),
+      ])
+    } finally {
+      await writer.close()
+    }
+    const hits = await searchIn(url, { terms: ["alpha", "titleonly"] })
+    expect(hitKeys(hits).filter((key) => !key.startsWith("v-near-"))).toEqual([
+      "b-title.md",
+      "a-plain.md",
+    ])
+  })
+
   it("fusion: a lexical chunk with a small share of the query terms counts less than a vector chunk at the same place", async () => {
     // 500 chunks near the query vector fill the vector order, so the other
     // chunks are only in the lexical order. 60 chunks have one common query
