@@ -2,13 +2,14 @@ import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { dirname, join, relative } from "node:path"
 
 import { HttpResponse, http } from "msw"
 import { Octokit } from "octokit"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  buildFixtureRepo,
   freezeCorpora,
   type GithubAccess,
   importCorpusMirrors,
@@ -20,6 +21,8 @@ import { useMswServer } from "../../test/msw.js"
 import { serveZulip, withFakeClock, zulipMessage } from "../../test/zulip.js"
 import { workspacePublishPipeline } from "../domain/ingestion/ingestion-v2-config.js"
 import { parseSourceFile } from "../domain/workspace-sources/source-file-text.js"
+import { parseSimpleFrontMatter } from "../domain/workspaces/layout.js"
+import { documentTimes } from "../domain/workspaces/source-time.js"
 import {
   readWorkspaceFormat,
   WORKSPACE_FORMAT_PATH,
@@ -533,4 +536,59 @@ it("refuses a plan with two source files of the same name", () => {
   expect(() => planSchema.parse(clash)).toThrow(
     "Two source files of the plan are named sources/git/github.com/acme-b-c.md.",
   )
+})
+
+describe("buildFixtureRepo (CTX-1754)", () => {
+  const fixtures = new URL("../../evals/knowledge/fixtures/", import.meta.url)
+    .pathname
+  const manifest = join(fixtures, "linear-v0-context", "commits.json")
+
+  it("gives the SHA that the dataset pins, with both case copies, and a mirror sync that changes only the layout of PLAT-38", async () => {
+    const out = await mkdtemp(join(tmpdir(), "fixture-repo-"))
+    try {
+      const sha = await buildFixtureRepo(manifest, join(out, "a.git"))
+      // The same files give the same SHA on each host and in each build,
+      // also with a relative output path.
+      expect(
+        await buildFixtureRepo(
+          manifest,
+          relative(process.cwd(), join(out, "b.git")),
+        ),
+      ).toBe(sha)
+      const dataset = JSON.parse(
+        await readFile(join(fixtures, "backstage-v2.dataset.json"), "utf8"),
+      ) as { corpora: { id: string; contextRepo: { sha: string } }[] }
+      expect(
+        dataset.corpora.find((corpus) => corpus.id === "linear")?.contextRepo
+          .sha,
+      ).toBe(sha)
+      const repo = join(out, "a.git")
+      const show = (rev: string) => git(repo, "show", rev)
+      const paths = git(repo, "ls-tree", "-r", "--name-only", sha).split("\n")
+      const copy =
+        "linear/issues/PLAT-60--0c5e8b2d-4a7f-4e19-9b3c-000000000060.md"
+      expect(paths).toContain(copy)
+      expect(paths).toContain(copy.replace("PLAT-60", "plat-60"))
+      // The sync commit is after the time of the question, and PLAT-38 keeps
+      // its source time: only its layout changed.
+      expect(git(repo, "log", "-1", "--format=%cI", sha)).toBe(
+        "2026-11-05T06:00:00Z",
+      )
+      const plat38 =
+        "linear/issues/plat-38--0c5e8b2d-4a7f-4e19-9b3c-000000000038.md"
+      expect(git(repo, "diff", "--name-only", `${sha}^`, sha)).toContain(plat38)
+      const times = (rev: string) => {
+        const content = show(`${rev}:${plat38}`)
+        return documentTimes({
+          path: plat38,
+          attributes: parseSimpleFrontMatter(content).attributes,
+          body: content,
+        })
+      }
+      expect(times(`${sha}^`)).toEqual(times(sha))
+      expect(times(sha).updatedAt).toBe("2026-07-01T14:20:00.000Z")
+    } finally {
+      await rm(out, { recursive: true, force: true })
+    }
+  })
 })
