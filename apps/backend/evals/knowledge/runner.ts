@@ -203,7 +203,7 @@ export type ArmAnswer = z.infer<typeof armAnswerSchema>
 const manifestSchema = z.object({
   datasetVersion: z.string(),
   splits: z.array(z.enum(["dev", "holdout"])),
-  /** The query time of each question, so that a replay sends the same requests. */
+  /** The time of the run. Only a record: no request holds it. */
   now: z.iso.datetime(),
   settings: z.record(z.string(), z.number()),
   /** The effective settings of the loop. */

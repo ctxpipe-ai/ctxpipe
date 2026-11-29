@@ -182,7 +182,7 @@ const notReady = () =>
     "workspace_not_ready",
     planeModelsReachable()
       ? "The knowledge of the Workspace is still building. Try again in a few minutes."
-      : "The knowledge of this install cannot build: its model settings do not reach OpenRouter (see the worker log knowledge_plane.model_settings). The operator of the install must change the model settings.",
+      : "The knowledge of this install cannot build: its model settings cannot serve the knowledge plane (see the worker log knowledge_plane.model_settings). The operator of the install must change the model settings.",
   )
 
 /** The error for a branch with no projection. */

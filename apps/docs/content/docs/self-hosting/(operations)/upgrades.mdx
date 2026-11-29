@@ -410,11 +410,12 @@ the larger sizes and for recovery.
 Version 4.0.0 is a major release. The knowledge plane (ClickHouse) now serves
 all knowledge, and the old knowledge stack is removed.
 
-Before you deploy, make sure that the model settings reach OpenRouter (see
-[Model configuration](/docs/self-hosting/models#the-knowledge-store)). With
-`azure`, `bedrock` (also `modelProvider.kind: "bedrock"` on AWS CDK), or no
-OpenRouter key, no Workspace becomes ready, and knowledge search, related-item
-lookups, and the graph stop working.
+Before you deploy, make sure that the model settings can serve the knowledge
+plane (see [Model configuration](/docs/self-hosting/models#the-knowledge-store)).
+With `azure`, with no model provider key, or with no decision model key (when
+the provider is not OpenRouter), no Workspace becomes ready, and knowledge
+search, related-item lookups, and the graph stop working. The worker log
+`knowledge_plane.model_settings` names the problem.
 
 1. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
    and AWS keeps a final snapshot of the cluster. The `orgSlug` prop is

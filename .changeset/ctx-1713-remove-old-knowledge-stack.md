@@ -2,7 +2,7 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-Remove the old knowledge read stack. The knowledge plane now serves every organization, and ClickHouse holds all knowledge content.
+improvement!: Remove the old knowledge read stack. The knowledge plane now serves every organization, and ClickHouse holds all knowledge content.
 
 These parts are removed:
 

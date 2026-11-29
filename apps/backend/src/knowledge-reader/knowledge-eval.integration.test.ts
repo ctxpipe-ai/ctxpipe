@@ -835,7 +835,7 @@ describe("the knowledge eval harness", () => {
     expect(capped.run.stopped).toBe(true)
   })
 
-  it("--reuse-from: refuses other labels, and another query time than --baseline-from", async () => {
+  it("--reuse-from: refuses other labels", async () => {
     const stored = await readRun(join(folder, "live"))
     const before = { ...requests }
     const [first, ...rest] = stored.dataset.questions
@@ -859,18 +859,6 @@ describe("the knowledge eval harness", () => {
     ).rejects.toThrow(
       `--reuse-from ${join(folder, "live")} has other labels for the question ${first.id}`,
     )
-    await expect(
-      run("refused", {
-        baseline: { folder: join(folder, "live"), run: stored },
-        reuse: {
-          folder: join(folder, "live"),
-          run: {
-            ...stored,
-            manifest: { ...stored.manifest, now: "2027-01-01T00:00:00.000Z" },
-          },
-        },
-      }),
-    ).rejects.toThrow("--baseline-from and --reuse-from have other query times")
     expect(requests).toEqual(before)
   })
 
@@ -1167,6 +1155,29 @@ describe("the knowledge eval harness", () => {
     expect(
       await readFile(join(folder, "capped", "report.md"), "utf8"),
     ).toContain("The spend cap stopped the run.")
+  })
+
+  it("a rescore of a run that the spend cap stopped keeps its answers of the old stack as they are", async () => {
+    const recorded = await readRun(join(folder, "capped"))
+    const legacy = recorded.answers.filter((answer) => answer.arm === "legacy")
+    // The cap stopped the run, so some questions have no answer of the old stack.
+    expect(legacy.length).toBeGreaterThan(0)
+    expect(legacy.length).toBeLessThan(dataset.questions.length)
+    const before = { ...requests }
+    await run("capped-rescore", {
+      capUsd: 0,
+      replay: { calls: recorded.calls },
+      baseline: {
+        folder: join(folder, "capped"),
+        run: recorded,
+        asRecorded: true,
+      },
+    })
+    expect(requests).toEqual(before)
+    const rescored = await readRun(join(folder, "capped-rescore"))
+    expect(
+      rescored.answers.filter((answer) => answer.arm === "legacy"),
+    ).toEqual(legacy)
   })
 
   it("refuses a Workspace that does not serve the frozen SHA of the corpus", async () => {

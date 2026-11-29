@@ -982,7 +982,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(jevRequests).toEqual([])
   })
 
-  it("with model settings that do not reach OpenRouter, workspace_not_ready names the model settings", async () => {
+  it("with model settings that cannot serve the plane (bedrock with no region), workspace_not_ready names the model settings", async () => {
     vi.stubEnv("MODEL_PROVIDER", "bedrock")
     try {
       const result = await searchCall({ workspaces: ["fresh"] })
