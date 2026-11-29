@@ -228,7 +228,8 @@ export async function callTool<T>(
 /**
  * One chat turn of a Workspace (`POST /:org/api/v1/conversations`): reads the
  * stream to its end and returns the text of the answer. A stream that ends
- * with `RUN_ERROR`, or with no text, fails.
+ * with `RUN_ERROR`, or with no text, fails; the error names the events of a
+ * stream with no text.
  */
 export async function chatTurn(
   session: Session,
@@ -251,6 +252,7 @@ export async function chatTurn(
   const raw = await response.text()
   let answer = ""
   let finished = false
+  const events: string[] = []
   for (const line of raw.split("\n")) {
     if (!line.startsWith("data:")) continue
     let event: {
@@ -264,6 +266,7 @@ export async function chatTurn(
     } catch {
       continue
     }
+    if (event.type) events.push(event.type)
     if (event.type === "TEXT_MESSAGE_CONTENT") answer += event.delta ?? ""
     if (event.type === "RUN_FINISHED") finished = true
     if (event.type === "RUN_ERROR")
@@ -273,7 +276,7 @@ export async function chatTurn(
   }
   if (!finished || answer.trim() === "")
     throw new Error(
-      `chat: the stream ended without an answer (${raw.length} bytes)`,
+      `chat: the stream ended without an answer (${raw.length} bytes; events: ${events.join(", ")})`,
     )
   return answer
 }

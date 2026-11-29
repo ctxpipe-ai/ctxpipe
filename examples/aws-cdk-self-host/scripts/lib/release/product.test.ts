@@ -193,9 +193,18 @@ describe("the product over HTTP", () => {
       chatTurn(session, "release-test", "ws_1", "q"),
     ).rejects.toThrow("no sandbox")
 
-    chatEvents = [{ type: "RUN_STARTED" }, { type: "RUN_FINISHED" }]
+    // A stream with no text names the events that it held, so that the
+    // report shows where the answer was lost.
+    chatEvents = [
+      { type: "RUN_STARTED" },
+      { type: "STEP_STARTED" },
+      { type: "STEP_FINISHED" },
+      { type: "RUN_FINISHED" },
+    ]
     await expect(
       chatTurn(session, "release-test", "ws_1", "q"),
-    ).rejects.toThrow("without an answer")
+    ).rejects.toThrow(
+      /without an answer \(\d+ bytes; events: RUN_STARTED, STEP_STARTED, STEP_FINISHED, RUN_FINISHED\)/,
+    )
   })
 })
