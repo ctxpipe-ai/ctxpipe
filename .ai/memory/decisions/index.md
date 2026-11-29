@@ -4,7 +4,7 @@ Naming: `ADR-NNN-title-slug.md`. Status | Date | Tags; Context; Decision; Conseq
 
 Parent: [`.ai/memory/README.md`](../README.md).
 
-**Updated:** 2026-11-22
+**Updated:** 2026-11-30
 
 ## Index
 
@@ -82,5 +82,6 @@ Parent: [`.ai/memory/README.md`](../README.md).
 | [ADR-073](ADR-073-jev-judges-the-selection-of-a-dependency-update.md) | Jev judges the selection of a dependency update: the factory gathers evidence by used export (the diff of the declarations that a group uses), Jev keeps a group at a probability of 0.3 or more, fail wide without evidence or an answer, the threshold tuned on labeled cases of `factory eval selection:deps` (revised 2026-11-25: test groups by the nearest importing module; revised 2026-11-26: evidence for type-only imports, CommonJS and new dependencies; revised 2026-11-27: a group stays when a dependency's shared copy of the changed package splits; revised 2026-11-29: a patch change is a change of the patched package, and a migration `DO` block names its tables; revised 2026-11-29: a version that is not on the host comes from the public registry, verified by the lockfile integrity; revised 2026-11-29: the model picks the hard cases of a kept test group of more than 200 checks) | Accepted |
 | [ADR-074](ADR-074-operator-jobs-and-the-console-database-role.md) | Operator jobs (`admin.*` OpenWorkflow workflows) run in the worker; the role `ctxpipe_console` only enqueues them under row-level security on `workflow_runs` and reads `console_read` views with no secret; a ban uses the admin plugin's fields without the plugin, with a session-create hook, a revocation of every credential (also the organization keys that the user made, and a JWT cutoff), and a check on each request and each chat turn | Proposed |
 | [ADR-075](ADR-075-orgbench-org-scale-agent-benchmark.md) | OrgBench: levels L0 (ADR-069 retrieval evals), L2 (real harnesses on public org twins) and L3 (CodeScaleBench sanity); B1+ (the org as local files) is the primary comparator; natural tasks with no BM25 leak lint and a lexical-hook stratum; gold evidence outside the code of the task's repository (the org rule); a time-clean snapshot; the arm's own service errors are failures; blinded panel judging; keep on an L0 or L2-process win with L2 non-inferiority; Harbor is the only runner and MCPJam is removed; spend caps and campaigns on demand; vendors whose terms forbid publication are withheld; CTX runs use only the ClickHouse + Jev knowledge plane; the CTX arm key reaches only the bench org | Accepted (revised 2026-11-28: the Zulip twin v2 at T = 2026-08-01 with an accepted ingest-model risk, the org rule replaces two sources, and a probe recall below 0.5 is a `probe_hit` stratum) |
+| [ADR-076](ADR-076-agent-ready-aws-self-host.md) | Agent-ready AWS self-host: one agent runbook page that `llms.txt` and the READMEs name first; `ctxpipe aws init \| doctor \| deploy \| verify` (flags only, JSON, a check id and a fix for each blocker, the allowed questions in the CLI); the target checks, the pre-flight and the deploy failure report shared with the release test; a vanilla-agent eval with a cheap and a full mode | Proposed |
 
-Numbers 035 and 036 are unused. ADR-058 is reserved for the Zendesk connector. The next new ADR is 076.
+Numbers 035 and 036 are unused. ADR-058 is reserved for the Zendesk connector. The next new ADR is 077.
