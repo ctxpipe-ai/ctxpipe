@@ -53,38 +53,23 @@ const hitSchema = z.object({
     ),
 })
 
-/** The revision of each Workspace that the hits come from. */
-const servedWorkspaceSchema = z.object({
-  workspace: z.string(),
-  ...servedSchema.shape,
-})
-
-/** Characters of the chunk text in a snippet, after the heading path. */
-const SNIPPET_CHARS = 360
-
 /**
- * The snippet of a hit: the heading path of its chunk without the title of
- * the unit (the hit gives the title) and a blank line, then the chunk text
- * around the place with the most words of the query. The chunk text starts
- * with the title and the heading path on one line, then a blank line
- * (`knowledgeChunkRows`). The snippet keeps that form, so that the eval
- * checks read its heading path.
+ * The snippet of a hit: the context line of its chunk, a blank line, then
+ * at most 360 characters of the chunk text around the place with the most
+ * words of the query. The chunk text starts with the title and the heading
+ * path on one line, then a blank line (`knowledgeChunkRows`). The snippet
+ * keeps that form, so that the eval checks read its context line. With a
+ * heading path, the context line leaves out the title: the hit gives it.
  */
 function hitSnippet(hit: KnowledgeHit, words: readonly string[]): string {
-  let context = ""
-  let body = hit.text
   const split = hit.text.indexOf("\n\n")
   const line = split > 0 ? hit.text.slice(0, split) : ""
-  if (
-    hit.title &&
-    (line === hit.title || line.startsWith(`${hit.title} > `)) &&
-    !line.includes("\n")
-  ) {
-    context = line.slice(hit.title.length + 3)
-    body = hit.text.slice(split + 2)
-  }
-  const window = snippetAround(body, words, SNIPPET_CHARS)
-  return context ? `${context}\n\n${window}` : window
+  if (!line || line.includes("\n")) return snippetAround(hit.text, words, 360)
+  const context =
+    hit.title && line.startsWith(`${hit.title} > `)
+      ? line.slice(hit.title.length + 3)
+      : line
+  return `${context}\n\n${snippetAround(hit.text.slice(split + 2), words, 360)}`
 }
 
 /**
@@ -153,15 +138,21 @@ export function searchKnowledgePage(input: {
       snippet: hitSnippet(hit, words),
     }
   })
-  // The provenance is once for each Workspace: the reader serves one SHA
-  // for each Workspace in a call (the active projection, or the plane head).
-  const served = input.workspaces.map((workspace) => ({
-    workspace: workspace.slug,
-    branch: workspace.served.branch,
-    sha:
-      input.hits.find((hit) => hit.workspaceId === workspace.id)
-        ?.projectionSha ?? workspace.served.sha,
-  }))
+  // The provenance is once for each Workspace with a hit: the reader serves
+  // one SHA for each Workspace in a call (the active projection, or the
+  // plane head).
+  const served = input.workspaces.flatMap((workspace) => {
+    const hit = input.hits.find((one) => one.workspaceId === workspace.id)
+    return hit
+      ? [
+          {
+            workspace: workspace.slug,
+            branch: workspace.served.branch,
+            sha: hit.projectionSha,
+          },
+        ]
+      : []
+  })
   const { skipped } = input
   const annotations = {
     ...(input.partialReason
@@ -240,7 +231,9 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .describe("The cursor of the last result, for the next page."),
   },
   outputSchema: z.object({
-    served: z.array(servedWorkspaceSchema),
+    served: z
+      .array(z.object({ workspace: z.string(), ...servedSchema.shape }))
+      .describe("The revision of each Workspace that the hits come from."),
     hits: z.array(hitSchema),
     skipped: z.array(skippedSchema),
     cursor: z.string().optional(),

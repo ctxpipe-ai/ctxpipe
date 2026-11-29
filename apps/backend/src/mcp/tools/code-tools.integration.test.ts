@@ -1329,7 +1329,56 @@ it("gives a compact first page for a common identifier, with the served revision
   })
   const text = (result.content as Array<{ text: string }>)[0]?.text ?? ""
   expect(text.split("a".repeat(40))).toHaveLength(2)
-  // About 2,420 tokens before CTX-1665 (ten files of three matches, with
-  // the full lines and the revision of each file); about 940 after.
+  // Before CTX-1665: 9,673 bytes of TOON text, about 2,420 tokens (ten
+  // files of three matches, with the full lines and the revision of each
+  // file). After: about 3,740 bytes and 940 tokens.
+  expect(Buffer.byteLength(text)).toBeLessThanOrEqual(4_000)
   expect(Math.ceil(text.length / 4)).toBeLessThanOrEqual(1_000)
+})
+
+it("cuts a long line around the match that Zoekt gives, also for a regex with no word of the query (CTX-1665)", async () => {
+  // Multi-byte text before the match: Zoekt gives byte offsets.
+  const labels = Array.from({ length: 40 }, (_, i) => `"ラベル${i}"`)
+  const prefix = `    const labels = [${labels.join(", ")}]; `
+  const line = `${prefix}id != null && charge(id)`
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: "src/long.ts",
+              RepositoryID: zoektRepoId,
+              Language: "TypeScript",
+              LineMatches: [
+                {
+                  LineNumber: 4,
+                  Line: Buffer.from(line).toString("base64"),
+                  LineFragments: [
+                    { LineOffset: Buffer.byteLength(prefix), MatchLength: 10 },
+                  ],
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  )
+  const result = await callTool({
+    name: "search_code",
+    arguments: {
+      org: seed.orgSlug,
+      query: "\\bid != null",
+      mode: "regex",
+      excludeRepositories: [],
+    },
+  })
+  expect(result.isError).not.toBe(true)
+  const [file] = result.structuredContent?.files as Array<{
+    matches: Array<{ snippet: string }>
+  }>
+  const snippet = file?.matches[0]?.snippet ?? ""
+  expect(snippet).toMatch(/^….*id != null && charge\(id\)$/)
+  expect(snippet.length).toBeLessThanOrEqual(200)
 })

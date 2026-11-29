@@ -455,9 +455,10 @@ describe("search_knowledge through the MCP client", () => {
     }
     const text = (result.content as Array<{ text: string }>)[0]?.text ?? ""
     expect(text.split(sha)).toHaveLength(2)
-    // About 2,070 tokens before CTX-1665 (eight hits, each with a snippet
-    // of 600 characters from the start of the chunk and its own revision);
-    // about 740 after.
+    // Before CTX-1665: 8,281 bytes of TOON text, about 2,070 tokens (eight
+    // hits, each with a snippet of 600 characters from the start of the
+    // chunk and its own revision). After: about 2,970 bytes and 740 tokens.
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(3_300)
     expect(Math.ceil(text.length / 4)).toBeLessThanOrEqual(850)
   })
 })

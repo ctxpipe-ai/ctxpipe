@@ -1,7 +1,7 @@
 /**
  * The place in `text` where the most of the distinct `terms` (lower case)
  * occur in `width` characters, the first such place on a tie. -1 when no
- * term occurs.
+ * term occurs. One pass over the places of the terms.
  */
 function densestMatch(
   text: string,
@@ -19,18 +19,24 @@ function densestMatch(
       places.push({ at, term })
   }
   places.sort((a, b) => a.at - b.at)
+  const inWindow = new Map<string, number>()
+  let end = 0
   let best = -1
   let bestCount = 0
-  for (const [index, { at }] of places.entries()) {
-    const seen = new Set<string>()
-    for (const place of places.slice(index)) {
-      if (place.at >= at + width) break
-      seen.add(place.term)
+  for (const { at, term } of places) {
+    for (; end < places.length; end += 1) {
+      const next = places[end] as (typeof places)[number]
+      if (next.at >= at + width) break
+      inWindow.set(next.term, (inWindow.get(next.term) ?? 0) + 1)
     }
-    if (seen.size > bestCount) {
+    if (inWindow.size > bestCount) {
       best = at
-      bestCount = seen.size
+      bestCount = inWindow.size
+      if (bestCount === terms.length) break
     }
+    const left = (inWindow.get(term) ?? 1) - 1
+    if (left) inWindow.set(term, left)
+    else inWindow.delete(term)
   }
   return best
 }
@@ -58,12 +64,32 @@ function codePointStart(text: string, at: number): number {
   return at > 0 && code >= 0xdc00 && code <= 0xdfff ? at - 1 : at
 }
 
+/** The room of a cut of `maxChars`, and the part of it before the match. */
+function roomOf(maxChars: number): { room: number; lead: number } {
+  const room = maxChars - 2
+  return { room, lead: Math.floor(room / 4) }
+}
+
 /**
- * At most `maxChars` of `text` around the place with the most of the
- * distinct `terms` (lower case; `queryWords`), with a quarter of the room
- * before it, and `…` where the cut left text out. With no term in the text,
- * its start. The cut snaps to a word boundary and never splits a surrogate
- * pair.
+ * At most `maxChars` of `text` around the character `at`, with a quarter of
+ * the room before it, and `…` where the cut left text out. With `at` -1,
+ * the start of the text. The cut snaps to a word boundary and never splits
+ * a surrogate pair.
+ */
+export function cutAt(text: string, at: number, maxChars: number): string {
+  if (text.length <= maxChars) return text
+  const { room, lead } = roomOf(maxChars)
+  let start = Math.max(0, Math.min(at - lead, text.length - room))
+  if (start > 0) start = codePointStart(text, boundaryAfter(text, start, at))
+  let end = Math.min(text.length, start + room)
+  if (end < text.length)
+    end = codePointStart(text, boundaryBefore(text, end, start))
+  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`
+}
+
+/**
+ * `cutAt` around the place with the most of the distinct `terms` (lower
+ * case; `queryWords`). With no term in the text, its start.
  */
 export function snippetAround(
   text: string,
@@ -71,13 +97,6 @@ export function snippetAround(
   maxChars: number,
 ): string {
   if (text.length <= maxChars) return text
-  const room = maxChars - 2
-  const lead = Math.floor(room / 4)
-  const at = densestMatch(text, terms, room - lead)
-  let start = Math.max(0, Math.min(at - lead, text.length - room))
-  if (start > 0) start = codePointStart(text, boundaryAfter(text, start, at))
-  let end = Math.min(text.length, start + room)
-  if (end < text.length)
-    end = codePointStart(text, boundaryBefore(text, end, start))
-  return `${start > 0 ? "…" : ""}${text.slice(start, end).trim()}${end < text.length ? "…" : ""}`
+  const { room, lead } = roomOf(maxChars)
+  return cutAt(text, densestMatch(text, terms, room - lead), maxChars)
 }

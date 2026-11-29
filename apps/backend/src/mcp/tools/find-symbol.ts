@@ -250,6 +250,7 @@ export const findSymbolTool = defineMcpReadTool({
       }
     })
     return pageCodeResults({
+      extra: () => ({}),
       answer,
       mapped,
       offset,
