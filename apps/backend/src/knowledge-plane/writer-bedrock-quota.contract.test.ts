@@ -36,7 +36,9 @@ import { projectKnowledgePlane } from "./writer.js"
  * goes 40 times faster: 40 calls a second, with a burst of 60 calls. The
  * Workspace has the size of the Workspace of the release test that found
  * the bug: 177 files and 1,863 chunks. The writer, Git, Postgres and
- * ClickHouse are real.
+ * ClickHouse are real. The test takes about 50 seconds: a smaller
+ * Workspace finishes in the burst of the fake Bedrock, and a higher rate is
+ * above the first rate of the pacer, so neither shows the pacing.
  */
 
 const here = fileURLToPath(new URL(".", import.meta.url))

@@ -173,27 +173,31 @@ class OneAttemptBedrockEmbedding extends BedrockEmbeddingAdapter<BedrockEmbeddin
   }
 }
 
+/** An embedding request of an ingest batch, or of a search question. */
+export type EmbeddingPurpose = "ingest" | "query"
+
 /**
- * The `embed()` adapter and model options of one embedding request. With
- * `sort`, the request is a search question (`embedQuery`). No adapter
- * retries an ingest request: `embedTexts` retries it. A query does not
- * retry, but on Bedrock, the AWS SDK retries a throttled query.
+ * The `embed()` adapter and model options of one embedding request. No
+ * adapter retries an ingest request: `embedTexts` retries it. A query does
+ * not retry, but on Bedrock, the AWS SDK retries a throttled query: a query
+ * is not paced.
  */
 export function planeEmbeddingAdapter(
   route: PlaneModelRoute,
   model: string,
   observed: ObservedAnswer,
-  sort?: "latency",
+  purpose: EmbeddingPurpose,
 ): { adapter: AnyEmbeddingAdapter; modelOptions?: Record<string, unknown> } {
   if (route.kind === "bedrock") {
     const settings = { region: route.region, auth: "sigv4" as const }
     return {
-      adapter: sort
-        ? bedrockEmbedding(model as BedrockEmbeddingModel, settings)
-        : new OneAttemptBedrockEmbedding(
-            settings,
-            model as BedrockEmbeddingModel,
-          ),
+      adapter:
+        purpose === "query"
+          ? bedrockEmbedding(model as BedrockEmbeddingModel, settings)
+          : new OneAttemptBedrockEmbedding(
+              settings,
+              model as BedrockEmbeddingModel,
+            ),
       modelOptions: { normalize: true },
     }
   }
@@ -212,7 +216,10 @@ export function planeEmbeddingAdapter(
   return {
     adapter,
     modelOptions: {
-      provider: { ...openRouterProvider(), ...(sort ? { sort } : {}) },
+      provider: {
+        ...openRouterProvider(),
+        ...(purpose === "query" ? { sort: "latency" } : {}),
+      },
     },
   }
 }

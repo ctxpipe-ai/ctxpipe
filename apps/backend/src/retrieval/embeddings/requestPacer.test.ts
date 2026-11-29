@@ -40,15 +40,9 @@ it("halves the rate one time for the throttles of one round, and the requests in
   expect(b - a).toBe(40)
 })
 
-it("counts the throttled time from the first throttle after the last answer", async () => {
+it("gives a turn at least once a minute, also after many throttles", async () => {
   const pacer = new RequestPacer()
-  // A pacer that waited a long time with no request does not give up at
-  // its next throttle.
-  await vi.advanceTimersByTimeAsync(60 * 60_000)
-  expect(pacer.throttled(await turn(pacer))).toBe(0)
-  await vi.advanceTimersByTimeAsync(10 * 60_000)
-  expect(pacer.throttled(await turn(pacer))).toBeGreaterThanOrEqual(10 * 60_000)
-  // An answer ends the throttled time.
-  pacer.answered()
-  expect(pacer.throttled(await turn(pacer))).toBe(0)
+  for (let index = 0; index < 20; index++) pacer.throttled(await turn(pacer))
+  const [a = 0, b = 0] = await starts(pacer, 2)
+  expect(b - a).toBe(60_000)
 })

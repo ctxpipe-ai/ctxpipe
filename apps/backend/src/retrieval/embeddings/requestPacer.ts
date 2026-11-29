@@ -17,8 +17,6 @@ export class RequestPacer {
   private next = 0
   /** The count of halvings: a request gets the round of its turn. */
   private round = 0
-  /** The first throttle after the last answer. */
-  private throttledSince: number | undefined
 
   /**
    * Wait for the turn of one request. Returns the round in which the
@@ -37,22 +35,15 @@ export class RequestPacer {
   /** The provider answered a request. */
   answered(): void {
     this.rate = Math.min(this.rate * 1.01, 1000)
-    this.throttledSince = undefined
   }
 
-  /**
-   * The provider throttled the request of the turn `round`. Returns the
-   * milliseconds since the first throttle after the last answer.
-   */
-  throttled(round: number): number {
-    const now = performance.now()
-    if (round === this.round) {
-      this.round++
-      // At least one request each minute.
-      this.rate = Math.max(this.rate / 2, 1 / 60)
-      this.next = Math.max(this.next, now + 1000 / this.rate)
-    }
-    this.throttledSince ??= now
-    return now - this.throttledSince
+  /** The provider throttled the request of the turn `round`. */
+  throttled(round: number): void {
+    if (round !== this.round) return
+    this.round++
+    // At least one request each minute, so that a throttled request always
+    // gets its next turn.
+    this.rate = Math.max(this.rate / 2, 1 / 60)
+    this.next = Math.max(this.next, performance.now() + 1000 / this.rate)
   }
 }

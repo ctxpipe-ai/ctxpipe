@@ -14,6 +14,7 @@ import { gatewayRoutingError } from "../../observability/gatewayError.js"
 import { withLlmGeneration } from "../../observability/llm-spans.js"
 import {
   adapterFailure,
+  type EmbeddingPurpose,
   type ObservedAnswer,
   type PlaneModelRoute,
   planeEmbeddingAdapter,
@@ -100,16 +101,11 @@ export const textEmbeddingConfig = {
   backoffMs: 500,
   maxBackoffMs: 8000,
   /**
-   * Pace the ingest requests to the model in this process (`RequestPacer`),
-   * and retry a throttle (429) with no attempt cap. On OpenRouter (hosted),
-   * a 429 retries as a 5xx does.
+   * Pace the ingest requests in this process (`RequestPacer`), and retry a
+   * throttle (429) with no attempt cap. On OpenRouter (hosted), a 429
+   * retries as a 5xx does.
    */
   paced: false,
-  /**
-   * A paced request stops after a throttle when the provider answered no
-   * request of the model since a throttle this long ago.
-   */
-  maxThrottledMs: 15 * 60_000,
 }
 
 type TextEmbeddingConfig = typeof textEmbeddingConfig
@@ -181,9 +177,9 @@ export function embeddingKey(
  * sets `provider.data_collection: "deny"` and `provider.zdr: true`, so
  * OpenRouter routes it only to a ZDR endpoint. A 429, a 5xx and a network error retry
  * with backoff, up to `maxAttempts`. With `paced` (Bedrock), each request
- * waits for its turn of the pacer of the model, and a 429 retries at the
- * turn that the pacer gives, with no attempt cap, until the provider
- * answered no request for `maxThrottledMs`.
+ * waits for its turn of the pacer, and a 429 retries at its next turn, with
+ * no attempt cap: the pacer gives a turn at least once a minute, so a
+ * throttled projection continues until the provider answers again.
  * `onRequest` is called before each HTTP request, also before each retry.
  */
 export async function embedTexts(
@@ -196,13 +192,13 @@ export async function embedTexts(
   // cut can remove the end of a secret, and then no rule finds it.
   const inputs = await scrubForModel(rawInputs)
 
-  const pacer = config.paced ? pacerOf(config.model) : undefined
+  const pacer = config.paced ? ingestPacer : undefined
   const embedBatch = async (texts: string[]): Promise<number[][]> => {
     for (let attempt = 1; ;) {
       const round = await pacer?.turn()
       try {
         onRequest?.()
-        const vectors = await embedRequest(texts, config)
+        const vectors = await embedRequest(texts, config, "ingest")
         pacer?.answered()
         return vectors
       } catch (err) {
@@ -212,8 +208,8 @@ export async function embedTexts(
           err instanceof TransientHttpError &&
           err.status === 429
         ) {
-          if (pacer.throttled(round) < config.maxThrottledMs) continue
-          throw err
+          pacer.throttled(round)
+          continue
         }
         // A 429, a 5xx and a network error of fetch (no answer) retry. The
         // message of a network error holds no input text.
@@ -252,19 +248,11 @@ export async function embedTexts(
 }
 
 /**
- * The pacer of each paced model in this process. The quota of a model is
- * for the account, so all ingest requests of the process to the model share
- * one pacer.
+ * The pacer of the paced ingest requests in this process. The process has
+ * one embedding model, and its quota is for the account, so all ingest
+ * requests of the process share one pacer.
  */
-const pacers = new Map<string, RequestPacer>()
-
-function pacerOf(model: string): RequestPacer {
-  const known = pacers.get(model)
-  if (known) return known
-  const pacer = new RequestPacer()
-  pacers.set(model, pacer)
-  return pacer
-}
+const ingestPacer = new RequestPacer()
 
 /**
  * Embed one search question (the query path), as it is, up to
@@ -281,7 +269,7 @@ export async function embedQuery(
   const [vector] = await embedRequest(
     [fitInput(await scrubForModel(text), config.maxInputBytes)],
     config,
-    "latency",
+    "query",
   )
   if (!vector)
     throw new EmbeddingError("The embedding endpoint returned no vector")
@@ -289,14 +277,15 @@ export async function embedQuery(
 }
 
 /**
- * One `embed()` call with `texts`, in one span. On OpenRouter, the provider
- * block has the ZDR fields, and `sort` when it is set. The span holds
- * counts, never content.
+ * One `embed()` call with `texts`, in one span, for an ingest batch or a
+ * search question (`purpose`). On OpenRouter, the provider block has the ZDR
+ * fields, and a query sorts by latency. The span holds counts, never
+ * content.
  */
 function embedRequest(
   texts: string[],
   config: TextEmbeddingConfig,
-  sort?: "latency",
+  purpose: EmbeddingPurpose,
 ): Promise<number[][]> {
   assertNotInOrgDbContext()
   // With no route, no content goes to a model.
@@ -326,7 +315,7 @@ function embedRequest(
         route,
         config.model,
         observed,
-        sort,
+        purpose,
       )
       const result = await embed({
         adapter,
