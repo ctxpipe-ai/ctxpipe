@@ -19,19 +19,19 @@ export function CalendarHeader() {
 
   return (
     <header className="flex items-center gap-1 pb-2 px-1 border-box">
-      <Button variant="quiet" size="icon-sm" slot="previous">
+      <Button variant="quiet" size="sm" slot="previous">
         {direction === "rtl" ? (
-          <IconChevronRight aria-hidden size={18} />
+          <IconChevronRight aria-hidden />
         ) : (
-          <IconChevronLeft aria-hidden size={18} />
+          <IconChevronLeft aria-hidden />
         )}
       </Button>
       <Heading className="flex-1 font-sans font-semibold [font-variation-settings:normal] text-sm text-center mx-2 my-0 text-neutral-900 dark:text-neutral-200" />
-      <Button variant="quiet" size="icon-sm" slot="next">
+      <Button variant="quiet" size="sm" slot="next">
         {direction === "rtl" ? (
-          <IconChevronLeft aria-hidden size={18} />
+          <IconChevronLeft aria-hidden />
         ) : (
-          <IconChevronRight aria-hidden size={18} />
+          <IconChevronRight aria-hidden />
         )}
       </Button>
     </header>

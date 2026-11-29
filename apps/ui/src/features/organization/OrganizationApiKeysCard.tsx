@@ -42,6 +42,7 @@ import { Modal } from "@/components/ui/Modal"
 import { Select, SelectItem } from "@/components/ui/Select"
 import {
   Skeleton,
+  SkeletonButton,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -330,11 +331,12 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     <SkeletonText className="text-xs" boneClassName="w-28" />
                   </div>
                   {isOrganization ? null : (
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center rounded-md border border-transparent px-3.5 text-sm">
-                      <span className="invisible">Organizations</span>
-                    </Skeleton>
+                    <SkeletonButton label="Organizations" />
                   )}
-                  <Skeleton className="h-9 w-24 shrink-0 rounded-md" />
+                  <SkeletonButton
+                    label="Revoke"
+                    icon={<IconTrash aria-hidden />}
+                  />
                 </div>
               ))}
             </div>
@@ -419,7 +421,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     className="rounded-md"
                     onPress={() => setKeyToRevoke(apiKey)}
                   >
-                    <IconTrash className="size-4" aria-hidden />
+                    <IconTrash aria-hidden />
                     Revoke
                   </Button>
                 </GridListItem>

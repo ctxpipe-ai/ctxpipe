@@ -792,7 +792,8 @@ export const SelectedTabInView = meta.story({
 
 /**
  * File tab strip of the Files pane, with text tabs and icon tabs. Text tabs
- * keep 12px side padding, active or idle, and icon tabs are square.
+ * keep the 12px side padding of a house button, active or idle, and icon tabs
+ * are square.
  */
 export const TextTabsKeepPadding = meta.story({
   tags: ["required"],
@@ -801,12 +802,15 @@ export const TextTabsKeepPadding = meta.story({
     fileTabs: [ledgerPath, "knowledge/notes/meeting-notes-1.md"],
     previewPath: null,
   },
+  // The tab padding uses the cap height of Geist. Load the fonts before the
+  // first render, so that no late font load changes a tab width.
+  loaders: SelectedTabInView.input.loaders,
   beforeEach: SelectedTabInView.input.beforeEach,
   parameters: {
     ...SelectedTabInView.input.parameters,
     visual: { allow: { contrast: "Text below WCAG AA on main (CTX-1278)." } },
     intent:
-      "Catches file tabs with the wrong padding or a missing fade-in, or an icon tab that is not square. Text tabs keep 12px side padding. Not for tab selection.",
+      "Catches file tabs with the wrong padding or a missing fade-in, or an icon tab that is not square. Text tabs keep the 12px button side padding. Not for tab selection.",
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -814,19 +818,23 @@ export const TextTabsKeepPadding = meta.story({
     const idle = await canvas.findByRole("tab", {
       name: "meeting-notes-1.md",
     })
-    for (const tab of [active, idle]) {
-      const style = getComputedStyle(tab)
-      expect(style.paddingLeft).toBe("12px")
-      expect(style.paddingRight).toBe("12px")
-    }
     // A new tab fades in when it mounts.
     expectFadeCue(active)
     expectFadeCue(idle)
     const files = await canvas.findByRole("tab", { name: "Files" })
     await document.fonts.ready
-    // The icon tab is about square: 10px + 1px border on each side of the
-    // 16px icon.
-    expect(files.getBoundingClientRect().width).toBe(38)
+    // The button box gives 0.5em + (1lh - 1cap) / 2: 12.03px at 14px Geist.
+    for (const tab of [active, idle]) {
+      const style = getComputedStyle(tab)
+      expect(Number.parseFloat(style.paddingLeft)).toBeCloseTo(12, 0)
+      expect(style.paddingRight).toBe(style.paddingLeft)
+    }
+    // The icon tab is square: 1px border and 7px on each side of the 20px
+    // icon, as an icon-only house button. The padding uses the cap height, so
+    // the width can have a fraction.
+    const box = files.getBoundingClientRect()
+    expect(box.width).toBeCloseTo(36, 1)
+    expect(box.height).toBe(36)
   },
 })
 
@@ -841,6 +849,9 @@ export const TabChangeKeepsPosition = meta.story({
     fileTabs: [ledgerPath, "knowledge/notes/meeting-notes-1.md"],
     previewPath: null,
   },
+  // The tab padding uses the cap height of Geist. Load the fonts before the
+  // first render, so that no late font load changes a tab width.
+  loaders: SelectedTabInView.input.loaders,
   beforeEach: SelectedTabInView.input.beforeEach,
   parameters: {
     ...SelectedTabInView.input.parameters,

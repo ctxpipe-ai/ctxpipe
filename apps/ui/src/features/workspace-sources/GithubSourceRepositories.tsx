@@ -322,7 +322,7 @@ export function GithubSourceRepositories(props: {
               answer questions.
             </p>
             <Button variant="primary" onPress={props.onAdd}>
-              <IconPlus className="size-4" aria-hidden />
+              <IconPlus aria-hidden />
               Add repositories
             </Button>
           </div>
@@ -496,13 +496,13 @@ export function GithubSourceRepositories(props: {
                       {canUnlink ? (
                         <Button
                           variant="quiet"
-                          size="icon-sm"
+                          size="sm"
                           aria-label={`Unlink ${row.title}`}
                           isDisabled={unlinkMutation.isPending}
                           onPress={() => unlinkMutation.mutate(row)}
                         >
                           <IconUnlink
-                            className="size-4 text-muted-foreground"
+                            className="text-muted-foreground"
                             aria-hidden
                           />
                         </Button>
@@ -548,7 +548,8 @@ export function GithubSourceRepositories(props: {
             <div className="border-t border-white/[0.06] px-1 py-1">
               <Button
                 variant="quiet"
-                className="h-8 px-2 text-xs text-muted-foreground tabular-nums"
+                size="sm"
+                className="tabular-nums"
                 aria-expanded={expanded}
                 aria-controls={listId}
                 onPress={() => setShowAll(!showAll)}
@@ -859,7 +860,7 @@ export function WorkspaceAddRepositoriesDialog(props: {
             >
               <TabList
                 aria-label="How to add repositories"
-                className="m-0 self-start rounded-md bg-zinc-800 p-1"
+                className="self-start"
               >
                 <Tab id="select">Select GitHub</Tab>
                 <Tab id="paste">Paste URL</Tab>

@@ -82,11 +82,11 @@ export function SelectionInspectorPanel({
         </div>
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           onPress={onClose}
           aria-label="Close selection inspector"
         >
-          <IconX className="size-4 text-muted-foreground" aria-hidden />
+          <IconX className="text-muted-foreground" aria-hidden />
         </Button>
       </div>
 
@@ -116,10 +116,7 @@ export function SelectionInspectorPanel({
             onPress={onFitSelection}
             isDisabled={selection.nodeIds.length === 0}
           >
-            <IconFocusCentered
-              className="size-4 text-muted-foreground"
-              aria-hidden
-            />
+            <IconFocusCentered className="text-muted-foreground" aria-hidden />
             Fit selection
           </Button>
         </div>

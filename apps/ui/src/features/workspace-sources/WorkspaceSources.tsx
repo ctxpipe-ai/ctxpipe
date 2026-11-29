@@ -250,34 +250,31 @@ function SourceRow(props: {
       {onEdit ? (
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={`Edit ${source.path}`}
           onPress={onEdit}
         >
-          <IconPencil className="size-4 text-muted-foreground" aria-hidden />
+          <IconPencil className="text-muted-foreground" aria-hidden />
         </Button>
       ) : null}
       {onRename ? (
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={`Rename ${source.path}`}
           onPress={onRename}
         >
-          <IconCursorText
-            className="size-4 text-muted-foreground"
-            aria-hidden
-          />
+          <IconCursorText className="text-muted-foreground" aria-hidden />
         </Button>
       ) : null}
       {onRemove ? (
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={`Remove ${source.path}`}
           onPress={onRemove}
         >
-          <IconTrash className="size-4 text-muted-foreground" aria-hidden />
+          <IconTrash className="text-muted-foreground" aria-hidden />
         </Button>
       ) : null}
     </>
@@ -884,7 +881,7 @@ export function WorkspaceSources(props: {
                     aria-label={add.label}
                     onPress={add.onPress}
                   >
-                    <IconPlus className="size-4" aria-hidden />
+                    <IconPlus aria-hidden />
                     {add.text}
                   </Button>
                 )

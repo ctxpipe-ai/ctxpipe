@@ -31,11 +31,11 @@ export function WorkspaceCreateModal(props: {
         <Button
           slot="close"
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           className="absolute top-3 right-3"
           aria-label="Close"
         >
-          <IconX className="size-4 text-muted-foreground" aria-hidden />
+          <IconX className="text-muted-foreground" aria-hidden />
         </Button>
         {/* "Open Workspace" changes the page, and that closes this modal. */}
         <WorkspaceCreateForm orgSlug={orgSlug} onDone={onDone} />

@@ -14,7 +14,7 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
   /** @default 'primary' */
   variant?: "primary" | "secondary" | "destructive" | "quiet" | "outline"
   /** @default 'default' */
-  size?: "default" | "sm" | "icon" | "icon-sm"
+  size?: "default" | "sm"
   ref?: Ref<HTMLButtonElement>
   href?: string
   target?: ComponentProps<typeof RACLink>["target"]
@@ -22,27 +22,32 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
   download?: ComponentProps<typeof RACLink>["download"]
 }
 
-const button = tv({
+/**
+ * The classes of the house button. Use them only for a React Aria control that
+ * the `Button` cannot render, such as a `ToggleButton`.
+ */
+export const buttonStyles = tv({
   extend: focusRing,
-  base: "relative inline-flex items-center justify-center gap-2 border border-transparent dark:border-white/10 h-9 box-border px-3.5 py-0 font-sans text-sm text-center transition rounded-md cursor-default [-webkit-tap-highlight-color:transparent]",
+  // `control` (styles.css) gives the box of a house control.
+  base: "control relative border-transparent font-sans text-center transition rounded-md cursor-default [-webkit-tap-highlight-color:transparent]",
   variants: {
     variant: {
       primary:
-        "bg-primary text-primary-foreground hover:bg-primary/90 pressed:bg-primary/80",
+        "dark:border-white/10 bg-primary text-primary-foreground hover:bg-primary/90 pressed:bg-primary/80",
       secondary:
-        "border-border bg-secondary text-secondary-foreground hover:bg-secondary/80 pressed:bg-secondary/70",
+        "border-border dark:border-white/10 bg-secondary text-secondary-foreground hover:bg-secondary/80 pressed:bg-secondary/70",
       destructive:
-        "bg-destructive font-medium text-white hover:bg-destructive/90 pressed:bg-destructive/80",
+        "dark:border-white/10 bg-destructive font-medium text-white hover:bg-destructive/90 pressed:bg-destructive/80",
       // The look is in the compound variants, after the disabled classes.
       quiet: "",
       outline:
         "rounded-sm border border-white/75 bg-transparent text-zinc-100 dark:border-white/75 hover:border-white/88 hover:bg-white/[0.08] dark:hover:border-white/88 pressed:border-white/88 pressed:bg-white/10",
     },
     size: {
-      default: "",
-      sm: "h-7 gap-1.5 px-2.5 text-xs",
-      icon: "h-9 w-9 min-w-9 shrink-0 px-0",
-      "icon-sm": "h-8 w-8 min-w-8 shrink-0 px-0",
+      // 14px text on a 20px line: 36px high.
+      default: "text-sm",
+      // 12px text on a 16px line: 30px high.
+      sm: "text-xs",
     },
     isDisabled: {
       true: "border-transparent bg-muted text-muted-foreground forced-colors:text-[GrayText] hover:bg-muted hover:text-muted-foreground",
@@ -56,10 +61,12 @@ const button = tv({
     size: "default",
   },
   compoundVariants: [
+    // The base border stays, transparent, so that a quiet button has the same
+    // height as the other variants.
     {
       variant: "quiet",
       class:
-        "border-0 bg-transparent text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
+        "bg-transparent text-muted-foreground hover:bg-foreground/[0.06] hover:text-foreground pressed:bg-foreground/[0.08]",
     },
     {
       variant: "quiet",
@@ -119,7 +126,7 @@ export function Button(props: ButtonProps) {
         rel={rel}
         download={download}
         className={composeRenderProps(linkClassName, (cn, renderProps) =>
-          button({ ...renderProps, variant, size, className: cn }),
+          buttonStyles({ ...renderProps, variant, size, className: cn }),
         )}
       >
         {children as ReactNode}
@@ -132,7 +139,7 @@ export function Button(props: ButtonProps) {
       {...rest}
       isPending={isPending}
       className={composeRenderProps(className, (cn, renderProps) =>
-        button({ ...renderProps, variant, size, className: cn }),
+        buttonStyles({ ...renderProps, variant, size, className: cn }),
       )}
     >
       {composeRenderProps(children, (renderedChildren, renderProps) => (

@@ -135,7 +135,7 @@ export function Tag({ children, color, ...props }: TagProps) {
         <>
           {children}
           {allowsRemoving && (
-            <Button slot="remove" size="icon-sm" className={removeButtonStyles}>
+            <Button slot="remove" className={removeButtonStyles}>
               <IconX aria-hidden className="w-3 h-3" />
             </Button>
           )}

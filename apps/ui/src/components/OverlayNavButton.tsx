@@ -3,29 +3,30 @@
 import { IconMenu2, IconX } from "@tabler/icons-react"
 
 import { useShellLayout } from "@/components/ShellLayoutContext"
-import { focusVisibleClassName } from "@/lib/focus-styles"
+import { Button } from "@/components/ui/Button"
 import { cn } from "@/lib/utils"
+
+const overlayNavButtonClassName =
+  "md:hidden text-zinc-400 hover:bg-teal-900/30 hover:text-zinc-50"
 
 /** Opens the overlay SideNav. Visible only below `md`; hidden while the drawer is open. */
 export function OverlayNavMenuButton(props: { className?: string }) {
   const { navOpen, toggleNav } = useShellLayout()
 
   return (
-    <button
-      type="button"
+    <Button
+      variant="quiet"
+      size="sm"
       aria-label="Open navigation"
-      onClick={toggleNav}
+      onPress={toggleNav}
       className={cn(
-        "inline-flex size-8 shrink-0 items-center justify-center rounded-md md:hidden",
-        "border-0 bg-transparent text-zinc-400 transition-colors",
-        "hover:bg-teal-900/30 hover:text-zinc-50",
-        focusVisibleClassName,
+        overlayNavButtonClassName,
         navOpen && "hidden",
         props.className,
       )}
     >
-      <IconMenu2 className="size-4" stroke={1.6} aria-hidden />
-    </button>
+      <IconMenu2 stroke={1.6} aria-hidden />
+    </Button>
   )
 }
 
@@ -37,19 +38,18 @@ export function OverlayNavCloseButton(props: { className?: string }) {
   const { setNavOpen } = useShellLayout()
 
   return (
-    <button
-      type="button"
+    <Button
+      variant="quiet"
+      size="sm"
       aria-label="Close navigation"
-      onClick={() => setNavOpen(false)}
+      onPress={() => setNavOpen(false)}
       className={cn(
-        "inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md md:hidden",
-        "border-0 bg-transparent text-zinc-400 transition-colors",
-        "hover:bg-teal-900/30 hover:text-zinc-50",
-        focusVisibleClassName,
+        "cursor-pointer",
+        overlayNavButtonClassName,
         props.className,
       )}
     >
-      <IconX className="size-4" stroke={1.6} aria-hidden />
-    </button>
+      <IconX stroke={1.6} aria-hidden />
+    </Button>
   )
 }

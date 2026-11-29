@@ -84,10 +84,42 @@ Rule (factory PR #789, `15932099`): when a version is not on the host, the facto
 
 On #1205 in a setup like CI, Jev judged the 2 groups (2 calls, $0.0001), and the fetch took about 1 s. On #1043 with no store, the factory fetched 51 versions in about 9 s, and the evidence of all 208 groups was the same as with the store. A bake-off on the six labeled cases kept every regression in every run. ctxpipe pins that release.
 
+## Revision 2026-11-29: the model picks the hard cases of a kept test group of more than 200 checks
+
+On PR #1169 (TanStack AI 1.x), a test group that Jev keeps can be large: one kept group has 178 tests. Before this revision, each kept group ran whole, also on factory `main`. The CTO's goal is a small set of checks that finds the real breaks, with no full run of a group only because it is large.
+
+Rule (factory PR #810, `1f2a89ed`):
+
+- Jev still decides each group: drop below 0.3, else keep. A group with no evidence or no Jev answer stays (fail wide, decisions 1 and 2).
+- A kept test group of more than 200 checks goes to one `DEPENDENCY` call of the LLM stage. The call gets the evidence that Jev saw and the modules of each member that import the package. The group keeps the checks that the model keeps (its hard cases). The backstop of one check for each lane and the floor apply after the stage.
+- A kept test group of 200 checks or fewer stays whole, with no call. A call with no answer (an error, a timeout) keeps its group whole.
+- Screenshot groups stay out of this rule: Jev judges them in the intent step, and a screenshot shows only its own pixels.
+
+Why 200:
+
+- When a library breaks a component, each check of its group can fail. A chart play group of #1070 has 51 checks, and a limit of 50 or less lost its regressions in each run.
+- At a limit of 100, the pick inside the 178-test group of #1169 dropped a regression (`semantic-merge.contract.test.ts`) in 2 of 8 runs. At 200, both groups stay whole.
+
+A bake-off on seven labeled cases (#1041, #1043, #1068, #1070, #1092, #1099, and #1169 as the seventh case; 3 runs each, threshold 0.3) kept every regression in every run. The selected checks, factory `main` before this release (`88262e72`, the release that ctxpipe pinned before has the same selection) against this release:
+
+| Case | Regressions | `main` | This release |
+| --- | --- | --- | --- |
+| #1041 | 0 | 1381–1386 | 883–891 |
+| #1043 | 2 | 292–299 | 343–383 |
+| #1068 | 0 | 895–1309 | 895–899 |
+| #1070 | 130 | 1138–1177 | 665–846 |
+| #1092 | 3 | 897–902 | 900–908 |
+| #1099 | 1 | 399–400 | 399–400 |
+| #1169 | 31 | 563–566 | 563–566 |
+
+The screenshot counts did not change (for example 796 on #1092 and 67 on #1169). Kept test groups of more than 200 checks go to the model pick on #1041 (503 and 546 tests), #1068 (457) and #1070 (547). The checks drop on #1041 and #1070. On #1068 the low end stays at 895 checks, and no run of the release has a high count such as the 1309 of one `main` run. On #1043, #1092, #1099 and #1169, no kept group has more than 200 checks, so the selection is the same rule as on `main`; the range of #1043 (343–383) is in the run-to-run range of Jev answers near the threshold (288–456 in the revision of 2026-11-26). The labeled case of #1169 is built at commit `67879607` of that PR, after ctxpipe #1207, and reaches 565 checks; `main` selects 563–566 of them. The patch revision measured an earlier diff of the PR, before #1207, and selected about 210 checks; this bake-off does not compare with that number. The model and Jev cost of the bake-off was $4.11. ctxpipe pins that release.
+
+Known limit: a kept group of more than 200 checks with a wide API break can still lose a regression in the model pick. Each change of the limit, the prompt or the model needs the eval again (decision 4).
+
 ## Consequences
 
 - Some dependency updates keep more checks than before. On #1043, Jev keeps about 290 to 460 checks; the old judge kept about 65. The old judge found both regressions of that case, but by chance.
-- The probabilities of the regression groups are near the threshold. With the test groups by module, Jev gave the group of `scope-caps.test.ts` (#1043) 0.37 to 0.45, and the #1070 chart play groups 0.46 to 0.51. Six labeled cases are few. More cases make the threshold safer. Each label build takes about 3 hours.
+- The probabilities of the regression groups are near the threshold. With the test groups by module, Jev gave the group of `scope-caps.test.ts` (#1043) 0.37 to 0.45, and the #1070 chart play groups 0.46 to 0.51. Seven labeled cases are few. More cases make the threshold safer. Each label build takes about 3 hours.
 - The evidence (code of public npm packages and of the public ctxpipe repo) goes to TypeSafe through OpenRouter, with `data_collection: "deny"`.
 - A host with no OpenRouter key keeps every judged group. It selects more than CI, never fewer.
 - With an explicit `--llm-provider claude-cli`, the judge is off unless the operator gives `--package-judge jev`. Thus a local run sends no code to OpenRouter without that option.

@@ -145,8 +145,9 @@ export function WorkspaceConversationList(props: {
             onPress={() => {
               void query.fetchNextPage()
             }}
+            // The label sits on the text column of the rows, as a 32px row.
             className={[
-              "h-8 cursor-pointer px-0 text-sm",
+              "h-8 cursor-pointer border-0 px-0",
               navExpanded ? "opacity-100" : "pointer-events-none opacity-0",
             ].join(" ")}
           >

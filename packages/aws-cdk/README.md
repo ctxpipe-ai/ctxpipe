@@ -38,9 +38,9 @@ new CtxPipe(stack, "CtxPipe", {
     kind: "bedrock",
     region: "us-east-1", // optional; defaults to stack region
     models: {
-      fast: "anthropic.claude-sonnet-4-20250514-v1:0",
-      medium: "anthropic.claude-sonnet-4-20250514-v1:0",
-      high: "anthropic.claude-opus-4-20250514-v1:0",
+      fast: "openai.gpt-oss-120b-1:0?reasoning.effort=low",
+      medium: "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
+      high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
       embedding: "cohere.embed-v4:0", // optional; this is the default when omitted
     },
   },
@@ -48,6 +48,8 @@ new CtxPipe(stack, "CtxPipe", {
 ```
 
 Before deploy, enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for the target region (model access / one-time enablement). Use model IDs your account can invoke; mismatches fail at runtime, not at `cdk deploy`.
+
+**Workspace chat on Bedrock:** see [Workspace chat on Bedrock](https://docs.ctxpipe.ai/docs/self-hosting/models) for the models that each tier can use.
 
 **Embeddings on Bedrock (model proxy):** `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store always uses Titan Text Embeddings V2 on Bedrock. The model proxy only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
 

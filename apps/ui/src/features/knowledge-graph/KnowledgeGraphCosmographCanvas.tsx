@@ -843,7 +843,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
                       label={tipsActive ? "Hide tips" : "Show tips"}
                       onClick={onTips}
                     >
-                      <IconHelp className="size-[18px]" aria-hidden />
+                      <IconHelp aria-hidden />
                     </GraphControlButton>
                   </ToolRail>
                   {tipsActive && tipsPanel ? (
@@ -982,14 +982,17 @@ function FallbackGraphSearch({
         <div className="absolute left-0 right-0 top-full z-50 mt-2 max-h-72 overflow-y-auto rounded-md border border-border bg-zinc-900 p-1">
           {matches.length > 0 ? (
             <>
-              <button
-                type="button"
-                onClick={focusMatches}
-                className="mb-1 w-full rounded-md border border-teal-500/30 bg-teal-500/10 px-2 py-1.5 text-left text-sm text-teal-200 hover:bg-teal-500/15"
+              {/* The teal face marks the action that acts on all the
+                  matches. The 1px border and 7px inline padding put the label
+                  on the 8px text inset of the match rows below it. */}
+              <Button
+                variant="quiet"
+                onPress={focusMatches}
+                className="mb-1 w-full justify-start border-teal-500/30 bg-teal-500/10 px-[7px] text-left text-teal-200 hover:bg-teal-500/15 hover:text-teal-200 pressed:bg-teal-500/20"
               >
                 Focus {matches.length.toLocaleString()} result
                 {matches.length === 1 ? "" : "s"}
-              </button>
+              </Button>
               {matches.map((point) => (
                 <button
                   key={point.id}
@@ -1150,7 +1153,7 @@ function GraphControlButton({
   return (
     <Button
       variant="quiet"
-      size="icon-sm"
+      size="sm"
       aria-label={label}
       aria-pressed={active}
       isDisabled={isDisabled}
@@ -1164,7 +1167,8 @@ function GraphControlButton({
 
 function ToolRail({ children }: { children: ReactNode }) {
   return (
-    <FloatingPanel className="flex flex-col items-center gap-0.5 p-0.5 text-muted-foreground">
+    // No gap: the padding of each button gives the space between the icons.
+    <FloatingPanel className="flex flex-col items-center p-0.5 text-muted-foreground">
       {children}
     </FloatingPanel>
   )
@@ -1172,12 +1176,7 @@ function ToolRail({ children }: { children: ReactNode }) {
 
 function PlayIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Play layout</title>
       <path d="M8 5v14l11-7z" />
     </svg>
@@ -1186,12 +1185,7 @@ function PlayIcon() {
 
 function PauseIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Pause layout</title>
       <path d="M7 5h4v14H7z" />
       <path d="M13 5h4v14h-4z" />
@@ -1204,7 +1198,6 @@ function LassoIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1224,7 +1217,6 @@ function ClearIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1244,7 +1236,6 @@ function CameraIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1263,7 +1254,6 @@ function ZoomInIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1281,7 +1271,6 @@ function ZoomOutIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1298,7 +1287,6 @@ function ResetViewIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
