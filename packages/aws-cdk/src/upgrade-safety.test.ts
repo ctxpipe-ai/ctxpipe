@@ -287,7 +287,8 @@ function auroraCluster(ctxpipe: CtxPipe): rds.CfnDBCluster {
     .defaultChild as rds.CfnDBCluster
 }
 
-describe("upgrade from the released construct", () => {
+// Each test synthesizes the released construct and this construct. That CPU work can take more than the default 5 s on a busy runner.
+describe("upgrade from the released construct", { timeout: 60_000 }, () => {
   it("replaces or deletes only the reviewed resources", () => {
     const found = new Set(CASES.flatMap((upgradeCase) => upgrade(upgradeCase)))
 
