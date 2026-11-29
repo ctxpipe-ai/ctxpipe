@@ -321,16 +321,28 @@ function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
   let fitted = Object.fromEntries(entries.filter(isParsed)) as FrontMatter
   if (!fits(fitted)) return undefined
   const fields = entries.filter((entry) => !isParsed(entry))
+  const added: string[] = []
   const omitted: string[] = []
+  const withMarker = () =>
+    omitted.length ? { ...fitted, omittedFields: omitted } : fitted
   for (const [key, value] of [
     ...fields.filter(isScalar),
     ...fields.filter((entry) => !isScalar(entry)),
   ]) {
     const next = { ...fitted, [key]: value }
-    if (fits(next)) fitted = next
-    else omitted.push(key)
+    if (fits(omitted.length ? { ...next, omittedFields: omitted } : next)) {
+      fitted = next
+      added.push(key)
+    } else omitted.push(key)
   }
-  return omitted.length ? { ...fitted, omittedFields: omitted } : fitted
+  // The marker counts too: give up the last fields until it fits.
+  while (!fits(withMarker()) && added.length) {
+    const key = added.pop() as string
+    const { [key]: _left, ...rest } = fitted
+    fitted = rest as FrontMatter
+    omitted.unshift(key)
+  }
+  return fits(withMarker()) ? withMarker() : fitted
 }
 
 /** The lines of a text; a final newline does not make an empty last line. */
