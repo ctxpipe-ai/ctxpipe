@@ -1191,6 +1191,42 @@ it(
 )
 
 it(
+  "ends a turn with a clear error when the model gives no text and no tool call (CTX-1786)",
+  { timeout: 60_000 },
+  async () => {
+    // gpt-oss on Bedrock can end a generation with `stop` after hidden
+    // reasoning only: the answer has no content delta.
+    await withNativeChatFixture(
+      async (f) => {
+        const chunks: Array<{ type: string; message?: string }> = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          runId: `${f.conversationId}-empty-answer`,
+          prompt: "Which dist-tag does the backend use?",
+        }))
+          chunks.push(chunk as { type: string; message?: string })
+        expect(f.modelRequests).toHaveLength(1)
+        expect(chunks.map((chunk) => chunk.type)).not.toContain("RUN_FINISHED")
+        expect(chunks.at(-1)).toMatchObject({
+          type: "RUN_ERROR",
+          message:
+            "The model ended its turn without an answer. Send your message again.",
+        })
+      },
+      undefined,
+      { reply: "" },
+    )
+  },
+)
+
+it(
   "sends the same bounded Workspace orientation with each turn",
   { timeout: 60_000 },
   async () => {

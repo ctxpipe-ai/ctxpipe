@@ -119,6 +119,7 @@ import { sandboxAgentImage } from "./workspace-base-providers.js"
 import {
   conversationRenameChunk,
   type WorkspaceChatWireFormat,
+  workspaceChatRunError,
   workspaceChatRunStartedChunk,
   workspaceChatSandboxSetupChunk,
 } from "./workspace-chat-agui.js"
@@ -428,11 +429,29 @@ async function* streamTanstackWorkspaceChatBody(
   // hooks run, would keep the conversation locked. After the end hooks,
   // `abortRun` and `failRun` do nothing.
   let failure: unknown
+  // A model can end its turn with no text and no tool call (gpt-oss on
+  // Bedrock, after hidden reasoning only). The turn then fails with a clear
+  // message, so it never ends silently (CTX-1786).
+  let answered = false
   try {
     yield workspaceChatSandboxSetupChunk("ready")
     const masked = createChunkMasker()
     for await (const chunk of prepared.stream) {
       const typed = chunk as StreamChunk
+      if (
+        (typed.type === "TEXT_MESSAGE_CONTENT" && typed.delta.trim()) ||
+        typed.type === "TOOL_CALL_START"
+      )
+        answered = true
+      if (typed.type === "RUN_FINISHED" && !answered) {
+        finishWorkspaceChatTurn(turnId, { error: "empty-answer" })
+        await turn.onError?.()
+        yield* masked.end()
+        yield workspaceChatRunError(
+          "The model ended its turn without an answer. Send your message again.",
+        )
+        continue
+      }
       if (typed.type === "RUN_STARTED") {
         if (!titleStarted) {
           titleStarted = true
