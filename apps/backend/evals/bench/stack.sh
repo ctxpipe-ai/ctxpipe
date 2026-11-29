@@ -6,9 +6,13 @@
 #   stack.sh up [TWIN]                start the stores; hydrate TWIN (default: the twin of run.py) and
 #                                     make the org key when they are not there yet
 #   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
-#   stack.sh backend start CHECKOUT   start the backend of CHECKOUT on the stack (one at a time);
+#   stack.sh backend start CHECKOUT [--name NAME --port PORT]
+#                                     start the backend of CHECKOUT on the stack (one for each name);
 #                                     print {"mcpUrl", "telemetryEnv"} for run.py
-#   stack.sh backend stop             stop that backend
+#   stack.sh backend stop [--name NAME]
+#                                     stop that backend
+#   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
+#                                     of a generation, run.py --candidate)
 #   stack.sh down                     stop the backend and the stores; the volumes stay
 #
 # The keys come from the login keychain, and go only to the process that
@@ -21,9 +25,8 @@ state="$HOME/.cache/ctxpipe-bench/stack"
 port=3660
 # The default twin of run.py (--twin), whose tasks the smoke tier runs.
 default_twin=zulip-v2
-# The URL of the backend for the MCP proxy of a trial (a container), and the
-# environment of its spans in HyperDX (stack.yaml, the service otel).
-mcp_url="http://host.docker.internal:$port/mcp"
+# The environment of the spans of the backend in HyperDX (stack.yaml, the
+# service otel); a named backend adds its name (`slot`).
 telemetry_env=local-bench
 # The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
 # each model call of the stack goes only to these providers, as in `factory eval`.
@@ -244,12 +247,53 @@ status() {
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
   { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
-  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; backend $(backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
+  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
+}
+
+# The slot of a backend: the options `--name NAME --port PORT` of a build of a
+# generation (run.py), else the one backend of the smoke check. A named
+# backend has its own port, pid file, log, copy of the hydrated database and
+# environment of spans (local-bench-NAME), so that the builds of a generation
+# run side by side on the same stores.
+slot() {
+  b_name="" b_port="$port"
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --name) b_name="${2:-}" && shift 2 ;;
+      --port) b_port="${2:-}" && shift 2 ;;
+      *) fail "unknown option $1" ;;
+    esac
+  done
+  [[ "$b_port" =~ ^[0-9]{4,5}$ ]] || fail "--port must be a port number: $b_port"
+  if [ -n "$b_name" ]; then
+    [[ "$b_name" =~ ^[a-z][a-z0-9]{0,15}$ ]] || fail "--name must be a lowercase letter and at most 15 lowercase letters or digits: $b_name"
+    b_suffix="-$b_name" b_db="bench_run_$b_name" b_env="$telemetry_env-$b_name"
+  else
+    [ "$b_port" = "$port" ] || fail "--port needs --name"
+    b_suffix="" b_db=bench_run b_env="$telemetry_env"
+  fi
+  b_pid_file="$state/backend$b_suffix.pid" b_log="$state/backend$b_suffix.log" b_mcp="http://host.docker.internal:$b_port/mcp"
 }
 
 backend_pid() {
   local pid
-  pid="$(cat "$state/backend.pid" 2>/dev/null)" && kill -0 "$pid" 2>/dev/null && echo "$pid"
+  pid="$(cat "$b_pid_file" 2>/dev/null)" && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+# A detached worktree of this repository at the commit of the ref $1, with
+# its packages, in ~/.cache/ctxpipe-bench/checkouts/<sha>: one for each
+# commit, made once. Print its folder.
+checkout() {
+  local sha dir
+  sha="$(git -C "$repo" rev-parse --verify --quiet "${1:?stack.sh checkout REF}^{commit}")" ||
+    fail "no commit $1 in $repo: fetch it first"
+  dir="$HOME/.cache/ctxpipe-bench/checkouts/$sha"
+  if [ ! -e "$dir.ready" ]; then
+    [ -d "$dir" ] || git -C "$repo" worktree add --detach --quiet "$dir" "$sha" >&2
+    (cd "$dir" && pnpm install --frozen-lockfile >&2) || fail "pnpm install failed in $dir"
+    touch "$dir.ready"
+  fi
+  echo "$dir"
 }
 
 backend_start() {
@@ -258,56 +302,56 @@ backend_start() {
   [ -d "$checkout/apps/backend/node_modules" ] || fail "$checkout has no node_modules: run pnpm install there"
   mkdir -p "$state"
   # One backend at a time: the lock is the pid file, made with noclobber.
-  if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
-    backend_pid >/dev/null && fail "the backend of $(state_get backend) runs; stop it first (stack.sh backend stop)"
-    rm -f "$state/backend.pid"
-    (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null || fail "another backend starts now"
+  if ! (set -o noclobber && echo "$$" >"$b_pid_file") 2>/dev/null; then
+    backend_pid >/dev/null && fail "the backend of $(state_get "backend$b_suffix") runs; stop it first (stack.sh backend stop${b_name:+ --name $b_name})"
+    rm -f "$b_pid_file"
+    (set -o noclobber && echo "$$" >"$b_pid_file") 2>/dev/null || fail "another backend starts now"
   fi
-  trap 'rm -f "$state/backend.pid"' EXIT
+  trap 'rm -f "$b_pid_file"' EXIT
   # A server that this script did not start must not answer for the checkout.
-  ! curl -s -o /dev/null "http://127.0.0.1:$port/.status" ||
-    fail "a server that this script did not start listens on port $port; stop it first"
+  ! curl -s -o /dev/null "http://127.0.0.1:$b_port/.status" ||
+    fail "a server that this script did not start listens on port $b_port; stop it first"
   otlp_id=unset otlp_secret=unset
   # Each backend reads a fresh copy of the hydrated database, with the
   # migrations of its checkout: a migration of a branch never reaches the
   # copy of the next one.
-  psql_owner -d postgres -c "drop database if exists bench_run with (force)" -c "create database bench_run template ctxpipe" >/dev/null
+  psql_owner -d postgres -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
   : >"$state/migrate.log"
-  migrate "$checkout" bench_run
-  : >"$state/backend.log"
+  migrate "$checkout" "$b_db"
+  : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
-  backend_env --pid-file "$state/backend.pid" "$checkout/apps/backend" PORT="$port" LISTEN_HOST=127.0.0.1 \
-    DATABASE_URL="$db_app/bench_run" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" \
-    AUTH_BASE_URL="http://host.docker.internal:$port" \
+  backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
+    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" \
+    AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
-    OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$telemetry_env" \
+    OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
     OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
     OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
-    nohup bun --no-env-file src/server.ts >>"$state/backend.log" 2>&1 &
+    nohup bun --no-env-file src/server.ts >>"$b_log" 2>&1 &
   # backend_env replaces the id of this script in the pid file with the id of
   # the server.
   local pid=""
   for _ in $(seq 1 50); do
-    pid="$(cat "$state/backend.pid")"
+    pid="$(cat "$b_pid_file")"
     [ -z "$pid" ] || [ "$pid" = "$$" ] || break
     sleep 0.1
   done
-  [ -n "$pid" ] && [ "$pid" != "$$" ] || fail "the backend of $checkout did not start: $state/backend.log"
+  [ -n "$pid" ] && [ "$pid" != "$$" ] || fail "the backend of $checkout did not start: $b_log"
   trap - EXIT
-  state_set backend "$checkout"
+  state_set "backend$b_suffix" "$checkout"
   for _ in $(seq 1 90); do
     kill -0 "$pid" 2>/dev/null || break
-    if curl -s -o /dev/null "http://127.0.0.1:$port/.status"; then
-      echo "stack.sh: the backend of $checkout serves $mcp_url (spans: $telemetry_env); log $state/backend.log" >&2
-      # For a caller (scripts/checks/evals.mjs): the MCP and the environment of its spans.
-      printf '{"mcpUrl":"%s","telemetryEnv":"%s"}\n' "$mcp_url" "$telemetry_env"
+    if curl -s -o /dev/null "http://127.0.0.1:$b_port/.status"; then
+      echo "stack.sh: the backend of $checkout serves $b_mcp (spans: $b_env); log $b_log" >&2
+      # For a caller (scripts/checks/evals.mjs, run.py): the MCP and the environment of its spans.
+      printf '{"mcpUrl":"%s","telemetryEnv":"%s"}\n' "$b_mcp" "$b_env"
       return 0
     fi
     sleep 1
   done
   backend_stop
-  fail "the backend of $checkout did not start: $state/backend.log"
+  fail "the backend of $checkout did not start: $b_log"
 }
 
 # The server flushes its telemetry on SIGTERM and does not exit by itself,
@@ -322,7 +366,7 @@ backend_stop() {
     done
     kill -9 "$pid" 2>/dev/null || true
   fi
-  rm -f "$state/backend.pid"
+  rm -f "$b_pid_file"
 }
 
 case "${1:-}" in
@@ -330,15 +374,30 @@ case "${1:-}" in
   status) status "${2:-}" ;;
   backend)
     case "${2:-}" in
-      start) backend_start "${3:-}" ;;
-      stop) backend_stop ;;
-      *) fail "usage: stack.sh backend start CHECKOUT | stack.sh backend stop" ;;
+      start)
+        checkout_dir="${3:-}"
+        shift 3 || true
+        slot "$@"
+        backend_start "$checkout_dir"
+        ;;
+      stop)
+        shift 2
+        slot "$@"
+        backend_stop
+        ;;
+      *) fail "usage: stack.sh backend start CHECKOUT [--name NAME --port PORT] | stack.sh backend stop [--name NAME]" ;;
     esac
     ;;
+  checkout) checkout "${2:-}" ;;
   down)
-    backend_stop
+    # Each backend: the one of the smoke check and each build of a generation.
+    for file in "$state"/backend*.pid; do
+      [ -e "$file" ] || continue
+      b_pid_file="$file"
+      backend_stop
+    done
     otlp_id=unset otlp_secret=unset
     compose --profile hydrate down >&2
     ;;
-  *) fail "usage: stack.sh up|status [TWIN] | backend start CHECKOUT | backend stop | down" ;;
+  *) fail "usage: stack.sh up|status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | down" ;;
 esac
