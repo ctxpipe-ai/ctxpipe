@@ -1,3 +1,4 @@
+import { defaultKeyHasher } from "@better-auth/api-key"
 import { inArray } from "drizzle-orm"
 import {
   afterAll,
@@ -11,37 +12,46 @@ import {
 } from "vitest"
 
 import { closeDb, getSystemDb, initDb } from "../db/client.js"
+import { apiKeyRequestWindows } from "../db/schema/api_key_request_windows.js"
 import { apikeys } from "../db/schema/auth.js"
-import { consumeApiKeyRequest } from "./api-key-rate-limit.js"
+import { limitApiKey } from "./api-key-rate-limit.js"
 
 const HOUR = 60 * 60 * 1000
 const limit = { maxRequests: 10, windowMs: HOUR }
 const suffix = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 8)}`
 const keyIds: string[] = []
 
-/** A new key row, so that each test starts with no window. */
-async function newKey(): Promise<string> {
+/** A new key row, so that each test starts with no window. Gives the key. */
+async function newKey(configId = "organization"): Promise<string> {
   const id = `apikey_rate_${suffix}_${keyIds.length}`
   keyIds.push(id)
+  const key = `ctx_rate_test_${id}`
   const now = new Date()
   await getSystemDb()
     .insert(apikeys)
     .values({
       id,
-      configId: "organization",
+      configId,
       referenceId: `org_rate_${suffix}`,
-      key: `hash_${id}`,
+      key: await defaultKeyHasher(key),
       createdAt: now,
       updatedAt: now,
     })
-  return id
+  return key
+}
+
+function windowRows() {
+  return getSystemDb()
+    .select()
+    .from(apiKeyRequestWindows)
+    .where(inArray(apiKeyRequestWindows.apiKeyId, keyIds))
 }
 
 /** Send `count` requests, evenly spread over `spanMs`, and give each answer. */
-async function send(keyId: string, count: number, spanMs: number) {
+async function send(key: string, count: number, spanMs: number) {
   const answers: Array<{ retryAfterMs: number } | undefined> = []
   for (let i = 0; i < count; i++) {
-    answers.push(await consumeApiKeyRequest(keyId, limit))
+    answers.push(await limitApiKey(key, { limit }))
     vi.advanceTimersByTime(spanMs / count)
   }
   return answers
@@ -77,48 +87,65 @@ describe("API key hourly rate limit (Postgres)", () => {
   })
 
   it("never refuses steady traffic below the limit over three hours", async () => {
-    const keyId = await newKey()
+    const key = await newKey()
 
     // 8 requests each hour for 3 hours: 24 in total, more than the limit.
-    const answers = await send(keyId, 24, 3 * HOUR)
+    const answers = await send(key, 24, 3 * HOUR)
 
     expect(answers.filter((answer) => answer !== undefined)).toEqual([])
   })
 
   it("refuses a burst above the limit in one hour, and tells when the window ends", async () => {
-    const keyId = await newKey()
+    const key = await newKey()
 
-    const allowed = await send(keyId, limit.maxRequests, 10 * 60 * 1000)
-    const refused = await consumeApiKeyRequest(keyId, limit)
+    const allowed = await send(key, limit.maxRequests, 10 * 60 * 1000)
+    const refused = await limitApiKey(key, { limit })
 
     expect(allowed.every((answer) => answer === undefined)).toBe(true)
     // The window started 10 minutes ago, so it ends in 50 minutes.
-    expect(refused).toEqual({ retryAfterMs: 50 * 60 * 1000 })
+    expect(refused).toEqual({
+      keyId: expect.any(String),
+      retryAfterMs: 50 * 60 * 1000,
+    })
   })
 
   it("allows the key again when the hour of its window ends", async () => {
-    const keyId = await newKey()
-    await send(keyId, limit.maxRequests, 60 * 1000)
-    expect(await consumeApiKeyRequest(keyId, limit)).toBeDefined()
+    const key = await newKey()
+    await send(key, limit.maxRequests, 60 * 1000)
+    expect(await limitApiKey(key, { limit })).toBeDefined()
 
     vi.setSystemTime(new Date("2026-11-29T01:00:00Z"))
 
-    const answers = await send(keyId, limit.maxRequests, 60 * 1000)
+    const answers = await send(key, limit.maxRequests, 60 * 1000)
     expect(answers.every((answer) => answer === undefined)).toBe(true)
-    expect(await consumeApiKeyRequest(keyId, limit)).toBeDefined()
+    expect(await limitApiKey(key, { limit })).toBeDefined()
   })
 
   it("lets no more than the limit through when the requests come at the same time", async () => {
-    const keyId = await newKey()
+    const key = await newKey()
 
     const answers = await Promise.all(
       Array.from({ length: 3 * limit.maxRequests }, () =>
-        consumeApiKeyRequest(keyId, limit),
+        limitApiKey(key, { limit }),
       ),
     )
 
     expect(answers.filter((answer) => answer === undefined)).toHaveLength(
       limit.maxRequests,
     )
+  })
+
+  it("gives an unknown key no window, and with personalOnly counts no organization key", async () => {
+    const before = await windowRows()
+
+    expect(await limitApiKey("ctx_rate_test_unknown_key", { limit })).toBe(
+      undefined,
+    )
+    const orgKey = await newKey("organization")
+    expect(
+      await limitApiKey(orgKey, { personalOnly: true, limit }),
+    ).toBeUndefined()
+
+    expect(await windowRows()).toEqual(before)
   })
 })

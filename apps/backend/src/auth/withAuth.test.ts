@@ -3,12 +3,7 @@ import { Hono } from "hono"
 import { beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
-import {
-  apikeys,
-  oauthAccessTokens,
-  organizations,
-  users,
-} from "../db/schema/auth.js"
+import { oauthAccessTokens, organizations, users } from "../db/schema/auth.js"
 import { orgApiKeyCreators } from "../db/schema/org_api_key_creators.js"
 import { userTokenCutoffs } from "../db/schema/user_token_cutoffs.js"
 
@@ -167,9 +162,8 @@ function createMockDb(input: {
             }
           }
           // No ban wrote a cutoff for the JWT access tokens of the user,
-          // no organization key has a known maker, and the rate limit finds
-          // no key row to count (`api-key-rate-limit.ts`).
-          if (table === userTokenCutoffs || table === apikeys)
+          // and no organization key has a known maker.
+          if (table === userTokenCutoffs)
             return {
               where: vi.fn(() => ({ limit: vi.fn(async () => []) })),
             }
@@ -188,6 +182,15 @@ function createMockDb(input: {
         }),
       }
     }),
+    // The hourly limit of an API key counts each key; no key here is at its
+    // limit (`api-key-rate-limit.ts`).
+    insert: vi.fn(() => ({
+      select: vi.fn(() => ({
+        onConflictDoUpdate: vi.fn(() => ({
+          returning: vi.fn(async () => [{ apiKeyId: "key_counted" }]),
+        })),
+      })),
+    })),
   }
 }
 

@@ -1,6 +1,6 @@
 import { defaultKeyHasher } from "@better-auth/api-key"
 import { APIError } from "better-auth/api"
-import { eq, sql } from "drizzle-orm"
+import { and, eq, sql } from "drizzle-orm"
 
 import { getSystemDb } from "../db/client.js"
 import { apiKeyRequestWindows } from "../db/schema/api_key_request_windows.js"
@@ -18,28 +18,49 @@ export const API_KEY_RATE_LIMIT = {
 }
 
 /**
- * Count one request of an API key in a fixed window. The first request after
- * a window ends starts a new window. Thus a key can make `maxRequests` in each
- * window, also with steady traffic. One upsert counts the request and checks
- * the limit, so concurrent requests cannot go above it. When the key is at
- * its limit, it gives the milliseconds until the window ends. It gives
- * undefined when the request can continue. The upsert writes one small row
- * for each accepted request. It updates no row for a refused request.
+ * Count one request of the API key with this value, in a fixed window, before
+ * Better Auth checks the key (CTX-1760). The first request after a window
+ * ends starts a new window. Thus a key can make `maxRequests` in each window,
+ * also with steady traffic. One upsert finds the key by its hash, counts the
+ * request, and checks the limit, so concurrent requests cannot go above it,
+ * and a request reads the key row only in Better Auth. With `personalOnly`,
+ * an organization key does not count.
+ *
+ * When the key is at its limit, it gives the key id and the milliseconds
+ * until the window ends. Then the upsert updates no row, and Better Auth does
+ * not check the key, so a refused request writes nothing. An unknown key gets
+ * no window, and Better Auth refuses it.
  *
  * The `@better-auth/api-key` limiter does not do this: each request moves its
  * window, so a key gets `maxRequests` in total until it is idle for a window.
  */
-export async function consumeApiKeyRequest(
-  apiKeyId: string,
-  limit = API_KEY_RATE_LIMIT,
-): Promise<{ retryAfterMs: number } | undefined> {
+export async function limitApiKey(
+  key: string,
+  { personalOnly = false, limit = API_KEY_RATE_LIMIT } = {},
+): Promise<{ keyId: string; retryAfterMs: number } | undefined> {
   const db = getSystemDb()
   const now = new Date()
   const windows = apiKeyRequestWindows
+  const keyMatches = and(
+    eq(apikeys.key, await defaultKeyHasher(key)),
+    personalOnly ? eq(apikeys.configId, "default") : undefined,
+  )
   const windowEnded = sql`${windows.windowStart} <= ${new Date(now.getTime() - limit.windowMs).toISOString()}::timestamptz`
   const [counted] = await db
     .insert(windows)
-    .values({ apiKeyId, windowStart: now, requestCount: 1 })
+    .select(
+      db
+        .select({
+          apiKeyId: apikeys.id,
+          windowStart: sql`${now.toISOString()}::timestamptz`.as(
+            "window_start",
+          ),
+          requestCount: sql`1`.as("request_count"),
+        })
+        .from(apikeys)
+        .where(keyMatches)
+        .limit(1),
+    )
     .onConflictDoUpdate({
       target: windows.apiKeyId,
       set: {
@@ -51,35 +72,19 @@ export async function consumeApiKeyRequest(
     .returning({ apiKeyId: windows.apiKeyId })
   if (counted) return undefined
 
+  // No count: the key is unknown, or it is at its limit.
   const [window] = await db
-    .select({ windowStart: windows.windowStart })
+    .select({ keyId: windows.apiKeyId, windowStart: windows.windowStart })
     .from(windows)
-    .where(eq(windows.apiKeyId, apiKeyId))
+    .innerJoin(apikeys, eq(apikeys.id, windows.apiKeyId))
+    .where(keyMatches)
     .limit(1)
-  const endsAt =
-    (window?.windowStart.getTime() ?? now.getTime()) + limit.windowMs
-  return { retryAfterMs: Math.max(1, endsAt - now.getTime()) }
-}
-
-/**
- * Count a request of the key with this value, before Better Auth checks the
- * key, so that a key at its limit causes no write of the check. Gives the key
- * id and the milliseconds until its window ends when the key is at its limit.
- * An unknown key gets no window, and Better Auth refuses it. With
- * `personalOnly`, an organization key does not count.
- */
-export async function limitApiKey(
-  key: string,
-  personalOnly = false,
-): Promise<{ keyId: string; retryAfterMs: number } | undefined> {
-  const [row] = await getSystemDb()
-    .select({ id: apikeys.id, configId: apikeys.configId })
-    .from(apikeys)
-    .where(eq(apikeys.key, await defaultKeyHasher(key)))
-    .limit(1)
-  if (!row || (personalOnly && row.configId !== "default")) return undefined
-  const refused = await consumeApiKeyRequest(row.id)
-  return refused && { keyId: row.id, retryAfterMs: refused.retryAfterMs }
+  if (!window) return undefined
+  const endsAt = window.windowStart.getTime() + limit.windowMs
+  return {
+    keyId: window.keyId,
+    retryAfterMs: Math.max(1, endsAt - now.getTime()),
+  }
 }
 
 /**
@@ -94,7 +99,7 @@ export async function limitApiKeyHeader(ctx: {
 }): Promise<void> {
   const key = ctx.headers?.get("x-api-key")
   if (!key) return
-  const limited = await limitApiKey(key, true)
+  const limited = await limitApiKey(key, { personalOnly: true })
   if (!limited) return
   throw new APIError("TOO_MANY_REQUESTS", {
     message: "Rate limit exceeded.",
