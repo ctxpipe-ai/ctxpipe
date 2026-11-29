@@ -66,10 +66,15 @@ export function mapCodeItems<I extends { repository: string }, O>(
 /**
  * The public result of a code tool: one page of the mapped items that fits
  * the budget (ADR-051 §5), with `excluded`, `skipped`, and a `cursor` for the
- * next page. `truncated` is true when more results exist, or when the budget
- * or a cut snippet shortened the page.
+ * next page, and the `extra` fields of the tool for the page. `truncated` is
+ * true when more results exist, or when the budget or a cut snippet
+ * (`cutSnippet`) shortened the page. The cut of a text line around its match
+ * is not such a cut: its `…` marks show it.
  */
-export function pageCodeResults<T extends Record<string, unknown>>(input: {
+export function pageCodeResults<
+  T extends Record<string, unknown>,
+  E extends Record<string, unknown>,
+>(input: {
   answer: Pick<
     CodeResults<unknown>,
     "excluded" | "skipped" | "truncated" | "nextOffset" | "hint"
@@ -79,6 +84,8 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   binding: CursorBinding
   maxTokens: number
   cutSnippet?: boolean
+  /** Fields of the tool for the whole page, such as `served`. */
+  extra: (page: T[]) => E
 }) {
   const { answer, mapped } = input
   const skipped = [...answer.skipped]
@@ -101,7 +108,12 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   const fit = fitPage(mapped.results, {
     limit: mapped.results.length,
     maxTokens: input.maxTokens,
-    result: (page) => ({ results: page, ...fixed, truncated: true }),
+    result: (page) => ({
+      results: page,
+      ...input.extra(page),
+      ...fixed,
+      truncated: true,
+    }),
   })
   const lastKept = mapped.indexes[fit.page.length - 1]
   const nextOffset =
@@ -110,6 +122,7 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
       : answer.nextOffset
   return {
     results: fit.page,
+    ...input.extra(fit.page),
     ...fixed,
     truncated: answer.truncated || fit.truncated || input.cutSnippet === true,
     ...(nextOffset === null

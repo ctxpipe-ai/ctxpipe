@@ -323,7 +323,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
         repository: name("alpha"),
         path: "src/index.ts",
         language: null,
-        matches: [{ line: 3, snippet: "const charge = 1" }],
+        matches: [{ line: 3, snippet: "const charge = 1", at: null }],
       },
     ])
   })

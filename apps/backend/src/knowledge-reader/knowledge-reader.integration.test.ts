@@ -879,9 +879,10 @@ describe("the knowledge reader seam", () => {
       const related = structured(
         await relatedCall({ workspace, query: "who owns it", maxDepth: 1 }),
       )
-      const hits = searched.hits as { score: number; served: { sha: string } }[]
+      const hits = searched.hits as { score: number }[]
+      const served = searched.served as { sha: string }[]
       const results = related.results as { score: number }[]
-      expect(hits[0]?.served.sha).toBe(sha)
+      expect(served[0]?.sha).toBe(sha)
       expect(results.length).toBeGreaterThan(0)
       const attributes = (name: string) =>
         spans.spanNamed(`mcp.tool ${name}`)?.attributes ?? {}
@@ -918,8 +919,7 @@ describe("the knowledge reader seam", () => {
       score: number
       startLine: number
       endLine: number
-      served: { branch: string; sha: string }
-      claims?: string
+      claims: string | null
     }[]
     expect(jevRequests.length).toBe(1)
     // The two documents that answer come first, with p(answers) as score.
@@ -929,12 +929,10 @@ describe("the knowledge reader seam", () => {
         .map((hit) => hit.ref)
         .sort(),
     ).toEqual(["knowledge/decisions/adr-7.md", "knowledge/teams/payments.md"])
-    expect(hits[0]).toMatchObject({
-      score: 0.9,
-      startLine: 3,
-      endLine: 4,
-      served: { branch: "main", sha: planeSha },
-    })
+    expect(hits[0]).toMatchObject({ score: 0.9, startLine: 3, endLine: 4 })
+    expect(structured(result).served).toEqual([
+      { workspace: "ready", branch: "main", sha: planeSha },
+    ])
     expect(
       hits.find((hit) => hit.ref === "knowledge/teams/payments.md")?.claims,
     ).toBe("OWNS knowledge/services/checkout.md")
@@ -958,8 +956,7 @@ describe("the knowledge reader seam", () => {
     // The overlay adds to the default branch: its files stay.
     expect(refsOf(onBranch)).toContain("knowledge/decisions/adr-7.md")
     expect(
-      (structured(onBranch).hits as { served: { branch: string } }[])[0]?.served
-        .branch,
+      (structured(onBranch).served as { branch: string }[])[0]?.branch,
     ).toBe("feature")
     // The default branch does not see the overlay.
     expect(refsOf(await searchCall({ workspaces: ["ready"] }))).not.toContain(
@@ -1027,21 +1024,21 @@ describe("the knowledge reader seam", () => {
 
   it("on: a Workspace before its first full run uses the old stack", async () => {
     const result = await searchCall({ workspaces: ["fresh"] })
-    const hits = structured(result).hits as { served: { sha: string } }[]
-    expect(hits[0]?.served.sha).toBe(legacySha)
+    const served = structured(result).served as { sha: string }[]
+    expect(served[0]?.sha).toBe(legacySha)
     expect(jevRequests).toEqual([])
   })
 
   it("on: a call over a ready and a not-ready Workspace uses the old stack for the whole call", async () => {
     const result = await searchCall({ workspaces: ["ready", "fresh"] })
-    const hits = structured(result).hits as {
-      workspace: string
-      served: { sha: string }
-    }[]
+    const { hits, served } = structured(result) as {
+      hits: { workspace: string }[]
+      served: { sha: string }[]
+    }
     expect(new Set(hits.map((hit) => hit.workspace))).toEqual(
       new Set(["ready", "fresh"]),
     )
-    expect(hits.every((hit) => hit.served.sha === legacySha)).toBe(true)
+    expect(served.every((entry) => entry.sha === legacySha)).toBe(true)
     expect(jevRequests).toEqual([])
   })
 

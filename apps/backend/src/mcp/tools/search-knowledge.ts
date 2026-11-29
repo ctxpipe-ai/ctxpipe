@@ -23,6 +23,7 @@ import {
   servedSchema,
   skippedSchema,
 } from "../framework/schemas.js"
+import { queryWords, snippetAround } from "../framework/snippet.js"
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
 
@@ -36,16 +37,41 @@ const hitSchema = z.object({
   kind: z.string().nullable(),
   source: z.string(),
   ...documentTimesShape,
-  snippet: z.string(),
   startLine: z.number().int(),
   endLine: z.number().int(),
   score: z.number(),
   claims: z
     .string()
-    .optional()
-    .describe("The claims of the unit: predicate and target, at most five."),
-  served: servedSchema,
+    .nullable()
+    .describe(
+      "The claims of the unit: predicate and target, at most five. Null: none.",
+    ),
+  snippet: z
+    .string()
+    .describe(
+      "The heading path of the chunk, then its text around the words of the query.",
+    ),
 })
+
+/**
+ * The snippet of a hit: the context line of its chunk, a blank line, then
+ * at most 360 characters of the chunk text around the place with the most
+ * words of the query. The chunk text starts with the title and the heading
+ * path on one line, then a blank line (`knowledgeChunkRows`). The snippet
+ * keeps that form, so that the eval checks read its context line. With a
+ * heading path, the context line leaves out the title: the hit gives it.
+ */
+function hitSnippet(hit: KnowledgeHit, words: readonly string[]): string {
+  const width = 360
+  const split = hit.text.indexOf("\n\n")
+  const line = split > 0 ? hit.text.slice(0, split) : ""
+  if (!line || line.includes("\n")) return snippetAround(hit.text, words, width)
+  const context =
+    hit.title && line.startsWith(`${hit.title} > `)
+      ? line.slice(hit.title.length + 3)
+      : line
+  return `${context}\n\n${snippetAround(hit.text.slice(split + 2), words, width)}`
+}
 
 /**
  * The claims of a unit on one line: at most five `PREDICATE target` pairs,
@@ -65,8 +91,11 @@ function claimSummary(
   )
 }
 
-/** The hits of a page when the call gives no `limit`. */
-export const SEARCH_PAGE_LIMIT = 8
+/**
+ * The hits of a page when the call gives no `limit`. The evals read recall
+ * at 5; a later hit comes with the cursor.
+ */
+export const SEARCH_PAGE_LIMIT = 5
 
 /**
  * One page of the search hits from `offset`, as the tool gives it without
@@ -75,6 +104,8 @@ export const SEARCH_PAGE_LIMIT = 8
  * function too.
  */
 export function searchKnowledgePage(input: {
+  /** The query: the snippet of each hit is the text around its words. */
+  query: string
   hits: readonly KnowledgeHit[]
   workspaces: readonly {
     id: string
@@ -88,10 +119,12 @@ export function searchKnowledgePage(input: {
   offset: number
   limit: number
 }) {
+  const words = queryWords(input.query)
+  // Each hit has the same keys, so that the TOON text is one table with one
+  // header (an `expiresAt` is rare).
   const items = input.hits.map((hit) => {
     const workspace = input.workspaces.find((w) => w.id === hit.workspaceId)
     if (!workspace) throw new Error("Search returned an unknown Workspace")
-    const claims = claimSummary(hit.claims)
     return {
       workspace: workspace.slug,
       ref: hit.path,
@@ -99,14 +132,29 @@ export function searchKnowledgePage(input: {
       kind: hit.kind,
       source: hit.source,
       ...documentTimesOutput(hit),
-      snippet: truncateText(hit.text, 600),
       startLine: hit.startLine,
       endLine: hit.endLine,
-      score: hit.score,
-      ...(claims ? { claims } : {}),
-      served: { ...workspace.served, sha: hit.projectionSha },
+      score: Number(hit.score.toPrecision(2)),
+      claims: claimSummary(hit.claims) ?? null,
+      snippet: hitSnippet(hit, words),
     }
   })
+  // The provenance is once for each Workspace with a hit: the reader serves
+  // one SHA for each Workspace in a call (the active projection, or the
+  // plane head). It lists the Workspaces of the hits of the page.
+  const servedOf = (fitted: readonly { workspace: string }[]) =>
+    input.workspaces.flatMap((workspace) => {
+      const hit = input.hits.find((one) => one.workspaceId === workspace.id)
+      return hit && fitted.some((item) => item.workspace === workspace.slug)
+        ? [
+            {
+              workspace: workspace.slug,
+              branch: workspace.served.branch,
+              sha: hit.projectionSha,
+            },
+          ]
+        : []
+    })
   const { skipped } = input
   const annotations = {
     ...(input.partialReason
@@ -118,10 +166,16 @@ export function searchKnowledgePage(input: {
     offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
-    result: (fitted) => ({ hits: fitted, skipped, ...annotations }),
+    result: (fitted) => ({
+      served: servedOf(fitted),
+      hits: fitted,
+      skipped,
+      ...annotations,
+    }),
   })
   return {
     page: {
+      served: servedOf(page),
       hits: page,
       skipped,
       ...annotations,
@@ -136,7 +190,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. Send independent calls in parallel.",
+    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref and its lines, and the served branch@sha of each Workspace once. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
@@ -176,7 +230,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .min(1)
       .max(20)
       .default(SEARCH_PAGE_LIMIT)
-      .describe("Hits in one page. Default 8, at most 20."),
+      .describe("Hits in one page. Default 5, at most 20."),
     cursor: z
       .string()
       .max(2_048)
@@ -184,6 +238,9 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .describe("The cursor of the last result, for the next page."),
   },
   outputSchema: z.object({
+    served: z
+      .array(z.object({ workspace: z.string(), ...servedSchema.shape }))
+      .describe("The revision of each Workspace that the hits come from."),
     hits: z.array(hitSchema),
     skipped: z.array(skippedSchema),
     cursor: z.string().optional(),
@@ -273,6 +330,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const { page, nextOffset } = searchKnowledgePage({
+      query: input.query,
       hits,
       workspaces,
       skipped,
