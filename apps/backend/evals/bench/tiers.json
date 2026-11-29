@@ -30,7 +30,7 @@
       "arms": ["b1plus", "ctx"],
       "models": ["haiku"],
       "trials": 2,
-      "capUsd": 20
+      "capUsd": 80
     },
     "holdout": {
       "splits": ["holdout"],
