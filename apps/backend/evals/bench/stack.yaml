@@ -1,0 +1,192 @@
+# The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
+# host, for the backend of a checkout (`stack.sh`). It is a Compose project of
+# its own (`ctxpipe-bench`), with its own ports, beside `pnpm dev:infra` and
+# the stacks of other agents. Each port listens on 127.0.0.1 only. The data
+# stays in named volumes, so the hydrated twin stays for the next run.
+#
+# Each service is in the profile bench (or hydrate), which stack.sh starts.
+# stack.sh gives the values: ORGBENCH_STACK_GIT (the folder of the mirror of
+# the context repo), ORGBENCH_STACK_OTEL (the folder of the span and log
+# files) and ORGBENCH_AUTH_SECRET (the AUTH_SECRET of the stack, with which
+# the backend signs its codesearch tokens).
+name: ctxpipe-bench
+
+services:
+  # The stores of the root Compose file, with their pins: here with ports on
+  # 127.0.0.1 and volumes of their own.
+  postgres:
+    extends: { file: ../../../../docker-compose.yml, service: postgres }
+    profiles: [bench]
+    ports: !override ["127.0.0.1:5660:5432"]
+    volumes:
+      - postgres:/var/lib/postgresql/data
+
+  clickhouse:
+    extends: { file: ../../../../docker-compose.yml, service: clickhouse }
+    profiles: [bench]
+    # No password file: the admin password is the ctxpipe of host dev.
+    depends_on: !reset {}
+    ports: !override ["127.0.0.1:8660:8123"]
+    volumes: !override
+      - clickhouse:/var/lib/clickhouse
+      - ../../src/knowledge-store/clickhouse-storage.xml:/etc/clickhouse-server/config.d/storage.xml:ro
+
+  # The context repo of the twin over Git smart HTTP, read only: the hydrate
+  # and the backend read the Workspace repository with no credential.
+  git:
+    profiles: [bench]
+    build:
+      dockerfile_inline: |
+        FROM python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
+        RUN apk add --no-cache git=2.49.1-r0 git-daemon=2.49.1-r0
+    restart: unless-stopped
+    command: ["python", "-u", "/git-http.py"]
+    environment:
+      # A fetch of a pinned SHA that no ref names, from a mirror that the
+      # user of the host owns.
+      GIT_CONFIG_COUNT: "2"
+      GIT_CONFIG_KEY_0: uploadpack.allowAnySHA1InWant
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_CONFIG_KEY_1: safe.directory
+      GIT_CONFIG_VALUE_1: "*"
+    ports: ["127.0.0.1:9660:80"]
+    volumes:
+      - ${ORGBENCH_STACK_GIT:?}:/git:ro
+    configs:
+      - source: git-http
+        target: /git-http.py
+
+  # Writes the spans and logs of the backend to files on the host
+  # ($ORGBENCH_STACK_OTEL): the recorder reads the runs of the environment
+  # local-bench there (record.py). No telemetry leaves the host.
+  otel:
+    extends: { file: ../../../../docker-compose.yml, service: otel-collector }
+    profiles: [bench]
+    ports: !override ["127.0.0.1:4360:4318"]
+    volumes: !override
+      - ${ORGBENCH_STACK_OTEL:?}:/otel
+    configs:
+      - source: otel
+        target: /etc/otelcol/config.yaml
+
+  # Codesearch (Zoekt and SCIP) for search_code and find_symbol, with the
+  # pins of the twin indexed once by stack.sh (index-repos.ts). It reads the
+  # repository rows of the hydrated database; each backend reads a copy of
+  # them (bench_run). The indexes stay in the volumes.
+  codesearch:
+    extends: { file: ../../../../docker-compose.yml, service: codesearch }
+    profiles: [bench]
+    environment:
+      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@postgres:5432/ctxpipe
+      AUTH_SECRET: ${ORGBENCH_AUTH_SECRET:?}
+      # The repositories of the twin are public: no credential.
+      GITHUB_TOKEN: ""
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://otel:4318/v1/traces
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://otel:4318/v1/logs
+      OTEL_EXPORTER_OTLP_METRICS_ENDPOINT: ""
+      OTEL_EXPORTER_OTLP_HEADERS: ""
+      OTEL_RESOURCE_ATTRIBUTES: deployment.environment=local-bench
+    depends_on: !override
+      postgres: { condition: service_healthy }
+    ports: !override ["127.0.0.1:7660:3001"]
+    volumes: !override
+      - zoekt-index:/data/zoekt-index
+      - repo-cache:/data/repo-cache
+      - indexer-cache:/data/indexer-cache
+
+  # Only for the hydrate, while main writes the old graph store: the hydrate
+  # of `../knowledge` waits for it. No reader of the CTX arm uses it (D5),
+  # and stack.sh removes it after the hydrate. Remove this service when the
+  # hydrate writes only the knowledge plane (CTX-1713).
+  falkordb:
+    extends: { file: ../../../../docker-compose.yml, service: falkordb }
+    profiles: [hydrate]
+    ports: ["127.0.0.1:6660:6379"]
+
+volumes:
+  postgres:
+  clickhouse:
+  zoekt-index:
+  repo-cache:
+  indexer-cache:
+
+configs:
+  git-http:
+    content: |
+      # Git smart HTTP over the bare repositories in /git: `git http-backend`
+      # as a CGI program. A request with no user cannot push.
+      import http.server
+      import os
+      import subprocess
+      from urllib.parse import urlsplit
+
+      class Handler(http.server.BaseHTTPRequestHandler):
+          def answer(self):
+              url = urlsplit(self.path)
+              body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+              env = {
+                  "GIT_PROJECT_ROOT": "/git",
+                  "GIT_HTTP_EXPORT_ALL": "1",
+                  "PATH_INFO": url.path,
+                  "QUERY_STRING": url.query,
+                  "REQUEST_METHOD": self.command,
+                  "CONTENT_TYPE": self.headers.get("Content-Type", ""),
+                  "CONTENT_LENGTH": str(len(body)),
+                  "HTTP_CONTENT_ENCODING": self.headers.get("Content-Encoding", ""),
+                  "HTTP_GIT_PROTOCOL": self.headers.get("Git-Protocol", ""),
+                  "PATH": "/usr/bin:/bin",
+              }
+              env.update({k: v for k, v in os.environ.items() if k.startswith("GIT_CONFIG_")})
+              result = subprocess.run(["git", "http-backend"], input=body, env=env, capture_output=True)
+              if result.stderr:
+                  self.log_message("%s", result.stderr.decode(errors="replace").strip())
+              # The CGI headers end with an empty line.
+              head, end, payload = result.stdout.partition(b"\r\n\r\n")
+              if not end:
+                  self.send_error(500)
+                  return
+              status, headers = 200, []
+              for line in head.decode("latin-1").splitlines():
+                  name, _, value = line.partition(":")
+                  if name.lower() == "status":
+                      status = int(value.split()[0])
+                  elif name:
+                      headers.append((name, value.strip()))
+              self.send_response(status)
+              for name, value in headers:
+                  self.send_header(name, value)
+              self.send_header("Content-Length", str(len(payload)))
+              self.end_headers()
+              self.wfile.write(payload)
+
+          do_GET = do_POST = answer
+
+      http.server.ThreadingHTTPServer(("0.0.0.0", 80), Handler).serve_forever()
+  otel:
+    content: |
+      receivers:
+        otlp:
+          protocols:
+            http:
+              endpoint: 0.0.0.0:4318
+      processors:
+        batch: {}
+      # One OTLP JSON message on each line. A file that is full moves to
+      # a backup beside it; the recorder reads each file.
+      exporters:
+        file/traces:
+          path: /otel/traces.jsonl
+          rotation: { max_megabytes: 200, max_backups: 4 }
+        file/logs:
+          path: /otel/logs.jsonl
+          rotation: { max_megabytes: 200, max_backups: 4 }
+      service:
+        pipelines:
+          traces:
+            receivers: [otlp]
+            processors: [batch]
+            exporters: [file/traces]
+          logs:
+            receivers: [otlp]
+            processors: [batch]
+            exporters: [file/logs]

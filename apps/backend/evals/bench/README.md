@@ -13,11 +13,12 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `run.py` | Runs each task × arm × model × trial as a Harbor job, stops before the spend cap, resumes from `runs.jsonl`, and reuses cached baseline runs. |
 | `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key and stops the run at its cap. |
 | `mcp-proxy.yaml` | The MCP proxy of the CTX arm: a Compose service that holds the bench key and forwards only `/mcp`. |
-| `record.py` | The recorder: one record for each run, with the MCP server spans from HyperDX and the D5 proof. |
+| `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
 | `analyze.py` | The analyzer: `runs.jsonl` to `report.json` and `report.md`, with the keep rule for a candidate. |
 | `tiers.json` | The tiers (their splits, arms, models, trials and caps), the B1+ sentinel and the margins of the keep rule. |
 | `tiers.py` | The tasks of a tier, the verdict of the smoke tier, and `pick-smoke` (the smoke list from a baseline). |
 | `mint-key.ts` | Makes an org API key on a local stack (a candidate run, plan §5.4). |
+| `stack.sh`, `stack.yaml`, `hydrate-twin.ts`, `index-repos.ts` | The bench stack: the stores of the CTX arm on this host with the twin hydrated and its repositories indexed once, and the backend of a checkout on them (see [The bench stack](#the-bench-stack)). |
 | `requirements.in`, `requirements.txt` | The pinned Harbor release, and its lock with hashes (`uv pip compile --generate-hashes requirements.in`). |
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
@@ -151,9 +152,9 @@ Each arm gets the same preamble (`arms.json`), with one sentence that tells wher
 
 Decision D5 allows only the knowledge plane (ClickHouse and Jev) in the CTX arm. The bench Workspace is ready on the plane, so `get_related` reads the plane graph (ClickHouse and Jev). The CTX arm allows each of the seven tools: the checks of `record.py` enforce D5, not the removal of a tool. `search_code` and `find_symbol` read codesearch (Zoekt and SCIP). When a Workspace is not ready on the plane, the fallback of each tool reads Postgres or Git. Each fallback writes the log `knowledge_plane.fallback`. A run with a fallback did not use the plane.
 
-The recorder reads the server spans of each CTX run from HyperDX (`DeploymentEnvironment` of `--telemetry-env`, default `production`): the traces whose `mcp.tool` span has the conversation id of the run. A CTX run is valid only when all of these are true:
+The recorder reads the server spans of each CTX run from HyperDX (`DeploymentEnvironment` of `--telemetry-env`, default `production`): the traces whose `mcp.tool` span has the conversation id of the run. For the environment `local-bench`, it reads the same spans and logs from the span files of the bench stack (`~/.cache/ctxpipe-bench/stack/otel/`), not from HyperDX. A CTX run is valid only when all of these are true:
 
-- HyperDX has no `knowledge_plane.fallback` log of the bench org (`ctxpipe.org.slug`) or of the traces of the run, during the run;
+- the telemetry has no `knowledge_plane.fallback` log of the bench org (`ctxpipe.org.slug`) or of the traces of the run, during the run;
 - the traces have one `mcp.tool` span for each tool call that the server answered with 2xx, less the calls that the MCP SDK refused for bad arguments (those calls have no span). A call that failed with a 5xx, a 429 or a timeout is an own-service error, not a missing span.
 
 The analyzer leaves out an invalid run, and lists it with its reasons. The record also holds `clickhouseSpans` and `jevCalls`, which show that the plane answered. The recorder waits up to five minutes for the spans of the run, because the backend exports spans in batches. The bench org is shared production, so the fallback check also counts a fallback of the bench org that does not come from the run.
@@ -177,7 +178,7 @@ The agent can run Bash, and text in the corpus can tell it to send model request
 
 1. Install Harbor from `apps/backend`: `uv venv && uv pip install --require-hashes -r evals/bench/requirements.txt`.
 2. Use a Docker that shares your home folder (Colima shares only the home folder): the run folder and the corpus are bind mounts.
-3. Get the keys. The model key is the key of `factory eval`: `MODEL_PROVIDER_API_KEY`, or the login keychain item `factory-model-provider` (an OpenRouter key; `ANTHROPIC_BASE_URL=https://openrouter.ai/api`). The bench key is the read-scope key of the production bench org. The HyperDX values are the three variables of an agent host ([USING.md](../../../../ops/observability/USING.md#agent-hosts)). Put them in the environment of `run.py` from a file or the keychain, not on the command line.
+3. Get the keys. The model key is the key of `factory eval`: `MODEL_PROVIDER_API_KEY`, or the login keychain item `factory-model-provider` (an OpenRouter key; `ANTHROPIC_BASE_URL=https://openrouter.ai/api`). The bench key is the read-scope key of the production bench org. For a run against production, the HyperDX values are the three variables of an agent host ([USING.md](../../../../ops/observability/USING.md#agent-hosts)). Put them in the environment of `run.py` from a file or the keychain, not on the command line.
 4. Keep the run folders, the corpus and the cache in `~/.cache/ctxpipe-bench/`, not in `/tmp` (a restart clears it).
 
 ## Run
@@ -214,19 +215,38 @@ The smoke list is `tasks` of the tier `smoke`. While it is `null`, the smoke tie
 
 A tier with `aggregateOnly` (holdout, release) gives no result of a task: `report.json` has no task list, no runs table, and no per-task delta or stratum, and `run.py` prints no score of a run (plan §5.5).
 
+## The bench stack
+
+The CTX arm of a smoke run or of a candidate must read the tools of a checkout, and production serves the tools of `main`. The bench stack is the local stack for it, one for each host. `stack.sh` runs it:
+
+```sh
+apps/backend/evals/bench/stack.sh up [TWIN] [--reindex]  # once: the stores, the hydrate of TWIN (default zulip-v2, as run.py), the code index, the org key
+apps/backend/evals/bench/stack.sh status [TWIN]           # exit 0 when the stack is up, serves TWIN and has its repositories indexed
+apps/backend/evals/bench/stack.sh backend start CHECKOUT  # the backend of CHECKOUT on the stack
+apps/backend/evals/bench/stack.sh backend stop
+apps/backend/evals/bench/stack.sh down                    # the volumes stay
+```
+
+- **The stores** (`stack.yaml`, the Compose project `ctxpipe-bench`): Postgres (`127.0.0.1:5660`), ClickHouse (`127.0.0.1:8660`), a read-only Git server of the mirror of the context repo (`127.0.0.1:9660`), codesearch (`127.0.0.1:7660`), and an OpenTelemetry collector (`127.0.0.1:4360`). Postgres, ClickHouse, codesearch and the collector extend the services of the root `docker-compose.yml`, so that their image pins and builds stay in one file. The project, the ports and the volumes are not those of `pnpm dev:infra`. No FalkorDB runs after the hydrate: the CTX arm reads only the knowledge plane (D5).
+- **The telemetry stays on the host.** The collector writes the spans and logs of the backend and of codesearch to `~/.cache/ctxpipe-bench/stack/otel/` (`traces.jsonl`, `logs.jsonl`: one OTLP JSON message on each line; a file above 200 MB moves to a backup beside it, and four backups stay). The recorder reads the runs of the environment `local-bench` from these files, with the same checks as in HyperDX: one `mcp.tool` span for each answered call, and no `knowledge_plane.fallback` log. No token is necessary, and no span goes to HyperDX.
+- **The hydrate.** `up` hydrates the context repo of the twin at `workspaceSha` of `arms.json` (the SHA that the production bench Workspace serves) into the org `ctxOrg` and the Workspace `ctxWorkspace`, through the hydrate of `../knowledge` (`hydrate-twin.ts`), with a spend cap of $6 over all its attempts. Until the hydrate writes only the knowledge plane (CTX-1713), it also writes the old stack: the chunk embeddings in Postgres, and the graph store in a FalkorDB that `up` starts for the hydrate and then removes. The data stays in the volumes, so the next `up` makes no model call. A new volume of Postgres or ClickHouse needs a new hydrate: `status` fails, and `up` hydrates again. `stack.sh up TWIN` with another twin moves the Workspace to the context repo and the SHA of that twin, and hydrates it again: the switch is one command. A stopped hydrate continues from the stored state at the next `up`, with the rest of the cap: each attempt keeps its spend (`hydrate.json`) in `~/.cache/ctxpipe-bench/stack/hydrate/`, and an attempt that stopped with no record counts as its full cap. When the attempts spent the cap, `up` refuses to hydrate.
+- **The code index.** After the hydrate, `up` indexes each repository that the Workspace links in codesearch, at the commit that its git source pins (`index-repos.ts`), so that `search_code` and `find_symbol` answer as in production. It runs only the codesearch steps of an ingestion (the workflow `repository-index`: the clone, Zoekt and SCIP) in a worker of its own, and then publishes the revision, as the native index proof of the backend does. It makes no model call. A repository with no Zoekt index stays unpublished, so `status` fails and the next `up` indexes it again. A repository with a gap in its SCIP index is published with the issue, as in production (`complete_with_issues`), `status` names it with the command that indexes it again (`stack.sh up --reindex`), and a plain `up` does not index it again. The cause is CTX-1728: a SCIP indexer runs for a subproject that it cannot build. For example: on 2026-11-29, the Java SCIP indexer failed on the Android parts of `zulip-flutter` and `zulip-mobile`. A repository that serves its pin is not indexed again, unless a volume of the index (Postgres, the Zoekt shards, or the checkouts with the SCIP files) is new since the last index: then `up` indexes each repository again (`--rebuild`), and `status` fails until it did, and the indexes stay in the volumes of codesearch. `up` builds the codesearch image from its checkout only when the image is missing: to build it again, stop the stack (`stack.sh down`), remove the image `ctxpipe-bench-codesearch`, and run `up`. The backend of a checkout calls this codesearch (`CODESEARCH_URL`), and codesearch reads the repository rows of the hydrated database.
+- **The hydrates of 2026-11-29.** `zulip-v1` from an empty stack: 13,431 documents, about 80 minutes and about $4.30. The plane cost about $2.35 of it; the embeddings of the old stack (111,096 chunks) took most of the time and the rest of the money. Then `zulip-v2` (one commit after the SHA of v1, 24 changed files): 99 seconds and $0.006, because both stacks reuse the embeddings of each unchanged document. Start `up` with no time limit of its own: a runner that stops it after 30 minutes stops the hydrate.
+- **The keys.** The model key is the key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`): the hydrate and the backend send each model call only to the providers of production (`MODEL_PROVIDER_ALLOWLIST`). `up` makes the org key of the CTX arm with `mint-key.ts` and stores it in the login keychain item `orgbench-local-api-key`. A new twin or a new volume gets a new key. No key goes into an argument, a log or a file of the repository.
+- **The backend.** `backend start CHECKOUT` starts the backend of the checkout (`bun src/server.ts`, no worker) on `127.0.0.1:3660` only (`LISTEN_HOST`: the MCP proxy of a trial reaches it as `host.docker.internal`, and no other host reaches a backend with the model key), with `AUTH_BASE_URL=http://host.docker.internal:3660`: with a loopback base URL, `/mcp` refuses each request of the MCP proxy (the DNS rebinding check). The backend reads a fresh copy of the hydrated database (`bench_run`), with the migrations of its checkout, so that the migrations of one branch never reach the next one. It reads no `.env` file of the checkout: Bun runs with `--no-env-file`, and the loader of the backend (`src/observability/load-dotenv.ts`) follows that flag. `backend start` refuses a port that a server answers on before it starts, so that no other server answers for the checkout. It prints the MCP URL and the environment of its spans, and its log is `~/.cache/ctxpipe-bench/stack/backend.log`. One backend runs at a time: a second start fails. Before the start, it builds the converter of the checkout (`cargo build --release` in `apps/backend/converter`; Cargo reuses an earlier build), because the secret scrubber of the backend is that converter, and the server does not start without it (ADR-072). The checkout needs `pnpm install` and rustup.
+
 ## Candidate and kept
 
-Production cannot serve unmerged code (D4), so a candidate runs on a local stack that a person or an agent builds from the branch (plan §5.4):
+Production cannot serve unmerged code (D4), so a candidate runs on the bench stack, with the backend of the branch (plan §5.4):
 
-1. Start the stack of the branch on the host (`pnpm dev`), with a backend that exports its spans to the shared collector ([USING.md](../../../../ops/observability/USING.md#localhost-telemetry)), so that the recorder finds them under `DeploymentEnvironment` `local-<name>`.
-2. Hydrate the frozen context repo of the twin into the bench org of that stack (`evals/knowledge` hydrate makes the eval org), with the knowledge plane on (D5). A change to ingest, Jev or embeddings needs a new ingest of the snapshot.
-3. Make an org key on that stack with `mint-key.ts`, and give it as `CTXPIPE_CANDIDATE_API_KEY`.
-4. Run the batch:
+1. Start the bench stack and the backend of the branch: `stack.sh up`, then `stack.sh backend start CHECKOUT` (see [The bench stack](#the-bench-stack)). A change to ingest, Jev or embeddings needs a new hydrate of the snapshot.
+2. Give the org key of the stack as `CTXPIPE_CANDIDATE_API_KEY`: `security find-generic-password -s orgbench-local-api-key -w`, in the environment of `run.py`.
+3. Run the batch, then `stack.sh backend stop`:
 
 ```sh
 … CTXPIPE_API_KEY=<bench key> CTXPIPE_CANDIDATE_API_KEY=<local key> .venv/bin/python evals/bench/run.py \
   --tier dev --out ~/.cache/ctxpipe-bench/runs/RUN \
-  --candidate-mcp-url http://host.docker.internal:3660/mcp --candidate-telemetry-env local-<name> \
+  --candidate-mcp-url http://host.docker.internal:3660/mcp --candidate-telemetry-env local-bench \
   [--mcp-url <kept MCP, default production>] [--sentinel 15]
 ```
 
@@ -248,9 +268,9 @@ The smoke tier is also a check of the check manifest: `eval:bench:apps/backend/e
 When the tool surface of the checkout has no verdict, the check runs the smoke tier on the host, in the same step of `factory check`. It calls `run.py --tier smoke`:
 
 - The Harbor environment is `~/.cache/ctxpipe-bench/venv`, which each worktree shares. Before each run, the prerequisite `bench-smoke` makes it with `uv` when it is missing, and syncs it to the hash-pinned `requirements.txt` of the checkout (`uv pip sync --require-hashes`), because `run.py` gives it the keys.
-- The prerequisite also needs the three HyperDX values of an agent host (`HYPERDX_*`). Without them, each run is invalid, so the check stops before it spends.
-- The runner reads the keys at run time: the model key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`, an OpenRouter key, for the endpoint `ORGBENCH_MODEL_BASE_URL`, default `https://openrouter.ai/api`) and the bench key (`ORGBENCH_API_KEY`, else the login keychain item `orgbench-api-key`). It gives them only to the environment of `run.py`, never in an argument, a log or a file. `run.py` gives the model key only to the model gateway and the bench key only to the MCP proxy.
-- The MCP of the CTX arm is production. Production serves the tools of `main`, so a branch that changes the tool surface needs a local stack of the checkout: set `ORGBENCH_SMOKE_MCP_URL` and `ORGBENCH_SMOKE_TELEMETRY_ENV` (`local-<name>`) to it, and `ORGBENCH_API_KEY` to a key of that stack (`mint-key.ts`). With a local stack, the runner does not read the keychain key of production.
+- The prerequisite also needs the bench stack (`stack.sh status`): when the stack is not up, not hydrated or not indexed, it fails with the command that fixes it. The recorder reads the spans of each run from the span files of the stack, so the check needs no HyperDX value.
+- The MCP of the CTX arm is the backend of the checkout on the bench stack: the runner starts it (`stack.sh backend start`), runs the tier against it (`--telemetry-env local-bench`), and stops it.
+- The runner reads the keys at run time: the model key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`, an OpenRouter key, for the endpoint `ORGBENCH_MODEL_BASE_URL`, default `https://openrouter.ai/api`) and the org key of the stack (only the login keychain item `orgbench-local-api-key`: no variable, because a variable of the host can hold the key of the production bench org). It gives them only to the environment of `run.py`, never in an argument, a log or a file. `run.py` gives the model key only to the model gateway and the org key only to the MCP proxy.
 - The run folder is `~/.cache/ctxpipe-bench/runs/smoke-<hash>`. One run at a time runs for each surface (the lock `~/.cache/ctxpipe-bench/smoke/<hash>.lock`): a second check of the same surface fails and spends nothing.
 - CI never runs the tier. With `CI` set, a missing verdict fails the prerequisite with the fix.
 
@@ -259,14 +279,14 @@ The same run by hand:
 ```sh
 … CTXPIPE_API_KEY=<local key> ~/.cache/ctxpipe-bench/venv/bin/python evals/bench/run.py --tier smoke \
   --out ~/.cache/ctxpipe-bench/runs/smoke-<date> \
-  --mcp-url http://host.docker.internal:3660/mcp --telemetry-env local-<name>
+  --mcp-url http://host.docker.internal:3660/mcp --telemetry-env local-bench
 ```
 
-- It runs the CTX arm with Haiku on the smoke list, 1 trial, with a cap of $0.15 for each run in the model gateway and $3 for the invocation. The gateway reserves the worst cost of each request (above 100,000 bytes of body, at the long-context price), so a run needs a cap of about $0.15.
+- It runs the CTX arm with Haiku on the smoke list, 1 trial, with a cap of $0.30 for each run in the model gateway and $3 for the invocation. The gateway reserves the worst cost of each request (above 100,000 bytes of body, at the long-context price), so the cap limits the size of the context, not only the spend. With a cap of $0.15, 13 of 20 runs on the bench stack (2026-11-29) had a request refused when the context of the run grew past about 170 KB with the results of the code tools, although each run spent only about $0.014. A cap of $0.30 allows a context of about 400 KB.
 - It writes one verdict for each hash of the tool surface to `~/.cache/ctxpipe-bench/smoke/<hash>.json`. The hash is over the path and the bytes of each file of the surface (`node scripts/checks/evals.mjs surface`, tracked and new files). When the verdict of the surface is there, the smoke tier makes no run and costs $0 (`--no-cache` runs it again). A run that the cap stopped, or that has an infrastructure error, writes no verdict.
 - Only the smoke list of `tiers.json` in `tasks/<twin>` gives the verdict that the check reads. A run of other tasks (`--tasks`, `--tasks-dir`) keeps its verdict under `<hash>-<hash of the tasks>.json`.
 - The `--out` folder of a smoke run holds the runs of one tool surface: a folder of another surface is refused.
-- Production serves the tools of `main`. Thus the smoke tier refuses the production MCP when the surface of the checkout is not the surface of `origin/main`: give the MCP of a local stack of the checkout. The smoke tier cannot see which tools a local stack serves; the person or agent that starts it from the checkout states it.
+- Production serves the tools of `main`. Thus the smoke tier refuses the production MCP when the surface of the checkout is not the surface of `origin/main`: give the MCP of a local stack of the checkout. The smoke tier cannot see which tools a local stack serves; the person or agent that starts it from the checkout states it (the check starts the backend of its own checkout).
 - The verdict is a breakage check, not a measure: it fails on an invalid run (D5), an infrastructure error, an own-service error, an argument error rate above 0.5, more than half of the tasks with no MCP call, more than half of the runs stopped at a limit, or a score more than 0.4 below `referenceScore` (set from the first baseline; `null` until then).
 - The check reads the verdict of the tool surface of the checkout: it passes or fails as the verdict does. When the tier writes no verdict, the check fails, and its log holds the output of `run.py`. It is stochastic, so it has no key and `factory check` stores no pass; it reads the verdict again at no cost. No job of PR CI runs it: the merge gate lists it as `not run by PR CI`.
 

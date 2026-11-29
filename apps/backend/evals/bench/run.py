@@ -21,7 +21,9 @@ of the two sidecars):
   CTXPIPE_CANDIDATE_API_KEY  the org key of the candidate stack (mint-key.ts), with --candidate-mcp-url
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
-                        the recorder reads the server spans of the CTX arm from HyperDX
+                        the recorder reads the server spans of the CTX arm from HyperDX;
+                        not needed for the bench stack (--telemetry-env local-bench),
+                        whose spans are files on this host
 """
 
 import argparse
@@ -226,7 +228,7 @@ def main():
     parser.add_argument("--arms", help="comma-separated arms (default: the tier, else b1plus,ctx,oracle)")
     parser.add_argument("--trials", type=int, help="trials of each arm (default: the tier, else 1; ORACLE: 1)")
     parser.add_argument("--mcp-url", default="https://app.ctxpipe.ai/mcp", help="the MCP of the CTX arm, or of the kept CTX (D4: production)")
-    parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans")
+    parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans (local-bench: the span files of the bench stack)")
     parser.add_argument("--candidate-mcp-url", help="the MCP of a candidate (a local stack): the candidate and the kept CTX run interleaved, with a B1+ sentinel")
     parser.add_argument("--candidate-telemetry-env", help="the DeploymentEnvironment of the candidate stack (local-<name>)")
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a candidate run: B1+ runs again on the first N tasks (default: tiers.json)")

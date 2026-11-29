@@ -31,6 +31,11 @@ const envSchema = z
       .enum(["development", "production", "test"])
       .default("development"),
     PORT: z.coerce.number().default(3000),
+    /**
+     * The address that the server listens on. The OrgBench stack sets
+     * 127.0.0.1 (evals/bench/stack.sh); the default is each interface.
+     */
+    LISTEN_HOST: z.string().min(1).default("0.0.0.0"),
     DATABASE_URL: z.string().url(),
     CODESEARCH_URL: z.string().url().optional(),
     UI_PROXY_URL: z.string().url().default("http://localhost:3002"),
