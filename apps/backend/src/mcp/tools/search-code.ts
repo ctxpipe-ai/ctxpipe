@@ -163,6 +163,7 @@ export const searchCodeTool = defineMcpReadTool({
       throw new McpToolError(
         "invalid_argument",
         "Structural search requires language.",
+        { arguments: ["language"] },
       )
     }
     const workspace = input.workspace

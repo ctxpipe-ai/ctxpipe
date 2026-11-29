@@ -409,6 +409,7 @@ export async function readFileByRef(
     throw new McpToolError(
       "invalid_argument",
       "endLine must not be before startLine.",
+      { arguments: ["endLine"] },
     )
   }
   const workspace = input.workspace

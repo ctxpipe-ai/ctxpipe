@@ -34,17 +34,23 @@ const RETRYABLE: ReadonlySet<McpToolErrorCode> = new Set([
 export class McpToolError extends Error {
   readonly code: McpToolErrorCode
   readonly retryable: boolean
+  /**
+   * For `invalid_argument`: the arguments to change. The registry gives them
+   * a placeholder in the corrected call that it adds to the message.
+   */
+  readonly arguments: readonly string[]
 
   constructor(
     code: McpToolErrorCode,
     message: string,
     /** `cause`: the error behind this one, for the logs. The tool does not show it. */
-    options?: ErrorOptions,
+    options?: ErrorOptions & { arguments?: readonly string[] },
   ) {
     super(message, options)
     this.name = "McpToolError"
     this.code = code
     this.retryable = RETRYABLE.has(code)
+    this.arguments = options?.arguments ?? []
   }
 }
 

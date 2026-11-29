@@ -363,9 +363,14 @@ it("requires a language for structural search and converts ast-grep matches to f
     mode: "structural",
     excludeRepositories: [],
   }
-  expect(
-    (await callTool({ name: "search_code", arguments: args })).isError,
-  ).toBe(true)
+  const refused = await callTool({ name: "search_code", arguments: args })
+  expect(refused.isError).toBe(true)
+  // A check of the tool itself also states the corrected call.
+  expect(refused._meta?.[TOOL_ERROR_META_KEY]).toEqual({
+    code: "invalid_argument",
+    message: `Structural search requires language. Send: search_code {"org":"${seed.orgSlug}","query":"charge($A)","mode":"structural","language":"<language>"}`,
+    retryable: false,
+  })
   expect(requests).toEqual([])
   const result = await callTool({
     name: "search_code",

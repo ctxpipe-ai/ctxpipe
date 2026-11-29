@@ -295,6 +295,20 @@ export function defineMcpReadTool<
       const output = await withCallOrg(slug, async (org) => {
         const context = { org } as ToolContext<Mode>
         return definition.run(input as ToolInput<Shape, Mode>, context)
+      }).catch((error: unknown) => {
+        // A check of the tool itself (two arguments that do not agree) also
+        // gives the corrected call, so that one retry succeeds.
+        if (
+          !(error instanceof McpToolError) ||
+          error.code !== "invalid_argument" ||
+          error.message.includes(" Send: ")
+        )
+          throw error
+        throw new McpToolError(
+          "invalid_argument",
+          `${error.message} Send: ${correctedCall(definition.name, canonical, input, new Set(error.arguments))}`,
+          { cause: error },
+        )
       })
       const result = definition.describeResult?.(output)
       if (result)

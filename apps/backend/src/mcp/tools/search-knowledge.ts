@@ -90,7 +90,9 @@ function expandCall(input: {
     workspace: input.workspace,
     ...(input.branch === undefined ? {} : { branch: input.branch }),
     seeds: [input.ref],
-    query: input.query,
+    // A query has at most 4,000 characters. Each of the first 3 hits gives
+    // the line, so a long query must not fill the page budget.
+    query: truncateText(input.query, 200),
   }
   return `get_related(${JSON.stringify(args)})`
 }
@@ -171,7 +173,8 @@ export function searchKnowledgePage(input: {
 }) {
   const words = queryWords(input.query)
   // Each hit has the same keys, so that the TOON text is one table with one
-  // header (an `expiresAt` is rare).
+  // header. The exceptions are rare: an `expiresAt`, and the `linked` block
+  // of the first hits on the knowledge plane.
   const items = input.hits.map((hit) => {
     const workspace = input.workspaces.find((w) => w.id === hit.workspaceId)
     if (!workspace) throw new Error("Search returned an unknown Workspace")
