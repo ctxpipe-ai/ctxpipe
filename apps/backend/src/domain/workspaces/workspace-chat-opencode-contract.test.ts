@@ -4,10 +4,10 @@ import { basename } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import { modelCallSettings } from "../../retrieval/services/modelProvider.js"
+import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
 import {
   WORKSPACE_CHAT_CREDENTIAL_PLACEHOLDER,
   WORKSPACE_CHAT_OPENCODE_AGENT_PROMPT,
-  WORKSPACE_CHAT_OPENCODE_CLI,
   WORKSPACE_CHAT_OPENCODE_HOME_SLUG_MAX_LENGTH,
   WORKSPACE_CHAT_OPENCODE_START_ENV,
   workspaceChatLocalProcessPassEnv,
