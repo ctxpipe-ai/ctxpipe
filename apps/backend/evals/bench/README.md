@@ -1,6 +1,6 @@
 # OrgBench
 
-This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md)). Phase 1 ([CTX-1664](https://linear.app/ctxpipe/issue/CTX-1664)) runs Claude Code on answer-only tasks of the Zulip twin in three arms, records each run, and writes a report. [Harbor](https://github.com/harbor-framework/harbor) is the only runner (decision D1 of the plan). The phase 0 spike ([CTX-1660](https://linear.app/ctxpipe/issue/CTX-1660)) built the sidecars; phase 1 reuses them. Phase 2 ([CTX-1665](https://linear.app/ctxpipe/issue/CTX-1665)) adds the machinery of a climb: the tiers, a candidate CTX against the kept CTX in one batch, the B1+ sentinel, the keep rule, and the smoke check.
+This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md)). Phase 1 ([CTX-1664](https://linear.app/ctxpipe/issue/CTX-1664)) runs Claude Code on answer-only tasks of the Zulip twin in three arms, records each run, and writes a report. [Harbor](https://github.com/harbor-framework/harbor) is the only runner (decision D1 of the plan). The phase 0 spike ([CTX-1660](https://linear.app/ctxpipe/issue/CTX-1660)) built the sidecars; phase 1 reuses them. Phase 2 ([CTX-1665](https://linear.app/ctxpipe/issue/CTX-1665)) adds the machinery of a climb: the tiers, a generation (candidate builds against the kept build in one batch), the B1+ sentinel, the keep rule, and the smoke check.
 
 ## The files
 
@@ -10,14 +10,14 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `arms.json` | The twins, the arms, the neutral preamble, the models with their list prices, the spend cap of each run and the server reserve of an arm. |
 | `corpus.py` | Builds the B1+ corpus of a twin as plain files, also at a scale size. |
 | `distractors.json` | The pinned distractor repositories of the scale sweep. |
-| `run.py` | Runs each task × arm × model × trial as a Harbor job, stops before the spend cap, resumes from `runs.jsonl`, and reuses cached baseline runs. |
-| `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key and stops the run at its cap. |
+| `run.py` | Runs each task × arm × model × trial as a Harbor job, at most four at a time, stops before the spend cap, resumes from `runs.jsonl`, reuses cached baseline runs, runs a generation, and checks that each Claude call used the Anthropic BYOK key. |
+| `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key, sends each Claude request only to Anthropic, and stops the run at its cap. |
 | `mcp-proxy.yaml` | The MCP proxy of the CTX arm: a Compose service that holds the bench key and forwards only `/mcp`. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans from HyperDX and the D5 proof. |
-| `analyze.py` | The analyzer: `runs.jsonl` to `report.json` and `report.md`, with the keep rule for a candidate. |
+| `analyze.py` | The analyzer: `runs.jsonl` to `report.json` and `report.md`, with the keep rule of each candidate of a generation. |
 | `tiers.json` | The tiers (their splits, arms, models, trials and caps), the B1+ sentinel and the margins of the keep rule. |
 | `tiers.py` | The tasks of a tier, the verdict of the smoke tier, and `pick-smoke` (the smoke list from a baseline). |
-| `mint-key.ts` | Makes an org API key on a local stack (a candidate run, plan §5.4). |
+| `mint-key.ts` | Makes an org API key on a local stack (a generation, plan §5.4). |
 | `stack.sh`, `stack.yaml`, `hydrate-twin.ts` | The bench stack: the stores of the CTX arm on this host with the twin hydrated once, and the backend of a checkout on them (see [The bench stack](#the-bench-stack)). |
 | `requirements.in`, `requirements.txt` | The pinned Harbor release, and its lock with hashes (`uv pip compile --generate-hashes requirements.in`). |
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
@@ -93,7 +93,7 @@ Each instruction ends with the answer format of its grader: a section `## Files`
 5. `taskset.ts build`: first it drops each task of `--exclude` (`zulip-v2-excluded.json`): a task that an ORACLE run scored 0 (`oracle`), or a task that a review found broken in a way the panel did not see (`review`), each with its reason. Then the calibration triad of each grader (ADR-075 decision 8): an empty answer scores 0.1 or less, the gold answer 0.9 or more, and a keyword dump 0.5 or less (`triad`). The gold answer of a claims task is the reference with each claim. The dump lists the gold with its neighbors: the other files of the gold folders, every repository, every contributor guideline page, or the keywords of the claims with the gold and nearest citations. Then the quota of each family (`quota`), and the splits: in each family, by the salted hash of the id, 15% `sealed`, 25% `holdout` and the rest `dev`. The build writes the dev and holdout tasks to `--out`, and the sealed tasks and the list of the drops to `--sealed`.
 6. The ORACLE runs: `run.py --tier release --arms oracle --models haiku` on the built tasks (the release tier also takes the sealed folder). Each task with a score of 0 goes into `zulip-v2-excluded.json`, and the build runs again. A task that enters the set in place of a dropped one gets its ORACLE run too.
 
-Each model call goes through the recorder of `../knowledge` (`ModelCalls`, the spend cap of the step), with the secret scrub of ADR-072 and the provider block of ADR-070, and stops without `MODEL_PROVIDER_ALLOWLIST`:
+Each model call goes through the recorder of `../knowledge` (`ModelCalls`, the spend cap of the step), with the secret scrub of ADR-072 and the provider block of ADR-070, and stops without `MODEL_PROVIDER_ALLOWLIST`. A Claude call is the exception to the provider block: it goes only to Anthropic, with the Anthropic key of the account in OpenRouter (BYOK), and fails when its answer did not use that key (see [Claude calls use the BYOK key](#claude-calls-use-the-byok-key)):
 
 ```sh
 python3 evals/bench/mine_zulip.py --context CLONE --chat CHAT/zulip --cache CACHE --out candidates.json
@@ -168,7 +168,16 @@ The agent can run Bash, and text in the corpus can tell it to send model request
 - It allows only tokens: only the body fields and the beta features that the pinned Claude Code sends, and no server tool (web search, code execution), document block (PDF), image from a URL, one-hour cache write or compaction edit (403). It removes each other `anthropic-beta` value. Thus the model host cannot fetch a URL for the agent, and each cost of a request is a cost of its tokens.
 - Before it forwards a request, it reserves the worst cost of the request: each byte of the body as one input token (a token is at least one byte) at the highest input price (a cache write), 5,000 tokens for each image, and `max_tokens` at the output price. It sets `max_tokens` to at most 16,000. When the spend of the run and the reserve are more than the cap of the run (`runCapUsd`), it refuses the request with 402. It sends one request at a time.
 - After the response, it reads the `usage` of the response (also a streamed response), and charges it at the list price of the model (`pricesUsdPerMTok` in `arms.json`, with the long-context price of Haiku above 100,000 tokens). When the client goes before the end, it reads the response to the end. When a response of 200 has no full usage, it charges the reserve. An error response with no usage costs nothing. Thus the spend of a run can never go over its cap.
-- It writes the spend of the run to `gateway/<run>/spend.json` in the run folder. The recorder uses that total as the agent spend, because it also counts a model request that did not come from Claude Code.
+- It sends each Claude request only to Anthropic: it adds `provider: {"order": ["anthropic"], "allow_fallbacks": false}` to the body. A client cannot send its own `provider` (403). See [Claude calls use the BYOK key](#claude-calls-use-the-byok-key).
+- It writes the spend of the run to `gateway/<run>/spend.json` in the run folder, with the OpenRouter generation id of each answer (`X-Generation-Id`) and the most deferred tools of one request (`defer_loading`, Claude Code tool search). The recorder uses that total as the agent spend, because it also counts a model request that did not come from Claude Code.
+
+## Claude calls use the BYOK key
+
+The CTO requires that each Claude call of OrgBench uses the Anthropic key of the account in OpenRouter (BYOK). With no provider preference, OpenRouter spreads Claude over Anthropic, Amazon Bedrock and Google Vertex, and only Anthropic uses that key. The BYOK key of the account is exclusive ("never use any other provider or key for this key's models"): OpenRouter refuses a Claude request that has no Anthropic route (404, "an exclusive provider key covers these models").
+
+- **The agent.** The model gateway sends each Claude request only to Anthropic (above). OpenRouter accepts the field on its Anthropic-compatible endpoint `/api/v1/messages`: a Haiku request of 2026-11-29 answered with `provider: "Anthropic"` and `usage.is_byok: true`, and its generation record (`GET /api/v1/generation?id=…`) has `provider_name: "Anthropic"` and `is_byok: true`. A request that forces Vertex fails with the 404 above.
+- **The check of each run.** After each run, `run.py` reads the generation record of each generation id of the gateway, and stops the batch (exit code 4) when a Claude generation did not come from Anthropic with `is_byok: true`, or has no record after two minutes. The record of the run has the result (`byok`: the count of generations, the count read, and each failure). The message names the run and the failures. It replaces the check of the `byok_usage` counter of the key, which lags and counts the whole key.
+- **The host steps.** The drafter, the panel, the probe and the judge (`taskset.ts`, and the panels of `../knowledge`) call Claude through `askJson` (`../knowledge/chat.ts`). A Claude call goes only to Anthropic (`only` and `order` `["anthropic"]`, `allow_fallbacks: false`, `data_collection: "deny"`), and `askJson` fails a Claude answer whose `provider` is not `Anthropic` or whose `usage.is_byok` is not true. OpenRouter lists no ZDR endpoint of Anthropic, so a Claude call has no `zdr` filter. Each other model keeps the provider block of ADR-070, with the allowlist of production. A judgment that fails this way stops the batch too. The allowlist of production does not change.
 
 ## The environment of Harbor
 
@@ -197,8 +206,9 @@ ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… CTXPIPE_AP
 - Before and after each CTX run, `run.py` reads the snapshot that the Workspace serves (`list_files` of the root, field `served`) into `snapshot` of the record. Thus a run with no tool result also names its snapshot.
 - Before each run, `run.py` writes its reserve to `gateway/<run>/reserve.txt`. A run with no record (an invocation that stopped during the run) keeps that full reserve in the spend of the next invocation.
 - **The cache.** A baseline arm (an arm with no MCP: `b1plus`, `oracle`) reuses a record from `~/.cache/ctxpipe-bench/cache/` when the key is the same: a hash of the task folder, the snapshot (the plan, the context repo SHA and the repository count), the harness (the Harbor and Claude Code versions, the turn limit), the model with its prices and cap, the arm config with its preamble, and the trial. A cached record has `cached: true`, and its cost does not count in the spend of the new invocation. The CTX arm never uses the cache, because production can change.
-- **A candidate** runs against a local stack (see [Candidate and kept](#candidate-and-kept)).
-- With an OpenRouter key, `run.py` also reads the upstream spend of the key (`byok_usage`) before and after all its runs, and writes the change and the Claude Code total to `byok.jsonl`. The counter lags by up to a minute, so it checks the total, not each run.
+- **A generation** runs candidate builds against the kept build on the bench stack (see [Generations](#generations)).
+- **Agents at a time.** `--concurrency` (at most 4; default 4 in a generation, else 1) runs that many runs at a time. The cap counts the reserve of each run in flight, so the spend stays below `--cap-usd`. With more than one agent, the Harbor output of each run goes to `logs/<run>.log`.
+- **The BYOK check.** Each run with a Claude model checks its generations (see [Claude calls use the BYOK key](#claude-calls-use-the-byok-key)).
 
 ## Tiers
 
@@ -233,29 +243,36 @@ apps/backend/evals/bench/stack.sh down                    # the volumes stay
 - **The keys.** The model key is the key of `factory eval` (`MODEL_PROVIDER_API_KEY`, else the login keychain item `factory-model-provider`): the hydrate and the backend send each model call only to the providers of production (`MODEL_PROVIDER_ALLOWLIST`). The collector needs the Access token `telemetry-local` (production Secrets Manager `cloudflare/access/telemetry-local`) in the login keychain item `orgbench-telemetry-local` (accounts `client-id` and `client-secret`), or in `ORGBENCH_OTLP_CLIENT_ID` and `ORGBENCH_OTLP_CLIENT_SECRET`. `up` makes the org key of the CTX arm with `mint-key.ts` and stores it in the login keychain item `orgbench-local-api-key`. A new twin or a new volume gets a new key. No key goes into an argument, a log or a file of the repository.
 - **The backend.** `backend start CHECKOUT` starts the backend of the checkout (`bun src/server.ts`, no worker) on `127.0.0.1:3660` only (`LISTEN_HOST`: the MCP proxy of a trial reaches it as `host.docker.internal`, and no other host reaches a backend with the model key), with `AUTH_BASE_URL=http://host.docker.internal:3660`: with a loopback base URL, `/mcp` refuses each request of the MCP proxy (the DNS rebinding check). The backend reads a fresh copy of the hydrated database (`bench_run`), with the migrations of its checkout, so that the migrations of one branch never reach the next one. It reads no `.env` file of the checkout: Bun runs with `--no-env-file`, and the loader of the backend (`src/observability/load-dotenv.ts`) follows that flag. `backend start` refuses a port that a server answers on before it starts, so that no other server answers for the checkout. It prints the MCP URL and the environment of its spans, and its log is `~/.cache/ctxpipe-bench/stack/backend.log`. One backend runs at a time: a second start fails. The checkout needs `pnpm install`.
 
-## Candidate and kept
+## Generations
 
-Production cannot serve unmerged code (D4), so a candidate runs on the bench stack, with the backend of the branch (plan §5.4):
-
-1. Start the bench stack and the backend of the branch: `stack.sh up`, then `stack.sh backend start CHECKOUT` (see [The bench stack](#the-bench-stack)). A change to ingest, Jev or embeddings needs a new hydrate of the snapshot.
-2. Give the org key of the stack as `CTXPIPE_CANDIDATE_API_KEY`: `security find-generic-password -s orgbench-local-api-key -w`, in the environment of `run.py`.
-3. Run the batch, then `stack.sh backend stop`:
+Production cannot serve unmerged code (D4), so a generation runs each of its builds on the bench stack (plan §5.4). A build is a git ref. One batch runs N candidate builds and the kept build on the same tasks and trials, and the keep rule compares each candidate with the kept build:
 
 ```sh
-… CTXPIPE_API_KEY=<bench key> CTXPIPE_CANDIDATE_API_KEY=<local key> .venv/bin/python evals/bench/run.py \
-  --tier dev --out ~/.cache/ctxpipe-bench/runs/RUN \
-  --candidate-mcp-url http://host.docker.internal:3660/mcp --candidate-telemetry-env local-bench \
-  [--mcp-url <kept MCP, default production>] [--sentinel 15]
+CTXPIPE_API_KEY=<org key of the bench stack> ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… \
+  ~/.cache/ctxpipe-bench/venv/bin/python evals/bench/run.py --tier dev --out ~/.cache/ctxpipe-bench/runs/RUN \
+  --kept origin/main --candidate REF1 --candidate REF2 --candidate REF3 [--no-tool-search-arm] [--sentinel 15] [--concurrency 4]
 ```
 
-- The arm `ctx` becomes two arms on the same tasks in the same batch: `ctx:kept` (the MCP of `--mcp-url`) and `ctx:candidate`. They change places on each other task, so that neither always runs first. The MCP proxy of a candidate run reaches the host through `host.docker.internal`; the agent still reaches only the proxy.
-- The baseline arms come from the cache only: a baseline run that is not in the cache is skipped. The exception is the **B1+ sentinel**: on the first `--sentinel` tasks (default 15, `tiers.json`), B1+ runs again and refreshes its cache record. The report compares each fresh sentinel run with the cached record that it replaced. When the mean drift is above `maxDrift`, the report says so: then run the baselines again with `--no-cache`.
+- **The builds.** `run.py` starts one backend of the bench stack for each build: the kept build is `kept`, and the candidates are `c1`, `c2`, …, in the order of `--candidate`. For each build, `stack.sh checkout REF` makes a detached worktree of the commit in `~/.cache/ctxpipe-bench/checkouts/<sha>` with its packages (once for each commit), and `stack.sh backend start CHECKOUT --name NAME --port PORT` starts its backend on port 3670, 3671, …, on its own copy of the hydrated database (`bench_run_<name>`), with the environment of spans `local-bench-<name>`. Each backend reads the same hydrated store. At the end, `run.py` stops each backend. A change to ingest, Jev or embeddings needs a new hydrate of the snapshot, so a generation cannot test it.
+- **The key.** Each build reads the org key of the bench stack (`CTXPIPE_API_KEY`, the login keychain item `orgbench-local-api-key`), because each copy of the database holds it.
+- **The arms.** The arm `ctx` becomes one arm for each build: `ctx:kept`, `ctx:c1`, `ctx:c2`, …. `--no-tool-search-arm` adds the diagnostic arm `ctx:kept-no-tool-search`: the kept build with Claude Code tool search off (`ENABLE_TOOL_SEARCH=false` in the agent environment). Claude Code then sends each MCP tool in each request, not as a deferred tool (`defer_loading`) that the agent loads with `ToolSearch`; the record shows the most deferred tools of a request (`deferredTools`). The diagnostic arm changes the harness, not the build, so it has no verdict.
+- **The order.** The CTX arms of a task run in turn: on each task, the next build runs first, so that no build always runs first. With four agents at a time, the arms of a task run at about the same time, so a drift of the stack or of the model host hits each arm.
+- **The baselines** come from the cache only: a baseline run that is not in the cache is skipped. The exception is the **B1+ sentinel**: on the first `--sentinel` tasks (default 15, `tiers.json`), B1+ runs again and refreshes its cache record. The report compares each fresh sentinel run with the cached record that it replaced. When the mean drift is above `maxDrift`, the report says so: then run the baselines again with `--no-cache`.
+- **The holdout confirmation.** The report names the top two candidates: the kept ones first, then the inconclusive ones, each by the delta of the score. A rejected candidate is never a top one. Run them again on the holdout split, which gives aggregates only: `run.py --tier holdout --kept REF --candidate TOP1 --candidate TOP2`.
+
+The first generation (Gen 1) on the dev split, with Haiku, two trials and a cap of $20:
+
+```sh
+CTXPIPE_API_KEY=<org key of the bench stack> ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… \
+  ~/.cache/ctxpipe-bench/venv/bin/python evals/bench/run.py --tier dev --out ~/.cache/ctxpipe-bench/runs/gen-1 \
+  --kept origin/main --candidate REF1 --candidate REF2 --candidate REF3 --no-tool-search-arm
+```
 
 ## The keep rule
 
-The report of a candidate batch has the keep rule of ADR-075 decision 9 for `ctx:candidate` against `ctx:kept`, over the tasks that both ran:
+The report of a generation has the keep rule of ADR-075 decision 9 for each candidate build (`ctx:c1`, …) against `ctx:kept`, over the tasks that both ran:
 
-- **A win:** an L0 win, or an L2-process win. The L0 eval is `evals/knowledge` on its holdout split; give `analyze.py RUN --l0-win` when it kept the change. An L2-process win is a lower argument error rate (argument errors for each MCP call) or a higher tool adoption (runs with an MCP call), where the 95% bootstrap interval of the gain over the tasks lies above 0.
+- **A win:** an L0 win, or an L2-process win. The L0 eval is `evals/knowledge` on its holdout split; give `analyze.py RUN --l0-win c1,c3` with the builds whose change it kept. An L2-process win is a lower argument error rate (argument errors for each MCP call) or a higher tool adoption (runs with an MCP call), where the 95% bootstrap interval of the gain over the tasks lies above 0.
 - **Non-inferiority:** for the score, the cost ($ of a run) and the harm (the score on the tasks of the `harmFamilies`, T12), the 95% bootstrap interval of the per-task delta must exclude a loss larger than its margin (`tiers.json`: 0.05 of score, 20% of the kept cost, 0.05 of harm score). The margins are fixed before the run.
 - **The verdict:** `keep` when it wins and each guard is non-inferior; `reject` when an interval shows a loss larger than its margin; else `inconclusive`, which does not keep the change. Fewer paired tasks than `minTasks` (10) are inconclusive. The report gives the delta, the interval and the margin of each guard, and the gain and the interval of each process metric.
 
@@ -290,7 +307,7 @@ The same run by hand:
 
 ## The record of a run
 
-`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the gold files that the run saw, the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
+`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the gold files that the run saw, the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), the most deferred tools of a request (`deferredTools`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
 
 ## The report
 
@@ -299,5 +316,5 @@ The same run by hand:
 - for each arm: the mean continuous score, pass@1 (the first trial of each task), pass^k (each of the first k trials passes; k is the smallest count of trials of a task), $/task (the mean cost of one run), $/success, the mean tokens, the wall time and the turns;
 - the paired delta of each arm against B1+: the mean over the tasks of the difference of the mean trial scores, with a 95% bootstrap interval over the tasks, and the strata by `family`, `lexical_hook` and repository count;
 - the process of the CTX arm: the MCP calls and their share of the tool calls, the tasks with no MCP call, the argument errors and their rate, the runs with an own-service error, the server tools, the Jev calls, the D5 counts, and the served snapshots (two SHAs of the Workspace branch mean that the snapshot changed during the runs);
-- for a candidate batch: the keep rule and its numbers (see [The keep rule](#the-keep-rule)), and the drift of the B1+ sentinel;
+- for a generation: one row for each candidate build (and the diagnostic arm), with its ref and SHA, the verdict, the score and its delta against the kept build with the 95% interval, the cost and its delta, the harm delta, the tool adoption and the argument error rate with their gains, and the reasons of the verdict (see [The keep rule](#the-keep-rule)); the top candidates with the command of their holdout confirmation; and the drift of the B1+ sentinel;
 - the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold seen (the run saw a gold file, or the arm is ORACLE), bad args (an argument error and no gold file seen), or retrieval miss.

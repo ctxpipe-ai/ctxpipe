@@ -1,6 +1,11 @@
 # ADR-075: OrgBench measures context engines with real agent harnesses on public org twins
 
-**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28 and 2026-11-29) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+
+## Revision (2026-11-29): Claude calls use the BYOK key, and a generation compares N candidates
+
+- **BYOK (a requirement of the CTO).** Each Claude call of OrgBench uses the Anthropic key of the account in OpenRouter (BYOK). The model gateway of a run sends each Claude request only to Anthropic, with no fallback. The host steps (the drafter, the panels, the probe and the judge) send a Claude call only to Anthropic, also when the provider allowlist of production does not hold Anthropic. OpenRouter lists no ZDR endpoint of Anthropic, so these calls have no ZDR filter; they keep `data_collection: "deny"`, and the BYOK call runs under the terms of the account with Anthropic. The other models keep the provider block of [ADR-070](ADR-070-model-calls-go-only-to-trusted-providers.md). The allowlist of production does not change. After each run, the runner reads the OpenRouter generation record of each Claude answer, and it stops the batch when one did not come from Anthropic with the BYOK key.
+- **Generations (decision 9).** One batch runs N candidate builds (git refs) and the kept build, each a backend of the local bench stack on the same hydrated store, on the same tasks and trials, at most four agents at a time. The keep rule compares each candidate with the kept build. The top two candidates go to the holdout split for confirmation. A diagnostic arm can run the kept build with Claude Code tool search off; it has no verdict.
 
 ## Revision (2026-11-28): snapshot v2 of the Zulip twin, the org rule and the probe tag
 
