@@ -48,10 +48,12 @@ twin_value() {
 
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
 
-# The project name is explicit: a COMPOSE_PROJECT_NAME of the environment
-# (host dev) must not move the stack into another project.
+# The project name is explicit, and Compose gets no other value of the
+# environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
+# example POSTGRES_PASSWORD of host dev) must not change the stack.
 compose() {
-  ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
     docker compose -p ctxpipe-bench -f "$bench/stack.yaml" --profile bench "$@"
 }
 
@@ -300,12 +302,17 @@ backend_start() {
   if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
     backend_pid >/dev/null && fail "the backend of $(state_get backend) runs; stop it first (stack.sh backend stop)"
     # Only one start takes over a stale lock (an exclusive folder), and it
-    # removes the pid file only when the process of the file is still gone.
+    # removes the pid file only when the process of the file is gone. An
+    # empty file is the lock of a start that writes its id now.
     mkdir "$state/backend.takeover" 2>/dev/null ||
       fail "another backend starts now (if none does, remove $state/backend.takeover)"
     local stale
     stale="$(cat "$state/backend.pid" 2>/dev/null)" || true
-    { [ -n "$stale" ] && kill -0 "$stale" 2>/dev/null; } || rm -f "$state/backend.pid"
+    if [ -z "$stale" ] || kill -0 "$stale" 2>/dev/null; then
+      rmdir "$state/backend.takeover"
+      fail "another backend starts now"
+    fi
+    rm -f "$state/backend.pid"
     if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
       rmdir "$state/backend.takeover"
       fail "another backend starts now"
