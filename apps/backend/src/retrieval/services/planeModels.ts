@@ -11,7 +11,11 @@
 // Azure has no route: the plane needs OpenRouter, OpenAI-compatible or
 // Bedrock settings (`knowledgePlaneSettingsProblem`).
 import type { AnyEmbeddingAdapter, AnyTextAdapter } from "@tanstack/ai"
-import { BedrockTextAdapter, bedrockEmbedding } from "@tanstack/ai-bedrock"
+import {
+  BedrockEmbeddingAdapter,
+  BedrockTextAdapter,
+  bedrockEmbedding,
+} from "@tanstack/ai-bedrock"
 import {
   createOpenaiEmbedding,
   OpenAIChatCompletionsTextAdapter,
@@ -68,23 +72,33 @@ export function planeModelRoute(): PlaneModelRoute | null {
  * those of another.
  * - OpenAI: text-embedding-3-large with its OpenAI id (ADR-068 decision 5).
  * - Bedrock: Titan Text Embeddings V2, the 1024-dimension text model that the
- *   Bedrock adapter of TanStack AI supports (it has no Cohere Embed v4).
- *   It takes one text for each call, so a batch is small.
+ *   Bedrock adapter of TanStack AI supports (it has no Cohere Embed v4; its
+ *   Cohere v3 models batch, but they are other vector spaces, with a limit
+ *   of 512 tokens for each text). Titan takes one text for each call, so
+ *   each request holds one text, and the requests are paced (CTX-1777): the
+ *   default quota of a new AWS account is 60 calls a minute.
  */
-const EMBEDDING_OVERRIDES: Record<
-  PlaneModelRoute["kind"],
-  { model?: string; maxBatchInputs?: number }
-> = {
-  openrouter: {},
-  openai: { model: "text-embedding-3-large" },
-  bedrock: { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 64 },
-}
-
-/** The embedding settings that `route` changes (none for OpenRouter). */
-export function planeEmbeddingOverrides(route: PlaneModelRoute | null): {
+type EmbeddingOverrides = {
   model?: string
   maxBatchInputs?: number
-} {
+  paced?: boolean
+}
+
+const EMBEDDING_OVERRIDES: Record<PlaneModelRoute["kind"], EmbeddingOverrides> =
+  {
+    openrouter: {},
+    openai: { model: "text-embedding-3-large" },
+    bedrock: {
+      model: "amazon.titan-embed-text-v2:0",
+      maxBatchInputs: 1,
+      paced: true,
+    },
+  }
+
+/** The embedding settings that `route` changes (none for OpenRouter). */
+export function planeEmbeddingOverrides(
+  route: PlaneModelRoute | null,
+): EmbeddingOverrides {
   return route ? EMBEDDING_OVERRIDES[route.kind] : {}
 }
 
@@ -144,26 +158,49 @@ function observingFetch(observed: ObservedAnswer): typeof fetch {
 }
 
 /**
+ * The Bedrock embedding adapter with one attempt for each call: the AWS SDK
+ * does not retry. Then `embedTexts` sees each throttle, and its pacer
+ * slows down. The adapter has no setting for it, so this changes the client
+ * settings of the adapter.
+ */
+class OneAttemptBedrockEmbedding extends BedrockEmbeddingAdapter<BedrockEmbeddingModel> {
+  protected override buildClientConfig(
+    ...settings: Parameters<
+      BedrockEmbeddingAdapter<BedrockEmbeddingModel>["buildClientConfig"]
+    >
+  ) {
+    return { ...super.buildClientConfig(...settings), maxAttempts: 1 }
+  }
+}
+
+/** An embedding request of an ingest batch, or of a search question. */
+export type EmbeddingPurpose = "ingest" | "query"
+
+/**
  * The `embed()` adapter and model options of one embedding request. No
- * adapter retries: `embedTexts` retries an ingest batch, and a query does
- * not retry.
+ * adapter retries an ingest request: `embedTexts` retries it. A query does
+ * not retry, but on Bedrock, the AWS SDK retries a throttled query: a query
+ * is not paced.
  */
 export function planeEmbeddingAdapter(
   route: PlaneModelRoute,
   model: string,
   observed: ObservedAnswer,
-  sort?: "latency",
+  purpose: EmbeddingPurpose,
 ): { adapter: AnyEmbeddingAdapter; modelOptions?: Record<string, unknown> } {
-  if (route.kind === "bedrock")
+  if (route.kind === "bedrock") {
+    const settings = { region: route.region, auth: "sigv4" as const }
     return {
-      // The AWS SDK retries a throttled call itself; the adapter has no
-      // setting for it.
-      adapter: bedrockEmbedding(model as BedrockEmbeddingModel, {
-        region: route.region,
-        auth: "sigv4",
-      }),
+      adapter:
+        purpose === "query"
+          ? bedrockEmbedding(model as BedrockEmbeddingModel, settings)
+          : new OneAttemptBedrockEmbedding(
+              settings,
+              model as BedrockEmbeddingModel,
+            ),
       modelOptions: { normalize: true },
     }
+  }
   const adapter = createOpenaiEmbedding(
     model as OpenAIEmbeddingModel,
     route.apiKey,
@@ -179,7 +216,10 @@ export function planeEmbeddingAdapter(
   return {
     adapter,
     modelOptions: {
-      provider: { ...openRouterProvider(), ...(sort ? { sort } : {}) },
+      provider: {
+        ...openRouterProvider(),
+        ...(purpose === "query" ? { sort: "latency" } : {}),
+      },
     },
   }
 }

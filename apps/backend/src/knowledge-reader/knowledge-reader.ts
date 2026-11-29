@@ -17,6 +17,7 @@ import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { CallOrg } from "../mcp/framework/tool-org.js"
 import {
   type KnowledgeHead,
+  knowledgeRunFailed,
   readyKnowledgeHeads,
 } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
@@ -47,8 +48,11 @@ export type SearchResult = {
    * `judge_unavailable`: Jev did not judge the hits, so they are in the
    * search order (ADR-068 "Open", the PoC choice of CTX-1406).
    * `total_timeout`: the time budget ended before the search ended.
+   * `projection_failed`: the last projection of the default branch of a
+   * Workspace failed, so the old stack answered from the previous index
+   * (CTX-1777).
    */
-  partialReason?: "judge_unavailable" | "total_timeout"
+  partialReason?: "judge_unavailable" | "total_timeout" | "projection_failed"
 }
 
 /** One `get_related` call on one Workspace, as of `now`. */
@@ -113,7 +117,10 @@ export async function selectKnowledgeReader(
     // also the session branch of a conversation (ADR-071 decision 6).
     const heads = await readyKnowledgeHeads(orgId, workspaceIds, branch)
     const missing = workspaceIds.filter((id) => !heads.has(id))
-    if (missing.length > 0) throw unknownBranch(branch)
+    if (missing.length > 0)
+      throw (await knowledgeRunFailed(orgId, missing, branch)).length > 0
+        ? projectionFailed(branch)
+        : unknownBranch(branch)
     return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
   }
   if (workspaceIds.length === 0) return legacy
@@ -127,7 +134,14 @@ export async function selectKnowledgeReader(
       workspaceIds,
       notReadyIds,
     })
-    return legacy
+    const failed = await knowledgeRunFailed(orgId, notReadyIds)
+    if (failed.length === 0) return legacy
+    log.warn({
+      step: "knowledge_plane.projection_failed",
+      orgId,
+      workspaceIds: failed,
+    })
+    return { ...legacy, reader: failedProjectionReader }
   }
   return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
 }
@@ -156,6 +170,41 @@ export async function selectFirstKnowledgeBranch(
         }
     }
   return selectKnowledgeReader(orgId, workspaceIds)
+}
+
+/**
+ * The error for a branch whose last projection run failed (CTX-1777). The
+ * worker logs the error of each failed attempt.
+ */
+const projectionFailed = (branch: string) =>
+  new McpToolError(
+    "workspace_not_ready",
+    `The knowledge projection of the branch ${branch} failed, so the branch has no knowledge projection yet. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed). The projection runs again on its retry, after a new commit on the branch, or after the next hydrate of the Workspace.`,
+  )
+
+/**
+ * The old stack for a read of a Workspace whose last projection of the
+ * default branch failed (CTX-1777). Its answers come from the previous
+ * index, so a search and a related read are partial, with the reason
+ * `projection_failed` when the old stack gives no reason of its own.
+ */
+const failedProjectionReader: KnowledgeReader = {
+  ...legacyKnowledgeReader,
+  search: async (request) => {
+    const result = await legacyKnowledgeReader.search(request)
+    return {
+      ...result,
+      partialReason: result.partialReason ?? "projection_failed",
+    }
+  },
+  related: async (request) => {
+    const ranking = await legacyKnowledgeReader.related(request)
+    return {
+      ...ranking,
+      partial: true,
+      partialReason: ranking.partialReason ?? "projection_failed",
+    }
+  },
 }
 
 /** The error for a branch with no projection. */

@@ -8,8 +8,15 @@ import { OpenWorkflow } from "openworkflow"
 import type { BackendPostgres } from "openworkflow/postgres"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
-import { closeDb, getSystemDb, initDb } from "../../db/client.js"
+import {
+  closeDb,
+  getSystemDb,
+  initDb,
+  withOrgDbContext,
+} from "../../db/client.js"
 import { organizations } from "../../db/schema/auth.js"
+import { workspaces } from "../../db/schema/workspaces.js"
+import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
 import { MAX_CRASHED_STEP_ATTEMPTS } from "../crash-loop.js"
 import { connectOpenWorkflowBackend } from "../storable-backend.js"
 import {
@@ -70,6 +77,9 @@ afterAll(async () => {
   )
   await getSystemDb().execute(
     sql`delete from openworkflow.workflow_runs where namespace_id = ${namespace}`,
+  )
+  await withOrgDbContext(orgId, (db) =>
+    db.delete(workspaces).where(eq(workspaces.orgId, orgId)),
   )
   await getSystemDb().delete(organizations).where(eq(organizations.id, orgId))
   await backend.stop()
@@ -214,3 +224,79 @@ it.each([
   },
   120_000,
 )
+
+it("logs the error of each failed attempt of the projection step, and a read of the branch gives the failure (CTX-1777)", async () => {
+  // Model settings that serve the plane, and a ClickHouse that refuses each
+  // connection: the step fails in the writer.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
+  vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
+  vi.stubEnv("MODEL_PROVIDER_URL", "")
+  vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "")
+  vi.stubEnv("CLICKHOUSE_URL", "http://127.0.0.1:1")
+  const failingId = `ws_test_projection_log_${Date.now()}`
+  await withOrgDbContext(orgId, (db) =>
+    db.insert(workspaces).values({
+      id: failingId,
+      orgId,
+      slug: failingId.replaceAll("_", "-"),
+      displayName: "Projection log",
+      workspaceRepositoryUrl: `https://github.com/example/${failingId}.git`,
+      desiredDefaultBranch: "main",
+      desiredSha: "a".repeat(40),
+    }),
+  )
+  const worker = ow.newWorker({ concurrency: 1 })
+  try {
+    const failing = await ow.runWorkflow(knowledgeProjection.spec, {
+      orgId,
+      workspaceId: failingId,
+    })
+    await worker.start()
+    await vi.waitFor(
+      async () =>
+        expect(await stepAttempts(failing.workflowRun.id)).toContain("failed"),
+      { timeout: 30_000, interval: 200 },
+    )
+    expect(
+      events.filter(
+        (event) =>
+          event.step === `knowledge-projection.step.${STEP}.attempt_failed`,
+      ),
+    ).toEqual([
+      expect.objectContaining({
+        level: "error",
+        workflow: "knowledge-projection",
+        workspaceId: failingId,
+        workflowRunId: failing.workflowRun.id,
+        stepName: STEP,
+        errMessage: expect.any(String),
+      }),
+    ])
+    await expect(
+      selectKnowledgeReader(orgId, [failingId], "main"),
+    ).rejects.toThrow(/The knowledge projection of the branch main failed/)
+    // A read with no branch: the old stack answers, its search is partial
+    // with the reason, and the reader logs the failed Workspace.
+    const fallback = await selectKnowledgeReader(orgId, [failingId])
+    expect(fallback.reader.stack).toBe("legacy")
+    expect(
+      await fallback.reader.search({
+        orgId,
+        workspaceIds: [failingId],
+        query: "deploy keys",
+        limit: 5,
+      }),
+    ).toMatchObject({ partialReason: "projection_failed" })
+    expect(
+      events.filter(
+        (event) => event.step === "knowledge_plane.projection_failed",
+      ),
+    ).toEqual([
+      expect.objectContaining({ level: "warn", workspaceIds: [failingId] }),
+    ])
+  } finally {
+    await worker.stop()
+    vi.unstubAllEnvs()
+    vi.stubEnv("RAILWAY_ENVIRONMENT_NAME", pr)
+  }
+}, 120_000)
