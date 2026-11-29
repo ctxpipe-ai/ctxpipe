@@ -220,6 +220,36 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
+UNREAD = "BYOK: a generation record of OpenRouter was not read yet"
+
+
+def reread(runs, **check):
+    """Read again the generation records that a run did not get in time; returns True when a run changed.
+
+    OpenRouter can keep a record back for some minutes. A run with such an id
+    (`byok.unread`) is not valid until its record shows the BYOK key. A run
+    of an older runner has the id in `notByok` with "no generation record".
+    `check`: the stand-in API of a test (`byok_check`).
+    """
+    changed = False
+    for run in runs:
+        byok = run.get("byok") or {}
+        late = [f["id"] for f in byok.get("notByok", []) if f.get("reason") == "no generation record"]
+        if not (byok.get("unread") or late):
+            continue
+        again = byok_check(byok.get("unread", []) + late, "anthropic/", **{"wait_seconds": 30, **check})
+        byok["checked"] += again["checked"]
+        byok["notByok"] = [f for f in byok["notByok"] if f.get("reason") != "no generation record"] + again["notByok"]
+        byok["unread"] = again["unread"]
+        reasons = [r for r in run["invalidReasons"] if r != UNREAD and not (late and r.startswith("BYOK: "))]
+        if byok["notByok"]:
+            reasons.append(f"BYOK: {len(byok['notByok'])} Claude answers did not use the Anthropic key of the account")
+        elif byok["unread"]:
+            reasons.append(UNREAD)
+        run["invalidReasons"], run["valid"], changed = reasons, not reasons, True
+    return changed
+
+
 def interleaved(arms, index):
     """The arms of the task at `index`: the CTX arms of a generation take turns to run first, so no build always runs first."""
     ctx = [a for a in arms if a.startswith("ctx:")]
@@ -347,6 +377,8 @@ def main():
     aggregate_only = bool(tier and tier.get("aggregateOnly"))
     runs_path = args.out / "runs.jsonl"
     runs = [json.loads(line) for line in runs_path.read_text().splitlines()] if runs_path.exists() else []
+    if reread(runs):
+        runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
     # An infrastructure error (a model API error, a harness crash) runs
     # again. Each other result counts, also an error of the own service.
     done = {run_key(r) for r in runs if r["errorClass"] != "infra"}
@@ -491,6 +523,10 @@ def main():
                 # The run counts in no report: its spend did not use the BYOK key.
                 run["valid"] = False
                 run["invalidReasons"].append(f"BYOK: {len(not_byok)} Claude answers did not use the Anthropic key of the account")
+            elif (run["byok"] or {}).get("unread"):
+                # No record yet: the run counts when the next invocation reads it (`reread`).
+                run["valid"] = False
+                run["invalidReasons"].append(UNREAD)
             if base == "b1plus" and task in sentinel:
                 run["sentinel"] = True
                 run["cachedScore"] = cached["score"] if cached else None

@@ -119,13 +119,15 @@ def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, w
     request only to Anthropic, and keeps the generation id of each answer
     (`generations` of spend.json). This reads the generation record of each
     id from OpenRouter (`GET /api/v1/generation`): its `provider_name` and
-    `is_byok`. A record can come up to a minute after the answer. An id with
+    `is_byok`. A record can come some minutes after the answer. An id with
     no record after `wait_seconds` (also after a 429, a 5xx or a connection
-    error), and an answer with no generation id (`unidentified`), are not
-    shown to be BYOK, so they fail too.
+    error) is in `unread`: it is not shown to be BYOK yet, and the next
+    invocation reads it again. An answer with no generation id
+    (`unidentified`) is not shown to be BYOK, so it fails.
     A Claude answer through a model host that is not OpenRouter has no
     record to read, so it fails too. Returns None for a model that is not
-    Claude; else the count of generations, the count read and the failures.
+    Claude; else the count of generations, the count read, the failures and
+    the ids with no record yet.
     """
     base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
     token = token or os.environ.get("ANTHROPIC_AUTH_TOKEN")
@@ -137,7 +139,7 @@ def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, w
     if not token or not api:
         # No generation record to read: a Claude answer is not shown to be BYOK.
         failed = [{"id": None, "provider": None, "byok": None, "reason": f"{answers} Claude answers, and the model key is not an OpenRouter key: no generation record to read"}] if answers else []
-        return {"generations": len(generations), "checked": 0, "notByok": failed}
+        return {"generations": len(generations), "checked": 0, "notByok": failed, "unread": []}
     found, failed, pending = {}, [], [g for g in generations if isinstance(g, str)]
     for g in [g for g in pending if not re.fullmatch(r"gen-[A-Za-z0-9-]{1,80}", g)]:
         failed.append({"id": g[:100], "provider": None, "byok": None, "reason": "not a generation id"})
@@ -162,10 +164,9 @@ def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, w
             break
         time.sleep(5)
     failed += [{"id": g, **r} for g, r in found.items() if r["provider"] != "Anthropic" or r["byok"] is not True]
-    failed += [{"id": g, "provider": None, "byok": None, "reason": "no generation record"} for g in pending]
     if unidentified:
         failed.append({"id": None, "provider": None, "byok": None, "reason": f"{unidentified} answers with no generation id"})
-    return {"generations": len(generations), "checked": len(found), "notByok": failed}
+    return {"generations": len(generations), "checked": len(found), "notByok": failed, "unread": pending}
 
 
 def hyperdx(tool, arguments):

@@ -25,6 +25,21 @@ async function byokCheck(
   ids: string[],
   { model = "anthropic/claude-haiku-5-5", unidentified = 0 } = {},
 ) {
+  return withStandIn(
+    records,
+    "print(json.dumps(record.byok_check(json.loads(sys.argv[3]), sys.argv[4], unidentified=int(sys.argv[5]), api=sys.argv[2], token='model-key', wait_seconds=0)))",
+    JSON.stringify(ids),
+    model,
+    String(unidentified),
+  )
+}
+
+/** Runs `code` with the URL of a stand-in of the generation API in `sys.argv[2]`, and `args` after it. */
+async function withStandIn(
+  records: Record<string, Generation>,
+  code: string,
+  ...args: string[]
+) {
   const asked: string[] = []
   // A node:http stand-in, not msw: the client is a python3 child process,
   // which msw cannot see.
@@ -43,12 +58,10 @@ async function byokCheck(
   try {
     const { stdout } = await promisify(execFile)("python3", [
       "-c",
-      "import json, sys; sys.path.insert(0, sys.argv[1]); import record; print(json.dumps(record.byok_check(json.loads(sys.argv[2]), sys.argv[3], unidentified=int(sys.argv[5]), api=sys.argv[4], token='model-key', wait_seconds=0)))",
+      `import json, sys; sys.path.insert(0, sys.argv[1]); import record, run; ${code}`,
       BENCH,
-      JSON.stringify(ids),
-      model,
       `http://127.0.0.1:${port}/api/v1/generation`,
-      String(unidentified),
+      ...args,
     ])
     return { result: JSON.parse(stdout), asked }
   } finally {
@@ -64,7 +77,12 @@ describe("the BYOK check of a run", () => {
       { "gen-1-a": byok, "gen-2-b": byok },
       ["gen-1-a", "gen-2-b"],
     )
-    expect(result).toEqual({ generations: 2, checked: 2, notByok: [] })
+    expect(result).toEqual({
+      generations: 2,
+      checked: 2,
+      notByok: [],
+      unread: [],
+    })
     expect(asked).toEqual([
       "Bearer model-key /api/v1/generation gen-1-a",
       "Bearer model-key /api/v1/generation gen-2-b",
@@ -91,13 +109,52 @@ describe("the BYOK check of a run", () => {
       },
       { id: "gen-2-b", provider: "Google Vertex", byok: false },
       { id: "gen-3-c", provider: "Anthropic", byok: false },
-      {
-        id: "gen-4-d",
-        provider: null,
-        byok: null,
-        reason: "no generation record",
-      },
     ])
+    // No record yet: the next invocation reads it again (`run.reread`).
+    expect(result.unread).toEqual(["gen-4-d"])
+  })
+
+  it("reads a late record again at the next start, and counts the run when it shows the BYOK key", async () => {
+    const late = {
+      valid: false,
+      invalidReasons: ["BYOK: a generation record of OpenRouter was not read yet"],
+      byok: { generations: 2, checked: 1, notByok: [], unread: ["gen-2-b"] },
+    }
+    // A run of the older runner, with the late id in `notByok`.
+    const older = {
+      valid: false,
+      invalidReasons: ["BYOK: 1 Claude answers did not use the Anthropic key of the account"],
+      byok: {
+        generations: 1,
+        checked: 0,
+        notByok: [{ id: "gen-3-c", provider: null, byok: null, reason: "no generation record" }],
+      },
+    }
+    const missing = {
+      valid: false,
+      invalidReasons: ["BYOK: a generation record of OpenRouter was not read yet"],
+      byok: { generations: 1, checked: 0, notByok: [], unread: ["gen-4-d"] },
+    }
+    const { result } = await withStandIn(
+      {
+        "gen-2-b": byok,
+        "gen-3-c": { provider_name: "Google Vertex", is_byok: false },
+      },
+      "runs = json.loads(sys.argv[3]); changed = run.reread(runs, api=sys.argv[2], token='model-key', wait_seconds=0); print(json.dumps([changed, runs]))",
+      JSON.stringify([late, older, missing, { valid: true, invalidReasons: [], byok: null }]),
+    )
+    const [changed, runs] = result
+    expect(changed).toBe(true)
+    expect(runs[0]).toEqual({
+      valid: true,
+      invalidReasons: [],
+      byok: { generations: 2, checked: 2, notByok: [], unread: [] },
+    })
+    expect(runs[1].valid).toBe(false)
+    expect(runs[1].byok.notByok).toEqual([{ id: "gen-3-c", provider: "Google Vertex", byok: false }])
+    expect(runs[1].invalidReasons).toEqual(["BYOK: 1 Claude answers did not use the Anthropic key of the account"])
+    expect(runs[2]).toEqual(missing)
+    expect(runs[3]).toEqual({ valid: true, invalidReasons: [], byok: null })
   })
 
   it("fails a run whose gateway had an answer with no generation id", async () => {
@@ -140,7 +197,12 @@ describe("the BYOK check of a run", () => {
       },
     ])
     // A run with no answer (a harness that never reached the gateway) has nothing to check.
-    expect(check([])).toEqual({ generations: 0, checked: 0, notByok: [] })
+    expect(check([])).toEqual({
+      generations: 0,
+      checked: 0,
+      notByok: [],
+      unread: [],
+    })
   })
 })
 
