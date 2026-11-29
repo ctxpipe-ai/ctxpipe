@@ -266,6 +266,7 @@ def main():
     parser.add_argument("--repos", type=int, help="scale sweep, B1+ only: the count of repositories of the corpus (5, 50, 200)")
     parser.add_argument("--cap-usd", type=float, help="the spend cap of the invocation (default: the cap of the tier, else 2; never above the cap of the tier)")
     parser.add_argument("--run-cap-usd", type=float, help="the cap of each run in the model gateway (default: the tier, else the model; never above it)")
+    parser.add_argument("--server-reserve-usd", type=float, help="the reserve of the server calls of each CTX run (default: the tier, else the arm; never above it)")
     parser.add_argument("--models", help="comma-separated models of arms.json (default: the tier, else haiku)")
     parser.add_argument("--arms", help="comma-separated arms (default: the tier, else b1plus,ctx,oracle)")
     parser.add_argument("--trials", type=int, help="trials of each arm (default: the tier, else 1; ORACLE: 1)")
@@ -302,6 +303,10 @@ def main():
             raise SystemExit("--run-cap-usd can lower the cap of a run, never raise it")
         run_cap = args.run_cap_usd
     server_reserve = (tier or {}).get("serverReserveUsd")
+    if args.server_reserve_usd is not None:
+        if args.server_reserve_usd > min(server_reserve if server_reserve is not None else float("inf"), config["arms"]["ctx"]["serverReserveUsd"]):
+            raise SystemExit("--server-reserve-usd can lower the reserve of a CTX run, never raise it")
+        server_reserve = args.server_reserve_usd
     builds = {}
     if args.candidate:
         # Production cannot serve unmerged code (D4): each build of a
