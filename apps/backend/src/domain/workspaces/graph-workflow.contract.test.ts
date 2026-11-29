@@ -28,7 +28,6 @@ import {
   type NativeHydrationOptions,
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
-import { withRefusedGraphStore } from "../../test/refused-graph-store.js"
 import { workspaceHttpApp } from "../../test/workspace-http-fixture.js"
 import { expandWorkspaceGraph } from "./graph-expand.js"
 import { workspaceClaimsQuery, workspaceGraphKey } from "./graph-projection.js"
@@ -680,15 +679,23 @@ it(
   { timeout: 60_000 },
   async () => {
     await withGraphHydration({}, async (f) => {
-      await withRefusedGraphStore(() => f.publish())
-      expect(
-        await withOrgIdContext(f.org, () =>
-          getWorkspaceProjection(f.workspaceId),
-        ),
-      ).toMatchObject({
-        kind: "active",
-        stores: { graph: { kind: "failed" }, embeddings: { kind: "ready" } },
-      })
+      const uri = process.env.GRAPH_DB_URI
+      await closeGraphDb()
+      process.env.GRAPH_DB_URI = "redis://127.0.0.1:6399"
+      try {
+        await f.publish()
+        expect(
+          await withOrgIdContext(f.org, () =>
+            getWorkspaceProjection(f.workspaceId),
+          ),
+        ).toMatchObject({
+          kind: "active",
+          stores: { graph: { kind: "failed" }, embeddings: { kind: "ready" } },
+        })
+      } finally {
+        await closeGraphDb()
+        process.env.GRAPH_DB_URI = uri
+      }
       const active = await withOrgIdContext(f.org, () =>
         getWorkspaceProjection(f.workspaceId),
       )
