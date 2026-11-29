@@ -28,7 +28,9 @@ configs:
       # Forward only the Messages API of the run model to the model host, with
       # the model key, and keep the spend of the run in GATEWAY_BUDGET_USD.
       # A token is at least one byte. Thus, before a request, the gateway
-      # reserves its cost: each byte of the body as one input token,
+      # reserves its cost: the prompt tokens of the last answer, and each
+      # byte that the body grew by since then as one input token (before the
+      # first answer, each byte of the body),
       # IMAGE_TOKENS for each image, and max_tokens (at most MAX_OUTPUT) at
       # the output price. The input tokens up to the largest cached prefix of
       # an answer of the run (its cache reads and cache writes) cost the
@@ -79,6 +81,8 @@ configs:
       spend = {"usd": 0.0, "requests": 0, "refused": 0, "generations": [], "unidentified": 0}
       # The largest cached prefix of an answer of the run, in tokens.
       cached = 0
+      # The body size and the prompt tokens of the last answer with full usage.
+      last = None
 
 
       def rates(prompt_tokens):
@@ -169,12 +173,16 @@ configs:
               if ROUTE:
                   message["provider"] = ROUTE
               body = json.dumps(message).encode()
-              global cached
-              tokens = len(body) + IMAGE_TOKENS * images
-              p = rates(tokens)
-              output = message["max_tokens"] * p["output"]
-              worst = (tokens * max(p["input"], p["cacheWrite"]) + output) / 1e6
+              global cached, last
+              size = len(body) + IMAGE_TOKENS * images
+              worst = (size * max(PRICES["input"], PRICES["cacheWrite"]) + message["max_tokens"] * PRICES["output"]) / 1e6
               with lock:
+                  # The prompt tokens of the last answer, and each byte that
+                  # the body grew by since then as one token. A body that is
+                  # not larger than the last one has at most its tokens.
+                  tokens = min(size, last[1] + max(0, size - last[0])) if last else size
+                  p = rates(tokens)
+                  output = message["max_tokens"] * p["output"]
                   prefix = min(cached, tokens)
                   reserve = (prefix * p["cacheRead"] + (tokens - prefix) * max(p["input"], p["cacheWrite"]) + output) / 1e6
                   if spend["usd"] + reserve > BUDGET:
@@ -187,6 +195,9 @@ configs:
                       if usage is not None:
                           charge = cost(usage)
                           cached = max(cached, (usage.get("cache_read_input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0))
+                          prompt = sum(usage.get(k) or 0 for k in ("input_tokens", "cache_read_input_tokens", "cache_creation_input_tokens"))
+                          if prompt:
+                              last = (size, prompt)
                   finally:
                       spend["usd"] += charge
                       spend["requests"] += 1
