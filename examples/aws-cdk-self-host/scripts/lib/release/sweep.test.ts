@@ -43,7 +43,12 @@ type Account = {
   interfaces: { id: string; vpc: string }[]
   fileSystems: { id: string; run: string }[]
   /** `run`: the tag value of the snapshot, when it has the tag. */
-  clusterSnapshots: { id: string; cluster: string; run?: string }[]
+  clusterSnapshots: {
+    id: string
+    cluster: string
+    run?: string
+    type: "manual" | "automated"
+  }[]
   /** The clusters of the retained automated backups. */
   automatedBackups: string[]
   buckets: string[]
@@ -224,9 +229,15 @@ const server = setupFetchMocks(
     const inner =
       action === "DescribeDBClusterSnapshots"
         ? `<DBClusterSnapshots>${account.clusterSnapshots
+            // As in AWS: a type filter lists only that type.
+            .filter(
+              (s) =>
+                !form.get("SnapshotType") ||
+                form.get("SnapshotType") === s.type,
+            )
             .map(
               (s) =>
-                `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${s.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${s.cluster}</DBClusterIdentifier>${s.run ? `<TagList><Tag><Key>${tag.key}</Key><Value>${s.run}</Value></Tag></TagList>` : ""}</DBClusterSnapshot>`,
+                `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${s.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${s.cluster}</DBClusterIdentifier><SnapshotType>${s.type}</SnapshotType>${s.run ? `<TagList><Tag><Key>${tag.key}</Key><Value>${s.run}</Value></Tag></TagList>` : ""}</DBClusterSnapshot>`,
             )
             .join("")}</DBClusterSnapshots>`
         : "<DBClusters/>"
@@ -402,11 +413,22 @@ describe("the leftover sweep", () => {
         { id: "fs-run", run: "r1" },
       ],
       clusterSnapshots: [
-        { id: "aurora-final", cluster: "aurora-run" },
-        { id: "aurora-other", cluster: "aurora-other" },
+        { id: "aurora-final", cluster: "aurora-run", type: "manual" },
+        { id: "aurora-daily", cluster: "aurora-run", type: "automated" },
+        { id: "aurora-other", cluster: "aurora-other", type: "manual" },
         // A snapshot of the run whose cluster is not in the inventory.
-        { id: "aurora-tagged", cluster: "aurora-lost", run: "r1" },
-        { id: "aurora-other-run", cluster: "aurora-lost-2", run: "r2" },
+        {
+          id: "aurora-tagged",
+          cluster: "aurora-lost",
+          run: "r1",
+          type: "manual",
+        },
+        {
+          id: "aurora-other-run",
+          cluster: "aurora-lost-2",
+          run: "r2",
+          type: "manual",
+        },
       ],
       automatedBackups: ["aurora-run", "aurora-other"],
       buckets: ["cold-run", "cold-other"],
@@ -436,8 +458,9 @@ describe("the leftover sweep", () => {
         "Elastic IP: 203.0.113.9 (eipalloc-run)",
         "Network interface: eni-run (available)",
         "EFS: fs-run (available)",
-        "Aurora snapshot: aurora-final",
-        "Aurora snapshot: aurora-tagged",
+        "Aurora manual snapshot: aurora-final",
+        "Aurora automated snapshot: aurora-daily",
+        "Aurora manual snapshot: aurora-tagged",
         "Aurora automated backup: aurora-run (retained)",
         // Neptune reads the same fake RDS API, so the Aurora snapshot is not
         // a Neptune snapshot: the inventory has no Neptune cluster.

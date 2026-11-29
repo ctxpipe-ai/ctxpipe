@@ -218,7 +218,8 @@ export async function sweep(
       () => all(paginateDescribeDBClusters(rds, {}), (page) => page.DBClusters),
       () =>
         all(
-          paginateDescribeDBClusterSnapshots(rds, { SnapshotType: "manual" }),
+          // No type: the manual and the automated snapshots.
+          paginateDescribeDBClusterSnapshots(rds, {}),
           (page) => page.DBClusterSnapshots,
         ),
       inventory.rdsClusterIds,
@@ -229,7 +230,7 @@ export async function sweep(
         all(paginateNeptuneClusters(neptune, {}), (page) => page.DBClusters),
       () =>
         all(
-          paginateNeptuneSnapshots(neptune, { SnapshotType: "manual" }),
+          paginateNeptuneSnapshots(neptune, {}),
           (page) => page.DBClusterSnapshots,
         ),
       inventory.neptuneClusterIds,
@@ -245,7 +246,9 @@ export async function sweep(
         ids.includes(snapshot.DBClusterIdentifier ?? "") ||
         runTagged(snapshot)
       )
-        left.push(`${label} snapshot: ${snapshot.DBClusterSnapshotIdentifier}`)
+        left.push(
+          `${label} ${snapshot.SnapshotType ?? ""} snapshot: ${snapshot.DBClusterSnapshotIdentifier}`,
+        )
   }
 
   // A retained automated backup of an Aurora cluster stays after the
