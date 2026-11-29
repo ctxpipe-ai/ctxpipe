@@ -27,6 +27,9 @@ import time
 import urllib.parse
 from pathlib import Path
 
+# Files that a tool generates: the gold and the grader leave them out.
+from grade import GENERATED
+
 BENCH = Path(__file__).resolve().parent
 # The twin of the task set (v2: T = 2026-08-01). The v1 set (T = 2026-11-01)
 # came from this script at the commit of PR #1184.
@@ -44,8 +47,6 @@ NOT_SOURCE = re.compile(
     r"(^|/)(tests?|__tests__|fixtures?|snapshots?|locale)(/|$)|(^|/)test_[^/]+$|_test\.\w+$|\.test\.\w+$"
     r"|^api_docs/changelog\.md$|^version\.py$|\.po$|\.lock$|-lock\.(json|yaml)$|^uv\.lock$"
 )
-# Files that a tool generates: no fix edits them by hand.
-GENERATED = re.compile(r"(^|/)locale/|\.po$|\.lock$|-lock\.(json|yaml)$|^uv\.lock$")
 # Pull requests that are a release, a translation sync or a dependency bump.
 ROUTINE = re.compile(
     r"\b(release|translations?|weblate|locales?|upgrade dependencies|requirements|version:|changelog|updates levels|"

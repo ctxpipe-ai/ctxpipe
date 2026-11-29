@@ -29,6 +29,9 @@ import sys
 from pathlib import Path
 
 SECTIONS = {"file-set-f1": "files", "repo-set-f1": "repositories", "rule-set-f1": "rules"}
+# Files that a tool generates: no fix edits them by hand. The gold of a file
+# task has none of them (mine_zulip.py), so the grader ignores them in an answer.
+GENERATED = re.compile(r"(^|/)locale/|\.po$|\.lock$|-lock\.(json|yaml)$|^uv\.lock$")
 EXTENSIONS = "py|pyi|ts|tsx|js|jsx|cjs|mjs|dart|kt|swift|java|md|mdx|css|scss|html|hbs|json|yaml|yml|toml|sh|txt|cfg|ini|conf|pp|erb|j2|xml|svg|sql|lock"
 
 
@@ -152,7 +155,7 @@ def grade(gold: dict, text: str) -> dict:
         scope = text if listed is None else listed
         gold_items = gold["items"]
         if grader == "file-set-f1":
-            named = file_items(scope, gold["repos"], listed is not None)
+            named = {(repo, path) for repo, path in file_items(scope, gold["repos"], listed is not None) if not GENERATED.search(path)}
             # A path with no known repository can still start with the
             # repository name (`zulip/web/src/x.ts`, or `zulip/web:src/x.ts`),
             # or name a folder as its repository (`starlight_help:src/x.mdx`).

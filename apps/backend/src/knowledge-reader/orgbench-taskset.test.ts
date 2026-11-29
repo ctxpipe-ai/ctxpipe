@@ -115,6 +115,25 @@ describe("the verifier of an OrgBench task", () => {
     expect(grade(plain, "## Files\n- `zulip:docs/THIRDPARTY`\n").reward).toBe(1)
   })
 
+  it("ignores a file that a tool generates, as the gold does", () => {
+    // The gold has no generated file (GENERATED of grade.py), so a lock file
+    // or a locale file in the answer costs no precision.
+    const answer = [
+      "## Files",
+      "- zulip:web/src/drafts.ts",
+      "- zulip-flutter:lib/model/katex.dart",
+      "- pnpm-lock.yaml",
+      "- zulip:locale/de/LC_MESSAGES/django.po",
+      "- zulip-flutter:pubspec.lock",
+    ].join("\n")
+    const result = grade(files, answer)
+    expect(result.reward).toBe(1)
+    expect(result.predicted).toEqual([
+      "zulip-flutter:lib/model/katex.dart",
+      "zulip:web/src/drafts.ts",
+    ])
+  })
+
   it("scores a repository set and a guideline set", () => {
     const repos = {
       grader: "repo-set-f1",
