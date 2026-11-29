@@ -704,7 +704,8 @@ describe("the knowledge reader seam", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     vi.useFakeTimers({ now: clock, toFake: ["Date"] })
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", MODEL_URL)
     // ClickHouse and FalkorDB are real servers.

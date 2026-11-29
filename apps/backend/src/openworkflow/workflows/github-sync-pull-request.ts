@@ -1,8 +1,10 @@
 import { z } from "zod"
 
 import { parseEnv } from "../../config/env.js"
+import { earlierRepositoryUrls } from "../../domain/workspace-sources/repository-renames.js"
 import { normalizeWorkspaceRepositoryUrl } from "../../domain/workspaces/slug.js"
 import { githubRepoFullNameFromWorkspaceUrl } from "../../domain/workspaces/write-status.js"
+import { listGithubRepositoryRenames } from "../../models/workspace-write-jobs.js"
 import { listOrgLinkedRepositories } from "../../models/workspaces.js"
 import type { GithubMirrorFile } from "../../services/github/github-mirror.js"
 import { GITHUB_PR_PULLS_PREFIX } from "../../services/github/pull-request-mirror/converter.js"
@@ -136,11 +138,18 @@ export async function findNewGithubPrBackfillLinks(input: {
       .filter((row) => row.workspaceId === input.workspaceId)
       .map((row) => normalizeWorkspaceRepositoryUrl(row.gitUrl)),
   ])
+  // A renamed repository keeps the pin of its old URL, so it is not a new
+  // link (CTX-1752).
+  const renames = await listGithubRepositoryRenames(input)
   return [
     ...new Set(input.gitUrls.map(normalizeWorkspaceRepositoryUrl)),
   ].filter(
     (gitUrl) =>
-      !known.has(gitUrl) && githubRepoFullNameFromWorkspaceUrl(gitUrl),
+      !known.has(gitUrl) &&
+      !earlierRepositoryUrls(renames, gitUrl).some((earlier) =>
+        known.has(earlier),
+      ) &&
+      githubRepoFullNameFromWorkspaceUrl(gitUrl),
   )
 }
 

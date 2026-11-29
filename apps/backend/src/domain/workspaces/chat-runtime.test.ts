@@ -15,7 +15,7 @@ import {
   workspaceChatRuntimeConfig,
 } from "./chat-runtime.js"
 import { CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES } from "./conversation-files.js"
-import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-contract.js"
+import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
 
 describe("workspace chat runtime", () => {
   it("locks TanStack chat + withSandbox + opencodeText", () => {

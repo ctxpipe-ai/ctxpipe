@@ -16,7 +16,9 @@ Both arms read through the `KnowledgeReader` seam of the tools (`src/knowledge-r
 A dataset is one JSON file that `dataset.ts` checks (version 0):
 
 - **Corpora:** the public source, the frozen context repo (URL, SHA, and the root folder of the Workspace: `root`, with `""` as the default), and the id of its Workspace fixture. The gold paths, the seeds and the position refs are relative to the root, as the tools give the paths of a Workspace.
-- **Questions:** an id, a category of ADR-069 decision 5 (`lookup`, `multi-hop`, `cross-source`, `time`, `disagreement`, `image`, `no-answer`), the text, the gold document paths, the seeds of `get_related` (optional), the expected positions with their status (a `disagreement` question), the stale distractors (optional, see check 5 below), the key facts, and the split (`dev` to tune, `holdout` for the keep-or-revert decision only).
+- **Questions:** an id, a category of ADR-069 decision 5 (`lookup`, `multi-hop`, `cross-source`, `time`, `disagreement`, `image`, `no-answer`), the text, the gold document paths, the seeds of `get_related` (optional), the expected positions with their status (a `disagreement` question), the stale distractors (optional, see check 5 below), the key facts, and the split (`dev` to tune, `holdout` for the keep-or-revert decision only). Two more fields are optional ([CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)):
+  - `updatedAfter`: an ISO time. Both arms give it to the search as the `updatedAfter` filter of `search_knowledge`. Thus a question can ask what changed after a time.
+  - `claims`: the stored claims that `get_related` must show between two gold documents, with their time window (`from`, `to`, `predicate`, `validFrom`, `validTo`; a null bound is an open window). Check 9 reads them. A question with `claims` needs seeds.
 
 ### The rules of the questions (the CTO, 2026-11-22)
 
@@ -46,7 +48,7 @@ The baseline (the current stack) is weak. Thus a high baseline recall is a sign 
 
 A disagreement question stays only when its documents make conflicting claims (a superseded or postponed plan). Thus v0 has few of them, and none for Rust: version 1 adds them on the KEP and RFC documents, after [CTX-1501](https://linear.app/ctxpipe/issue/CTX-1501).
 
-Opus 5.5 drafted the questions (`draft`). The panel labeled them: Sonnet 5.5, GPT-6.1-Terra and Gemini 3.8 Flash (`label`). `finalize` made the file. Each model call went only to a ZDR endpoint of the provider allowlist of production. The context repos are private, so a run serves them from a local Git server at the same SHAs (see `hydrate`).
+Opus 5.5 drafted the questions (`draft`). The panel labeled them: Sonnet 5.5, GPT-6.1-Terra and Gemini 3.8 Flash (`label`). `finalize` made the file. Each model call went only to a ZDR endpoint of the provider allowlist of production. The context repos are private, so the hydrate reads them from a local copy at the same SHAs (see "Private context repos").
 
 `fixtures/backstage-v0.dataset.json` (version `backstage-0`) holds the 35 questions of Backstage (`eval-v0-backstage-context` at `144bda17`), made with the same commands and settings. Its categories are 4 lookups, 6 multi-hop, 10 across sources, 8 time, 1 disagreement and 6 no-answer, with the same split rule. Multi-hop has only 6 questions: Backstage has few links between its documents, and the drafter tried each chain. Backstage is its own dataset, not a corpus of `corpora-v0`: the runs of each dataset form their own series, so a new corpus does not change the version of an older series. Each generation of the plane runs both files.
 
@@ -56,6 +58,40 @@ Version 1 ([CTX-1589](https://linear.app/ctxpipe/issue/CTX-1589)) has the same s
 - `fixtures/backstage-v1.dataset.json` (version `backstage-1`) holds 34 questions of Backstage (`eval-v0-backstage-context` at `a7f81344`): 4 lookups, 5 multi-hop, 9 across sources, 5 time, 5 disagreement and 6 no-answer.
 
 The panel removed more time questions than in v0: the majority did not find that their answer depends on the time. The ingest left out two documents of the Kubernetes context repo (the instruction areas of `kubernetes/kubernetes` and the API document of `cmd/kubelet`) and the instruction areas of `rust-lang/rust` and `backstage/backstage` ([CTX-1570](https://linear.app/ctxpipe/issue/CTX-1570)). No question asks about them.
+
+### The Linear cases (version `backstage-2`)
+
+`fixtures/backstage-v2.dataset.json` (version `backstage-2`, [CTX-1754](https://linear.app/ctxpipe/issue/CTX-1754)) holds the 34 questions of `backstage-1` with no change, and 5 questions that a person wrote about a second corpus, `linear`. The corpus is a small made-up context repo: the Linear mirror of one team (a team, a project, two labels, and eight issues, which the production renderers wrote) and two design records. No customer data is in it. The questions guard fixes that shipped:
+
+| Question | Category | What it guards |
+| --- | --- | --- |
+| `linear-label-issues` | multi-hop | `get_related` from a label file finds its issues (`HAS_LABEL`, CTX-1716). |
+| `linear-sub-issue-parent` | multi-hop | `get_related` from a sub-issue finds its parent issue and its project (`PART_OF`, CTX-1716). |
+| `linear-changed-after` | time | `updatedAfter` reads the source time of a mirror file, not its commit time (CTX-1710). The second commit of the corpus is a mirror sync after the time of the question. It changes two issues in Linear, adds one, and changes only the layout of PLAT-38. Thus the gold holds the three issues and not PLAT-38. |
+| `linear-resend-design` | disagreement | The `SUPERSEDES` claim of the later design, with its time window, is in the claims of `get_related` (CTX-1720, check 9). |
+| `linear-case-copy` | lookup | Two paths of one issue that differ only in case give one answer (CTX-1697): the copy that changed last in Linear. Check 1 counts a second copy on the first page. |
+
+The splits follow the rule of the drafted sets: one holdout question for the two multi-hop questions, and none for a category with one question. No metric reads a time order of the results: `get_related` stays ranked by relevance.
+
+**A fixture corpus.** A checkout on macOS or Windows cannot hold two paths that differ only in case. Thus the corpus is plain files in `fixtures/linear-v0-context/files/`, and `commits.json` gives the path of each file in each commit. The corpus names this manifest (`fixture`, from `evals/knowledge/`). The hydrate builds the repository (`buildFixtureRepo` in `corpus.ts`) in a temporary folder, with a fixed author, committer and date for each commit, so that the same files give the same SHA on each host. It stops when the SHA is not the frozen SHA of the corpus. Then it reads the repository at the URL of the dataset through a URL rewrite to the built folder, as for a private context repo. Nothing serves the URL (`https://fixtures.invalid/…`), so a fork needs no server and no copy. A change of a file of the corpus gives another SHA, and thus a new dataset version.
+
+**The baseline of `backstage-2` (2026-11-29).** The baseline of a new dataset version is the kept generation on it (ADR-069). It came in two replay runs, and the run folders are kept outside the checkout, in the eval runs folder of the host (`eval-runs/ctx-1754/`):
+
+1. **`run-backstage-v1-refresh`**, `backstage-1` with `--reuse-from` the CTX-1757 baseline: $0.0119 (217 calls reused, 25 sent). The CTX-1757 baseline ran 18 minutes before the cleanup of the earlier projection of the Backstage Workspace. The IDF of the plane search counts the chunk rows of the Workspace, so its searches counted the old rows too, and 15 of its questions now send changed Jev requests. A `rescore` of it with its own code gives the same 15 changed requests, so the change comes from the store, not from the code. The refreshed run gives the same holdout recall@5 (0.917) and an nDCG@10 of 0.898 against 0.905. Two plane answers changed (`backstage-multi-hop-20`, `backstage-cross-source-13`).
+2. **`run-backstage-v2-baseline`**, `backstage-2` with `--reuse-from` run 1: $0.0016 (238 calls reused, 33 sent). Each sent call is a call of a new question. Each of the 68 answers of the 34 old questions (two arms) has the scores of run 1. A `rescore` of it with no model call ($0) gives the same scores for each of the 78 answers. The hydrate cost $0: the stores held each embedding.
+
+| Question | Arm | recall@5 | nDCG@10 | traversal recall | Other |
+| --- | --- | ---: | ---: | ---: | --- |
+| `linear-label-issues` | old stack | 0.500 | 0.536 | 0.000 | |
+| | plane | 0.750 | 0.962 | 1.000 | |
+| `linear-sub-issue-parent` (holdout) | old stack | 0.000 | 0.185 | 0.000 | |
+| | plane | 1.000 | 0.544 | 1.000 | |
+| `linear-changed-after` | both | 1.000 | 1.000 | | PLAT-38 is out on both arms |
+| `linear-resend-design` | old stack | 1.000 | 0.877 | 1.000 | |
+| | plane | 1.000 | 0.920 | 1.000 | disagreements shown 1.000 |
+| `linear-case-copy` | both | 1.000 | 1.000 | | no arm shows the second copy |
+
+Check 9 is 1.000 on the plane, and check 1 is 0 on both arms. The old stack has no `HAS_LABEL` or `PART_OF` relation, so its `get_related` from the label or the sub-issue gives only the seed.
 
 ### Hill-climb by generations
 
@@ -91,7 +127,7 @@ The production reviews of the Falkor retrieval (CTX-1131, CTX-1114) found failur
 
 | Check | Value | Better |
 | --- | --- | --- |
-| 1. One hit for each source item (CTX-1132) | The share of the slots of the first page that hold a second copy of an item. A connector mirror names an item with a readable part, `--`, and the provider id, and the readable part can differ between copies. Thus an item of a mirror is its connector and the id of the last path segment with `--`. Another document, and a mirror path with no such segment (a GitHub issue), is its path. | Lower |
+| 1. One hit for each source item (CTX-1132) | The share of the slots of the first page that hold a second copy of an item. A connector mirror names an item with a readable part, `--`, and the provider id, and the readable part can differ between copies. Thus an item of a mirror is its connector and the id of the last path segment with `--`. Another document, and a mirror path with no such segment (a GitHub issue), is its path. The key folds the case of the path first (CTX-1754): two paths that differ only in case are one file on a checkout that ignores case. | Lower |
 | 2. No empty-snippet hits (CTX-1133) | The count of first-page hits whose snippet holds only headings: after the line of the title and the heading path, each line is a heading. | Lower |
 | 3. No bot comment as the best chunk (CTX-1140) | The share of the GitHub hits of the first page whose best chunk is a comment or a review of a bot: its last heading names a `(bot)` author, as the GitHub mirrors write it. The check reads issues too, not only pull requests: the v0 corpora mirror only issues, and their comments have the same bot problem. | Lower |
 | 4. No hubs (CTX-1135) | The share of the top-10 `get_related` slots (without the seeds) that hold a high-degree unit that is not gold for the question. A unit has a high degree when its links and claims are at least 10, and at or above the 99th percentile of the units of its corpus. The run reads the degree from the units of the frozen SHA in the old stack: both stacks hydrate the same files, so the degree is a fact of the corpus, the same for both arms. The run marks the high-degree results of each answer (`hubs`). | Lower |
@@ -99,6 +135,7 @@ The production reviews of the Falkor retrieval (CTX-1131, CTX-1114) found failur
 | 6. A weak result for a no-answer question (CTX-1164) | The AUC of the top score: the probability that the top score of a true hit (the first ref is gold) is above the top score of a `no-answer` question, with half for a tie. A search with no hit has the lowest score. 0.5 means that a client cannot use the score. The arms have scores of different scales (RRF and p(answers)), so a rank measure compares them. | Higher |
 | 7. Cold first call (CTX-1043) | The latency of the first search and of the first `get_related` of each arm. Before each of these four calls, the run waits until no call of the run has ended for 31 s, and it records that quiet time (`quietMs`) in the answer and in the manifest. 31 s is longer than the idle timeout of the Postgres pool (30 s), so the call opens its connections again, as after a quiet time in production. The caches of the stores stay warm (FalkorDB and ClickHouse keep their data in memory). In a replay, the model calls answer at once, so the value holds only the time of the stores. A run from before CTX-1518 has no quiet time, so check 7 has no value in its report. | Lower |
 | 8. Result size (CTX-1172) | The mean UTF-8 bytes of the TOON text of the first page, which a model reads. | Lower |
+| 9. Claim windows (CTX-1754) | The share of the expected claims of the questions (`claims`) that `get_related` shows as a stored claim with the same ends, predicate, `validFrom` and `validTo`. The old stack gives no claims, so it has no value. A plane answer with a failed or partial walk gives no claims, so it misses each expected claim. A run from before CTX-1754 kept no window, so its claims do not count. | Higher |
 
 "The first page" is the page of `search_knowledge` with its default limit (8 hits), without the cursor. The run makes it from the hits of the search with the page function of the tool (`searchKnowledgePage`), and keeps it in `answers.jsonl`. A run from before CTX-1518 has no page and no marked hubs, so checks 1 to 4 and 8 have no value in its report. `rescore` asks the stores again, so its report has them.
 
@@ -136,12 +173,22 @@ An eval run repeats only the hydrate and the retrieval (ADR-069 decision 3). `hy
 
 - Each corpus gets one Workspace in the eval org `knowledge-eval` (made-up ids), at the URL, the SHA and the root of the corpus. An org binds one repository to one Workspace, so each corpus has its own context repo. A second hydrate of the same SHA and root makes no model call. A new SHA, URL or root projects both stacks again.
 - The hydrate ends when each of its runs is complete, the old stack publishes the SHA with ready embeddings and a ready graph, and the plane serves the SHA.
-- The hydrate reads the context repo with no credential: the repository must have an http or https URL and be public (or be on a local Git server). Each Git process of the hydrate runs with no credential of the host: no global or system Git configuration (thus no credential helper), and an empty home folder (thus no `.netrc`).
+- The hydrate reads the context repo with no credential: the repository must have an http or https URL and be public (or be on a local Git server). Each Git process of the hydrate runs with no credential of the host: no global or system Git configuration (thus no credential helper), no Git configuration from the environment other than URL rewrites to a local folder, and an empty home folder (thus no `.netrc`). See "Private context repos" below.
 - `CLICKHOUSE_URL` is the writer user (`ctxpipe_writer`) for `hydrate`, as in the worker, and the reader user (`ctxpipe_reader`) for `run`, as in the backend.
 - The model calls are the embedding calls of the two writers, and a vision call for each image of the plane. They go through the recorder of the run, so the spend cap and the ZDR rule apply (see `run`). The recorder keeps no copy of them.
 - A failed step of a workflow, or a store of the old stack that the hydrate records as failed, stops the hydrate at once with its error. The workflows retry an outage for minutes, but in an eval a failure is almost always a setup error. Fix it, and run `hydrate` again: it continues from the stored state.
 
 It writes `targets.json` (the input of `run`) to `--out`, and `hydrate.json` (the spend, the calls that got the ZDR block, and the count of `failed` documents of the plane for each corpus) also when it fails. A `failed` document is a file that does not parse, a file type with no converter, or an image that the vision model could not read (ADR-067 decision 8): the plane serves the SHA without it. When the spend cap stopped a call, `hydrate` exits with 3 and writes no targets. Exit codes: 0 done, 1 a step or a store failed (or another error, for example a context repo URL that is not http or https), 2 bad setup, 3 the spend cap stopped a call.
+
+#### Private context repos
+
+The context repos of corpora-v0, corpora-v1, backstage-v0 and backstage-v1 are private. The hydrate reads a private repo by its URL in the dataset through a Git URL rewrite in the environment: `GIT_CONFIG_COUNT`, with `GIT_CONFIG_KEY_<n>` set to `url.<base>.insteadOf` and `GIT_CONFIG_VALUE_<n>` set to the URL of the dataset. `<base>` is the absolute path of a local copy of the repo. The hydrate keeps no other entry, so a rewrite cannot give a credential. A rewrite matches a prefix of the URL, so the hydrate refuses a context repo URL that is not in normal form (for example with a `..` segment). The Workspace keeps the URL of the dataset, so a new place of the copy does not project the stacks again.
+
+On the host of the factory, `factory eval knowledge:<command>` does it all (factory `machines/cli` README, "knowledge:&lt;command&gt;"). For the dataset of `--dataset`, it keeps a bare mirror of each private context repo in its cache folder, fetches a frozen SHA that the mirror does not hold with the GitHub token of the host, and gives the harness the rewrites to the mirrors. A fork that has a copy of a private context repo can give the same rewrite.
+
+#### After a reboot
+
+A reboot removes nothing that the evals need on the host of the factory: the mirrors are in the cache folder of the factory, not in `/tmp`, and nothing must run between two commands. Start the stores of the eval Workspaces (Postgres, FalkorDB, ClickHouse) as before, and run `factory eval knowledge:<command>`. A new clone of a context repo, a local Git server, or a new hydrate is not necessary.
 
 ### Run
 
@@ -179,7 +226,8 @@ Write each run folder outside the checkout, as in these examples. The folder hol
   - Each model request of the run that is the same as a recorded request of the folder gets the recorded answer, and sends no call. "The same" is the arm, the question, the kind of call and the request body with no `provider` block, as for `rescore`.
   - Only a new request goes out live, under the spend cap. Thus the scores move only where the code of the candidate changed a request. The noise of the embedding endpoint and of Jev on an unchanged request is gone, and a candidate costs cents.
   - The run uses the query time of the folder, because the requests hold it. With `--baseline-from` too, both folders must have the same query time.
-  - The run refuses the folder (exit 2) before any call when its dataset version, the snapshot of a corpus, or the labels of a question of the run differ.
+  - The run refuses the folder (exit 2) before any call when the snapshot of a corpus or the labels of a question differ, for a corpus or a question that both hold.
+  - The folder can be of an earlier dataset version (CTX-1754). A question or a corpus that the folder does not hold has no recorded call, so it goes out live. Thus a new version that adds questions gets its baseline at the cost of the new questions only. `--baseline-from` still needs the same version.
   - The mode of the run is `reuse`. A reused call answers at once, so the run gives no latency: the latency guards come only from a live run without the option. The report gives the count of reused calls and of new calls. The cost of each question counts the reused calls at their cost when they were made.
   - The new folder holds each call of the run, so a `rescore` of it replays.
 - `--kept` is the report of the last kept run. The report then compares the plane with it for each split and category, gives its guards against the kept guards, and gives the change of each question.
@@ -351,7 +399,7 @@ factory eval knowledge:latency --repo CTXPIPE-CHECKOUT --out "$TMPDIR/knowledge-
 bun --env-file=.env.local evals/knowledge/cli.ts latency --out "$TMPDIR/knowledge-latency" [--runs 50] [--cap-usd 2]
 ```
 
-The time budget of a plane search (`timeBudgetMs`) must fit the latency of its model calls. This command measures them for a decision on the budget. It sends one fixed public question, and one call at a time, so that each latency is the latency of one request. The Jev measure goes through the real client: a Jev call with no answer after 700 ms sends a second copy of its request, as in production ([CTX-1590](https://linear.app/ctxpipe/issue/CTX-1590)). Each call goes only to a ZDR endpoint of a provider of the allowlist (ADR-068 decision 7, ADR-070). It measures only the endpoints of the allowed providers.
+The time budget of a plane search (`timeBudgetMs`) must fit the latency of its model calls. This command measures them for a decision on the budget. It sends one fixed public question, and one call at a time, so that each latency is the latency of one request. The decision-model measure goes through the real client, with the decision model of the settings (Jev on OpenRouter by default): a decision call with no answer after 700 ms sends a second copy of its request, as in production ([CTX-1590](https://linear.app/ctxpipe/issue/CTX-1590)). Each call to OpenRouter goes only to a ZDR endpoint of a provider of the allowlist (ADR-068 decision 7, ADR-070), and it measures only the endpoints of the allowed providers. A call to another decision provider (OpenAI or Gemini) gets no OpenRouter routing.
 
 | Measure | What it sends |
 | --- | --- |
@@ -359,7 +407,7 @@ The time budget of a plane search (`timeBudgetMs`) must fit the latency of its m
 | Plane query embedding, production request | The query embedding of the real client (`embedQuery`), with no pin, as production sends it: sorted by latency, in one attempt. |
 | Plane query embedding, pinned | The same request, pinned to one ZDR endpoint tag of the model (no fallback, one attempt), for each ZDR endpoint. The pin is for the measurement only: production pins no provider. |
 | Query embedding, other model | Each other text embedding model with a ZDR endpoint, with no pin, and pinned to each of its ZDR endpoints. |
-| Jev, layer judge | The request of the layer judge with 10 made-up candidates (at most 30 calls). |
+| Decision model, layer judge | The request of the layer judge with 10 made-up candidates (at most 30 calls), to the decision model of the settings. |
 
 It writes `latency.md` (for each measure: the calls, the errors, p50, p95, the maximum, the price of 1M input tokens, and the providers that answered) and `latency.json` (each sample) to `--out`. The default spend cap is $2. Exit codes: 0 done, 3 the spend cap stopped a call.
 
@@ -410,6 +458,6 @@ Then come the change of each question against the kept run, the errors, and the 
 
 ## Proof
 
-`src/knowledge-reader/knowledge-eval-hydrate.integration.test.ts` hydrates a small context repo (real Git over HTTP) into real Postgres, FalkorDB and ClickHouse with `hydrate`, and `run` answers its question on both arms. It checks the ZDR block on each embedding call, a second hydrate with no model call, a new projection when the root changes, the exit code of the spend cap, and the stop at a failed step or a failed store of the old stack. `src/knowledge-reader/knowledge-eval.integration.test.ts` writes the example Workspace to real Postgres, FalkorDB and ClickHouse. It runs the 12 example questions through both arms with fixed model answers (msw), and it checks a small expected report. It then scores a new `keepAt` again from the recorded calls with no model request, it stops a run at the spend cap, and it refuses a Workspace that does not serve the frozen SHA or the root of the corpus on both stacks. `src/knowledge-reader/knowledge-eval.test.ts` checks the dataset rules, the metrics, the panel majority (also the no-answer check) and the stop of the panel at the spend cap. `src/knowledge-reader/knowledge-eval-checks.test.ts` gives each regression check a small result with its defect, which the check shows, and the same result without the defect, which the check passes. The integration test also checks that a live run and a rescore give each check for both arms. `src/knowledge-reader/knowledge-eval-hubs.integration.test.ts` checks the high-degree units of check 4 in real Postgres. `src/knowledge-reader/knowledge-eval-draft.test.ts` checks the picks of each category, the checks of a draft (the gold, the handles, the keyword leak and its second call), the splits, the scrub, the provider block and the spend cap of the drafter.
+`src/knowledge-reader/knowledge-eval-hydrate.integration.test.ts` hydrates a small context repo (real Git over HTTP) into real Postgres, FalkorDB and ClickHouse with `hydrate`, and `run` answers its question on both arms. It checks the ZDR block on each embedding call, a second hydrate with no model call, a read through a URL rewrite of the environment to a local copy (and that the hydrate drops each other Git setting of the environment), a new projection when the root changes, the exit code of the spend cap, and the stop at a failed step or a failed store of the old stack. `src/knowledge-reader/knowledge-eval.integration.test.ts` writes the example Workspace to real Postgres, FalkorDB and ClickHouse. It runs the 12 example questions through both arms with fixed model answers (msw), and it checks a small expected report. It then scores a new `keepAt` again from the recorded calls with no model request, it stops a run at the spend cap, and it refuses a Workspace that does not serve the frozen SHA or the root of the corpus on both stacks. `src/knowledge-reader/knowledge-eval.test.ts` checks the dataset rules, the metrics, the panel majority (also the no-answer check) and the stop of the panel at the spend cap. `src/knowledge-reader/knowledge-eval-checks.test.ts` gives each regression check a small result with its defect, which the check shows, and the same result without the defect, which the check passes. The integration test also checks that a live run and a rescore give each check for both arms. `src/knowledge-reader/knowledge-eval-hubs.integration.test.ts` checks the high-degree units of check 4 in real Postgres. `src/knowledge-reader/knowledge-eval-draft.test.ts` checks the picks of each category, the checks of a draft (the gold, the handles, the keyword leak and its second call), the splits, the scrub, the provider block and the spend cap of the drafter.
 
 `src/knowledge-reader/knowledge-corpus.test.ts` runs the corpus steps with real Git (`file://` remotes) and msw for the GitHub API and a Zulip server: the source files, the issues and pull requests as they were at the cut-off date with the edit flags, the chat in the context repo, and the pseudonyms across the GitHub files and the chat. `src/knowledge-reader/knowledge-zulip-chat.test.ts` checks the chat slice of each channel, the web-public narrow and the page size of each request, the refusal of a reply that is not a list of messages, the pseudonyms with no name, user id or email address in a file or the manifest, and the text, topic and channel of each message at the cut-off date.

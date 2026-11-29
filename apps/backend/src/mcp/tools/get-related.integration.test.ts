@@ -239,7 +239,8 @@ describe("get_related through the MCP client on live Postgres and FalkorDB", () 
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     if (!process.env.GRAPH_DB_URI) throw new Error("GRAPH_DB_URI is required")
-    vi.stubEnv("MODEL_PROVIDER", "openai-like")
+    // A gateway in front of OpenRouter: the route of hosted.
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     vi.stubEnv("MODEL_PROVIDER_URL", "https://search-model.test/v1")
     modelServer.listen({ onUnhandledFrame: "bypass" })

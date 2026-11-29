@@ -20,7 +20,7 @@ import statistics
 import subprocess
 from pathlib import Path
 
-from record import task_config, tree_hash
+from record import PANEL_GRADERS, task_config, tree_hash
 
 BENCH = Path(__file__).resolve().parent
 REPO = BENCH.parents[3]
@@ -168,12 +168,17 @@ def smoke_verdict(report, verdict):
 
 
 def pick_smoke(folder, tier):
-    """The smoke list from a baseline run: the dev tasks whose CTX score is in the 30-70% band, nearest to 50% first."""
+    """The smoke list from a baseline run: the dev tasks whose CTX score is in the 30-70% band, nearest to 50% first.
+
+    A claims task (T3, T4) is not in the list: its reward needs the judge
+    panel, which the smoke tier does not have.
+    """
     report = json.loads((folder / "report.json").read_text())
+    tasks_dir = Path(json.loads((folder / "invocation.json").read_text())["tasksDir"])
     scores = {}
     for group in report["groups"]:
         for run in group.get("runs", []):
-            if run["arm"] == "ctx":
+            if run["arm"] == "ctx" and task_config(tasks_dir / run["task"])["metadata"].get("grader") not in PANEL_GRADERS:
                 scores.setdefault(run["task"], []).append(run["score"])
     band = sorted((abs(statistics.fmean(s) - 0.5), t) for t, s in scores.items() if 0.3 <= statistics.fmean(s) <= 0.7)
     return sorted(t for _, t in band[: tier["size"]])

@@ -9,10 +9,11 @@ import {
 } from "../../src/retrieval/jev/disagreement.js"
 
 /*
- * The model calls of an eval run: Jev, the embedding endpoints of both
- * stacks, and the chat calls (the judge panel and the vision model). They all
- * go to the model provider
- * (`MODEL_PROVIDER_URL`). The run puts this recorder in front of `fetch`, so
+ * The model calls of an eval run: the decision model (Jev by default), the
+ * embedding endpoints of both stacks, and the chat calls (the judge panel and
+ * the vision model). They go to the model provider (`MODEL_PROVIDER_URL`);
+ * a decision call can also go to another provider (`DECISION_MODEL_URL`).
+ * The run puts this recorder in front of `fetch`, so
  * the readers stay as they are. The recorder:
  * - keeps each Jev and embedding request and its raw answer, so that a later
  *   run can replay them with no new call (`rescore`);
@@ -104,6 +105,13 @@ const EMBEDDING_USD_PER_BYTE = 0.5 / 1_000_000
 
 /** The worst-case cost of one call of `kind` with the request `body`. */
 function reservationOf(kind: CallKind, body: string): number {
+  // A decision call costs at most its input tokens at the decision price,
+  // and each token holds at least one byte of the body.
+  if (kind === "jev")
+    return Math.max(
+      RESERVED_COST_USD.jev,
+      Buffer.byteLength(body, "utf8") * DECISION_USD_PER_INPUT_TOKEN,
+    )
   if (kind !== "embedding") return RESERVED_COST_USD[kind]
   const input = z
     .object({ input: z.union([z.string(), z.array(z.string())]) })
@@ -133,15 +141,23 @@ const emptyCounts = (): CallCounts => ({
 })
 
 /**
+ * True for the path of a decision call: OpenRouter `/api/alpha/decisions`,
+ * OpenAI `/v1/decisions`. A decision call can go to its own provider
+ * (`DECISION_MODEL_URL`), so the recorder takes it from any origin.
+ */
+const isDecisionPath = (path: string) => path.endsWith("/decisions")
+
+/**
  * The kind of a call to the origin of the model provider, from its path
- * and its body. A chat call of the vision client (`readImage`) names its JSON schema
+ * and its body. A chat call of the vision client (`readImage`) sends an
+ * image (`image_url`); before CTX-1733 it also named its JSON schema
  * `image_reading`.
  */
 function kindOf(path: string, body: string): CallKind | null {
-  if (path.endsWith("/alpha/decisions")) return "jev"
+  if (isDecisionPath(path)) return "jev"
   if (path.endsWith("/embeddings")) return "embedding"
   if (path.endsWith("/chat/completions"))
-    return body.includes('"name":"image_reading"') ? "vision" : "chat"
+    return body.includes('"image_url"') ? "vision" : "chat"
   return null
 }
 
@@ -150,15 +166,30 @@ function kindOf(path: string, body: string): CallKind | null {
  * (ZDR, data collection, the provider allowlist, the sort): it does not
  * change the answer of the model. Thus the key leaves it out, and a
  * recording from before a change of the routing still replays (CTX-1450
- * added `only`). `body` is the parsed JSON body, or the text of a body that
- * is not JSON.
+ * added `only`). The order of the fields does not change the key either.
+ * `body` is the parsed JSON body, or the text of a body that is not JSON.
  */
 function replayKeyOf(kind: CallKind, body: unknown): string {
   const answerFields =
     body && typeof body === "object" && !Array.isArray(body)
-      ? JSON.stringify({ ...body, provider: undefined })
+      ? sortedJson({ ...body, provider: undefined })
       : String(body)
   return createHash("sha256").update(`${kind}\n${answerFields}`).digest("hex")
+}
+
+/**
+ * JSON text with the keys of each object in order. The adapters of TanStack
+ * AI (CTX-1733) write the fields of a request in another order than the
+ * clients before them, so a recording keeps its key across that change.
+ */
+function sortedJson(value: unknown): string {
+  return JSON.stringify(value, (_, item: unknown) =>
+    item && typeof item === "object" && !Array.isArray(item)
+      ? Object.fromEntries(
+          Object.entries(item).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+        )
+      : item,
+  )
 }
 
 const unavailable = (reason: string) =>
@@ -172,13 +203,47 @@ const parseOr = (text: string, fallback: unknown): unknown => {
   }
 }
 
-/** The number of questions of a Jev request body. */
+/**
+ * The number of questions of a decision request body: a record of questions
+ * (OpenRouter) or a list (OpenAI).
+ */
 const questionsOf = (body: string): number =>
   Object.keys(
     z
-      .object({ questions: z.record(z.string(), z.unknown()) })
+      .object({
+        questions: z.union([
+          z.array(z.unknown()),
+          z.record(z.string(), z.unknown()),
+        ]),
+      })
       .safeParse(parseOr(body, {})).data?.questions ?? {},
   ).length
+
+/**
+ * The price of the OpenAI and the Gemini decision models for each input
+ * token ($0.10 for each million, no charge for output; read 2026-11-26 and
+ * 2026-11-28). Their answers report tokens but no cost. Jev costs less
+ * ($0.042), so the reservation of a decision call also holds for Jev.
+ */
+const DECISION_USD_PER_INPUT_TOKEN = 0.1 / 1_000_000
+
+/**
+ * The cost of a decision answer from its input tokens, when it has them.
+ * OpenAI reports `input_tokens`, Gemini `total_input_tokens`.
+ */
+function decisionTokenCost(usage: unknown): number | undefined {
+  const tokens = z
+    .union([
+      z.object({ input_tokens: z.number() }).transform((u) => u.input_tokens),
+      z
+        .object({ total_input_tokens: z.number() })
+        .transform((u) => u.total_input_tokens),
+    ])
+    .safeParse(usage).data
+  return tokens === undefined
+    ? undefined
+    : tokens * DECISION_USD_PER_INPUT_TOKEN
+}
 
 /**
  * The content keys of each question of a Jev request: the lines of the
@@ -188,7 +253,8 @@ const questionsOf = (body: string): number =>
  * items has the same key in another batch and under other numbers. A
  * symmetric pair fact of the disagreement step (`SYMMETRIC_FACTS`) has a
  * second key, with the two items in the other order. Null for a body that
- * is not a Jev request.
+ * is not a Jev request: an OpenAI decision request (`input` and a list of
+ * questions) has no content keys, so a replay composes no answer for it.
  */
 function contentKeysOf(body: unknown): Map<string, string[]> | null {
   const request = z
@@ -413,7 +479,8 @@ export class ModelCalls {
     owner: Owner,
   ): Promise<Response> {
     const url = new URL(request.url)
-    if (url.origin !== this.origin) return next(request)
+    if (url.origin !== this.origin && !isDecisionPath(url.pathname))
+      return next(request)
     const body = await request.clone().text()
     const kind = kindOf(url.pathname, body)
     if (!kind) return next(request)
@@ -472,9 +539,10 @@ export class ModelCalls {
       if (copies.inFlight === 0) this.copies.delete(copiesKey)
     }
     const latencyMs = performance.now() - started
-    const known = gatewayCost(
-      answerSchema.safeParse(parseOr(text, {})).data?.usage,
-    )
+    const usage = answerSchema.safeParse(parseOr(text, {})).data?.usage
+    const known =
+      gatewayCost(usage) ??
+      (kind === "jev" ? decisionTokenCost(usage) : undefined)
     const costUsd = known ?? reserved
     copies.answeredUsd = costUsd
     this.spentUsd += costUsd
