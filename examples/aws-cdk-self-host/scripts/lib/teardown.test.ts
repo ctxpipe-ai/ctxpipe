@@ -319,6 +319,20 @@ describe("teardown of the knowledge store leftovers", () => {
     expect(listed.sort()).toEqual([stackId("E2E", 1), stackId("E2E", 2)])
   })
 
+  test("without the history, the inventory holds only the resources that the stacks list now", async () => {
+    const inventory = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+      { history: false },
+    )
+
+    expect(inventory.volumeIds.sort()).toEqual(["vol-live", "vol-old"])
+    expect(inventory.bucketNames.sort()).toEqual([
+      "e2e-coldbucket-live",
+      "e2e-coldbucket-old",
+    ])
+  })
+
   test("deletes the snapshots of the stack's volumes after they complete, and no other snapshot", async () => {
     snapshots = [
       { id: "snap-live", volume: "vol-live", states: ["pending", "completed"] },

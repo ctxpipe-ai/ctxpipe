@@ -69,11 +69,7 @@ import {
   chatTurn,
   mcpCall,
 } from "./lib/release/product"
-import {
-  deleteRecordsUnder,
-  deleteRunLogGroups,
-  sweep,
-} from "./lib/release/sweep"
+import { deleteRecordsUnder, sweep } from "./lib/release/sweep"
 import { runSmoke, waitForStatus } from "./lib/smoke"
 import { stackInventory } from "./lib/stack"
 
@@ -392,10 +388,6 @@ async function main(): Promise<void> {
         await cleanUp("delete run DNS records", () =>
           deleteRecordsUnder(route53, options.zoneId, domainName),
         )
-        // A rollback keeps log groups that the stack no longer lists.
-        await cleanUp("delete run log groups", () =>
-          deleteRunLogGroups(logs, stackName, startedAt),
-        )
         await cleanUp("delete run secrets and identities", async () => {
           if (secretArn) await deleteDecisionKeySecret(secrets, secretArn)
           for (const address of [owner.email, newcomer.email])
@@ -416,8 +408,6 @@ async function main(): Promise<void> {
           }
           const target = {
             tag,
-            stackName,
-            since: startedAt,
             inventory: await stackInventory(cfn, stackName),
             // The stack makes the SES identity of its hosted zone
             // (`ses.Identity.publicHostedZone` in the secrets construct).
@@ -590,7 +580,9 @@ async function main(): Promise<void> {
     })
 
     const before = await phase(`upgrade to ${toVersion}`, async () => {
-      const inventory = await stackInventory(cfn, stackName)
+      // Only the live resources: a resource that the upgrade replaced or
+      // deleted then has no id in the inventory after it.
+      const inventory = await stackInventory(cfn, stackName, { history: false })
       upgradeApp(appDir, toVersion)
       const since = new Date()
       try {
@@ -608,7 +600,7 @@ async function main(): Promise<void> {
     })
 
     await check("stateful resources kept", async () => {
-      const after = await stackInventory(cfn, stackName)
+      const after = await stackInventory(cfn, stackName, { history: false })
       const lost = (
         [
           "rdsClusterIds",

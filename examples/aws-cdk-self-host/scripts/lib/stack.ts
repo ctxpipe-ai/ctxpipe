@@ -16,7 +16,9 @@ import {
  * rollback of an update keeps the retained resources of that update (the
  * cold-parts bucket, a log group) and the snapshot of its volume, and the
  * stack no longer lists them. Each delete of the teardown accepts a
- * resource that is already gone.
+ * resource that is already gone. With `history: false`, the inventory holds
+ * only the resources that the stacks list now, for example to see that an
+ * update replaced or deleted a resource.
  */
 const resourceTypes = {
   efsIds: "AWS::EFS::FileSystem",
@@ -40,6 +42,7 @@ export type StackInventory = { [K in keyof typeof resourceTypes]: string[] } & {
 export async function stackInventory(
   cfn: CloudFormationClient,
   stackName: string,
+  { history = true }: { history?: boolean } = {},
 ): Promise<StackInventory> {
   const stacks: { id: string; live: boolean }[] = []
   let nextToken: string | undefined
@@ -65,13 +68,14 @@ export async function stackInventory(
     else add(type, id)
   }
   for (const stack of stacks) {
-    for await (const page of paginateDescribeStackEvents(
-      { client: cfn },
-      { StackName: stack.id },
-    ))
-      for (const event of page.StackEvents ?? [])
-        if (event.PhysicalResourceId && event.ResourceType)
-          addResource(event.ResourceType, event.PhysicalResourceId)
+    if (history)
+      for await (const page of paginateDescribeStackEvents(
+        { client: cfn },
+        { StackName: stack.id },
+      ))
+        for (const event of page.StackEvents ?? [])
+          if (event.PhysicalResourceId && event.ResourceType)
+            addResource(event.ResourceType, event.PhysicalResourceId)
     let token: string | undefined
     do {
       // A deleted stack is found only by its id, not by its name.

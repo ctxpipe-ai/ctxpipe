@@ -4,7 +4,6 @@ import {
 } from "@aws-sdk/client-cloudformation"
 import {
   type CloudWatchLogsClient,
-  DeleteLogGroupCommand,
   paginateDescribeLogGroups,
 } from "@aws-sdk/client-cloudwatch-logs"
 import {
@@ -28,6 +27,7 @@ import {
 } from "@aws-sdk/client-neptune"
 import {
   type RDSClient,
+  paginateDescribeDBClusterAutomatedBackups,
   paginateDescribeDBClusterSnapshots,
   paginateDescribeDBClusters,
 } from "@aws-sdk/client-rds"
@@ -76,9 +76,6 @@ type SweepClients = {
 
 type SweepTarget = {
   tag: { key: string; value: string }
-  stackName: string
-  /** The start of the run (see `runLogGroups`). */
-  since: Date
   inventory: StackInventory
   /** The SES identities of the run: the test addresses and the zone's domain. */
   identities: string[]
@@ -251,6 +248,20 @@ export async function sweep(
         left.push(`${label} snapshot: ${snapshot.DBClusterSnapshotIdentifier}`)
   }
 
+  // A retained automated backup of an Aurora cluster stays after the
+  // delete of the cluster. Neptune keeps no automated backup.
+  for (const backup of await all(
+    paginateDescribeDBClusterAutomatedBackups(rds, {}),
+    (page) => page.DBClusterAutomatedBackups,
+  ))
+    if (
+      inventory.rdsClusterIds.includes(backup.DBClusterIdentifier ?? "") ||
+      runTagged(backup)
+    )
+      left.push(
+        `Aurora automated backup: ${backup.DBClusterIdentifier} (${backup.Status})`,
+      )
+
   for (const bucket of inventory.bucketNames) {
     try {
       await clients.s3.send(new HeadBucketCommand({ Bucket: bucket }))
@@ -289,12 +300,17 @@ export async function sweep(
       if (errorName(error) !== "NotFoundException") throw error
     }
   }
-  for (const name of await runLogGroups(
-    clients.logs,
-    target.stackName,
-    target.since,
-  ))
-    left.push(`Log group: ${name}`)
+  // The inventory names each log group of the stacks: the ones of the
+  // stack, and the log group of each Lambda function that a stack had.
+  for (const name of inventory.logGroupNames)
+    for (const group of await all(
+      paginateDescribeLogGroups(
+        { client: clients.logs },
+        { logGroupNamePrefix: name },
+      ),
+      (page) => page.logGroups,
+    ))
+      if (group.logGroupName === name) left.push(`Log group: ${name}`)
   for (const record of await runRecords(
     clients.route53,
     target.zone.id,
@@ -302,52 +318,6 @@ export async function sweep(
   ))
     left.push(`DNS record: ${record.Name} ${record.Type}`)
   return left
-}
-
-/**
- * The log groups of the run, also the ones that its stack no longer lists:
- * a rollback keeps the log groups of the update (a CDK log group is
- * retained), and the log group of each Lambda function that it deletes.
- * CloudFormation names a log group of the stack `<stack name>-<id>-<suffix>`.
- * Lambda names the log group of a function `/aws/lambda/<function name>`,
- * and the name of a function starts with the first 25 characters of the
- * stack name. Each run that starts in the same 10 minutes has those 25
- * characters, so a Lambda log group counts only when the run made it.
- */
-async function runLogGroups(
-  logs: CloudWatchLogsClient,
-  stackName: string,
-  since: Date,
-): Promise<string[]> {
-  const names: string[] = []
-  for (const [prefix, from] of [
-    [`${stackName}-`, 0],
-    [`/aws/lambda/${stackName.slice(0, 25)}-`, since.getTime()],
-  ] as const)
-    for (const group of await all(
-      paginateDescribeLogGroups(
-        { client: logs },
-        { logGroupNamePrefix: prefix },
-      ),
-      (page) => page.logGroups,
-    ))
-      if (group.logGroupName && (group.creationTime ?? 0) >= from)
-        names.push(group.logGroupName)
-  return names
-}
-
-/** Deletes each log group of the run (see `runLogGroups`). */
-export async function deleteRunLogGroups(
-  logs: CloudWatchLogsClient,
-  stackName: string,
-  since: Date,
-): Promise<void> {
-  for (const logGroupName of await runLogGroups(logs, stackName, since))
-    await logs
-      .send(new DeleteLogGroupCommand({ logGroupName }))
-      .catch((error) => {
-        if (errorName(error) !== "ResourceNotFoundException") throw error
-      })
 }
 
 /** Each record of the hosted zone (Route53 has no paginator for them). */
