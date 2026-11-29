@@ -40,7 +40,8 @@ type Account = {
   addresses: { id: string; run: string }[]
   interfaces: { id: string; vpc: string }[]
   fileSystems: { id: string; run: string }[]
-  clusterSnapshots: { id: string; cluster: string }[]
+  /** `run`: the tag value of the snapshot, when it has the tag. */
+  clusterSnapshots: { id: string; cluster: string; run?: string }[]
   buckets: string[]
   secrets: { name: string; run: string }[]
   identities: string[]
@@ -182,7 +183,7 @@ const server = setupFetchMocks(
         ? `<DBClusterSnapshots>${account.clusterSnapshots
             .map(
               (s) =>
-                `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${s.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${s.cluster}</DBClusterIdentifier></DBClusterSnapshot>`,
+                `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${s.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${s.cluster}</DBClusterIdentifier>${s.run ? `<TagList><Tag><Key>${tag.key}</Key><Value>${s.run}</Value></Tag></TagList>` : ""}</DBClusterSnapshot>`,
             )
             .join("")}</DBClusterSnapshots>`
         : "<DBClusters/>"
@@ -339,6 +340,9 @@ describe("the leftover sweep", () => {
       clusterSnapshots: [
         { id: "aurora-final", cluster: "aurora-run" },
         { id: "aurora-other", cluster: "aurora-other" },
+        // A snapshot of the run whose cluster is not in the inventory.
+        { id: "aurora-tagged", cluster: "aurora-lost", run: "r1" },
+        { id: "aurora-other-run", cluster: "aurora-lost-2", run: "r2" },
       ],
       buckets: ["cold-run", "cold-other"],
       secrets: [
@@ -361,6 +365,7 @@ describe("the leftover sweep", () => {
         "Network interface: eni-run (available)",
         "EFS: fs-run (available)",
         "Aurora snapshot: aurora-final",
+        "Aurora snapshot: aurora-tagged",
         // Neptune reads the same fake RDS API, so the Aurora snapshot is not
         // a Neptune snapshot: the inventory has no Neptune cluster.
         "S3 bucket: cold-run",

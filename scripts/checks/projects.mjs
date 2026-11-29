@@ -521,6 +521,7 @@ const definitions = () => [
       "packages/aws-cdk/src/**",
       "apps/**",
       "shared/**",
+      "scripts/chat-sandbox/**",
       ".dockerignore",
       "tsconfig.json",
       "patches/**",

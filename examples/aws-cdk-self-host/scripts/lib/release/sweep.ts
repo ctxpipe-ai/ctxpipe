@@ -183,6 +183,14 @@ export async function sweep(
     )
       left.push(`EFS: ${fs.FileSystemId} (${fs.LifeCycleState})`)
 
+  // Aurora lists the tags of a cluster and a snapshot; Neptune does not.
+  const runTagged = (item: object) =>
+    "TagList" in item &&
+    Array.isArray(item.TagList) &&
+    item.TagList.some(
+      (t: { Key?: string; Value?: string }) =>
+        t.Key === tag.key && t.Value === tag.value,
+    )
   const rds = { client: clients.rds }
   const neptune = { client: clients.neptune }
   for (const [label, clusters, snaps, ids] of [
@@ -209,12 +217,15 @@ export async function sweep(
     ],
   ] as const) {
     for (const cluster of await clusters())
-      if (ids.includes(cluster.DBClusterIdentifier ?? ""))
+      if (ids.includes(cluster.DBClusterIdentifier ?? "") || runTagged(cluster))
         left.push(
           `${label} cluster: ${cluster.DBClusterIdentifier} (${cluster.Status})`,
         )
     for (const snapshot of await snaps())
-      if (ids.includes(snapshot.DBClusterIdentifier ?? ""))
+      if (
+        ids.includes(snapshot.DBClusterIdentifier ?? "") ||
+        runTagged(snapshot)
+      )
         left.push(`${label} snapshot: ${snapshot.DBClusterSnapshotIdentifier}`)
   }
 

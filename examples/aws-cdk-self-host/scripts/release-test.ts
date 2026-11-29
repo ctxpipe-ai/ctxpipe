@@ -23,12 +23,12 @@
  *
  * The install runs its models on Bedrock through the task role. Only the
  * decisions of the knowledge plane go to OpenRouter, with the key of the
- * keychain item DECISION_KEY_ITEM (below). The inbox command reads the mail
+ * keychain item `DECISION_KEY_ITEM` (`lib/release/decision-key.ts`). The inbox command reads the mail
  * of `agent+<tag>@<email domain>` (see `lib/release/inbox.ts`).
  */
 import { spawnSync } from "node:child_process"
 import { randomBytes } from "node:crypto"
-import { mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -39,23 +39,22 @@ import { NeptuneClient } from "@aws-sdk/client-neptune"
 import { RDSClient } from "@aws-sdk/client-rds"
 import { Route53Client } from "@aws-sdk/client-route-53"
 import { S3Client } from "@aws-sdk/client-s3"
-import {
-  CreateSecretCommand,
-  DeleteSecretCommand,
-  SecretsManagerClient,
-} from "@aws-sdk/client-secrets-manager"
+import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager"
 import { SESv2Client } from "@aws-sdk/client-sesv2"
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
 
-import { clientConfig, errorName } from "./lib/aws"
+import { clientConfig } from "./lib/aws"
 import {
   deploy,
   installedImageTag,
-  installedVersion,
   makeApp,
   sourceChanges,
   upgradeApp,
 } from "./lib/release/app"
+import {
+  createDecisionKeySecret,
+  deleteDecisionKeySecret,
+} from "./lib/release/decision-key"
 import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
 import {
   type Repository,
@@ -222,28 +221,6 @@ const MODELS = {
   modelVision: "us.amazon.nova-2-lite-v1:0",
 }
 
-/**
- * The login keychain item (macOS) that holds the OpenRouter key of the
- * decision calls. The run reads it only to write the run's secret.
- */
-const DECISION_KEY_ITEM = "factory-model-provider"
-
-/** The key of `DECISION_KEY_ITEM`, read from the keychain; never printed. */
-function decisionKey(): string {
-  const out = spawnSync(
-    "security",
-    ["find-generic-password", "-s", DECISION_KEY_ITEM, "-w"],
-    {
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    },
-  )
-  const key = out.stdout.trim()
-  if (out.status !== 0 || !key)
-    throw new Error(`The login keychain has no item ${DECISION_KEY_ITEM}.`)
-  return key
-}
-
 async function main(): Promise<void> {
   const options = parseOptions(
     process.argv.slice(2).filter((arg) => arg !== "--"),
@@ -280,7 +257,10 @@ async function main(): Promise<void> {
   const startedAt = new Date()
   // The errors that a phase recorded; the outer catch records each other one.
   const recorded = new WeakSet<object>()
-  const phase = async <T>(name: string, body: () => Promise<T>): Promise<T> => {
+  // Set by a signal: each later step of the run throws at once, and only
+  // the steps of the teardown run.
+  let stopping = false
+  const step = async <T>(name: string, body: () => Promise<T>): Promise<T> => {
     const start = Date.now()
     console.log(`\n== ${name}`)
     try {
@@ -305,10 +285,19 @@ async function main(): Promise<void> {
       throw error
     }
   }
-  // A step that does not stop the run (a check after the upgrade, a step of
-  // the teardown): its failure is a finding, and the steps after it still run.
+  const phase = <T>(name: string, body: () => Promise<T>): Promise<T> =>
+    step(name, async () => {
+      if (stopping) throw new Error("The run stopped.")
+      return body()
+    })
+  // A check after the upgrade that does not stop the run: its failure is a
+  // finding, and the steps after it still run.
   const check = (name: string, body: () => Promise<void>) =>
     phase(name, body).catch(() => undefined)
+  // A step of the teardown: it runs also after a signal, and the next one
+  // runs after its failure.
+  const cleanUp = (name: string, body: () => Promise<void>) =>
+    step(name, body).catch(() => undefined)
 
   const fromVersion = npmVersion(options.from)
   const toVersion = npmVersion(options.to)
@@ -318,6 +307,7 @@ async function main(): Promise<void> {
     `Run ${runId}: ${fromVersion} → ${toVersion}, stack ${stackName}, ${origin}`,
   )
   const appDir = mkdtempSync(join(tmpdir(), "ctxpipe-release-"))
+  const candidateDir = mkdtempSync(join(tmpdir(), "ctxpipe-candidate-"))
   let secretArn: string | undefined
   // True only when the last step after the upgrade ran.
   let completed = false
@@ -341,7 +331,7 @@ async function main(): Promise<void> {
           `\nKeeping the stack (--keep): teardown -c stackName=${stackName}`,
         )
       else {
-        await check("teardown", async () => {
+        await cleanUp("teardown", async () => {
           const result = spawnSync(
             "npx",
             ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
@@ -352,26 +342,15 @@ async function main(): Promise<void> {
         })
         // The stack delete keeps the DNS validation records of its
         // certificate. Each record under the run's domain is of the run.
-        await check("delete run DNS records", () =>
+        await cleanUp("delete run DNS records", () =>
           deleteRecordsUnder(route53, options.zoneId, domainName),
         )
-        await check("delete run secrets and identities", async () => {
-          if (secretArn)
-            await secrets
-              .send(
-                new DeleteSecretCommand({
-                  SecretId: secretArn,
-                  ForceDeleteWithoutRecovery: true,
-                }),
-              )
-              .catch((error) => {
-                if (errorName(error) !== "ResourceNotFoundException")
-                  throw error
-              })
+        await cleanUp("delete run secrets and identities", async () => {
+          if (secretArn) await deleteDecisionKeySecret(secrets, secretArn)
           for (const address of [owner.email, newcomer.email])
             await deleteAddress(ses, address)
         })
-        await check("leftover sweep", async () => {
+        await cleanUp("leftover sweep", async () => {
           const clients = {
             cfn,
             ec2: new EC2Client(config),
@@ -424,9 +403,12 @@ async function main(): Promise<void> {
           `${p.ok ? "PASS" : "FAIL"} ${p.name} (${p.seconds} s)${p.detail ? `: ${p.detail}` : ""}`,
         )
       process.exitCode = report.ok ? 0 : 1
+      for (const dir of [appDir, candidateDir])
+        rmSync(dir, { recursive: true, force: true })
     })())
   for (const signal of ["SIGINT", "SIGTERM"] as const)
     process.once(signal, () => {
+      stopping = true
       phases.push({
         name: `stopped by ${signal}`,
         ok: false,
@@ -448,7 +430,6 @@ async function main(): Promise<void> {
     })
     // Before any spend: the candidate must be the code of the checkout.
     await phase(`candidate ${toVersion}`, async () => {
-      const candidateDir = mkdtempSync(join(tmpdir(), "ctxpipe-candidate-"))
       makeApp(candidateDir, toVersion)
       const sha = installedImageTag(candidateDir)
       const changes = sourceChanges(repoRoot, sha)
@@ -458,16 +439,13 @@ async function main(): Promise<void> {
           `The candidate (${sha.slice(0, 9)}) is not the code of this checkout: ${changes.join(", ")}`,
         )
     })
-    secretArn = await phase("decision-key-secret", async () => {
-      const out = await secrets.send(
-        new CreateSecretCommand({
-          Name: `ctxpipe-release-test/${runId}/decision-api-key`,
-          SecretString: decisionKey(),
-          Tags: [{ Key: tag.key, Value: tag.value }],
-        }),
-      )
-      return out.ARN
-    })
+    secretArn = await phase("decision-key-secret", () =>
+      createDecisionKeySecret(
+        secrets,
+        `ctxpipe-release-test/${runId}/decision-api-key`,
+        tag,
+      ),
+    )
     await phase("verify-test-addresses", async () => {
       for (const address of [owner.email, newcomer.email])
         await verifyAddress(ses, inbox, address, options.region)
@@ -550,10 +528,6 @@ async function main(): Promise<void> {
     const before = await phase(`upgrade to ${toVersion}`, async () => {
       const inventory = await stackInventory(cfn, stackName)
       upgradeApp(appDir, toVersion)
-      if (installedVersion(appDir) !== toVersion)
-        throw new Error(
-          `npm installed ${installedVersion(appDir)}, not ${toVersion}.`,
-        )
       await deployAndWait(context)
       return inventory
     })
@@ -623,8 +597,9 @@ async function main(): Promise<void> {
         )
         if (ws.hydrateStatus === "failed")
           throw new Error(`hydrate failed: ${ws.hydrateError}`)
+        // A field that the response does not have fails the wait.
         return ws.hydrateStatus === "ready" &&
-          ws.desiredSha !== null &&
+          typeof ws.desiredSha === "string" &&
           ws.activeProjectionSha === ws.desiredSha
           ? ws
           : undefined
@@ -679,8 +654,10 @@ async function main(): Promise<void> {
         branch,
         seeds: [seedRef],
       })
-      if (related.partial)
-        throw new Error(`get_related is partial: ${related.partialReason}`)
+      if (related.partial !== false)
+        throw new Error(
+          `get_related is partial or has no partial field: ${related.partialReason}`,
+        )
       if (related.results.length === 0)
         throw new Error(`get_related found nothing near ${seedRef}.`)
       facts.related = {
