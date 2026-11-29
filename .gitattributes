@@ -8,3 +8,7 @@
 *.docx binary
 *.pptx binary
 *.xlsx binary
+
+# The files of a made-up context repo (CTX-1754). Its SHA depends on each
+# byte, so Git must not change their line endings.
+apps/backend/evals/knowledge/fixtures/linear-v0-context/files/** -text
