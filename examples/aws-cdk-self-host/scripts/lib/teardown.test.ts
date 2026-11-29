@@ -42,10 +42,10 @@ const stacks: {
    */
   failed?: Resource[]
   /**
-   * The resources whose create a rollback cancelled. The stack made them,
+   * The resources whose create a rollback canceled. The stack made them,
    * and kept the retained ones (DELETE_SKIPPED).
    */
-  cancelled?: Resource[]
+  canceled?: Resource[]
 }[] = [
   {
     id: stackId("E2E", 2),
@@ -66,7 +66,7 @@ const stacks: {
       { type: "AWS::EC2::Volume", id: "vol-rolled-back" },
     ],
     failed: [{ type: "AWS::Logs::LogGroup", id: "log-group-of-another-owner" }],
-    cancelled: [{ type: "AWS::S3::Bucket", id: "e2e-coldbucket-cancelled" }],
+    canceled: [{ type: "AWS::S3::Bucket", id: "e2e-coldbucket-canceled" }],
   },
   {
     id: stackId("E2E", 1),
@@ -175,10 +175,10 @@ const server = setupFetchMocks(
               ),
             )
             .concat(
-              (stack?.cancelled ?? []).flatMap((resource) => [
+              (stack?.canceled ?? []).flatMap((resource) => [
                 member({
                   StackId: stack?.id ?? "",
-                  EventId: `${resource.id}-cancelled`,
+                  EventId: `${resource.id}-canceled`,
                   StackName: stack?.name ?? "",
                   LogicalResourceId: resource.id,
                   PhysicalResourceId: resource.id,
@@ -344,7 +344,7 @@ describe("teardown of the knowledge store leftovers", () => {
       "vol-rolled-back",
     ])
     expect(inventory.bucketNames.sort()).toEqual([
-      "e2e-coldbucket-cancelled",
+      "e2e-coldbucket-canceled",
       "e2e-coldbucket-live",
       "e2e-coldbucket-old",
       "e2e-coldbucket-rolled-back",
@@ -368,7 +368,7 @@ describe("teardown of the knowledge store leftovers", () => {
     expect(logGroupNames).not.toContain("log-group-of-another-owner")
   })
 
-  test("a resource whose create a rollback cancelled is in the inventory", async () => {
+  test("a resource whose create a rollback canceled is in the inventory", async () => {
     // The stack made the bucket, and the rollback kept it (DELETE_SKIPPED).
     // No event of it reaches CREATE_COMPLETE.
     const { bucketNames } = await stackInventory(
@@ -376,7 +376,7 @@ describe("teardown of the knowledge store leftovers", () => {
       "E2E",
     )
 
-    expect(bucketNames).toContain("e2e-coldbucket-cancelled")
+    expect(bucketNames).toContain("e2e-coldbucket-canceled")
   })
 
   test("without the history, the inventory holds only the resources that the stacks list now", async () => {
