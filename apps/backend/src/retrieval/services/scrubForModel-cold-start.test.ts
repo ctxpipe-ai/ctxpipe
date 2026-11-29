@@ -38,7 +38,8 @@ it("a model call made while the scrubber compiles its rules waits for it, and ge
     ],
   })
   // The scrubber compiled its rules for this call: it was not ready when
-  // the call was made.
+  // the call was made. This reads the cache folder of `scrubForModel.ts`
+  // (`ctxpipe-scrub-rules`): only the cache shows that the compile ran.
   expect(readdirSync(join(cold, "ctxpipe-scrub-rules")).length).toBeGreaterThan(
     0,
   )

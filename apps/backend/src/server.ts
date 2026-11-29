@@ -34,8 +34,9 @@ await refuseVercelSandboxRows()
 // takes about 40 s on 0.25 vCPU, and a server that listens that late fails
 // the health check of the load balancer (CTX-1774). A model call before the
 // end of the compile waits in the queue of the scrubber, so no text goes to
-// a model unscrubbed (ADR-072). When the scrubber cannot start, the server
-// stops.
+// a model unscrubbed (ADR-072). When the scrubber stops before it answers
+// this first request (it cannot start, or it fails during the compile), the
+// server stops, so that a deploy with a broken scrubber fails.
 scrubForModel("").catch((error: unknown) => {
   log.error({
     step: "secret-scrubber.start-failed",
