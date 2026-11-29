@@ -78,7 +78,10 @@ const repoRoot = join(__dirname, "..", "..", "..")
 
 // The fixture: the public `.ai/memory` folder of this repository and its
 // questions (apps/backend/evals/knowledge). Each question names the files
-// that answer it; a hit on one of them in the first 10 passes.
+// that answer it; a hit on one of them in the first 10 passes. The dataset
+// pins a commit of the folder, but a Workspace takes no ref (`POST
+// /workspaces` has `gitUrl` and `rootPath` only), so the Workspace reads the
+// default branch.
 const dataset = JSON.parse(
   readFileSync(
     join(
@@ -92,10 +95,14 @@ const dataset = JSON.parse(
   questions: { id: string; text: string; gold: string[] }[]
 }
 const fixture = dataset.corpora[0]?.contextRepo
+// Not `memory-mcp` or `agent-memory`: the folder holds 86 research notes on
+// memory MCP servers, which answer those questions too, so a top 10 of them
+// is not a wrong answer. A question with one answer in the folder proves the
+// retrieval.
 const questions = [
   "orm-dist-tag",
   "lint-format-tools",
-  "memory-mcp",
+  "projection-hydrate",
   "local-dev-infra",
 ].map((id) => {
   const question = dataset.questions.find((q) => q.id === id)
