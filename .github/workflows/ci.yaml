@@ -318,7 +318,6 @@ jobs:
               start_background "pull-$i" pull "$image"
             done
           fi
-      - uses: ./.github/actions/falkordb
       # The record and the git lanes use one git version (ADR-065).
       - uses: ./.github/actions/git
       - run: corepack enable
@@ -378,7 +377,6 @@ jobs:
       - name: Required ${{ matrix.lane }} tests
         if: matrix.lane != 'selected'
         env:
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@localhost:5432/ctxpipe
           EVENT: ${{ github.event_name }}
@@ -398,23 +396,11 @@ jobs:
       - name: Selected tests (merge gate)
         if: matrix.lane == 'selected'
         env:
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@localhost:5432/ctxpipe
           SHARD: ${{ matrix.shard }}
           TRACE: ${{ github.event_name != 'pull_request' && '.ci-results/selected' || '' }}
         run: node scripts/checks/selected.mjs .ci-results/selected "$RUNNER_TEMP/plan/plan.json" test-shards "$SHARD"
-      - name: FalkorDB diagnostics
-        if: failure()
-        continue-on-error: true
-        run: |
-          # Record the thread stacks only when the server does not answer.
-          # The action already did this if FalkorDB never became healthy.
-          if timeout 5 docker exec falkordb redis-cli PING; then
-            echo "FalkorDB answers"
-          else
-            bash .github/actions/falkordb/diagnose.sh
-          fi
       # The Results writer quarantines a key only when its check fails again
       # in this one rerun through the public runner (scripts/checks/README.md).
       - name: Run the failed checks again
@@ -422,7 +408,6 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         env:
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@localhost:5432/ctxpipe
         run: node scripts/checks/rerun-failed.mjs .ci-results
@@ -434,9 +419,6 @@ jobs:
           path: .ci-results/
           include-hidden-files: true
           if-no-files-found: error
-      - name: Remove FalkorDB
-        if: always()
-        run: docker rm --force --volumes falkordb || true
 
   package-tests:
     timeout-minutes: 30
@@ -1531,7 +1513,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: ./.github/actions/falkordb
       # The record and the git lanes use one git version (ADR-065).
       - uses: ./.github/actions/git
       - run: corepack enable
@@ -1580,7 +1561,6 @@ jobs:
         env:
           DATABASE_URL: postgresql://ctxpipe:ctxpipe@localhost:5432/postgres
           DATABASE_APP_PASSWORD: ctxpipe
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           EVENT: ${{ github.event_name }}
         # The check runner verifies the prerequisites, and writes the Vitest
@@ -1616,7 +1596,6 @@ jobs:
         env:
           DATABASE_URL: postgresql://ctxpipe:ctxpipe@localhost:5432/postgres
           DATABASE_APP_PASSWORD: ctxpipe
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           RELEASE_TREE: ${{ runner.temp }}/previous-release
         run: node scripts/checks/selected.mjs .ci-results/upgrade "$RUNNER_TEMP/plan/plan.json" upgrade-from-previous-release
@@ -1632,7 +1611,6 @@ jobs:
         env:
           DATABASE_URL: postgresql://ctxpipe:ctxpipe@localhost:5432/postgres
           DATABASE_APP_PASSWORD: ctxpipe
-          GRAPH_DB_URI: redis://127.0.0.1:6379
           AUTH_SECRET: ci-auth-secret-must-be-at-least-32-chars
           RELEASE_TREE: ${{ runner.temp }}/previous-release
         run: node scripts/checks/rerun-failed.mjs .ci-results
@@ -1651,20 +1629,6 @@ jobs:
           name: lane-trace-upgrade
           path: ${{ runner.temp }}/upgrade-trace/trace.json.gz
           if-no-files-found: ignore
-      - name: FalkorDB diagnostics
-        if: failure()
-        continue-on-error: true
-        run: |
-          # Record the thread stacks only when the server does not answer.
-          # The action already did this if FalkorDB never became healthy.
-          if timeout 5 docker exec falkordb redis-cli PING; then
-            echo "FalkorDB answers"
-          else
-            bash .github/actions/falkordb/diagnose.sh
-          fi
-      - name: Remove FalkorDB
-        if: always()
-        run: docker rm --force --volumes falkordb || true
 
   # The merge gate (scripts/checks/README.md, Merge gate) in shadow mode: the
   # full run gates, and these jobs publish beside it what a gated run would
