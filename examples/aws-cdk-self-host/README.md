@@ -156,7 +156,9 @@ AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
   --inbox-command "factory inbox wait" --email-domain agents.example.com
 ```
 
-A run takes about 60 to 90 minutes. Use an account that holds nothing else: the sweep reads the whole account.
+The proof runs of 2026-11-29 took 58 to 105 minutes; a failed upgrade with its rollback took the longest. Use an account that holds nothing else: the sweep reads the whole account.
+
+The AWS credentials must stay valid for the whole run. An SSO session that ends during the run stops the teardown. When the teardown fails, the run still deletes the decision key secret, so that the key does not stay in the account. A later stack delete then fails on `CtxPipeSecretsDecisionModelSecret…`, because its value refers to that secret. Delete the stack again and keep only that resource (`aws cloudformation delete-stack --stack-name <stack> --retain-resources <its logical id>`). Then run `pnpm teardown -- -c stackName=<stack>`, which deletes the kept secret.
 
 The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores the pass for the merge gate.
 
