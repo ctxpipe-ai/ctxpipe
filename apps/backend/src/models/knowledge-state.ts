@@ -197,6 +197,34 @@ export async function readyKnowledgeHeads(
 }
 
 /**
+ * True when the last run of `branch` failed (`failKnowledgeRun`) in one of
+ * `workspaceIds`. A read of the branch then gives the failure, not only a
+ * missing head.
+ */
+export async function knowledgeRunFailed(
+  orgId: string,
+  workspaceIds: readonly string[],
+  branch: string,
+): Promise<boolean> {
+  if (workspaceIds.length === 0) return false
+  const rows = await withOrgDbContext(orgId, (db) =>
+    db
+      .select({ workspaceId: knowledgeBranchHeads.workspaceId })
+      .from(knowledgeBranchHeads)
+      .where(
+        and(
+          eq(knowledgeBranchHeads.organizationId, orgId),
+          inArray(knowledgeBranchHeads.workspaceId, [...workspaceIds]),
+          eq(knowledgeBranchHeads.branch, branch),
+          eq(knowledgeBranchHeads.runStatus, "failed"),
+        ),
+      )
+      .limit(1),
+  )
+  return rows.length > 0
+}
+
+/**
  * The tip of the default branch of each Workspace of the org that has a
  * ready head, with the count of the hidden copies of the files of that tip
  * (`case_duplicates`, CTX-1697). Null when a run of an earlier release made

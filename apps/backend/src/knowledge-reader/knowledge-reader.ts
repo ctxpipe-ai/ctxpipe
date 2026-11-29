@@ -17,6 +17,7 @@ import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { CallOrg } from "../mcp/framework/tool-org.js"
 import {
   type KnowledgeHead,
+  knowledgeRunFailed,
   readyKnowledgeHeads,
 } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
@@ -113,7 +114,10 @@ export async function selectKnowledgeReader(
     // also the session branch of a conversation (ADR-071 decision 6).
     const heads = await readyKnowledgeHeads(orgId, workspaceIds, branch)
     const missing = workspaceIds.filter((id) => !heads.has(id))
-    if (missing.length > 0) throw unknownBranch(branch)
+    if (missing.length > 0)
+      throw (await knowledgeRunFailed(orgId, missing, branch))
+        ? projectionFailed(branch)
+        : unknownBranch(branch)
     return { reader: planeKnowledgeReader({ heads }), planeHeads: heads }
   }
   if (workspaceIds.length === 0) return legacy
@@ -157,6 +161,16 @@ export async function selectFirstKnowledgeBranch(
     }
   return selectKnowledgeReader(orgId, workspaceIds)
 }
+
+/**
+ * The error for a branch whose last projection run failed (CTX-1777). The
+ * worker logs the error of each failed attempt.
+ */
+const projectionFailed = (branch: string) =>
+  new McpToolError(
+    "workspace_not_ready",
+    `The knowledge projection of the branch ${branch} failed, so the branch has no knowledge projection yet. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed). The projection runs again on its retry, after a new commit on the branch, or after the next hydrate of the Workspace.`,
+  )
 
 /** The error for a branch with no projection. */
 const unknownBranch = (branch: string) =>

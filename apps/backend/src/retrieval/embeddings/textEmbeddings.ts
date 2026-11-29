@@ -21,6 +21,7 @@ import {
   planeModelRoute,
 } from "../services/planeModels.js"
 import { scrubForModel } from "../services/scrubForModel.js"
+import { RequestPacer } from "./requestPacer.js"
 
 /*
  * The embedding client of the knowledge plane (ADR-068 decisions 1, 5 and 7).
@@ -98,6 +99,17 @@ export const textEmbeddingConfig = {
   /** The first backoff. Each retry doubles it, up to `maxBackoffMs`. */
   backoffMs: 500,
   maxBackoffMs: 8000,
+  /**
+   * Pace the ingest requests to the model in this process (`RequestPacer`),
+   * and retry a throttle (429) with no attempt cap. On OpenRouter (hosted),
+   * a 429 retries as a 5xx does.
+   */
+  paced: false,
+  /**
+   * A paced request stops after a throttle when the provider answered no
+   * request of the model since a throttle this long ago.
+   */
+  maxThrottledMs: 15 * 60_000,
 }
 
 type TextEmbeddingConfig = typeof textEmbeddingConfig
@@ -116,8 +128,8 @@ const embeddingsSchema = z.array(
 
 /**
  * The embedding settings of the install's model provider:
- * `textEmbeddingConfig`, with the model and the batch size of its route
- * (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
+ * `textEmbeddingConfig`, with the model, the batch size and the pacing of its
+ * route (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
  * `textEmbeddingConfig` as it is.
  */
 export function planeEmbeddingConfig(): TextEmbeddingConfig {
@@ -168,7 +180,10 @@ export function embeddingKey(
  * at most `concurrency` requests are in flight. On OpenRouter, every request
  * sets `provider.data_collection: "deny"` and `provider.zdr: true`, so
  * OpenRouter routes it only to a ZDR endpoint. A 429, a 5xx and a network error retry
- * with backoff, up to `maxAttempts`.
+ * with backoff, up to `maxAttempts`. With `paced` (Bedrock), each request
+ * waits for its turn of the pacer of the model, and a 429 retries at the
+ * turn that the pacer gives, with no attempt cap, until the provider
+ * answered no request for `maxThrottledMs`.
  * `onRequest` is called before each HTTP request, also before each retry.
  */
 export async function embedTexts(
@@ -181,12 +196,25 @@ export async function embedTexts(
   // cut can remove the end of a secret, and then no rule finds it.
   const inputs = await scrubForModel(rawInputs)
 
+  const pacer = config.paced ? pacerOf(config.model) : undefined
   const embedBatch = async (texts: string[]): Promise<number[][]> => {
-    for (let attempt = 1; ; attempt++) {
+    for (let attempt = 1; ;) {
+      const round = await pacer?.turn()
       try {
         onRequest?.()
-        return await embedRequest(texts, config)
+        const vectors = await embedRequest(texts, config)
+        pacer?.answered()
+        return vectors
       } catch (err) {
+        if (
+          pacer &&
+          round !== undefined &&
+          err instanceof TransientHttpError &&
+          err.status === 429
+        ) {
+          if (pacer.throttled(round) < config.maxThrottledMs) continue
+          throw err
+        }
         // A 429, a 5xx and a network error of fetch (no answer) retry. The
         // message of a network error holds no input text.
         if (!isRetryableFetchFailure(err) || attempt >= config.maxAttempts)
@@ -194,6 +222,7 @@ export async function embedTexts(
         await sleep(
           Math.min(config.backoffMs * 2 ** (attempt - 1), config.maxBackoffMs),
         )
+        attempt++
       }
     }
   }
@@ -220,6 +249,21 @@ export async function embedTexts(
   return (
     await mapWithConcurrency(batches, config.concurrency, embedBatch)
   ).flat()
+}
+
+/**
+ * The pacer of each paced model in this process. The quota of a model is
+ * for the account, so all ingest requests of the process to the model share
+ * one pacer.
+ */
+const pacers = new Map<string, RequestPacer>()
+
+function pacerOf(model: string): RequestPacer {
+  const known = pacers.get(model)
+  if (known) return known
+  const pacer = new RequestPacer()
+  pacers.set(model, pacer)
+  return pacer
 }
 
 /**
