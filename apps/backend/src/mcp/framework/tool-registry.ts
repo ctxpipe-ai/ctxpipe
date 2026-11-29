@@ -12,8 +12,8 @@ import { applyAttribution } from "../../observability/attribution.js"
 import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
 import { withInFlightLimit } from "./in-flight.js"
-import { McpToolError } from "./tool-errors.js"
-import { type CallOrg, requireToolOrg } from "./tool-org.js"
+import { McpToolError, orgRequired } from "./tool-errors.js"
+import { type CallOrg, listToolOrgs, requireToolOrg } from "./tool-org.js"
 import { toolFailure, toolSuccess } from "./tool-result.js"
 
 /** Every read tool has these annotations (ADR-051 §2). */
@@ -58,6 +58,11 @@ type McpReadToolDefinition<
   /** Arguments other than `org`; the registry adds `org` first. */
   inputShape: Shape
   outputSchema: Output
+  /**
+   * Other names that a call can give an argument, as `{ alias: argument }`.
+   * A client that calls before it loads the schema guesses names (CTX-1732).
+   */
+  aliases?: Readonly<Record<string, keyof Shape & string>>
   /** `_meta["anthropic/alwaysLoad"]`: the client loads the schema at once. */
   alwaysLoad?: boolean
   run(
@@ -138,6 +143,107 @@ export function withCallOrg<T>(
 }
 
 /**
+ * The input schema that the SDK lists and checks. It lists the JSON Schema
+ * of `canonical` (its arguments, defaults and `required` keys), but the SDK
+ * check accepts each object. Thus each call reaches `canonicalInput`, also a
+ * call that a client sends before it loads the schema (CTX-1732), and an
+ * error can state the corrected call.
+ */
+function forgivingInputSchema(canonical: z.ZodObject) {
+  const listed = z.toJSONSchema(canonical, { io: "input" })
+  // The metadata replaces these keys of the generated JSON Schema.
+  return z.object({}).loose().meta({
+    properties: listed.properties,
+    required: listed.required,
+    additionalProperties: listed.additionalProperties,
+  })
+}
+
+/**
+ * The call as `tool {json}`, with the arguments of `input` in schema order.
+ * A schema default is left out. Each key of `wrong` gets a `<key>`
+ * placeholder.
+ */
+function correctedCall(
+  name: string,
+  canonical: z.ZodObject,
+  input: Record<string, unknown>,
+  wrong: ReadonlySet<string>,
+): string {
+  const args: Record<string, unknown> = {}
+  for (const [key, arg] of Object.entries(canonical.shape)) {
+    if (wrong.has(key)) {
+      args[key] = `<${key}>`
+      continue
+    }
+    if (input[key] === undefined) continue
+    const fallback = arg.safeParse(undefined)
+    if (
+      fallback.success &&
+      JSON.stringify(fallback.data) === JSON.stringify(input[key])
+    )
+      continue
+    args[key] = input[key]
+  }
+  return `${name} ${JSON.stringify(args)}`
+}
+
+/**
+ * The input of `run`: the arguments with each alias renamed, `org` filled
+ * when the connection reaches exactly one org, and parsed by `canonical`. A
+ * call that still does not parse gets `invalid_argument` (or `org_required`)
+ * with the problems and the corrected call, so that one retry succeeds.
+ */
+async function canonicalInput(
+  definition: Pick<
+    McpReadToolDefinition<z.ZodRawShape, z.ZodObject, OrgMode>,
+    "name" | "org" | "aliases"
+  >,
+  canonical: z.ZodObject,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const input: Record<string, unknown> = { ...args }
+  // An alias names the argument only when the call does not name it too.
+  for (const [alias, argument] of Object.entries(definition.aliases ?? {})) {
+    if (input[alias] === undefined) continue
+    input[argument] ??= input[alias]
+    delete input[alias]
+  }
+  let orgs: string[] = []
+  if (input.org === undefined && definition.org === "required") {
+    orgs = (await listToolOrgs()).map((org) => org.slug)
+    if (!orgs.length) throw orgRequired()
+    if (orgs.length === 1) {
+      input.org = orgs[0]
+      orgs = []
+    }
+  }
+  // With several orgs, any org shows the other problems of the call.
+  const parsed = canonical.safeParse(
+    orgs.length ? { ...input, org: orgs[0] } : input,
+  )
+  if (parsed.success && !orgs.length) return parsed.data
+  const issues = parsed.success ? [] : parsed.error.issues
+  const wrong = new Set(issues.map((issue) => String(issue.path[0])))
+  const problems = issues.map((issue) => {
+    const key = issue.path.join(".")
+    return input[String(issue.path[0])] === undefined
+      ? `${key} is missing.`
+      : `${key}: ${issue.message}.`
+  })
+  if (orgs.length) {
+    wrong.add("org")
+    problems.unshift(
+      `org is missing: this connection reaches ${orgs.join(", ")}. Name the org of the question.`,
+    )
+  }
+  const message = `${problems.join(" ")} Send: ${correctedCall(definition.name, canonical, input, wrong)}`
+  throw orgs.length
+    ? orgRequired(message)
+    : new McpToolError("invalid_argument", message)
+}
+
+/**
  * One read tool. The registry adds correlation (`runMcpToolCall`: span,
  * attributes, `_meta["ai.ctxpipe/callId"]`), checks the in-flight limit, resolves `org`,
  * runs the tool in the RLS context of that org, and maps errors to
@@ -148,32 +254,47 @@ export function defineMcpReadTool<
   Output extends z.ZodObject,
   Mode extends OrgMode,
 >(definition: McpReadToolDefinition<Shape, Output, Mode>): McpReadTool {
-  const inputSchema = z.object({
+  const canonical = z.object({
     org: definition.org === "required" ? orgArgument : orgArgument.optional(),
     ...definition.inputShape,
   })
+  const inputSchema = forgivingInputSchema(canonical)
   const call = async (
     args: Record<string, unknown>,
   ): Promise<CallToolResult> => {
-    // Retrieval facts for the tool span (CTX-1137): the names of the
-    // arguments and the length of the query, never their values. The SDK
-    // gives the parsed arguments, so a schema default counts as set.
     const span = trace.getActiveSpan()
-    span?.setAttributes({
-      "ctxpipe.mcp.args": Object.keys(args)
-        .filter((key) => key !== "org" && args[key] !== undefined)
-        .sort()
-        .join(","),
-      ...(typeof args.query === "string"
-        ? { "ctxpipe.mcp.query.length": args.query.length }
-        : {}),
-    })
+    // Retrieval facts for the tool span (CTX-1137): the names of the
+    // arguments and the length of the query, never their values. After the
+    // parse a schema default counts as set; a call that does not parse gives
+    // the argument and alias names that it sent. Other keys are free text
+    // of the client, so the span does not get them.
+    const describeArgs = (named: Record<string, unknown>) =>
+      span?.setAttributes({
+        "ctxpipe.mcp.args": Object.keys(named)
+          .filter(
+            (key) =>
+              key !== "org" &&
+              named[key] !== undefined &&
+              (key in canonical.shape || key in (definition.aliases ?? {})),
+          )
+          .sort()
+          .join(","),
+        ...(typeof named.query === "string"
+          ? { "ctxpipe.mcp.query.length": named.query.length }
+          : {}),
+      })
     try {
-      const slug = typeof args.org === "string" ? args.org : undefined
+      const input = await canonicalInput(definition, canonical, args).catch(
+        (error: unknown) => {
+          describeArgs(args)
+          throw error
+        },
+      )
+      describeArgs(input)
+      const slug = typeof input.org === "string" ? input.org : undefined
       const output = await withCallOrg(slug, async (org) => {
-        const input = args as ToolInput<Shape, Mode>
         const context = { org } as ToolContext<Mode>
-        return definition.run(input, context)
+        return definition.run(input as ToolInput<Shape, Mode>, context)
       })
       const result = definition.describeResult?.(output)
       if (result)

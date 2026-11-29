@@ -881,6 +881,41 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     },
   )
 
+  it("takes the only org of the connection when a call names none (CTX-1732)", async () => {
+    const client = await connect()
+    const result = await call(client, "probe_workspace", {
+      workspace: "payments",
+    })
+    expect(result.structuredContent).toMatchObject({
+      org: seed.orgSlug,
+      workspace: "payments",
+    })
+    await client.close()
+  })
+
+  it("names the orgs and the corrected call when a call names no org and the connection reaches several (CTX-1732)", async () => {
+    const client = await connect(seed.personalApiKey)
+    const failed = failure(
+      await call(client, "probe_workspace", { workspace: "operations" }),
+    )
+    expect(failed).toMatchObject({ code: "org_required", retryable: false })
+    const message = String(failed?.message)
+    for (const slug of [seed.orgSlug, otherOrgs[1]?.slug, otherOrgs[2]?.slug])
+      expect(message).toContain(String(slug))
+    expect(message).not.toContain(String(otherOrgs[0]?.slug))
+    const example = /Send: probe_workspace (\{.*\})$/.exec(message)?.[1]
+    expect(JSON.parse(example ?? "null")).toEqual({
+      org: "<org>",
+      workspace: "operations",
+    })
+    const retry = await call(client, "probe_workspace", {
+      org: otherOrgs[1]?.slug,
+      workspace: "operations",
+    })
+    expect(retry.isError).toBeFalsy()
+    await client.close()
+  })
+
   it("puts the org of the call on the tool span, not the ?orgSlug= default", async () => {
     const client = await connect(
       seed.personalApiKey,
