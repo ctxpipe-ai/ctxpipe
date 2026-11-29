@@ -106,9 +106,9 @@ An artifact that a repo rule or a CI check requires is in scope of each spec, al
 
 For each finding, give the writer who can do it, the effect, and the fix. A guardrail bypass inside a sandbox is not a finding: the sandbox is the security boundary. A change that keeps the same trust is not a finding.
 
-A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. Thus it can read each key of the agent environment of the host, and each keychain item that it can read with no prompt and no other authority. A local check can give such a key to the code of the checkout. When that key has a hard spend cap and a test scope, the check keeps the same trust, and it is not a finding.
+A check that `factory check` runs on the agent host is not a CI job. Branch code on that host already runs as the user of the login keychain. It can read each key that the host gives that user with no prompt. A local check can give such a key to the code of the checkout. When the provider caps the spend of that key and limits it to a test scope, the check keeps the same trust, and it is not a finding. Examples are a model key for evals and the org key of a local test stack.
 
-Examples are a model key for evals and the org key of a local test stack. The provider must set the cap on the key or on its workspace. A limit in branch code is not a hard cap, because branch code can change it. These are still findings: a key with no cap, a production key, and customer data. A check that sends the key off the host to a place other than its own provider is a finding. A CI job that gives a credential to PR code is a finding too.
+These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too. So is a key that the check sends to a place other than its provider.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 
