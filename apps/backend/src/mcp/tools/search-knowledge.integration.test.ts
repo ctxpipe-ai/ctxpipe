@@ -397,6 +397,9 @@ describe("search_knowledge through the MCP client", () => {
       { workspace: "decisions", reason: "not_ready" },
       { workspace: "handbook", reason: "not_ready" },
     ])
+    expect(result.structuredContent?.noRelevantMatch).toBe(
+      "No relevant match: no Workspace was ready to search. The skipped Workspaces name why.",
+    )
   })
 
   it("refuses more than eight Workspaces without an explicit selection", async () => {

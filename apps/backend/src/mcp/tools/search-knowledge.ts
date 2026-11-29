@@ -157,7 +157,11 @@ function noRelevantMatch(input: {
   incomplete: boolean
 }): string | undefined {
   const cutoff = 0.35
-  if (input.partial || input.searched.length === 0) return undefined
+  if (input.partial) return undefined
+  if (input.searched.length === 0)
+    return input.incomplete
+      ? "No relevant match: no Workspace was ready to search. The skipped Workspaces name why."
+      : undefined
   // At most 400 characters of what was searched, also with 50 kinds and
   // 50 sources: the line must fit the page budget.
   const where = truncateText(
