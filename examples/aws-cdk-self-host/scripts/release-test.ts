@@ -162,6 +162,7 @@ type Facts = {
   seed?: { repository: string; tools: string[] }
   related?: { seed: string; results: string[] }
   chatAnswer?: string
+  fromAurora?: { engineVersion: string; reason: string }
   leftovers?: string[]
 }
 
@@ -219,6 +220,17 @@ const MODELS = {
   modelMedium: "openai.gpt-oss-120b-1:0",
   modelHigh: "openai.gpt-oss-120b-1:0",
   modelVision: "us.amazon.nova-2-lite-v1:0",
+}
+
+/**
+ * The Aurora engine version of a `--from` deploy, for a version whose pinned
+ * minor AWS no longer offers for a new cluster. AWS upgrades such a minor in
+ * place on an existing cluster, so a stack of that version runs a newer minor
+ * today. The upgrade then sets the version that `--to` pins.
+ */
+const FROM_AURORA_ENGINE_VERSIONS: Record<string, string> = {
+  // 3.2.0 pins 16.4.
+  "3.2.0": "16.13",
 }
 
 async function main(): Promise<void> {
@@ -464,7 +476,15 @@ async function main(): Promise<void> {
 
     await phase(`deploy ${fromVersion}`, async () => {
       makeApp(appDir, fromVersion)
-      await deployAndWait(context)
+      const auroraEngineVersion = FROM_AURORA_ENGINE_VERSIONS[fromVersion]
+      if (auroraEngineVersion)
+        facts.fromAurora = {
+          engineVersion: auroraEngineVersion,
+          reason: `${fromVersion} pins an Aurora minor that AWS no longer offers for a new cluster.`,
+        }
+      await deployAndWait(
+        auroraEngineVersion ? { ...context, auroraEngineVersion } : context,
+      )
     })
 
     const ownerSession = new Session(origin)

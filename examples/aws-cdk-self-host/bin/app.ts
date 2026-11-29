@@ -62,3 +62,13 @@ const stack = new cdk.Stack(app, stackName, {
 })
 
 new CtxPipe(stack, "CtxPipe", ctxPipeProps)
+
+// Only for an older version whose pinned Aurora minor AWS no longer offers
+// for a new cluster (3.2.0 pins 16.4): the engine version of the cluster, for
+// example `16.13`. AWS upgrades such a minor in place on an existing cluster,
+// so a stack of that version runs a newer minor today.
+const auroraEngineVersion = ctx("auroraEngineVersion")
+if (typeof auroraEngineVersion === "string" && auroraEngineVersion.length > 0)
+  for (const node of stack.node.findAll())
+    if (node instanceof cdk.aws_rds.CfnDBCluster)
+      node.engineVersion = auroraEngineVersion
