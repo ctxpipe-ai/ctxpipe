@@ -446,28 +446,6 @@ export const prerequisites = {
       )
     },
   },
-  // The release test on AWS (examples/aws-cdk-self-host, "Release test"):
-  // the host values of the run and AWS credentials of the test account.
-  "selfhost-release": {
-    needs: ["bun"],
-    prepare: () => {
-      for (const name of [
-        "SELFHOST_ZONE_ID",
-        "SELFHOST_ZONE_NAME",
-        "SELFHOST_INBOX_COMMAND",
-        "SELFHOST_EMAIL_DOMAIN",
-      ])
-        required(
-          name,
-          'Set the values of the release test (examples/aws-cdk-self-host/README.md, "Release test").',
-        )
-      quiet(
-        "aws",
-        ["sts", "get-caller-identity"],
-        "Give AWS credentials of the test account (AWS_PROFILE), and install the AWS CLI.",
-      )
-    },
-  },
   "previous-release": {
     prepare: () => {
       const tree = required(

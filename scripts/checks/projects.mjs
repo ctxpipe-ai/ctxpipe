@@ -510,7 +510,7 @@ const definitions = () => [
     root: "examples/aws-cdk-self-host",
     inputs: ["packages/aws-cdk/CHANGELOG.md"],
     selectBy: "inputs",
-    prerequisites: ["selfhost-release"],
+    prerequisites: ["bun"],
     intent:
       "Catches a release of @ctxpipe/aws-cdk that breaks the upgrade from npm latest or the product after it, on a real AWS stack. Run it only for a version PR; never for any other change.",
     commands: [
