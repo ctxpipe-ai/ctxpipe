@@ -9,7 +9,7 @@ export const INSTRUCTIONS_MAX_CHARS = 2_048
 export const INSTRUCTIONS_HEAD_CHARS = 512
 
 /**
- * Rules come first and fit in the first 512 characters, so a client that
+ * The rules come first and fit in the first 512 characters, so a client that
  * cuts the instructions still gets them.
  */
 export const INSTRUCTION_RULES = [
@@ -21,10 +21,28 @@ export const INSTRUCTION_RULES = [
   `4. How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
 
+/**
+ * The fixed part of the instructions: the rules, then the tool routing. A
+ * client that defers the tool schemas (Claude Code) shows the instructions at
+ * the start of the session, so the routing tells the agent which tool to load
+ * for a question.
+ */
+export const FIXED_INSTRUCTIONS = [
+  INSTRUCTION_RULES,
+  "",
+  "Which tool:",
+  "search_knowledge first: each question that is not about literal code text (why, who decided, conventions, issues, PRs, discussions, docs, ADRs, how a feature works).",
+  "search_code: an exact string, a regex, or a code pattern.",
+  "find_symbol: the definition, callers, or references of a symbol.",
+  "read_file: read a hit before you rely on it.",
+  "get_related: expand from a found ref when owners, decisions, or links matter.",
+].join("\n")
+
 type InstructionOrg = { slug: string; workspaces: readonly string[] }
 
 /**
- * Rules, then each org with its Workspace slugs, under 2,048 characters.
+ * The fixed instructions, then each org with its Workspace slugs, under
+ * 2,048 characters.
  *
  * - Only slugs that pass `isValidSlug` go in. A slug is text that a user
  *   chose, so it must not carry line breaks or other text into the
@@ -43,7 +61,7 @@ export function buildServerInstructions(
       slug: org.slug,
       workspaces: org.workspaces.filter((slug) => isValidSlug(slug)),
     }))
-  if (valid.length === 0) return INSTRUCTION_RULES
+  if (valid.length === 0) return FIXED_INSTRUCTIONS
   const header = "\n\nOrgs and Workspaces (org: workspace slugs):"
   const total = valid.reduce((sum, org) => sum + org.workspaces.length, 0)
   const more = (orgsLeft: number, workspacesLeft: number) =>
@@ -55,7 +73,7 @@ export function buildServerInstructions(
       .join(", ")}: call list_workspaces]`
   // Room for the longest possible "more" line.
   const limit = INSTRUCTIONS_MAX_CHARS - 1 - more(valid.length, total).length
-  let used = INSTRUCTION_RULES.length + header.length
+  let used = FIXED_INSTRUCTIONS.length + header.length
 
   const lines: Array<{ prefix: string; shown: string[]; all: string[] }> = []
   for (const org of valid) {
@@ -91,7 +109,7 @@ export function buildServerInstructions(
     .join("")
   const hiddenOrgs = valid.length - listedOrgs.size
   const hiddenWorkspaces = total - shown
-  return `${INSTRUCTION_RULES}${header}${body}${
+  return `${FIXED_INSTRUCTIONS}${header}${body}${
     hiddenOrgs > 0 || hiddenWorkspaces > 0
       ? more(hiddenOrgs, hiddenWorkspaces)
       : ""

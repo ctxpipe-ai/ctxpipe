@@ -404,6 +404,9 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     expect(instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
       "ctxpipe serves the default branch; do not use it for your current repository",
     )
+    expect(instructions).toContain(
+      "\n\nWhich tool:\nsearch_knowledge first: each question that is not about literal code text",
+    )
     expect(instructions).toContain(`\n- ${seed.orgSlug}: payments, platform`)
     expect(instructions).not.toContain(otherOrgs[0]?.slug)
     expect(instructions).not.toContain("secret-plans")
@@ -961,7 +964,26 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     ])
     for (const tool of tools) {
       expect(tool.annotations).toEqual(READ_TOOL_ANNOTATIONS)
+      // A client that defers the schemas finds a tool by its description.
+      expect(tool.description).toMatch(/^Use when /)
     }
+    const description = (name: string) =>
+      tools.find((tool) => tool.name === name)?.description ?? ""
+    expect(description("search_knowledge")).toContain(
+      "why, who decided, conventions, standards, ADRs, issues, PRs, chat discussions, docs",
+    )
+    expect(description("search_code")).toContain(
+      "exact string, identifier, error message, regex, or code pattern",
+    )
+    expect(description("find_symbol")).toContain(
+      "definition, references, callers, callees",
+    )
+    expect(description("read_file")).toContain(
+      "before you rely on it or cite it",
+    )
+    expect(description("get_related")).toContain(
+      "refs from search_knowledge and links matter",
+    )
     const { resourceTemplates } = await client.listResourceTemplates()
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual([
       "ctxpipe://{org}/{workspace}/{+ref}",
