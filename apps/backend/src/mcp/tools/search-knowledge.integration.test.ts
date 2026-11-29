@@ -5,6 +5,7 @@ import { eq } from "drizzle-orm"
 import { evlog } from "evlog/hono"
 import { Hono } from "hono"
 import { contextStorage } from "hono/context-storage"
+import { HttpResponse, http } from "msw"
 import {
   afterAll,
   beforeAll,
@@ -19,7 +20,10 @@ import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { withOrgDbContext } from "../../db/client.js"
+import { repositories } from "../../db/schema/repositories.js"
+import { repositoryCheckouts } from "../../db/schema/repository_checkouts.js"
 import { workspaces } from "../../db/schema/workspaces.js"
+import { generateObjectId } from "../../lib/id.js"
 import { registerMcpRoutes } from "../../routes/mcp.js"
 import { withTestRequestLogger } from "../../test/hono-test-logger.js"
 import {
@@ -27,6 +31,7 @@ import {
   seedKnowledgeUnits,
   seedKnowledgeWorkspace,
 } from "../../test/knowledge-search-fixture.js"
+import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { searchKnowledgeTool } from "./search-knowledge.js"
 
 const modelServer = embeddingModelServer()
@@ -457,5 +462,163 @@ describe("search_knowledge through the MCP client", () => {
         db.delete(workspaces).where(eq(workspaces.id, foreignId)),
       )
     }
+  })
+
+  describe("the Markdown docs of the linked repositories", () => {
+    const repositoryId = generateObjectId("repo")
+    const repositorySha = "c".repeat(40)
+    let zoektRepoId: number
+    let queries: string[] = []
+    const line = (LineNumber: number, text: string) => ({
+      LineNumber,
+      Line: Buffer.from(text).toString("base64"),
+    })
+
+    beforeAll(async () => {
+      vi.stubEnv("CODESEARCH_URL", "http://codesearch.test")
+      await withOrgDbContext(seed.orgId, async (db) => {
+        await db.insert(repositories).values({
+          id: repositoryId,
+          orgId: seed.orgId,
+          name: "example/server",
+          gitUrl: "https://github.com/example/server.git",
+        })
+        const [checkout] = await db
+          .insert(repositoryCheckouts)
+          .values({
+            id: generateObjectId("checkout"),
+            orgId: seed.orgId,
+            repositoryId,
+            checkoutKey: "default",
+            ref: "main",
+            commitSha: repositorySha,
+          })
+          .returning({ zoektRepoId: repositoryCheckouts.zoektRepoId })
+        if (!checkout) throw new Error("No checkout")
+        zoektRepoId = checkout.zoektRepoId
+      })
+    })
+    beforeEach(async () => {
+      queries = []
+      await withOrgDbContext(seed.orgId, (db) =>
+        insertLinkedRepositoryRows(db, {
+          orgId: seed.orgId,
+          workspaceId,
+          gitUrl: "https://github.com/example/server.git",
+        }),
+      )
+    })
+    afterAll(async () => {
+      await withOrgDbContext(seed.orgId, (db) =>
+        db.delete(repositories).where(eq(repositories.id, repositoryId)),
+      )
+    })
+
+    it("finds the docs of a question with no word of the units, best first, and drops noRelevantMatch", async () => {
+      modelServer.use(
+        http.post("http://codesearch.test/search", async ({ request }) => {
+          queries.push(((await request.json()) as { Q: string }).Q)
+          return HttpResponse.json({
+            Result: {
+              Files: [
+                {
+                  FileName: "CHANGES.md",
+                  RepositoryID: zoektRepoId,
+                  LineMatches: [line(40, "Fix the api client.")],
+                },
+                {
+                  FileName: "docs/documentation/api.md",
+                  RepositoryID: zoektRepoId,
+                  LineMatches: [
+                    line(1, "# REST API"),
+                    line(12, "Each endpoint returns JSON."),
+                  ],
+                },
+                {
+                  FileName: "docs/processes/api-design.md",
+                  RepositoryID: zoektRepoId,
+                  LineMatches: [
+                    line(0, "docs/processes/api-design.md"),
+                    line(1, "# Designing an API"),
+                    line(9, "A new endpoint uses a noun in its path."),
+                  ],
+                },
+              ],
+            },
+          })
+        }),
+      )
+      const result = await call({
+        workspaces: ["handbook"],
+        query: "Which docs say how an API endpoint must be designed?",
+      })
+      expect(result.isError).not.toBe(true)
+      const content = result.structuredContent as {
+        noRelevantMatch?: string
+        hits: Array<Record<string, unknown>>
+      }
+      expect(content.noRelevantMatch).toBeUndefined()
+      expect(content.hits.slice(0, 2)).toEqual([
+        {
+          workspace: "handbook",
+          ref: "example/server:docs/processes/api-design.md",
+          title: "Designing an API",
+          kind: "doc",
+          source: "repository",
+          createdAt: null,
+          updatedAt: null,
+          snippet:
+            "# Designing an API\nA new endpoint uses a noun in its path.",
+          startLine: 1,
+          endLine: 9,
+          score: 0.93,
+          served: { branch: "main", sha: repositorySha },
+        },
+        expect.objectContaining({
+          ref: "example/server:docs/documentation/api.md",
+          title: "REST API",
+          kind: "doc",
+        }),
+      ])
+      // The changelog has only one of the three topic words.
+      expect(content.hits.map((hit) => hit.ref)).not.toContain(
+        "example/server:CHANGES.md",
+      )
+      // One request, for Markdown files and the topic words only.
+      expect(queries).toEqual([
+        String.raw`file:\.(md|mdx|markdown|rst|adoc)$ -file:(changelog|node_modules/|vendor/) ("api" or "endpoint" or "design")`,
+      ])
+    })
+
+    it("leaves the docs out when codesearch fails, and the search does not fail", async () => {
+      modelServer.use(
+        http.post(
+          "http://codesearch.test/search",
+          () => new HttpResponse(null, { status: 500 }),
+        ),
+      )
+      const result = await call({
+        workspaces: ["handbook"],
+        query: "Which docs say how an API endpoint must be designed?",
+      })
+      expect(result.isError).not.toBe(true)
+      const hits = result.structuredContent?.hits as Array<{ kind: string }>
+      expect(hits.filter((hit) => hit.kind === "doc")).toEqual([])
+    })
+
+    it("asks for no docs when the call filters the units", async () => {
+      modelServer.use(
+        http.post("http://codesearch.test/search", () => {
+          queries.push("called")
+          return HttpResponse.json({ Result: { Files: [] } })
+        }),
+      )
+      const result = await call({
+        workspaces: ["handbook"],
+        kinds: ["Runbook"],
+      })
+      expect(result.isError).not.toBe(true)
+      expect(queries).toEqual([])
+    })
   })
 })
