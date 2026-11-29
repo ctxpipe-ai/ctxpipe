@@ -593,10 +593,11 @@ async function applyChangeSet(input: {
       })),
     ]
     await store.writeFileVersions(scope, versions, input.counter)
-    for (const { document, version, error } of versions)
+    for (const { document, version, error, chunks } of versions)
       stored.set(fileVersionId({ docKey: document.docKey, version }), {
         status: error === undefined ? "active" : "failed",
         kind: document.kind,
+        chunks: chunks.length,
         observedAt: document.observedAt,
         createdAt: document.createdAt,
         updatedAt: document.updatedAt,
@@ -745,6 +746,7 @@ async function overlayEnds(input: {
             path,
             status: "active" as const,
             kind: "",
+            chunks: 0,
             observedAt: input.observedAt,
             createdAt: null,
             updatedAt: null,
