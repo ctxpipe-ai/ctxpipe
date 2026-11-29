@@ -633,6 +633,10 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         showDynamicLabelsLimit: isLargeGraph ? 20 : 40,
         showUnselectedPointLabels: false,
         usePointColorStrategyForClusterLabels: true,
+        // One size for each cluster label: scaled by its point count, a
+        // small cluster's label fell below the 12 px minimum (DESIGN.md).
+        scaleClusterLabels: false,
+        clusterLabelFontSize: 12,
         clusterLabelClassName:
           "background: none; font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
         pointGreyoutOpacity: 0.15,
