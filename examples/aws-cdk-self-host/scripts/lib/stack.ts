@@ -15,7 +15,8 @@ import {
  * of a stack also name each resource that a rollback removed from it: a
  * rollback of an update keeps the retained resources of that update (the
  * cold-parts bucket, a log group) and the snapshot of its volume, and the
- * stack no longer lists them. Each delete of the teardown accepts a
+ * stack no longer lists them. The inventory reads only the events that show
+ * that the stack made or held a resource. Each delete of the teardown accepts a
  * resource that is already gone. With `history: false`, the inventory holds
  * only the resources that the stacks list now, for example to see that an
  * update replaced or deleted a resource.
@@ -56,6 +57,11 @@ export async function stackInventory(
     nextToken = page.NextToken
   } while (nextToken)
 
+  const heldStatuses = new Set([
+    "CREATE_COMPLETE",
+    "UPDATE_COMPLETE",
+    "IMPORT_COMPLETE",
+  ])
   const ids = new Map<string, Set<string>>()
   const add = (type: string, id: string) =>
     ids.set(type, (ids.get(type) ?? new Set()).add(id))
@@ -72,7 +78,14 @@ export async function stackInventory(
         { StackName: stack.id },
       ))
         for (const event of page.StackEvents ?? [])
-          if (event.PhysicalResourceId && event.ResourceType)
+          // Only an event that shows that the stack made or held the
+          // resource. A CREATE_FAILED event ("already exists") can name a
+          // resource of another owner.
+          if (
+            event.PhysicalResourceId &&
+            event.ResourceType &&
+            heldStatuses.has(event.ResourceStatus ?? "")
+          )
             addResource(event.ResourceType, event.PhysicalResourceId)
     let token: string | undefined
     do {

@@ -36,6 +36,11 @@ const stacks: {
   resources: Resource[]
   /** The resources that only the events name: a rollback removed them. */
   removed?: Resource[]
+  /**
+   * The resources that the stack failed to create, because another owner
+   * already had the name: only a CREATE_FAILED event names them.
+   */
+  failed?: Resource[]
 }[] = [
   {
     id: stackId("E2E", 2),
@@ -55,6 +60,7 @@ const stacks: {
       { type: "AWS::S3::Bucket", id: "e2e-coldbucket-rolled-back" },
       { type: "AWS::EC2::Volume", id: "vol-rolled-back" },
     ],
+    failed: [{ type: "AWS::Logs::LogGroup", id: "log-group-of-another-owner" }],
   },
   {
     id: stackId("E2E", 1),
@@ -147,6 +153,21 @@ const server = setupFetchMocks(
                 Timestamp: "2026-11-01T00:00:00Z",
               }),
             ])
+            .concat(
+              (stack?.failed ?? []).map((resource) =>
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-failed`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "CREATE_FAILED",
+                  ResourceStatusReason: `${resource.id} already exists`,
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+              ),
+            )
             .join("")}</StackEvents>`,
         )
       }
@@ -302,6 +323,17 @@ describe("teardown of the knowledge store leftovers", () => {
       "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
     ])
     expect(listed.sort()).toEqual([stackId("E2E", 1), stackId("E2E", 2)])
+  })
+
+  test("a resource that the stack failed to create is not in the inventory", async () => {
+    // A CREATE_FAILED event ("already exists") names a resource of another
+    // owner. The teardown must not delete it.
+    const { logGroupNames } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
+
+    expect(logGroupNames).not.toContain("log-group-of-another-owner")
   })
 
   test("without the history, the inventory holds only the resources that the stacks list now", async () => {
