@@ -30,7 +30,12 @@ type StoryParameters = {
     maxDiffPixels?: number
     viewports?: ("desktop" | "mobile")[]
     masks?: string[]
-    allow?: { overflow?: string; axes?: string; contrast?: string }
+    allow?: {
+      overflow?: string
+      axes?: string
+      wrap?: string
+      contrast?: string
+    }
   }
   /** The TanStack route id of a page story (the storybook skill, "Page stories"). */
   route?: keyof FileRoutesById

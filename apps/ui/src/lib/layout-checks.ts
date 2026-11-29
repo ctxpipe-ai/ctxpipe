@@ -9,6 +9,8 @@
  * - `axes`: the leading markers (icons, checkboxes, step markers) of the
  *   rows of one dialog or list that sit on almost the same vertical axis:
  *   their centers differ by more than 0.5 px and less than 8 px.
+ * - `wrap`: the short label of a button, a tab, a radio, a menu item or an
+ *   option, or a caption in a toolbar, that wraps to a second line.
  * - `contrast`: text below WCAG AA contrast (the axe-core rule
  *   `color-contrast`).
  *
@@ -16,7 +18,7 @@
  * (scripts/checks/visual.mjs). The fixture stories of
  * `layout-checks.stories.tsx` prove each rule.
  */
-type LayoutRule = "overflow" | "axes" | "contrast"
+type LayoutRule = "overflow" | "axes" | "wrap" | "contrast"
 
 type LayoutProblem = {
   rule: LayoutRule
@@ -34,6 +36,7 @@ export async function layoutProblems(
   return [
     ...(skip.includes("overflow") ? [] : overflowProblems(root)),
     ...(skip.includes("axes") ? [] : axisProblems(root)),
+    ...(skip.includes("wrap") ? [] : wrapProblems(root)),
     ...(skip.includes("contrast") ? [] : await contrastProblems(root)),
   ]
 }
@@ -371,6 +374,87 @@ function leadingMarkers(scope: Element): Marker[] {
         (other) => other !== marker && other.element.contains(marker.element),
       ),
   )
+}
+
+/**
+ * The label of a button, a tab, a radio, a menu item or an option that
+ * wraps, and a caption in a toolbar that wraps: one text of at most four
+ * words on two or more lines. A longer text (a choice with a sentence) may
+ * wrap.
+ */
+function wrapProblems(root: Element): LayoutProblem[] {
+  const controls =
+    "button, [role=button], [role=tab], [role=radio], [role=menuitem], [role=option]"
+  type Texts = ReturnType<typeof textRects>
+  // The wrapped labels of one group of controls (a tab list, a toolbar)
+  // are one problem.
+  const groups = new Map<Element, { lines: number; label: string }[]>()
+  // The text of one label is the text of one block: inline markup can split
+  // it into more text nodes, and stacked blocks (a name over a path) are
+  // separate texts that do not wrap.
+  const blocksOf = (texts: Texts) => {
+    const blocks = new Map<Element, Texts>()
+    for (const text of texts) {
+      const parent = text.node.parentElement
+      if (!parent || !visible(parent)) continue
+      let block = parent
+      while (
+        block !== root &&
+        block.parentElement &&
+        ["inline", "contents"].includes(getComputedStyle(block).display)
+      )
+        block = block.parentElement
+      blocks.set(block, [...(blocks.get(block) ?? []), text])
+    }
+    return [...blocks.values()]
+  }
+  const recordWrapped = (owner: Element, texts: Texts) => {
+    const label = texts
+      .map(({ node }) => node.textContent ?? "")
+      .join("")
+      .replace(/\s+/g, " ")
+      .trim()
+    // Pieces of one line (a bold word, inline code) start a few pixels
+    // apart; a new line starts lower than that.
+    const tops = texts
+      .flatMap(({ rects }) => rects.map((rect) => rect.top))
+      .sort((a, b) => a - b)
+    const lines = tops.filter(
+      (top, i) => i === 0 || top - tops[i - 1] > 4,
+    ).length
+    if (lines < 2 || label.split(" ").length > 4) return
+    const group =
+      owner.closest("[role=tablist], [role=radiogroup], [role=toolbar]") ??
+      owner
+    groups.set(group, [...(groups.get(group) ?? []), { lines, label }])
+  }
+  // A native radio has its text in its labels: around it, or with `for`.
+  const radioLabels = [
+    ...root.querySelectorAll<HTMLInputElement>("input[type=radio]"),
+  ].flatMap((input) => [...(input.labels ?? [])])
+  for (const control of new Set([
+    ...root.querySelectorAll(controls),
+    ...radioLabels,
+  ])) {
+    if (!visible(control) || control.parentElement?.closest(controls)) continue
+    const blocks = blocksOf(textRects(control))
+    // A control with more than one block of text (a choice with a
+    // sentence) may wrap.
+    if (blocks.length === 1) recordWrapped(control, blocks[0])
+  }
+  // Each caption in a toolbar, outside of its controls, is one line too.
+  for (const toolbar of root.querySelectorAll("[role=toolbar]")) {
+    if (!visible(toolbar)) continue
+    const captions = textRects(toolbar).filter(
+      (text) => !text.node.parentElement?.closest(controls),
+    )
+    for (const caption of blocksOf(captions)) recordWrapped(toolbar, caption)
+  }
+  return [...groups].map(([group, wrapped]) => ({
+    rule: "wrap" as const,
+    element: describe(group),
+    detail: `${wrapped.length === 1 ? "one label wraps" : `${wrapped.length} labels wrap`} to two or more lines in a ${px(group.getBoundingClientRect().width)} wide ${group.getAttribute("role") ?? "control"}: ${wrapped.map(({ label, lines }) => `"${label}" (${lines} lines)`).join(", ")}`,
+  }))
 }
 
 async function contrastProblems(root: Element): Promise<LayoutProblem[]> {
