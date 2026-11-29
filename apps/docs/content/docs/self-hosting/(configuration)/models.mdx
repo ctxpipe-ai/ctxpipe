@@ -46,6 +46,16 @@ model of your model provider. It must take image input and a JSON schema.
 
 On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
 
+On Bedrock, Titan Text Embeddings V2 takes one text in each call. The default
+quota of a new AWS account is 60 calls a minute (Service Quotas, Amazon
+Bedrock: "On-demand model inference requests per minute for Amazon Titan Text
+Embeddings V2"). The worker paces its calls to the quota and retries each
+throttled call, so the first projection of a Workspace embeds about 45 to 60
+chunks a minute. For example, a Workspace with 2,000 chunks (about 200
+Markdown files) gets its first projection in about 35 to 45 minutes. A later projection
+embeds only the changed chunks. To make the first projection faster, ask AWS
+for a higher quota; the worker uses it with no change of settings.
+
 On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.
 

@@ -1,0 +1,429 @@
+#!/usr/bin/env bash
+# The bench stack of OrgBench (CTX-1665): the stores of the CTX arm on this
+# host, with the twin hydrated and its repositories indexed once, and the
+# backend of a checkout on them. See README.md, "The bench stack".
+#
+#   stack.sh up [TWIN] [--reindex]    start the stores; hydrate TWIN (default: the twin of run.py), index
+#                                     its repositories and make the org key when they are not there yet;
+#                                     --reindex also indexes again each repository with an incomplete
+#                                     SCIP index
+#   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
+#   stack.sh backend start CHECKOUT   start the backend of CHECKOUT on the stack (one at a time);
+#                                     print {"mcpUrl", "telemetryEnv"} for run.py
+#   stack.sh backend stop             stop that backend
+#   stack.sh down                     stop the backend and the stores; the volumes stay
+#
+# The keys come from the login keychain, and go only to the process that
+# needs them: never into an argument, a log or a file of the repository.
+set -euo pipefail
+
+bench="$(cd "$(dirname "$0")" && pwd)"
+repo="$(cd "$bench/../../../.." && pwd)"
+state="$HOME/.cache/ctxpipe-bench/stack"
+port=3660
+# The default twin of run.py (--twin), whose tasks the smoke tier runs.
+default_twin=zulip-v2
+# The URL of the backend for the MCP proxy of a trial (a container), and the
+# environment of its spans: record.py reads that environment from the span
+# files of the stack ($state/otel, stack.yaml, the service otel).
+mcp_url="http://host.docker.internal:$port/mcp"
+telemetry_env=local-bench
+codesearch=http://127.0.0.1:7660
+# The provider allowlist of production (factory, hosted:app.modelProviderAllowlist):
+# each model call of the stack goes only to these providers, as in `factory eval`.
+allowlist=azure,amazon-bedrock,google-vertex,typesafe
+# The spend cap of the hydrate of one twin, over all its attempts.
+hydrate_cap_usd=6
+db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
+db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
+clickhouse=http://ctxpipe:ctxpipe@127.0.0.1:8660/ctxpipe
+
+fail() {
+  echo "stack.sh: $*" >&2
+  exit 1
+}
+
+# A value of arms.json for the twin $1: `node -p` of the expression $2 over `t`.
+twin_value() {
+  node -p "const t = require('$bench/arms.json').twins['$1']; if (!t) throw new Error('no twin $1 in arms.json'); $2"
+}
+
+keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
+
+# The project name is explicit, and Compose gets no other value of the
+# environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
+# example POSTGRES_PASSWORD of host dev), also from an .env file, must not
+# change the stack.
+compose() {
+  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+    docker compose -p ctxpipe-bench --env-file /dev/null -f "$bench/stack.yaml" --profile bench "$@"
+}
+
+psql_owner() { compose exec -T postgres psql -U ctxpipe -v ON_ERROR_STOP=1 -tA "$@"; }
+
+model_key() {
+  if [ -n "${MODEL_PROVIDER_API_KEY:-}" ]; then
+    printf '%s' "$MODEL_PROVIDER_API_KEY"
+  else
+    keychain factory-model-provider ||
+      fail "no model key: set MODEL_PROVIDER_API_KEY, or store the OpenRouter key of factory eval in the login keychain item factory-model-provider"
+  fi
+}
+
+auth_secret() {
+  if [ ! -s "$state/auth-secret" ]; then
+    mkdir -p "$state"
+    (umask 077 && openssl rand -hex 32 >"$state/auth-secret")
+  fi
+  cat "$state/auth-secret"
+}
+
+# Runs a command in the folder $1 with only PATH, HOME and the values before
+# `--`: `backend_env [--pid-file FILE] DIR NAME=value... -- COMMAND...`, and
+# writes the process id of the command to FILE. Builtins set the
+# values, so that no key is in the argument list of a process. No .env file
+# of a checkout reaches the command: bun runs with --no-env-file, which the
+# loader of the backend follows too, and migrate.ts reads the .env.local of
+# the working folder ($state).
+backend_env() {
+  local pid_file=""
+  if [ "$1" = --pid-file ]; then
+    pid_file="$2"
+    shift 2
+  fi
+  (
+    cd "$1"
+    shift
+    for name in $(compgen -e); do
+      case "$name" in PATH | HOME) ;; *) unset "$name" 2>/dev/null || true ;; esac
+    done
+    while [ "$1" != -- ]; do
+      export "$1"
+      shift
+    done
+    shift
+    # The id of this subshell, which exec gives to the command: the parent of
+    # a shell that the substitution execs (bash 3.2 has no BASHPID).
+    [ -z "$pid_file" ] || echo "$(exec sh -c 'echo "$PPID"')" >"$pid_file"
+    exec "$@"
+  )
+}
+
+# The state of the stack: `name=value` lines in $state/state.
+state_get() { sed -n "s/^$1=//p" "$state/state" 2>/dev/null | tail -1; }
+state_set() {
+  touch "$state/state"
+  grep -v "^$1=" "$state/state" >"$state/state.new" || true
+  printf '%s=%s\n' "$1" "$2" >>"$state/state.new"
+  mv "$state/state.new" "$state/state"
+}
+
+# The creation time of a volume of the stack.
+volume() { docker volume inspect "ctxpipe-bench_$1" --format '{{.CreatedAt}}' 2>/dev/null || true; }
+# The Postgres volume: a new volume needs a new key.
+volume_id() { volume postgres; }
+# The volumes of the hydrate (Postgres and the knowledge plane in ClickHouse),
+# and of the code index (the published rows in Postgres, the Zoekt shards,
+# and the checkouts with the SCIP files of codesearch). A new volume needs a
+# new hydrate or a new index.
+hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
+index_volumes() { echo "$(volume postgres) $(volume zoekt-index) $(volume repo-cache)"; }
+
+migrate() {
+  local checkout="$1" database="$2"
+  shift 2
+  backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate.log" 2>&1 ||
+    fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
+}
+
+# The spend of the earlier attempts of the hydrate of $1 (the twin, its
+# context repo and SHA), on each volume: the spend of each
+# attempt (hydrate.json), or its full cap when it stopped with no record.
+hydrate_spent() {
+  local total=0 dir
+  for dir in "$state"/hydrate/*/; do
+    # The twin, its context repo and SHA: a new volume does not reset the cap.
+    case "$(cat "$dir/target" 2>/dev/null)" in "$1 "*) ;; *) continue ;; esac
+    total="$(node -p "const f = require('fs'); $total + (f.existsSync('$dir/hydrate.json') ? JSON.parse(f.readFileSync('$dir/hydrate.json', 'utf8')).spentUsd : Number(f.readFileSync('$dir/cap', 'utf8')))")"
+  done
+  echo "$total"
+}
+
+hydrate() {
+  local twin="$1" target="$2" source="$3" sha="$4" org="$5" workspace="$6" name="$7"
+  local cap out
+  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$twin $source $sha")) * 100) / 100")"
+  node -e "process.exit($cap > 0 ? 0 : 1)" ||
+    fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
+  # A new folder for each attempt (mktemp), so that no attempt writes over
+  # the spend record of another.
+  mkdir -p "$state/hydrate"
+  out="$(mktemp -d "$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+  printf '%s' "$target" >"$out/target"
+  printf '%s' "$cap" >"$out/cap"
+  : >"$state/migrate.log"
+  migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
+  echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$cap); log $out/hydrate.log" >&2
+  local started=$SECONDS status=0
+  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
+    AUTH_SECRET="$(auth_secret)" \
+    MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
+    bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
+    --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
+    >"$out/hydrate.log" 2>&1 || status=$?
+  [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
+  state_set hydrated "$target"
+  echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
+}
+
+# The repositories of the Workspace of org $1 in codesearch: "SERVED TOTAL
+# ISSUES", where SERVED repositories serve the commit that their git source
+# pins, and ISSUES of them have no full SCIP index (complete_with_issues).
+indexed() {
+  psql_owner -d ctxpipe -F ' ' -c "select count(*) filter (where r.last_ingested_hash = s.scope->>'commit'), count(*),
+      count(*) filter (where r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues')
+    from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
+    where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'"
+}
+
+# The repositories of the Workspace of org $1 that serve their pin with an
+# incomplete SCIP index, as `owner/name, owner/name`.
+scip_gaps() {
+  psql_owner -d ctxpipe -c "select string_agg(regexp_replace(r.git_url, '^https://github.com/', ''), ', ' order by r.git_url)
+    from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
+    where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'
+      and r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues'"
+}
+
+# Index the repositories of the Workspace at their pins in codesearch, with
+# only the codesearch steps of an ingestion (index-repos.ts): no model call.
+# `--rebuild` indexes each repository again, also one that serves its pin;
+# `--reindex` also each repository with an incomplete SCIP index.
+index_repos() {
+  local org="$1" workspace="$2" mode="${3:-}" log
+  log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
+  echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
+  local started=$SECONDS status=0
+  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+    OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
+    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
+  [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
+  echo "stack.sh: indexed in $((SECONDS - started)) s" >&2
+}
+
+up() {
+  local twin="$default_twin" reindex="" arg
+  for arg in "$@"; do
+    case "$arg" in
+      --reindex) reindex=--reindex ;;
+      -*) fail "usage: stack.sh up [TWIN] [--reindex]" ;;
+      *) twin="$arg" ;;
+    esac
+  done
+  mkdir -p "$state/git" "$state/otel"
+  local source sha org workspace name
+  source="$(twin_value "$twin" t.context.repo)"
+  sha="$(twin_value "$twin" t.workspaceSha)"
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  name="${source##*/}.git"
+
+  # The mirror of the context repo, read with the GitHub login of this host.
+  if [ ! -d "$state/git/$name" ]; then
+    git clone --quiet --mirror "https://github.com/$source.git" "$state/git/$name.tmp"
+    mv "$state/git/$name.tmp" "$state/git/$name"
+  fi
+  git -C "$state/git/$name" cat-file -e "$sha^{commit}" 2>/dev/null ||
+    git -C "$state/git/$name" fetch --quiet origin
+  git -C "$state/git/$name" cat-file -e "$sha^{commit}" ||
+    fail "$source has no commit $sha (workspaceSha of $twin in arms.json)"
+
+  compose up --detach --build --wait postgres clickhouse git otel >&2
+  # Codesearch is built from this checkout only when its image is missing:
+  # its indexes stay valid for each checkout.
+  compose up --detach --wait codesearch >&2
+
+  # Only a hydrate migrates the hydrated database, with the checkout of this
+  # script: a later `up` from a branch does not change it.
+  local target="$twin $source $sha $(hydrate_volumes)"
+  [ "$(state_get hydrated)" = "$target" ] ||
+    hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
+
+  # A repository that serves its pin already is not indexed again, unless
+  # codesearch or Postgres has a new volume since the last index. A gap in
+  # its SCIP index is indexed again only with --reindex: the gaps of the
+  # Zulip twin do not change from one run to the next (CTX-1728).
+  local served total _
+  read -r served total _ <<<"$(indexed "$org" "$workspace")"
+  if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
+    index_repos "$org" "$workspace" --rebuild
+  elif [ "$served" != "$total" ] || [ -n "$reindex" ]; then
+    index_repos "$org" "$workspace" $reindex
+  fi
+  state_set indexed "$org $(index_volumes)"
+
+  # The org key of the CTX arm on this stack, in the login keychain item
+  # orgbench-local-api-key. mint-key.ts writes it to a file of mode 0600,
+  # and the keychain reads it from a pipe.
+  if [ "$(state_get key)" != "$org $(volume_id)" ] || ! keychain orgbench-local-api-key "$USER" >/dev/null; then
+    local file="$state/key-$org"
+    rm -f "$file"
+    backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
+      bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" >&2
+    printf 'add-generic-password -U -s orgbench-local-api-key -a %s -w %s\n' "$USER" "$(cat "$file")" | security -i
+    rm -f "$file"
+    state_set key "$org $(volume_id)"
+  fi
+  status "$twin"
+}
+
+status() {
+  local twin="${1:-$default_twin}" source sha org workspace served running
+  source="$(twin_value "$twin" t.context.repo)"
+  sha="$(twin_value "$twin" t.workspaceSha)"
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  local fix="run: apps/backend/evals/bench/stack.sh up $twin"
+  running="$(compose ps --status running --services 2>/dev/null | sort | tr '\n' ' ')"
+  [ "$running" = "clickhouse codesearch git otel postgres " ] || fail "the bench stack is not up (running: ${running:-none}); $fix"
+  [ "$(state_get hydrated)" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
+  served="$(psql_owner -d ctxpipe -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
+  [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
+  local repos indexed_repos total issues
+  read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
+  repos="$indexed_repos of $total repositories serve their pin in codesearch"
+  [ "$indexed_repos" = "$total" ] && [ "$(state_get indexed)" = "$org $(index_volumes)" ] ||
+    fail "$repos, indexed for the volumes $(state_get indexed | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
+  # find_symbol has no SCIP answer for the part of a repository that a SCIP
+  # indexer failed on; search_code is complete.
+  [ "${issues:-0}" = 0 ] ||
+    repos="$repos; an incomplete SCIP index in $(scip_gaps "$org" "$workspace") (CTX-1728: a SCIP indexer runs for a subproject that it cannot build, such as scip-java for an Android part); to index them again: apps/backend/evals/bench/stack.sh up $twin --reindex"
+  { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
+    fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
+  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; $repos; backend $(backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
+}
+
+backend_pid() {
+  local pid
+  pid="$(cat "$state/backend.pid" 2>/dev/null)" && kill -0 "$pid" 2>/dev/null && echo "$pid"
+}
+
+backend_start() {
+  local checkout
+  checkout="$(cd "${1:?stack.sh backend start CHECKOUT}" && pwd)"
+  [ -d "$checkout/apps/backend/node_modules" ] || fail "$checkout has no node_modules: run pnpm install there"
+  # The secret scrubber of the backend is the converter of the checkout
+  # (ADR-072): the server does not start without it. Cargo reuses an earlier
+  # build, and builds with the Rust of the pin (rust-toolchain.toml), with
+  # only PATH and HOME, as `pnpm checks:prepare converter` does.
+  if [ -d "$checkout/apps/backend/converter" ]; then
+    backend_env "$checkout/apps/backend/converter" -- cargo build --release --locked >"$state/converter.log" 2>&1 ||
+      fail "the converter of $checkout did not build: $state/converter.log"
+  fi
+  mkdir -p "$state"
+  # One backend at a time: the lock is the pid file, made with noclobber.
+  if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
+    backend_pid >/dev/null && fail "the backend of $(state_get backend) runs; stop it first (stack.sh backend stop)"
+    # Only one start takes over a stale lock (an exclusive folder), and it
+    # removes the pid file only when the process of the file is gone. An
+    # empty file is the lock of a start that writes its id now.
+    mkdir "$state/backend.takeover" 2>/dev/null ||
+      fail "another backend starts now (if none does, remove $state/backend.takeover)"
+    local stale
+    stale="$(cat "$state/backend.pid" 2>/dev/null)" || true
+    if [ -z "$stale" ] || kill -0 "$stale" 2>/dev/null; then
+      rmdir "$state/backend.takeover"
+      fail "another backend starts now"
+    fi
+    rm -f "$state/backend.pid"
+    if ! (set -o noclobber && echo "$$" >"$state/backend.pid") 2>/dev/null; then
+      rmdir "$state/backend.takeover"
+      fail "another backend starts now"
+    fi
+    rmdir "$state/backend.takeover"
+  fi
+  trap 'rm -f "$state/backend.pid"' EXIT
+  # A server that this script did not start must not answer for the checkout.
+  ! curl -s -o /dev/null "http://127.0.0.1:$port/.status" ||
+    fail "a server that this script did not start listens on port $port; stop it first"
+  # Each backend reads a fresh copy of the hydrated database, with the
+  # migrations of its checkout: a migration of a branch never reaches the
+  # copy of the next one. A copy needs a template with no session: codesearch
+  # keeps its idle sessions to the hydrated database, and opens them again
+  # at its next query.
+  psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'ctxpipe' and pid <> pg_backend_pid()" \
+    -c "drop database if exists bench_run with (force)" -c "create database bench_run template ctxpipe" >/dev/null
+  : >"$state/migrate.log"
+  migrate "$checkout" bench_run
+  : >"$state/backend.log"
+  # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
+  # and no other host reaches a backend that holds the model key.
+  backend_env --pid-file "$state/backend.pid" "$checkout/apps/backend" PORT="$port" LISTEN_HOST=127.0.0.1 \
+    DATABASE_URL="$db_app/bench_run" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+    AUTH_BASE_URL="http://host.docker.internal:$port" \
+    MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
+    OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$telemetry_env" \
+    OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=http://127.0.0.1:4360/v1/traces \
+    OTEL_EXPORTER_OTLP_LOGS_ENDPOINT=http://127.0.0.1:4360/v1/logs -- \
+    nohup bun --no-env-file src/server.ts >>"$state/backend.log" 2>&1 &
+  # backend_env replaces the id of this script in the pid file with the id of
+  # the server.
+  local pid=""
+  for _ in $(seq 1 50); do
+    pid="$(cat "$state/backend.pid")"
+    [ -z "$pid" ] || [ "$pid" = "$$" ] || break
+    sleep 0.1
+  done
+  [ -n "$pid" ] && [ "$pid" != "$$" ] || fail "the backend of $checkout did not start: $state/backend.log"
+  trap - EXIT
+  state_set backend "$checkout"
+  for _ in $(seq 1 90); do
+    kill -0 "$pid" 2>/dev/null || break
+    if curl -s -o /dev/null "http://127.0.0.1:$port/.status"; then
+      echo "stack.sh: the backend of $checkout serves $mcp_url (spans: $telemetry_env); log $state/backend.log" >&2
+      # For a caller (scripts/checks/evals.mjs): the MCP and the environment of its spans.
+      printf '{"mcpUrl":"%s","telemetryEnv":"%s"}\n' "$mcp_url" "$telemetry_env"
+      return 0
+    fi
+    sleep 1
+  done
+  backend_stop
+  fail "the backend of $checkout did not start: $state/backend.log"
+}
+
+# The server flushes its telemetry on SIGTERM and does not exit by itself,
+# so it gets SIGKILL after 10 seconds.
+backend_stop() {
+  local pid
+  if pid="$(backend_pid)"; then
+    kill "$pid"
+    for _ in $(seq 1 20); do
+      kill -0 "$pid" 2>/dev/null || break
+      sleep 0.5
+    done
+    kill -9 "$pid" 2>/dev/null || true
+  fi
+  rm -f "$state/backend.pid"
+}
+
+case "${1:-}" in
+  up)
+    shift
+    up "$@"
+    ;;
+  status) status "${2:-}" ;;
+  backend)
+    case "${2:-}" in
+      start) backend_start "${3:-}" ;;
+      stop) backend_stop ;;
+      *) fail "usage: stack.sh backend start CHECKOUT | stack.sh backend stop" ;;
+    esac
+    ;;
+  down)
+    backend_stop
+    compose down >&2
+    ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT | backend stop | down" ;;
+esac

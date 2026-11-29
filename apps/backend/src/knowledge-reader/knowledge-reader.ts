@@ -4,6 +4,7 @@ import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { CallOrg } from "../mcp/framework/tool-org.js"
 import {
   type KnowledgeHead,
+  knowledgeRunFailed,
   readyKnowledgeHeads,
 } from "../models/knowledge-state.js"
 
@@ -129,9 +130,13 @@ export async function servedKnowledgeHeads(
   branch?: string,
 ): Promise<ReadonlyMap<string, KnowledgeHead>> {
   const heads = await readyKnowledgeHeads(orgId, workspaceIds, branch)
-  if (workspaceIds.some((id) => !heads.has(id)))
-    throw branch === undefined ? notReady() : unknownBranch(branch)
-  return heads
+  const missing = workspaceIds.filter((id) => !heads.has(id))
+  if (missing.length === 0) return heads
+  // A Workspace whose last projection run failed gives that failure, not a
+  // time to wait (CTX-1777).
+  if ((await knowledgeRunFailed(orgId, missing, branch)).length > 0)
+    throw projectionFailed(branch)
+  throw branch === undefined ? notReady() : unknownBranch(branch)
 }
 
 /** The head of one Workspace, as `servedKnowledgeHeads` gives it. */
@@ -183,6 +188,17 @@ const notReady = () =>
     planeModelsReachable()
       ? "The knowledge of the Workspace is still building. Try again in a few minutes."
       : "The knowledge of this install cannot build: its model settings cannot serve the knowledge plane (see the worker log knowledge_plane.model_settings). The operator of the install must change the model settings.",
+  )
+
+/**
+ * The error for a Workspace whose last projection run of `branch` (absent:
+ * the default branch) failed (CTX-1777). The worker logs the error of each
+ * failed attempt.
+ */
+const projectionFailed = (branch: string | undefined) =>
+  new McpToolError(
+    "workspace_not_ready",
+    `The knowledge projection of ${branch === undefined ? "the default branch" : `the branch ${branch}`} failed, so it has no knowledge projection yet. The worker log has the error (knowledge-projection.step.project-knowledge-plane.attempt_failed). The projection runs again on its retry, after a new commit on the branch, or after the next hydrate of the Workspace.`,
   )
 
 /** The error for a branch with no projection. */

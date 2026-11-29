@@ -84,15 +84,17 @@ async function ripple(count: number): Promise<StoryInput[]> {
   ])
   const comparison = await diff(before, after)
   if (comparison.status !== "changed") throw new Error(comparison.status)
+  // Each story has the same images, so the stories share one written set.
+  // An encode of the images for each story made the test slow on CI.
+  const { images, omittedRegions } = await writeStoryImages(
+    { root, dir: "badge-ripple" },
+    before,
+    after,
+    comparison,
+  )
   const stories: ManifestStory[] = []
   for (let i = 0; i < count; i++) {
     const id = `badge-ripple--story-${i}`
-    const { images, omittedRegions } = await writeStoryImages(
-      { root, dir: id },
-      before,
-      after,
-      comparison,
-    )
     stories.push({
       id,
       title: "Badge ripple",

@@ -23,6 +23,7 @@ import { getWorkspaceById } from "../../models/workspaces.js"
 import { enqueueWorkflow } from "../client.js"
 import { StepCrashLoopError, withCrashLoopGuard } from "../crash-loop.js"
 import { defineWorkflow } from "../defineObservedWorkflow.js"
+import { withLoggedStepAttempt } from "../withLoggedStepAttempt.js"
 import { knowledgeMaintenance } from "./knowledge-maintenance.js"
 import { orgPurgeQueued } from "./knowledge-purge.js"
 
@@ -46,11 +47,14 @@ import { orgPurgeQueued } from "./knowledge-purge.js"
  * new default branch (a rename) queues a run of each other branch, so that
  * each overlay gets the merge base with it (decision 11).
  *
- * An infrastructure error throws in the step. The step retries from the same
- * `last_sha`, and the next run starts from it too (ADR-067 decision 8). When
- * the outage is longer than the retries, the run fails, and the next hydrate
- * of the Workspace queues a new run. Until then, the lag alert shows it
- * (ADR-067 decision 11).
+ * An infrastructure error throws in the step, and the worker logs it. The
+ * step retries from the same `last_sha`, and the next run starts from it too
+ * (ADR-067 decision 8). When the outage is longer than the retries, the run
+ * fails, and the next hydrate of the Workspace queues a new run. Until then,
+ * the lag alert shows it (ADR-067 decision 11), and a read of the branch
+ * gives the failure. A throttle of the embedding provider does not fail the
+ * step while the provider answers: the embedding client paces its requests
+ * and waits (`embedTexts`, CTX-1777).
  */
 const knowledgeProjectionWorkflow = (version: string | undefined) =>
   defineWorkflow(
@@ -71,9 +75,12 @@ const knowledgeProjectionWorkflow = (version: string | undefined) =>
           rebuild: z.boolean().optional(),
         })
         .strict(),
-      logFields: (input) => ({
+      // With the run id, so that the error of a failed step attempt names
+      // its run (CTX-1777).
+      logFields: (input, run) => ({
         orgId: input.orgId,
         workspaceId: input.workspaceId,
+        workflowRunId: run.id,
         ...(input.branch ? { branch: input.branch } : {}),
         ...(input.rebuild ? { rebuild: true } : {}),
       }),
@@ -87,14 +94,24 @@ const knowledgeProjectionWorkflow = (version: string | undefined) =>
       // push queues a new run, which has its own count.
       const stepName = "project-knowledge-plane"
       // Generic, so that the step output type is the type of the body or the
-      // crash-loop count, with no written type for the body.
+      // crash-loop count, with no written type for the body. Each failed
+      // attempt logs its error (CTX-1777): OpenWorkflow keeps it only in its
+      // step rows.
       const withProjectionGuard =
         <T>(fn: () => Promise<T>) =>
         () =>
           withCrashLoopGuard<T | { crashLoop: number }>(
             run.id,
             stepName,
-            fn,
+            () =>
+              withLoggedStepAttempt(
+                stepName,
+                {
+                  workflow: KNOWLEDGE_PROJECTION_WORKFLOW_NAME,
+                  orgId: input.orgId,
+                },
+                fn,
+              ),
             (error) => ({ crashLoop: error.crashes }),
           )
       const project = (lockSignal: AbortSignal) =>

@@ -2,11 +2,12 @@
 
 A record holds the score, the tokens, the cost, the wall time, the turns and
 the tool calls of the transcript, the MCP proxy counts, and the MCP server
-spans of the run. The recorder reads the spans from HyperDX, joined by the
-conversation id that the MCP proxy sends (`x-ctxpipe-conversation-id`, the
-span attribute `ctxpipe.mcp.conversation.id`). A CTX run is valid only with
-a span for each tool call that the proxy forwarded. `analyze.py` reads the
-records.
+spans of the run. The recorder reads the spans from HyperDX (production), or
+from the span files of the bench stack (the environment `local-bench`),
+joined by the conversation id that the MCP proxy sends
+(`x-ctxpipe-conversation-id`, the span attribute `ctxpipe.mcp.conversation.id`).
+A CTX run is valid only with a span for each tool call that the proxy
+forwarded. `analyze.py` reads the records.
 """
 
 import collections
@@ -38,6 +39,10 @@ OWN_SERVICE_CODES = {"internal", "too_many_requests", "judge_unavailable", "work
 PANEL_GRADERS = {"claims", "citations-and-claims"}
 PANEL_CAP_USD = 0.8
 BACKEND = Path(__file__).resolve().parents[2]
+# The span and log files of the bench stack (stack.yaml, the service otel):
+# the recorder reads the runs of the environment local-bench from them, and
+# the runs of each other environment from HyperDX.
+STACK_TELEMETRY = {"local-bench": Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "otel"}
 
 
 def panel_problem():
@@ -144,9 +149,7 @@ def hyperdx(tool, arguments):
         "User-Agent": "orgbench-recorder/1",
     }
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": tool, "arguments": arguments}}
-    # HYPERDX_MCP_URL: another endpoint of the same MCP (a stand-in in a test).
-    url = os.environ.get("HYPERDX_MCP_URL", "https://hyperdx.ctxpipe.dev/api/mcp")
-    request = urllib.request.Request(url, json.dumps(body).encode(), headers)
+    request = urllib.request.Request("https://hyperdx.ctxpipe.dev/api/mcp", json.dumps(body).encode(), headers)
     with urllib.request.urlopen(request, timeout=120) as response:
         text = response.read().decode()
     data = mcp_reply(text)
@@ -163,8 +166,46 @@ def hyperdx_sql(sql, started, ended):
     return result["result"]["data"]
 
 
+def otlp_spans(folder):
+    """Each span of the OTLP JSON files of the collector in `folder`, with
+    its attributes in `attrs`."""
+    for path in sorted(folder.glob("traces*.jsonl")):
+        with path.open(errors="replace") as file:
+            for line in file:
+                try:
+                    message = json.loads(line)
+                except ValueError:
+                    continue  # the line that the collector writes now
+                for resource in message.get("resourceSpans", []):
+                    for scope in resource.get("scopeSpans", []):
+                        for span in scope.get("spans", []):
+                            span["attrs"] = {
+                                a["key"]: next(iter(a.get("value", {}).values()), None) for a in span.get("attributes", [])
+                            }
+                            yield span
+
+
+def stack_telemetry(folder, conversation_id):
+    """The counts of `server_spans` from the span files of the bench stack."""
+    traces = {
+        span["traceId"] for span in otlp_spans(folder)
+        if span.get("name", "").startswith("mcp.tool") and span["attrs"].get("ctxpipe.mcp.conversation.id") == conversation_id
+    }
+    spans = [span for span in otlp_spans(folder) if span.get("traceId") in traces]
+    tool_spans = [span for span in spans if span.get("name", "").startswith("mcp.tool")]
+    return {
+        "toolSpans": len(tool_spans),
+        "tools": [span["attrs"].get("ctxpipe.mcp.tool") for span in tool_spans],
+        "errors": [span["attrs"]["ctxpipe.mcp.error.code"] for span in tool_spans if span["attrs"].get("ctxpipe.mcp.error.code")],
+        "jevCalls": sum(span.get("name") == "jev.decide" for span in spans),
+        "clickhouseSpans": sum(span["attrs"].get("db.system.name") == "clickhouse" for span in spans),
+        "modelCostUsd": sum(float(span["attrs"].get("gen_ai.usage.cost") or 0) for span in spans),
+    }
+
+
 def server_spans(conversation_id, *, env, started, ended, expected_calls):
-    """The MCP server spans of one run, from HyperDX.
+    """The MCP server spans of one run, from HyperDX, or from the span files
+    of the bench stack for its environment.
 
     The backend exports spans in batches, so the recorder reads again until
     the spans of each forwarded tool call are there, for at most five minutes.
@@ -173,6 +214,7 @@ def server_spans(conversation_id, *, env, started, ended, expected_calls):
     for value in (conversation_id, env):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise ValueError(f"unsafe value for SQL: {value!r}")
+    folder = STACK_TELEMETRY.get(env)
     traces = (
         "SELECT DISTINCT TraceId FROM otel.otel_traces WHERE $__timeFilter(Timestamp)"
         f" AND DeploymentEnvironment = '{env}' AND SpanName LIKE 'mcp.tool%'"
@@ -190,12 +232,16 @@ def server_spans(conversation_id, *, env, started, ended, expected_calls):
     deadline = time.time() + 300
     try:
         while True:
-            spans = hyperdx_sql(spans_sql, started - 60, max(time.time(), ended) + 60)[0]
+            if folder:
+                spans = stack_telemetry(folder, conversation_id)
+            else:
+                spans = hyperdx_sql(spans_sql, started - 60, max(time.time(), ended) + 60)[0]
             if int(spans["toolSpans"]) >= expected_calls or time.time() > deadline:
                 break
-            time.sleep(20)
+            # The collector of the stack writes a batch within seconds.
+            time.sleep(5 if folder else 20)
     except (OSError, RuntimeError, KeyError, ValueError) as error:
-        return {"error": f"HyperDX: {error}"}
+        return {"error": f"{'the span files of the bench stack' if folder else 'HyperDX'}: {error}"}
     return {
         "toolSpans": int(spans["toolSpans"]),
         "tools": dict(collections.Counter(spans["tools"])),
@@ -277,6 +323,9 @@ def mcp_reply(text):
 
 def workspace_snapshot(mcp_url, key, org, workspace):
     """The `branch@sha` that the Workspace serves now: `list_files` of the root names it (`served`)."""
+    # The MCP proxy of a trial reaches a backend on the host as
+    # host.docker.internal; run.py, on the host, reaches it as 127.0.0.1.
+    mcp_url = mcp_url.replace("://host.docker.internal:", "://127.0.0.1:", 1)
     headers = {"x-api-key": key, "Content-Type": "application/json", "Accept": "application/json, text/event-stream", "User-Agent": "orgbench-runner/1"}
     body = {"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": {"name": "list_files", "arguments": {"org": org, "workspace": workspace, "path": "", "excludeRepositories": []}}}
     try:
