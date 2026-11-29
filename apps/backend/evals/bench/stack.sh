@@ -137,8 +137,8 @@ migrate() {
   local checkout="$1" database="$2"
   shift 2
   backend_env "$state" DATABASE_URL="$db_owner/$database" DATABASE_APP_PASSWORD=ctxpipe "$@" -- \
-    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate.log" 2>&1 ||
-    fail "the migrations of $checkout failed on $database (log: $state/migrate.log)"
+    bun --no-env-file "$checkout/apps/backend/src/db/migrate.ts" >>"$state/migrate${b_suffix:-}.log" 2>&1 ||
+    fail "the migrations of $checkout failed on $database (log: $state/migrate${b_suffix:-}.log)"
 }
 
 # The spend of the earlier attempts of the hydrate of $1 (the twin, its
@@ -319,8 +319,11 @@ slot() {
   b_name="" b_port="$port"
   while [ $# -gt 0 ]; do
     case "$1" in
-      --name) b_name="${2:-}" && shift 2 ;;
-      --port) b_port="${2:-}" && shift 2 ;;
+      --name | --port)
+        [ $# -ge 2 ] || fail "$1 needs a value"
+        if [ "$1" = --name ]; then b_name="$2"; else b_port="$2"; fi
+        shift 2
+        ;;
       *) fail "unknown option $1" ;;
     esac
   done
@@ -350,7 +353,9 @@ checkout() {
   dir="$HOME/.cache/ctxpipe-bench/checkouts/$sha"
   if [ ! -e "$dir.ready" ]; then
     [ -d "$dir" ] || git -C "$repo" worktree add --detach --quiet "$dir" "$sha" >&2
-    # Only PATH and HOME: the scripts of a candidate branch get no key of the caller.
+    # Only PATH and HOME: the environment of the caller (the keys of run.py)
+    # does not reach the install scripts. This is no sandbox: a candidate ref
+    # is trusted code that runs on this host as this user, as its backend does.
     backend_env "$dir" -- pnpm install --frozen-lockfile >&2 || fail "pnpm install failed in $dir"
     touch "$dir.ready"
   fi
@@ -366,8 +371,8 @@ backend_start() {
   # build, and builds with the Rust of the pin (rust-toolchain.toml), with
   # only PATH and HOME, as `pnpm checks:prepare converter` does.
   if [ -d "$checkout/apps/backend/converter" ]; then
-    backend_env "$checkout/apps/backend/converter" -- cargo build --release --locked >"$state/converter.log" 2>&1 ||
-      fail "the converter of $checkout did not build: $state/converter.log"
+    backend_env "$checkout/apps/backend/converter" -- cargo build --release --locked >"$state/converter$b_suffix.log" 2>&1 ||
+      fail "the converter of $checkout did not build: $state/converter$b_suffix.log"
   fi
   mkdir -p "$state"
   # One backend at a time: the lock is the pid file, made with noclobber.
@@ -402,7 +407,7 @@ backend_start() {
   # at its next query.
   psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'ctxpipe' and pid <> pg_backend_pid()" \
     -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
-  : >"$state/migrate.log"
+  : >"$state/migrate$b_suffix.log"
   migrate "$checkout" "$b_db"
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
