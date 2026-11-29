@@ -345,6 +345,8 @@ async function embedForOldStore(
             AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
           }),
           purpose,
+          // A question is a query, and the stored chunks are documents.
+          inputType: purpose === "query" ? "search_query" : "search_document",
           signal,
         })
       const embedUrl = `${resolveChatBaseUrl(env.MODEL_PROVIDER, env.MODEL_PROVIDER_URL).replace(/\/$/, "")}/embeddings`
@@ -430,6 +432,8 @@ export async function embedOnBedrock(
     model: string
     region: string
     purpose: EmbeddingPurpose
+    /** The Cohere input type of the texts. */
+    inputType: "search_document" | "search_query"
     signal?: AbortSignal
   },
 ): Promise<number[][]> {
@@ -448,7 +452,7 @@ export async function embedOnBedrock(
         dimensions: isCohereEmbedV4(call.model)
           ? COHERE_EMBED_V4_MAX_DIMENSIONS
           : undefined,
-        modelOptions: { inputType: "search_document" },
+        modelOptions: { inputType: call.inputType },
         abortSignal: call.signal,
         // No log of the SDK: an error can hold response text, and that can
         // echo the input.

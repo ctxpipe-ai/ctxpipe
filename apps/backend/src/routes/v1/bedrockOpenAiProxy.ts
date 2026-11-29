@@ -229,6 +229,8 @@ export async function handleBedrockEmbedding(
       AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
     }),
     purpose: "query",
+    // The caller does not say what it embeds: a document, as before.
+    inputType: "search_document",
   })
 
   return Response.json({

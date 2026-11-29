@@ -75,7 +75,7 @@ it("sends a throttled batch again at the next turn of the pacer, with one attemp
   ).toBe(1)
 })
 
-it("embeds a search question with no pacing, and keeps the inference profile of the model", async () => {
+it("embeds a search question as a query with no pacing, and keeps the inference profile of the model", async () => {
   const fake = await startFakeBedrockRuntime((request) =>
     cohereEmbedAnswer(request.body, vectorOf),
   )
@@ -86,4 +86,5 @@ it("embeds a search question with no pacing, and keeps the inference profile of 
   expect(fake.requests.map((request) => request.url)).toEqual([
     "/model/global.cohere.embed-v4%3A0/invoke",
   ])
+  expect(fake.requests[0]?.body).toMatchObject({ input_type: "search_query" })
 })
