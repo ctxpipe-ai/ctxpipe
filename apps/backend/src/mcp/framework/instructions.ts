@@ -21,10 +21,26 @@ export const INSTRUCTION_RULES = [
   `4. How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
 
+/**
+ * The fixed part of the instructions: the rules, then how to compose an
+ * answer. The instructions stay in the context of the agent, so the answer
+ * rules apply to each answer that uses ctxpipe.
+ */
+export const FIXED_INSTRUCTIONS = [
+  INSTRUCTION_RULES,
+  "",
+  "Answers:",
+  "Read a result with read_file before you cite it.",
+  "When asked what must change, name every file: each edit site, its tests, and its callers.",
+  "List only the documents that you read.",
+  'When nothing relevant was found, say "no answer". Do not guess.',
+].join("\n")
+
 type InstructionOrg = { slug: string; workspaces: readonly string[] }
 
 /**
- * Rules, then each org with its Workspace slugs, under 2,048 characters.
+ * The fixed instructions, then each org with its Workspace slugs, under
+ * 2,048 characters.
  *
  * - Only slugs that pass `isValidSlug` go in. A slug is text that a user
  *   chose, so it must not carry line breaks or other text into the
@@ -43,7 +59,7 @@ export function buildServerInstructions(
       slug: org.slug,
       workspaces: org.workspaces.filter((slug) => isValidSlug(slug)),
     }))
-  if (valid.length === 0) return INSTRUCTION_RULES
+  if (valid.length === 0) return FIXED_INSTRUCTIONS
   const header = "\n\nOrgs and Workspaces (org: workspace slugs):"
   const total = valid.reduce((sum, org) => sum + org.workspaces.length, 0)
   const more = (orgsLeft: number, workspacesLeft: number) =>
@@ -55,7 +71,7 @@ export function buildServerInstructions(
       .join(", ")}: call list_workspaces]`
   // Room for the longest possible "more" line.
   const limit = INSTRUCTIONS_MAX_CHARS - 1 - more(valid.length, total).length
-  let used = INSTRUCTION_RULES.length + header.length
+  let used = FIXED_INSTRUCTIONS.length + header.length
 
   const lines: Array<{ prefix: string; shown: string[]; all: string[] }> = []
   for (const org of valid) {
@@ -91,7 +107,7 @@ export function buildServerInstructions(
     .join("")
   const hiddenOrgs = valid.length - listedOrgs.size
   const hiddenWorkspaces = total - shown
-  return `${INSTRUCTION_RULES}${header}${body}${
+  return `${FIXED_INSTRUCTIONS}${header}${body}${
     hiddenOrgs > 0 || hiddenWorkspaces > 0
       ? more(hiddenOrgs, hiddenWorkspaces)
       : ""

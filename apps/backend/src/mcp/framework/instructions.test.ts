@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest"
 
 import {
   buildServerInstructions,
+  FIXED_INSTRUCTIONS,
   INSTRUCTION_RULES,
   INSTRUCTIONS_HEAD_CHARS,
   INSTRUCTIONS_MAX_CHARS,
@@ -23,6 +24,24 @@ describe("buildServerInstructions", () => {
     expect(head).toContain("excludeRepositories")
     expect(head).toContain("Name one org in each call")
     expect(head).toContain("https://docs.ctxpipe.ai/llms.txt")
+  })
+
+  it("tells how to compose an answer, after the rules and before the orgs", () => {
+    const text = buildServerInstructions([
+      { slug: "acme", workspaces: ["payments"] },
+    ])
+    const answers = text.indexOf("\n\nAnswers:\n")
+    expect(answers).toBe(INSTRUCTION_RULES.length)
+    expect(answers).toBeLessThan(text.indexOf("Orgs and Workspaces"))
+    const lines = text.slice(answers).split("\n")
+    expect(lines).toContain("Read a result with read_file before you cite it.")
+    expect(lines).toContain(
+      "When asked what must change, name every file: each edit site, its tests, and its callers.",
+    )
+    expect(lines).toContain("List only the documents that you read.")
+    expect(lines).toContain(
+      'When nothing relevant was found, say "no answer". Do not guess.',
+    )
   })
 
   it("lists each org with its Workspace slugs", () => {
@@ -113,7 +132,7 @@ describe("buildServerInstructions", () => {
     )
   })
 
-  it("gives only the rules when the connection has no orgs", () => {
-    expect(buildServerInstructions([])).toBe(INSTRUCTION_RULES)
+  it("gives only the fixed instructions when the connection has no orgs", () => {
+    expect(buildServerInstructions([])).toBe(FIXED_INSTRUCTIONS)
   })
 })

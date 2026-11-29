@@ -23,7 +23,7 @@ import {
   applyAttribution,
 } from "../observability/attribution.js"
 import { getLogger } from "../observability/logger.js"
-import { INSTRUCTION_RULES } from "./framework/instructions.js"
+import { FIXED_INSTRUCTIONS } from "./framework/instructions.js"
 import {
   serverDiscoverResponse,
   serverDiscoverResult,
@@ -132,11 +132,12 @@ export async function handleMcpTransportRequest(
     try {
       instructions = await options.instructions()
     } catch (error) {
-      // The handshake must not fail: send the fixed rules without the orgs.
+      // The handshake must not fail: send the fixed instructions without the
+      // orgs.
       log.error(error instanceof Error ? error : new Error(String(error)), {
         step: "mcp.instructions",
       })
-      instructions = INSTRUCTION_RULES
+      instructions = FIXED_INSTRUCTIONS
     }
   }
   const implementation = getMcpServerImplementation(c.get("env").AUTH_BASE_URL)
