@@ -19,6 +19,7 @@ import {
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool } from "../framework/tool-registry.js"
 import { codeFileRef, mapCodeItems, pageCodeResults } from "./code-results.js"
+import { relatedFiles } from "./related-files.js"
 
 const structuralMatchSchema = z.object({
   file: z.string(),
@@ -34,6 +35,25 @@ const textFileSchema = z.object({
   matches: z.array(
     z.object({ line: z.number().nullable(), snippet: z.string() }),
   ),
+})
+
+const fileResultSchema = z.object({
+  repository: z.string(),
+  ref: z.string(),
+  language: z.string().nullable(),
+  matchCount: z.number().int(),
+  matches: z.array(
+    z.object({
+      startLine: z.number().nullable(),
+      endLine: z.number().nullable(),
+      snippet: z.string(),
+    }),
+  ),
+  served: servedSchema,
+  related: z
+    .array(z.string())
+    .optional()
+    .describe("Refs of the test files of this file, nearest first."),
 })
 
 /** Matches that one file shows; `matchCount` counts all of them. */
@@ -54,7 +74,7 @@ export const searchCodeTool = defineMcpReadTool({
   name: "search_code",
   title: "Search code",
   description:
-    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
+    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. A file gives related: the refs of its tests, to read before you name a change set. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
   org: "required",
   inputShape: {
     workspace: workspaceArgument
@@ -120,22 +140,7 @@ export const searchCodeTool = defineMcpReadTool({
       .describe("The cursor of the last result, for the next page."),
   },
   outputSchema: z.object({
-    files: z.array(
-      z.object({
-        repository: z.string(),
-        ref: z.string(),
-        language: z.string().nullable(),
-        matchCount: z.number().int(),
-        matches: z.array(
-          z.object({
-            startLine: z.number().nullable(),
-            endLine: z.number().nullable(),
-            snippet: z.string(),
-          }),
-        ),
-        served: servedSchema,
-      }),
-    ),
+    files: z.array(fileResultSchema),
     excluded: z.array(z.string()),
     skipped: z.array(skippedSchema),
     truncated: z.boolean(),
@@ -238,7 +243,7 @@ export const searchCodeTool = defineMcpReadTool({
     let cutSnippet = false
     const mapped = mapCodeItems(
       grouped.results.map((hit, at) => ({ ...hit, at })),
-      (hit) => {
+      (hit): z.infer<typeof fileResultSchema> => {
         const source = scope.repositories.find(
           (entry) => entry.handle === hit.repository,
         )
@@ -260,6 +265,27 @@ export const searchCodeTool = defineMcpReadTool({
     )
     mapped.indexes = mapped.indexes.map((at) => grouped.indexes[at] as number)
     mapped.failed.push(...grouped.failed)
+    // One test lookup for each repository, in parallel. A failed or slow
+    // lookup gives no related field.
+    await Promise.all(
+      scope.repositories.map(async (repository) => {
+        const files = mapped.results.filter(
+          (file) => file.repository === repository.handle,
+        )
+        if (files.length === 0) return
+        const pathOf = (ref: string) => ref.slice(repository.handle.length + 1)
+        const related = await relatedFiles(
+          org,
+          repository,
+          files.map((file) => pathOf(file.ref)),
+          { perFile: 2 },
+        )
+        for (const file of files) {
+          const refs = related.get(pathOf(file.ref))
+          if (refs) file.related = refs
+        }
+      }),
+    )
     const { results, ...page } = pageCodeResults({
       answer,
       mapped,

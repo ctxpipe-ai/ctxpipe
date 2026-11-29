@@ -48,6 +48,7 @@ import {
 import { McpToolError } from "../framework/tool-errors.js"
 import type { CallOrg } from "../framework/tool-org.js"
 import { defineMcpReadTool } from "../framework/tool-registry.js"
+import { relatedFiles } from "./related-files.js"
 
 /** Claims that the front matter of one read shows. */
 const MAX_FRONT_MATTER_CLAIMS = 20
@@ -312,6 +313,12 @@ const readFileOutputSchema = z.object({
     .nullable()
     .describe("Send as startLine to read on. Null at the end of the range."),
   truncated: z.boolean().describe("A line was cut at the size limit."),
+  related: z
+    .array(z.string())
+    .optional()
+    .describe(
+      "Refs of the test files of this repository file, nearest first, then of a few files that import it.",
+    ),
 })
 
 type ReadFileInput = z.infer<z.ZodObject<typeof readFileInputShape>>
@@ -353,6 +360,7 @@ export async function readFileByRef(
   let frontMatter: FrontMatter | undefined
   let lineOffset = 0
   let served: z.infer<typeof servedSchema>
+  let related: string[] | undefined
   // The main-era knowledge that the plane does not serve (CTX-1715).
   let notices: KnowledgeNotice[] = []
   if (ref.kind === "unit") {
@@ -382,7 +390,13 @@ export async function readFileByRef(
       ref.handle,
       input.excludeRepositories ?? [],
     )
+    // The lookup runs while the file is read. It never fails the read.
+    const lookup = relatedFiles(org, repository, [ref.path], {
+      perFile: 3,
+      importers: 2,
+    })
     text = await readRepositoryFile(org, repository, ref.path)
+    related = (await lookup).get(ref.path)
     served = { branch: repository.branch, sha: repository.sha }
   }
   if (text === null) {
@@ -438,6 +452,7 @@ export async function readFileByRef(
         totalLines,
         nextStartLine: end < last ? end + 1 : null,
         truncated: false,
+        ...(related ? { related } : {}),
       }
     },
   })
@@ -456,6 +471,7 @@ export async function readFileByRef(
     totalLines,
     nextStartLine: nextLine !== null && nextLine <= last ? nextLine : null,
     truncated: page.cut,
+    ...(related ? { related } : {}),
   }
 }
 
@@ -467,6 +483,7 @@ export const readFileTool = defineMcpReadTool({
     "A unit ref is its path (knowledge/services/api.md) and needs workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
     "Line numbers are file lines. A unit gives its front matter (kind, title, claims) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "A repository file gives related: the refs of its tests and importers, to read before you name a change set.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",

@@ -23,6 +23,7 @@ import { registerMcpRoutes } from "../../routes/mcp.js"
 import { withTestRequestLogger } from "../../test/hono-test-logger.js"
 import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { loadOrgRepositoryHandles } from "../framework/call-workspace.js"
+import { pathGlobRegex } from "../framework/org-code.js"
 import { parseRef } from "../framework/refs.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { findSymbolTool } from "./find-symbol.js"
@@ -220,6 +221,142 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   })
   expect(attributes["ctxpipe.mcp.result.top_score"]).toBeUndefined()
   expect(JSON.stringify(attributes)).not.toContain("charge")
+})
+
+it("gives each file the refs of its test files in related, from one glob of the checkout", async () => {
+  const globs: Array<{ pattern: string }> = []
+  // The checkout of example/alpha.
+  const checkout = [
+    "src/limits.ts",
+    "src/limits.test.ts",
+    "test/limits.spec.ts",
+    "packages/other/limits.test.ts",
+    "src/limits.md",
+    "src/charge.go",
+    "src/charge_test.go",
+  ]
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: ["src/limits.ts", "src/limits.test.ts", "src/charge.go"].map(
+            (FileName) => ({
+              FileName,
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                {
+                  LineNumber: 1,
+                  Line: Buffer.from("LIMIT").toString("base64"),
+                },
+              ],
+            }),
+          ),
+        },
+      }),
+    ),
+    http.post(
+      `http://codesearch.test/${repositoryId}/glob`,
+      async ({ request }) => {
+        const body = (await request.json()) as { pattern: string }
+        globs.push(body)
+        const match = new RegExp(pathGlobRegex(body.pattern))
+        const entries = checkout
+          .filter((path) => match.test(path))
+          .map((path) => ({ name: path.split("/").at(-1), path, type: "file" }))
+        return HttpResponse.json({
+          entries,
+          truncated: false,
+          matched: entries.length,
+        })
+      },
+    ),
+  )
+  const result = await callTool({
+    name: "search_code",
+    arguments: {
+      org: seed.orgSlug,
+      query: "LIMIT",
+      mode: "literal",
+      excludeRepositories: [],
+    },
+  })
+  expect(result.isError).not.toBe(true)
+  const files = (
+    result.structuredContent as {
+      files: Array<{ ref: string; related?: string[] }>
+    }
+  ).files
+  expect(files.map(({ ref, related }) => ({ ref, related }))).toEqual([
+    {
+      ref: "example/alpha:src/limits.ts",
+      // The nearest test first; at most two. The Markdown file is no test.
+      related: [
+        "example/alpha:src/limits.test.ts",
+        "example/alpha:test/limits.spec.ts",
+      ],
+    },
+    {
+      // A test gives the file that it tests first.
+      ref: "example/alpha:src/limits.test.ts",
+      related: [
+        "example/alpha:src/limits.ts",
+        "example/alpha:test/limits.spec.ts",
+      ],
+    },
+    {
+      ref: "example/alpha:src/charge.go",
+      related: ["example/alpha:src/charge_test.go"],
+    },
+  ])
+  // One glob for all files of the repository.
+  expect(globs).toEqual([
+    {
+      pattern: "**/{test_,}{limits,charge}{_test,_spec,Test,Tests,Spec,}.*",
+      path: "",
+      onlyFiles: true,
+      dot: false,
+      limit: 500,
+    },
+  ])
+})
+
+it("gives no related field when the glob fails, and the search still answers", async () => {
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: "src/limits.ts",
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                {
+                  LineNumber: 1,
+                  Line: Buffer.from("LIMIT").toString("base64"),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+    http.post(`http://codesearch.test/${repositoryId}/glob`, () =>
+      HttpResponse.json({ error: "down" }, { status: 500 }),
+    ),
+  )
+  const result = await callTool({
+    name: "search_code",
+    arguments: {
+      org: seed.orgSlug,
+      query: "LIMIT",
+      mode: "literal",
+      excludeRepositories: [],
+    },
+  })
+  expect(result.isError).not.toBe(true)
+  const [file] = (result.structuredContent as { files: Array<object> }).files
+  expect(file).toMatchObject({ ref: "example/alpha:src/limits.ts" })
+  expect(file).not.toHaveProperty("related")
 })
 
 it("sends regex syntax unchanged and reports rejected syntax without a literal retry", async () => {

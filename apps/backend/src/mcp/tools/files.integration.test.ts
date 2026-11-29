@@ -37,6 +37,7 @@ import { registerMcpRoutes } from "../../routes/mcp.js"
 import { withTestRequestLogger } from "../../test/hono-test-logger.js"
 import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { HARD_CAP_CHARS } from "../framework/budget.js"
+import { pathGlobRegex } from "../framework/org-code.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { listFilesTool } from "./list-files.js"
@@ -100,6 +101,8 @@ const FRONT_MATTER_UNIT = {
 
 /** Repository name → repository id (after the seed). */
 const seeded = new Map<string, string>()
+/** Zoekt repository id → repository name (after the seed). */
+const zoektIds = new Map<number, string>()
 /** Files of each linked repository checkout. */
 const REPOSITORY_FILES: Record<string, Record<string, string>> = {
   "payments-api": {
@@ -107,7 +110,19 @@ const REPOSITORY_FILES: Record<string, Record<string, string>> = {
     "src/index.ts": "export * from './limits'\n",
     "README.md": "# payments-api\n",
   },
-  ledger: { "README.md": "# ledger\n" },
+  // Python files with tests and importers, for the related refs of read_file.
+  ledger: {
+    "README.md": "# ledger\n",
+    "ledger/checks.py": "def run():\n    return []\n",
+    "ledger/checks.html": "<p>checks</p>\n",
+    "ledger/tests/test_checks.py": "from ledger.checks import run\n",
+    "tests/ledger/checks_test.py": "from ledger import checks\n",
+    "other/tests/test_checks.py": "from ledger.checks import run\n",
+    "other/tests/test_other.py": "import other\n",
+    "ledger/views.py": "from ledger.checks import run\n",
+    "ledger/admin.py": "from django.core import checks\n",
+    "ledger/models.py": "checks = []\n",
+  },
   "huge-api": { "README.md": "# huge\n" },
   "other-api": { "README.md": "# other\n" },
 }
@@ -162,12 +177,55 @@ function codesearch() {
         return HttpResponse.json(result)
       },
     ),
+    // Zoekt for a regex query in the form that searchCodeText sends with
+    // `case:yes`: each line of the checkout files that matches.
+    http.post(`${CODESEARCH}/search`, async ({ request }) => {
+      const body = (await request.json()) as { Q: string; RepoIDs: number[] }
+      captured.push({ path: new URL(request.url).pathname, body })
+      const regex = /^\((.*)\) case:yes$/.exec(body.Q)?.[1]
+      const Files = body.RepoIDs.flatMap((id) =>
+        Object.entries(REPOSITORY_FILES[zoektIds.get(id) ?? ""] ?? {}).flatMap(
+          ([FileName, text]) => {
+            const LineMatches = text.split("\n").flatMap((line, index) =>
+              regex && new RegExp(regex).test(line)
+                ? [
+                    {
+                      LineNumber: index + 1,
+                      Line: Buffer.from(line).toString("base64"),
+                    },
+                  ]
+                : [],
+            )
+            return LineMatches.length
+              ? [{ FileName, RepositoryID: id, LineMatches }]
+              : []
+          },
+        ),
+      )
+      return HttpResponse.json({ Result: { Files } })
+    }),
     http.post(`${CODESEARCH}/:repoId/glob`, async ({ request, params }) => {
       const body = (await request.json()) as { path: string; pattern: string }
       captured.push({ path: new URL(request.url).pathname, body })
       const files = Object.keys(
         REPOSITORY_FILES[repositoryOf(String(params.repoId))] ?? {},
       )
+      // A glob over the whole checkout (the related refs of read_file).
+      if (body.pattern.startsWith("**/")) {
+        const match = new RegExp(pathGlobRegex(body.pattern))
+        const entries = files
+          .filter((file) => match.test(file))
+          .map((file) => ({
+            name: file.split("/").at(-1),
+            path: file,
+            type: "file",
+          }))
+        return HttpResponse.json({
+          entries,
+          truncated: false,
+          matched: entries.length,
+        })
+      }
       const prefix = body.path ? `${body.path}/` : ""
       // "*" lists one level; "{*,*/*}" lists two, and so on.
       const depth = body.pattern === "*" ? 1 : body.pattern.split(",").length
@@ -399,15 +457,20 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
           name: handle(short),
           gitUrl: `https://github.com/${handle(short)}.git`,
         })
-        await db.insert(repositoryCheckouts).values({
-          id: generateObjectId("checkout"),
-          orgId: seed.orgId,
-          repositoryId: id,
-          checkoutKey: "default",
-          ref: "main",
-          commitSha: sha2,
-        })
+        const [checkout] = await db
+          .insert(repositoryCheckouts)
+          .values({
+            id: generateObjectId("checkout"),
+            orgId: seed.orgId,
+            repositoryId: id,
+            checkoutKey: "default",
+            ref: "main",
+            commitSha: sha2,
+          })
+          .returning({ zoektRepoId: repositoryCheckouts.zoektRepoId })
+        if (!checkout) throw new Error("No checkout")
         seeded.set(short, id)
+        zoektIds.set(checkout.zoektRepoId, short)
       }
     })
     // Another org with a Workspace of the same slug and a unit that the
@@ -519,10 +582,68 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
         totalLines: 2,
         nextStartLine: null,
         truncated: false,
+        // src/index.ts exports from it. The checkout has no test of it.
+        related: [`${handle("payments-api")}:src/index.ts`],
       })
-      expect(captured.map((request) => request.path)).toEqual([
+      // The related lookup globs the checkout and searches for importers.
+      expect(captured.map((request) => request.path).sort()).toEqual([
         `/${seeded.get("payments-api")}/files-query`,
+        `/${seeded.get("payments-api")}/glob`,
+        "/search",
       ])
+    })
+
+    it("gives the refs of the tests, nearest first, and then of the importers of a repository file", async () => {
+      const ledger = handle("ledger")
+      const result = await call("read_file", {
+        ref: `${ledger}:ledger/checks.py`,
+      })
+      expect(result.structuredContent?.related).toEqual([
+        // Tests by name convention in any folder; the files that share
+        // folders with the read file come first. checks.html is no test.
+        `${ledger}:ledger/tests/test_checks.py`,
+        `${ledger}:tests/ledger/checks_test.py`,
+        `${ledger}:other/tests/test_checks.py`,
+        // Importers: the import line that names the parent folder first.
+        `${ledger}:ledger/views.py`,
+        `${ledger}:ledger/admin.py`,
+      ])
+      expect(
+        captured.find((request) => request.path.endsWith("/glob"))?.body,
+      ).toMatchObject({
+        pattern: "**/{test_,}{checks}{_test,_spec,Test,Tests,Spec,}.*",
+      })
+
+      // A test file gives the file that it tests first, then its other tests.
+      const test = await call("read_file", {
+        ref: `${ledger}:other/tests/test_checks.py`,
+      })
+      expect((test.structuredContent?.related as string[]).slice(0, 3)).toEqual(
+        [
+          `${ledger}:ledger/checks.py`,
+          `${ledger}:ledger/tests/test_checks.py`,
+          `${ledger}:tests/ledger/checks_test.py`,
+        ],
+      )
+    })
+
+    it("reads the file with no related field when codesearch fails the lookup", async () => {
+      server.use(
+        http.post(`${CODESEARCH}/:repoId/glob`, () =>
+          HttpResponse.json({ error: "down" }, { status: 500 }),
+        ),
+        http.post(`${CODESEARCH}/search`, () =>
+          HttpResponse.json({ error: "down" }, { status: 500 }),
+        ),
+      )
+      const result = await call("read_file", {
+        ref: `${handle("ledger")}:ledger/checks.py`,
+      })
+      expect(result.isError).not.toBe(true)
+      expect(result.structuredContent).toMatchObject({
+        content: "def run():\n    return []",
+      })
+      expect(result.structuredContent).not.toHaveProperty("related")
     })
 
     it("accepts the host/owner/name and git URL forms of a handle and answers with the handle", async () => {
@@ -644,7 +765,10 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       await call("read_file", {
         ref: `${handle("payments-api")}:README.md`,
       })
-      expect(captured[0]?.claims).toMatchObject({
+      expect(
+        captured.find((request) => request.path.endsWith("/files-query"))
+          ?.claims,
+      ).toMatchObject({
         repositoryRevisions: [{ sha: sha2 }],
       })
     })
