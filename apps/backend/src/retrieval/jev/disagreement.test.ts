@@ -4,7 +4,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest"
 import { useMswServer } from "../../../test/msw.js"
 import {
   askDisagreementFacts,
-  disagreementCalls,
   type EvidenceItem,
   readDisagreements,
 } from "./disagreement.js"
@@ -38,6 +37,8 @@ const server = useMswServer()
 
 beforeEach(() => {
   requests.length = 0
+  // A gateway in front of OpenRouter.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://jev-gateway.test/api/v1")
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
 })
@@ -137,9 +138,12 @@ describe("askDisagreementFacts and readDisagreements", () => {
 
     // 6 pairs in batches of 2: three calls.
     expect(requests).toHaveLength(3)
-    expect(disagreementCalls(4)).toBe(1)
-    const keys = requests.map(({ questions }) => Object.keys(questions))
-    expect(keys).toEqual([
+    // The calls run in parallel, so they reach the endpoint in any order:
+    // compare them in the order of their first question.
+    const batches = requests
+      .map((request) => ({ request, keys: Object.keys(request.questions) }))
+      .sort((a, b) => (a.keys[0] ?? "").localeCompare(b.keys[0] ?? ""))
+    expect(batches.map(({ keys }) => keys)).toEqual([
       [
         "same.1.2",
         "disagree.1.2",
@@ -177,8 +181,9 @@ describe("askDisagreementFacts and readDisagreements", () => {
     ])
     // A batch holds only the items of its questions.
     expect(
-      requests.map(
-        ({ state }) => state.filter((line) => line.startsWith("Item ")).length,
+      batches.map(
+        ({ request }) =>
+          request.state.filter((line) => line.startsWith("Item ")).length,
       ),
     ).toEqual([3, 4, 3])
     // c and d agree: no reading. a and c disagree.
@@ -195,7 +200,6 @@ describe("askDisagreementFacts and readDisagreements", () => {
       expect(readDisagreements({ items, facts, thresholds })).toEqual([])
     }
     expect(requests).toHaveLength(0)
-    expect(disagreementCalls(1)).toBe(0)
   })
 
   it("reads the facts of an earlier ask about more items", async () => {

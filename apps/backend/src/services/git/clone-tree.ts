@@ -3,6 +3,7 @@ import { mkdtemp, open, readFile, rm, stat } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
+import { isMarkdownPath } from "../../domain/workspaces/layout.js"
 import { measuredGitFetch } from "./fetch-bytes.js"
 import { startGitProcess, stopGitProcessGroup } from "./git-process.js"
 import { withGitProcessSlot } from "./process-slot.js"
@@ -537,6 +538,8 @@ export async function listMarkdownFilesAtGitSha(input: {
    * `deletedPaths`, because a person did not delete those files.
    */
   layoutPath?: string
+  /** Read a `.md` extension in any case (`.MD`), as the knowledge plane does. */
+  anyCase?: boolean
   /** Exact non-Markdown paths to read in the same fetch. */
   extraPaths?: readonly string[]
   /** Folders (`sources/`) whose every blob to read, also a non-Markdown one. */
@@ -588,7 +591,7 @@ export async function listMarkdownFilesAtGitSha(input: {
           isRegularFile(entry) &&
           (!prefix || path.startsWith(prefix)) &&
           (!onlyPaths || onlyPaths.has(path)) &&
-          (path.endsWith(".md") ||
+          (isMarkdownPath(path, { anyCase: input.anyCase }) ||
             input.extraPaths?.includes(path) ||
             inFolder(path))
           ? [{ ...entry, repositoryPath: entry.path, path }]

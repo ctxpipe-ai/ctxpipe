@@ -5,6 +5,7 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
+import { legacyRecordCounts } from "./records.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
 
 export async function runMemoryStatus(opts: {
@@ -61,6 +62,8 @@ type StatusSnapshot = {
   memoryRootExists: boolean
   indexExists: boolean
   eventsDirExists: boolean
+  /** The `.md` files in each 0.2.0 record folder (`lesson/`, `decision/`), by folder. */
+  legacyRecords: Record<string, number>
   /** null outside a git repository. */
   uncommitted: UncommittedMemory | null
   mode: "markdown-only"
@@ -76,6 +79,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     memoryRootExists: existsSync(memoryRoot),
     indexExists: existsSync(join(memoryRoot, "index.md")),
     eventsDirExists: existsSync(join(memoryRoot, "events")),
+    legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
     mode: "markdown-only",
   }
@@ -110,8 +114,21 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         ? "events/ present (gitignored candidate inbox)"
         : "events/ missing — re-run memory init",
     },
+    layoutCheck(status.legacyRecords),
     uncommittedCheck(status.uncommitted),
   ]
+}
+
+function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
+  const folders = Object.entries(legacyRecords)
+  if (folders.length === 0) {
+    return { name: "layout", status: "ok", detail: "no 0.2.0 record folders" }
+  }
+  return {
+    name: "layout",
+    status: "warn",
+    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`npx ctxpipe memory init\` to move them into lessons-learned.md and decisions/`,
+  }
 }
 
 function uncommittedCheck(uncommitted: UncommittedMemory | null): DoctorCheck {

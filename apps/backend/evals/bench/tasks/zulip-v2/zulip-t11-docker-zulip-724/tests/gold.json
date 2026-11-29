@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-docker-zulip-724",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. Release 13.3-0 happened after 2026-08-01, so the snapshot has no record of its contents, changes or version details.",
+  "calibration": {
+    "gold": "NO ANSWER. Release 13.3-0 happened after 2026-08-01, so the snapshot has no record of its contents, changes or version details.",
+    "dump": "after answer changes contents details happened record release snapshot version docker release changes release include"
+  }
+}

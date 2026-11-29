@@ -1,0 +1,25 @@
+{
+  "task": "zulip-t1-zulip-40519",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx\n",
+    "dump": "## Files\n\nzulip:starlight_help/src/content/include/_ChangePasswordViaEmailConfirmation.mdx\nzulip:starlight_help/src/content/include/_AddAWideLogo.mdx\nzulip:starlight_help/src/content/include/_AddUsersToAGroup.mdx\nzulip:starlight_help/src/content/include/_AdminOnly.mdx\nzulip:starlight_help/src/content/include/_AdvantagesOfZulipCloud.mdx\nzulip:starlight_help/src/content/include/_AppWillUpdateTip.mdx\nzulip:starlight_help/src/content/include/_AutomatedDmChannelSubscription.mdx\nzulip:starlight_help/src/content/include/_AutomaticBilling.mdx\nzulip:starlight_help/src/content/include/_AutomaticallyFollowTopics.mdx\nzulip:starlight_help/src/content/include/_AutomaticallyUnmuteTopicsInMutedChannels.mdx\nzulip:starlight_help/src/content/include/_BulletedListsExamples.mdx\nzulip:starlight_help/src/content/include/_BulletedListsIntro.mdx\nzulip:starlight_help/src/content/include/_ChangePasswordAndAPIKey.mdx\nzulip:starlight_help/src/content/include/_ChannelActions.mdx\nzulip:starlight_help/src/content/include/_ChannelAdminPermissions.mdx\nzulip:starlight_help/src/content/include/_ChannelFoldersIntro.mdx\nzulip:starlight_help/src/content/include/_ChannelLongPressMenu.mdx\nzulip:starlight_help/src/content/include/_ChannelLongPressMenuTip.mdx\nzulip:starlight_help/src/content/include/_ChannelNameLongPressMenu.mdx\nzulip:starlight_help/src/content/include/_ChannelNameLongPressMenuTip.mdx\nzulip:starlight_help/src/content/include/_ChannelPrivacyTypes.mdx\n"
+  }
+}

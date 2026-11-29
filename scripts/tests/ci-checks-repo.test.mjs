@@ -1,5 +1,6 @@
 import assert from "node:assert/strict"
-import { spawnSync } from "node:child_process"
+import { spawn, spawnSync } from "node:child_process"
+import { once } from "node:events"
 import {
   existsSync,
   mkdirSync,
@@ -7,6 +8,7 @@ import {
   readdirSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -131,7 +133,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
     assert.equal(
       check.id.includes("#"),
-      check.family === "storybook" || check.lane === "mcp",
+      check.family === "storybook" || check.family === "eval",
       check.id,
     )
     assert.ok(existsSync(join(root, check.file)), check.file)
@@ -196,7 +198,8 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "required" ||
       check.lane === "latency" ||
       check.lane === "upgrade" ||
-      check.family === "build"
+      check.family === "build" ||
+      check.family === "eval"
     if (expensive) {
       assert.ok(check.intent, `${check.id} has no intent`)
       assert.ok(
@@ -206,7 +209,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     }
     assert.equal(
       check.stochastic ?? false,
-      check.lane === "latency",
+      check.lane === "latency" || check.family === "eval",
       check.id,
     )
     assert.equal(
@@ -393,6 +396,261 @@ it("runs in the only worker", () => {
   }
 })
 
+test("the OrgBench smoke check is selected only by the files of the MCP tool surface", () => {
+  const result = node([script("list.mjs")])
+  assert.equal(result.status, 0, result.stderr)
+  const { checks } = JSON.parse(result.stdout)
+  // The only check with the path guard, and the only eval check.
+  const guarded = checks.filter((check) => check.selectBy)
+  assert.deepEqual(
+    guarded.map(({ id }) => id),
+    ["eval:bench:apps/backend/evals/bench/tiers.json#smoke"],
+  )
+  assert.deepEqual(
+    checks.filter((check) => check.family === "eval"),
+    guarded,
+  )
+  const [smoke] = guarded
+  assert.equal(smoke.selectBy, "inputs")
+  assert.equal(smoke.stochastic, true)
+  // Its inputs are exactly the code files of the tool surface, with no test
+  // and no file outside the surface, and the folder of the agent guidance.
+  const tracked = spawnSync(
+    "git",
+    [
+      "ls-files",
+      "apps/backend/src/mcp",
+      "plugins/ctxpipe",
+      "apps/backend/evals/bench",
+    ],
+    { cwd: root, encoding: "utf8" },
+  )
+    .stdout.split("\n")
+    .filter(Boolean)
+  const code = tracked.filter(
+    (path) =>
+      (path === "apps/backend/src/mcp/tools.ts" ||
+        /^apps\/backend\/src\/mcp\/(tools|framework)\//.test(path)) &&
+      !/\.(test|latency|intent)\./.test(path),
+  )
+  assert.deepEqual(smoke.inputs, [
+    ...code.toSorted(),
+    "plugins/ctxpipe/skills/**",
+  ])
+  const selects = (path) =>
+    smoke.inputs.some((input) => matchesInput(input, path))
+  // A tool descriptor (name, description, input schema) and the agent
+  // guidance select it.
+  for (const path of [
+    "apps/backend/src/mcp/tools/search-knowledge.ts",
+    "apps/backend/src/mcp/framework/tool-registry.ts",
+    "apps/backend/src/mcp/framework/schemas.ts",
+    "plugins/ctxpipe/skills/ctxpipe-context/SKILL.md",
+    // A new skill, or a deleted one.
+    "plugins/ctxpipe/skills/ctxpipe-review/SKILL.md",
+  ])
+    assert.ok(selects(path), path)
+  // No other change selects it: a test of a tool, the transport, the bench
+  // harness and its tiers, the plugin config, a backend service.
+  for (const path of [
+    "apps/backend/src/mcp/tools/get-related.test.ts",
+    "apps/backend/src/mcp/tools/get-related.latency.ts",
+    "apps/backend/src/mcp/transport.ts",
+    "apps/backend/evals/bench/run.py",
+    "apps/backend/evals/bench/tiers.json",
+    "plugins/ctxpipe/.mcp.json",
+    "apps/backend/src/server.ts",
+    "scripts/checks/evals.mjs",
+  ])
+    assert.ok(!selects(path), path)
+})
+
+// A stand-in for `harbor run --config FILE --yes`: it starts no container
+// and makes no model call. It writes the files of a run that record.py reads,
+// and logs the keys that it got from run.py.
+const standInHarbor = `#!/usr/bin/env python3
+import json, os, sys
+from pathlib import Path
+config = json.loads(Path(sys.argv[sys.argv.index("--config") + 1]).read_text())
+trial = Path(config["jobs_dir"]) / config["job_name"] / "trial-1"
+(trial / "agent").mkdir(parents=True, exist_ok=True)
+(trial / "verifier").mkdir(parents=True, exist_ok=True)
+call = {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t1", "name": "mcp__ctxpipe__search_knowledge", "input": {"query": "q"}}]}}
+answer = {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "content": "a hit"}]}}
+result = {"type": "result", "subtype": "success", "is_error": False, "num_turns": 1, "duration_ms": 1000, "total_cost_usd": 0.0, "usage": {"input_tokens": 0, "output_tokens": 0}, "result": "stand-in"}
+(trial / "agent" / "claude-code.txt").write_text("\\n".join(json.dumps(e) for e in (call, answer, result)) + "\\n")
+(trial / "verifier" / "reward.txt").write_text("1.0\\n")
+(trial / "result.json").write_text("{}\\n")
+for name, body in (("MODEL_GATEWAY_OUT", {"usd": 0.0, "requests": 0, "refused": 0}), ("MCP_PROXY_OUT", {"toolCalls": 1, "toolCallsAnswered": 1, "statuses": {"200": 1}})):
+    Path(os.environ[name]).mkdir(parents=True, exist_ok=True)
+    (Path(os.environ[name]) / ("spend.json" if name == "MODEL_GATEWAY_OUT" else "calls.json")).write_text(json.dumps(body))
+keys = {k: os.environ.get(k) for k in ("ANTHROPIC_AUTH_TOKEN", "MODEL_GATEWAY_KEY", "MODEL_GATEWAY_UPSTREAM", "MCP_PROXY_KEY", "MCP_PROXY_UPSTREAM", "CTXPIPE_API_KEY", "MODEL_PROVIDER_API_KEY")}
+with open(os.environ["HOME"] + "/harbor.jsonl", "a") as log:
+    log.write(json.dumps(keys) + "\\n")
+`
+
+// A stand-in for the HyperDX MCP, in its own process (the test runs the
+// check synchronously): one span for each run, and no fallback log.
+const standInHyperdx = `
+const reply = (value) => JSON.stringify({ jsonrpc: "2.0", id: 1, result: { content: [{ type: "text", text: JSON.stringify(value) }] } })
+const row = { toolSpans: 1, tools: ["search_knowledge"], errors: [], jevCalls: 0, clickhouseSpans: 0, modelCostUsd: 0, fallbackLogs: 0 }
+require("node:http").createServer((request, response) => {
+  let body = ""
+  request.on("data", (part) => (body += part))
+  request.on("end", () => {
+    const tool = JSON.parse(body).params.name
+    response.end(reply(tool === "clickstack_list_sources" ? { connections: [{ id: "c" }] } : { result: { data: [row] } }))
+  })
+}).listen(0, "127.0.0.1", function () { console.log(this.address().port) })
+`
+
+// A stand-in for uv: it logs its arguments and changes no Python.
+const standInUv = `#!/bin/sh
+echo "$*" >> "$HOME/uv.log"
+`
+
+test("the OrgBench smoke check runs the smoke tier when the tool surface has no verdict, and reads the verdict otherwise", async () => {
+  const home = mkdtempSync(join(tmpdir(), "smoke-home-"))
+  const hyperdx = spawn(process.execPath, ["-e", standInHyperdx], {
+    stdio: ["ignore", "pipe", "inherit"],
+  })
+  const [port] = await once(hyperdx.stdout, "data")
+  const tools = join(home, "tools")
+  mkdirSync(tools)
+  writeFileSync(join(tools, "uv"), standInUv, { mode: 0o755 })
+  const bench = join(home, ".cache", "ctxpipe-bench")
+  // The Harbor environment of the host: a Python 3.11 or newer, and the
+  // stand-in harbor next to it (run.py starts the harbor of its Python).
+  const bin = join(bench, "venv", "bin")
+  mkdirSync(bin, { recursive: true })
+  const python = spawnSync(
+    "python3",
+    ["-c", "import sys; print(sys.executable)"],
+    { encoding: "utf8" },
+  ).stdout.trim()
+  symlinkSync(python, join(bin, "python"))
+  writeFileSync(join(bin, "harbor"), standInHarbor, { mode: 0o755 })
+  const env = Object.fromEntries(
+    Object.entries(process.env).filter(
+      ([name]) =>
+        !/^(CI|HYPERDX_|ANTHROPIC_|MODEL_PROVIDER_|ORGBENCH_|CTXPIPE_)/.test(
+          name,
+        ),
+    ),
+  )
+  const run = (extra = {}) =>
+    spawnSync(
+      process.execPath,
+      [script("run.mjs"), "--logs", join(home, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: "eval:bench:apps/backend/evals/bench/tiers.json#smoke\n",
+        env: {
+          ...env,
+          HOME: home,
+          PATH: `${tools}:${env.PATH}`,
+          HYPERDX_MCP_URL: `http://127.0.0.1:${String(port).trim()}/api/mcp`,
+          HYPERDX_ACCESS_KEY: "hyperdx-key",
+          HYPERDX_CF_ACCESS_CLIENT_ID: "hyperdx-id",
+          HYPERDX_CF_ACCESS_CLIENT_SECRET: "hyperdx-secret",
+          // The keys of the host, and the MCP and the model endpoint: nothing
+          // listens on port 9, so no request leaves the host.
+          MODEL_PROVIDER_API_KEY: "model-key-of-the-host",
+          ORGBENCH_API_KEY: "bench-key-of-the-host",
+          ORGBENCH_MODEL_BASE_URL: "http://127.0.0.1:9",
+          ORGBENCH_SMOKE_MCP_URL: "http://127.0.0.1:9/mcp",
+          ORGBENCH_SMOKE_TELEMETRY_ENV: "local-test",
+          ...extra,
+        },
+      },
+    )
+  const harborRuns = () =>
+    existsSync(join(home, "harbor.jsonl"))
+      ? readFileSync(join(home, "harbor.jsonl"), "utf8")
+          .trim()
+          .split("\n")
+          .map((line) => JSON.parse(line))
+      : []
+  try {
+    const surface = JSON.parse(node([script("evals.mjs"), "surface"]).stdout)
+    assert.match(surface.hash, /^[0-9a-f]{64}$/)
+    const verdictPath = join(bench, "smoke", `${surface.hash}.json`)
+    // In CI, a missing verdict is a prerequisite error: CI never runs the tier.
+    const [inCi] = records(run({ CI: "true" }))
+    assert.equal(inCi.status, "error")
+    assert.equal(inCi.origin, "prerequisite")
+    assert.match(inCi.message, /CI does not run the smoke tier/)
+    assert.deepEqual(harborRuns(), [])
+    // On a host without the HyperDX values, the check stops before a run:
+    // without the server spans, each run is invalid.
+    const [noSpans] = records(run({ HYPERDX_ACCESS_KEY: "" }))
+    assert.equal(noSpans.origin, "prerequisite")
+    assert.match(noSpans.message, /needs HYPERDX_ACCESS_KEY/)
+    // A local stack needs a key of that stack: the keychain key of
+    // production is not read.
+    const [noStackKey] = records(run({ ORGBENCH_API_KEY: "" }))
+    assert.match(noStackKey.message, /a key of the stack/)
+    assert.deepEqual(harborRuns(), [])
+    // A lock of a live process: the check fails and spends nothing.
+    const lock = join(bench, "smoke", `${surface.hash}.lock`)
+    mkdirSync(dirname(lock), { recursive: true })
+    writeFileSync(lock, `${process.pid}\n`)
+    const [busy] = records(run())
+    assert.match(busy.message, /Another smoke run/)
+    assert.deepEqual(harborRuns(), [])
+    // A lock of a process that stopped is taken over.
+    const stopped = spawnSync(
+      process.execPath,
+      ["-e", "console.log(process.pid)"],
+      { encoding: "utf8" },
+    ).stdout.trim()
+    writeFileSync(lock, `${stopped}\n`)
+    // On a host, a missing verdict runs the smoke tier, which writes it.
+    const [first] = records(run())
+    assert.equal(first.status, "passed", first.message)
+    assert.match(first.message, /\(run now\): pass/)
+    const verdict = JSON.parse(readFileSync(verdictPath, "utf8"))
+    assert.equal(verdict.pass, true)
+    assert.equal(verdict.numbers.tasksWithZeroMcpCalls, 0)
+    // The Harbor environment got exactly the pinned packages before the run.
+    assert.match(
+      readFileSync(join(home, "uv.log"), "utf8"),
+      /^pip sync --python \S+\/venv\/bin\/python --require-hashes \S+requirements\.txt$/m,
+    )
+    assert.equal(verdict.mcpUrl, "http://127.0.0.1:9/mcp")
+    const runs = harborRuns()
+    assert.ok(runs.length > 0)
+    for (const keys of runs)
+      // Only the sidecars get the keys; Claude Code gets a dummy token.
+      assert.deepEqual(keys, {
+        ANTHROPIC_AUTH_TOKEN: "model-gateway",
+        MODEL_GATEWAY_KEY: "model-key-of-the-host",
+        MODEL_GATEWAY_UPSTREAM: "http://127.0.0.1:9",
+        MCP_PROXY_KEY: "bench-key-of-the-host",
+        MCP_PROXY_UPSTREAM: "http://127.0.0.1:9/mcp",
+        CTXPIPE_API_KEY: null,
+        MODEL_PROVIDER_API_KEY: null,
+      })
+    // With the verdict there, the check reads it and runs nothing.
+    const writeVerdict = (fields) =>
+      writeFileSync(verdictPath, JSON.stringify({ ...verdict, ...fields }))
+    writeVerdict({ pass: true, reasons: [] })
+    const [passed] = records(run())
+    assert.equal(passed.status, "passed", passed.message)
+    assert.match(passed.message, /\(stored verdict, no run\): pass/)
+    writeVerdict({ pass: false, reasons: ["2 runs with an own-service error"] })
+    const [failed] = records(run({ CI: "true" }))
+    assert.equal(failed.status, "failed")
+    assert.match(failed.message, /own-service error/)
+    assert.equal(harborRuns().length, runs.length)
+    assert.ok(!existsSync(join(bench, "smoke", `${surface.hash}.lock`)))
+  } finally {
+    hyperdx.kill()
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
 test("the manifest marks exactly the platform-independent checks portable", () => {
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
@@ -435,7 +693,7 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     assert.ok(lanes(true).includes(lane), lane)
   assert.ok(
     lanes(true).every((lane) =>
-      /^(vitest|storybook|typecheck|lint|policy|build):/.test(lane),
+      /^(vitest|storybook|typecheck|lint|policy|build|eval):/.test(lane),
     ),
   )
   const programs = (lane) =>
@@ -991,7 +1249,11 @@ test("every check has the root toolchain files among its inputs, and a Storybook
   const { checks } = JSON.parse(result.stdout)
   assert.ok(checks.some(({ lane }) => lane === "visual"))
   assert.ok(checks.some(({ lane }) => lane === "plays"))
-  for (const { id, family, inputs } of checks) {
+  // The smoke check is selected only by the files of the tool surface: a
+  // toolchain file does not change its verdict.
+  for (const { id, family, inputs } of checks.filter(
+    (check) => !check.selectBy,
+  )) {
     for (const file of [
       "pnpm-lock.yaml",
       "pnpm-workspace.yaml",
@@ -1050,10 +1312,14 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
     }).runner?.includes(path) === true
   // gate.mjs names the same files: each tracked script of scripts/checks
   // and scripts/ci is a runner file there only when runnerFiles holds it.
-  const scripts = spawnSync("git", ["ls-files", "scripts/checks", "scripts/ci"], {
-    cwd: root,
-    encoding: "utf8",
-  })
+  const scripts = spawnSync(
+    "git",
+    ["ls-files", "scripts/checks", "scripts/ci"],
+    {
+      cwd: root,
+      encoding: "utf8",
+    },
+  )
     .stdout.split("\n")
     .filter((file) => file.endsWith(".mjs"))
   assert.ok(scripts.length > 20)
@@ -1068,7 +1334,10 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
     for (const file of expected)
       for (const input of check.inputs)
         if (input !== file)
-          assert.ok(!matchesInput(input, file), `${check.id}: ${input} matches ${file}`)
+          assert.ok(
+            !matchesInput(input, file),
+            `${check.id}: ${input} matches ${file}`,
+          )
     const lane = check.lane
     const runnerList = JSON.stringify(check.runnerInputs ?? [])
     assert.equal(

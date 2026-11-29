@@ -1,0 +1,3 @@
+Hi everyone! I'm looking to make my first contribution to Zulip, and I noticed the dark theme stylesheet cleanup issue encourages small cleanup PRs without claiming the issue. I know new contributors are supposed to stick to `help wanted` issues, and I saw in the timeline that the label was removed from this one. So I wanted to check here first: would a small PR moving `#recent-view-content-table`'s `border-bottom-width` rule from the dark theme stylesheet into the recent view stylesheet (with no visual changes in either theme) still be welcome?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

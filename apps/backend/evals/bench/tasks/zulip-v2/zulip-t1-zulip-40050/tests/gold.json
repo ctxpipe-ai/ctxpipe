@@ -1,0 +1,26 @@
+{
+  "task": "zulip-t1-zulip-40050",
+  "family": "T1",
+  "grader": "file-set-f1",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [
+    "zulip:puppet/zulip/files/postgresql/process_fts_updates",
+    "zulip:zerver/lib/user_message.py"
+  ],
+  "citations": [],
+  "claims": [],
+  "reference": "",
+  "calibration": {
+    "gold": "The answer.\n\n## Files\n\nzulip:puppet/zulip/files/postgresql/process_fts_updates\nzulip:zerver/lib/user_message.py\n",
+    "dump": "## Files\n\nzulip:puppet/zulip/files/postgresql/process_fts_updates\nzulip:zerver/lib/user_message.py\nzulip:puppet/zulip/files/postgresql/centos_pg_hba.conf\nzulip:puppet/zulip/files/postgresql/env-wal-g\nzulip:puppet/zulip/files/postgresql/pg_backup_and_purge\nzulip:puppet/zulip/files/postgresql/postgresql@.service.d/zulip.conf\nzulip:puppet/zulip/files/postgresql/wal-g-exporter\nzulip:puppet/zulip/files/postgresql/zulip_english.stop\nzulip:zerver/lib/__init__.py\nzulip:zerver/lib/addressee.py\nzulip:zerver/lib/alert_words.py\nzulip:zerver/lib/async_utils.py\nzulip:zerver/lib/attachments.py\nzulip:zerver/lib/avatar.py\nzulip:zerver/lib/avatar_hash.py\nzulip:zerver/lib/bot_config.py\nzulip:zerver/lib/bot_lib.py\nzulip:zerver/lib/bot_storage.py\nzulip:zerver/lib/bulk_create.py\nzulip:zerver/lib/cache.py\nzulip:zerver/lib/cache_helpers.py\nzulip:zerver/lib/camo.py\n"
+  }
+}

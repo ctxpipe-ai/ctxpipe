@@ -13,6 +13,8 @@ export async function enqueueForLinkingWorkspaces(
     installationId: number
     githubConnectionId?: string
     repositoryFullName: string
+    /** Also a Workspace whose rename job did not land yet (CTX-1752). */
+    pendingRenames?: true
   },
   start: (target: {
     orgId: string
@@ -34,6 +36,7 @@ export async function enqueueForLinkingWorkspaces(
     const workspaceIds = await listGithubPrMirrorWorkspaceIds({
       orgId: installation.orgId,
       gitUrl,
+      pendingRenames: input.pendingRenames,
     })
     for (const workspaceId of workspaceIds)
       await start({

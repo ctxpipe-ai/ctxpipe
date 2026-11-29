@@ -46,7 +46,10 @@ import {
 import { createLogger, withLogger } from "../observability/logger.js"
 import { textEmbeddingConfig } from "../retrieval/embeddings/textEmbeddings.js"
 import { renderGithubPullRequest } from "../services/github/pull-request-mirror/converter.js"
-import { renderLinearIssue } from "../services/linear/converter.js"
+import {
+  renderLinearEntity,
+  renderLinearIssue,
+} from "../services/linear/converter.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import { shopIssue } from "../test/github-issue.js"
 import { Remote } from "../test/knowledge-remote.js"
@@ -231,7 +234,7 @@ beforeAll(async () => {
     name: "Knowledge writer",
     createdAt: new Date(),
   })
-  msw.listen({ onUnhandledRequest: "bypass" })
+  msw.listen({ onUnhandledFrame: "bypass" })
   const clickhouse = await startClickHouse()
   stopClickHouse = clickhouse.stop
   const adminUrl = await clickhouse.freshDatabase()
@@ -262,7 +265,8 @@ afterAll(async () => {
 
 beforeEach(() => {
   vi.stubEnv("MODEL_PROVIDER_API_KEY", "test-key")
-  vi.stubEnv("MODEL_PROVIDER", "openai-like")
+  // A gateway in front of OpenRouter: the route of hosted.
+  vi.stubEnv("MODEL_PROVIDER", "openrouter")
   vi.stubEnv("MODEL_PROVIDER_URL", "https://embeddings.test/api/v1")
   embeddings.requests = 0
   embeddings.failAt = 0
@@ -420,6 +424,35 @@ async function viewRows(workspaceId: string): Promise<Record<Table, Row[]>> {
       })
     ).json<Row>()
   return result
+}
+
+/**
+ * The chunk counts of the file rows of the trees and of the documents of
+ * `workspaceId`: the stored count and the count of chunk rows of the file
+ * version (CTX-1773).
+ */
+async function chunkCounts(
+  workspaceId: string,
+): Promise<{ table: string; stored: number; rows: number }[]> {
+  const counted = `SELECT doc_key, version, count() AS rows FROM chunks
+    WHERE org_id = {orgId:String} AND workspace_id = {workspaceId:String}
+    GROUP BY doc_key, version`
+  return (
+    await admin.query({
+      query: `SELECT 'trees' AS table, t.chunks AS stored, c.rows AS rows
+        FROM trees AS t LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE t.org_id = {orgId:String}
+          AND t.workspace_id = {workspaceId:String} AND t.kind = 'file'
+        UNION ALL
+        SELECT 'documents' AS table, d.chunks AS stored, c.rows AS rows
+        FROM documents AS d LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE d.org_id = {orgId:String}
+          AND d.workspace_id = {workspaceId:String}`,
+      query_params: { orgId, workspaceId },
+      format: "JSONEachRow",
+      clickhouse_settings: { [ORG_SETTING]: orgId },
+    })
+  ).json<{ table: string; stored: number; rows: number }>()
 }
 
 /**
@@ -754,6 +787,15 @@ describe("projectKnowledgePlane", () => {
       )
       for (const table of [...tables])
         expect(left[table], table).toEqual(right[table])
+      // Each file version and each file row of a tree keeps the count of
+      // the chunks of its file version (CTX-1773).
+      for (const workspace of [stepwise, rebuilt]) {
+        const counts = await chunkCounts(workspace)
+        expect(counts.filter((row) => row.stored !== Number(row.rows))).toEqual(
+          [],
+        )
+        expect(counts.some((row) => row.stored > 0)).toBe(true)
+      }
       // A document gets the time of the commit that introduced its file. A
       // change of the file keeps it; a rename is a new file. An image gets
       // the Git times of its path too (CTX-1710). A mirror file gets the
@@ -881,6 +923,33 @@ describe("projectKnowledgePlane", () => {
         "x.md": Remote.timeOf(0).toISOString(),
         "y.md": Remote.timeOf(0).toISOString(),
       })
+    } finally {
+      await remote.remove()
+    }
+  })
+
+  it("a file that ends in .MD or .Md is a knowledge file, parsed and linked as .md (CTX-1730)", async () => {
+    const remote = await Remote.create()
+    try {
+      const tip = await remote.commit({
+        "upper.MD": "# Upper\n\nSee [mixed](mixed.Md).\n",
+        "mixed.Md": "# Mixed\n",
+        "Agents.MD": "# Instructions\n",
+        "repositories/api.MD": "# A linked repository\n",
+      })
+      const workspaceId = await newWorkspace()
+      await run(remote, workspaceId, tip)
+      // Agent instructions and a linked repository declaration are not
+      // knowledge files in any case, so they have no document.
+      const paths = ["upper.MD", "mixed.Md", "Agents.MD", "repositories/api.MD"]
+      const rows = await content(workspaceId, paths)
+      expect(rows.documents.map((row) => row.doc_key).sort()).toEqual([
+        "mixed.Md",
+        "upper.MD",
+      ])
+      expect(
+        rows.relations.map((row) => [row.src_doc, row.dst_doc]),
+      ).toContainEqual(["upper.MD", "mixed.Md"])
     } finally {
       await remote.remove()
     }
@@ -1738,6 +1807,93 @@ describe("reference keys (CTX-1400)", () => {
           status: "active",
         },
       ])
+    } finally {
+      await remote.remove()
+    }
+  })
+})
+
+describe("Linear issue links by id (CTX-1716)", () => {
+  const label = renderLinearEntity({
+    directory: "labels",
+    type: "issue_label",
+    id: "label-uuid-1",
+    title: "Bug",
+  })
+  const parent = linearIssue("ENG-1")
+  /** A sub-issue of ENG-1 with the label, a label, a project and a team that have no file. */
+  const labeled = (identifier: string) =>
+    renderLinearIssue({
+      id: `issue-${identifier}`,
+      identifier,
+      title: `Issue ${identifier}`,
+      url: `https://linear.app/acme/issue/${identifier}/issue`,
+      priorityLabel: "No priority",
+      teamId: "team-uuid-missing",
+      projectId: "project-uuid-missing",
+      parent: "ENG-1",
+      parentId: "issue-ENG-1",
+      labels: [
+        { id: "label-uuid-1", name: "Bug" },
+        { id: "label-uuid-missing", name: "Customer" },
+      ],
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      updatedAt: new Date("2026-01-02T00:00:00Z"),
+      completedAt: null,
+      canceledAt: null,
+      comments: [],
+      attachments: [],
+    })
+  const two = labeled("ENG-2")
+  const three = labeled("ENG-3")
+  const linked = (direction: string, path: string, predicate = "PART_OF") => ({
+    direction,
+    predicate,
+    neighbor: path,
+    status: "active",
+  })
+
+  it("each issue HAS_LABEL its label and is PART_OF its parent issue, both read from either end, and an id with no file is no relation", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [label.path]: label.content,
+          [parent.path]: parent.content,
+          [two.path]: two.content,
+          [three.path]: three.content,
+        }),
+      )
+      const byPath = (a: { neighbor: string }, b: { neighbor: string }) =>
+        a.neighbor.localeCompare(b.neighbor)
+      expect(await frontierOf(workspaceId, label.path)).toEqual(
+        [
+          linked("in", two.path, "HAS_LABEL"),
+          linked("in", three.path, "HAS_LABEL"),
+        ].sort(byPath),
+      )
+      expect(await frontierOf(workspaceId, parent.path)).toEqual(
+        [linked("in", two.path), linked("in", three.path)].sort(byPath),
+      )
+      // The label, the project and the team with no file give no `missing`
+      // neighbor, no broken link and no relation in the graph view.
+      expect(await frontierOf(workspaceId, two.path)).toEqual([
+        linked("out", label.path, "HAS_LABEL"),
+        linked("out", parent.path),
+      ])
+      const scope = await viewOf(workspaceId)
+      expect(await store.listUnresolvedReferences(scope)).toEqual([])
+      expect(
+        (await store.readGraph(scope, 1000)).relations
+          .filter((relation) => relation.srcDoc === key(workspaceId, two.path))
+          .map((relation) => relation.dstDoc)
+          .sort(),
+      ).toEqual(
+        [key(workspaceId, label.path), key(workspaceId, parent.path)].sort(),
+      )
     } finally {
       await remote.remove()
     }

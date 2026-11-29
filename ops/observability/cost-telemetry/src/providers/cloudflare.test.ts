@@ -8,10 +8,10 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { isRecord } from "../http"
 import { useEnv } from "../test-env"
+import { setupFetchMocks } from "../test-msw"
 import { rows } from "./cloudflare"
 
 const DAYS = ["2026-02-03", "2026-02-04"]
@@ -19,17 +19,17 @@ const ACCOUNT = "cf-account"
 const HISTORY = `https://api.cloudflare.com/client/v4/accounts/${ACCOUNT}/billing/history`
 const GRAPHQL = "https://api.cloudflare.com/client/v4/graphql"
 
-const server = setupServer()
+const server = setupFetchMocks()
 useEnv({ CLOUDFLARE_API_TOKEN: "cf-token", CLOUDFLARE_ACCOUNT_ID: ACCOUNT })
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("cloudflare rows", () => {

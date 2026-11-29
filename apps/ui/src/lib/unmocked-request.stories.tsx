@@ -32,8 +32,8 @@ const meta = preview.meta({
 export const RequestWithNoMockFails = meta.story({
   beforeEach: ({ msw }) => {
     msw.use(
-      // An unrelated socket mock: MSW then gives each socket to the `ws`
-      // handlers and does not call `onUnhandledRequest` for it.
+      // An unrelated socket mock: the unmatched socket below is still
+      // recorded and closed.
       ws
         .link(/\/api\/v1\/other-socket$/)
         .addEventListener("connection", () => {}),

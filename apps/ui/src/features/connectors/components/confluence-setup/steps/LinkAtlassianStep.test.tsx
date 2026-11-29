@@ -16,7 +16,7 @@ let root: Root | undefined
 let container: HTMLDivElement | undefined
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.listen({ onUnhandledFrame: "error" })
 })
 
 afterEach(() => {

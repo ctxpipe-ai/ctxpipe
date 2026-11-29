@@ -8,11 +8,11 @@ import {
 } from "bun:test"
 
 import { HttpResponse, http } from "msw"
-import { setupServer } from "msw/node"
 
 import { isRecord } from "../http"
 import { linearUsdPerSeatMonth } from "../rates"
 import { useEnv } from "../test-env"
+import { setupFetchMocks } from "../test-msw"
 import { rows } from "./linear"
 
 const LINEAR = "https://api.linear.app/graphql"
@@ -20,17 +20,17 @@ const TOKEN = "https://api.linear.app/oauth/token"
 // February 2026 has 28 days, March has 31.
 const DAYS = ["2026-02-28", "2026-03-01"]
 
-const server = setupServer(appToken())
+const server = setupFetchMocks(appToken())
 useEnv({ LINEAR_CLIENT_ID: "lin-id", LINEAR_CLIENT_SECRET: "lin-secret" })
 
 beforeAll(() => {
-  server.listen({ onUnhandledRequest: "error" })
+  server.enable()
 })
 afterEach(() => {
   server.resetHandlers()
 })
 afterAll(() => {
-  server.close()
+  server.disable()
 })
 
 describe("linear rows", () => {

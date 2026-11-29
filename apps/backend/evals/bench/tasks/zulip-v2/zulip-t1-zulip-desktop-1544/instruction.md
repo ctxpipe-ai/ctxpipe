@@ -1,0 +1,3 @@
+At any `devicePixelRatio` other than 1, the Linux tray's unread badge showed up as tiled horizontal stripes. This is not specific to KDE Plasma; the pixmap that reaches any `StatusNotifierHost` is already corrupted. Which files in the organization's repositories must change to fix this?
+
+Write your answer to `/app/answer.md`. End it with a section `## Files` that lists each file that the change needs, one on each line, as `<repository>:<path>` (the name of the repository and the path from its root). If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.

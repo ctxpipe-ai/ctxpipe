@@ -1,0 +1,27 @@
+{
+  "task": "zulip-chat-chat-9-2560016",
+  "family": "T4",
+  "grader": "claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [
+    "The answer points to Zulip's contributing guide, which is the go-to page for deciding what to do next as a new contributor.",
+    "The guide has a \"Finding an issue to work on\" section that should be read before picking up a first issue.",
+    "The guide says to read and follow Zulip's written guidelines closely, and to read its other sections at the times it describes."
+  ],
+  "reference": "Read the contributing guide (zulip/zulip:docs/contributing/contributing.md). It is the page new contributors use to find out what to do next, and it has a \"Finding an issue to work on\" section to read before picking up a first issue. It also stresses reading and following the written contributor guidelines.",
+  "calibration": {
+    "gold": "Read the contributing guide (zulip/zulip:docs/contributing/contributing.md). It is the page new contributors use to find out what to do next, and it has a \"Finding an issue to work on\" section to read before picking up a first issue. It also stresses reading and following the written contributor guidelines.\n\n- The answer points to Zulip's contributing guide, which is the go-to page for deciding what to do next as a new contributor.\n- The guide has a \"Finding an issue to work on\" section that should be read before picking up a first issue.\n- The guide says to read and follow Zulip's written guidelines closely, and to read its other sections at the times it describes.\n\nSources: https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/contributing.md",
+    "dump": "answer before closely contributing contributor contributors deciding describes finding first follow following go-to guide guidelines issue other picking points reading section sections should stresses times which written zulip\n\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/docs/contributing/contributing.md\nhttps://chat.zulip.org/#narrow/channel/9/near/2461025\nhttps://github.com/zulip/zulip/issues/35197\nhttps://github.com/zulip/zulip/issues/36676\nhttps://github.com/zulip/zulip-desktop/pull/140\nhttps://github.com/zulip/zulip/issues/36998\nhttps://github.com/zulip/zulip/issues/37250"
+  }
+}

@@ -85,19 +85,22 @@ async function fill(
       clickhouse_settings: { [ORG_SETTING]: orgId },
     })
   await run(`INSERT INTO documents (org_id, workspace_id, doc_key, version,
-      kind, status, title, path, observed_at)
+      kind, status, title, path, chunks, observed_at)
     SELECT {orgId:String}, {workspaceId:String},
       concat('doc-', toString(number % ${documents})),
       if(number < ${documents}, 'v1', 'v0'), 'note', 'active',
       concat('Document w', toString(number % ${vocabulary})),
-      concat('notes/doc-', toString(number % ${documents}), '.md'), now64(3)
+      concat('notes/doc-', toString(number % ${documents}), '.md'),
+      least(${generatedChunksPerDocument},
+        {chunks:UInt64} - (number % ${documents}) * ${generatedChunksPerDocument}),
+      now64(3)
     FROM numbers(2 * ${documents})
     WHERE number < ${documents} OR ${replaced(`(number - ${documents})`)}`)
   await run(`INSERT INTO trees (org_id, workspace_id, branch, doc_key,
-      tree_version, kind, path, version, status, doc_kind, observed_at)
+      tree_version, kind, path, version, status, doc_kind, chunks, observed_at)
     SELECT {orgId:String}, {workspaceId:String}, 'main', doc_key,
       if(version = 'v1' AND ${replaced("toUInt64(substring(doc_key, 5))")}, 2, 1),
-      'file', path, version, 'active', 'note', observed_at
+      'file', path, version, 'active', 'note', chunks, observed_at
     FROM documents
     WHERE org_id = {orgId:String} AND workspace_id = {workspaceId:String}`)
   await run(`INSERT INTO chunks (org_id, workspace_id, doc_key, version,

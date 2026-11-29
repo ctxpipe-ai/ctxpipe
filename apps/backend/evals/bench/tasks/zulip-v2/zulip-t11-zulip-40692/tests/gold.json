@@ -1,0 +1,23 @@
+{
+  "task": "zulip-t11-zulip-40692",
+  "family": "T11",
+  "grader": "abstention",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [],
+  "claims": [],
+  "reference": "NO ANSWER. The 13.0, 13.1 and 13.2 releases and their release notes happened after 2026-08-01, so the organization's state on that date does not contain their contents.",
+  "calibration": {
+    "gold": "NO ANSWER. The 13.0, 13.1 and 13.2 releases and their release notes happened after 2026-08-01, so the organization's state on that date does not contain their contents.",
+    "dump": "after answer contain contents happened notes organization release releases state their zulip versions released without release notes proper release release candidate changes changelog"
+  }
+}

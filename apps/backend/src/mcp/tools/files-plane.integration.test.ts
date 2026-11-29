@@ -12,7 +12,6 @@ import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 import { cleanupSeededOrg, type SeededOrg, seedOrg } from "../../../test/db.js"
 import { withOrgDbContext } from "../../db/client.js"
 import { knowledgeBranchHeads } from "../../db/schema/knowledge_state.js"
-import { orgFeatures } from "../../db/schema/org_features.js"
 import {
   workspaceKnowledgeUnits,
   workspaces,
@@ -38,8 +37,7 @@ import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
 
 /*
- * `read_file` and `list_files` behind the `knowledge_plane` flag (CTX-1409):
- * on the plane they read the Workspace Git at the SHA that the plane serves.
+ * `read_file` and `list_files` (CTX-1409): on the plane they read the Workspace Git at the SHA that the plane serves.
  * Real Postgres, FalkorDB, ClickHouse and a real Git repository.
  */
 
@@ -80,7 +78,7 @@ let laterSha: string
 let workspaceId: string
 let readClient: Client
 let listClient: Client
-let clock = Date.now()
+const clock = Date.now()
 
 async function git(...args: string[]): Promise<string> {
   const { stdout } = await exec("git", ["-C", repository, ...args], {
@@ -104,21 +102,6 @@ async function commit(files: Record<string, string>): Promise<string> {
   await git("add", "-A")
   await git("commit", "-q", "-m", "fixture")
   return git("rev-parse", "HEAD")
-}
-
-/** Set the org flag, and move the clock past the 30-second flag cache. */
-async function setFlag(value: "off" | "shadow" | "on") {
-  await withOrgDbContext(seed.orgId, (db) =>
-    db
-      .insert(orgFeatures)
-      .values({ organizationId: seed.orgId, feature: "knowledge_plane", value })
-      .onConflictDoUpdate({
-        target: [orgFeatures.organizationId, orgFeatures.feature],
-        set: { value },
-      }),
-  )
-  clock += 31_000
-  vi.setSystemTime(clock)
 }
 
 async function setReady(ready: boolean) {
@@ -211,7 +194,11 @@ describe("read_file and list_files on the knowledge plane", () => {
       [CHECKOUT]: checkoutFile("A"),
       [PAYMENTS]: paymentsFile,
       "sources/notes.md": "# Meeting notes\n",
+      // A `.md` extension in any case is a unit; agent instructions in any
+      // case are not (CTX-1730).
+      "sources/upper.MD": "# Upper\n",
       "AGENTS.md": "# Agent instructions\n",
+      "Agents.MD": "# Agent instructions\n",
     })
     // After the served SHA: a changed unit and a new unit.
     laterSha = await commit({
@@ -315,35 +302,26 @@ describe("read_file and list_files on the knowledge plane", () => {
     vi.unstubAllEnvs()
   })
 
-  it.each([
-    ["off", true],
-    ["shadow", true],
-    ["on", false],
-  ] as const)(
-    "flag %s, ready %s: the old stack answers",
-    async (flag, ready) => {
-      await setFlag(flag)
-      await setReady(ready)
-      const read = await readFile({ ref: CHECKOUT })
-      expect(read.isError).toBeFalsy()
-      expect(structured(read)).toMatchObject({
-        served: { branch: "main", sha: legacySha },
-        content: "# Checkout service\n\nThe legacy body.",
-      })
-      const list = await listFiles({ path: "knowledge", depth: 1 })
-      expect(structured(list)).toMatchObject({
-        served: { sha: legacySha },
-        entries: [
-          { path: "knowledge/services", type: "dir", units: 1 },
-          { path: "knowledge/teams", type: "dir", units: 1 },
-        ],
-      })
-    },
-  )
+  it("a Workspace that is not ready: the old stack answers", async () => {
+    await setReady(false)
+    const read = await readFile({ ref: CHECKOUT })
+    expect(read.isError).toBeFalsy()
+    expect(structured(read)).toMatchObject({
+      served: { branch: "main", sha: legacySha },
+      content: "# Checkout service\n\nThe legacy body.",
+    })
+    const list = await listFiles({ path: "knowledge", depth: 1 })
+    expect(structured(list)).toMatchObject({
+      served: { sha: legacySha },
+      entries: [
+        { path: "knowledge/services", type: "dir", units: 1 },
+        { path: "knowledge/teams", type: "dir", units: 1 },
+      ],
+    })
+  })
 
-  describe("flag on, Workspace ready", () => {
+  describe("a ready Workspace", () => {
     beforeAll(async () => {
-      await setFlag("on")
       await setReady(true)
     })
 
@@ -439,12 +417,18 @@ describe("read_file and list_files on the knowledge plane", () => {
           { path: "knowledge", type: "dir", units: 2 },
           { path: "knowledge/services", type: "dir", units: 1 },
           { path: "knowledge/teams", type: "dir", units: 1 },
-          { path: "sources", type: "dir", units: 1 },
+          { path: "sources", type: "dir", units: 2 },
           {
             path: "sources/notes.md",
             type: "file",
             ref: "sources/notes.md",
             size: 16,
+          },
+          {
+            path: "sources/upper.MD",
+            type: "file",
+            ref: "sources/upper.MD",
+            size: 8,
           },
         ],
       })
@@ -476,6 +460,7 @@ describe("read_file and list_files on the knowledge plane", () => {
       expect(next.entries).toMatchObject([
         { path: "sources" },
         { path: "sources/notes.md" },
+        { path: "sources/upper.MD" },
       ])
       expect(next.cursor).toBeUndefined()
     })
@@ -639,7 +624,7 @@ describe("read_file and list_files on the knowledge plane", () => {
         read: structured(await readFile({ ref: CHECKOUT })),
         list: structured(await listFiles({ path: "knowledge", depth: 3 })),
       }
-      await setFlag("off")
+      await setReady(false)
       try {
         const legacy = {
           read: structured(await readFile({ ref: CHECKOUT })),
@@ -656,7 +641,7 @@ describe("read_file and list_files on the knowledge plane", () => {
           shapeOf(withoutCreatedAt(legacy)),
         )
       } finally {
-        await setFlag("on")
+        await setReady(true)
       }
     })
   })

@@ -1,3 +1,7 @@
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
 import type { ClickHouseClient } from "@clickhouse/client"
 import {
   afterAll,
@@ -16,6 +20,7 @@ import {
   userUrl as databaseUserUrl,
 } from "../test/clickhouse.js"
 import {
+  createClickHouseClient,
   createKnowledgeStore,
   type DocumentRows,
   type KnowledgeReadScope,
@@ -141,6 +146,7 @@ const entryOf = (rows: DocumentRows, version: string): TreeEntry => ({
   path: rows.document.path,
   status: "active",
   kind: rows.document.kind,
+  chunks: rows.chunks.length,
   observedAt: rows.document.observedAt,
   createdAt: new Date("2026-01-01T00:00:00.000Z"),
   updatedAt: new Date("2026-01-01T00:00:00.000Z"),
@@ -288,6 +294,7 @@ describe("KnowledgeStore", () => {
       "0011_tree_overlays.sql",
       "0012_document_source_time.sql",
       "0013_document_times.sql",
+      "0014_chunk_counts.sql",
     ])
   })
 
@@ -761,9 +768,20 @@ describe("known gap: a change in a patch part can stay hidden from reads", () =>
       )
       await run(`INSERT INTO patched (ws, src) VALUES ('x${round}', 'doc')`)
       if (round === 3) {
+        // OPTIMIZE without FINAL merges nothing when a background merge
+        // took the parts first, and SYSTEM STOP MERGES then cancels that
+        // merge. FINAL waits for the background merge and merges all parts.
         await run("SYSTEM START MERGES patched")
-        await run("OPTIMIZE TABLE patched")
+        await run("OPTIMIZE TABLE patched FINAL")
         await run("SYSTEM STOP MERGES patched")
+        // The precondition of the gap: the rows of w3 are in a merged part.
+        const dataParts = await rawRows<{ parts: number }>(
+          client,
+          `SELECT count() AS parts FROM system.parts
+           WHERE database = currentDatabase() AND table = 'patched'
+             AND active AND NOT startsWith(name, 'patch-')`,
+        )
+        expect(dataParts[0]?.parts, name).toBe(1)
       }
       await run(change.replaceAll("w3", `w${round}`))
     }
@@ -919,6 +937,53 @@ describe("users and mutations", () => {
     expect(await readOne(reader, at(scope), "r.md")).toMatchObject({
       document: { title: "Reader", status: "active" },
     })
+  })
+
+  it("takes the password of the user from CLICKHOUSE_PASSWORD_FILE, as Docker Compose gives it", async () => {
+    const directory = mkdtempSync(join(tmpdir(), "clickhouse-password-"))
+    const file = join(directory, "password")
+    writeFileSync(file, `${passwords.reader}\n`)
+    const noPassword = userUrl("ctxpipe_reader", "")
+    const scope = { orgId: "org_users", workspaceId: "ws_password_file" }
+    const without = createKnowledgeStore(noPassword)
+    vi.stubEnv("CLICKHOUSE_PASSWORD_FILE", file)
+    const withFile = createKnowledgeStore(noPassword)
+    try {
+      await expect(without.listDocumentStatuses(at(scope))).rejects.toThrow(
+        /Authentication failed/,
+      )
+      expect(await withFile.listDocumentStatuses(at(scope))).toEqual([])
+    } finally {
+      vi.unstubAllEnvs()
+      await without.close()
+      await withFile.close()
+      rmSync(directory, { recursive: true })
+    }
+  })
+
+  it("a password file may hold URL characters such as % @ : /", async () => {
+    const password = "p%w@d:x/y"
+    const admin = rawClient(adminUrl)
+    await admin.command({
+      query: `CREATE USER OR REPLACE ctxpipe_password_file IDENTIFIED WITH sha256_password BY '${password}'`,
+    })
+    const directory = mkdtempSync(join(tmpdir(), "clickhouse-password-"))
+    const file = join(directory, "password")
+    writeFileSync(file, password)
+    vi.stubEnv("CLICKHOUSE_PASSWORD_FILE", file)
+    const client = createClickHouseClient(userUrl("ctxpipe_password_file", ""))
+    try {
+      const result = await client.query({
+        query: "SELECT currentUser() AS user",
+        format: "JSONEachRow",
+      })
+      expect(await result.json()).toEqual([{ user: "ctxpipe_password_file" }])
+    } finally {
+      vi.unstubAllEnvs()
+      await client.close()
+      await admin.command({ query: "DROP USER ctxpipe_password_file" })
+      rmSync(directory, { recursive: true })
+    }
   })
 
   it("the writer user cannot manage access, drop a wall or change the migrations", async () => {
@@ -1146,6 +1211,7 @@ describe("users and mutations", () => {
       expect(found.get("doc.md\0v1")).toEqual({
         status: "active",
         kind: "note",
+        chunks: 2,
         observedAt,
         createdAt: null,
         updatedAt: null,

@@ -1,6 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { fileURLToPath } from "node:url"
 
 import { and, eq, sql } from "drizzle-orm"
 import { OpenWorkflow } from "openworkflow"
@@ -9,7 +10,6 @@ import { withOrgIdContext } from "../../src/auth/withAuth.js"
 import { parseEnv } from "../../src/config/env.js"
 import { getSystemDb, withOrgDbContext } from "../../src/db/client.js"
 import { organizations } from "../../src/db/schema/auth.js"
-import { orgFeatures } from "../../src/db/schema/org_features.js"
 import { workspaces } from "../../src/db/schema/workspaces.js"
 import { resolveWorkspaceReadRevision } from "../../src/domain/workspaces/resolve-revision.js"
 import {
@@ -21,6 +21,7 @@ import { openWorkflowNamespaceId } from "../../src/openworkflow/namespace.js"
 import { connectOpenWorkflowBackend } from "../../src/openworkflow/storable-backend.js"
 import { knowledgeProjection } from "../../src/openworkflow/workflows/knowledge-projection.js"
 import { workspaceHydrate } from "../../src/openworkflow/workflows/workspace-hydrate.js"
+import { buildFixtureRepo } from "./corpus.js"
 import type { Corpus, Dataset } from "./dataset.js"
 import { EVAL_NAMESPACE } from "./eval-namespace.js"
 import type { ModelCalls } from "./model-calls.js"
@@ -36,8 +37,7 @@ import type { Targets } from "./runner.js"
  * for each image) of the two writers.
  *
  * Each corpus gets one Workspace in the eval org, at the frozen SHA and the
- * root of the corpus, with the org flag `knowledge_plane` at `shadow`. A
- * second hydrate of the same SHA finds both stacks current.
+ * root of the corpus. A second hydrate of the same SHA finds both stacks current.
  */
 
 /** An org of the evals. Its ids are made up: the run folder holds them. */
@@ -71,34 +71,32 @@ export async function hydrateCorpora(input: {
     throw new Error(
       `The hydrate runs only in an OpenWorkflow namespace of its own (${EVAL_NAMESPACE}…), not in "${namespace}".`,
     )
-  for (const corpus of input.dataset.corpora)
-    if (!["http:", "https:"].includes(new URL(corpus.contextRepo.url).protocol))
+  for (const corpus of input.dataset.corpora) {
+    const url = new URL(corpus.contextRepo.url)
+    if (!["http:", "https:"].includes(url.protocol))
       throw new Error(
         `The context repo of ${corpus.id} must have an http or https URL.`,
       )
+    // A URL rewrite matches a prefix of the URL, so a `..` segment after the
+    // prefix could take Git out of the local copy.
+    if (url.href !== corpus.contextRepo.url)
+      throw new Error(
+        `The context repo of ${corpus.id} must have a URL in normal form (${url.href}), with no . or .. segment.`,
+      )
+  }
+  // Before any store or workflow: a fixture that does not give the frozen
+  // SHA stops the hydrate at once.
+  const fixtures = await buildFixtures(input.dataset)
   await getSystemDb()
     .insert(organizations)
     .values({ ...org, createdAt: new Date() })
     .onConflictDoNothing()
-  await withOrgDbContext(org.id, (db) =>
-    db
-      .insert(orgFeatures)
-      .values({
-        organizationId: org.id,
-        feature: "knowledge_plane",
-        value: "shadow",
-      })
-      .onConflictDoUpdate({
-        target: [orgFeatures.organizationId, orgFeatures.feature],
-        set: { value: "shadow", updatedAt: new Date() },
-      }),
-  )
   const backend = await connectOpenWorkflowBackend(input.databaseUrl)
   const runner = new OpenWorkflow({ backend })
   runner.implementWorkflow(workspaceHydrate.spec, workspaceHydrate.fn)
   runner.implementWorkflow(knowledgeProjection.spec, knowledgeProjection.fn)
   const worker = runner.newWorker({ concurrency: 2 })
-  const restoreGit = isolateGit()
+  const restoreGit = isolateGit(fixtures.rewrites)
   await worker.start()
   const targets: Targets = {}
   const failedDocuments: Record<string, number> = {}
@@ -161,19 +159,83 @@ export async function hydrateCorpora(input: {
     )
     await backend.stop()
     restoreGit()
+    fixtures.remove()
   }
   return { targets, failedDocuments }
 }
 
 /**
- * Make each Git process of the hydrate read with no credential of the host:
- * no global or system configuration (and thus no credential helper), no
- * configuration from the environment, no prompt, and an empty home folder
- * (no `.netrc`). The corpora are public, and a dataset must not make the
- * hydrate read a private repository with the credentials of the operator.
+ * Build the context repo of each corpus with a `fixture` into a temporary
+ * folder, and give a URL rewrite from the URL of the corpus to it. Throws
+ * when the files do not give the frozen SHA of the corpus. Call `remove`
+ * after the hydrate.
+ */
+async function buildFixtures(dataset: Dataset): Promise<{
+  rewrites: { key: string; value: string }[]
+  remove: () => void
+}> {
+  const corpora = dataset.corpora.flatMap((corpus) =>
+    corpus.fixture ? [{ corpus, fixture: corpus.fixture }] : [],
+  )
+  if (corpora.length === 0) return { rewrites: [], remove: () => {} }
+  const folder = mkdtempSync(join(tmpdir(), "knowledge-eval-fixtures-"))
+  try {
+    const rewrites = []
+    for (const { corpus, fixture } of corpora) {
+      const repo = join(folder, `${corpus.id}.git`)
+      const manifest = fileURLToPath(new URL(fixture, import.meta.url))
+      const sha = await buildFixtureRepo(manifest, repo)
+      if (sha !== corpus.contextRepo.sha)
+        throw new Error(
+          `The fixture of ${corpus.id} gives the SHA ${sha}, and the dataset pins ${corpus.contextRepo.sha}.`,
+        )
+      rewrites.push({
+        key: `url.${repo}.insteadOf`,
+        value: corpus.contextRepo.url,
+      })
+    }
+    return {
+      rewrites,
+      remove: () => rmSync(folder, { recursive: true, force: true }),
+    }
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true })
+    throw error
+  }
+}
+
+/**
+ * Make each Git process of the hydrate read with no credential of the host: no
+ * global or system configuration (and thus no credential helper), no prompt,
+ * and an empty home folder (no `.netrc`). A dataset must not make the hydrate
+ * read a private repository with the credentials of the operator.
+ *
+ * Of the configuration in the environment (`GIT_CONFIG_KEY_<n>`), only the
+ * URL rewrites to a local folder stay: `url.<absolute path>.insteadOf`. Such
+ * a rewrite holds no credential. It lets the hydrate read a private context
+ * repo from a local copy (README, "Private context repos"). Each other entry
+ * goes. The rewrites to the built fixture repos (`buildFixtures`) are added.
+ *
  * Call the result to restore the environment.
  */
-function isolateGit(): () => void {
+function isolateGit(
+  fixtureRewrites: readonly { key: string; value: string }[],
+): () => void {
+  const count = Number(process.env.GIT_CONFIG_COUNT ?? 0)
+  const entries = Array.from(
+    { length: Number.isInteger(count) && count > 0 ? count : 0 },
+    (_, index) => ({
+      keyName: `GIT_CONFIG_KEY_${index}`,
+      valueName: `GIT_CONFIG_VALUE_${index}`,
+    }),
+  )
+  const rewrites = entries
+    .map(({ keyName, valueName }) => ({
+      key: process.env[keyName] ?? "",
+      value: process.env[valueName] ?? "",
+    }))
+    .filter(({ key }) => /^url\.\/.+\.insteadof$/i.test(key))
+    .concat(fixtureRewrites)
   const home = mkdtempSync(join(tmpdir(), "knowledge-eval-git-home-"))
   const names = [
     "HOME",
@@ -184,7 +246,8 @@ function isolateGit(): () => void {
     "GIT_TERMINAL_PROMPT",
     "GIT_ASKPASS",
     "SSH_ASKPASS",
-  ] as const
+    ...entries.flatMap(({ keyName, valueName }) => [keyName, valueName]),
+  ]
   const before = Object.fromEntries(
     names.map((name) => [name, process.env[name]]),
   )
@@ -195,6 +258,13 @@ function isolateGit(): () => void {
     GIT_CONFIG_NOSYSTEM: "1",
     GIT_TERMINAL_PROMPT: "0",
   })
+  if (rewrites.length > 0) {
+    process.env.GIT_CONFIG_COUNT = String(rewrites.length)
+    rewrites.forEach(({ key, value }, index) => {
+      process.env[`GIT_CONFIG_KEY_${index}`] = key
+      process.env[`GIT_CONFIG_VALUE_${index}`] = value
+    })
+  }
   return () => {
     for (const name of names) {
       const value = before[name]
