@@ -95,16 +95,38 @@ it("sends a throttled batch again at the next turn of the pacer", async () => {
   ])
 })
 
-it("uses the profile of the geography of the Region, else the global profile", () => {
+it("uses the profile of the geography of the Region in the US and the EU, else Titan in the Region", () => {
   const modelIn = (region: string) => {
     vi.stubEnv("MODEL_PROVIDER", "bedrock")
     vi.stubEnv("MODEL_BEDROCK_AWS_REGION", region)
-    return planeEmbeddingConfig().model
+    const { model, maxBatchInputs } = planeEmbeddingConfig()
+    return `${model} ${maxBatchInputs}`
   }
-  expect(modelIn("us-west-2")).toBe("us.cohere.embed-v4:0")
-  expect(modelIn("eu-central-1")).toBe("eu.cohere.embed-v4:0")
-  // Bedrock has no APAC or GovCloud profile of the model.
-  expect(modelIn("ap-southeast-2")).toBe("global.cohere.embed-v4:0")
-  expect(modelIn("ca-central-1")).toBe("global.cohere.embed-v4:0")
+  expect(modelIn("us-west-2")).toBe("us.cohere.embed-v4:0 96")
+  expect(modelIn("eu-central-1")).toBe("eu.cohere.embed-v4:0 96")
+  // Bedrock has no other geographic profile of Cohere Embed v4, and the
+  // global one can process the text in any commercial Region.
+  expect(modelIn("ap-southeast-2")).toBe("amazon.titan-embed-text-v2:0 1")
+  expect(modelIn("ca-central-1")).toBe("amazon.titan-embed-text-v2:0 1")
+  expect(modelIn("us-gov-west-1")).toBe("amazon.titan-embed-text-v2:0 1")
   vi.unstubAllEnvs()
+})
+
+it("embeds with Titan Text Embeddings V2 in a Region outside the US and the EU, one text in each call", async () => {
+  const fake = await startFakeBedrockRuntime(
+    () => ({ body: { embedding: vector(), inputTextTokenCount: 5 } }),
+    "ap-southeast-2",
+  )
+  close = fake.close
+
+  expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
+
+  expect(fake.requests.map((request) => request.url)).toEqual([
+    "/model/amazon.titan-embed-text-v2%3A0/invoke",
+  ])
+  expect(fake.requests[0]?.body).toEqual({
+    inputText: "Is the sky blue?",
+    dimensions: 1024,
+    normalize: true,
+  })
 })

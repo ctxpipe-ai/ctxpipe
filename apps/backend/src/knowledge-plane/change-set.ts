@@ -57,22 +57,50 @@ export function knowledgeProjectionVersion(input: {
 }
 
 /**
- * The code version and the Workspace root folder of a projection version
+ * The code version, the embedding model and its dimension, and the
+ * Workspace root folder of a projection version
  * (`knowledgeProjectionVersion`), or null for a version in another form.
  */
-export function parseKnowledgeProjectionVersion(
-  version: string,
-): { code: number; root: string } | null {
+export function parseKnowledgeProjectionVersion(version: string): {
+  code: number
+  embeddingModel: string
+  dimensions: number
+  root: string
+} | null {
   try {
     const parts: unknown = JSON.parse(version)
     return Array.isArray(parts) &&
       typeof parts[0] === "number" &&
+      typeof parts[1] === "string" &&
+      typeof parts[2] === "number" &&
       typeof parts[3] === "string"
-      ? { code: parts[0], root: parts[3] }
+      ? {
+          code: parts[0],
+          embeddingModel: parts[1],
+          dimensions: parts[2],
+          root: parts[3],
+        }
       : null
   } catch {
     return null
   }
+}
+
+/**
+ * True when a head of the projection `version` holds the vectors of another
+ * embedding model or dimension than `embedding`, or when `version` is in
+ * another form. Its vectors are then in another space than the vectors of
+ * the search questions, until a run embeds the Workspace again (CTX-1785).
+ */
+export function otherVectorSpace(
+  version: string | null,
+  embedding: { model: string; dimensions: number },
+): boolean {
+  const parsed = version ? parseKnowledgeProjectionVersion(version) : null
+  return (
+    parsed?.embeddingModel !== embedding.model ||
+    parsed.dimensions !== embedding.dimensions
+  )
 }
 
 /** The reasons for a full rebuild instead of a delta. */

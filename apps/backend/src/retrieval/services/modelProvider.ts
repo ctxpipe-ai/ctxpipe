@@ -26,8 +26,9 @@ import { modelParamsFromSpec, modelSpecBase } from "./parseModelSpec.js"
 import type { EmbeddingPurpose } from "./planeModels.js"
 import { azureModelProvider } from "./providers/azureModelProvider.js"
 import {
-  BedrockEmbedding,
   COHERE_EMBED_V4_MAX_TEXTS,
+  CohereV4BedrockEmbedding,
+  isBedrockThrottle,
   isCohereEmbedV4,
 } from "./providers/bedrockEmbeddingAdapter.js"
 import { bedrockModelProvider } from "./providers/bedrockModelProvider.js"
@@ -291,7 +292,7 @@ export function embeddingModelId(): string {
  * The 2000-dimensional embeddings of many texts for the old knowledge store
  * (the ingest path). OpenAI-compatible providers receive `input: string[]`
  * in chunks. Bedrock gets batches through `embed()`, paced
- * (`bedrockEmbeddings`).
+ * (`embedOnBedrock`).
  */
 export function generateEmbeddings(
   rawTexts: string[],
@@ -326,7 +327,6 @@ async function embedForOldStore(
   }
 
   let providerFn = openAILikeModelProvider
-  if (env.MODEL_PROVIDER === "bedrock") providerFn = bedrockModelProvider
   if (env.MODEL_PROVIDER === "azure") providerFn = azureModelProvider
   if (env.MODEL_PROVIDER === "openrouter") providerFn = openrouterModelProvider
 
@@ -353,13 +353,16 @@ async function embedForOldStore(
     },
     async () => {
       if (env.MODEL_PROVIDER === "bedrock")
-        return bedrockEmbeddings(
-          texts,
-          embeddingModel,
-          resolveBedrockRegion(callOpts.env),
+        return embedOnBedrock(texts, {
+          model: embeddingModel,
+          region: resolveBedrockRegion({
+            ...env,
+            AWS_REGION: process.env.AWS_REGION,
+            AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
+          }),
           purpose,
           signal,
-        )
+        })
       const { fetch: doFetch } = providerFn(callOpts)
       const out = new Array<number[]>(texts.length)
 
@@ -420,46 +423,44 @@ async function embedForOldStore(
 }
 
 /**
- * The embeddings of the old knowledge store on Bedrock (CTX-1785): the
- * Cohere model of `MODEL_EMBEDDING_NAME` through the `embed()` activity,
- * with up to 96 texts in each call. Cohere Embed v4 gives 1536 dimensions,
- * and each vector gets zeros up to 2000. Each ingest request waits for its
- * turn of the pacer of the model, and a throttle sends it again at its next
- * turn (CTX-1777); the AWS SDK does not retry it. A query is not paced, and
- * the AWS SDK retries a throttled query.
+ * The 2000-dimensional embeddings of the old knowledge store on Bedrock
+ * (CTX-1785): the Cohere model of `MODEL_EMBEDDING_NAME` through the
+ * `embed()` activity, with up to 96 texts in each call. Cohere Embed v4
+ * gives 1536 dimensions, and each vector gets zeros up to 2000. Each ingest
+ * request waits for its turn of the pacer of the model, and a throttle sends
+ * it again at its next turn (CTX-1777). A query is not paced, and the AWS
+ * SDK retries a throttled query. The texts must be scrubbed (ADR-072).
  */
-async function bedrockEmbeddings(
+export async function embedOnBedrock(
   texts: string[],
-  model: string,
-  region: string,
-  purpose: EmbeddingPurpose,
-  signal: AbortSignal | undefined,
+  call: {
+    model: string
+    region: string
+    purpose: EmbeddingPurpose
+    signal?: AbortSignal
+  },
 ): Promise<number[][]> {
-  const adapter = new BedrockEmbedding(
-    { region, auth: "sigv4" },
-    model,
-    purpose === "query" ? undefined : 1,
+  const adapter = new CohereV4BedrockEmbedding(
+    call.region,
+    call.model,
+    call.purpose,
   )
-  const pacer = purpose === "ingest" ? pacerOf(model) : undefined
+  const pacer = call.purpose === "ingest" ? pacerOf(call.model) : undefined
   const vectors: number[][] = []
   for (const batch of chunkArray(texts, COHERE_EMBED_V4_MAX_TEXTS)) {
     const request = () =>
       embed({
         adapter,
         input: batch,
-        dimensions: isCohereEmbedV4(model) ? 1536 : undefined,
+        dimensions: isCohereEmbedV4(call.model) ? 1536 : undefined,
         modelOptions: { inputType: "search_document" },
-        abortSignal: signal,
+        abortSignal: call.signal,
         // No log of the SDK: an error can hold response text, and that can
         // echo the input.
         debug: false,
       })
     const result = await (pacer
-      ? pacer.send(
-          request,
-          (error) =>
-            (error as { name?: unknown })?.name === "ThrottlingException",
-        )
+      ? pacer.send(request, isBedrockThrottle)
       : request())
     if (result.embeddings.length !== batch.length)
       throw new Error(
@@ -483,7 +484,7 @@ async function bedrockEmbeddings(
 
 /**
  * The 2000-dimensional embedding of one search question for the old
- * knowledge store. It is not paced (`bedrockEmbeddings`).
+ * knowledge store. It is not paced (`embedOnBedrock`).
  */
 export async function generateEmbedding(
   text: string,

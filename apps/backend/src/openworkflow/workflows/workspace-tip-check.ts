@@ -40,6 +40,7 @@ import {
   nextPersistedWriteProbe,
   probeWorkspaceWriteAccess,
 } from "../../domain/workspaces/write-status.js"
+import { otherVectorSpace } from "../../knowledge-plane/change-set.js"
 import { orgHasRecentIngestionRun } from "../../models/ingestion-runs.js"
 import { defaultCaseDuplicates } from "../../models/knowledge-state.js"
 import { getWorkspaceCommitProjection } from "../../models/workspace-commits.js"
@@ -58,6 +59,7 @@ import {
   reconcileStaleWriteJobs,
 } from "../../models/workspaces.js"
 import { log } from "../../observability/logger.js"
+import { planeEmbeddingConfig } from "../../retrieval/embeddings/textEmbeddings.js"
 import { getGithubRepoWriteView } from "../../routes/webhooks/github/github-workspace-tip.js"
 import {
   GIT_REMOTE_ACCESS_MESSAGES,
@@ -74,6 +76,7 @@ import {
   enqueueWriteJob,
 } from "../enqueue-workspace-write-commit.js"
 import { scheduleSweepBackstop } from "./conversation-sandbox-sweep.js"
+import { knowledgeProjection } from "./knowledge-projection.js"
 import { workspaceCaseMerge } from "./workspace-case-merge.js"
 
 /** A Workspace in the no-access state reads its remote again after this, or after a retry or a reconnect. */
@@ -266,6 +269,7 @@ export const workspaceTipCheck = defineWorkflow(
       }
       const unfinishedHydrates = await listUnfinishedHydrateShas(input.orgId)
       const planeHeads = await defaultCaseDuplicates(input.orgId)
+      const embedding = planeEmbeddingConfig()
       const hour = input.hour ?? startedAt.toISOString().slice(0, 13)
       // The knowledge export of main-era data is upgrade step 1. It goes
       // only through the upgrade pull request that an owner or admin opens
@@ -366,6 +370,23 @@ export const workspaceTipCheck = defineWorkflow(
             )
           }
         }
+        // A head at the tip with the vectors of another embedding model,
+        // for example after an upgrade from Titan Text Embeddings V2
+        // (CTX-1785). The search questions get vectors of the current
+        // model, and no new commit may come, so queue the projection, at
+        // most once an hour: its run rebuilds the Workspace in full.
+        if (
+          desired &&
+          plane?.sha === desired.sha &&
+          otherVectorSpace(plane.projectionVersion, embedding)
+        )
+          await enqueueWorkflow(
+            knowledgeProjection.spec,
+            { orgId: input.orgId, workspaceId: workspace.id },
+            {
+              idempotencyKey: `knowledge-tip-vector-space:${workspace.id}:${desired.sha}:${hour}`,
+            },
+          )
         // A run can also fail after it stores the tip and before it queues
         // the commit projection job below. A hydrate that it queued can then
         // publish the tip, so the check above does not apply. Thus compare

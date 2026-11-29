@@ -6,6 +6,7 @@ import {
 } from "@aws-sdk/client-bedrock-runtime"
 
 import type { AppEnv } from "../../app/env.js"
+import { embedOnBedrock } from "../../retrieval/services/modelProvider.js"
 import {
   modelParamsFromSpec,
   modelSpecBase,
@@ -15,7 +16,7 @@ import {
   createBedrockClient,
   withBedrockClient,
 } from "../../retrieval/services/providers/bedrockConverse.js"
-import { invokeBedrockEmbedding } from "../../retrieval/services/providers/bedrockEmbeddings.js"
+import { resolveBedrockRegion } from "../../retrieval/services/providers/bedrockRegion.js"
 import { scrubForModel } from "../../retrieval/services/scrubForModel.js"
 
 type OpenAiChatBody = {
@@ -220,10 +221,14 @@ export async function handleBedrockEmbedding(
         : String(input ?? ""),
   )
 
-  const embedding = await invokeBedrockEmbedding(text, modelId, {
-    MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
-    AWS_REGION: process.env.AWS_REGION,
-    AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
+  const [embedding] = await embedOnBedrock([text], {
+    model: modelId,
+    region: resolveBedrockRegion({
+      MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
+      AWS_REGION: process.env.AWS_REGION,
+      AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
+    }),
+    purpose: "query",
   })
 
   return Response.json({

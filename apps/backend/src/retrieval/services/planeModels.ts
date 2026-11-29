@@ -23,8 +23,8 @@ import { openRouterSettings } from "./modelProvider.js"
 import { defaultVisionModels } from "./modelTierSpecs.js"
 import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
 import {
-  BedrockEmbedding,
   COHERE_EMBED_V4_MAX_TEXTS,
+  CohereV4BedrockEmbedding,
 } from "./providers/bedrockEmbeddingAdapter.js"
 import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
 
@@ -70,14 +70,18 @@ export function planeModelRoute(): PlaneModelRoute | null {
  * projection version (ADR-067), so the vectors of one route never mix with
  * those of another.
  * - OpenAI: text-embedding-3-large with its OpenAI id (ADR-068 decision 5).
- * - Bedrock: Cohere Embed v4 at 1024 dimensions (CTX-1785), through the
- *   inference profile of the geography of the Region (`us.`, `eu.`), else
- *   through the global profile: Bedrock has no other profile of the model,
- *   and only three Regions serve it in the Region. One call takes up to 96
- *   texts. The default quotas of a new AWS account for these profiles are
- *   20 calls and 300,000 tokens a minute, so the requests are paced
- *   (CTX-1777). Titan Text Embeddings V2, the model before it, took one
- *   text for each call at 60 calls a minute.
+ * - Bedrock in the US or the EU: Cohere Embed v4 at 1024 dimensions
+ *   (CTX-1785), through the inference profile of the geography (`us.`,
+ *   `eu.`). It can process the text in another Region of the same
+ *   geography. One call takes up to 96 texts. The default quotas of a new
+ *   AWS account for these profiles are 20 calls and 300,000 tokens a
+ *   minute.
+ * - Bedrock in another Region: Titan Text Embeddings V2 in the Region. Bedrock
+ *   has no other geographic profile of Cohere Embed v4, and its global
+ *   profile can process the text in any commercial Region, so the text stays
+ *   in the Region. Titan takes one text for each call, and the default
+ *   quota of a new AWS account is 60 calls a minute.
+ * On Bedrock, the requests are paced (CTX-1777).
  */
 type EmbeddingOverrides = {
   model?: string
@@ -92,13 +96,13 @@ export function planeEmbeddingOverrides(
   if (route?.kind === "openai") return { model: "text-embedding-3-large" }
   if (route?.kind !== "bedrock") return {}
   const geography = bedrockGeography(route.region)
-  const profile =
-    geography === "us" || geography === "eu" ? geography : "global"
-  return {
-    model: `${profile}.cohere.embed-v4:0`,
-    maxBatchInputs: COHERE_EMBED_V4_MAX_TEXTS,
-    paced: true,
-  }
+  return geography === "us" || geography === "eu"
+    ? {
+        model: `${geography}.cohere.embed-v4:0`,
+        maxBatchInputs: COHERE_EMBED_V4_MAX_TEXTS,
+        paced: true,
+      }
+    : { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 1, paced: true }
 }
 
 /**
@@ -174,13 +178,11 @@ export function planeEmbeddingAdapter(
 ): { adapter: AnyEmbeddingAdapter; modelOptions?: Record<string, unknown> } {
   if (route.kind === "bedrock") {
     return {
-      adapter: new BedrockEmbedding(
-        { region: route.region, auth: "sigv4" },
-        model,
-        purpose === "query" ? undefined : 1,
-      ),
+      adapter: new CohereV4BedrockEmbedding(route.region, model, purpose),
+      // Cohere reads `inputType`, Titan `normalize`.
       modelOptions: {
         inputType: purpose === "query" ? "search_query" : "search_document",
+        normalize: true,
       },
     }
   }

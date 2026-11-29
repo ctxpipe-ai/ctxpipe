@@ -238,12 +238,19 @@ export async function knowledgeRunFailed(
 /**
  * The tip of the default branch of each Workspace of the org that has a
  * ready head, with the count of the hidden copies of the files of that tip
- * (`case_duplicates`, CTX-1697). Null when a run of an earlier release made
- * the head.
+ * (`case_duplicates`, CTX-1697; null when a run of an earlier release made
+ * the head) and the projection version of the run.
  */
-export async function defaultCaseDuplicates(
-  orgId: string,
-): Promise<Map<string, { sha: string; caseDuplicates: number | null }>> {
+export async function defaultCaseDuplicates(orgId: string): Promise<
+  Map<
+    string,
+    {
+      sha: string
+      caseDuplicates: number | null
+      projectionVersion: string | null
+    }
+  >
+> {
   const rows = await withOrgDbContext(orgId, (db) =>
     db
       .select()
@@ -258,7 +265,11 @@ export async function defaultCaseDuplicates(
   return new Map(
     [...defaultHeads(rows)].map(([workspaceId, row]) => [
       workspaceId,
-      { sha: row.lastSha ?? "", caseDuplicates: row.caseDuplicates },
+      {
+        sha: row.lastSha ?? "",
+        caseDuplicates: row.caseDuplicates,
+        projectionVersion: row.projectionVersion,
+      },
     ]),
   )
 }
