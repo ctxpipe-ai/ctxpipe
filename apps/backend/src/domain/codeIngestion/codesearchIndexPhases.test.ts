@@ -64,10 +64,12 @@ describe("codesearchIndexZoekt", () => {
     expect(attempts).toBe(11)
   })
 
-  it("rewrites an ECONNRESET cause to the memory-fit message", async () => {
+  it("rewrites an ECONNRESET cause to the memory-fit message after the retries", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
+    let attempts = 0
     server.use(
       http.post(`${base}/:repositoryId/index/zoekt`, () => {
+        attempts += 1
         const error = nodeError("upstream closed", "EIO")
         error.cause = nodeError("read ECONNRESET", "ECONNRESET")
         throw error
@@ -76,6 +78,7 @@ describe("codesearchIndexZoekt", () => {
     await expect(
       codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+    expect(attempts).toBe(11)
   })
 
   it("rewrites HTTP 500 exit 137 bodies to the memory-fit message", async () => {
@@ -125,10 +128,12 @@ describe("codesearchIndexZoekt", () => {
 })
 
 describe("codesearchIndexScipLang", () => {
-  it("rewrites a fetch failure to the memory-fit message", async () => {
+  it("rewrites a fetch failure to the memory-fit message after the retries", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
+    let attempts = 0
     server.use(
       http.post(`${base}/:repositoryId/index/scip/:language`, () => {
+        attempts += 1
         throw nodeError("fetch failed", "EIO")
       }),
     )
@@ -139,12 +144,15 @@ describe("codesearchIndexScipLang", () => {
         ["go"],
       ),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+    expect(attempts).toBe(11)
   })
 
-  it("rewrites an ECONNRESET cause to the memory-fit message", async () => {
+  it("rewrites an ECONNRESET cause to the memory-fit message after the retries", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
+    let attempts = 0
     server.use(
       http.post(`${base}/:repositoryId/index/scip/:language`, () => {
+        attempts += 1
         const error = nodeError("upstream closed", "EIO")
         error.cause = nodeError("read ECONNRESET", "ECONNRESET")
         throw error
@@ -157,6 +165,7 @@ describe("codesearchIndexScipLang", () => {
         ["go"],
       ),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+    expect(attempts).toBe(11)
   })
 
   it("rewrites HTTP 500 exit 137 bodies to the memory-fit message", async () => {
