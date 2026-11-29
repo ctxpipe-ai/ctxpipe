@@ -25,6 +25,10 @@ import {
 } from "../framework/schemas.js"
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
+import {
+  type RepositoryDocHit,
+  searchRepositoryDocs,
+} from "./repository-docs.js"
 
 /** Workspaces one call searches when it names none (ADR-051 §4). */
 const MAX_DEFAULT_WORKSPACES = 8
@@ -87,10 +91,12 @@ export function searchKnowledgePage(input: {
   notices?: KnowledgeNotice[]
   /** The line of `noRelevantMatch`, first in the page. */
   noRelevantMatch?: string
+  /** The best Markdown docs of the linked repositories, before the units. */
+  docs?: readonly RepositoryDocHit[]
   offset: number
   limit: number
 }) {
-  const items = input.hits.map((hit) => {
+  const units = input.hits.map((hit) => {
     const workspace = input.workspaces.find((w) => w.id === hit.workspaceId)
     if (!workspace) throw new Error("Search returned an unknown Workspace")
     const claims = claimSummary(hit.claims)
@@ -109,6 +115,13 @@ export function searchKnowledgePage(input: {
       served: { ...workspace.served, sha: hit.projectionSha },
     }
   })
+  const items = [
+    ...(input.docs ?? []).map((doc) => ({
+      ...doc,
+      snippet: truncateText(doc.snippet, 600),
+    })),
+    ...units,
+  ]
   const { skipped } = input
   // The line comes first in the text that the agent reads.
   const lead = input.noRelevantMatch
@@ -156,9 +169,11 @@ function noRelevantMatch(input: {
   /** Workspaces or knowledge that the search did not read. */
   incomplete: boolean
   skipped: readonly Skipped[]
+  /** True when a repository doc matches the topic words of the query. */
+  docMatch: boolean
 }): string | undefined {
   const cutoff = 0.35
-  if (input.partial) return undefined
+  if (input.partial || input.docMatch) return undefined
   if (input.searched.length === 0)
     return input.skipped.length
       ? `No relevant match: no Workspace was ready to search (skipped: ${truncateText(
@@ -195,7 +210,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
   title: "Search knowledge",
   description:
-    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref. A noRelevantMatch line says when no hit is likely to answer; the hits stay. Send independent calls in parallel.",
+    "Search knowledge before a design choice. Returns the best chunk of each matching unit with a file ref, and first the best Markdown docs of the linked repositories (kind doc; read the ref with read_file). A noRelevantMatch line says when no hit is likely to answer; the hits stay. Send independent calls in parallel.",
   org: "required",
   inputShape: {
     query: z.string().trim().min(1).max(4_000),
@@ -300,10 +315,15 @@ export const searchKnowledgeTool = defineMcpReadTool({
           }
         : workspace
     })
-    const { hits, partialReason } =
+    // The repository docs answer a plain question. A call with a filter
+    // or a branch asks for knowledge units only.
+    const withDocs = (
+      ["branch", "kinds", "pathPrefix", "sources", "updatedAfter"] as const
+    ).every((name) => input[name] === undefined)
+    const [{ hits, partialReason }, docs] = await Promise.all([
       workspaces.length === 0
         ? { hits: [], partialReason: undefined }
-        : await reader.search({
+        : reader.search({
             orgId: org.id,
             workspaceIds: workspaces.map((w) => w.id),
             query: input.query,
@@ -314,7 +334,14 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ? new Date(input.updatedAfter)
               : undefined,
             limit: 50,
+          }),
+      withDocs
+        ? searchRepositoryDocs(org, workspaces, input.query, {
+            limit: 3,
+            deadlineMs: 3_000,
           })
+        : [],
+    ])
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
@@ -334,6 +361,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
             hits.map((hit) => `${hit.workspaceId}:${hit.projectionSha}`),
           ),
         ].sort(),
+        docs.map((doc) => `${doc.ref}@${doc.served.sha}`),
       ]),
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0
@@ -344,6 +372,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       skipped,
       partialReason,
       notices,
+      docs,
       noRelevantMatch:
         offset === 0
           ? noRelevantMatch({
@@ -368,6 +397,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ),
               incomplete: skipped.length > 0 || notices.length > 0,
               skipped,
+              docMatch: docs.length > 0,
             })
           : undefined,
       offset,
