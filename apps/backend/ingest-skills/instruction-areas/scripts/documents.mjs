@@ -1,8 +1,19 @@
 #!/usr/bin/env node
 // Select the documents that state the practice of a source repository
 // (concept section 5.4): agent instruction files, rules, skills,
-// CONTRIBUTING, ADRs, lessons-learned files, and package READMEs. The agent
-// reads these first; a rule from a document comes before a rule from code.
+// CONTRIBUTING, guides, ADRs, lessons-learned files, and package READMEs.
+// The agent reads these first; a rule from a document comes before a rule
+// from code.
+//
+// A guide is a Markdown file in a docs folder (`docs`, `doc`,
+// `documentation`, `handbook`, `guides`, `guidelines`) under a folder with
+// a guide name (for example `contributing`, `processes`, `development`), or
+// with a rule word in its name (for example `code-style.md`). A large docs
+// tree can hold hundreds of guides, and each page is one model step. Thus
+// the guides fill at most GUIDE_BUDGET of read bytes (one page). The script
+// takes the guides that most likely state rules first: the folder names of
+// rules, then of processes, then of other docs, and in each a name with a
+// rule word first. The other classes have no count limit.
 //
 //   node documents.mjs --source <checkout> --roots <root-to-file map> [--count]
 //
@@ -14,7 +25,7 @@
 // skipped: [...] }. A page starts at the cursor of the page before it
 // (`cursorAt` of step.json) and holds the next documents while their read
 // bytes fit in 256 KiB, at least one. `class` orders the list:
-// instructions, rules, skills, contributing, adr, lessons, readme.
+// instructions, rules, skills, contributing, guide, adr, lessons, readme.
 // `truncated` is true when the file is larger than 64 KiB; the agent reads
 // only its first 64 KiB.
 //
@@ -46,10 +57,60 @@ const CLASSES = [
   "rules",
   "skills",
   "contributing",
+  "guide",
   "adr",
   "lessons",
   "readme",
 ]
+const GUIDE_BUDGET = 256 * 1024
+const DOCS_FOLDERS = new Set([
+  "docs",
+  "doc",
+  "documentation",
+  "handbook",
+  "guides",
+  "guidelines",
+])
+// The folder names of guides, in groups: rules, processes, other docs. A
+// lower group comes first when the budget cannot take all guides.
+const GUIDE_GROUPS = [
+  [
+    "contributing",
+    "contribute",
+    "contributors",
+    "guidelines",
+    "conventions",
+    "standards",
+    "style-guide",
+    "styleguide",
+    "best-practices",
+  ],
+  ["processes", "process", "handbook", "engineering", "workflow"],
+  ["documentation", "development", "developers", "guides"],
+]
+const RULE_WORD =
+  /(?:^|[-_.])(?:style|guidelines?|conventions?|standards?|rules|best[-_]practices|reviews?|reviewing|design|api|testing|tests|commits?|naming|errors?|logging|security|checklist|polic(?:y|ies)|discipline)(?:[-_.]|$)/i
+
+/**
+ * The rank of a guide (a lower rank comes first), or null when the path is
+ * not a guide. `segments` are the folders and the name of the path.
+ */
+function guideRank(segments) {
+  const name = segments.at(-1) ?? ""
+  if (!/\.mdx?$/i.test(name)) return null
+  const folders = segments.slice(0, -1).map((s) => s.toLowerCase())
+  const docs = folders.findIndex((s) => DOCS_FOLDERS.has(s))
+  if (docs === -1) return null
+  // The docs folder itself can have a guide name, for example `handbook`.
+  const groups = folders
+    .slice(docs)
+    .map((s) => GUIDE_GROUPS.findIndex((g) => g.includes(s)))
+    .filter((g) => g !== -1)
+  const words = RULE_WORD.test(name.replace(/\.mdx?$/i, ""))
+  if (!groups.length && !words) return null
+  const group = groups.length ? Math.min(...groups) : GUIDE_GROUPS.length
+  return group * 2 + (words ? 0 : 1)
+}
 
 /** The class of a tracked path, or null when the path is not a practice document. */
 export function documentClass(path, readmeFolders) {
@@ -96,6 +157,7 @@ export function documentClass(path, readmeFolders) {
     return "lessons"
   if (/^readme\.md$/i.test(name) && readmeFolders.has(posix.dirname(path)))
     return "readme"
+  if (guideRank(segments) !== null) return "guide"
   return null
 }
 
@@ -150,13 +212,36 @@ export function selectDocuments(source, rootPaths = null) {
   }
   for (const { path, reason } of testFixtureSkips(fixtures))
     skipped.push({ path, reason })
-  documents.sort(
-    (a, b) =>
-      CLASSES.indexOf(a.class) - CLASSES.indexOf(b.class) ||
-      a.path.split("/").length - b.path.split("/").length ||
-      (a.path < b.path ? -1 : 1),
+  const rank = new Map(
+    documents
+      .filter((d) => d.class === "guide")
+      .map((d) => [d.path, guideRank(d.path.split("/"))]),
   )
-  return { documents, skipped }
+  const order = (a, b) =>
+    CLASSES.indexOf(a.class) - CLASSES.indexOf(b.class) ||
+    (rank.get(a.path) ?? 0) - (rank.get(b.path) ?? 0) ||
+    a.path.split("/").length - b.path.split("/").length ||
+    (a.path < b.path ? -1 : 1)
+  documents.sort(order)
+  // The guides that fit in GUIDE_BUDGET of read bytes, in rank order.
+  let guideBytes = 0
+  let leftOut = 0
+  const listed = documents.filter((d) => {
+    if (d.class !== "guide") return true
+    const bytes = Math.min(d.bytes, READ_LIMIT)
+    if (guideBytes + bytes > GUIDE_BUDGET) {
+      leftOut++
+      return false
+    }
+    guideBytes += bytes
+    return true
+  })
+  if (leftOut)
+    skipped.push({
+      path: null,
+      reason: `${leftOut} guides were left out: the guides fill at most ${GUIDE_BUDGET / 1024} KiB of read bytes`,
+    })
+  return { documents: listed, skipped }
 }
 
 /**
