@@ -98,14 +98,17 @@ async function hasFinalSnapshot(
     )
   if (type !== "AWS::RDS::DBCluster" && type !== "AWS::Neptune::DBCluster")
     return false
-  // The RDS API lists Neptune cluster snapshots too.
+  // The RDS API lists Neptune cluster snapshots too. CloudFormation makes the
+  // final snapshot of a delete as a manual one; an automated backup during
+  // the upgrade is not it.
   for await (const page of paginateDescribeDBClusterSnapshots(
     { client: clients.rds },
-    { DBClusterIdentifier: id },
+    { DBClusterIdentifier: id, SnapshotType: "manual" },
   ))
     if (
       (page.DBClusterSnapshots ?? []).some(
         (snapshot) =>
+          snapshot.SnapshotType === "manual" &&
           snapshot.Status === "available" &&
           fromUpgrade(snapshot.SnapshotCreateTime),
       )

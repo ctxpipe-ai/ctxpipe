@@ -29,10 +29,33 @@ const events = [
 ]
 const live = [{ logical: "Volume", type: "AWS::EC2::Volume", id: "vol-2b" }]
 const upgradeStart = new Date("2026-11-29T18:00:00Z")
+// CloudFormation makes the final snapshot of a delete as a manual one; an
+// automated backup during the upgrade is not it.
 const clusterSnapshots = [
-  { id: "np-1-old", cluster: "np-1", created: "2026-11-28T03:00:00Z" },
-  { id: "np-1-final", cluster: "np-1", created: "2026-11-29T18:30:00Z" },
-  { id: "np-2-old", cluster: "np-2", created: "2026-11-28T03:00:00Z" },
+  {
+    id: "np-1-old",
+    cluster: "np-1",
+    type: "manual",
+    created: "2026-11-28T03:00:00Z",
+  },
+  {
+    id: "np-1-final",
+    cluster: "np-1",
+    type: "manual",
+    created: "2026-11-29T18:30:00Z",
+  },
+  {
+    id: "np-2-old",
+    cluster: "np-2",
+    type: "manual",
+    created: "2026-11-28T03:00:00Z",
+  },
+  {
+    id: "np-2-auto",
+    cluster: "np-2",
+    type: "automated",
+    created: "2026-11-29T18:20:00Z",
+  },
 ]
 const volumeSnapshots = [
   {
@@ -109,7 +132,7 @@ const server = setupFetchMocks(
         .filter((snapshot) => snapshot.cluster === cluster)
         .map(
           (snapshot) =>
-            `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${snapshot.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${snapshot.cluster}</DBClusterIdentifier><Status>available</Status><SnapshotCreateTime>${snapshot.created}</SnapshotCreateTime></DBClusterSnapshot>`,
+            `<DBClusterSnapshot><DBClusterSnapshotIdentifier>${snapshot.id}</DBClusterSnapshotIdentifier><DBClusterIdentifier>${snapshot.cluster}</DBClusterIdentifier><Status>available</Status><SnapshotType>${snapshot.type}</SnapshotType><SnapshotCreateTime>${snapshot.created}</SnapshotCreateTime></DBClusterSnapshot>`,
         )
         .join("")}</DBClusterSnapshots></${action}Result></${action}Response>`,
     )
