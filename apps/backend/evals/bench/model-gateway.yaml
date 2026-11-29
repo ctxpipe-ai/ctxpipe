@@ -28,15 +28,23 @@ configs:
       # Forward only the Messages API of the run model to the model host, with
       # the model key, and keep the spend of the run in GATEWAY_BUDGET_USD.
       # A token is at least one byte. Thus, before a request, the gateway
-      # reserves its worst cost: each byte of the body as one input token at
-      # the highest input price, IMAGE_TOKENS for each image, and max_tokens
-      # (at most MAX_OUTPUT) at the output price. It refuses the request (402)
-      # when the spend and that reserve are more than the budget. After the
-      # response, it charges the usage of the response at the list price
-      # (GATEWAY_PRICES, USD for each million tokens), or the reserve when a
-      # response of 200 has no full usage (an error with no usage costs
-      # nothing). One request at a time, so the spend can never go
-      # over the budget. /out/spend.json holds the spend after each request,
+      # reserves its cost: each byte of the body as one input token,
+      # IMAGE_TOKENS for each image, and max_tokens (at most MAX_OUTPUT) at
+      # the output price. The input tokens up to the largest cached prefix of
+      # an answer of the run (its cache reads and cache writes) cost the
+      # cache-read price, and the other input tokens the highest input price.
+      # Each request of Claude Code sends the cached prefix again, so a long
+      # run does not reserve the cache-write price for its full body. The
+      # gateway refuses the request (402) when the spend and that reserve are
+      # more than the budget. After the response, it charges the usage of the
+      # response at the list price (GATEWAY_PRICES, USD for each million
+      # tokens), or the worst cost (all input tokens at the highest input
+      # price) when a response of 200 has no full usage (an error with no
+      # usage costs nothing). One request at a time. Only a request that
+      # misses its cached prefix can cost more than its reserve, and after
+      # the request that goes over the budget, the gateway refuses each
+      # request. Thus the spend goes over the budget by at most the cost of
+      # one answer. /out/spend.json holds the spend after each request,
       # the generation id of each answer (OpenRouter `X-Generation-Id`, for
       # the BYOK check of run.py), and the count of answers with no id.
       # A Claude request goes only to Anthropic, where OpenRouter uses the
@@ -69,6 +77,8 @@ configs:
       lock = threading.Lock()
       ROUTE = {"order": ["anthropic"], "allow_fallbacks": False} if MODEL.startswith("anthropic/") else None
       spend = {"usd": 0.0, "requests": 0, "refused": 0, "generations": [], "unidentified": 0}
+      # The largest cached prefix of an answer of the run, in tokens.
+      cached = 0
 
 
       def rates(prompt_tokens):
@@ -159,19 +169,24 @@ configs:
               if ROUTE:
                   message["provider"] = ROUTE
               body = json.dumps(message).encode()
+              global cached
               tokens = len(body) + IMAGE_TOKENS * images
               p = rates(tokens)
-              reserve = (tokens * max(p["input"], p["cacheWrite"]) + message["max_tokens"] * p["output"]) / 1e6
+              output = message["max_tokens"] * p["output"]
+              worst = (tokens * max(p["input"], p["cacheWrite"]) + output) / 1e6
               with lock:
+                  prefix = min(cached, tokens)
+                  reserve = (prefix * p["cacheRead"] + (tokens - prefix) * max(p["input"], p["cacheWrite"]) + output) / 1e6
                   if spend["usd"] + reserve > BUDGET:
                       spend["refused"] += 1
                       save()
                       return self.send_error(402, "the run used its budget")
-                  charge = reserve
+                  charge = worst
                   try:
                       usage = self.forward(body)
                       if usage is not None:
                           charge = cost(usage)
+                          cached = max(cached, (usage.get("cache_read_input_tokens") or 0) + (usage.get("cache_creation_input_tokens") or 0))
                   finally:
                       spend["usd"] += charge
                       spend["requests"] += 1
