@@ -41,6 +41,7 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `modelMedium`    | `modelProvider.models.medium` → `MODEL_MEDIUM_NAME`       |
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
 | `modelEmbedding` | `modelProvider.models.embedding` → `MODEL_EMBEDDING_NAME` |
+| `modelVision`    | optional `modelProvider.models.vision` → `MODEL_VISION_NAME` |
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
 | `decisionProvider` | optional `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane |
 | `decisionApiKeySecretArn` | with `decisionProvider`: the ARN of the Secrets Manager secret that holds the decision provider's API key |
@@ -140,7 +141,7 @@ Give these values with a flag or an environment variable:
 
 Other flags: `--from <version or tag>`, `--to <version or tag>`, `--keep` (no teardown, for debugging), and `--require-checkout-match`. With `--require-checkout-match`, the run fails when the `--to` version is not the code of the checkout: the release build stamps the commit of its images (`PINNED_SERVICE_IMAGE_TAG`), and the source of `packages/aws-cdk/src` at that commit must be the same as at HEAD. Test files do not count, because the package does not ship them.
 
-The install runs its models on Bedrock through the task role: the chat tiers on `us.openai.gpt-6-luna`, and the default embedding and image models of each version. Enable these models in the account and Region first. Bedrock has no decision model, so the decisions of the knowledge plane go to OpenRouter. The run reads that key from one macOS login keychain item, `DECISION_KEY_ITEM` in `scripts/release-test.ts`. It reads the key only to write a Secrets Manager secret of the run, and the teardown deletes that secret. Run it in `us-east-1`: 3.2.0 embeds with `cohere.embed-v4:0`, which other US Regions serve only through an inference profile.
+The install runs its models on Bedrock through the task role. `MODELS` in `scripts/release-test.ts` sets the chat tiers and the image model; the embedding model is the default of each version. Enable these models in the account and Region first. Bedrock has no decision model, so the decisions of the knowledge plane go to OpenRouter. The run reads that key from one macOS login keychain item, `DECISION_KEY_ITEM` in `scripts/release-test.ts`. It reads the key only to write a Secrets Manager secret of the run, and the teardown deletes that secret. Run it in `us-east-1`: 3.2.0 embeds with `cohere.embed-v4:0`, which other US Regions serve only through an inference profile.
 
 An account in the SES sandbox can send only to a verified address. Thus the run first makes each test address an SES identity, and opens the verification link of SES from the inbox.
 

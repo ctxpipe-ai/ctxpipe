@@ -49,7 +49,7 @@ import type { StackInventory } from "../stack"
  * for each resource that is left; an empty list is a clean account.
  */
 
-export type SweepClients = {
+type SweepClients = {
   cfn: CloudFormationClient
   ec2: EC2Client
   efs: EFSClient
@@ -61,7 +61,7 @@ export type SweepClients = {
   route53: Route53Client
 }
 
-export type SweepTarget = {
+type SweepTarget = {
   tag: { key: string; value: string }
   inventory: StackInventory
   /** The SES identities of the run: the test addresses and the zone's domain. */

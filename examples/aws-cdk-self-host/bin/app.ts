@@ -20,6 +20,11 @@ const models = {
   medium: String(ctx("modelMedium") ?? ""),
   high: String(ctx("modelHigh") ?? ""),
   embedding: String(ctx("modelEmbedding") ?? ""),
+  // Optional: the model that reads the images of the knowledge plane.
+  vision:
+    typeof ctx("modelVision") === "string"
+      ? String(ctx("modelVision"))
+      : undefined,
 }
 // Bedrock has no decision model for the knowledge plane. With
 // `decisionProvider`, the plane's decisions go to that provider, with the key

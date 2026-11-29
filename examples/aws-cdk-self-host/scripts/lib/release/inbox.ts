@@ -20,7 +20,7 @@ import { errorName } from "../aws"
  * with the prefix (for example `factory inbox wait`).
  */
 
-export type Inbox = {
+type Inbox = {
   /** The first link to `address` that starts with `prefix`. */
   waitForLink: (
     address: string,

@@ -14,7 +14,7 @@ const exampleRoot = join(__dirname, "..", "..", "..")
 type Run = (command: string, args: string[], cwd: string) => void
 
 /** Runs a command with its output on this terminal; throws on a failure. */
-export const run: Run = (command, args, cwd) => {
+const run: Run = (command, args, cwd) => {
   const result = spawnSync(command, args, { cwd, stdio: "inherit" })
   if (result.status !== 0)
     throw new Error(

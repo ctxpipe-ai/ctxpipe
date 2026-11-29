@@ -197,6 +197,20 @@ async function until<T>(
 }
 
 /**
+ * The Bedrock models of the run, through the task role. The embedding model
+ * is the default of each version. Only the decisions of the knowledge plane
+ * go to OpenRouter. The OpenAI GPT-6 models are not available to the sandbox
+ * account yet; when they are, set the chat tiers to `us.openai.gpt-6-luna`
+ * and `modelVision` to `us.openai.gpt-6.1-terra` (the default of 4.x).
+ */
+const MODELS = {
+  modelFast: "openai.gpt-oss-120b-1:0",
+  modelMedium: "openai.gpt-oss-120b-1:0",
+  modelHigh: "openai.gpt-oss-120b-1:0",
+  modelVision: "us.amazon.nova-2-lite-v1:0",
+}
+
+/**
  * The login keychain item (macOS) that holds the OpenRouter key of the
  * decision calls. The run reads it only to write the run's secret.
  */
@@ -283,6 +297,7 @@ async function main(): Promise<void> {
   const fromVersion = npmVersion(options.from)
   const toVersion = npmVersion(options.to)
   facts.versions = { from: fromVersion, to: toVersion }
+  facts.models = MODELS
   console.log(
     `Run ${runId}: ${fromVersion} → ${toVersion}, stack ${stackName}, ${origin}`,
   )
@@ -311,12 +326,7 @@ async function main(): Promise<void> {
       domainName,
       hostedZoneId: options.zoneId,
       size: "small",
-      // Bedrock through the task role: the chat tiers on the US inference
-      // profile; the embedding and image models are the defaults of each
-      // version. Only the decisions of the knowledge plane go to OpenRouter.
-      modelFast: "us.openai.gpt-6-luna",
-      modelMedium: "us.openai.gpt-6-luna",
-      modelHigh: "us.openai.gpt-6-luna",
+      ...MODELS,
       decisionProvider: "openrouter",
       decisionApiKeySecretArn: secretArn ?? "",
     }
