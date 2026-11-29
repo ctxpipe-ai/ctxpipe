@@ -522,6 +522,7 @@ const definitions = () => [
       "apps/**",
       "shared/**",
       "scripts/chat-sandbox/**",
+      "scripts/checks/ui-bundled-imports.mjs",
       ".dockerignore",
       "tsconfig.json",
       "patches/**",
