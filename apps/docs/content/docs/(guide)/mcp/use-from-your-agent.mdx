@@ -40,6 +40,10 @@ Each result of `search_knowledge` and `get_related`, and the front matter that
 `updatedAfter` gives only the units whose `updatedAt` is after the time that
 you give. Use it to find what changed since your last search.
 
+When your organization is on the knowledge plane, the front matter that
+`read_file` gives also has each other field of the file. For example, a GitHub
+issue gives its `state` and `stateReason`, and a pull request gives `merged`.
+
 When your organization is on the knowledge plane, `get_related` also gives
 `claims`: what connects its top results. A claim is one of these:
 

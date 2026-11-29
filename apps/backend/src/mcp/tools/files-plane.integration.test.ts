@@ -24,6 +24,8 @@ import {
   beginKnowledgeRun,
   completeKnowledgeRun,
 } from "../../models/knowledge-state.js"
+import { renderGithubIssue } from "../../services/github/issue-mirror/converter.js"
+import { renderGithubPullRequest } from "../../services/github/pull-request-mirror/converter.js"
 import { startClickHouse, userUrl } from "../../test/clickhouse.js"
 import { writePlaneDocuments } from "../../test/knowledge-plane.js"
 import {
@@ -617,6 +619,158 @@ describe("read_file and list_files on the knowledge plane", () => {
           (entry) => entry.path,
         ),
       ).toEqual([CHECKOUT])
+    })
+
+    describe("the front matter of mirror files (CTX-1677)", () => {
+      const issue = renderGithubIssue({
+        id: "I_7",
+        number: 7,
+        repository: "acme/shop",
+        url: "https://github.com/acme/shop/issues/7",
+        title: "Retry the card charge",
+        body: "The charge fails one time in ten.",
+        state: "closed",
+        stateReason: "not_planned",
+        author: { login: "dev", type: "human" },
+        labels: ["bug", "l".repeat(300)],
+        assignees: [],
+        createdAt: "2026-09-01T00:00:00Z",
+        updatedAt: "2026-09-02T00:00:00Z",
+        closedAt: "2026-09-03T00:00:00Z",
+        comments: [],
+        commentsTotal: 0,
+        closedBy: [],
+      })
+      /** A large pull request: its lists pass the front matter budget. */
+      const pull = renderGithubPullRequest({
+        id: 900,
+        number: 9,
+        repository: "acme/shop",
+        url: "https://github.com/acme/shop/pull/9",
+        title: "Retry the card charge",
+        body: "Retries a failed charge one time.",
+        state: "closed",
+        merged: true,
+        draft: false,
+        author: { login: "dev", type: "human" },
+        base: { ref: "main", sha: "c".repeat(40) },
+        head: { ref: "retry", sha: "d".repeat(40) },
+        reviewDecision: "APPROVED",
+        labels: [],
+        requestedReviewers: [],
+        createdAt: "2026-09-01T00:00:00Z",
+        updatedAt: "2026-09-04T00:00:00Z",
+        mergedAt: "2026-09-04T00:00:00Z",
+        files: Array.from({ length: 40 }, (_, index) => ({
+          path: `src/payments/charge/retry/${"nested/".repeat(20)}step-${index}.ts`,
+          status: "modified" as const,
+        })),
+        reviews: [],
+        comments: [],
+        requiredChecks: Array.from({ length: 30 }, (_, index) => ({
+          name: `required check ${index} ${"of the pipeline ".repeat(10)}`,
+          conclusion: "success",
+        })),
+      })
+
+      beforeAll(async () => {
+        // On a branch of its own, so that the other tests see the same tree.
+        await git("checkout", "-q", "-b", "mirrors", servedSha)
+        const mirrorsSha = await commit({
+          [issue.path]: issue.content,
+          [pull.path]: pull.content,
+        })
+        await git("checkout", "-q", "main")
+        const writer = createKnowledgeStore(knowledgeUrl)
+        try {
+          await writePlaneDocuments(
+            writer,
+            { orgId: seed.orgId, workspaceId },
+            [issue.path, pull.path].map((path) => ({
+              document: {
+                docKey: servingIdForKnowledgePath(workspaceId, path),
+                kind: "",
+                title: path,
+                path,
+                sourceType: "docs",
+                source: "",
+                summary: "",
+                mime: "",
+                createdAt,
+                updatedAt,
+                expiresAt: null,
+                observedAt,
+              },
+              chunks: [],
+              relations: [],
+            })),
+            { branch: "mirrors" },
+          )
+        } finally {
+          await writer.close()
+        }
+        const head = { orgId: seed.orgId, workspaceId, branch: "mirrors" }
+        await beginKnowledgeRun({ ...head, isDefault: false })
+        await completeKnowledgeRun({
+          ...head,
+          tip: mirrorsSha,
+          treeVersion: 1,
+          baseBranch: "main",
+          projectionVersion: "test",
+          failedCount: 0,
+          caseDuplicateRows: 0,
+          caseDuplicates: 0,
+        })
+      })
+
+      it("read_file gives the fields of an issue file: state, stateReason, and the others", async () => {
+        const read = await readFile({ ref: issue.path, branch: "mirrors" })
+        expect(read.isError).toBeFalsy()
+        const { frontMatter } = structured(read)
+        expect(frontMatter).toEqual({
+          kind: expect.any(String),
+          title: "Retry the card charge",
+          // The fields that ctxpipe parses replace the fields of the file
+          // with the same name.
+          source: "github",
+          createdAt: createdAt.toISOString(),
+          updatedAt: updatedAt.toISOString(),
+          type: "issue",
+          id: "I_7",
+          number: 7,
+          repository: "acme/shop",
+          url: "https://github.com/acme/shop/issues/7",
+          state: "closed",
+          stateReason: "not_planned",
+          author: "dev",
+          authorType: "human",
+          // A long value is cut to the limit of one read.
+          labels: ["bug", expect.stringMatching(/^l{100,199}…$/)],
+          assignees: [],
+          closedAt: "2026-09-03T00:00:00Z",
+          closedBy: [],
+        })
+      })
+
+      it("read_file keeps state and merged of a large pull request inside the budget", async () => {
+        const read = await readFile({ ref: pull.path, branch: "mirrors" })
+        expect(read.isError).toBeFalsy()
+        const result = structured(read)
+        expect(result.frontMatterOmitted).toBeUndefined()
+        expect(result.frontMatter).toMatchObject({
+          title: "Retry the card charge",
+          source: "github",
+          type: "pull_request",
+          state: "closed",
+          merged: true,
+          mergedAt: "2026-09-04T00:00:00Z",
+        })
+        // The lists of the file do not fit, so they are left out.
+        expect(result.frontMatter).not.toHaveProperty("requiredChecks")
+        expect(
+          (result.frontMatter as { moreFields?: number }).moreFields,
+        ).toBeGreaterThan(0)
+      })
     })
 
     it("both tools give the output shape of the old stack", async () => {
