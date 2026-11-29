@@ -62,14 +62,15 @@ const hitSchema = z.object({
  * heading path, the context line leaves out the title: the hit gives it.
  */
 function hitSnippet(hit: KnowledgeHit, words: readonly string[]): string {
+  const width = 360
   const split = hit.text.indexOf("\n\n")
   const line = split > 0 ? hit.text.slice(0, split) : ""
-  if (!line || line.includes("\n")) return snippetAround(hit.text, words, 360)
+  if (!line || line.includes("\n")) return snippetAround(hit.text, words, width)
   const context =
     hit.title && line.startsWith(`${hit.title} > `)
       ? line.slice(hit.title.length + 3)
       : line
-  return `${context}\n\n${snippetAround(hit.text.slice(split + 2), words, 360)}`
+  return `${context}\n\n${snippetAround(hit.text.slice(split + 2), words, width)}`
 }
 
 /**
@@ -140,19 +141,20 @@ export function searchKnowledgePage(input: {
   })
   // The provenance is once for each Workspace with a hit: the reader serves
   // one SHA for each Workspace in a call (the active projection, or the
-  // plane head).
-  const served = input.workspaces.flatMap((workspace) => {
-    const hit = input.hits.find((one) => one.workspaceId === workspace.id)
-    return hit
-      ? [
-          {
-            workspace: workspace.slug,
-            branch: workspace.served.branch,
-            sha: hit.projectionSha,
-          },
-        ]
-      : []
-  })
+  // plane head). It lists the Workspaces of the hits of the page.
+  const servedOf = (fitted: readonly { workspace: string }[]) =>
+    input.workspaces.flatMap((workspace) => {
+      const hit = input.hits.find((one) => one.workspaceId === workspace.id)
+      return hit && fitted.some((item) => item.workspace === workspace.slug)
+        ? [
+            {
+              workspace: workspace.slug,
+              branch: workspace.served.branch,
+              sha: hit.projectionSha,
+            },
+          ]
+        : []
+    })
   const { skipped } = input
   const annotations = {
     ...(input.partialReason
@@ -164,11 +166,16 @@ export function searchKnowledgePage(input: {
     offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
-    result: (fitted) => ({ served, hits: fitted, skipped, ...annotations }),
+    result: (fitted) => ({
+      served: servedOf(fitted),
+      hits: fitted,
+      skipped,
+      ...annotations,
+    }),
   })
   return {
     page: {
-      served,
+      served: servedOf(page),
       hits: page,
       skipped,
       ...annotations,
