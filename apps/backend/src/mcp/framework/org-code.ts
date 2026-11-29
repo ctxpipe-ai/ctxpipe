@@ -276,7 +276,8 @@ type CodeFileMatches = {
   repository: string
   path: string
   language: string | null
-  matches: Array<{ line: number | null; snippet: string }>
+  /** `at`: the character of the line where the first match starts, or null. */
+  matches: Array<{ line: number | null; snippet: string; at: number | null }>
 }
 
 /**
@@ -355,7 +356,11 @@ export async function searchCodeText(
           FileName?: string
           RepositoryID?: number
           Language?: string
-          LineMatches?: Array<{ LineNumber?: number; Line?: string }>
+          LineMatches?: Array<{
+            LineNumber?: number
+            Line?: string
+            LineFragments?: Array<{ LineOffset?: number }>
+          }>
         }>
       | undefined) ?? []
   const matches = files.flatMap((file): CodeFileMatches[] => {
@@ -369,10 +374,20 @@ export async function searchCodeText(
         repository,
         path: file.FileName,
         language: file.Language || null,
-        matches: (file.LineMatches ?? []).map((match) => ({
-          line: typeof match.LineNumber === "number" ? match.LineNumber : null,
-          snippet: Buffer.from(match.Line ?? "", "base64").toString("utf-8"),
-        })),
+        matches: (file.LineMatches ?? []).map((match) => {
+          const bytes = Buffer.from(match.Line ?? "", "base64")
+          // Zoekt gives the byte offset of each match in the line.
+          const offset = match.LineFragments?.[0]?.LineOffset
+          return {
+            line:
+              typeof match.LineNumber === "number" ? match.LineNumber : null,
+            snippet: bytes.toString("utf-8"),
+            at:
+              typeof offset === "number"
+                ? bytes.subarray(0, offset).toString("utf-8").length
+                : null,
+          }
+        }),
       },
     ]
   })

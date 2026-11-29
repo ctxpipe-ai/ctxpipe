@@ -481,6 +481,7 @@ async function ask(
     const latencyMs = performance.now() - started
     quiet.after()
     const { page } = searchKnowledgePage({
+      query: question.text,
       hits: result.hits,
       workspaces: [{ ...target.workspace, served: target.served }],
       skipped: [],

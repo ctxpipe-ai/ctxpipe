@@ -142,13 +142,13 @@ describe("search_knowledge through the MCP client", () => {
     const result = await call({ workspaces: ["handbook"] })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toMatchObject({
+      served: [{ workspace: "handbook", branch: "main", sha }],
       hits: [
         {
           workspace: "handbook",
           ref: "runbooks/gateway.md",
           title: "Gateway handbook",
           snippet: expect.stringContaining("Restart the gateway"),
-          served: { branch: "main", sha },
         },
       ],
     })
@@ -165,12 +165,11 @@ describe("search_knowledge through the MCP client", () => {
     )
     const result = await call({ workspaces: ["handbook"] })
     expect(result.structuredContent).toMatchObject({
-      hits: [
-        { ref: "runbooks/gateway.md", served: { branch: "main", sha: next } },
-      ],
+      served: [{ workspace: "handbook", branch: "main", sha: next }],
+      hits: [{ ref: "runbooks/gateway.md" }],
     })
   })
-  it("defaults to 8 hits, allows at most 20, and sums up the claims of each hit", async () => {
+  it("defaults to 5 hits, allows at most 20, and sums up the claims of each hit", async () => {
     await seedKnowledgeUnits(
       seed.orgId,
       sha,
@@ -190,11 +189,11 @@ describe("search_knowledge through the MCP client", () => {
     const result = await call({ pathPrefix: "limit/" })
     const hits = result.structuredContent?.hits as Array<{
       ref: string
-      claims?: string
+      claims: string | null
     }>
-    expect(hits).toHaveLength(8)
+    expect(hits).toHaveLength(5)
     for (const hit of hits)
-      if (hit.ref !== "limit/0.md") expect(hit.claims).toBeUndefined()
+      if (hit.ref !== "limit/0.md") expect(hit.claims).toBeNull()
     const [claimed] = (await call({ pathPrefix: "limit/0" })).structuredContent
       ?.hits as Array<{ claims?: string }>
     expect(claimed?.claims).toBe(
@@ -402,5 +401,64 @@ describe("search_knowledge through the MCP client", () => {
         db.delete(workspaces).where(eq(workspaces.id, foreignId)),
       )
     }
+  })
+
+  it("gives a compact first page: the text around the words of the query, and the served revision once (CTX-1665)", async () => {
+    // Ten units of runbook prose: the words of the query are in the second
+    // paragraph, after about 400 characters.
+    await seedKnowledgeUnits(
+      seed.orgId,
+      sha,
+      Array.from({ length: 10 }, (_, index) => ({
+        id: `unit_prose_${index}`,
+        workspaceId,
+        path: `prose/gateway-${index}.md`,
+        title: `Payment gateway runbook ${index}`,
+        kind: index % 2 ? "Runbook" : "Decision",
+        source: index % 3 ? "authored" : "linear",
+        updatedAt: `2026-03-1${index % 9}T00:00:00Z`,
+        body: [
+          `# Payment gateway runbook ${index}`,
+          "",
+          "## Incidents",
+          "",
+          "This page records how the platform team runs the payment gateway in production. It names the owners, the alerts, and the steps that an on-call engineer follows during an incident. Read it before you change the deploy pipeline or the health checks.",
+          "",
+          "The checkout service calls the payment gateway through a client with a timeout of four seconds. When the gateway returns 503 for more than two minutes, restart the gateway pods in the payments namespace, and then check the error rate on the dashboard.",
+          "",
+          "Older notes describe a manual failover to the second region. That step is no longer used: the load balancer now drains the region by itself. Keep the runbook link in the alert text current.",
+        ].join("\n"),
+        claims: Array.from({ length: index % 2 ? 3 : 0 }, (_, claim) => ({
+          to: `knowledge/teams/team-${claim}.md`,
+          predicate: "OWNED_BY",
+        })),
+      })),
+    )
+    const result = await call({
+      workspaces: ["handbook"],
+      pathPrefix: "prose/",
+      query: "restart the gateway pods",
+    })
+    expect(result.isError).not.toBe(true)
+    const hits = result.structuredContent?.hits as Array<{
+      title: string
+      snippet: string
+    }>
+    expect(hits).toHaveLength(5)
+    for (const hit of hits) {
+      // The heading path without the title of the unit, then the text
+      // around the words of the query.
+      expect(hit.snippet).toMatch(/^Incidents\n\n…/)
+      expect(hit.snippet).toContain("restart the gateway pods")
+      expect(hit.snippet).not.toContain(hit.title)
+      expect(hit.snippet.length).toBeLessThanOrEqual(400)
+    }
+    const text = (result.content as Array<{ text: string }>)[0]?.text ?? ""
+    expect(text.split(sha)).toHaveLength(2)
+    // Before CTX-1665: 8,281 bytes of TOON text, about 2,070 tokens (eight
+    // hits, each with a snippet of 600 characters from the start of the
+    // chunk and its own revision). After: about 2,970 bytes and 740 tokens.
+    expect(Buffer.byteLength(text)).toBeLessThanOrEqual(3_300)
+    expect(Math.ceil(text.length / 4)).toBeLessThanOrEqual(850)
   })
 })
