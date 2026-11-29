@@ -50,7 +50,6 @@ const pageOf = (hits: KnowledgeHit[]) => {
     query: "Question",
     hits,
     org: "eval-org",
-    query: "Question?",
     workspaces: [workspace],
     skipped: [],
     offset: 0,

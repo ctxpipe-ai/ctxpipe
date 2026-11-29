@@ -498,11 +498,18 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       for (const org of orgs) expect(instructions).toContain(`\n- ${org.slug}:`)
       expect(instructions).not.toContain(otherOrgs[0]?.slug ?? "")
       // 50 new Workspaces + payments, platform and operations.
-      const shown = (instructions.match(/-service-team-\d+-\d+/g) ?? []).length
+      // Each slug that an org line shows, also one of the first three.
+      const shown = instructions
+        .split("\n")
+        .filter((line) => line.startsWith("- "))
+        .flatMap((line) => {
+          const slugs = line.match(/^- [^:]+: (.+)$/)?.[1]
+          return !slugs || slugs === "(no Workspaces)" ? [] : slugs.split(", ")
+        }).length
       const more = Number(
         instructions.match(/\[and (\d+) more Workspaces/)?.[1] ?? 0,
       )
-      expect(shown + 3 + more).toBe(53)
+      expect(shown + more).toBe(53)
       // Each org shows Workspaces, so a large org hides no other org.
       for (const index of [0, 1, 2]) {
         expect(instructions).toContain(`-service-team-${index}-0`)
