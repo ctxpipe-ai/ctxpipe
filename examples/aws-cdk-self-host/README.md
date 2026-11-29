@@ -45,7 +45,9 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
 | `stackName`      | optional stack id/name (default `CtxpipeSelfHostE2E`)      |
 
-Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-5.6-terra?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
+Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-oss-120b-1:0?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
+
+Workspace chat and ingestion send each tier to the Bedrock Chat Completions API, so each tier must be an OpenAI model that this API serves. The example uses `openai.gpt-oss-120b-1:0`, because a new AWS account can call it. A new account gets the GPT-6 models (for example `openai.gpt-6-luna`) only after AWS enables them for the account. Until then, a call answers `403` with "is not available for this account".
 
 Do not commit secrets; pass any local overrides via `-c` only when needed.
 
