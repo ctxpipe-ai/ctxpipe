@@ -11,6 +11,15 @@ import {
 } from "./codesearchIndexPhases.js"
 import { RepositoryGoneError } from "./repositoryGone.js"
 
+// A fetch failure is retryable, so the retry helper waits out about 111 s of
+// backoff (11 attempts) before the phase catch remaps the error. It waits
+// with node:timers/promises, which fake timers do not control, so here each
+// wait ends at once.
+vi.mock("node:timers/promises", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("node:timers/promises")>()),
+  setTimeout: async <T>(_ms?: number, value?: T) => value,
+}))
+
 const server = useMswServer()
 const base = "http://codesearch.test"
 
@@ -29,9 +38,8 @@ afterEach(() => {
 })
 
 /**
- * MSW forwards a thrown error to `fetch` when it has `code` and `errno`.
- * `EIO` is not a transient retry code, so the real retry helper surfaces it
- * on the first attempt and the phase catch can remap it.
+ * An error for a handler to throw. MSW 3 gives it to `fetch` as the cause of
+ * a `TypeError("fetch failed")`, the shape of a real network error of undici.
  */
 function nodeError(message: string, code: string): NodeJS.ErrnoException {
   const error = new Error(message) as NodeJS.ErrnoException
@@ -41,16 +49,19 @@ function nodeError(message: string, code: string): NodeJS.ErrnoException {
 }
 
 describe("codesearchIndexZoekt", () => {
-  it("rewrites a fetch failure to the memory-fit message", async () => {
+  it("rewrites a fetch failure to the memory-fit message after the retries", async () => {
     vi.spyOn(console, "error").mockImplementation(() => {})
+    let attempts = 0
     server.use(
       http.post(`${base}/:repositoryId/index/zoekt`, () => {
+        attempts += 1
         throw nodeError("fetch failed", "EIO")
       }),
     )
     await expect(
       codesearchIndexZoekt({ repositoryId: "repo_1", orgId: "org_1" }),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+    expect(attempts).toBe(11)
   })
 
   it("rewrites an ECONNRESET cause to the memory-fit message", async () => {
