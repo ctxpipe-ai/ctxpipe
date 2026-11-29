@@ -8,6 +8,17 @@ exports[`the knowledge reader seam > on: the output of both tools has the shape 
       "createdAt": "string",
       "endLine": "number",
       "kind": "string",
+      "linked": {
+        "documents": [
+          {
+            "direction": "string",
+            "predicate": "string",
+            "ref": "string",
+            "title": "string",
+          },
+        ],
+        "expand": "string",
+      },
       "ref": "string",
       "score": "number",
       "served": {

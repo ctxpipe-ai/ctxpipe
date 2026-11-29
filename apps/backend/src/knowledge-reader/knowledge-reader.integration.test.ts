@@ -921,7 +921,10 @@ describe("the knowledge reader seam", () => {
       served: { branch: string; sha: string }
       claims?: string
     }[]
-    expect(jevRequests.length).toBe(1)
+    // The judge of the hits, then the judge of the documents that the first
+    // hits link to (CTX-1665).
+    expect(jevRequests.length).toBe(2)
+    expect(jevRequests[0]?.candidates).toBe(units.length)
     // The two documents that answer come first, with p(answers) as score.
     expect(
       hits
@@ -1095,9 +1098,12 @@ describe("the knowledge reader seam", () => {
     )
     const planeSearch = structured(await searchCall({ workspaces: ["ready"] }))
     const planeRelated = structured(await relatedCall({ maxDepth: 2 }))
-    // Only the plane gives the createdAt of a result (CTX-1710).
+    // Only the plane gives the createdAt of a result (CTX-1710), and the
+    // linked documents of the first hits (CTX-1665).
     const omit = ["cursor", "createdAt"]
-    expect(shapeOf(planeSearch, omit)).toEqual(shapeOf(legacySearch, omit))
+    expect(shapeOf(planeSearch, [...omit, "linked"])).toEqual(
+      shapeOf(legacySearch, omit),
+    )
     // Only the plane gives the claims between the top results, and the
     // source type of each result.
     const { claims, results, ...rankedOnly } = planeRelated
@@ -1650,23 +1656,171 @@ describe("the knowledge reader seam", () => {
       }
     }
     const before = ORCHESTRATOR_DEFAULTS.searchNeighbors
-    ORCHESTRATOR_DEFAULTS.searchNeighbors = 0
+    // The search judge only: the walk to the linked documents of the first
+    // hits also judges the mailer (CTX-1665).
+    const linkedHits = ORCHESTRATOR_DEFAULTS.linkedHits
+    ORCHESTRATOR_DEFAULTS.linkedHits = 0
     try {
-      // With no neighbors, the 50 hits are the issue and 49 notes.
-      expect(await call()).toMatchObject({ judged: 50, judgedMailer: false })
+      ORCHESTRATOR_DEFAULTS.searchNeighbors = 0
+      try {
+        // With no neighbors, the 50 hits are the issue and 49 notes.
+        expect(await call()).toMatchObject({ judged: 50, judgedMailer: false })
+      } finally {
+        ORCHESTRATOR_DEFAULTS.searchNeighbors = before
+      }
+      // The issue is a best hit, and it mentions the mailer. The mailer takes
+      // the last place of the 50 hits, and Jev judges it with the others: it
+      // answers, so it comes first.
+      const named = await call()
+      expect(named).toMatchObject({ judged: 50, judgedMailer: true })
+      expect(named.refs[0]).toBe(mailer)
+      // A neighbor must pass the filters of the search.
+      const filtered = await call({ kinds: ["Issue", "Note"] })
+      expect(filtered).toMatchObject({ judgedMailer: false })
+      expect(filtered.refs).not.toContain(mailer)
     } finally {
-      ORCHESTRATOR_DEFAULTS.searchNeighbors = before
+      ORCHESTRATOR_DEFAULTS.linkedHits = linkedHits
     }
-    // The issue is a best hit, and it mentions the mailer. The mailer takes
-    // the last place of the 50 hits, and Jev judges it with the others: it
-    // answers, so it comes first.
-    const named = await call()
-    expect(named).toMatchObject({ judged: 50, judgedMailer: true })
-    expect(named.refs[0]).toBe(mailer)
-    // A neighbor must pass the filters of the search.
-    const filtered = await call({ kinds: ["Issue", "Note"] })
-    expect(filtered).toMatchObject({ judgedMailer: false })
-    expect(filtered.refs).not.toContain(mailer)
+  })
+
+  it("on: the first search hits carry the linked documents that Jev keeps, with the relation and the get_related call that walks on (CTX-1665)", async () => {
+    type Hit = {
+      ref: string
+      linked?: {
+        documents: {
+          ref: string
+          title: string | null
+          predicate: string
+          direction: string
+        }[]
+        expand: string
+      }
+    }
+    const linkedOf = (hits: Hit[]) =>
+      Object.fromEntries(hits.map((hit) => [hit.ref, hit.linked]))
+    // Three hits: the team and the decision answer, the note does not.
+    const hits = structured(
+      await searchCall({
+        workspaces: ["ready"],
+        kinds: ["Team", "Decision", "Note"],
+      }),
+    ).hits as Hit[]
+    const expand = (ref: string) =>
+      `get_related({"org":"${seed.orgSlug}","workspace":"ready","seeds":["${ref}"],"query":"who owns checkout"})`
+    // The team states that it owns the service, and the database states that
+    // the decision governs it. Jev explores both (hubs). The walk passes
+    // through each kind, as the walk of get_related does.
+    expect(linkedOf(hits)).toEqual({
+      "knowledge/teams/payments.md": {
+        documents: [
+          {
+            ref: "knowledge/services/checkout.md",
+            title: "Checkout service",
+            predicate: "OWNS",
+            direction: "out",
+          },
+        ],
+        expand: expand("knowledge/teams/payments.md"),
+      },
+      "knowledge/decisions/adr-7.md": {
+        documents: [
+          {
+            ref: "knowledge/databases/ledger.md",
+            title: "Ledger database",
+            predicate: "GOVERNED_BY",
+            direction: "in",
+          },
+        ],
+        expand: expand("knowledge/decisions/adr-7.md"),
+      },
+      // The service mentions the note, but it is linked to the team with a
+      // higher confidence.
+      "knowledge/notes/noise.md": undefined,
+    })
+    // One Jev call for the hits and one for the documents that they link
+    // to: Jev does not judge the hits again. Jev reads the relation before
+    // the text.
+    expect(jevRequests.map((request) => request.candidates)).toEqual([3, 2])
+    expect(
+      jevParts.some((part) =>
+        String(part).includes('"Payments team" OWNS this document.'),
+      ),
+    ).toBe(true)
+    // The get_related call of a block runs as it is.
+    const call = /^get_related\((.*)\)$/.exec(
+      linkedOf(hits)["knowledge/teams/payments.md"]?.expand ?? "",
+    )
+    const walked = await callTool(
+      related,
+      "get_related",
+      JSON.parse(call?.[1] ?? "{}"),
+    )
+    expect(walked.isError).toBeFalsy()
+    expect(
+      (structured(walked).results as { ref: string }[]).map((r) => r.ref),
+    ).toContain("knowledge/services/checkout.md")
+    // Only the first three hits carry linked documents.
+    const all = structured(await searchCall({ workspaces: ["ready"] }))
+      .hits as Hit[]
+    expect(all.length).toBe(units.length)
+    expect(all.slice(3).every((hit) => hit.linked === undefined)).toBe(true)
+    // A later page has no linked documents, and no walk.
+    const first = structured(
+      await searchCall({ workspaces: ["ready"], limit: 2 }),
+    )
+    jevRequests.length = 0
+    const next = structured(
+      await searchCall({
+        workspaces: ["ready"],
+        limit: 2,
+        cursor: first.cursor,
+      }),
+    )
+    expect((next.hits as Hit[]).length).toBe(2)
+    expect((next.hits as Hit[]).every((hit) => !hit.linked)).toBe(true)
+    expect(jevRequests.length).toBe(1)
+  })
+
+  it("on: when the walk to the linked documents passes its time budget, the hits come with no linked documents and no partial flag (CTX-1665)", async () => {
+    // Call 1 judges the hits, call 2 the linked documents. Call 2 answers
+    // after 5 s, and the walk has 0.5 s of the 3 s of the search.
+    slowJevCall = 2
+    const budget = ORCHESTRATOR_DEFAULTS.linkedBudgetMs
+    ORCHESTRATOR_DEFAULTS.linkedBudgetMs = 500
+    try {
+      const started = performance.now()
+      const content = structured(await searchCall({ workspaces: ["ready"] }))
+      expect(performance.now() - started).toBeLessThan(2_500)
+      expect(content.partial).toBeUndefined()
+      const hits = content.hits as { score: number; linked?: unknown }[]
+      expect(hits.length).toBe(units.length)
+      expect(hits[0]?.score).toBe(0.9)
+      expect(hits.every((hit) => hit.linked === undefined)).toBe(true)
+    } finally {
+      ORCHESTRATOR_DEFAULTS.linkedBudgetMs = budget
+    }
+  }, 15_000)
+
+  it("on: when Jev fails in the walk to the linked documents, the hits keep Jev's order with no linked documents (CTX-1665)", async () => {
+    // Fail each Jev call after the judge of the hits.
+    let calls = 0
+    models.use(
+      http.post("https://search-model.test/alpha/decisions", () => {
+        calls += 1
+        return calls === 1
+          ? undefined
+          : HttpResponse.json({ error: "down" }, { status: 503 })
+      }),
+    )
+    try {
+      const content = structured(await searchCall({ workspaces: ["ready"] }))
+      expect(content.partial).toBeUndefined()
+      const hits = content.hits as { score: number; linked?: unknown }[]
+      expect(hits[0]?.score).toBe(0.9)
+      expect(hits.every((hit) => hit.linked === undefined)).toBe(true)
+    } finally {
+      models.resetHandlers()
+    }
   })
 
   it("on: search_knowledge gives the times of each hit, keeps an expired hit in Jev's order, and filters updatedAfter on the source time (CTX-1710)", async () => {

@@ -50,6 +50,7 @@ import {
 import { BudgetSpentError } from "./failure.js"
 import type {
   KnowledgeReader,
+  LinkedDocument,
   RelatedRequest,
   SearchRequest,
   SearchResult,
@@ -59,6 +60,7 @@ import {
   callTimeLimitMs,
   evidenceText,
   isBudgetSpent,
+  type JudgeInput,
   judge,
   ORCHESTRATOR_DEFAULTS,
   retrievalDeadline,
@@ -229,12 +231,16 @@ async function search(
   // without them.
   let found: SearchHits
   const neighborsEnd = new AbortController()
+  const vector = beforeDeadline(deadline, () => embed(scope.orgId, query))
+  // The store awaits it; a search that ends before must not leave an
+  // unhandled rejection.
+  vector.catch(() => {})
   try {
     found = await beforeDeadline(
       deadline,
       () =>
         store.search(scope, {
-          vector: beforeDeadline(deadline, () => embed(scope.orgId, query)),
+          vector,
           terms: queryTerms(query),
           kinds: request.kinds ? [...request.kinds] : undefined,
           pathPrefix: request.pathPrefix,
@@ -259,6 +265,20 @@ async function search(
     document: hit.document,
     text: evidenceText(hit.document, hit.chunks),
   }))
+  // The relations of the hits, read while Jev judges them. Their
+  // out-relations are the claims of the hits (CTX-1688). The walk to the
+  // linked documents of the first hits also needs their in-relations
+  // (CTX-1665), and only Jev's order gives the first hits.
+  const frontier = beforeDeadline(deadline, () =>
+    store.readFrontier(
+      scope,
+      inputs.map((input) => input.ref),
+      request.linked ? "both" : "out",
+    ),
+  )
+  // The walk awaits it later; until then, a failure must not be an
+  // unhandled rejection.
+  frontier.catch(() => {})
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
   const [judged, relations] = await Promise.all([
@@ -269,15 +289,8 @@ async function search(
       else throw error
       return null
     }),
-    // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none.
-    beforeDeadline(deadline, () =>
-      store.readFrontier(
-        scope,
-        inputs.map((input) => input.ref),
-        "out",
-      ),
-    ).catch((error: unknown) => {
+    // With no time left, the hits have no claims.
+    frontier.catch((error: unknown) => {
       if (!isBudgetSpent(error, deadline)) throw error
       return []
     }),
@@ -312,10 +325,116 @@ async function search(
   )
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
+  const kept = hits.slice(0, limit)
+  // The hits that Jev did not judge get no linked documents.
+  const first =
+    request.linked && judged
+      ? kept.slice(0, ORCHESTRATOR_DEFAULTS.linkedHits)
+      : []
+  const linked = await linkedDocuments({
+    store,
+    scope,
+    query,
+    vector,
+    relations: frontier,
+    deadline,
+    hits: first.flatMap(({ order }) => {
+      const input = inputs[order]
+      const judgment = judged?.[order]
+      return input && judgment ? [{ ...input, ...judgment }] : []
+    }),
+  })
   return {
-    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
+    hits: kept.map(({ order: _order, ...hit }) => {
+      const links = linked.get(
+        documentId({ workspaceId: hit.workspaceId, docKey: hit.unitId }),
+      )
+      return links?.length ? { ...hit, linked: links } : hit
+    }),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
+}
+
+/**
+ * The linked documents of the first search hits (CTX-1665), by document id:
+ * one layer of the walk of `get_related` from the hits, in both directions,
+ * with the same filters as a walk with no named predicate, and Jev's
+ * judgment for the query. A linked document is a document of that layer
+ * that is a result of such a walk: p(answers) of at least `keepAt`, or
+ * p(explore) of at least `exploreAt`. Each hit keeps its best
+ * `linkedPerHit`. The relation of a file to an image that it shows is no
+ * link. The walk ends at `linkedBudgetMs` or at the end of the search
+ * budget; then, or when Jev fails, no hit has linked documents. Jev does not
+ * judge the hits again.
+ */
+async function linkedDocuments(input: {
+  store: KnowledgeStore
+  scope: KnowledgeReadScope
+  query: string
+  vector: Promise<number[]>
+  /** The relations of the hits (`readFrontier` in both directions). */
+  relations: Promise<FrontierRelation[]>
+  deadline: number
+  hits: readonly (JudgeInput & { pAnswers: number; pExplore: number })[]
+}): Promise<Map<string, LinkedDocument[]>> {
+  const linked = new Map<string, LinkedDocument[]>()
+  if (input.hits.length === 0) return linked
+  const { linkedBudgetMs, linkedFanOut, linkedPerHit, keepAt, exploreAt } =
+    ORCHESTRATOR_DEFAULTS
+  const deadline = Math.min(input.deadline, performance.now() + linkedBudgetMs)
+  let traversal: Awaited<ReturnType<typeof traverse>>
+  try {
+    traversal = await traverse({
+      store: input.store,
+      deadline,
+      scope: input.scope,
+      question: input.query,
+      intent: "general",
+      vector: await input.vector,
+      seeds: input.hits,
+      seedJudgments: input.hits,
+      seedRelations: beforeDeadline(deadline, () => input.relations),
+      bridge: Promise.resolve([]),
+      maxDepth: 1,
+      walk: {
+        direction: "both",
+        excludePredicates: new Set(["EMBEDS_IMAGE"]),
+        skipUnlessNamed: new Set([FROM_SOURCE_PREDICATE]),
+        minConfidence: 0.2,
+        maxFanOut: linkedFanOut,
+      },
+    })
+  } catch (error) {
+    if (error instanceof JevError || isBudgetSpent(error, deadline))
+      return linked
+    throw error
+  }
+  if (traversal.partialReason) return linked
+  const links = traversal.nodes
+    .filter(
+      (node) =>
+        node.parent && (node.pAnswers >= keepAt || node.pExplore >= exploreAt),
+    )
+    .sort(
+      (a, b) =>
+        b.pAnswers - a.pAnswers ||
+        b.pExplore - a.pExplore ||
+        a.document.path.localeCompare(b.document.path),
+    )
+  for (const { parent, document } of links) {
+    if (!parent) continue
+    const key = documentId(parent.node.ref)
+    const list = linked.get(key) ?? []
+    if (list.length >= linkedPerHit) continue
+    list.push({
+      path: document.path,
+      title: document.title || null,
+      predicate: parent.predicate,
+      direction: parent.direction,
+    })
+    linked.set(key, list)
+  }
+  return linked
 }
 
 type SearchHits = Awaited<ReturnType<KnowledgeStore["search"]>>

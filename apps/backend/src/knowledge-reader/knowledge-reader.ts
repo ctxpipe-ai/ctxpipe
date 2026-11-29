@@ -38,11 +38,34 @@ export type KnowledgeStack = "legacy" | "plane"
 export type SearchRequest = Omit<
   KnowledgeSearchInput,
   "deadline" | "embedding" | "unitIds" | "validAt"
->
+> & {
+  /**
+   * True: the first hits get their linked documents (`SearchHit.linked`).
+   * Only the knowledge plane reads them.
+   */
+  linked?: boolean
+}
+
+/**
+ * A document that one relation links to a search hit, and that Jev judged
+ * relevant to the query (CTX-1665).
+ */
+export type LinkedDocument = {
+  path: string
+  title: string | null
+  predicate: string
+  /** `out`: the hit is the source of the relation. `in`: the document is. */
+  direction: "out" | "in"
+}
+
+export type SearchHit = KnowledgeHit & {
+  /** Best first. Absent when the search read no linked documents for the hit. */
+  linked?: LinkedDocument[]
+}
 
 export type SearchResult = {
   /** Best first. `projectionSha` is the SHA that the stack serves. */
-  hits: KnowledgeHit[]
+  hits: SearchHit[]
   /**
    * `judge_unavailable`: Jev did not judge the hits, so they are in the
    * search order (ADR-068 "Open", the PoC choice of CTX-1406).

@@ -48,6 +48,8 @@ const hit = (path: string, text: string, title: string | null = null) =>
 const pageOf = (hits: KnowledgeHit[]) => {
   const { page } = searchKnowledgePage({
     hits,
+    org: "eval-org",
+    query: "Question?",
     workspaces: [workspace],
     skipped: [],
     offset: 0,
