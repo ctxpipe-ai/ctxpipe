@@ -1,0 +1,235 @@
+import { execFile, execFileSync } from "node:child_process"
+import { createServer } from "node:http"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import type { AddressInfo } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+import { promisify } from "node:util"
+
+import { describe, expect, it } from "vitest"
+
+/*
+ * A generation of OrgBench (`evals/bench/run.py`, `record.py`,
+ * `analyze.py`), run with python3: the BYOK check of each Claude generation
+ * against a stand-in of the OpenRouter generation API, the order of the arms
+ * of each task, and the row of each candidate build in the report.
+ */
+
+const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+
+/** The generation records of the stand-in, by id; an id that is not here is 404. */
+type Generation = { provider_name: string; is_byok: boolean }
+
+async function byokCheck(
+  records: Record<string, Generation>,
+  ids: string[],
+  model = "anthropic/claude-haiku-5-5",
+) {
+  const asked: string[] = []
+  const server = createServer((request, response) => {
+    const url = new URL(request.url ?? "", "http://stand-in")
+    const id = url.searchParams.get("id") ?? ""
+    asked.push(`${request.headers.authorization} ${url.pathname} ${id}`)
+    const record = records[id]
+    response.writeHead(record ? 200 : 404, {
+      "content-type": "application/json",
+    })
+    response.end(JSON.stringify(record ? { data: { id, ...record } } : {}))
+  })
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve))
+  const { port } = server.address() as AddressInfo
+  try {
+    const { stdout } = await promisify(execFile)("python3", [
+      "-c",
+      "import json, sys; sys.path.insert(0, sys.argv[1]); import record; print(json.dumps(record.byok_check(json.loads(sys.argv[2]), sys.argv[3], api=sys.argv[4], token='model-key', wait_seconds=0)))",
+      BENCH,
+      JSON.stringify(ids),
+      model,
+      `http://127.0.0.1:${port}/api/v1/generation`,
+    ])
+    return { result: JSON.parse(stdout), asked }
+  } finally {
+    server.close()
+  }
+}
+
+describe("the BYOK check of a run", () => {
+  const byok = { provider_name: "Anthropic", is_byok: true }
+
+  it("passes when each Claude generation came from Anthropic with the BYOK key", async () => {
+    const { result, asked } = await byokCheck(
+      { "gen-1-a": byok, "gen-2-b": byok },
+      ["gen-1-a", "gen-2-b"],
+    )
+    expect(result).toEqual({ generations: 2, checked: 2, notByok: [] })
+    expect(asked).toEqual([
+      "Bearer model-key /api/v1/generation gen-1-a",
+      "Bearer model-key /api/v1/generation gen-2-b",
+    ])
+  })
+
+  it("fails a generation of another provider, of the account key, or with no record", async () => {
+    const { result } = await byokCheck(
+      {
+        "gen-1-a": byok,
+        // A forced route to Vertex: OpenRouter paid with its own key.
+        "gen-2-b": { provider_name: "Google Vertex", is_byok: false },
+        "gen-3-c": { provider_name: "Anthropic", is_byok: false },
+      },
+      ["gen-1-a", "gen-2-b", "gen-3-c", "gen-4-d", "../key"],
+    )
+    expect(result.checked).toBe(3)
+    expect(result.notByok).toEqual([
+      {
+        id: "../key",
+        provider: null,
+        byok: null,
+        reason: "not a generation id",
+      },
+      { id: "gen-2-b", provider: "Google Vertex", byok: false },
+      { id: "gen-3-c", provider: "Anthropic", byok: false },
+      {
+        id: "gen-4-d",
+        provider: null,
+        byok: null,
+        reason: "no generation record",
+      },
+    ])
+  })
+
+  it("does not check a model that is not Claude", async () => {
+    const { result, asked } = await byokCheck({}, ["gen-1-a"], "openai/gpt-6")
+    expect(result).toBeNull()
+    expect(asked).toEqual([])
+  })
+})
+
+const python = (code: string, ...args: string[]) =>
+  execFileSync(
+    "python3",
+    ["-c", `import json, sys; sys.path.insert(0, sys.argv[1]); ${code}`, BENCH, ...args],
+    { encoding: "utf8" },
+  )
+
+describe("a generation", () => {
+  it("gives each CTX arm its turn to run first, task by task", () => {
+    const arms = ["b1plus", "ctx:kept", "ctx:c1", "ctx:c2"]
+    const order = JSON.parse(
+      python(
+        "import run; print(json.dumps([run.interleaved(json.loads(sys.argv[2]), i) for i in range(3)]))",
+        JSON.stringify(arms),
+      ),
+    )
+    expect(order).toEqual([
+      ["b1plus", "ctx:kept", "ctx:c1", "ctx:c2"],
+      ["b1plus", "ctx:c1", "ctx:c2", "ctx:kept"],
+      ["b1plus", "ctx:c2", "ctx:kept", "ctx:c1"],
+    ])
+  })
+
+  it("reports one row for each candidate with its keep rule, and names the top candidates", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orgbench-generation-"))
+    const tasks = join(dir, "tasks")
+    const ids = Array.from({ length: 12 }, (_, i) => `task-${i}`)
+    for (const [i, id] of ids.entries()) {
+      mkdirSync(join(tasks, id), { recursive: true })
+      writeFileSync(
+        join(tasks, id, "task.toml"),
+        `[metadata]\nfamily = "${i < 3 ? "T12" : "T1"}"\nrepos = ["zulip/zulip"]\n`,
+      )
+    }
+    const build = (ref: string, sha: string) => ({
+      ref,
+      sha,
+      mcpUrl: "http://host.docker.internal:3670/mcp",
+      telemetryEnv: "local-bench-x",
+    })
+    writeFileSync(
+      join(dir, "invocation.json"),
+      JSON.stringify({
+        twin: "zulip-v2",
+        tasksDir: tasks,
+        tier: "dev",
+        aggregateOnly: false,
+        mcpUrl: "http://host.docker.internal:3670/mcp",
+        builds: {
+          kept: build("origin/main", "a".repeat(40)),
+          c1: build("more-adoption", "b".repeat(40)),
+          c2: build("worse-score", "c".repeat(40)),
+          c3: build("same", "d".repeat(40)),
+        },
+      }),
+    )
+    // c1: the same score, and an MCP call on each task (a process win).
+    // c2: a lower score on each task. c3: the same as the kept build.
+    const run = (arm: string, task: string, i: number) => {
+      const score =
+        arm === "ctx:c2" ? 0.2 : i % 3 === 0 ? 1 : i % 3 === 1 ? 0.5 : 0
+      const calls = arm === "ctx:c1" || i % 2 === 0 ? 3 : 0
+      return {
+        runId: `${arm}-${task}`,
+        model: "haiku",
+        arm,
+        task,
+        trial: 1,
+        repos: 8,
+        score,
+        valid: true,
+        errorClass: null,
+        toolCalls: { mcp__ctxpipe__search_knowledge: calls },
+        mcpCalls: calls,
+        argErrors: 0,
+        goldSeen: [],
+        tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        gatewayCostUsd: 0.01,
+        runCapUsd: 0.3,
+        server: {},
+        wallSeconds: 1,
+        agentSeconds: 1,
+        turns: 1,
+        deferredTools: arm === "ctx:kept-no-tool-search" ? 0 : 7,
+      }
+    }
+    const arms = [
+      "ctx:kept",
+      "ctx:c1",
+      "ctx:c2",
+      "ctx:c3",
+      "ctx:kept-no-tool-search",
+    ]
+    writeFileSync(
+      join(dir, "runs.jsonl"),
+      arms
+        .flatMap((arm) => ids.map((task, i) => JSON.stringify(run(arm, task, i))))
+        .join("\n"),
+    )
+    python("import analyze; from pathlib import Path; analyze.write_report(Path(sys.argv[2]))", dir)
+    const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
+    const generation = report.groups[0].generation
+    const rows = Object.fromEntries(
+      generation.rows.map((row: { arm: string }) => [row.arm, row]),
+    )
+    expect(rows["ctx:c1"]).toMatchObject({
+      ref: "more-adoption",
+      verdict: "keep",
+      adoption: 1,
+      argErrorRate: 0,
+      usdPerTask: 0.01,
+    })
+    expect(rows["ctx:c2"].verdict).toBe("reject")
+    expect(rows["ctx:c2"].keep.guards[0].state).toBe("inferior")
+    expect(rows["ctx:c3"].verdict).toBe("inconclusive")
+    expect(rows["ctx:c3"].keep.reasons).toContain("no L0 or L2-process win")
+    // The diagnostic arm changes the harness, so it has no verdict.
+    expect(rows["ctx:kept-no-tool-search"]).toMatchObject({
+      ref: "origin/main",
+      verdict: "diagnostic",
+    })
+    expect(report.groups[0].arms["ctx:kept-no-tool-search"].deferredToolsMax).toBe(0)
+    expect(generation.top).toEqual(["ctx:c1", "ctx:c3"])
+    const markdown = readFileSync(join(dir, "report.md"), "utf8")
+    expect(markdown).toContain(
+      "`run.py --tier holdout --kept origin/main --candidate more-adoption --candidate same --out RUN`",
+    )
+  })
+})

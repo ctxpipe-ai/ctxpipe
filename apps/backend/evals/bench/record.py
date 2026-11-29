@@ -19,6 +19,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -100,36 +101,48 @@ def read_trial_json(path):
     return value if isinstance(value, dict) else {}
 
 
-def openrouter_key_status():
-    """The status of the OpenRouter model key of the run, or None for another endpoint."""
-    base = os.environ.get("ANTHROPIC_BASE_URL", "")
-    token = os.environ.get("ANTHROPIC_AUTH_TOKEN")
-    if "openrouter.ai" not in base or not token:
-        return None
-    request = urllib.request.Request(
-        "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {token}"}
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)["data"]
+def byok_check(generations, model_id, *, api=None, token=None, wait_seconds=120):
+    """The BYOK check of a run: each Claude generation must come from Anthropic with the Anthropic key of the account.
 
-
-def byok_usage():
-    """The upstream spend of the OpenRouter key on the provider key of the account (`byok_usage`).
-
-    The counter lags by up to a minute, so the function reads until two reads
-    20 s apart agree.
+    The CTO requires that each Claude call of OrgBench uses the Anthropic key
+    of the account in OpenRouter (BYOK). The model gateway sends each Claude
+    request only to Anthropic, and keeps the generation id of each answer
+    (`generations` of spend.json). This reads the generation record of each
+    id from OpenRouter (`GET /api/v1/generation`): its `provider_name` and
+    `is_byok`. A record can come up to a minute after the answer. An id with
+    no record after `wait_seconds` is not shown to be BYOK, so it fails too.
+    Returns None for a model that is not Claude, or a model host that is not
+    OpenRouter; else the count of generations and the failures.
     """
-    status = openrouter_key_status()
-    if status is None:
+    base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
+    token = token or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+    # `api`: a stand-in of the generation API in a test.
+    api = api or (f"{base}/v1/generation" if base.startswith("https://openrouter.ai/") else None)
+    if not model_id.startswith("anthropic/") or not token or not api:
         return None
-    last = status["byok_usage"]
-    for _ in range(6):
-        time.sleep(20)
-        now = openrouter_key_status()["byok_usage"]
-        if now == last:
+    found, failed, pending = {}, [], [g for g in generations if isinstance(g, str)]
+    for g in [g for g in pending if not re.fullmatch(r"gen-[A-Za-z0-9-]{1,80}", g)]:
+        failed.append({"id": g[:100], "provider": None, "byok": None, "reason": "not a generation id"})
+        pending.remove(g)
+    deadline = time.time() + wait_seconds
+    while pending:
+        for g in list(pending):
+            request = urllib.request.Request(f"{api}?id={g}", headers={"Authorization": f"Bearer {token}", "User-Agent": "orgbench-runner/1"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    data = json.load(response)["data"]
+            except urllib.error.HTTPError as error:
+                if error.code == 404:
+                    continue
+                raise
+            found[g] = {"provider": data.get("provider_name"), "byok": data.get("is_byok")}
+            pending.remove(g)
+        if not pending or time.time() > deadline:
             break
-        last = now
-    return last
+        time.sleep(5)
+    failed += [{"id": g, **r} for g, r in found.items() if r["provider"] != "Anthropic" or r["byok"] is not True]
+    failed += [{"id": g, "provider": None, "byok": None, "reason": "no generation record"} for g in pending]
+    return {"generations": len(generations), "checked": len(found), "notByok": failed}
 
 
 def hyperdx(tool, arguments):
@@ -404,6 +417,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "gatewayCostUsd": gateway.get("usd"),
         "gatewayRequests": gateway.get("requests"),
         "gatewayRefused": gateway.get("refused"),
+        # The OpenRouter generation of each answer (the BYOK check of run.py),
+        # and the most deferred tools of one request (Claude Code tool search).
+        "generations": gateway.get("generations", []),
+        "deferredTools": gateway.get("deferredTools"),
         "runCapUsd": cap_usd,
         "turns": result.get("num_turns"),
         "agentSeconds": round(result.get("duration_ms", 0) / 1000, 1),

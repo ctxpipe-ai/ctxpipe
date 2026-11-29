@@ -36,7 +36,13 @@ configs:
       # (GATEWAY_PRICES, USD for each million tokens), or the reserve when a
       # response of 200 has no full usage (an error with no usage costs
       # nothing). One request at a time, so the spend can never go
-      # over the budget. /out/spend.json holds the spend after each request.
+      # over the budget. /out/spend.json holds the spend after each request,
+      # the generation id of each answer (OpenRouter `X-Generation-Id`, for
+      # the BYOK check of run.py), and the most deferred tools of a request
+      # (Claude Code tool search).
+      # A Claude request goes only to Anthropic, where OpenRouter uses the
+      # Anthropic key of the account (BYOK): with no provider preference,
+      # OpenRouter spreads Claude over Anthropic, Bedrock and Vertex.
       import http.client
       import http.server
       import json
@@ -62,7 +68,8 @@ configs:
       REFUSED_BLOCKS = {"document", "container_upload"}
       DROP = {"host", "connection", "content-length", "transfer-encoding", "accept-encoding", "x-api-key", "authorization", "anthropic-beta"}
       lock = threading.Lock()
-      spend = {"usd": 0.0, "requests": 0, "refused": 0}
+      ROUTE = {"order": ["anthropic"], "allow_fallbacks": False} if MODEL.startswith("anthropic/") else None
+      spend = {"usd": 0.0, "requests": 0, "refused": 0, "generations": [], "deferredTools": 0}
 
 
       def rates(prompt_tokens):
@@ -149,6 +156,10 @@ configs:
               if refuse:
                   return self.send_error(403, "the run allows only tokens")
               message["model"] = MODEL
+              # The client cannot send `provider` (FIELDS): the route is the gateway's.
+              if ROUTE:
+                  message["provider"] = ROUTE
+              deferred = sum(isinstance(t, dict) and t.get("defer_loading") is True for t in message.get("tools") or [])
               body = json.dumps(message).encode()
               tokens = len(body) + IMAGE_TOKENS * images
               p = rates(tokens)
@@ -159,6 +170,7 @@ configs:
                       save()
                       return self.send_error(402, "the run used its budget")
                   charge = reserve
+                  spend["deferredTools"] = max(spend["deferredTools"], deferred)
                   try:
                       usage = self.forward(body)
                       if usage is not None:
@@ -193,6 +205,9 @@ configs:
               upstream = http.client.HTTPSConnection(UPSTREAM.hostname, UPSTREAM.port or 443, timeout=600)
               upstream.request("POST", UPSTREAM.path.rstrip("/") + self.path, body, headers)
               response = upstream.getresponse()
+              # Only an answer has a generation record; a refused route has none.
+              if response.status == 200 and (generation := response.getheader("x-generation-id")):
+                  spend["generations"].append(generation)
               self.to_client(self.send_response, response.status)
               for k, v in response.getheaders():
                   if k.lower() not in {"connection", "content-length", "transfer-encoding"}:

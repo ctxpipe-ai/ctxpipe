@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
 
 import { judgeClaims } from "../../evals/bench/taskset.js"
-import { useMswServer } from "../../test/msw.js"
+import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
  * The task set of the OrgBench Zulip twin (CTX-1664): the committed task
@@ -302,17 +302,22 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
 describe("the claims rubric of the judge panel", () => {
   const BASE = "https://openrouter.example.test/api/v1"
   const bodies: string[] = []
+  const providers: { model: string; provider: unknown }[] = []
   const verdicts: Record<string, string[]> = {
     "anthropic/claude-sonnet-5.5": ["full", "none"],
     "openai/gpt-6.1-terra": ["full", "partial"],
     "google/gemini-3.8-flash": ["partial", "partial"],
   }
+  /** The provider of each Claude answer: Anthropic with the key of the account, unless a test changes it. */
+  let claudeRoute: Record<string, unknown> | null = null
   useMswServer(
     http.post(`${BASE}/chat/completions`, async ({ request }) => {
       const body = (await request.json()) as {
         model: string
         messages: { content: string }[]
+        provider: unknown
       }
+      providers.push({ model: body.model, provider: body.provider })
       bodies.push(body.messages[0]?.content ?? "")
       const support = verdicts[body.model] ?? []
       const claims = support.map((value, index) => ({
@@ -321,7 +326,8 @@ describe("the claims rubric of the judge panel", () => {
       }))
       return HttpResponse.json({
         choices: [{ message: { content: JSON.stringify({ claims }) } }],
-        usage: { cost: 0.001 },
+        ...openRouterRoute(body.model, { cost: 0.001 }),
+        ...(claudeRoute && body.model.startsWith("anthropic/") ? claudeRoute : {}),
       })
     }),
   )
@@ -363,5 +369,37 @@ describe("the claims rubric of the judge panel", () => {
     })
     expect(result).toEqual({ score: 0, perClaim: [0] })
     expect(bodies).toHaveLength(0)
+  })
+
+  it("sends the Claude judge only to Anthropic, and fails a Claude answer that did not use the BYOK key", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")
+    const judge = () =>
+      judgeClaims({ question: "Why?", claims: ["A fact."], answer: "It is so." })
+    providers.length = 0
+    await judge()
+    expect(providers.find((p) => p.model.startsWith("anthropic/"))?.provider).toEqual({
+      data_collection: "deny",
+      only: ["anthropic"],
+      order: ["anthropic"],
+      allow_fallbacks: false,
+    })
+    expect(providers.find((p) => p.model.startsWith("openai/"))?.provider).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      only: ["azure", "google-vertex"],
+    })
+    try {
+      // The account key of OpenRouter answered, or another provider.
+      claudeRoute = { provider: "Anthropic", usage: { is_byok: false } }
+      await expect(judge()).rejects.toThrow(/without the Anthropic key of the account \(BYOK\)/)
+      claudeRoute = { provider: "Google", usage: { is_byok: true } }
+      await expect(judge()).rejects.toThrow(/answered from Google/)
+    } finally {
+      claudeRoute = null
+      vi.unstubAllEnvs()
+    }
   })
 })

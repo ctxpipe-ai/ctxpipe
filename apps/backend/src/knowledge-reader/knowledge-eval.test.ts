@@ -30,7 +30,7 @@ import {
 } from "../../evals/knowledge/report.js"
 import { parseSettings } from "../../evals/knowledge/runner.js"
 import { madeUpPrivateKey } from "../../test/made-up-key.js"
-import { useMswServer } from "../../test/msw.js"
+import { openRouterRoute, useMswServer } from "../../test/msw.js"
 import { decideNoul } from "../retrieval/jev/client.js"
 import { JEV_MODEL } from "../retrieval/jev/decision-model.js"
 import { askDisagreementFacts } from "../retrieval/jev/disagreement.js"
@@ -1381,6 +1381,7 @@ describe("the judge panel", () => {
           choices: [
             { message: { content: JSON.stringify({ dependsOnTime }) } },
           ],
+          ...openRouterRoute(body.model),
         })
       }
       const ref = /Document <data>(.*?)<\/data>/.exec(
@@ -1395,6 +1396,7 @@ describe("the judge panel", () => {
         choices: [
           { message: { content: JSON.stringify({ answers, status }) } },
         ],
+        ...openRouterRoute(body.model),
       })
     }),
   )
@@ -1704,7 +1706,7 @@ describe("the judge panel", () => {
     ])
   })
 
-  it("sends each judge call with the provider block of ADR-070", async () => {
+  it("sends a Claude judge to Anthropic (BYOK) and each other judge with the provider block of ADR-070", async () => {
     vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "openai,anthropic")
     providers.length = 0
     try {
@@ -1719,13 +1721,18 @@ describe("the judge panel", () => {
     } finally {
       vi.unstubAllEnvs()
     }
-    expect(providers).toHaveLength(3)
-    for (const provider of providers)
-      expect(provider).toEqual({
+    // A Claude judge goes only to Anthropic with the key of the account
+    // (BYOK, ADR-075); each other judge gets the provider block of ADR-070.
+    expect(providers).toEqual([
+      {
         data_collection: "deny",
-        zdr: true,
-        only: ["openai", "anthropic"],
-      })
+        only: ["anthropic"],
+        order: ["anthropic"],
+        allow_fallbacks: false,
+      },
+      { data_collection: "deny", zdr: true, only: ["openai", "anthropic"] },
+      { data_collection: "deny", zdr: true, only: ["openai", "anthropic"] },
+    ])
   })
 
   it("stops at the spend cap and keeps the votes before the stop", async () => {

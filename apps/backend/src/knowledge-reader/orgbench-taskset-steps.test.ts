@@ -7,7 +7,7 @@ import { HttpResponse, http } from "msw"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import { orgbenchTasks } from "../../evals/bench/taskset.js"
-import { useMswServer } from "../../test/msw.js"
+import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
  * The label and probe steps of the OrgBench task set (CTX-1664, v2 rules)
@@ -22,6 +22,7 @@ const probeAnswers = new Map<string, string>()
 useMswServer(
   http.post(`${BASE}/chat/completions`, async ({ request }) => {
     const body = (await request.json()) as {
+      model: string
       messages: { content: string }[]
     }
     const content = body.messages[0]?.content ?? ""
@@ -39,7 +40,7 @@ useMswServer(
         }
     return HttpResponse.json({
       choices: [{ message: { content: JSON.stringify(reply) } }],
-      usage: { cost: 0.001 },
+      ...openRouterRoute(body.model, { cost: 0.001 }),
     })
   }),
 )

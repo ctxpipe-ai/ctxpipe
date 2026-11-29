@@ -24,7 +24,7 @@ import {
   pickSources,
 } from "../../evals/knowledge/draft.js"
 import { madeUpPrivateKey } from "../../test/made-up-key.js"
-import { useMswServer } from "../../test/msw.js"
+import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
  * The drafter of the question set (`draft.ts`): code picks the source
@@ -487,6 +487,7 @@ describe("the drafter", () => {
       if (bodies.length >= capAt)
         return HttpResponse.json({ error: "capped" }, { status: 503 })
       const body = (await request.json()) as {
+        model: string
         messages: { content: string }[]
         provider: unknown
       }
@@ -504,6 +505,7 @@ describe("the drafter", () => {
             },
           },
         ],
+        ...openRouterRoute(body.model),
       })
     }),
   )
@@ -876,7 +878,7 @@ describe("the drafter", () => {
     ).toBe("the gold must hold each source document")
   })
 
-  it("scrubs each source and sends the provider block of ADR-070", async () => {
+  it("scrubs each source and sends a Claude drafter only to Anthropic (BYOK)", async () => {
     bodies.length = 0
     const key = madeUpPrivateKey(2048)
     answer = () => ({ usable: false, reason: "skip" })
@@ -888,9 +890,12 @@ describe("the drafter", () => {
     await run({ documents: [secret] })
     expect(bodies.length).toBeGreaterThan(0)
     for (const body of bodies) {
-      expect(body.provider).toMatchObject({
+      // OpenRouter lists no ZDR endpoint of Anthropic (ADR-075, 2026-11-29).
+      expect(body.provider).toEqual({
         data_collection: "deny",
-        zdr: true,
+        only: ["anthropic"],
+        order: ["anthropic"],
+        allow_fallbacks: false,
       })
       for (const line of key.split("\n").slice(1, -1))
         expect(body.content).not.toContain(line)

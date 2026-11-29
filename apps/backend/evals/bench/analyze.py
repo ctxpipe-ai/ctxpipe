@@ -10,13 +10,15 @@ and corpus size (the scale sweep):
 - the cost ($/task, $/success), the tokens and the time;
 - the process: MCP adoption, argument errors, own-service errors;
 - the failure class of each failed run;
-- for a candidate run: the keep rule (ADR-075 decision 9) and the B1+ sentinel.
+- for a generation: one row for each candidate build with the keep rule
+  (ADR-075 decision 9) against the kept build, the top candidates for the
+  holdout confirmation, and the B1+ sentinel.
 
 A CTX run with no D5 proof is not valid: the report lists it and leaves it out.
 A run with an infrastructure error that did not run again is left out too. A
 tier with aggregate results only (holdout, release) gives no result of a task.
 
-  python analyze.py RUN_FOLDER [--pass-at 1.0] [--l0-win]
+  python analyze.py RUN_FOLDER [--pass-at 1.0] [--l0-win c1,c2]
 """
 
 import argparse
@@ -29,7 +31,11 @@ from pathlib import Path
 from record import run_cost, run_key, task_config
 
 BASELINE = "b1plus"
-CANDIDATE, KEPT = "ctx:candidate", "ctx:kept"
+# The kept build of a generation, and the diagnostic arm: the kept build with
+# Claude Code tool search off. Each candidate build is `ctx:c1`, `ctx:c2`, ...
+KEPT, NO_TOOL_SEARCH = "ctx:kept", "ctx:kept-no-tool-search"
+# The candidates of a generation that go to the holdout confirmation.
+HOLDOUT_CANDIDATES = 2
 
 
 def failure_class(run, arm):
@@ -88,6 +94,8 @@ def arm_summary(runs, pass_at, arm):
         # Runs that stopped at a limit: the gateway cap, the turn, dollar or time limit.
         "limitStops": sum(bool(r.get("gatewayRefused")) or str(r.get("stopReason") or "").startswith("error_max") for r in runs),
         "failureClasses": dict(collections.Counter(failure_class(r, arm) for r in runs if r["score"] < pass_at)),
+        # The most deferred tools of one request (Claude Code tool search; 0 when it is off).
+        "deferredToolsMax": max((r.get("deferredTools") or 0 for r in runs), default=0),
     }
     if arm["mcp"]:
         summary["mcp"] = {
@@ -137,15 +145,14 @@ def win(name, deltas):
     return {"metric": name, "tasks": len(values), "gain": mean(values), "ci95": ci, "win": bool(ci and ci[0] > 0)}
 
 
-def keep_rule(by_arm, tasks_meta, rules, l0_win):
-    """The keep rule of ADR-075 decision 9 for a candidate CTX against the kept CTX of the same batch.
+def keep_rule(candidate, kept, tasks_meta, rules, l0_win):
+    """The keep rule of ADR-075 decision 9 for a candidate build against the kept build of the same batch.
 
     Keep: an L0 win (given) or an L2-process win (argument errors, tool adoption), and
     non-inferiority on success, cost and harm: the 95% bound of each excludes a loss larger
     than its margin. Reject: a bound shows a loss larger than its margin. Else inconclusive,
     which does not keep the change.
     """
-    candidate, kept = by_arm[CANDIDATE], by_arm[KEPT]
     tasks = sorted(set(group(candidate, "task")) & set(group(kept, "task")))
     pick = lambda runs: [r for r in runs if r["task"] in tasks]
     candidate, kept = pick(candidate), pick(kept)
@@ -184,6 +191,39 @@ def keep_rule(by_arm, tasks_meta, rules, l0_win):
             reasons.append("no L0 or L2-process win")
         verdict = "inconclusive" if reasons else "keep"
     return {"verdict": verdict, "reasons": reasons, "tasks": len(tasks), "l0Win": l0_win, "guards": guards, "process": process}
+
+
+def generation(by_arm, tasks_meta, rules, l0_wins, builds):
+    """One row for each candidate build of a generation (and the diagnostic arm), each against the kept build.
+
+    A row has the keep rule with its guards and process gains, the score and
+    the cost of the arm, its tool adoption (the share of runs with an MCP
+    call) and its argument error rate. The top candidates are the kept ones
+    first, then the inconclusive ones, each by the delta of the score; a
+    rejected candidate is never a top one. They go to the holdout confirmation.
+    """
+    rows = []
+    for arm in sorted(a for a in by_arm if a.startswith("ctx:") and a != KEPT):
+        name = arm.split(":")[1]
+        runs = by_arm[arm]
+        mcp_calls = sum(r["mcpCalls"] for r in runs)
+        rule = keep_rule(runs, by_arm[KEPT], tasks_meta, rules, name in l0_wins)
+        build = (builds or {}).get(name, (builds or {}).get("kept") if arm == NO_TOOL_SEARCH else None) or {}
+        rows.append({
+            "arm": arm,
+            "ref": build.get("ref"),
+            "sha": build.get("sha"),
+            # The diagnostic arm changes the harness, not the build: no verdict.
+            "verdict": "diagnostic" if arm == NO_TOOL_SEARCH else rule["verdict"],
+            "score": mean(r["score"] for r in runs),
+            "usdPerTask": round(sum(run_cost(r) for r in runs) / len(runs), 4),
+            "adoption": mean(float(r["mcpCalls"] > 0) for r in runs),
+            "argErrorRate": round(sum(r["argErrors"] for r in runs) / mcp_calls, 4) if mcp_calls else None,
+            "keep": rule,
+        })
+    order = {"keep": 0, "inconclusive": 1}
+    ranked = sorted((r for r in rows if r["verdict"] in order), key=lambda r: (order[r["verdict"]], -(r["keep"]["guards"][0]["delta"] or 0)))
+    return {"rows": rows, "top": [r["arm"] for r in ranked[:HOLDOUT_CANDIDATES]]}
 
 
 def sentinel_drift(runs, rules):
@@ -233,7 +273,7 @@ def task_metadata(tasks_dir, task):
     }
 
 
-def analyze(folder, pass_at, l0_win=False):
+def analyze(folder, pass_at, l0_wins=()):
     invocation = json.loads((folder / "invocation.json").read_text())
     config = json.loads((Path(__file__).resolve().parent / "arms.json").read_text())
     rules = json.loads((Path(__file__).resolve().parent / "tiers.json").read_text())
@@ -252,7 +292,7 @@ def analyze(folder, pass_at, l0_win=False):
         "tier": invocation.get("tier"),
         "aggregateOnly": aggregate_only,
         "mcpUrl": invocation["mcpUrl"],
-        "candidate": invocation.get("candidate"),
+        "builds": invocation.get("builds"),
         # The snapshot of the baseline arms; each CTX run names the snapshot it read (`served`).
         "contextSha": config["twins"][invocation["twin"]]["context"]["sha"],
         "passAt": pass_at,
@@ -280,8 +320,8 @@ def analyze(folder, pass_at, l0_win=False):
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
             ],
         }
-        if CANDIDATE in by_arm and KEPT in by_arm:
-            entry["keep"] = keep_rule(by_arm, tasks_meta, rules["keep"], l0_win)
+        if KEPT in by_arm and len([a for a in by_arm if a.startswith("ctx:")]) > 1:
+            entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))
         if any(r.get("sentinel") for r in runs):
             entry["sentinel"] = sentinel_drift(runs, rules["sentinel"])
         if aggregate_only:
@@ -300,8 +340,8 @@ def markdown(report):
         lines.append(f"Tier: {report['tier']}{' (aggregate results only)' if report['aggregateOnly'] else ''}.")
     if report["aggregateOnly"]:
         lines.append(f"Invalid runs (left out): {report['invalidRunCount']}. Infrastructure errors that did not run again (left out): {report['unresolvedInfraRunCount']}.")
-    if report["candidate"]:
-        lines.append(f"Candidate MCP: `{report['candidate']['mcpUrl']}` (`{report['candidate']['telemetryEnv']}`); kept MCP: `{report['mcpUrl']}`.")
+    if report["builds"]:
+        lines.append("Builds of the generation (backends of the bench stack): " + "; ".join(f"`{name}` {b['ref']} at `{b['sha'][:12]}` ({b['mcpUrl']}, `{b['telemetryEnv']}`)" for name, b in report["builds"].items()) + ".")
     lines.append("")
     if report["invalidRuns"]:
         lines += ["**Invalid runs (left out):**", ""] + [f"- `{r['runId']}`: {'; '.join(r['reasons'])}" for r in report["invalidRuns"]] + [""]
@@ -332,15 +372,32 @@ def markdown(report):
         if classes:
             lines.append("**Failure classes:** " + "; ".join(f"{arm}: {c}" for arm, c in classes.items()))
             lines.append("")
-        if "keep" in g:
-            k = g["keep"]
-            lines.append(f"**Keep rule ({CANDIDATE} against {KEPT}): {k['verdict']}** over {k['tasks']} paired tasks. " + ("; ".join(k["reasons"]) + "." if k["reasons"] else ""))
+        if "generation" in g:
+            gen = g["generation"]
+            kept = g["arms"][KEPT]
+            lines.append(f"**Generation: each candidate against {KEPT}** (score {kept['score']}, ${kept['usdPerTask']}/task). Keep rule of ADR-075 decision 9; a delta is candidate − kept over the paired tasks, with its 95% bootstrap interval.")
             lines.append("")
-            lines += ["| Guard | Delta | 95% CI | Margin | State |", "| --- | --- | --- | --- | --- |"]
-            lines += [f"| {x['metric']} (n={x['tasks']}) | {x['delta']} | {x['ci95']} | {x['margin']} | {x['state']} |" for x in k["guards"]]
-            lines += ["", "| Process | Gain | 95% CI | Win |", "| --- | --- | --- | --- |"]
-            lines += [f"| {x['metric']} (n={x['tasks']}) | {x['gain']} | {x['ci95']} | {x['win']} |" for x in k["process"]]
-            lines += ["", f"L0 win (given): {k['l0Win']}.", ""]
+            lines += ["| Arm | Build | Verdict | Paired tasks | Score | Score Δ (95% CI) | $/task | $ Δ (95% CI) | Harm Δ (95% CI) | Adoption | Adoption gain (95% CI) | Arg error rate | Arg error gain (95% CI) | L0 win |",
+                      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+            for r in gen["rows"]:
+                score, cost, harm = r["keep"]["guards"]
+                args_gain, adoption = r["keep"]["process"]
+                lines.append(
+                    f"| {r['arm']} | {r['ref']} `{(r['sha'] or '')[:8]}` | **{r['verdict']}** | {r['keep']['tasks']} | {r['score']} | {score['delta']} {score['ci95']} | {r['usdPerTask']} | {cost['delta']} {cost['ci95']} |"
+                    f" {harm['delta']} {harm['ci95']} (n={harm['tasks']}) | {r['adoption']} | {adoption['gain']} {adoption['ci95']} | {r['argErrorRate']} | {args_gain['gain']} {args_gain['ci95']} | {r['keep']['l0Win']} |"
+                )
+            lines.append("")
+            for r in gen["rows"]:
+                if r["keep"]["reasons"]:
+                    lines.append(f"- {r['arm']}: " + "; ".join(r["keep"]["reasons"]) + ".")
+            lines.append("")
+            if gen["top"]:
+                refs = " ".join(f"--candidate {next(r['ref'] for r in gen['rows'] if r['arm'] == arm)}" for arm in gen["top"])
+                kept_ref = (report["builds"] or {}).get("kept", {}).get("ref")
+                lines.append(f"**Top candidates for the holdout confirmation:** {', '.join(gen['top'])}. Run them on the holdout split (aggregates only): `run.py --tier holdout --kept {kept_ref} {refs} --out RUN`.")
+            else:
+                lines.append("**No candidate for the holdout confirmation:** each candidate was rejected.")
+            lines.append("")
         if "sentinel" in g:
             x = g["sentinel"]
             lines.append(f"**B1+ sentinel:** {x['runs']} fresh runs, {x['compared']} with a cached record, mean drift {x['drift']} (limit {x['maxDrift']}). " + ("The cache drifted: run the baselines again with --no-cache." if x["drifted"] else "No drift above the limit."))
@@ -354,8 +411,8 @@ def markdown(report):
     return "\n".join(lines)
 
 
-def write_report(folder, pass_at=1.0, l0_win=False):
-    report = analyze(folder, pass_at, l0_win)
+def write_report(folder, pass_at=1.0, l0_wins=()):
+    report = analyze(folder, pass_at, l0_wins)
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     text = markdown(report)
     (folder / "report.md").write_text(text + "\n")
@@ -366,6 +423,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("--pass-at", type=float, default=1.0, help="the score at which a run passes")
-    parser.add_argument("--l0-win", action="store_true", help="the L0 eval (evals/knowledge, holdout) kept the change: an input of the keep rule")
+    parser.add_argument("--l0-win", default="", help="the builds (c1,c2,...) whose change the L0 eval (evals/knowledge, holdout) kept: an input of the keep rule")
     args = parser.parse_args()
-    print(write_report(args.folder, args.pass_at, args.l0_win))
+    print(write_report(args.folder, args.pass_at, [b for b in args.l0_win.split(",") if b]))
