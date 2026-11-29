@@ -142,14 +142,14 @@ export function searchKnowledgePage(input: {
  * The line that says the search found nothing relevant, or undefined
  * (CTX-1665). It never removes a hit, so recall does not change. It comes
  * when an ended search has no hit, or when the top hit of the plane has a
- * p(answers) under the cutoff. `answerScores`: the stack gives the
+ * p(answers) under the cutoff. `scoresAreAnswerProbabilities`: the stack gives the
  * p(answers) of Jev in score order (the plane). A partial result has the
  * search order, so it gets no line. ADR-051 section 11 gives the reason for
  * the cutoff.
  */
 function noRelevantMatch(input: {
   hits: readonly { score: number }[]
-  answerScores: boolean
+  scoresAreAnswerProbabilities: boolean
   partial: boolean
   searched: readonly string[]
   filters: readonly string[]
@@ -158,18 +158,23 @@ function noRelevantMatch(input: {
 }): string | undefined {
   const cutoff = 0.35
   if (input.partial || input.searched.length === 0) return undefined
-  const where = `Workspaces ${input.searched.join(", ")}${
-    input.filters.length ? ` with ${input.filters.join(", ")}` : ""
-  }`
-  const verdict = input.incomplete
+  // At most 400 characters of what was searched, also with 50 kinds and
+  // 50 sources: the line must fit the page budget.
+  const where = truncateText(
+    `Workspaces ${input.searched.join(", ")}${
+      input.filters.length ? ` with ${input.filters.join(", ")}` : ""
+    }`,
+    400,
+  )
+  const incompleteAdvice = input.incomplete
     ? "The skipped Workspaces and the notices name what the search did not read."
     : undefined
   const top = input.hits[0]?.score
   if (top === undefined)
-    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. ${verdict ?? "If none matches, the knowledge has no answer."}`
-  if (!input.answerScores || top >= cutoff) return undefined
+    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. ${incompleteAdvice ?? "If none matches, the knowledge has no answer."}`
+  if (!input.scoresAreAnswerProbabilities || top >= cutoff) return undefined
   // Rounded down, so that the score in the text is under the cutoff too.
-  return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${verdict ? `. ${verdict}` : ", or say that the knowledge has no answer."}`
+  return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100 + 1e-9) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
 }
 
 /** Register this tool at the seven-tool cutover (ADR-051). */
@@ -330,11 +335,17 @@ export const searchKnowledgeTool = defineMcpReadTool({
         offset === 0
           ? noRelevantMatch({
               hits,
-              answerScores: reader.stack === "plane",
+              scoresAreAnswerProbabilities: reader.stack === "plane",
               partial: partialReason !== undefined,
               searched: workspaces.map((workspace) => workspace.slug),
               filters: (
-                ["kinds", "pathPrefix", "sources", "updatedAfter"] as const
+                [
+                  "branch",
+                  "kinds",
+                  "pathPrefix",
+                  "sources",
+                  "updatedAfter",
+                ] as const
               ).flatMap((name) =>
                 input[name] === undefined
                   ? []

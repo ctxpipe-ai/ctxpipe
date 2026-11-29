@@ -237,6 +237,19 @@ describe("search_knowledge through the MCP client", () => {
     const found = await call({ workspaces: ["handbook"] })
     expect(found.structuredContent?.hits).toHaveLength(1)
     expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
+    // The most filters: the line stays short, and the page fits.
+    const many = (prefix: string) =>
+      Array.from({ length: 50 }, (_, i) => `${prefix}-${i}-${"x".repeat(60)}`)
+    const most = await call({
+      workspaces: ["handbook"],
+      kinds: many("kind"),
+      sources: many("source"),
+    })
+    expect(most.isError).not.toBe(true)
+    expect(most.structuredContent?.hits).toEqual([])
+    expect(
+      (most.structuredContent?.noRelevantMatch as string).length,
+    ).toBeLessThanOrEqual(600)
     // A Workspace that is not ready is skipped: the line does not say that
     // the knowledge has no answer.
     await withOrgDbContext(seed.orgId, (db) =>
