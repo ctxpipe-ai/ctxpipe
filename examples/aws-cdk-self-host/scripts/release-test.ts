@@ -60,6 +60,7 @@ import {
 } from "./lib/release/decision-key"
 import { type DeployFailure, deployFailure } from "./lib/release/deploy-failure"
 import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
+import { type BackendStart, backendStarts } from "./lib/release/listen"
 import {
   type Repository,
   Session,
@@ -176,6 +177,8 @@ type Facts = {
   fromAurora?: { engineVersion: string; reason: string }
   /** For each failed deploy, read before the teardown; or the error of that read. */
   deployFailures?: (DeployFailure | { error: string })[]
+  /** The backend tasks that the upgrade started: process start to listen. */
+  upgradeBackendStarts?: BackendStart[] | { error: string }
   leftovers?: string[]
 }
 
@@ -587,7 +590,18 @@ async function main(): Promise<void> {
     const before = await phase(`upgrade to ${toVersion}`, async () => {
       const inventory = await stackInventory(cfn, stackName)
       upgradeApp(appDir, toVersion)
-      await deployAndWait(context)
+      const since = new Date()
+      try {
+        await deployAndWait(context)
+      } finally {
+        facts.upgradeBackendStarts = await backendStarts(
+          { cfn, logs },
+          stackName,
+          since,
+        ).catch((error: unknown) => ({
+          error: error instanceof Error ? error.message : String(error),
+        }))
+      }
       return inventory
     })
 
