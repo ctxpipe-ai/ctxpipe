@@ -37,7 +37,8 @@ type Account = {
   stack?: string
   /** EC2 resources with their tag value (the run id). */
   volumes: { id: string; run: string }[]
-  snapshots: { id: string; volume: string; run: string }[]
+  /** `stack`: the value of the `aws:cloudformation:stack-id` tag. */
+  snapshots: { id: string; volume: string; run: string; stack?: string }[]
   addresses: { id: string; run: string }[]
   interfaces: { id: string; vpc: string }[]
   fileSystems: { id: string; run: string }[]
@@ -131,7 +132,14 @@ const server = setupFetchMocks(
       )
     if (action === "DescribeSnapshots")
       return wrap(
-        `<snapshotSet>${byTagOr(form, account.snapshots, "volume", "volume-id")
+        `<snapshotSet>${(filterValues(form, "tag:aws:cloudformation:stack-id")
+          ? account.snapshots.filter((s) =>
+              filterValues(form, "tag:aws:cloudformation:stack-id")?.includes(
+                s.stack ?? "",
+              ),
+            )
+          : byTagOr(form, account.snapshots, "volume", "volume-id")
+        )
           .map(
             (s) =>
               `<item><snapshotId>${s.id}</snapshotId><status>completed</status></item>`,
@@ -319,7 +327,7 @@ const clients = {
 }
 const inventory: StackInventory = {
   liveStackId: undefined,
-  stackIds: [],
+  stackIds: ["stack-r1"],
   efsIds: ["fs-run"],
   rdsClusterIds: ["aurora-run"],
   neptuneClusterIds: [],
@@ -361,6 +369,20 @@ describe("the leftover sweep", () => {
       snapshots: [
         { id: "snap-of-clickhouse", volume: "vol-clickhouse", run: "" },
         { id: "snap-other", volume: "vol-other", run: "r2" },
+        // Kept by a rollback: its volume is not in the inventory, and it
+        // has only the stack id tag.
+        {
+          id: "snap-rolled-back",
+          volume: "vol-of-the-update",
+          run: "",
+          stack: "stack-r1",
+        },
+        {
+          id: "snap-other-stack",
+          volume: "vol-other-2",
+          run: "",
+          stack: "stack-r2",
+        },
       ],
       addresses: [
         { id: "eipalloc-run", run: "r1" },
@@ -419,6 +441,7 @@ describe("the leftover sweep", () => {
     expect((await sweep(clients, target)).sort()).toEqual(
       [
         "EBS snapshot: snap-of-clickhouse (completed)",
+        "EBS snapshot: snap-rolled-back (completed)",
         "Elastic IP: 203.0.113.9 (eipalloc-run)",
         "Network interface: eni-run (available)",
         "EFS: fs-run (available)",

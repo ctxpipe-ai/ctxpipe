@@ -49,6 +49,7 @@ import {
 } from "@aws-sdk/client-sesv2"
 
 import { errorName } from "../aws"
+import { volumeSnapshots } from "../knowledge-store"
 import type { StackInventory } from "../stack"
 
 /*
@@ -133,7 +134,6 @@ export async function sweep(
     left.push(`EC2 instance: ${instance.InstanceId} (${instance.State?.Name})`)
 
   const volumes = new Set<string>()
-  const snapshots = new Set<string>()
   for (const filter of [
     tagFilter,
     { Name: "volume-id", Values: inventory.volumeIds },
@@ -149,13 +149,26 @@ export async function sweep(
       // A filter by the id of a deleted volume can fail with NotFound.
       if (errorName(error) !== "InvalidVolume.NotFound") throw error
     }
-    for (const snapshot of await all(
-      paginateDescribeSnapshots(ec2, { OwnerIds: ["self"], Filters: [filter] }),
-      (page) => page.Snapshots,
-    ))
-      snapshots.add(`EBS snapshot: ${snapshot.SnapshotId} (${snapshot.State})`)
   }
-  left.push(...volumes, ...snapshots)
+  // The snapshots that the teardown deletes (by volume and by stack id),
+  // and each other snapshot with the tag of the run.
+  const snapshots = new Map<string, string>()
+  for (const snapshot of [
+    ...(await volumeSnapshots(clients.ec2, inventory)),
+    ...(await all(
+      paginateDescribeSnapshots(ec2, {
+        OwnerIds: ["self"],
+        Filters: [tagFilter],
+      }),
+      (page) => page.Snapshots,
+    )),
+  ])
+    if (snapshot.SnapshotId)
+      snapshots.set(
+        snapshot.SnapshotId,
+        `EBS snapshot: ${snapshot.SnapshotId} (${snapshot.State})`,
+      )
+  left.push(...volumes, ...snapshots.values())
 
   // DescribeAddresses has no pages.
   for (const address of (
