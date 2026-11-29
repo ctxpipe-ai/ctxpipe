@@ -3,8 +3,10 @@
 # host, with the twin hydrated and its repositories indexed once, and the
 # backend of a checkout on them. See README.md, "The bench stack".
 #
-#   stack.sh up [TWIN]                start the stores; hydrate TWIN (default: the twin of run.py), index
-#                                     its repositories and make the org key when they are not there yet
+#   stack.sh up [TWIN] [--reindex]    start the stores; hydrate TWIN (default: the twin of run.py), index
+#                                     its repositories and make the org key when they are not there yet;
+#                                     --reindex also indexes again each repository with an incomplete
+#                                     SCIP index
 #   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
 #   stack.sh backend start CHECKOUT   start the backend of CHECKOUT on the stack (one at a time);
 #                                     print {"mcpUrl", "telemetryEnv"} for run.py
@@ -185,23 +187,40 @@ indexed() {
     where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'"
 }
 
+# The repositories of the Workspace of org $1 that serve their pin with an
+# incomplete SCIP index, as `owner/name, owner/name`.
+scip_gaps() {
+  psql_owner -d ctxpipe -c "select string_agg(regexp_replace(r.git_url, '^https://github.com/', ''), ', ' order by r.git_url)
+    from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
+    where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'
+      and r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues'"
+}
+
 # Index the repositories of the Workspace at their pins in codesearch, with
 # only the codesearch steps of an ingestion (index-repos.ts): no model call.
-# `--rebuild` indexes each repository again, also one that serves its pin.
+# `--rebuild` indexes each repository again, also one that serves its pin;
+# `--reindex` also each repository with an incomplete SCIP index.
 index_repos() {
-  local org="$1" workspace="$2" rebuild="${3:-}" log
+  local org="$1" workspace="$2" mode="${3:-}" log
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
-    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $rebuild >"$log" 2>&1 || status=$?
+    bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
   echo "stack.sh: indexed in $((SECONDS - started)) s" >&2
 }
 
 up() {
-  local twin="${1:-$default_twin}"
+  local twin="$default_twin" reindex="" arg
+  for arg in "$@"; do
+    case "$arg" in
+      --reindex) reindex=--reindex ;;
+      -*) fail "usage: stack.sh up [TWIN] [--reindex]" ;;
+      *) twin="$arg" ;;
+    esac
+  done
   mkdir -p "$state/git" "$state/otel"
   local source sha org workspace name
   source="$(twin_value "$twin" t.context.repo)"
@@ -232,14 +251,15 @@ up() {
     hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
 
   # A repository that serves its pin already is not indexed again, unless
-  # codesearch or Postgres has a new volume since the last index, or it has
-  # a gap in its SCIP index (then each up tries again).
-  local served total gaps
-  read -r served total gaps <<<"$(indexed "$org" "$workspace")"
+  # codesearch or Postgres has a new volume since the last index. A gap in
+  # its SCIP index is indexed again only with --reindex: the gaps of the
+  # Zulip twin do not change from one run to the next (CTX-1728).
+  local served total _
+  read -r served total _ <<<"$(indexed "$org" "$workspace")"
   if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
     index_repos "$org" "$workspace" --rebuild
-  elif [ "$served" != "$total" ] || [ "${gaps:-0}" != 0 ]; then
-    index_repos "$org" "$workspace"
+  elif [ "$served" != "$total" ] || [ -n "$reindex" ]; then
+    index_repos "$org" "$workspace" $reindex
   fi
   state_set indexed "$org $(index_volumes)"
 
@@ -272,9 +292,13 @@ status() {
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
   local repos indexed_repos total issues
   read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
-  repos="$indexed_repos of $total repositories serve their pin in codesearch (${issues:-0} with no full SCIP index)"
+  repos="$indexed_repos of $total repositories serve their pin in codesearch"
   [ "$indexed_repos" = "$total" ] && [ "$(state_get indexed)" = "$org $(index_volumes)" ] ||
     fail "$repos, indexed for the volumes $(state_get indexed | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
+  # find_symbol has no SCIP answer for the part of a repository that a SCIP
+  # indexer failed on; search_code is complete.
+  [ "${issues:-0}" = 0 ] ||
+    repos="$repos; an incomplete SCIP index in $(scip_gaps "$org" "$workspace") (CTX-1728: a SCIP indexer runs for a subproject that it cannot build, such as scip-java for an Android part); to index them again: apps/backend/evals/bench/stack.sh up $twin --reindex"
   { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
   echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; $repos; backend $(backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
@@ -384,7 +408,10 @@ backend_stop() {
 }
 
 case "${1:-}" in
-  up) up "${2:-}" ;;
+  up)
+    shift
+    up "$@"
+    ;;
   status) status "${2:-}" ;;
   backend)
     case "${2:-}" in
@@ -397,5 +424,5 @@ case "${1:-}" in
     backend_stop
     compose --profile hydrate down >&2
     ;;
-  *) fail "usage: stack.sh up|status [TWIN] | backend start CHECKOUT | backend stop | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT | backend stop | down" ;;
 esac
