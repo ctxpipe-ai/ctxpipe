@@ -101,6 +101,10 @@ const frontMatterSchema = z
       )
       .optional(),
     moreClaims: z.number().int().optional(),
+    omittedFields: z
+      .array(z.string())
+      .optional()
+      .describe("Fields of the file that do not fit in this read."),
   })
   .catchall(z.unknown())
   .describe(
@@ -302,22 +306,31 @@ async function readRepositoryFile(
 }
 
 /**
- * The front matter inside its token budget: all of it, else without the
- * lists and maps of the file fields. Thus the parsed fields and a field such
- * as `state` show also for a large pull request. Undefined when neither fits.
+ * The front matter inside its token budget. The fields that ctxpipe parses
+ * come first; undefined when they do not fit. Then each field of the file
+ * that fits: the texts, numbers and booleans (such as `state`) first, then
+ * the lists and maps. `omittedFields` names the fields that do not fit.
  */
 function fitFrontMatter(frontMatter: FrontMatter): FrontMatter | undefined {
-  const scalars = Object.fromEntries(
-    Object.entries(frontMatter).filter(
-      ([key, value]) =>
-        key in frontMatterSchema.shape || !value || typeof value !== "object",
-    ),
-  ) as FrontMatter
-  return [frontMatter, scalars].find(
-    (candidate) =>
-      measureResult({ frontMatter: candidate }).tokens <=
-      MAX_FRONT_MATTER_TOKENS,
-  )
+  const fits = (candidate: FrontMatter) =>
+    measureResult({ frontMatter: candidate }).tokens <= MAX_FRONT_MATTER_TOKENS
+  const entries = Object.entries(frontMatter)
+  const isParsed = ([key]: [string, unknown]) => key in frontMatterSchema.shape
+  const isScalar = ([, value]: [string, unknown]) =>
+    !value || typeof value !== "object"
+  let fitted = Object.fromEntries(entries.filter(isParsed)) as FrontMatter
+  if (!fits(fitted)) return undefined
+  const fields = entries.filter((entry) => !isParsed(entry))
+  const omitted: string[] = []
+  for (const [key, value] of [
+    ...fields.filter(isScalar),
+    ...fields.filter((entry) => !isScalar(entry)),
+  ]) {
+    const next = { ...fitted, [key]: value }
+    if (fits(next)) fitted = next
+    else omitted.push(key)
+  }
+  return omitted.length ? { ...fitted, omittedFields: omitted } : fitted
 }
 
 /** The lines of a text; a final newline does not make an empty last line. */

@@ -767,6 +767,9 @@ describe("read_file and list_files on the knowledge plane", () => {
         })
         // The lists of the file do not fit, so they are left out.
         expect(result.frontMatter).not.toHaveProperty("requiredChecks")
+        expect(
+          (result.frontMatter as { omittedFields?: string[] }).omittedFields,
+        ).toContain("requiredChecks")
       })
     })
 
