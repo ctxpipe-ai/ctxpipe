@@ -64,6 +64,14 @@ export function commandInbox(command: string): Inbox {
   }
 }
 
+/**
+ * The start of the link of the SES verification mail. The link has no path
+ * (`/?Context=…`), and the inbox needs a prefix with a part after the host,
+ * so the prefix holds the start of the query.
+ */
+export const sesLinkPrefix = (region: string) =>
+  `https://email-verification.${region}.amazonaws.com/?Context=`
+
 /** Makes `address` a verified SES identity: SES mails a link, the run opens it. */
 export async function verifyAddress(
   ses: SESv2Client,
@@ -72,11 +80,7 @@ export async function verifyAddress(
   region: string,
 ): Promise<void> {
   await ses.send(new CreateEmailIdentityCommand({ EmailIdentity: address }))
-  const link = await inbox.waitForLink(
-    address,
-    `https://email-verification.${region}.amazonaws.com/`,
-    300,
-  )
+  const link = await inbox.waitForLink(address, sesLinkPrefix(region), 300)
   const response = await fetch(link, { signal: AbortSignal.timeout(30_000) })
   if (!response.ok)
     throw new Error(`The SES verification link gave HTTP ${response.status}.`)
