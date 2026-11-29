@@ -24,6 +24,7 @@ import {
   beginKnowledgeRun,
   completeKnowledgeRun,
 } from "../../models/knowledge-state.js"
+import { renderGithubIssue } from "../../services/github/issue-mirror/converter.js"
 import { startClickHouse, userUrl } from "../../test/clickhouse.js"
 import { writePlaneDocuments } from "../../test/knowledge-plane.js"
 import {
@@ -617,6 +618,103 @@ describe("read_file and list_files on the knowledge plane", () => {
           (entry) => entry.path,
         ),
       ).toEqual([CHECKOUT])
+    })
+
+    it("read_file gives the front matter of an issue file: state, stateReason, and the other fields (CTX-1677)", async () => {
+      const issue = renderGithubIssue({
+        id: "I_7",
+        number: 7,
+        repository: "acme/shop",
+        url: "https://github.com/acme/shop/issues/7",
+        title: "Retry the card charge",
+        body: "The charge fails one time in ten.",
+        state: "closed",
+        stateReason: "not_planned",
+        author: { login: "dev", type: "human" },
+        labels: ["bug", "l".repeat(300)],
+        assignees: [],
+        createdAt: "2026-09-01T00:00:00Z",
+        updatedAt: "2026-09-02T00:00:00Z",
+        closedAt: "2026-09-03T00:00:00Z",
+        comments: [],
+        commentsTotal: 0,
+        closedBy: [],
+      })
+      // On a branch of its own, so that the other tests see the same tree.
+      await git("checkout", "-q", "-b", "issues", servedSha)
+      const issuesSha = await commit({ [issue.path]: issue.content })
+      await git("checkout", "-q", "main")
+      const writer = createKnowledgeStore(knowledgeUrl)
+      try {
+        await writePlaneDocuments(
+          writer,
+          { orgId: seed.orgId, workspaceId },
+          [
+            {
+              document: {
+                docKey: servingIdForKnowledgePath(workspaceId, issue.path),
+                kind: "",
+                title: issue.path,
+                path: issue.path,
+                sourceType: "docs",
+                source: "",
+                summary: "",
+                mime: "",
+                createdAt,
+                updatedAt,
+                expiresAt: null,
+                observedAt,
+              },
+              chunks: [],
+              relations: [],
+            },
+          ],
+          { branch: "issues" },
+        )
+      } finally {
+        await writer.close()
+      }
+      const head = { orgId: seed.orgId, workspaceId, branch: "issues" }
+      await beginKnowledgeRun({ ...head, isDefault: false })
+      await completeKnowledgeRun({
+        ...head,
+        tip: issuesSha,
+        treeVersion: 1,
+        baseBranch: "main",
+        projectionVersion: "test",
+        failedCount: 0,
+        caseDuplicateRows: 0,
+        caseDuplicates: 0,
+      })
+
+      const read = await readFile({ ref: issue.path, branch: "issues" })
+      expect(read.isError).toBeFalsy()
+      const { frontMatter } = structured(read)
+      expect(frontMatter).toEqual({
+        kind: expect.any(String),
+        title: "Retry the card charge",
+        // The parsed fields of ctxpipe stand over the same keys of the file.
+        source: "github",
+        createdAt: createdAt.toISOString(),
+        updatedAt: updatedAt.toISOString(),
+        type: "issue",
+        id: "I_7",
+        number: 7,
+        repository: "acme/shop",
+        url: "https://github.com/acme/shop/issues/7",
+        state: "closed",
+        stateReason: "not_planned",
+        author: "dev",
+        authorType: "human",
+        // A long value is cut to the limit of one read.
+        labels: ["bug", expect.stringMatching(/^l{100,200}/)],
+        assignees: [],
+        closedAt: "2026-09-03T00:00:00Z",
+        closedBy: [],
+      })
+      expect(
+        String((frontMatter as { labels: string[] }).labels[1]).length,
+      ).toBeLessThanOrEqual(200)
     })
 
     it("both tools give the output shape of the old stack", async () => {

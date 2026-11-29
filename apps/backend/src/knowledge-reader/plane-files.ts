@@ -14,6 +14,7 @@ import {
   hydrateKnowledgeTree,
   servingIdForKnowledgePath,
 } from "../domain/workspaces/hydrate.js"
+import { parseSimpleFrontMatter } from "../domain/workspaces/layout.js"
 import { resolveRepositoryReadCredential } from "../domain/workspaces/resolve-revision.js"
 import { workspaceRevisionSchema } from "../domain/workspaces/revision.js"
 import {
@@ -96,8 +97,9 @@ const scopeOf = (orgId: string, workspaceId: string, head: KnowledgeHead) => ({
  * The unit at `path` in the view of `head`, from the Workspace Git at the tip
  * that the view takes the file from, or null when the file is not there or
  * is not a unit. `times` are the times of its tree row (CTX-1710), as in
- * the other results of the plane; without a row they are null. `sha` is the
- * tip of the read.
+ * the other results of the plane; without a row they are null.
+ * `attributes` is the front matter of the file, such as the `state` of an
+ * issue (CTX-1677). `sha` is the tip of the read.
  */
 export async function readPlaneUnit(input: {
   orgId: string
@@ -109,6 +111,7 @@ export async function readPlaneUnit(input: {
 }): Promise<{
   unit: HydrateUnit
   times: DocumentTimes<Date>
+  attributes: Record<string, unknown>
   sha: string
 } | null> {
   const { orgId, workspaceId, head } = input
@@ -158,12 +161,13 @@ export async function readPlaneUnit(input: {
       ]),
   )
   if (file.kind === "missing") return null
+  const content = Buffer.from(file.bytes).toString("utf8")
   const sources = splitSourcesTree(sourcesTree)
   const unit = hydrateKnowledgeTree({
     workspaceId,
     workspaceUrl: repository.url,
     files: [
-      { path, content: Buffer.from(file.bytes).toString("utf8") },
+      { path, content },
       ...sources.files.filter((source) => source.path !== path),
     ],
     sourceFiles: sources.sourceFiles,
@@ -177,6 +181,7 @@ export async function readPlaneUnit(input: {
       updatedAt: document?.document.updatedAt ?? null,
       expiresAt: document?.document.expiresAt ?? null,
     },
+    attributes: parseSimpleFrontMatter(content).attributes,
     sha,
   }
 }

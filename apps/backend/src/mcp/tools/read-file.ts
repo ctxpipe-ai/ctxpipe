@@ -58,6 +58,40 @@ const MAX_FRONT_MATTER_TEXT = 200
 /** Tokens that the front matter may take; a larger one is left out. */
 const MAX_FRONT_MATTER_TOKENS = 1_500
 
+/** Items of a list, and fields of a map, that one front matter value shows. */
+const MAX_FRONT_MATTER_ITEMS = 20
+
+/**
+ * The front matter fields that ctxpipe gives in its own form. The other
+ * fields of the file come as the file states them.
+ */
+const PARSED_FRONT_MATTER_FIELDS = new Set([
+  "kind",
+  "title",
+  "source",
+  "createdAt",
+  "updatedAt",
+  "expiresAt",
+  "claims",
+  "moreClaims",
+])
+
+/** A front matter value, cut to the limits of one read. */
+function boundedValue(value: unknown): unknown {
+  if (typeof value === "string")
+    return truncateText(value, MAX_FRONT_MATTER_TEXT)
+  if (Array.isArray(value))
+    return value.slice(0, MAX_FRONT_MATTER_ITEMS).map(boundedValue)
+  if (value instanceof Date) return value.toISOString()
+  if (value && typeof value === "object")
+    return Object.fromEntries(
+      Object.entries(value)
+        .slice(0, MAX_FRONT_MATTER_ITEMS)
+        .map(([key, item]) => [key, boundedValue(item)]),
+    )
+  return value
+}
+
 const frontMatterSchema = z
   .object({
     kind: z.string().optional(),
@@ -78,8 +112,9 @@ const frontMatterSchema = z
       .optional(),
     moreClaims: z.number().int().optional(),
   })
+  .catchall(z.unknown())
   .describe(
-    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, times, and claims. Only on the page that starts at the body.",
+    "The front matter of a knowledge unit: kind, title, source, times, and claims as ctxpipe parsed them, and each other field of the file, such as the state and stateReason of an issue. Only on the page that starts at the body.",
   )
 type FrontMatter = z.infer<typeof frontMatterSchema>
 
@@ -92,6 +127,8 @@ function frontMatterOf(unit: {
   updatedAt: Date | null
   expiresAt: Date | null
   claims: readonly HydrateClaim[]
+  /** The front matter of the file (CTX-1677). The old stack has none. */
+  attributes?: Record<string, unknown>
 }): FrontMatter {
   const claims: NonNullable<FrontMatter["claims"]> = unit.claims
     .slice(0, MAX_FRONT_MATTER_CLAIMS)
@@ -105,7 +142,13 @@ function frontMatterOf(unit: {
         ? { source: truncateText(claim.source, MAX_FRONT_MATTER_TEXT) }
         : {}),
     }))
+  const fields = Object.entries(unit.attributes ?? {})
+    .filter(([key]) => !PARSED_FRONT_MATTER_FIELDS.has(key))
+    .slice(0, MAX_FRONT_MATTER_ITEMS)
   return {
+    ...Object.fromEntries(
+      fields.map(([key, value]) => [key, boundedValue(value)]),
+    ),
     ...(unit.kind ? { kind: unit.kind } : {}),
     ...(unit.title
       ? { title: truncateText(unit.title, MAX_FRONT_MATTER_TEXT) }
@@ -217,7 +260,7 @@ async function readPlaneUnitFile(
     path,
   })
   if (!read) return null
-  const { unit, times, sha } = read
+  const { unit, times, attributes, sha } = read
   return {
     text: unit.body,
     lineOffset: (unit.bodyStartLine ?? 1) - 1,
@@ -228,6 +271,7 @@ async function readPlaneUnitFile(
       source: unit.source,
       ...times,
       claims: unit.claims,
+      attributes,
     }),
   }
 }
@@ -466,7 +510,7 @@ export const readFileTool = defineMcpReadTool({
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
     "A unit ref is its path (knowledge/services/api.md) and needs workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, claims) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "Line numbers are file lines. A unit gives its front matter (kind, title, claims, and the other fields of the file, such as the state of an issue or a pull request) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",
