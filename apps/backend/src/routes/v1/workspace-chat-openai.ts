@@ -37,10 +37,8 @@ import {
   scrubForModel,
   unreadableContentPart,
 } from "../../retrieval/services/scrubForModel.js"
-import { handleBedrockChatCompletion } from "./bedrockOpenAiProxy.js"
 import {
   forwardToUpstream,
-  handleNativeBedrockResponse,
   hasUpstreamAuth,
   unavailableResponse,
   upstreamAuthUnavailableMessage,
@@ -121,6 +119,9 @@ function contractFromEnv(
       MODEL_FAST_NAME: env.MODEL_FAST_NAME,
       MODEL_MEDIUM_NAME: env.MODEL_MEDIUM_NAME,
       MODEL_HIGH_NAME: env.MODEL_HIGH_NAME,
+      MODEL_BEDROCK_AWS_REGION: env.MODEL_BEDROCK_AWS_REGION,
+      AWS_REGION: process.env.AWS_REGION,
+      AWS_DEFAULT_REGION: process.env.AWS_DEFAULT_REGION,
     },
     tier,
   )
@@ -260,6 +261,9 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
       ...body,
       ...extras,
       model: contract.modelBase,
+      // gpt-oss on Bedrock writes its reasoning into the answer text unless
+      // the request turns it off.
+      ...(contract.provider === "bedrock" ? { include_reasoning: false } : {}),
       // A streamed answer then ends with a `usage` chunk for the span.
       ...(body.stream === true
         ? {
@@ -333,24 +337,13 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
       ingestStep: token.ingest?.step,
       orgId: token.orgId,
     })
-    if (env.MODEL_PROVIDER === "bedrock") {
-      const response = await handleNativeBedrockResponse(
-        c,
-        handleBedrockChatCompletion(env, forwarded),
-        {
-          observe: (chunk) => {
-            markTtfb()
-            observer.push(chunk)
-          },
-          onObservedComplete: record,
-        },
-      )
-      return response
-    }
+    // On Bedrock too, the body goes unchanged to an OpenAI-compatible
+    // Chat Completions API, so the tools and tool calls of a turn stay.
     return forwardToUpstream(c, "/v1/chat/completions", forwarded, {
       conversationId: token.conversationId,
       step: "workspace-chat-model-proxy",
       origin: contract.upstreamBaseUrl,
+      bedrockRegion: contract.bedrockRegion,
       observe: (chunk) => {
         markTtfb()
         observer.push(chunk)

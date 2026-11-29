@@ -101,7 +101,7 @@ describe("workspaceChatOpenCodeContract", () => {
     })
   })
 
-  it("fails closed for azure and bedrock until a later slice", () => {
+  it("fails closed for azure", () => {
     expect(
       workspaceChatOpenCodeContract({
         MODEL_PROVIDER: "azure",
@@ -113,14 +113,44 @@ describe("workspaceChatOpenCodeContract", () => {
       status: 503,
       reason: "unsupported_provider",
     })
+  })
+
+  it("on bedrock, needs no API key and sends the calls to the Chat Completions API of the region", () => {
     expect(
       workspaceChatOpenCodeContract({
         MODEL_PROVIDER: "bedrock",
+        MODEL_BEDROCK_AWS_REGION: "eu-central-1",
+        AWS_REGION: "us-east-1",
+        MODEL_FAST_NAME: "openai.gpt-oss-120b-1:0",
       }),
     ).toMatchObject({
+      ok: true,
+      provider: "bedrock",
+      modelBase: "openai.gpt-oss-120b-1:0",
+      upstreamBaseUrl:
+        "https://bedrock-runtime.eu-central-1.amazonaws.com/openai/v1",
+    })
+    expect(
+      workspaceChatOpenCodeContract({
+        MODEL_PROVIDER: "bedrock",
+        AWS_REGION: "us-east-1",
+      }),
+    ).toMatchObject({
+      ok: true,
+      upstreamBaseUrl:
+        "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+    })
+  })
+
+  it("on bedrock, fails closed without a region", () => {
+    expect(
+      workspaceChatOpenCodeContract({ MODEL_PROVIDER: "bedrock" }),
+    ).toEqual({
       ok: false,
       status: 503,
-      reason: "unsupported_provider",
+      reason: "missing_provider_region",
+      error:
+        "Bedrock requires AWS region: set MODEL_BEDROCK_AWS_REGION, AWS_REGION, or AWS_DEFAULT_REGION",
     })
   })
 

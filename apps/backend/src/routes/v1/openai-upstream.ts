@@ -1,4 +1,7 @@
+import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
 import type { OpenAPIHono } from "@hono/zod-openapi"
+import { Sha256 } from "@smithy/core/checksum"
+import { SignatureV4 } from "@smithy/signature-v4"
 
 import type { AppEnv } from "../../app/env.js"
 import { getLogger } from "../../observability/logger.js"
@@ -30,12 +33,42 @@ export function unavailableResponse(reason: string, message: string) {
   }
 }
 
-async function resolveUpstreamAuthorization(
-  env: AppEnv["Variables"]["env"],
-): Promise<string | null> {
-  const apiKey = env.MODEL_PROVIDER_API_KEY?.trim()
-  if (apiKey) return `Bearer ${apiKey}`
-  return null
+/**
+ * The SigV4 headers of a call to Bedrock, signed with the AWS credentials of
+ * the backend (on ECS, the task role). No credential goes to a sandbox: the
+ * sandbox calls only this proxy. Null when the backend has no credentials.
+ */
+async function bedrockSignedHeaders(
+  target: string,
+  body: string,
+  region: string,
+): Promise<Record<string, string> | null> {
+  const url = new URL(target)
+  const signer = new SignatureV4({
+    service: "bedrock",
+    region,
+    credentials: fromNodeProviderChain(),
+    sha256: Sha256,
+  })
+  try {
+    const signed = await signer.sign({
+      method: "POST",
+      protocol: url.protocol,
+      hostname: url.hostname,
+      path: url.pathname,
+      headers: { host: url.hostname, "content-type": "application/json" },
+      body,
+    })
+    // `fetch` sets the host header itself.
+    const { host: _host, ...headers } = signed.headers
+    return headers
+  } catch (error) {
+    getLogger().error(
+      error instanceof Error ? error : new Error(String(error)),
+      { step: "bedrock-sign", target },
+    )
+    return null
+  }
 }
 
 async function fetchOpenAiCompatibleUpstream(input: {
@@ -43,13 +76,14 @@ async function fetchOpenAiCompatibleUpstream(input: {
   path: string
   body: unknown
   origin?: string
-  fetch?: typeof fetch
+  bedrockRegion?: string
 }): Promise<
   | { ok: true; upstream: Response; target: string; startedAt: number }
   | { ok: false; reason: "no-upstream-key" | "unreachable" }
 > {
-  const authorization = await resolveUpstreamAuthorization(input.env)
-  if (!authorization) return { ok: false, reason: "no-upstream-key" }
+  const apiKey = input.env.MODEL_PROVIDER_API_KEY?.trim()
+  if (!apiKey && !input.bedrockRegion)
+    return { ok: false, reason: "no-upstream-key" }
   const upstreamOrigin = (
     input.origin?.trim() ||
     input.env.MODEL_PROVIDER_URL?.trim() ||
@@ -59,17 +93,16 @@ async function fetchOpenAiCompatibleUpstream(input: {
   const target = `${cleanOrigin}${input.path}`
   // The provider block goes over the provider fields of the client
   // (ADR-070): a client cannot turn off ZDR or leave the allowlist.
-  const body = proxiedBody(input.env.MODEL_PROVIDER, upstreamOrigin, input.body)
+  const body = JSON.stringify(
+    proxiedBody(input.env.MODEL_PROVIDER, upstreamOrigin, input.body),
+  )
+  const headers = input.bedrockRegion
+    ? await bedrockSignedHeaders(target, body, input.bedrockRegion)
+    : { "content-type": "application/json", authorization: `Bearer ${apiKey}` }
+  if (!headers) return { ok: false, reason: "no-upstream-key" }
   const startedAt = Date.now()
   try {
-    const upstream = await (input.fetch ?? fetch)(target, {
-      method: "POST",
-      headers: {
-        "content-type": "application/json",
-        authorization,
-      },
-      body: JSON.stringify(body),
-    })
+    const upstream = await fetch(target, { method: "POST", headers, body })
     return { ok: true, upstream, target, startedAt }
   } catch {
     return { ok: false, reason: "unreachable" }
@@ -84,6 +117,8 @@ export async function forwardToUpstream(
     conversationId?: string
     step?: string
     origin?: string
+    /** Sign the call with SigV4 for Bedrock in this region (no API key). */
+    bedrockRegion?: string
     observe?: (chunk: Uint8Array) => void
     onObservedComplete?: (status: number) => void | Promise<void>
   },
@@ -94,6 +129,7 @@ export async function forwardToUpstream(
     path,
     body,
     origin: options?.origin,
+    bedrockRegion: options?.bedrockRegion,
   })
   if (!fetched.ok) {
     if (fetched.reason === "no-upstream-key") {

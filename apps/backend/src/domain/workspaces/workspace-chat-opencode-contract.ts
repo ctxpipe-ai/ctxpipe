@@ -12,6 +12,7 @@ import {
   modelParamsFromSpec,
   modelSpecBase,
 } from "../../retrieval/services/parseModelSpec.js"
+import { resolveBedrockRegion } from "../../retrieval/services/providers/bedrockRegion.js"
 import type {
   ModelProviderKind,
   ModelTier,
@@ -19,13 +20,7 @@ import type {
 
 const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
-type WorkspaceChatOpenCodeProvider = "openai-like" | "openrouter"
-
-function isWorkspaceChatOpenCodeProvider(
-  provider: ModelProviderKind,
-): provider is WorkspaceChatOpenCodeProvider {
-  return provider === "openai-like" || provider === "openrouter"
-}
+type WorkspaceChatOpenCodeProvider = Exclude<ModelProviderKind, "azure">
 
 type WorkspaceChatOpenCodeContract =
   | {
@@ -34,15 +29,19 @@ type WorkspaceChatOpenCodeContract =
       modelSpec: string
       modelBase: string
       opencodeModel: string
-      provider: "openai-like" | "openrouter"
+      provider: WorkspaceChatOpenCodeProvider
       upstreamBaseUrl: string
+      /** On Bedrock, the region whose SigV4 signature each call gets. */
+      bedrockRegion: string | undefined
       modelParams: ModelParams | undefined
-      apiKey: string
     }
   | {
       ok: false
       status: 503
-      reason: "missing_provider_key" | "unsupported_provider"
+      reason:
+        | "missing_provider_key"
+        | "missing_provider_region"
+        | "unsupported_provider"
       error: string
     }
 
@@ -407,7 +406,7 @@ export function workspaceChatOpenCodeContract(
   tier: ModelTier = "fast",
 ): WorkspaceChatOpenCodeContract {
   const provider = resolveProvider(env.MODEL_PROVIDER)
-  if (!isWorkspaceChatOpenCodeProvider(provider)) {
+  if (provider === "azure") {
     return {
       ok: false,
       status: 503,
@@ -416,8 +415,23 @@ export function workspaceChatOpenCodeContract(
     }
   }
 
-  const apiKey = env.MODEL_PROVIDER_API_KEY?.trim() ?? ""
-  if (!apiKey) {
+  // On Bedrock, the proxy signs each call with the AWS credentials of the
+  // backend (the ECS task role), and it needs no API key.
+  let upstreamBaseUrl: string
+  let bedrockRegion: string | undefined
+  if (provider === "bedrock") {
+    try {
+      bedrockRegion = resolveBedrockRegion(env)
+      upstreamBaseUrl = `https://bedrock-runtime.${bedrockRegion}.amazonaws.com/openai/v1`
+    } catch (error) {
+      return {
+        ok: false,
+        status: 503,
+        reason: "missing_provider_region",
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  } else if (!env.MODEL_PROVIDER_API_KEY?.trim()) {
     return {
       ok: false,
       status: 503,
@@ -425,6 +439,8 @@ export function workspaceChatOpenCodeContract(
       error:
         "Workspace chat needs MODEL_PROVIDER_API_KEY for the configured model provider.",
     }
+  } else {
+    upstreamBaseUrl = env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE
   }
 
   const modelSpec = tierModelSpecFromEnv(tier, env)
@@ -434,9 +450,6 @@ export function workspaceChatOpenCodeContract(
     Object.keys(parsedParams).length > 0 ? parsedParams : undefined,
     provider,
   )
-  const upstreamBaseUrl =
-    env.MODEL_PROVIDER_URL?.trim() || DEFAULT_OPENROUTER_BASE
-
   return {
     ok: true,
     tier,
@@ -445,7 +458,7 @@ export function workspaceChatOpenCodeContract(
     opencodeModel: workspaceChatOpenCodeModel(modelBase),
     provider,
     upstreamBaseUrl,
+    bedrockRegion,
     modelParams,
-    apiKey,
   }
 }
