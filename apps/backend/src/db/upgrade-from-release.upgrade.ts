@@ -526,6 +526,9 @@ it("upgrades a database of the previous release and its Workspace with no manual
       // workflow that it does not know puts the run back for 5 s, then 10 s,
       // and so on. Thus two workers that each know a part of the workflows
       // delay the runs of each other past the timeouts below (CTX-1810).
+      // A worker copies the workflows of its runner when the runner makes
+      // it, so `f.worker` does not get the two workflows below. This worker
+      // replaces it, with the three slots that the two workers had.
       f.runner.implementWorkflow(
         workspaceUpgradeScan.spec,
         workspaceUpgradeScan.fn,
