@@ -2,16 +2,22 @@
  * Records the AWS answers that `ctxpipe aws verify` reads from a live stack,
  * for the msw fake of the verify tests (`recorded.json` beside this file).
  * It runs verify itself: msw lets each request through to AWS and keeps the
- * answer. It writes the answers in their wire format, with these values
- * replaced: each account id, each IPv4 address, the domain of the stack,
- * the admin address and the stack name. It stops when an answer holds a
- * secret value. It makes read calls only (those of verify).
+ * answer of each regional AWS API (not the SSO portal, whose answer holds
+ * credentials). It writes the answers in their wire format, with these
+ * values replaced: each account id, each IPv4 address, the role and the
+ * session name of the caller (the sign-in of a person), each hosted zone id, the domain of the stack, its zone and its
+ * first label, the admin address and the stack name. It stops when an answer
+ * holds a secret value or credentials. It makes read calls only (those of
+ * verify).
  *
  * Usage (from the repository root, with a valid AWS session):
  *   pnpm --filter @ctxpipe/aws-cdk-self-host exec tsx \
  *     ../../packages/cli/test/aws/verify/record-answers.ts \
  *     --stack-name <name> --region us-east-1 --profile <profile> \
- *     --domain <domain of the stack> --admin-email <address>
+ *     --domain <domain of the stack> --admin-email <address> [--out <file name>]
+ *
+ * `--out` (default `recorded.json`) records another run into another file,
+ * for example a stack name that no stack has, for its real error answer.
  */
 
 import { writeFileSync } from "node:fs"
@@ -60,20 +66,51 @@ async function main(): Promise<void> {
 
   // Each distinct IPv4 address gets its own fake address, in order.
   const addresses = new Map<string, string>()
+  const fakeAddress = (ip: string) => {
+    let fake = addresses.get(ip)
+    if (!fake) {
+      fake = `10.0.${addresses.size + 1}.${(addresses.size + 1) * 10}`
+      addresses.set(ip, fake)
+    }
+    return fake
+  }
+  const [label = "", ...zone] = domain.split(".")
+  // A stack name holds only letters, digits and hyphens (CloudFormation).
+  const stackPrefix = new RegExp(
+    `\\b(?:${Array.from(
+      { length: Math.max(stackName.length - 11, 1) },
+      (_, i) => stackName.slice(0, stackName.length - i),
+    ).join("|")})-`,
+    "gi",
+  )
   const sanitize = (text: string) =>
     text
       .replaceAll(/\b\d{12}\b/g, FAKE.account)
-      .replaceAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, (ip) => {
-        let fake = addresses.get(ip)
-        if (!fake) {
-          fake = `10.0.${addresses.size + 1}.${(addresses.size + 1) * 10}`
-          addresses.set(ip, fake)
-        }
-        return fake
-      })
+      .replaceAll(
+        /assumed-role\/[^/<"\s]+\/[^<"\s]+/g,
+        "assumed-role/Admin/person",
+      )
+      // A Route 53 hosted zone id.
+      .replaceAll(/\bZ[0-9A-Z]{12,31}\b/g, "Z0FAKEZONE")
+      .replaceAll(
+        /<UserId>[^<]*<\/UserId>/g,
+        "<UserId>AROAEXAMPLE:person</UserId>",
+      )
+      .replaceAll(/\b(?:\d{1,3}\.){3}\d{1,3}\b/g, fakeAddress)
+      // The host name of an EC2 instance holds its address: ip-10-0-2-198.
+      .replaceAll(
+        /\bip-(\d{1,3})-(\d{1,3})-(\d{1,3})-(\d{1,3})\b/g,
+        (_, a, b, c, d) =>
+          `ip-${fakeAddress(`${a}.${b}.${c}.${d}`).replaceAll(".", "-")}`,
+      )
       .replaceAll(adminEmail, FAKE.admin)
       .replaceAll(domain, FAKE.domain)
+      .replaceAll(zone.join("."), "example.com")
       .replaceAll(stackName, FAKE.stackName)
+      .replaceAll(stackName.replaceAll("-", ""), FAKE.stackName)
+      // CloudFormation cuts the stack name in a generated physical name.
+      .replaceAll(stackPrefix, `${FAKE.stackName}-`)
+      .replaceAll(label, "ctxpipe")
 
   const bodies = new Map<string, Promise<string>>()
   const answers: Promise<RecordedAnswer | undefined>[] = []
@@ -82,12 +119,20 @@ async function main(): Promise<void> {
     bodies.set(requestId, request.clone().text())
   })
   server.events.on("response:bypass", ({ request, requestId, response }) => {
-    if (!new URL(request.url).hostname.endsWith(".amazonaws.com")) return
+    // The regional API of a service, for example ecs.us-east-1.amazonaws.com.
+    if (
+      !/^[a-z0-9-]+\.[a-z0-9-]+\.amazonaws\.com$/.test(
+        new URL(request.url).hostname,
+      )
+    )
+      return
     const copy = response.clone()
     answers.push(
       (async () => {
         const body = await copy.text()
-        if (/SecretString|SecretBinary|"SecretAccessKey"/.test(body))
+        if (
+          /SecretString|SecretBinary|SecretAccessKey|SessionToken/i.test(body)
+        )
           throw new Error(
             `The answer of ${request.url} holds a secret value; nothing is written.`,
           )
@@ -117,7 +162,9 @@ async function main(): Promise<void> {
   const recorded = (await Promise.all(answers)).filter(
     (answer): answer is RecordedAnswer => answer !== undefined,
   )
-  const out = join(dirname(fileURLToPath(import.meta.url)), "recorded.json")
+  const name = process.argv.includes("--out") ? flag("--out") : "recorded.json"
+  if (!/^[\w.-]+\.json$/.test(name)) throw new Error("--out takes a file name")
+  const out = join(dirname(fileURLToPath(import.meta.url)), name)
   writeFileSync(out, `${JSON.stringify(recorded, null, 2)}\n`)
   process.stderr.write(
     `Wrote ${recorded.length} answers to ${out}.\nThe checks of verify:\n${result.checks.map((c) => `  ${c.status} ${c.id}: ${sanitize(c.detail)}`).join("\n")}\n`,

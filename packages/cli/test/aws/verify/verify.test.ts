@@ -23,11 +23,23 @@ import { runVerify, type VerifyFlags } from "../../../src/aws/verify/index.js"
 import { fakeOrigin } from "../../fake-origin.js"
 import {
   ADMIN,
+  APP_URL_OUTPUT,
   awsHandlers,
-  deployedWorld,
+  dropOutput,
+  edit,
+  editJson,
+  editXml,
+  jsonError,
+  KNOWLEDGE,
+  NO_STACK,
   ORIGIN,
+  queryError,
+  recordedWorld,
   REGION,
+  SANDBOX,
   SANDBOX_OUTPUT,
+  VERIFIED_IDENTITY,
+  withInstances,
   type World,
 } from "./fake-aws.js"
 
@@ -42,9 +54,9 @@ let home: string
 let appDir: string
 
 beforeEach(() => {
-  world = deployedWorld()
+  world = recordedWorld()
   server.resetHandlers(
-    ...awsHandlers(world),
+    ...awsHandlers(world, "verified"),
     ...fakeOrigin(ORIGIN, { apiKey: API_KEY }).handlers,
   )
   home = mkdtempSync(join(tmpdir(), "ctxpipe-verify-"))
@@ -91,8 +103,8 @@ async function check(id: string, flags?: VerifyFlags): Promise<CheckResult> {
   return found
 }
 
-describe("ctxpipe aws verify", () => {
-  it("passes a working deploy with reads only, and ends with the next steps", async () => {
+describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
+  it("passes the working deploy with reads only, and ends with the next steps", async () => {
     const output = await verify()
     expect(output.checks.map((c) => [c.id, c.status])).toEqual([
       ["aws.credentials", "pass"],
@@ -111,6 +123,10 @@ describe("ctxpipe aws verify", () => {
     ])
     expect(exitCodeOf(output.checks)).toBe(0)
     expect(output.origin).toBe(ORIGIN)
+    expect(output.checks[1]?.detail).toContain("UPDATE_COMPLETE")
+    expect(output.checks[4]?.detail).toContain(
+      `${KNOWLEDGE.instance} is in service and healthy, and it registered its address ${KNOWLEDGE.ip}`,
+    )
     expect(output.nextSteps).toEqual([
       `Open ${ORIGIN} and sign up with ${ADMIN}.`,
       expect.stringMatching(/Connectors.*GitHub.*docs\.ctxpipe\.ai/),
@@ -160,7 +176,10 @@ describe("ctxpipe aws verify", () => {
   })
 
   it("asks for a sign-in, and skips the rest, when the credentials do not work", async () => {
-    world.credentialsError = "ExpiredToken"
+    // Hand-written: the live session was valid.
+    edit(world, "sts:GetCallerIdentity", () =>
+      queryError("ExpiredToken", "The security token is expired", 403),
+    )
     const output = await verify()
     expect(output.checks[0]).toMatchObject({
       id: "aws.credentials",
@@ -192,7 +211,10 @@ describe("ctxpipe aws verify", () => {
       join(home, ".aws/credentials"),
       "[keys]\naws_access_key_id = AKIAKEYS\naws_secret_access_key = x\n",
     )
-    world.credentialsError = "ExpiredToken"
+    // Hand-written: the live session was valid.
+    edit(world, "sts:GetCallerIdentity", () =>
+      queryError("ExpiredToken", "The security token is expired", 403),
+    )
     const sso = await check("aws.credentials", {
       dir: appDir,
       profile: "sso-person",
@@ -210,7 +232,7 @@ describe("ctxpipe aws verify", () => {
   })
 
   it("fails when there is no stack, and gives the deploy command of the app folder", async () => {
-    world.stack = undefined
+    edit(world, "cloudformation:DescribeStacks", () => NO_STACK)
     const output = await verify()
     expect(output.checks.find((c) => c.id === "stack.status")).toMatchObject({
       status: "fail",
@@ -232,80 +254,71 @@ describe("ctxpipe aws verify", () => {
     expect(other.fix?.say).toMatch(/--stack-name, --region and --profile/)
   })
 
-  it("fails when a complete stack has no origin for the target checks", async () => {
-    world.stack = {
-      status: "CREATE_COMPLETE",
-      outputs: {
-        [SANDBOX_OUTPUT]: "Ctxpipe-CtxPipeSandboxHostAutoScalingGroup-Def456",
-      },
-    }
-    const output = await verify()
-    expect(output.checks.find((c) => c.id === "target")).toMatchObject({
-      status: "fail",
-      detail: expect.stringMatching(/no output AppUrl/),
-    })
-    expect(exitCodeOf(output.checks)).toBe(1)
-    expect(output.nextSteps).toBeUndefined()
-  })
-
   it.each([
     ["UPDATE_IN_PROGRESS", /Wait until it ends/],
     ["UPDATE_ROLLBACK_COMPLETE", /doctor/],
     ["ROLLBACK_COMPLETE", /doctor/],
   ])("fails for the stack status %s", async (status, say) => {
-    world.stack = {
-      status,
-      reason: "Resource update cancelled",
-      outputs: world.stack?.outputs ?? {},
-    }
+    // Hand-written: the live stack was UPDATE_COMPLETE.
+    edit(world, "cloudformation:DescribeStacks", (a) =>
+      editXml(a, "StackStatus", status),
+    )
     const result = await check("stack.status")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain(status)
     expect(result.fix?.say).toMatch(say)
   })
 
+  it("passes CREATE_COMPLETE", async () => {
+    // Hand-written: the live stack was UPDATE_COMPLETE.
+    edit(world, "cloudformation:DescribeStacks", (a) =>
+      editXml(a, "StackStatus", "CREATE_COMPLETE"),
+    )
+    expect((await check("stack.status")).status).toBe("pass")
+  })
+
   it("gives doctor the stack, the region and the profile of the run", async () => {
-    world.stack = {
-      status: "UPDATE_ROLLBACK_COMPLETE",
-      outputs: world.stack?.outputs ?? {},
-    }
+    // Hand-written: the live stack was UPDATE_COMPLETE.
+    edit(world, "cloudformation:DescribeStacks", (a) =>
+      editXml(a, "StackStatus", "UPDATE_ROLLBACK_COMPLETE"),
+    )
     writeFileSync(
       join(home, ".aws/credentials"),
       "[keys]\naws_access_key_id = AKIAKEYS\naws_secret_access_key = x\n",
     )
     const result = await check("stack.status", {
       dir: join(home, "no-app"),
-      stackName: "Other",
+      stackName: "Ctxpipe",
       region: REGION,
       profile: "keys",
     })
     expect(result.fix?.command).toBe(
-      "npx ctxpipe@latest aws doctor --stack-name Other --region us-east-1 --profile keys",
+      "npx ctxpipe@latest aws doctor --stack-name Ctxpipe --region us-east-1 --profile keys",
     )
-  })
-
-  it("passes UPDATE_COMPLETE", async () => {
-    world.stack = {
-      status: "UPDATE_COMPLETE",
-      outputs: world.stack?.outputs ?? {},
-    }
-    expect((await check("stack.status")).status).toBe("pass")
   })
 
   it("fails when an ECS service runs fewer tasks than its desired count", async () => {
-    world.services = world.services.map((s, index) =>
-      index === 1 ? { ...s, running: 0 } : s,
+    // Hand-written: each live service ran its desired count.
+    edit(world, "ecs:DescribeServices", (a) =>
+      editJson(a, (body) => {
+        const services = body.services as { runningCount: number }[]
+        if (services[3]) services[3].runningCount = 0
+      }),
     )
     const result = await check("ecs.services")
     expect(result.status).toBe("fail")
-    expect(result.detail).toMatch(/workerService\S* runs 0 of 1 tasks/)
+    expect(result.detail).toMatch(/WorkerService\S* runs 0 of 1 tasks/)
     expect(result.fix?.command).toMatch(/^aws ecs describe-services --cluster /)
     expect(result.fix?.command).toMatch(/--region us-east-1$/)
   })
 
   it("fails while an ECS rollout runs", async () => {
-    world.services = world.services.map((s, index) =>
-      index === 0 ? { ...s, deployments: 2 } : s,
+    // Hand-written: no live rollout ran.
+    edit(world, "ecs:DescribeServices", (a) =>
+      editJson(a, (body) => {
+        const service = (body.services as { deployments: unknown[] }[])[0]
+        if (service) service.deployments.push(service.deployments[0])
+      }),
     )
     const result = await check("ecs.services")
     expect(result.status).toBe("fail")
@@ -313,7 +326,13 @@ describe("ctxpipe aws verify", () => {
   })
 
   it("fails a denied read call, with no next steps", async () => {
-    world.denied = ["ecs:DescribeServices"]
+    // Hand-written: the live session could read.
+    edit(world, "ecs:DescribeServices", () =>
+      jsonError(
+        "AccessDeniedException",
+        "not authorized: ecs:DescribeServices",
+      ),
+    )
     const output = await verify()
     expect(output.checks.find((c) => c.id === "ecs.services")).toMatchObject({
       status: "fail",
@@ -324,76 +343,145 @@ describe("ctxpipe aws verify", () => {
   })
 
   it("fails when the knowledge store host is not in service and healthy", async () => {
-    world.knowledge.instances = [
-      { id: "i-0new", state: "Pending", health: "Healthy", ip: "10.0.2.30" },
-    ]
+    // Hand-written: the live host was in service and healthy.
+    edit(
+      world,
+      "autoscaling:DescribeAutoScalingGroups",
+      (a) =>
+        withInstances(a, [
+          { id: "i-0new", state: "Pending", health: "Healthy" },
+        ]),
+      "KnowledgeStore",
+    )
     const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("i-0new Pending Healthy")
     expect(result.fix?.command).toMatch(/describe-scaling-activities/)
 
-    world.knowledge.instances = [
-      {
-        id: "i-0new",
-        state: "InService",
-        health: "Unhealthy",
-        ip: "10.0.2.30",
-      },
-    ]
+    world.edits = []
+    edit(
+      world,
+      "autoscaling:DescribeAutoScalingGroups",
+      (a) =>
+        withInstances(a, [
+          { id: KNOWLEDGE.instance, state: "InService", health: "Unhealthy" },
+        ]),
+      "KnowledgeStore",
+    )
     expect((await check("knowledge.store")).status).toBe("fail")
   })
 
-  it("fails a replacement host that is in service but has not passed its readiness probe", async () => {
-    // The Cloud Map name still has the address of the old host.
-    world.knowledge.instances = [
-      { id: "i-0new", state: "InService", health: "Healthy", ip: "10.0.2.30" },
-    ]
+  it("fails while a replacement runs, also when the old host is still registered", async () => {
+    // Hand-written: no live replacement ran.
+    edit(
+      world,
+      "autoscaling:DescribeAutoScalingGroups",
+      (a) =>
+        withInstances(a, [
+          { id: KNOWLEDGE.instance, state: "InService", health: "Healthy" },
+          { id: "i-0new", state: "InService", health: "Healthy" },
+        ]),
+      "KnowledgeStore",
+    )
     const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
-    expect(result.detail).toMatch(
-      /i-0new is in service, but it has not reported ready: the Cloud Map name has 10\.0\.2\.20, and the instance has 10\.0\.2\.30/,
+    expect(result.detail).toContain(
+      `does not have one instance that is in service and healthy: ${KNOWLEDGE.instance} InService Healthy, i-0new InService Healthy`,
+    )
+  })
+
+  it("fails a replacement host that is in service but has not passed its readiness probe", async () => {
+    // Hand-written: the Cloud Map name still has the address of the old host.
+    edit(
+      world,
+      "autoscaling:DescribeAutoScalingGroups",
+      (a) =>
+        withInstances(a, [
+          { id: "i-0new", state: "InService", health: "Healthy" },
+        ]),
+      "KnowledgeStore",
+    )
+    edit(
+      world,
+      "ssm:DescribeInstanceInformation",
+      (a) =>
+        editJson(a, (body) => {
+          body.InstanceInformationList = [
+            { InstanceId: "i-0new", IPAddress: "10.0.9.90" },
+          ]
+        }),
+      "i-0new",
+    )
+    const result = await check("knowledge.store")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toBe(
+      `The knowledge store i-0new is in service, but it has not reported ready: the Cloud Map name has ${KNOWLEDGE.ip}, and the instance has 10.0.9.90.`,
     )
     expect(result.fix?.wait).toBe("about 10 minutes")
   })
 
-  it("fails while a replacement runs, also when the old host is still registered", async () => {
-    world.knowledge.instances = [
-      ...world.knowledge.instances,
-      { id: "i-0new", state: "InService", health: "Healthy", ip: "10.0.2.30" },
-    ]
-    const result = await check("knowledge.store")
-    expect(result.status).toBe("fail")
-    expect(result.detail).toContain(
-      "does not have one instance that is in service and healthy: i-0knowledge InService Healthy, i-0new InService Healthy",
-    )
-  })
-
   it("fails a host that never registered its Cloud Map name", async () => {
-    world.sandbox.registered = undefined
+    // Hand-written: each live host was registered.
+    edit(world, "servicediscovery:ListInstances", (a) =>
+      editJson(a, (body) => {
+        body.Instances = []
+      }),
+    )
     const result = await check("sandbox.host")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("the Cloud Map name has no address")
   })
 
   it("fails a host that Systems Manager does not know yet", async () => {
-    world.sandbox.instances = [
-      { id: "i-0sandbox", state: "InService", health: "Healthy" },
-    ]
+    // Hand-written: SSM knew each live host.
+    edit(
+      world,
+      "ssm:DescribeInstanceInformation",
+      (a) =>
+        editJson(a, (body) => {
+          body.InstanceInformationList = []
+        }),
+      SANDBOX.instance,
+    )
     const result = await check("sandbox.host")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("no address in Systems Manager yet")
   })
 
   it("skips the sandbox host when the stack has none", async () => {
-    delete world.stack?.outputs[SANDBOX_OUTPUT]
+    // Hand-written: the live stack had a sandbox host.
+    edit(world, "cloudformation:DescribeStacks", (a) =>
+      dropOutput(a, SANDBOX_OUTPUT),
+    )
     expect((await check("sandbox.host")).status).toBe("skip")
   })
 
-  it("asks the person to click the SES link while the admin identity is pending", async () => {
-    world.identities = { [ADMIN]: "PENDING" }
+  it("fails when a complete stack has no origin for the target checks", async () => {
+    // Hand-written: the live stack had the output AppUrl.
+    edit(world, "cloudformation:DescribeStacks", (a) =>
+      dropOutput(a, APP_URL_OUTPUT),
+    )
     const output = await verify()
-    const result = output.checks.find((c) => c.id === "ses.admin")
-    expect(result).toMatchObject({
+    expect(output.checks.find((c) => c.id === "target")).toMatchObject({
+      status: "fail",
+      detail: expect.stringMatching(/no output AppUrl/),
+    })
+    expect(exitCodeOf(output.checks)).toBe(1)
+    expect(output.nextSteps).toBeUndefined()
+  })
+
+  it("asks the person to click the SES link while the admin identity is pending", async () => {
+    // The domain is no identity (recorded). Hand-written: the live address
+    // identity was verified, not pending.
+    server.use(...awsHandlers(world, "none"))
+    edit(world, `email:GetEmailIdentity ${ADMIN}`, () =>
+      editJson(VERIFIED_IDENTITY, (body) => {
+        body.VerificationStatus = "PENDING"
+        body.VerifiedForSendingStatus = false
+      }),
+    )
+    const output = await verify()
+    expect(output.checks.find((c) => c.id === "ses.admin")).toMatchObject({
       status: "needs_person",
       fix: {
         command: `aws ses verify-email-identity --email-address ${ADMIN} --region us-east-1`,
@@ -404,15 +492,8 @@ describe("ctxpipe aws verify", () => {
     expect(output.nextSteps).toHaveLength(2)
   })
 
-  it("passes when the domain of the admin address is a verified identity", async () => {
-    world.identities = { "person.test": "SUCCESS" }
-    const result = await check("ses.admin")
-    expect(result.status).toBe("pass")
-    expect(result.detail).toContain("person.test")
-  })
-
   it("fails when the admin address is no SES identity, with the command that makes it", async () => {
-    world.identities = {}
+    server.use(...awsHandlers(world, "none"))
     const result = await check("ses.admin")
     expect(result.status).toBe("fail")
     expect(result.fix?.command).toBe(
@@ -420,10 +501,28 @@ describe("ctxpipe aws verify", () => {
     )
   })
 
+  it("passes when the domain of the admin address is a verified identity", async () => {
+    server.use(...awsHandlers(world, "none"))
+    // Hand-written: no live domain identity of the admin address.
+    edit(world, "email:GetEmailIdentity person.test", () =>
+      editJson(VERIFIED_IDENTITY, (body) => {
+        body.IdentityType = "DOMAIN"
+      }),
+    )
+    const result = await check("ses.admin")
+    expect(result.status).toBe("pass")
+    expect(result.detail).toContain("person.test")
+  })
+
   it("skips the SES identity with production access", async () => {
-    world.ses.production = true
+    // Hand-written: the live account was in the SES sandbox.
+    edit(world, "email:GetAccount", (a) =>
+      editJson(a, (body) => {
+        body.ProductionAccessEnabled = true
+      }),
+    )
     expect((await check("ses.admin")).status).toBe("skip")
-    expect(world.calls).not.toContain("sesv2:GetEmailIdentity")
+    expect(world.calls).not.toContain(`email:GetEmailIdentity ${ADMIN}`)
   })
 
   it("fails, with no next steps, when a target check fails", async () => {
