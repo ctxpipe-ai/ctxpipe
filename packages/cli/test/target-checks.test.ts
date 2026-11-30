@@ -222,6 +222,44 @@ describe("runTargetChecks", () => {
     })
   })
 
+  it.each([
+    ["tools/call", {}, "list_workspaces gave no content array"],
+    ["tools/call", null, "tools/call gave no result object"],
+    [
+      "tools/list",
+      { tools: "list_workspaces" },
+      "tools/list gave no tools array",
+    ],
+    ["initialize", { capabilities: {} }, "initialize gave no protocolVersion"],
+  ])(
+    "fails the MCP read when %s gives a malformed result",
+    async (method, result, detail) => {
+      server.use(
+        http.post(`${origin}/mcp`, async ({ request }) => {
+          const message = (await request.clone().json()) as {
+            id?: number
+            method: string
+          }
+          if (message.method !== method || !request.headers.get("x-api-key"))
+            return undefined
+          return HttpResponse.json(
+            { jsonrpc: "2.0", id: message.id, result },
+            { headers: { "mcp-session-id": "session-1" } },
+          )
+        }),
+        mcpHandler,
+      )
+
+      const results = byId(await runTargetChecks({ baseUrl: origin, apiKey }))
+
+      expect(results["target.mcp_read"]).toEqual({
+        id: "target.mcp_read",
+        status: "fail",
+        detail,
+      })
+    },
+  )
+
   it("sends the headers of the options only to the origin, and follows no redirect", async () => {
     const other = "https://auth.other.test"
     const redirected: string[] = []

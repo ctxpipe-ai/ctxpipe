@@ -33,6 +33,8 @@ export async function validateTargetSecrets(env: Env): Promise<CheckResult[]> {
   ]
 }
 
+// Not the wrapper of ctxpipe/checks: the backend image runs these checks and
+// has no `ctxpipe` package, so this file imports only its type.
 async function check(
   id: string,
   fn: () => Promise<string>,

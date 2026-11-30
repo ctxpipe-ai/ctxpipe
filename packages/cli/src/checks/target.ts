@@ -102,23 +102,38 @@ const isHttpsUrl = (value: unknown): value is string => {
   }
 }
 
-/** The JSON-RPC message of `id` in a JSON or a `text/event-stream` body. */
-async function rpcMessage(
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+
+/**
+ * The `result` object of the JSON-RPC message `id` in a JSON or a
+ * `text/event-stream` body. It throws for an error message, or when the
+ * message or its result is missing.
+ */
+async function rpcResult(
   response: Response,
   id: number,
-): Promise<{ result?: Record<string, unknown>; error?: { message?: string } }> {
+  method: string,
+): Promise<Record<string, unknown>> {
   const text = await response.text()
-  const messages = (response.headers.get("content-type") ?? "").includes(
-    "text/event-stream",
-  )
+  const messages: unknown[] = (
+    response.headers.get("content-type") ?? ""
+  ).includes("text/event-stream")
     ? text
         .split("\n")
         .filter((line) => line.startsWith("data:"))
-        .map((line) => JSON.parse(line.slice(5)) as { id?: unknown })
-    : [JSON.parse(text) as { id?: unknown }]
-  const message = messages.find((candidate) => candidate.id === id)
-  assertCheck(message, `the answer has no JSON-RPC message ${id}`)
-  return message as Awaited<ReturnType<typeof rpcMessage>>
+        .map((line) => JSON.parse(line.slice(5)))
+    : [JSON.parse(text)]
+  const message = messages.find(
+    (candidate) => isObject(candidate) && candidate.id === id,
+  )
+  assertCheck(isObject(message), `${method} gave no JSON-RPC message ${id}`)
+  if (isObject(message.error))
+    throw new CheckFailure(
+      `${method} gave an error: ${String(message.error.message)}`,
+    )
+  assertCheck(isObject(message.result), `${method} gave no result object`)
+  return message.result
 }
 
 /**
@@ -130,18 +145,23 @@ async function rpcMessage(
 export async function runTargetChecks(
   options: TargetCheckOptions,
 ): Promise<CheckResult[]> {
-  const target = new URL(options.baseUrl)
-  if (
-    target.protocol !== "https:" &&
-    !(target.protocol === "http:" && isLoopback(target.hostname))
-  )
+  const base = new URL(options.baseUrl).origin
+  if (!isHttpsUrl(base))
     throw new Error(
-      `Give an https:// origin (http:// only on a loopback host), not ${target.origin}`,
+      `Give an https:// origin (http:// only on a loopback host), not ${base}`,
     )
-  const base = target.origin
   const metadataPath = "/.well-known/oauth-protected-resource/mcp"
   const protocolVersion = "2025-06-18"
-  const clientInfo = { name: "ctxpipe-target-checks", version: "1" }
+  const initialize = {
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {
+      protocolVersion,
+      capabilities: {},
+      clientInfo: { name: "ctxpipe-target-checks", version: "1" },
+    },
+  }
   const setAuthBaseUrl = {
     say: `Set AUTH_BASE_URL of the backend to ${base}, then deploy again.`,
   }
@@ -252,7 +272,11 @@ export async function runTargetChecks(
         response.status === 200,
         `the authorization server metadata gave ${response.status}`,
       )
-      const body = (await response.json()) as Record<string, unknown>
+      const body: unknown = await response.json()
+      assertCheck(
+        isObject(body),
+        "the authorization server metadata is not a JSON object",
+      )
       assertCheck(
         body.issuer === authorizationServer,
         `the issuer is ${String(body.issuer)}, not ${authorizationServer}`,
@@ -271,12 +295,7 @@ export async function runTargetChecks(
   )
   results.push(
     await check("target.mcp_challenge", async () => {
-      const response = await mcpPost({
-        jsonrpc: "2.0",
-        id: 1,
-        method: "initialize",
-        params: { protocolVersion, capabilities: {}, clientInfo },
-      })
+      const response = await mcpPost(initialize)
       assertCheck(
         response.status === 401,
         `POST /mcp without a token gave ${response.status}, not 401`,
@@ -316,30 +335,20 @@ export async function runTargetChecks(
   results.push(
     await check("target.mcp_read", async () => {
       const auth = { "x-api-key": apiKey }
-      const initialize = await mcpPost(
-        {
-          jsonrpc: "2.0",
-          id: 1,
-          method: "initialize",
-          params: { protocolVersion, capabilities: {}, clientInfo },
-        },
-        auth,
-      )
+      const opened = await mcpPost(initialize, auth)
       assertCheck(
-        initialize.ok,
-        `initialize with the API key gave ${initialize.status}`,
+        opened.ok,
+        `initialize with the API key gave ${opened.status}`,
       )
-      const init = await rpcMessage(initialize, 1)
+      const init = await rpcResult(opened, 1, "initialize")
       assertCheck(
-        init.result,
-        `initialize gave an error: ${init.error?.message ?? "no result"}`,
+        typeof init.protocolVersion === "string",
+        "initialize gave no protocolVersion",
       )
-      const session = initialize.headers.get("mcp-session-id")
+      const session = opened.headers.get("mcp-session-id")
       const headers = {
         ...auth,
-        "mcp-protocol-version": String(
-          init.result.protocolVersion ?? protocolVersion,
-        ),
+        "mcp-protocol-version": init.protocolVersion,
         ...(session ? { "mcp-session-id": session } : {}),
       }
       const initialized = await mcpPost(
@@ -356,17 +365,13 @@ export async function runTargetChecks(
           headers,
         )
         assertCheck(response.ok, `${method} gave ${response.status}`)
-        const message = await rpcMessage(response, id)
-        assertCheck(
-          message.result,
-          `${method} gave an error: ${message.error?.message ?? "no result"}`,
-        )
-        return message.result
+        return rpcResult(response, id, method)
       }
       const list = await call(2, "tools/list", {})
-      const names = Array.isArray(list.tools)
-        ? list.tools.map((tool: { name?: unknown }) => String(tool.name))
-        : []
+      assertCheck(Array.isArray(list.tools), "tools/list gave no tools array")
+      const names = list.tools.map((tool) =>
+        isObject(tool) ? String(tool.name) : "",
+      )
       assertCheck(
         names.includes("list_workspaces"),
         `tools/list has no list_workspaces (${names.join(", ")})`,
@@ -376,7 +381,11 @@ export async function runTargetChecks(
         name: "list_workspaces",
         arguments: {},
       })
-      assertCheck(!result.isError, "list_workspaces gave an error")
+      assertCheck(result.isError !== true, "list_workspaces gave an error")
+      assertCheck(
+        Array.isArray(result.content),
+        "list_workspaces gave no content array",
+      )
       return `${names.length} tools; list_workspaces answered`
     }),
   )

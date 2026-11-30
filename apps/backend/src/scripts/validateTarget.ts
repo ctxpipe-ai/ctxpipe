@@ -3,9 +3,9 @@
  * `ctxpipe/checks` (packages/cli/src/checks/target.ts): the status, the UI,
  * the OAuth metadata of the origin, the authorization server, the MCP
  * challenge, the OpenAPI spec and an MCP read with an API key of a test
- * organization. The checks change no customer row. The only database write is the request counter of the test
- * API key (Better Auth). It prints the results as JSON and exits with 1 when
- * a check fails.
+ * organization. The checks change no customer row. The only database write
+ * is the request counter of the test API key (Better Auth). It prints the
+ * results as JSON and exits with 1 when a check fails.
  *
  *   bun run src/scripts/validateTarget.ts https://<host> [--no-mcp-read]
  *
@@ -15,8 +15,8 @@
  * loopback.
  *
  * Environment: VALIDATE_API_KEY (a personal API key of a test organization).
- * Without it, the script stops before the first request. Give --no-mcp-read to skip that
- * check, for example on an empty database. Optional: CF_ACCESS_CLIENT_ID and
+ * Without it, the script stops before the first request. Give --no-mcp-read
+ * to skip that check, for example on an empty database. Optional: CF_ACCESS_CLIENT_ID and
  * CF_ACCESS_CLIENT_SECRET (the Cloudflare Access service token of an
  * internal host name).
  *

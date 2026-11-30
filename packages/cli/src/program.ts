@@ -213,9 +213,10 @@ This command runs the target checks of the origin of --url: /.status, the UI,
 the OAuth protected-resource and authorization-server metadata, the
 unauthenticated Bearer challenge of /mcp, and the OpenAPI spec. If
 CTXPIPE_API_KEY is set in this process, it also reads through MCP with
-x-api-key (tools/list and a list_workspaces call). It does not run browser
-OAuth or test STDIO servers. Without CTXPIPE_API_KEY, a successful result
-means the endpoint is ready for OAuth, not that authenticated tools work.
+x-api-key (tools/list and a list_workspaces call).
+It does not run browser OAuth or test STDIO servers. Without CTXPIPE_API_KEY,
+a successful result means the endpoint is ready for OAuth, not that
+authenticated tools work.
 `,
     )
     .action(async (rawOpts: Record<string, unknown>) => {

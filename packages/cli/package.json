@@ -23,16 +23,14 @@
   ],
   "type": "module",
   "exports": {
-    "./checks": "./src/checks/target.ts",
-    "./package.json": "./package.json"
+    "./checks": "./src/checks/target.ts"
   },
   "publishConfig": {
     "exports": {
       "./checks": {
         "types": "./dist/checks/target.d.ts",
         "default": "./dist/checks/target.js"
-      },
-      "./package.json": "./package.json"
+      }
     },
     "access": "public"
   },
