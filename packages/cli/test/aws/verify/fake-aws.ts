@@ -107,6 +107,24 @@ export function deployedWorld(): World {
   }
 }
 
+/**
+ * The service and the operation of an AWS request, from its X-Amz-Target,
+ * its Action or its REST path, for example `ecs:DescribeServices`. The
+ * recorder of the answers (record-answers.ts) uses it too.
+ */
+export function awsCall(request: Request, body: string): string {
+  const url = new URL(request.url)
+  const service = url.hostname.split(".")[0] ?? url.hostname
+  const operation = request.headers.get("x-amz-target")?.split(".").pop()
+  if (operation) return `${service}:${operation}`
+  const action = new URLSearchParams(body).get("Action")
+  if (action) return `${service}:${action}`
+  if (url.pathname === "/v2/email/account") return `${service}:GetAccount`
+  if (url.pathname.startsWith("/v2/email/identities/"))
+    return `${service}:GetEmailIdentity ${decodeURIComponent(url.pathname.split("/").pop() ?? "")}`
+  return `${service}:${request.method} ${url.pathname}`
+}
+
 const member = (fields: string) => `<member>${fields}</member>`
 
 const denied = (operation: string) =>
