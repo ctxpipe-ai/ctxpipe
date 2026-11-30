@@ -297,7 +297,7 @@ export async function searchCodeText(
   // is exact text.
   const text = zoektLiteralQuery(
     input.mode === "literal"
-      ? input.query.replace(/[\.+*?()|[\]{}^$]/g, "\$&")
+      ? input.query.replace(/[\\.+*?()|[\]{}^$]/g, "\\$&")
       : input.query,
   )
   let found: Awaited<ReturnType<typeof codeSearch>> = []
