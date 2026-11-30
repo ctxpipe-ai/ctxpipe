@@ -20,7 +20,7 @@ The check `cargo:test:packages/scip-diff/Cargo.toml` runs `cargo fmt --check`, `
 Each option is opt-in. Without an option, the output stays the same as the output of the first version of the tool.
 
 - `--source-root <dir>`: the checkout of the reference. The sample shows the source line of each difference.
-- `--columns characters`: changes the columns of both indexes to characters with the source text. A document that declares no position encoding has UTF-16 columns. Use it when the two indexers write different column units (scip-python writes UTF-16, pyrefly UTF-32). It needs `--source-root`.
+- `--characters`: changes the columns of both indexes to characters with the source text. A document that declares no position encoding has UTF-16 columns. Use it when the two indexers write different column units (scip-python writes UTF-16, pyrefly UTF-32). It needs `--source-root`. A source file that the tool cannot read stops the run with an error.
 - `--fallback-locals`: counts the fallback locals of each index (a `local N` with no definition in its document). It also gives the "named" counts, without the fallback locals of the reference, for all occurrences and by role. The sample then takes only keys where the reference names a symbol.
 - `--causes python`: the cause classes of Python symbols (nested function, doubled name, and others). The default is `--causes typescript`.
 

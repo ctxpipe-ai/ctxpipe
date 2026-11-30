@@ -1,7 +1,7 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
 //! Usage: `scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]
-//! [--columns written|characters] [--fallback-locals] [--causes typescript|python]`
+//! [--characters] [--fallback-locals] [--causes typescript|python]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has
@@ -10,10 +10,10 @@
 //!
 //! The options:
 //!
-//! - `--columns characters` changes the columns of both indexes to characters
-//!   with the source text under `--source-root`. A document declares its
-//!   column unit; a document that declares none has UTF-16 columns (pyright
-//!   and scip-python). The default `written` keeps the columns as written.
+//! - `--characters` changes the columns of both indexes to characters with
+//!   the source text under `--source-root`. A document declares its column
+//!   unit; a document that declares none has UTF-16 columns (pyright and
+//!   scip-python). Without it, the columns stay as written.
 //! - `--fallback-locals` counts the fallback locals of each index: a `local N`
 //!   with no definition in its document. It also gives the counts of the
 //!   "named" occurrences, without the fallback locals of the reference, and
@@ -91,38 +91,44 @@ fn is_fallback_local(symbol: &str) -> bool {
     symbol.starts_with("local ")
 }
 
+/// Reads the lines of a source file.
+fn read_lines(root: &Path, path: &str) -> Result<Vec<String>> {
+    let text = fs::read_to_string(root.join(path))
+        .with_context(|| format!("read the source text of {path}"))?;
+    Ok(text.lines().map(str::to_owned).collect())
+}
+
+/// The range in its 3-element form when it is on one line.
+fn single_line(range: Vec<i32>) -> Vec<i32> {
+    if range.len() == 4 && range[0] == range[2] {
+        vec![range[0], range[1], range[3]]
+    } else {
+        range
+    }
+}
+
 /// Reads the occurrences of an index. With `characters`, the columns change
-/// to characters with the source text under `root`.
-fn load(index: &Index, characters: Option<&Path>) -> Loaded {
+/// to characters with the source text under that root.
+fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
     let mut occurrences: HashMap<Key, BTreeSet<String>> = HashMap::new();
     let mut total = 0;
     let mut fallback_locals = 0;
     for document in &index.documents {
         let unit = unit_of(document);
-        let text: Vec<String> = match characters {
-            Some(root) if unit != Unit::Utf32 => {
-                fs::read_to_string(root.join(&document.relative_path))
-                    .unwrap_or_default()
-                    .lines()
-                    .map(str::to_owned)
-                    .collect()
-            }
+        let text = match characters {
+            Some(root) if unit != Unit::Utf32 => read_lines(root, &document.relative_path)?,
             _ => Vec::new(),
         };
-        let fix = |range: &[i32]| -> Vec<i32> {
+        // The range with its columns in characters when `characters` is set,
+        // else the range as written.
+        let in_characters = |range: &[i32]| -> Vec<i32> {
             let mut range = range.to_vec();
-            if range.len() == 4 && range[0] == range[2] {
-                range = vec![range[0], range[1], range[3]];
-            }
-            if characters.is_some() {
+            if characters.is_some() && (range.len() == 3 || range.len() == 4) {
                 let line = |n: i32| text.get(n as usize).map(String::as_str).unwrap_or("");
-                if range.len() == 3 {
-                    range[1] = to_chars(line(range[0]), unit, range[1]);
-                    range[2] = to_chars(line(range[0]), unit, range[2]);
-                } else if range.len() == 4 {
-                    range[1] = to_chars(line(range[0]), unit, range[1]);
-                    range[3] = to_chars(line(range[2]), unit, range[3]);
-                }
+                let end_line = if range.len() == 4 { range[2] } else { range[0] };
+                let last = range.len() - 1;
+                range[1] = to_chars(line(range[0]), unit, range[1]);
+                range[last] = to_chars(line(end_line), unit, range[last]);
             }
             range
         };
@@ -133,7 +139,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Loaded {
             if occurrence.symbol.starts_with("local ") && occurrence.symbol_roles & 1 == 1 {
                 locals
                     .entry(occurrence.symbol.as_str())
-                    .or_insert_with(|| format!("local@{:?}", fix(&occurrence.range)));
+                    .or_insert_with(|| format!("local@{:?}", in_characters(&occurrence.range)));
             }
         }
         for occurrence in &document.occurrences {
@@ -145,19 +151,20 @@ fn load(index: &Index, characters: Option<&Path>) -> Loaded {
             if is_fallback_local(&symbol) {
                 fallback_locals += 1;
             }
+            let range = single_line(in_characters(&occurrence.range));
             let role = occurrence.symbol_roles & 1;
             occurrences
-                .entry((document.relative_path.clone(), fix(&occurrence.range), role))
+                .entry((document.relative_path.clone(), range, role))
                 .or_default()
                 .insert(symbol);
         }
     }
-    Loaded {
+    Ok(Loaded {
         occurrences,
         documents: index.documents.len(),
         total,
         fallback_locals,
-    }
+    })
 }
 
 #[derive(Default, Debug, PartialEq)]
@@ -267,22 +274,25 @@ fn parse_options(flags: &[String]) -> Result<Options> {
     };
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
-        if flag == "--fallback-locals" {
-            options.fallback_locals = true;
-            continue;
-        }
-        let value = rest.next().context("flag needs a value")?;
-        match (flag.as_str(), value.as_str()) {
-            ("--source-root", _) => options.source_root = Some(PathBuf::from(value)),
-            ("--columns", "written") => options.characters = false,
-            ("--columns", "characters") => options.characters = true,
-            ("--causes", "typescript") => options.causes = Causes::TypeScript,
-            ("--causes", "python") => options.causes = Causes::Python,
-            _ => anyhow::bail!("unknown flag {flag} {value}"),
+        match flag.as_str() {
+            "--characters" => options.characters = true,
+            "--fallback-locals" => options.fallback_locals = true,
+            "--source-root" => {
+                let value = rest.next().context("--source-root needs a value")?;
+                options.source_root = Some(PathBuf::from(value));
+            }
+            "--causes" => {
+                options.causes = match rest.next().map(String::as_str) {
+                    Some("typescript") => Causes::TypeScript,
+                    Some("python") => Causes::Python,
+                    other => anyhow::bail!("--causes needs typescript or python, not {other:?}"),
+                }
+            }
+            _ => anyhow::bail!("unknown flag {flag}"),
         }
     }
     if options.characters && options.source_root.is_none() {
-        anyhow::bail!("--columns characters needs --source-root");
+        anyhow::bail!("--characters needs --source-root");
     }
     Ok(options)
 }
@@ -300,7 +310,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         anyhow::bail!(
-            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--columns written|characters] [--fallback-locals] [--causes typescript|python]"
+            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python]"
         );
     }
     let options = parse_options(&args[2..])?;
@@ -308,8 +318,8 @@ fn main() -> Result<()> {
         .source_root
         .as_deref()
         .filter(|_| options.characters);
-    let reference = load(&read_index(&args[0])?, characters);
-    let candidate = load(&read_index(&args[1])?, characters);
+    let reference = load(&read_index(&args[0])?, characters)?;
+    let candidate = load(&read_index(&args[1])?, characters)?;
     let Comparison {
         all: counts,
         by_role,
@@ -430,13 +440,9 @@ fn main() -> Result<()> {
         } = differences.swap_remove(index);
         println!("\n[{kind}] {path} {range:?} role={role}");
         if let Some(root) = &options.source_root {
-            let text = lines.entry(path.clone()).or_insert_with(|| {
-                fs::read_to_string(root.join(&path))
-                    .unwrap_or_default()
-                    .lines()
-                    .map(str::to_owned)
-                    .collect()
-            });
+            let text = lines
+                .entry(path.clone())
+                .or_insert_with(|| read_lines(root, &path).unwrap_or_default());
             if let Some(line) = text.get(range[0] as usize) {
                 println!("  | {}", line.trim());
             }
@@ -537,7 +543,7 @@ fn typescript_cause(a: &str, b: &str) -> &'static str {
 
 /// The package part (`scip-python python <name> <version> `) and the
 /// descriptors of a Python symbol.
-fn split(symbol: &str) -> (&str, &str) {
+fn split_package(symbol: &str) -> (&str, &str) {
     let descriptors = symbol.splitn(5, ' ').nth(4).unwrap_or("");
     (&symbol[..symbol.len() - descriptors.len()], descriptors)
 }
@@ -577,8 +583,8 @@ fn python_cause(a: &str, b: &str) -> &'static str {
         ("local", _) => "local -> global",
         (_, "local") => "global -> local",
         _ => {
-            let (pa, da) = split(a);
-            let (pb, db) = split(b);
+            let (pa, da) = split_package(a);
+            let (pb, db) = split_package(b);
             let module = |d: &str| d.split('/').next().unwrap_or("").to_owned();
             fn name(d: &str) -> Option<&str> {
                 d.rsplit(['/', '#', '.']).find(|x| !x.is_empty())
@@ -657,21 +663,24 @@ mod tests {
                 ],
             ),
             None,
-        );
+        )
+        .unwrap();
         let candidate = load(
             &index(
                 "a.py",
                 UTF32,
                 vec![
-                    occurrence(&[0, 0, 0, 1], "local 4", 1),
+                    occurrence(&[0, 0, 1], "local 4", 1),
                     occurrence(&[1, 0, 1], "local 4", 0),
                     occurrence(&[2, 0, 3], "scip-python python p 1 `a`/h().", 0),
-                    occurrence(&[4, 0, 3], "scip-python python p 1 `a`/f().", 0),
+                    // A one-line range in its 4-element form.
+                    occurrence(&[4, 0, 4, 3], "scip-python python p 1 `a`/f().", 0),
                     occurrence(&[6, 0, 3], "scip-python python p 1 `a`/k().", 0),
                 ],
             ),
             None,
-        );
+        )
+        .unwrap();
         assert_eq!(reference.fallback_locals, 2);
         assert_eq!(candidate.fallback_locals, 0);
         let comparison = compare(&reference, &candidate);
@@ -701,14 +710,18 @@ mod tests {
             vec![occurrence(&[0, 10, 11], symbol, 1)],
         );
         let utf32 = index("a.py", UTF32, vec![occurrence(&[0, 9, 10], symbol, 1)]);
-        let as_written = compare(&load(&utf16, None), &load(&utf32, None));
+        let as_written = compare(&load(&utf16, None).unwrap(), &load(&utf32, None).unwrap());
         let as_characters = compare(
-            &load(&utf16, Some(root.as_path())),
-            &load(&utf32, Some(root.as_path())),
+            &load(&utf16, Some(root.as_path())).unwrap(),
+            &load(&utf32, Some(root.as_path())).unwrap(),
         );
+        // A document with no source text is an error, not a silent mismatch.
+        let missing = index("b.py", UNSPECIFIED, vec![occurrence(&[0, 0, 1], symbol, 1)]);
+        let error = load(&missing, Some(root.as_path())).err().unwrap();
         fs::remove_dir_all(&root).unwrap();
         assert_eq!(as_written.all.same, 0);
         assert_eq!(as_characters.all.same, 1);
+        assert!(error.to_string().contains("b.py"));
     }
 
     #[test]
@@ -741,12 +754,12 @@ mod tests {
         assert!(!defaults.characters && !defaults.fallback_locals);
         assert!(defaults.causes == Causes::TypeScript);
         let python = parse_options(&flags(
-            "--source-root /tmp --columns characters --fallback-locals --causes python",
+            "--source-root /tmp --characters --fallback-locals --causes python",
         ))
         .unwrap();
         assert!(python.characters && python.fallback_locals);
         assert!(python.causes == Causes::Python);
-        assert!(parse_options(&flags("--columns characters")).is_err());
+        assert!(parse_options(&flags("--characters")).is_err());
         assert!(parse_options(&flags("--causes go")).is_err());
     }
 }
