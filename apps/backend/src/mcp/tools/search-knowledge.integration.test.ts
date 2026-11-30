@@ -153,6 +153,49 @@ describe("search_knowledge through the MCP client", () => {
       ],
     })
   })
+  it("adds the start of the unit to a snippet whose chunk is a short comment", async () => {
+    // Each section is a chunk. The query matches only the short comment.
+    await seedKnowledgeUnits(seed.orgId, sha, [
+      {
+        id: "unit_issue",
+        workspaceId,
+        path: "github/issues/acme/app/12.md",
+        title: "Fix the avatar editor",
+        kind: "Issue",
+        source: "github",
+        updatedAt: "2026-01-12T00:00:00Z",
+        body: [
+          "# Fix the avatar editor",
+          "",
+          "<!-- Issue description -->",
+          "",
+          "The editor does not show the current avatar, and it has no clear button.",
+          "",
+          "## Comments",
+          "",
+          "### 2026-01-13 · person-1",
+          "",
+          "@person-2 quokka claim",
+        ].join("\n"),
+      },
+    ])
+    const result = await call({ workspaces: ["handbook"], query: "quokka" })
+    const hit = (
+      result.structuredContent as { hits: { ref: string; snippet: string }[] }
+    ).hits.find(({ ref }) => ref === "github/issues/acme/app/12.md")
+    expect(hit?.snippet).toContain("quokka claim")
+    expect(hit?.snippet).toContain(
+      "Start of the unit:\n# Fix the avatar editor\nThe editor does not show the current avatar, and it has no clear button.",
+    )
+    expect(hit?.snippet).not.toContain("Issue description")
+    expect(hit?.snippet.length).toBeLessThanOrEqual(600)
+  })
+  it("keeps a snippet that holds the start of the unit already", async () => {
+    const result = await call({ workspaces: ["handbook"] })
+    const [hit] = (result.structuredContent as { hits: { snippet: string }[] })
+      .hits
+    expect(hit?.snippet).not.toContain("Start of the unit")
+  })
   it("serves the active SHA for a unit that the last partial hydrate did not write", async () => {
     // A partial hydrate moved the active projection and kept the row, so the
     // row still holds the older SHA.

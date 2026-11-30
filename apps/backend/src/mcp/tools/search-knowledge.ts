@@ -25,6 +25,7 @@ import {
 } from "../framework/schemas.js"
 import { McpToolError } from "../framework/tool-errors.js"
 import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
+import { readFileByRef } from "./read-file.js"
 
 /** Workspaces one call searches when it names none (ADR-051 §4). */
 const MAX_DEFAULT_WORKSPACES = 8
@@ -206,6 +207,67 @@ function noRelevantMatch(input: {
   if (!input.scoresAreAnswerProbabilities || top >= cutoff) return undefined
   // Rounded down, so that the score in the text is under the cutoff too.
   return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100 + 1e-9) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
+}
+
+/**
+ * The text of a chunk without its heading path, its heading lines and its
+ * images: the words that a reader of the snippet gets.
+ */
+function chunkWords(text: string): string {
+  return text
+    .replace(/^[^\n]*\n\n/, "")
+    .replace(/^#+ .*$/gm, "")
+    .replace(/<img[^>]*>|!\[[^\]]*\]\([^)]*\)|<!--[\s\S]*?-->/g, "")
+    .trim()
+}
+
+/**
+ * The start of a unit body up to its first section: the title and the
+ * description of an issue, a pull request or a thread.
+ */
+function unitLead(content: string): string {
+  const lead: string[] = []
+  for (const line of content.replace(/<!--[\s\S]*?-->/g, "").split("\n")) {
+    if (/^## /.test(line) && lead.length > 0) break
+    if (line.trim()) lead.push(line.trim())
+  }
+  return lead.join("\n")
+}
+
+/**
+ * A snippet whose chunk has almost no words (a short comment such as a
+ * claim, a "Done", or a bare screenshot) does not tell the agent what the
+ * unit is about. Such a snippet gets the start of the unit after it, in the
+ * same 600 characters. A failed read keeps the snippet as it is.
+ */
+async function withUnitLeads<
+  T extends { workspace: string; ref: string; snippet: string },
+>(org: Parameters<typeof readFileByRef>[0], hits: T[]): Promise<T[]> {
+  return Promise.all(
+    hits.map(async (hit) => {
+      if (chunkWords(hit.snippet).length >= 80) return hit
+      try {
+        const read = await readFileByRef(org, {
+          workspace: hit.workspace,
+          ref: hit.ref,
+        })
+        const lead = unitLead(read.content)
+        // A chunk at the start of the unit holds the lead already.
+        const flat = (text: string) => text.replace(/\s+/g, " ")
+        if (!lead || flat(hit.snippet).includes(flat(lead).slice(0, 200)))
+          return hit
+        return {
+          ...hit,
+          snippet: truncateText(
+            `${hit.snippet.trimEnd()}\n\nStart of the unit:\n${lead}`,
+            600,
+          ),
+        }
+      } catch {
+        return hit
+      }
+    }),
+  )
 }
 
 /** Register this tool at the seven-tool cutover (ADR-051). */
@@ -429,6 +491,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const { truncated, ...fields } = page
     return {
       ...fields,
+      hits: await withUnitLeads(org, fields.hits),
       ...(nextOffset === null
         ? {}
         : { cursor: encodeCursor({ ...binding, offset: nextOffset }) }),
