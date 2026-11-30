@@ -107,7 +107,11 @@ const REPOSITORY_FILES: Record<string, Record<string, string>> = {
     "src/index.ts": "export * from './limits'\n",
     "README.md": "# payments-api\n",
   },
-  ledger: { "README.md": "# ledger\n" },
+  ledger: {
+    "README.md": "# ledger\n",
+    "docs/guides/review.md": "# Review\n",
+    "docs/guides/style.md": "# Style\n",
+  },
   "huge-api": { "README.md": "# huge\n" },
   "other-api": { "README.md": "# other\n" },
 }
@@ -1111,6 +1115,25 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
         const read = await call("read_file", { ref })
         expect(read.isError).toBeFalsy()
       }
+    })
+
+    it("names the text search of a folder of documents, in its top folder", async () => {
+      const guides = await call("list_files", {
+        repository: handle("ledger"),
+        path: "docs/guides",
+      })
+      expect(guides.structuredContent).toMatchObject({
+        entries: [
+          { path: "docs/guides/review.md" },
+          { path: "docs/guides/style.md" },
+        ],
+        hint: `These are file names only. To find the documents that cover a topic, call search_code with the topic words, repositories ["${handle("ledger")}"] and pathGlob "docs/**/*.{md,mdx,rst}", then read the matching files.`,
+      })
+      // One document is not a folder of guides.
+      const root = await call("list_files", {
+        repository: handle("payments-api"),
+      })
+      expect(root.structuredContent).not.toHaveProperty("hint")
     })
 
     it("pages a large folder with a cursor and lists each entry once", async () => {
