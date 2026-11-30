@@ -3,6 +3,10 @@
 // comparison. The host validator (apps/backend/src/domain/ingestion/
 // area-file.ts) reads the same format; a test runs both on one file.
 //
+// The host also joins a source into a shared file at publish with
+// `joinSource` (`joinAreaSource` in area-file.ts): areas-lib.d.mts declares
+// the exports that the host uses.
+//
 // Format (a rule is one bullet; its facts are two-space sub-bullets):
 //   # <title>
 //   ## Summary          one paragraph
@@ -12,6 +16,8 @@
 //                         - source `<url>`, inferred from `<pattern>`: `<path>`, ...
 //   ## Repository notes - `<url>`: <text>
 //   ## Being replaced   rules, in the same form as Rules
+
+import { STEP_LIMITS } from "../../bin/stage-lib.mjs"
 
 /** About 20 area slugs. A new area outside this list needs the same five rules. */
 export const SEED_AREAS = [
@@ -42,8 +48,8 @@ export const MIN_NEW_AREA_RULES = 5
 /** The limits of the host format of an area file (`area-file.ts`). */
 export const MAX_RULES = 60
 export const MAX_NOTES = 100
-/** The validator adds host fields of at most 1 KiB to a file of at most 64 KiB. */
-const MAX_JOINED_BYTES = 63 * 1024
+/** The validator adds host fields of at most 1 KiB to a file. */
+const MAX_JOINED_BYTES = STEP_LIMITS.fileBytes - 1024
 /** An area file of another source agrees at this share, or more, when no core rule conflicts. */
 export const SAME_SHARE = 0.7
 /** Below this share of agreeing rules, the practice is significantly different. */
@@ -307,10 +313,12 @@ export function withoutSource(area, source) {
  * the file has joins that rule. If the value or the section is different,
  * the rule becomes a note.
  *
- * Returns { text, leftOut }. `leftOut` has one reason for each rule or note
- * that the file cannot take (60 rules, 100 notes, 63 KiB); the rules and
- * notes that the file had stay. `text` is null when the file is larger than
- * 63 KiB with the evidence of `source` only: then the file does not change.
+ * Returns { text, leftOut }. `leftOut` has one { limit, rule } for each
+ * rule or note that the file cannot take: `limit` is `60 rules`,
+ * `100 notes`, or `63 KiB`, and `rule` is the topic key of the rule, or
+ * null for a note. The rules and notes that the file had stay. `text` is
+ * null when the file is larger than 63 KiB with the evidence of `source`
+ * only: then the file must not change.
  */
 export function joinSource({ file, source, rules, notes, keep = false }) {
   const rest = keep
@@ -325,14 +333,10 @@ export function joinSource({ file, source, rules, notes, keep = false }) {
   const joined = { rules: rest.rules, notes: [...rest.notes] }
   const added = [] // the new rules and notes, in the order of the file
   const leftOut = []
-  const cut = (limit, what) =>
-    leftOut.push(
-      `The area file holds at most ${limit}, so ${what} was left out`,
-    )
   const addNote = (text) => {
     if (joined.notes.some((n) => n.source === source && n.text === text)) return
     if (joined.notes.length >= MAX_NOTES) {
-      cut(`${MAX_NOTES} notes`, `a note of ${source}`)
+      leftOut.push({ limit: `${MAX_NOTES} notes`, rule: null })
       return
     }
     const note = { source, text }
@@ -343,7 +347,7 @@ export function joinSource({ file, source, rules, notes, keep = false }) {
   for (const rule of [...rules].sort((a, b) => (a.key < b.key ? -1 : 1))) {
     const known = joined.rules.find((r) => r.key === rule.key)
     if (!known && joined.rules.length >= MAX_RULES) {
-      cut(`${MAX_RULES} rules`, `the rule ${rule.key}`)
+      leftOut.push({ limit: `${MAX_RULES} rules`, rule: rule.key })
     } else if (!known) {
       const shared = {
         section: rule.section,
@@ -372,24 +376,17 @@ export function joinSource({ file, source, rules, notes, keep = false }) {
   let text = render()
   while (Buffer.byteLength(text) > MAX_JOINED_BYTES && added.length) {
     const last = added.pop()
-    if (last.note) {
-      joined.notes.splice(joined.notes.indexOf(last.note), 1)
-      cut("63 KiB", `a note of ${source}`)
-    } else {
-      joined.rules.splice(joined.rules.indexOf(last.rule), 1)
-      cut("63 KiB", `the rule ${last.rule.key}`)
-    }
+    if (last.note) joined.notes.splice(joined.notes.indexOf(last.note), 1)
+    else joined.rules.splice(joined.rules.indexOf(last.rule), 1)
+    leftOut.push({ limit: "63 KiB", rule: last.rule?.key ?? null })
     text = render()
   }
   // The evidence that the source adds to shared rules can still make the
   // file too large.
-  if (Buffer.byteLength(text) > MAX_JOINED_BYTES) {
-    leftOut.push(
-      "The area file would be larger than 63 KiB, so the script did not change it",
-    )
-    return { text: null, leftOut }
+  return {
+    text: Buffer.byteLength(text) > MAX_JOINED_BYTES ? null : text,
+    leftOut,
   }
-  return { text, leftOut }
 }
 
 /** Front matter text of a new area file. */

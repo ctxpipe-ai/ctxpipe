@@ -4,8 +4,8 @@ import { isDeepStrictEqual } from "node:util"
 import {
   compareRules,
   joinSource,
+  parseAreaFile,
 } from "../../../ingest-skills/instruction-areas/scripts/areas-lib.mjs"
-import { splitFrontMatter } from "./front-matter.js"
 
 /**
  * Instruction-area files (concept section 5, ADR-052 section 4). An area file
@@ -424,15 +424,17 @@ export function checkAreaChange(input: {
  * evidence and notes of `source`, plus the evidence and notes of `source`
  * in `incoming` (null: the source leaves the file). The front matter, the
  * title, the summary, the human sections, and the rules and notes of each
- * other source stay as they are. `leftOut` has one reason for each rule or
- * note of `source` that the limits of the file do not take.
+ * other source stay as they are. `leftOut` has one entry for each rule
+ * (its topic key) or note (null) of `source` that a limit of the file
+ * does not take.
  *
- * `conflict`: a core rule of `source` has another value than the same rule
- * of another source, so the practice is different (concept section 5.2)
- * and the source does not join. The skill also calls a low share of equal
- * topic keys different. The join does not: runs from one pin select their
- * topic keys with no view of each other, so the share is low for one
- * practice too.
+ * `refused` is the reason why the source does not join. A core rule of
+ * `source` has another value than the same rule of another source, so the
+ * practice is different (concept section 5.2). Or the file is larger than
+ * 63 KiB with the evidence of `source` only. The skill also calls a low
+ * share of equal topic keys different. The join does not: runs from one
+ * pin select their topic keys with no view of each other, so the share is
+ * low for one practice too.
  *
  * Returns undefined when a file is not in the area format. Then the caller
  * uses the semantic merge.
@@ -441,27 +443,19 @@ export function joinAreaSource(input: {
   current: string
   incoming: string | null
   source: string
-}): { text: string; leftOut: string[] } | { conflict: string } | undefined {
-  const read = (text: string) => {
-    const front = splitFrontMatter(text)
-    if (!front) return undefined
-    const blocks = /<!-- ctxpipe:human -->[\s\S]*?<!-- \/ctxpipe:human -->/g
-    const area = parseAreaBody(front.body.replace(blocks, ""))
-    if ("error" in area) return undefined
-    return {
-      front: text.slice(0, text.length - front.body.length),
-      human: [...front.body.matchAll(blocks)].map((m) => m[0]),
-      area,
-    }
-  }
-  const current = read(input.current)
-  const incoming = input.incoming === null ? null : read(input.incoming)
-  if (!current || incoming === undefined) return undefined
+}):
+  | { text: string; leftOut: Array<{ limit: string; rule: string | null }> }
+  | { refused: string }
+  | undefined {
+  const current = parseAreaFile(input.current)
+  const incoming =
+    input.incoming === null ? null : parseAreaFile(input.incoming)
+  if ("error" in current || (incoming && "error" in incoming)) return undefined
   const { source } = input
   const rules = (incoming?.area.rules ?? []).filter((r) =>
     r.sources.has(source),
   )
-  const core: AreaRule | undefined = compareRules(
+  const coreConflict = compareRules(
     rules.filter((r) => r.section === "rules"),
     current.area.rules.filter(
       (r) =>
@@ -469,9 +463,10 @@ export function joinAreaSource(input: {
         [...r.sources.keys()].some((s) => s !== source),
     ),
   ).conflicts[0]
-  if (core)
+  if (coreConflict)
     return {
-      conflict: `The core rule \`${core.key}\` of this source has another value than the same rule of another source, so the practice is different and the source does not join the file`,
+      refused:
+        "A core rule of this source has another value than the same rule of another source, so the practice is different and the source does not join the file",
     }
   const { text, leftOut } = joinSource({
     file: current,
@@ -481,5 +476,10 @@ export function joinAreaSource(input: {
       .filter((n) => n.source === source)
       .map((n) => n.text),
   })
-  return { text: text ?? input.current, leftOut }
+  if (text === null)
+    return {
+      refused:
+        "The area file would be larger than 63 KiB with the evidence of this source, so the source does not join the file",
+    }
+  return { text, leftOut }
 }

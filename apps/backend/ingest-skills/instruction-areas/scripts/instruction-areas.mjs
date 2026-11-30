@@ -294,8 +294,17 @@ function mergeInto(parsed, area) {
     notes: area.notes,
     keep: laterPage,
   })
-  for (const reason of leftOut) skip(parsed.path, reason)
-  if (text !== null) outputs.set(parsed.path, text)
+  for (const { limit, rule } of leftOut)
+    skip(
+      parsed.path,
+      `The area file holds at most ${limit}, so ${rule === null ? `a note of ${sourceId}` : `the rule ${rule}`} was left out`,
+    )
+  if (text === null)
+    skip(
+      parsed.path,
+      "The area file would be larger than 63 KiB, so the script did not change it",
+    )
+  else outputs.set(parsed.path, text)
 }
 
 /** The name of a new file that differs from the family: the slug and the value of a differing rule. */

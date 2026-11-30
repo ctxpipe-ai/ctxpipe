@@ -17,7 +17,6 @@ import {
 import { stringify } from "yaml"
 
 import { useMswServer } from "../../../test/msw.js"
-import { log } from "../../observability/logger.js"
 import { resolveIngestConflicts } from "../workspaces/semantic-merge.js"
 import { parseYamlObject, splitFrontMatter } from "./front-matter.js"
 import {
@@ -1420,23 +1419,30 @@ describe("mergeIngestPublish", () => {
       path: string,
       core?: "core",
     ]
-    const rulesOf = (source: string, rules: AreaRuleFixture[]) =>
+    type AreaRule = {
+      key: string
+      value: string
+      core: boolean
+      sources: Array<[string, string]>
+    }
+    const rulesOf = (source: string, rules: AreaRuleFixture[]): AreaRule[] =>
       rules.map(([key, value, path, core]) => ({
         key,
         value,
         core: core === "core",
-        sources: [[source, path]] as Array<[string, string]>,
+        sources: [[source, path]],
       }))
-    const ruleText = (r: { key: string; value: string }) =>
-      `Use ${r.value} for ${r.key}.`
+    const ruleLines = (r: AreaRule) =>
+      [
+        `- Use ${r.value} for ${r.key}.`,
+        `  - topic: \`${r.key}\` = \`${r.value}\`${r.core ? " (core)" : ""}`,
+        ...r.sources.map(
+          ([s, p]) => `  - source \`${s}\`, documented: \`${p}\``,
+        ),
+      ].join("\n")
     const body = (
       summary: string,
-      rules: Array<{
-        key: string
-        value: string
-        core?: boolean
-        sources: Array<[string, string]>
-      }>,
+      rules: AreaRule[],
       notes: Array<[string, string]> = [],
     ) =>
       [
@@ -1449,17 +1455,7 @@ describe("mergeIngestPublish", () => {
         "",
         "## Rules",
         "",
-        rules
-          .map((r) =>
-            [
-              `- ${ruleText(r)}`,
-              `  - topic: \`${r.key}\` = \`${r.value}\`${r.core ? " (core)" : ""}`,
-              ...r.sources.map(
-                ([s, p]) => `  - source \`${s}\`, documented: \`${p}\``,
-              ),
-            ].join("\n"),
-          )
-          .join("\n\n"),
+        rules.map(ruleLines).join("\n\n"),
         ...(notes.length
           ? [
               "",
@@ -1472,73 +1468,88 @@ describe("mergeIngestPublish", () => {
       ].join("\n")
     const front = (summary: string, host: Record<string, unknown> = {}) =>
       `---\n${stringify({ kind: "InstructionUnit", name: "Unit testing", summary, ...host })}---\n`
-
-    it("joins the evidence of the run into the shared file with no model, and keeps the file of the other source", async () => {
-      // Both runs start from the same pin, which has no area file. Each
-      // writes a new area file of its own.
-      const otherRules = rulesOf(OTHER, [
-        ["test-framework", "vitest", "AGENTS.md"],
-        ["test-location", "beside-source", "AGENTS.md"],
-        ["mocking", "msw", "AGENTS.md"],
-        ["fixtures", "factories", "AGENTS.md"],
-        ["naming", "dot-test", "AGENTS.md"],
-      ])
-      const shared = `${front("How the billing code is tested.", {
-        generated_by: "ctxpipe-extract",
-        sources: [OTHER],
-        source_sha: "2".repeat(40),
-        skill: "instruction-areas",
-        bundle: "bundle-1",
-      })}${body("How the billing code is tested.", otherRules)}`
-      const current = commitOn(pinned, "refs/heads/main", {
-        files: { [AREA]: shared },
+    /** The host fields of an area file with `sources`. */
+    const hostFields = (sources: string[], sha = "2".repeat(40)) => ({
+      generated_by: "ctxpipe-extract",
+      sources: [...sources].sort(),
+      source_sha: sha,
+      skill: "instruction-areas",
+      bundle: "bundle-1",
+    })
+    const SHARED_SUMMARY = "How the billing code is tested."
+    /** The default tip after the other source published its area file. */
+    const sharedBy = (rules: AreaRule[], tail = "") =>
+      commitOn(pinned, "refs/heads/main", {
+        files: {
+          [AREA]: `${front(SHARED_SUMMARY, hostFields([OTHER]))}${body(SHARED_SUMMARY, rules)}${tail}`,
+        },
       })
-      const ownSummary = "How the checkout code is tested."
-      const tip = (
+    const OWN_SUMMARY = "How the checkout code is tested."
+    /** The assembled tip of a run from the pin, which has no area file. */
+    const runTip = async (
+      rules: AreaRuleFixture[],
+      notes: Array<[string, string]> = [],
+    ) =>
+      (
         await step({
           ref: ASSEMBLED,
           step: "skill:repository:instruction-areas:ws_alpha",
           files: {
-            [AREA]: `${front(ownSummary)}${body(
-              ownSummary,
-              rulesOf(SOURCE_PATH, [
-                ["test-framework", "vitest", "CONTRIBUTING.md"],
-                ["mocking", "nock", "CONTRIBUTING.md"],
-                ["coverage", "ninety-percent", "CONTRIBUTING.md"],
-                ["snapshots", "none", "CONTRIBUTING.md"],
-                ["naming", "dot-test", "CONTRIBUTING.md"],
-              ]),
-              [[SOURCE_PATH, "The suite runs in one process."]],
+            [AREA]: `${front(OWN_SUMMARY)}${body(
+              OWN_SUMMARY,
+              rulesOf(SOURCE_PATH, rules),
+              notes,
             )}`,
           },
         })
       ).sha
+    const OTHER_RULES: AreaRuleFixture[] = [
+      ["test-framework", "vitest", "AGENTS.md", "core"],
+      ["test-location", "beside-source", "AGENTS.md"],
+      ["mocking", "msw", "AGENTS.md"],
+      ["fixtures", "factories", "AGENTS.md"],
+      ["naming", "dot-test", "AGENTS.md"],
+    ]
+
+    it("joins the evidence of the run into the shared file with no model, and keeps the file of the other source", async () => {
+      // Both runs start from the same pin, which has no area file. Each
+      // writes a new area file of its own.
+      const current = sharedBy(rulesOf(OTHER, OTHER_RULES))
+      const tip = await runTip(
+        [
+          ["test-framework", "vitest", "CONTRIBUTING.md", "core"],
+          ["mocking", "nock", "CONTRIBUTING.md"],
+          ["coverage", "ninety-percent", "CONTRIBUTING.md"],
+          ["snapshots", "none", "CONTRIBUTING.md"],
+          ["naming", "dot-test", "CONTRIBUTING.md"],
+        ],
+        [[SOURCE_PATH, "The suite runs in one process."]],
+      )
 
       const changes = await publish({ tip, current })
 
       expect(changes.withheld).toEqual([])
+      expect(changes.areaLeftOut).toEqual([])
       expect(changes.files.map((file) => file.path)).toEqual([AREA])
       const joined = changes.files[0]?.content ?? ""
       const attributes = parseYamlObject(splitFrontMatter(joined)?.yaml ?? "")
       // The front matter and the summary of the shared file stay.
       expect(attributes).toMatchObject({
-        summary: "How the billing code is tested.",
+        summary: SHARED_SUMMARY,
         sources: [OTHER, SOURCE_PATH].sort(),
       })
-      expect(joined).not.toContain(ownSummary)
+      expect(joined).not.toContain(OWN_SUMMARY)
       // Each rule of the other source stays; the run adds its evidence to
       // the rules that agree, its own rules, and its notes.
       expect(joined).toContain(
         [
-          `- ${ruleText({ key: "test-framework", value: "vitest" })}`,
-          "  - topic: `test-framework` = `vitest`",
+          "  - topic: `test-framework` = `vitest` (core)",
           `  - source \`${OTHER}\`, documented: \`AGENTS.md\``,
           `  - source \`${SOURCE_PATH}\`, documented: \`CONTRIBUTING.md\``,
         ].join("\n"),
       )
       expect(joined).toContain(
         [
-          `- ${ruleText({ key: "mocking", value: "msw" })}`,
           "  - topic: `mocking` = `msw`",
           `  - source \`${OTHER}\`, documented: \`AGENTS.md\``,
           "",
@@ -1554,33 +1565,22 @@ describe("mergeIngestPublish", () => {
     })
 
     it("removes only the evidence of the run when the run leaves the shared file", async () => {
-      const both = (summary: string) =>
-        body(
+      const summary = "How the code is tested."
+      const both = (sha: string, document: string) =>
+        `${front(summary, hostFields([OTHER, SOURCE_PATH], sha))}${body(
           summary,
-          rulesOf(OTHER, [
-            ["test-framework", "vitest", "AGENTS.md"],
-            ["test-location", "beside-source", "AGENTS.md"],
-            ["mocking", "msw", "AGENTS.md"],
-            ["fixtures", "factories", "AGENTS.md"],
-            ["naming", "dot-test", "AGENTS.md"],
-          ]).map((r) =>
+          rulesOf(
+            OTHER,
+            OTHER_RULES.map(([key, value]) => [key, value, document]),
+          ).map((r) =>
             r.key === "naming"
               ? { ...r, sources: [...r.sources, [SOURCE_PATH, "README.md"]] }
               : r,
-          ) as Parameters<typeof body>[1],
+          ),
           [[SOURCE_PATH, "The suite runs in one process."]],
-        )
-      const host = (sha: string) => ({
-        generated_by: "ctxpipe-extract",
-        sources: [OTHER, SOURCE_PATH].sort(),
-        source_sha: sha,
-        skill: "instruction-areas",
-        bundle: "bundle-1",
-      })
+        )}`
       const base = commitOn(pinned, "refs/heads/main", {
-        files: {
-          [AREA]: `${front("How the code is tested.", host("2".repeat(40)))}${both("How the code is tested.")}`,
-        },
+        files: { [AREA]: both("2".repeat(40), "AGENTS.md") },
       })
       // The run deletes the file; meanwhile the other source changed it.
       const tip = commitOn(
@@ -1590,9 +1590,7 @@ describe("mergeIngestPublish", () => {
         `Ingest step assemble:ws_alpha\n\nCtxpipe-Run: ${RUN}`,
       )
       const current = commitOn(base, "refs/heads/main", {
-        files: {
-          [AREA]: `${front("How the code is tested.", host("3".repeat(40)))}${both("How the code is tested.").replace("`AGENTS.md`", "`docs/testing.md`")}`,
-        },
+        files: { [AREA]: both("3".repeat(40), "docs/testing.md") },
       })
 
       const changes = await publish({ tip, current, pinnedRevision: base })
@@ -1607,49 +1605,15 @@ describe("mergeIngestPublish", () => {
       expect(left).not.toContain(SOURCE_PATH)
     })
 
-    const host = {
-      generated_by: "ctxpipe-extract",
-      sources: [OTHER],
-      source_sha: "2".repeat(40),
-      skill: "instruction-areas",
-      bundle: "bundle-1",
-    }
-    /** The assembled tip of a run that wrote a new area file with `rules`. */
-    const runTip = async (rules: AreaRuleFixture[]) =>
-      (
-        await step({
-          ref: ASSEMBLED,
-          step: "skill:repository:instruction-areas:ws_alpha",
-          files: {
-            [AREA]: `${front("How the checkout code is tested.")}${body(
-              "How the checkout code is tested.",
-              rulesOf(SOURCE_PATH, rules),
-            )}`,
-          },
-        })
-      ).sha
-
     it("withholds the file with no model when a core rule of the run has another value", async () => {
-      const summary = "How the billing code is tested."
-      const shared = `${front(summary, host)}${body(
-        summary,
-        rulesOf(OTHER, [
-          ["test-framework", "vitest", "AGENTS.md", "core"],
-          ["test-location", "beside-source", "AGENTS.md"],
-          ["mocking", "msw", "AGENTS.md"],
-          ["fixtures", "factories", "AGENTS.md"],
-          ["naming", "dot-test", "AGENTS.md"],
-        ]),
-      )}`
-      const current = commitOn(pinned, "refs/heads/main", {
-        files: { [AREA]: shared },
-      })
+      const current = sharedBy(rulesOf(OTHER, OTHER_RULES))
       const tip = await runTip([
         ["test-framework", "jest", "CONTRIBUTING.md", "core"],
-        ["test-location", "beside-source", "CONTRIBUTING.md"],
-        ["mocking", "msw", "CONTRIBUTING.md"],
-        ["fixtures", "factories", "CONTRIBUTING.md"],
-        ["naming", "dot-test", "CONTRIBUTING.md"],
+        ...OTHER_RULES.slice(1).map(([key, value]): AreaRuleFixture => [
+          key,
+          value,
+          "CONTRIBUTING.md",
+        ]),
       ])
 
       const changes = await publish({ tip, current })
@@ -1660,29 +1624,25 @@ describe("mergeIngestPublish", () => {
       expect(changes.withheldReasons).toEqual([
         {
           rule: "shared_file",
-          reason: expect.stringContaining("The core rule `test-framework`"),
+          reason:
+            "A core rule of this source has another value than the same rule of another source, so the practice is different and the source does not join the file",
           files: 1,
         },
       ])
     })
 
-    it("logs each rule that a full file leaves out, and keeps the rules of the other source and the human section", async () => {
-      const summary = "How the billing code is tested."
+    it("returns each rule that a full file leaves out, and keeps the rules of the other source and the human section", async () => {
       const human =
         "<!-- ctxpipe:human -->\nAsk the billing team first.\n<!-- /ctxpipe:human -->"
-      const number = (n: number) => String(n).padStart(2, "0")
       const otherRules = rulesOf(
         OTHER,
         Array.from({ length: 59 }, (_, i): AreaRuleFixture => [
-          `rule-${number(i + 1)}`,
+          `rule-${String(i + 1).padStart(2, "0")}`,
           "yes",
           "AGENTS.md",
         ]),
       )
-      const shared = `${front(summary, host)}${body(summary, otherRules)}\n${human}\n`
-      const current = commitOn(pinned, "refs/heads/main", {
-        files: { [AREA]: shared },
-      })
+      const current = sharedBy(otherRules, `\n${human}\n`)
       // The file takes 60 rules: one more rule fits.
       const tip = await runTip([
         ["rule-01", "yes", "CONTRIBUTING.md"],
@@ -1691,11 +1651,14 @@ describe("mergeIngestPublish", () => {
         ["extra-b", "yes", "CONTRIBUTING.md"],
         ["extra-c", "yes", "CONTRIBUTING.md"],
       ])
-      const warn = vi.spyOn(log, "warn")
 
       const changes = await publish({ tip, current })
 
       expect(changes.withheld).toEqual([])
+      expect(changes.areaLeftOut).toEqual([
+        { path: AREA, limit: "60 rules", rule: "extra-b" },
+        { path: AREA, limit: "60 rules", rule: "extra-c" },
+      ])
       const joined = changes.files[0]?.content ?? ""
       for (const rule of otherRules)
         expect(joined).toContain(`  - topic: \`${rule.key}\` = \`yes\`\n`)
@@ -1710,24 +1673,6 @@ describe("mergeIngestPublish", () => {
       expect(joined).not.toContain("extra-b")
       expect(joined).not.toContain("extra-c")
       expect(joined.endsWith(`\n${human}\n`)).toBe(true)
-      expect(
-        warn.mock.calls
-          .map(([event]) => event)
-          .filter(
-            (event) =>
-              (event as { step?: string }).step ===
-              "ingestion-v2.area-join-left-out",
-          ),
-      ).toEqual(
-        ["extra-b", "extra-c"].map((key) =>
-          expect.objectContaining({
-            ingestionRunId: RUN,
-            area: AREA,
-            reason: `The area file holds at most 60 rules, so the rule ${key} was left out`,
-          }),
-        ),
-      )
-      warn.mockRestore()
     })
   })
 
