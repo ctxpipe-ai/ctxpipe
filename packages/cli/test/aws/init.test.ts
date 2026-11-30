@@ -402,10 +402,26 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(world.calls).toEqual([])
   })
 
-  it("writes the subnets of --vpc-id and their zones, so that cdk synth makes no lookup", async () => {
-    world.vpcs.push(userVpc())
+  it("writes the subnets of --vpc-id with their zones and CIDRs, and only the private subnets of --private-subnet-ids, so that cdk synth makes no lookup", async () => {
+    const vpc = userVpc()
+    // A third private subnet that other apps use.
+    vpc.subnets.push({
+      id: "subnet-0c2",
+      zone: "us-east-1c",
+      cidr: "10.20.48.0/20",
+      free: 4000,
+    })
+    vpc.routeTables
+      .find((table) => table.id === "rtb-0c0c")
+      ?.subnets.push("subnet-0c2")
+    world.vpcs.push(vpc)
     const out = await initApp(
-      { ...byo, vpcId: VPC_ID, certificateArn: CERT_ARN },
+      {
+        ...byo,
+        vpcId: VPC_ID,
+        privateSubnetIds: "subnet-0a2, subnet-0b2",
+        certificateArn: CERT_ARN,
+      },
       () => {},
       work,
     )
@@ -413,31 +429,80 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       "network.vpc": "pass",
       "cdk.synth": "pass",
     })
-    const subnet = (id: string, zone: string, table: string) => ({
+    const subnet = (id: string, zone: string, table: string, cidr: string) => ({
       id,
       availabilityZone: zone,
       routeTableId: table,
+      cidr,
     })
     expect(appConfig().network).toEqual({
       vpcId: VPC_ID,
       vpcCidr: "10.20.0.0/16",
       publicSubnets: [
-        subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
-        subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+        subnet("subnet-0a1", "us-east-1a", "rtb-0b0b", "10.20.0.0/24"),
+        subnet("subnet-0b1", "us-east-1b", "rtb-0b0b", "10.20.1.0/24"),
       ],
-      // subnet-0c3 has no default route (the main route table has none).
       privateSubnets: [
-        subnet("subnet-0a2", "us-east-1a", "rtb-0c0c"),
-        subnet("subnet-0b2", "us-east-1b", "rtb-0c0c"),
+        subnet("subnet-0a2", "us-east-1a", "rtb-0c0c", "10.20.16.0/20"),
+        subnet("subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"),
       ],
     })
   })
 
+  it("writes nothing for --vpc-id with no --private-subnet-ids, and names the private subnets to select from", async () => {
+    world.vpcs.push(userVpc())
+    const out = await initApp({ ...byo, vpcId: VPC_ID }, () => {}, work)
+    const network = out.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toContain(
+      "subnet-0a2 (us-east-1a, 10.20.16.0/20), subnet-0b2 (us-east-1b, 10.20.32.0/20)",
+    )
+    expect(network?.fix?.say).toContain("only ctxpipe uses")
+    expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
+  })
+
+  it.each([
+    [
+      "a subnet with no egress route",
+      "subnet-0a2,subnet-0c3",
+      /subnet-0c3 of --private-subnet-ids/,
+    ],
+    [
+      "a public subnet",
+      "subnet-0a2,subnet-0a1",
+      /subnet-0a1 of --private-subnet-ids/,
+    ],
+    ["private subnets in one zone", "subnet-0a2", /two Availability Zones/],
+  ])(
+    "writes nothing for --private-subnet-ids with %s",
+    async (_, ids, message) => {
+      world.vpcs.push(userVpc())
+      const out = await initApp(
+        {
+          ...byo,
+          vpcId: VPC_ID,
+          privateSubnetIds: ids,
+          certificateArn: CERT_ARN,
+        },
+        () => {},
+        work,
+      )
+      const network = out.checks.find((c) => c.id === "network.vpc")
+      expect(network?.status).toBe("fail")
+      expect(`${network?.detail} ${network?.fix?.say}`).toMatch(message)
+      expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
+    },
+  )
+
   it("writes nothing when the VPC of --vpc-id cannot hold the stack", async () => {
     const vpc = userVpc()
-    vpc.routeTables = vpc.routeTables.filter((t) => t.id !== "rtb-0c0c")
+    vpc.routeTables = vpc.routeTables.filter((t) => t.id !== "rtb-0b0b")
     world.vpcs.push(vpc)
-    const out = await initApp({ ...byo, vpcId: VPC_ID }, () => {}, work)
+    const out = await initApp(
+      { ...byo, vpcId: VPC_ID, privateSubnetIds: "subnet-0a2,subnet-0b2" },
+      () => {},
+      work,
+    )
     expect(statuses(out.checks)).toEqual({
       "dns.zone": "skip",
       "network.vpc": "fail",
@@ -445,7 +510,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
   })
 
-  it("--allowed-cidrs cloudflare writes the published Cloudflare ranges, with the other CIDRs", async () => {
+  it("--allowed-cidrs cloudflare writes the published Cloudflare IPv4 ranges, with the other CIDRs", async () => {
     server.use(
       http.get("https://api.cloudflare.com/client/v4/ips", () =>
         HttpResponse.json({
@@ -466,10 +531,10 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       () => {},
       work,
     )
+    // The load balancer has IPv4 addresses only.
     expect(appConfig().allowedCidrs).toEqual([
       "173.245.48.0/20",
       "103.21.244.0/22",
-      "2400:cb00::/32",
       "198.51.100.0/24",
     ])
   })
@@ -498,6 +563,12 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     [{ certificateArn: "arn:aws:iam::1:role/x" }, /--certificate-arn must be/],
     [{ allowedCidrs: "10.0.0.0/33" }, /--allowed-cidrs must be/],
     [{ allowedCidrs: "anywhere" }, /--allowed-cidrs must be/],
+    [{ allowedCidrs: "2001:db8::/32" }, /--allowed-cidrs must be IPv4/],
+    [{ privateSubnetIds: "subnet-0a2" }, /--private-subnet-ids must be/],
+    [
+      { vpcId: VPC_ID, privateSubnetIds: "my-subnet" },
+      /--private-subnet-ids must be/,
+    ],
   ])("refuses the flags %o before any AWS call", async (bad, message) => {
     await expect(initApp({ ...byo, ...bad }, () => {}, work)).rejects.toThrow(
       message,

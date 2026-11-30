@@ -215,8 +215,6 @@ function validationRecord(certificate: CertificateDetail): string | undefined {
     .join("; ")
 }
 
-const validationWait = "minutes after the record is in DNS"
-
 /**
  * External DNS, or a certificate in ctxpipe.aws.json: an ACM certificate of
  * the region covers the domain and is issued. With a Route 53 zone and no
@@ -315,7 +313,7 @@ function pending(
       say: record
         ? `Ask your DNS admin to add this record (DNS only, not proxied), then tell me when it is there: ${record}. AWS issues the certificate some minutes later.`
         : "AWS makes the validation record of the certificate in a minute. Run ctxpipe aws doctor again to get it.",
-      wait: validationWait,
+      wait: "minutes after the record is in DNS",
     },
   }
 }

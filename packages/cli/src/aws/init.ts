@@ -22,7 +22,7 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
-  isCidr,
+  isIpv4Cidr,
   profileName,
   sizes,
   writeAppConfig,
@@ -48,6 +48,8 @@ export interface InitFlags {
   stackName?: string
   dir?: string
   vpcId?: string
+  /** Comma-separated ids of the private subnets of `--vpc-id` that only ctxpipe uses. */
+  privateSubnetIds?: string
   certificateArn?: string
   /** Comma-separated CIDRs; the word `cloudflare` gives the published Cloudflare ranges. */
   allowedCidrs?: string
@@ -97,6 +99,19 @@ export async function initApp(
     )
   if (flags.vpcId !== undefined && !/^vpc-[0-9a-f]+$/.test(flags.vpcId))
     throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
+  const privateSubnetIds = flags.privateSubnetIds
+    ?.split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+  if (
+    privateSubnetIds &&
+    (!flags.vpcId ||
+      privateSubnetIds.length === 0 ||
+      !privateSubnetIds.every((id) => /^subnet-[0-9a-f]+$/.test(id)))
+  )
+    throw new UsageError(
+      "--private-subnet-ids must be subnet ids of --vpc-id, separated by commas, for example subnet-0abc1,subnet-0abc2",
+    )
   if (
     flags.certificateArn !== undefined &&
     !certificateArnPattern.test(flags.certificateArn)
@@ -111,10 +126,10 @@ export async function initApp(
   if (
     cidrItems &&
     (cidrItems.length === 0 ||
-      !cidrItems.every((item) => item === "cloudflare" || isCidr(item)))
+      !cidrItems.every((item) => item === "cloudflare" || isIpv4Cidr(item)))
   )
     throw new UsageError(
-      "--allowed-cidrs must be CIDRs separated by commas (for example 203.0.113.0/24), or the word cloudflare",
+      "--allowed-cidrs must be IPv4 CIDRs separated by commas (for example 203.0.113.0/24), or the word cloudflare",
     )
   if (
     existsSync(dir) &&
@@ -149,10 +164,12 @@ export async function initApp(
   let network: AwsAppConfig["network"]
   if (flags.vpcId) {
     progress(`Reading the VPC ${flags.vpcId} and its subnets.`)
-    const read = await networkOfVpc(aws, flags.vpcId).catch((err: unknown) => ({
-      check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
-      network: undefined,
-    }))
+    const read = await networkOfVpc(aws, flags.vpcId, privateSubnetIds).catch(
+      (err: unknown) => ({
+        check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
+        network: undefined,
+      }),
+    )
     checks.push(read.check)
     if (!read.network) return { checks }
     network = read.network
@@ -458,7 +475,11 @@ function awsErrorCheck(
 /** The published IP ranges of Cloudflare, for an origin that admits only Cloudflare. */
 const cloudflareRanges = "https://api.cloudflare.com/client/v4/ips"
 
-/** The CIDRs of --allowed-cidrs, with the word `cloudflare` replaced by the ranges of Cloudflare. */
+/**
+ * The CIDRs of --allowed-cidrs, with the word `cloudflare` replaced by the
+ * IPv4 ranges of Cloudflare. The load balancer has IPv4 addresses only, so
+ * Cloudflare connects to it over IPv4.
+ */
 async function expandCidrs(items: string[]): Promise<string[] | CheckResult> {
   const cidrs = items.filter((item) => item !== "cloudflare")
   if (cidrs.length === items.length) return [...new Set(cidrs)]
@@ -468,13 +489,10 @@ async function expandCidrs(items: string[]): Promise<string[] | CheckResult> {
     })
     if (!response.ok) throw new Error(`HTTP ${response.status}`)
     const body = (await response.json()) as {
-      result?: { ipv4_cidrs?: string[]; ipv6_cidrs?: string[] }
+      result?: { ipv4_cidrs?: string[] }
     }
-    const ranges = [
-      ...(body.result?.ipv4_cidrs ?? []),
-      ...(body.result?.ipv6_cidrs ?? []),
-    ]
-    if (ranges.length === 0 || !ranges.every(isCidr))
+    const ranges = body.result?.ipv4_cidrs ?? []
+    if (ranges.length === 0 || !ranges.every(isIpv4Cidr))
       throw new Error("the answer has no list of CIDRs")
     return [...new Set([...ranges, ...cidrs])]
   } catch (err) {
@@ -483,7 +501,7 @@ async function expandCidrs(items: string[]): Promise<string[] | CheckResult> {
       status: "fail",
       detail: `Could not read the Cloudflare IP ranges from ${cloudflareRanges}: ${(err as Error).message}`,
       fix: {
-        say: "Run init again in a minute, or give the CIDRs of https://www.cloudflare.com/ips/ to --allowed-cidrs.",
+        say: "Run init again in a minute, or give the IPv4 CIDRs of https://www.cloudflare.com/ips/ to --allowed-cidrs.",
       },
     }
   }

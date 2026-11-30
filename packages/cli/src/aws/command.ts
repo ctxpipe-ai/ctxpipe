@@ -71,6 +71,10 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
       "A VPC that you have, with public and private subnets (default: a new VPC)",
     )
     .option(
+      "--private-subnet-ids <list>",
+      "With --vpc-id: the private subnets that only ctxpipe uses, separated by commas, in two Availability Zones or more (required with --vpc-id)",
+    )
+    .option(
       "--certificate-arn <arn>",
       "An ACM certificate of the domain (default: with external DNS, an issued certificate that covers the domain)",
     )

@@ -9,31 +9,27 @@ import {
   type RouteTable,
 } from "@aws-sdk/client-ec2"
 import {
+  GetHostedZoneCommand,
   ListHostedZonesByVPCCommand,
   Route53Client,
   type VPCRegion,
 } from "@aws-sdk/client-route-53"
-import type { fromNodeProviderChain } from "@aws-sdk/credential-providers"
 
 import type { AppNetwork, AppSubnet } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import {
+  type AwsConfig,
   type DoctorContext,
   errorName,
   errorText,
   isAccessDenied,
 } from "../context.js"
 
-/** The AWS SDK config of the run: a region and the credentials. */
-interface AwsConfig {
-  region: string
-  credentials: ReturnType<typeof fromNodeProviderChain>
-}
-
 /**
  * AWS needs 8 free addresses in each subnet of a load balancer. The tasks
  * of a rolling deploy, the hosts, Aurora and the EFS mount targets of the
- * large size use fewer than 32 addresses.
+ * large size use fewer than 32 addresses. ECS can put each of them in the
+ * same private subnet, so each private subnet needs 32.
  */
 const freePublic = 8
 const freePrivate = 32
@@ -47,7 +43,6 @@ interface ReadSubnet extends AppSubnet {
 
 /** The subnets of a VPC by their default route. */
 interface ReadNetwork {
-  vpcId: string
   vpcCidr: string
   public: ReadSubnet[]
   private: ReadSubnet[]
@@ -100,7 +95,6 @@ async function readNetwork(
     ec2.send(new DescribeRouteTablesCommand({ Filters: filter })),
   ])
   const network: ReadNetwork = {
-    vpcId,
     vpcCidr: cidr,
     public: [],
     private: [],
@@ -113,6 +107,7 @@ async function readNetwork(
       id: subnet.SubnetId,
       availabilityZone: subnet.AvailabilityZone ?? "",
       routeTableId: table.RouteTableId,
+      cidr: subnet.CidrBlock ?? "",
       free: subnet.AvailableIpAddressCount ?? 0,
     })
   }
@@ -141,35 +136,70 @@ function problemsOf(
     problems.push(
       `${freePublic} free addresses in the public subnet ${subnet.id} (it has ${subnet.free})`,
     )
-  const free = network.private.reduce((sum, s) => sum + s.free, 0)
-  if (free < freePrivate)
+  for (const subnet of network.private.filter((s) => s.free < freePrivate))
     problems.push(
-      `${freePrivate} free addresses in the private subnets (they have ${free})`,
+      `${freePrivate} free addresses in the private subnet ${subnet.id} (it has ${subnet.free})`,
     )
   return problems
 }
 
-/** What `init` writes for `--vpc-id`, or the check that tells why it cannot. */
+/**
+ * What `init` writes for `--vpc-id` and `--private-subnet-ids`, or the check
+ * that tells why it cannot. The user selects the private subnets: Agent
+ * Vault on the sandbox host may connect to each address in them.
+ */
 export async function networkOfVpc(
   aws: AwsConfig,
   vpcId: string,
+  privateSubnetIds: string[] | undefined,
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
-  const problems = problemsOf(read)
+  const candidates = read.private
+    .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
+    .join(", ")
+  const select = `Agent Vault on the sandbox host of ctxpipe may connect to each address of its private subnets. Ask your network admin which private subnets of ${vpcId}, in two Availability Zones or more, only ctxpipe uses, and give them to --private-subnet-ids. Or deploy ctxpipe into a new VPC (no --vpc-id).`
+  if (!privateSubnetIds)
+    return {
+      check: {
+        id: "network.vpc",
+        status: "fail",
+        detail: `--vpc-id needs --private-subnet-ids. The private subnets of ${vpcId} with an egress route: ${candidates || "none"}.`,
+        fix: { say: select },
+      },
+    }
+  const unknown = privateSubnetIds.filter(
+    (id) => !read.private.some((s) => s.id === id),
+  )
+  if (unknown.length > 0)
+    return {
+      check: {
+        id: "network.vpc",
+        status: "fail",
+        detail: `${unknown.join(", ")} of --private-subnet-ids: not a private subnet of ${vpcId} with an egress route. The private subnets with one: ${candidates || "none"}.`,
+        fix: { say: select },
+      },
+    }
+  const selected = read.private.filter((s) => privateSubnetIds.includes(s.id))
+  const problems = problemsOf({ public: read.public, private: selected })
   if (problems.length > 0) return { check: missing(vpcId, problems) }
-  const strip = ({ free: _, ...subnet }: ReadSubnet): AppSubnet => subnet
+  const strip = (s: ReadSubnet): AppSubnet => ({
+    id: s.id,
+    availabilityZone: s.availabilityZone,
+    routeTableId: s.routeTableId,
+    cidr: s.cidr,
+  })
   return {
     check: {
       id: "network.vpc",
       status: "pass",
-      detail: `The VPC ${vpcId} has ${read.public.length} public and ${read.private.length} private subnets.`,
+      detail: `The VPC ${vpcId} has ${read.public.length} public subnets, and the ${selected.length} private subnets of --private-subnet-ids.`,
     },
     network: {
       vpcId,
       vpcCidr: read.vpcCidr,
       publicSubnets: read.public.map(strip),
-      privateSubnets: read.private.map(strip),
+      privateSubnets: selected.map(strip),
     },
   }
 }
@@ -189,7 +219,7 @@ function missing(vpcId: string, problems: string[]): CheckResult {
   return {
     id: "network.vpc",
     status: "fail",
-    detail: `The VPC ${vpcId} has not: ${problems.join("; ")}.`,
+    detail: `The VPC ${vpcId} does not have: ${problems.join("; ")}.`,
     fix: {
       say: `The VPC ${vpcId} cannot hold ctxpipe. Ask your network admin for: ${problems.join("; ")}. Or deploy ctxpipe into a new VPC (no --vpc-id).`,
     },
@@ -212,13 +242,15 @@ export async function checkNetwork(
   const configured = fromConfig?.vpcId === vpcId ? fromConfig : undefined
   let subnets: Pick<ReadNetwork, "public" | "private"> = read
   if (configured) {
-    const now = (kind: "public" | "private", list: AppSubnet[]) =>
-      list.map(({ id }) => ({ id, found: read[kind].find((r) => r.id === id) }))
-    const listed = [
-      ...now("public", configured.publicSubnets),
-      ...now("private", configured.privateSubnets),
-    ]
-    const changed = listed.filter((s) => !s.found).map((s) => s.id)
+    const now = (kind: "public" | "private") =>
+      configured[`${kind}Subnets`].map(({ id }) => ({
+        id,
+        found: read[kind].find((r) => r.id === id),
+      }))
+    const listed = { public: now("public"), private: now("private") }
+    const changed = [...listed.public, ...listed.private]
+      .filter((s) => !s.found)
+      .map((s) => s.id)
     if (changed.length > 0)
       return {
         id: "network.vpc",
@@ -228,11 +260,11 @@ export async function checkNetwork(
           say: `Run \`ctxpipe aws init --vpc-id ${vpcId}\` again, so that it reads the subnets of the VPC as they are now.`,
         },
       }
-    const found = (kind: "public" | "private", list: AppSubnet[]) =>
-      now(kind, list).flatMap((s) => (s.found ? [s.found] : []))
+    const found = (list: typeof listed.public) =>
+      list.flatMap((s) => (s.found ? [s.found] : []))
     subnets = {
-      public: found("public", configured.publicSubnets),
-      private: found("private", configured.privateSubnets),
+      public: found(listed.public),
+      private: found(listed.private),
     }
   }
   const problems = problemsOf(subnets)
@@ -243,13 +275,9 @@ export async function checkNetwork(
     return {
       id: "network.vpc",
       status: "warn",
-      detail: `The VPC ${vpcId} has the subnets that the stack needs. Not tested: the AWS credentials may not list the private hosted zones of the VPC (route53:ListHostedZonesByVPC), so a second ${namespaceName} namespace is not known.`,
+      detail: `The VPC ${vpcId} has the subnets that the stack needs. Not tested: the AWS credentials may not read the private hosted zones of the VPC (route53:ListHostedZonesByVPC and route53:GetHostedZone), so a second ${namespaceName} namespace is not known.`,
     }
-  // An update of the stack finds its own namespace in the VPC.
-  const own = (await context.stackResources()).some(
-    (r) => r.ResourceType === "AWS::ServiceDiscovery::PrivateDnsNamespace",
-  )
-  if (namespaces > (own ? 1 : 0))
+  if (namespaces > 0)
     return {
       id: "network.vpc",
       status: "fail",
@@ -265,26 +293,44 @@ export async function checkNetwork(
   }
 }
 
-/** The count of `ctxpipe.local` private zones of the VPC, or undefined when the caller may not list them. */
+/**
+ * The count of `ctxpipe.local` private zones of the VPC that are not of the
+ * namespace of this stack, or undefined when the caller may not read them.
+ * Cloud Map names its namespace in the `LinkedService` of the zone.
+ */
 async function namespacesIn(
   context: DoctorContext,
   vpcId: string,
 ): Promise<number | undefined> {
+  const route53 = new Route53Client(context.aws("us-east-1"))
   try {
-    const { HostedZoneSummaries = [] } = await new Route53Client(
-      context.aws("us-east-1"),
-    ).send(
+    const { HostedZoneSummaries = [] } = await route53.send(
       new ListHostedZonesByVPCCommand({
         VPCId: vpcId,
         VPCRegion: context.settings.region as VPCRegion,
       }),
     )
-    return HostedZoneSummaries.filter(
+    const zones = HostedZoneSummaries.filter(
       (zone) => zone.Name?.replace(/\.$/, "") === namespaceName,
-    ).length
+    )
+    // An update of the stack finds its own namespace in the VPC.
+    const own = (await context.stackResources()).find(
+      (r) => r.ResourceType === "AWS::ServiceDiscovery::PrivateDnsNamespace",
+    )?.PhysicalResourceId
+    if (!own) return zones.length
+    let others = 0
+    for (const zone of zones) {
+      const { HostedZone } = await route53.send(
+        new GetHostedZoneCommand({ Id: zone.HostedZoneId }),
+      )
+      if (!HostedZone?.LinkedService?.Description?.includes(own)) others += 1
+    }
+    return others
   } catch (error) {
     if (isAccessDenied(error)) return undefined
-    throw new Error(`route53:ListHostedZonesByVPC failed: ${errorText(error)}`)
+    throw new Error(
+      `Reading the private hosted zones of the VPC failed: ${errorText(error)}`,
+    )
   }
 }
 

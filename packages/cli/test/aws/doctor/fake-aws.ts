@@ -65,7 +65,7 @@ export interface FakeVpc {
   id: string
   cidr: string
   isDefault?: boolean
-  subnets: { id: string; zone: string; free: number }[]
+  subnets: { id: string; zone: string; cidr: string; free: number }[]
   /** Each route table: its default route (`igw-…`, `nat-…`, or none), and its subnets. */
   routeTables: {
     id: string
@@ -92,11 +92,21 @@ export function userVpc(): FakeVpc {
     id: VPC_ID,
     cidr: "10.20.0.0/16",
     subnets: [
-      { id: "subnet-0a1", zone: "us-east-1a", free: 250 },
-      { id: "subnet-0b1", zone: "us-east-1b", free: 250 },
-      { id: "subnet-0a2", zone: "us-east-1a", free: 4000 },
-      { id: "subnet-0b2", zone: "us-east-1b", free: 4000 },
-      { id: "subnet-0c3", zone: "us-east-1c", free: 100 },
+      { id: "subnet-0a1", zone: "us-east-1a", cidr: "10.20.0.0/24", free: 250 },
+      { id: "subnet-0b1", zone: "us-east-1b", cidr: "10.20.1.0/24", free: 250 },
+      {
+        id: "subnet-0a2",
+        zone: "us-east-1a",
+        cidr: "10.20.16.0/20",
+        free: 4000,
+      },
+      {
+        id: "subnet-0b2",
+        zone: "us-east-1b",
+        cidr: "10.20.32.0/20",
+        free: 4000,
+      },
+      { id: "subnet-0c3", zone: "us-east-1c", cidr: "10.20.2.0/25", free: 100 },
     ],
     routeTables: [
       { id: "rtb-0a0a", main: true, subnets: [] },
@@ -487,7 +497,7 @@ export function awsHandlers(world: World) {
       )
       if (action === "DescribeSubnets")
         return ec2Xml(
-          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><availableIpAddressCount>${subnet.free}</availableIpAddressCount></item>`).join("")}</subnetSet>`,
+          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><cidrBlock>${subnet.cidr}</cidrBlock><availableIpAddressCount>${subnet.free}</availableIpAddressCount></item>`).join("")}</subnetSet>`,
         )
       return ec2Xml(
         `<routeTableSet>${(vpc?.routeTables ?? [])
@@ -579,7 +589,14 @@ export function awsHandlers(world: World) {
 
 /** The `@ctxpipe/aws-cdk` of the app folder: a release with `deploymentNeeds`. */
 const FAKE_CONSTRUCT = `
-exports.deploymentNeeds = (props, target) => ({
+exports.deploymentNeeds = (props, target) => {
+  // As 4.0.0: a VPC of the customer needs the selected private subnets, each with its IPv4 CIDR.
+  const privateSubnets = props.network && props.network.privateSubnets
+  if (props.network && !(privateSubnets && privateSubnets.subnets.every((s) => s.ipv4CidrBlock)))
+    throw new Error("network.privateSubnets: select the subnets of the stack")
+  return needs(props, target)
+}
+const needs = (props, target) => ({
   size: props.size,
   models: {
     provider: "bedrock",

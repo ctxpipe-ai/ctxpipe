@@ -32,6 +32,7 @@ const subnets = (kind, list) => ({
       subnetId: subnet.id,
       availabilityZone: subnet.availabilityZone,
       routeTableId: subnet.routeTableId,
+      ipv4CidrBlock: subnet.cidr,
     }),
   ),
 })

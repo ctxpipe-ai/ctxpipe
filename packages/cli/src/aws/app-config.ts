@@ -3,7 +3,7 @@
 // the release test and the eval read it. It holds no secret.
 
 import { existsSync, readFileSync, writeFileSync } from "node:fs"
-import { isIP } from "node:net"
+import { isIPv4 } from "node:net"
 import { join } from "node:path"
 
 export const appConfigFile = "ctxpipe.aws.json"
@@ -33,7 +33,7 @@ export interface AwsAppConfig {
   certificateArn?: string
   /** The VPC that the user has (`--vpc-id`); absent for a new VPC. */
   network?: AppNetwork
-  /** The CIDRs that the load balancer admits; absent for all addresses. */
+  /** The IPv4 CIDRs that the load balancer admits; absent for all addresses. */
   allowedCidrs?: string[]
 }
 
@@ -42,6 +42,8 @@ export interface AppSubnet {
   id: string
   availabilityZone: string
   routeTableId: string
+  /** The IPv4 CIDR. The sandbox host needs it for each private subnet. */
+  cidr: string
 }
 
 /** The VPC of `--vpc-id`, as `init` read it. */
@@ -50,7 +52,12 @@ export interface AppNetwork {
   vpcCidr: string
   /** The subnets with a route to an internet gateway: the load balancer. */
   publicSubnets: AppSubnet[]
-  /** The subnets with another egress route (a NAT gateway, for example): the tasks, the hosts and the database. */
+  /**
+   * The subnets of the tasks, the hosts and the database, which the user
+   * selects (`--private-subnet-ids`). Each has another egress route (a NAT
+   * gateway, for example). Agent Vault on the sandbox host may connect to
+   * each address in them, so only ctxpipe uses them.
+   */
   privateSubnets: AppSubnet[]
 }
 
@@ -136,10 +143,12 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
     allowedCidrs !== undefined &&
     (!Array.isArray(allowedCidrs) ||
       allowedCidrs.length === 0 ||
-      !allowedCidrs.every((cidr) => typeof cidr === "string" && isCidr(cidr)))
+      !allowedCidrs.every(
+        (cidr) => typeof cidr === "string" && isIpv4Cidr(cidr),
+      ))
   )
     throw new Error(
-      `${source}: "allowedCidrs" must be a non-empty list of CIDRs, for example 203.0.113.0/24`,
+      `${source}: "allowedCidrs" must be a non-empty list of IPv4 CIDRs, for example 203.0.113.0/24`,
     )
   const network =
     value.network === undefined
@@ -163,13 +172,15 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
 export const certificateArnPattern =
   /^arn:aws[a-z-]*:acm:[a-z0-9-]+:\d{12}:certificate\/[0-9a-f-]+$/
 
-/** An IPv4 or IPv6 CIDR, for example 203.0.113.0/24 or 2001:db8::/32. */
-export function isCidr(value: string): boolean {
+/**
+ * An IPv4 CIDR, for example 203.0.113.0/24. The load balancer of the stack
+ * has IPv4 addresses only, so the construct refuses an IPv6 CIDR.
+ */
+export function isIpv4Cidr(value: string): boolean {
   const [address = "", prefix, ...rest] = value.split("/")
-  if (rest.length > 0 || prefix === undefined || !/^\d{1,3}$/.test(prefix))
+  if (rest.length > 0 || prefix === undefined || !/^\d{1,2}$/.test(prefix))
     return false
-  const version = isIP(address)
-  return version !== 0 && Number(prefix) <= (version === 4 ? 32 : 128)
+  return isIPv4(address) && Number(prefix) <= 32
 }
 
 function parseNetwork(raw: unknown, source: string): AppNetwork {
@@ -196,6 +207,8 @@ function parseNetwork(raw: unknown, source: string): AppNetwork {
         !subnet.availabilityZone
       )
         throw bad(`needs the "availabilityZone" of each subnet of "${key}"`)
+      if (typeof subnet.cidr !== "string" || !isIpv4Cidr(subnet.cidr))
+        throw bad(`needs the IPv4 "cidr" of each subnet of "${key}"`)
       return {
         id: id(subnet.id, "subnet", `the "id" of each subnet of "${key}"`),
         availabilityZone: subnet.availabilityZone,
@@ -204,10 +217,11 @@ function parseNetwork(raw: unknown, source: string): AppNetwork {
           "rtb",
           `the "routeTableId" of each subnet of "${key}"`,
         ),
+        cidr: subnet.cidr,
       }
     })
   }
-  if (typeof value.vpcCidr !== "string" || !isCidr(value.vpcCidr))
+  if (typeof value.vpcCidr !== "string" || !isIpv4Cidr(value.vpcCidr))
     throw bad('needs "vpcCidr", the CIDR of the VPC')
   return {
     vpcId: id(value.vpcId, "vpc", '"vpcId"'),

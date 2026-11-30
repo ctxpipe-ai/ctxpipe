@@ -65,6 +65,7 @@ describe("readAppConfig", () => {
             id: "subnet-0a1",
             availabilityZone: "us-east-1a",
             routeTableId: "rtb-0b",
+            cidr: "10.20.0.0/24",
           },
         ],
         privateSubnets: [
@@ -72,10 +73,11 @@ describe("readAppConfig", () => {
             id: "subnet-0a2",
             availabilityZone: "us-east-1a",
             routeTableId: "rtb-0c",
+            cidr: "10.20.16.0/20",
           },
         ],
       },
-      allowedCidrs: ["203.0.113.0/24", "2001:db8::/32"],
+      allowedCidrs: ["203.0.113.0/24", "198.51.100.7/32"],
     }
     expect(readAppConfig(appDir(JSON.stringify(byo)))).toEqual(byo)
   })
@@ -85,6 +87,32 @@ describe("readAppConfig", () => {
     [{ certificateArn: "arn:aws:iam::1:role/x" }, /"certificateArn"/],
     [{ allowedCidrs: ["10.0.0.0/8", "10.0.0.1"] }, /"allowedCidrs"/],
     [{ allowedCidrs: [] }, /"allowedCidrs"/],
+    // The load balancer has IPv4 addresses only.
+    [{ allowedCidrs: ["2001:db8::/32"] }, /IPv4 CIDRs/],
+    [
+      {
+        network: {
+          vpcId: "vpc-0b1e",
+          vpcCidr: "10.0.0.0/16",
+          publicSubnets: [
+            {
+              id: "subnet-0a1",
+              availabilityZone: "us-east-1a",
+              routeTableId: "rtb-0b",
+              cidr: "10.0.0.0/24",
+            },
+          ],
+          privateSubnets: [
+            {
+              id: "subnet-0a2",
+              availabilityZone: "us-east-1a",
+              routeTableId: "rtb-0c",
+            },
+          ],
+        },
+      },
+      /IPv4 "cidr" of each subnet of "privateSubnets"/,
+    ],
     [
       { network: { vpcId: "vpc-0b1e", vpcCidr: "10.0.0.0/16" } },
       /"publicSubnets"/,

@@ -753,6 +753,7 @@ describe("ctxpipe aws doctor", () => {
         id,
         availabilityZone: zone,
         routeTableId: table,
+        cidr: "10.20.0.0/24",
       })
       writeApp(appDir, {
         network: {
@@ -786,6 +787,7 @@ describe("ctxpipe aws doctor", () => {
               id: "subnet-0a1",
               availabilityZone: "us-east-1a",
               routeTableId: "rtb-0b0b",
+              cidr: "10.20.0.0/24",
             },
           ],
           privateSubnets: [
@@ -793,6 +795,7 @@ describe("ctxpipe aws doctor", () => {
               id: "subnet-0a2",
               availabilityZone: "us-east-1a",
               routeTableId: "rtb-0c0c",
+              cidr: "10.20.16.0/20",
             },
           ],
         },
