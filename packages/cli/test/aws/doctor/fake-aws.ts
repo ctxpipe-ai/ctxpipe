@@ -50,6 +50,8 @@ export interface World {
   openRouterKeys: Record<string, number | null>
   /** Each AWS operation, and each call to OpenRouter and public DNS. */
   calls: string[]
+  /** The access key id that signed each Route 53 zone list. */
+  zoneListKeys: string[]
 }
 
 export function healthyWorld(): World {
@@ -83,6 +85,7 @@ export function healthyWorld(): World {
     secret: { value: GOOD_KEY, readable: true },
     openRouterKeys: { [GOOD_KEY]: 12.5 },
     calls: [],
+    zoneListKeys: [],
   }
 }
 
@@ -118,6 +121,17 @@ const denied = (action: string): AwsError => ({
   message: `User: arn:aws:sts::${ACCOUNT}:assumed-role/Agent/run is not authorized to perform: ${action} because no identity-based policy allows the ${action} action`,
 })
 
+/** The account of each access key id of a test profile; any other key is of ACCOUNT. */
+export const PROFILE_ACCOUNTS: Record<string, string> = {
+  AKIASANDBOX: "444455556666",
+}
+
+/** The access key id that signed a request (SigV4 `Credential=<key id>/…`). */
+const signingKey = (request: Request) =>
+  /Credential=([^/]+)\//.exec(
+    request.headers.get("authorization") ?? "",
+  )?.[1] ?? ""
+
 /** The operation of a JSON protocol call, from its X-Amz-Target header. */
 const target = (request: Request) =>
   request.headers.get("x-amz-target")?.split(".").pop() ?? ""
@@ -131,8 +145,10 @@ export function awsHandlers(world: World) {
     http.post(`${host("sts")}/`, async ({ request }) => {
       const action = new URLSearchParams(await request.text()).get("Action")
       world.calls.push(`sts:${action}`)
+      // Each access key id has its own account, as in AWS.
+      const account = PROFILE_ACCOUNTS[signingKey(request)] ?? ACCOUNT
       return xml(
-        `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:sts::${ACCOUNT}:assumed-role/Admin/person</Arn><UserId>AROAFAKE:person</UserId><Account>${ACCOUNT}</Account></GetCallerIdentityResult><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></GetCallerIdentityResponse>`,
+        `<GetCallerIdentityResponse xmlns="https://sts.amazonaws.com/doc/2011-06-15/"><GetCallerIdentityResult><Arn>arn:aws:sts::${account}:assumed-role/Admin/person</Arn><UserId>AROAFAKE:person</UserId><Account>${account}</Account></GetCallerIdentityResult><ResponseMetadata><RequestId>1</RequestId></ResponseMetadata></GetCallerIdentityResponse>`,
       )
     }),
 
@@ -161,12 +177,16 @@ export function awsHandlers(world: World) {
       })
     }),
 
-    http.get("https://route53.amazonaws.com/2013-04-01/hostedzone", () => {
-      world.calls.push("route53:ListHostedZones")
-      return xml(
-        `<ListHostedZonesResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZones>${world.zones.map(zoneXml).join("")}</HostedZones><IsTruncated>false</IsTruncated><MaxItems>100</MaxItems></ListHostedZonesResponse>`,
-      )
-    }),
+    http.get(
+      "https://route53.amazonaws.com/2013-04-01/hostedzone",
+      ({ request }) => {
+        world.calls.push("route53:ListHostedZones")
+        world.zoneListKeys.push(signingKey(request))
+        return xml(
+          `<ListHostedZonesResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZones>${world.zones.map(zoneXml).join("")}</HostedZones><IsTruncated>false</IsTruncated><MaxItems>100</MaxItems></ListHostedZonesResponse>`,
+        )
+      },
+    ),
     http.get(
       "https://route53.amazonaws.com/2013-04-01/hostedzone/:id",
       ({ params }) => {

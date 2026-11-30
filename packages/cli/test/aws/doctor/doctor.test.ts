@@ -196,6 +196,24 @@ describe("ctxpipe aws doctor", () => {
     })
   })
 
+  it("uses the keys of --profile, not the keys in the environment, for each AWS call", async () => {
+    // The environment holds the keys of ACCOUNT (beforeEach); the profile
+    // holds the keys of another account.
+    writeFileSync(
+      join(home, ".aws/credentials"),
+      "[sandbox]\naws_access_key_id = AKIASANDBOX\naws_secret_access_key = s\n",
+    )
+    const output = await doctor({
+      dir: join(home, "none"),
+      domain: DOMAIN,
+      profile: "sandbox",
+    })
+    const credentials = output.checks.find((c) => c.id === "aws.credentials")
+    expect(credentials?.detail).toContain("Account 444455556666")
+    // The zone search of init signs with the keys of the profile too.
+    expect(world.zoneListKeys).toEqual(["AKIASANDBOX"])
+  })
+
   describe("aws.credentials", () => {
     it("needs a person to sign in with SSO when the token has expired, and skips the AWS checks", async () => {
       vi.stubEnv("AWS_ACCESS_KEY_ID", undefined)
