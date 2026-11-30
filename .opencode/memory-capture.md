@@ -16,11 +16,12 @@ printf '%s' '{"cwd":".","last_assistant_message":"Prefer ADRs in .ai/memory/deci
   | npx -y ctxpipe memory capture finalize --host opencode --event Stop
 ```
 
-When candidates surface, write durable Markdown, update the matching `index.md`, then:
+To review the candidates on request, list them, write durable Markdown for a lasting
+rule, update the matching `index.md`, then close each id:
 
 ```bash
+npx -y ctxpipe memory capture summary
 npx -y ctxpipe memory capture promote <candidateId>
 # or: npx -y ctxpipe memory capture dismiss <candidateId>
-npx -y ctxpipe memory capture summary
 ```
 <!-- END ctxpipe-memory-capture -->

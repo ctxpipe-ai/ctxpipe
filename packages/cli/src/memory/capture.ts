@@ -116,11 +116,11 @@ const DENY_PATH_FRAGMENTS = [
   ".git/",
 ]
 
-const FOLLOWUP_PROMPT_RE =
-  /Memory candidates \(|Uncommitted memory \(|Promote via skills\/rules|mark ids promoted\/dismissed|do not auto-write ADRs from hooks/i
+/** The text that `memory capture summary` prints; an agent may echo it. */
+const FOLLOWUP_PROMPT_RE = /Memory candidates \(/i
 
 const SELF_CAPTURE_RE =
-  /memory capture|memory-capture|capture\.ts|capture-adr|capture-lesson|capture-glossary|capture-decision|Memory candidates \(|Promote via skills\/rules|mark ids promoted\/dismissed|do not auto-write ADRs from hooks/i
+  /memory capture|memory-capture|capture\.ts|capture-adr|capture-lesson|capture-glossary|capture-decision/i
 
 const TOOL_DUMP_RE =
   /error TS\d+|Cannot find module|vitest run|FAIL\s+|^\s*✓\s+/m
@@ -649,7 +649,6 @@ type SummaryCandidate = {
   candidateId: string
   kind: string
   destination: string
-  action: string
   excerpt: string
 }
 
@@ -787,13 +786,13 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
   const { candidates: open, parseErrors } = openCandidates(
     resolveRepoRoot(opts.cwd),
   )
-  const parseNote =
+  const parseWarnings =
     parseErrors > 0
       ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
       : []
   if (open.length === 0) {
     return {
-      message: ["No open memory candidates.", ...parseNote].join("\n"),
+      message: ["No open memory candidates.", ...parseWarnings].join("\n"),
       candidates: [],
       open: 0,
       parseErrors,
@@ -803,7 +802,6 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
     candidateId: String(c.candidateId ?? ""),
     kind: String(c.kind ?? ""),
     destination: String(c.destination ?? ""),
-    action: String(c.action ?? ""),
     excerpt: String(c.excerpt ?? "").slice(0, 220),
   }))
   const showing =
@@ -815,7 +813,7 @@ export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
     "Promote only a lasting rule, with a capture skill, and update the matching index.md. Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
-    ...parseNote,
+    ...parseWarnings,
   ]
   return {
     message: lines.join("\n"),
