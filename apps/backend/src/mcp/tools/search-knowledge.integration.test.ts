@@ -27,6 +27,7 @@ import {
   seedKnowledgeUnits,
   seedKnowledgeWorkspace,
 } from "../../test/knowledge-search-fixture.js"
+import { readFileTool } from "./read-file.js"
 import { searchKnowledgeTool } from "./search-knowledge.js"
 
 const modelServer = embeddingModelServer()
@@ -70,7 +71,10 @@ describe("search_knowledge through the MCP client", () => {
       await next()
     })
     registerMcpRoutes(app, {
-      registerTools: (server) => searchKnowledgeTool.register(server),
+      registerTools: (server) => {
+        searchKnowledgeTool.register(server)
+        readFileTool.register(server)
+      },
     })
     client = new Client({ name: "knowledge-contract", version: "1.0.0" })
     await client.connect(
@@ -221,6 +225,78 @@ describe("search_knowledge through the MCP client", () => {
     expect(
       (await call({ pathPrefix: "missing/" })).structuredContent?.hits,
     ).toEqual([])
+  })
+
+  it("read_file names the other units that mention the id of a unit, as a grep finds them", async () => {
+    // A later issue links to the issue; the issue does not link back.
+    await seedKnowledgeUnits(seed.orgId, sha, [
+      {
+        id: "unit_issue_4711",
+        workspaceId,
+        path: "github/issues/acme/app/4711.md",
+        title: "Make avatar upload work like other uploads",
+        kind: "Issue",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Make avatar upload work like other uploads\n\nUse the same widget everywhere.",
+      },
+      {
+        id: "unit_issue_5020",
+        workspaceId,
+        path: "github/issues/acme/app/5020.md",
+        title: "Let administrators change profile pictures",
+        kind: "Issue",
+        updatedAt: "2026-02-01T00:00:00Z",
+        body: "# Let administrators change profile pictures\n\nRelated issues:\n- #4711",
+      },
+      {
+        id: "unit_pull_5101",
+        workspaceId,
+        path: "github/pulls/acme/app/5101--998877.md",
+        title: "Avatar widget",
+        kind: "PullRequest",
+        updatedAt: "2026-03-01T00:00:00Z",
+        body: "# Avatar widget\n\nFixes https://github.com/acme/app/issues/4711.",
+      },
+      {
+        id: "unit_issue_other_number",
+        workspaceId,
+        path: "github/issues/acme/app/6000.md",
+        title: "Port 47110",
+        kind: "Issue",
+        updatedAt: "2026-03-01T00:00:00Z",
+        body: "# Port 47110\n\nThe server listens on port 47110 and 4711.5 seconds.",
+      },
+    ])
+    const read = async (args: Record<string, unknown>) =>
+      (await client.callTool({
+        name: "read_file",
+        arguments: { org: seed.orgSlug, workspace: "handbook", ...args },
+      })) as CallToolResult
+    const issue = await read({ ref: "github/issues/acme/app/4711.md" })
+    expect(issue.isError).toBeFalsy()
+    const mentionedBy = issue.structuredContent?.mentionedBy as Array<{
+      ref: string
+      title: string | null
+    }>
+    expect(mentionedBy.map((unit) => unit.ref).sort()).toEqual([
+      "github/issues/acme/app/5020.md",
+      "github/pulls/acme/app/5101--998877.md",
+    ])
+    expect(mentionedBy).toContainEqual({
+      ref: "github/issues/acme/app/5020.md",
+      title: "Let administrators change profile pictures",
+    })
+    // A later page and a unit that no other unit names get no field.
+    const later = await read({
+      ref: "github/issues/acme/app/4711.md",
+      startLine: 3,
+    })
+    expect(later.structuredContent).not.toHaveProperty("mentionedBy")
+    const named = await read({ ref: "github/issues/acme/app/5020.md" })
+    expect(named.structuredContent).not.toHaveProperty("mentionedBy")
+    // A file name with no digit is not an id, so there is no search.
+    const runbook = await read({ ref: "runbooks/gateway.md" })
+    expect(runbook.structuredContent).not.toHaveProperty("mentionedBy")
   })
 
   it("says plainly when no unit matches; the old stack has no p(answers), so a weak hit gets no line (CTX-1665)", async () => {
