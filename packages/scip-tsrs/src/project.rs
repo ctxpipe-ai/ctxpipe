@@ -245,8 +245,9 @@ fn yarn_workspaces_info(output: &str) -> Result<Vec<String>> {
 
 /// The directories of the workspaces of `--npm-workspaces`: the directories
 /// that match the `workspaces` patterns of `package.json` and have a
-/// `package.json`. A `!pattern` excludes its matches unless a later pattern
-/// matches it, as in `@npmcli/map-workspaces`. This is `listNpmWorkspaces` of
+/// `package.json`. The last pattern that matches a path decides: a `!pattern`
+/// excludes it, and a later pattern can include it again, as in
+/// `@npmcli/map-workspaces`. This is `listNpmWorkspaces` of
 /// `src/main.ts` of 0.6.2.
 pub fn npm_workspaces(directory: &Path) -> Result<Vec<String>> {
     let manifest = directory.join("package.json");
@@ -265,32 +266,26 @@ pub fn npm_workspaces(directory: &Path) -> Result<Vec<String>> {
                 .collect::<Vec<_>>()
         })
         .unwrap_or_default();
-    let mut include: Vec<String> = Vec::new();
-    let mut exclude: Vec<String> = Vec::new();
+    // Each pattern in its order includes or excludes the paths that it
+    // matches, so the last pattern that matches a path decides. A path keeps
+    // the position of the first pattern that matches it.
+    let mut matches: Vec<(String, bool)> = Vec::new();
     for raw in patterns {
         let unbanged = raw.trim_start_matches('!');
         let negated = (raw.len() - unbanged.len()) % 2 == 1;
         for pattern in expand_braces(strip_leading_dot_slashes(unbanged)) {
-            if negated {
-                exclude.push(pattern);
-            } else {
-                exclude.retain(|negated| !matches_glob(&pattern, negated));
-                include.push(pattern);
-            }
-        }
-    }
-    let mut matches: Vec<String> = Vec::new();
-    for pattern in &include {
-        for found in glob(directory, pattern) {
-            if !matches.contains(&found) {
-                matches.push(found);
+            for found in glob(directory, &pattern) {
+                match matches.iter_mut().find(|(path, _)| *path == found) {
+                    Some((_, included)) => *included = !negated,
+                    None => matches.push((found, !negated)),
+                }
             }
         }
     }
     Ok(matches
         .into_iter()
-        .filter(|found| !exclude.iter().any(|negated| matches_glob(found, negated)))
-        .map(|found| directory.join(found))
+        .filter(|(_, included)| *included)
+        .map(|(found, _)| directory.join(found))
         .filter(|path| path.join("package.json").exists())
         .map(|path| path.display().to_string())
         .collect())
@@ -359,28 +354,6 @@ fn walk_glob(directory: &Path, prefix: &str, segments: &[&str], found: &mut Vec<
         if matches_segment(name, first) && (rest.is_empty() || path.is_dir()) {
             walk_glob(path, &join(name), rest, found);
         }
-    }
-}
-
-/// True when the relative path `path` (a directory) matches `pattern`, as
-/// `path.matchesGlob` of Node with a `/` after the path: `!a/**` then also
-/// excludes `a`.
-fn matches_glob(path: &str, pattern: &str) -> bool {
-    let path: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let pattern: Vec<&str> = pattern.split('/').filter(|s| !s.is_empty()).collect();
-    matches_segments(&path, &pattern)
-}
-
-fn matches_segments(path: &[&str], pattern: &[&str]) -> bool {
-    match pattern.split_first() {
-        None => path.is_empty(),
-        Some((&"**", rest)) => (0..=path.len()).any(|skip| {
-            path[..skip].iter().all(|s| !s.starts_with('.'))
-                && matches_segments(&path[skip..], rest)
-        }),
-        Some((first, rest)) => path.split_first().is_some_and(|(name, path)| {
-            matches_segment(name, first) && matches_segments(path, rest)
-        }),
     }
 }
 
@@ -556,7 +529,28 @@ fn brace_range(body: &str) -> Option<Vec<String>> {
         } else {
             (to..=from).rev().step_by(step).collect()
         };
-        return Some(items.iter().map(i64::to_string).collect());
+        // As in `brace-expansion`: a side with a leading zero pads each item
+        // with zeros to the width of the longer side.
+        let padded = parts[..2].iter().any(|part| {
+            let digits = part.strip_prefix('-').unwrap_or(part);
+            digits.len() > 1 && digits.starts_with('0')
+        });
+        let width = if padded {
+            parts[0].len().max(parts[1].len())
+        } else {
+            0
+        };
+        return Some(
+            items
+                .iter()
+                .map(|item| {
+                    let digits = item.unsigned_abs().to_string();
+                    let sign = if *item < 0 { "-" } else { "" };
+                    let zeros = width.saturating_sub(sign.len() + digits.len());
+                    format!("{sign}{}{digits}", "0".repeat(zeros))
+                })
+                .collect(),
+        );
     }
     let (mut from, mut to) = (parts[0].chars(), parts[1].chars());
     let (Some(from), None, Some(to), None) = (from.next(), from.next(), to.next(), to.next())
@@ -600,11 +594,6 @@ mod tests {
         assert!(matches_segment("ab", "a?"));
         assert!(!matches_segment(".hidden", "*"));
         assert!(!matches_segment("abc", "a?"));
-        assert!(matches_glob("packages/legacy", "packages/legacy"));
-        assert!(matches_glob("packages/a", "packages/**"));
-        // A directory matches `dir/**`, as `dir/` matches it in Node.
-        assert!(matches_glob("packages", "packages/**"));
-        assert!(!matches_glob("packages/a", "packages/b"));
         assert!(matches_segment("b", "[ab]"));
         assert!(matches_segment("pkg-c", "pkg-[a-c]"));
         assert!(!matches_segment("pkg-d", "pkg-[a-c]"));
@@ -628,6 +617,12 @@ mod tests {
         assert_eq!(expand_braces("p{1..3}"), ["p1", "p2", "p3"]);
         assert_eq!(expand_braces("p{a..c}"), ["pa", "pb", "pc"]);
         assert_eq!(expand_braces("p{1..5..2}"), ["p1", "p3", "p5"]);
+        assert_eq!(
+            expand_braces("pkg-{01..03}"),
+            ["pkg-01", "pkg-02", "pkg-03"]
+        );
+        assert_eq!(expand_braces("p{8..010}"), ["p008", "p009", "p010"]);
+        assert_eq!(expand_braces("p{-01..1}"), ["p-01", "p000", "p001"]);
     }
 
     #[test]

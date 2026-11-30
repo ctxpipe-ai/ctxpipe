@@ -354,3 +354,55 @@ fn npm_workspaces_follow_the_patterns_of_npm() {
         ]
     );
 }
+
+/// The last pattern that matches a workspace decides, as in
+/// `@npmcli/map-workspaces`. A later pattern includes again only the paths
+/// that it matches.
+#[test]
+fn the_last_npm_pattern_that_matches_decides() {
+    for (name, patterns, expected) in [
+        (
+            "npm-reinclude",
+            r#"["packages/*", "!packages/b", "packages/*"]"#,
+            &[
+                "packages/a/a.ts",
+                "packages/b/b.ts",
+                "packages/b1/b1.ts",
+                "packages/b2/b2.ts",
+            ][..],
+        ),
+        (
+            "npm-partial-reinclude",
+            r#"["packages/*", "!packages/b*", "packages/b1"]"#,
+            &["packages/a/a.ts", "packages/b1/b1.ts"][..],
+        ),
+    ] {
+        let mut files = vec![(
+            "package.json".to_owned(),
+            format!(r#"{{"workspaces": {patterns}}}"#),
+        )];
+        for package in ["a", "b", "b1", "b2"] {
+            files.push((
+                format!("packages/{package}/package.json"),
+                format!(r#"{{"name": "{package}"}}"#),
+            ));
+            files.push((format!("packages/{package}/tsconfig.json"), "{}".to_owned()));
+            files.push((
+                format!("packages/{package}/{package}.ts"),
+                format!("export const {package} = 1\n"),
+            ));
+        }
+        let files: Vec<(&str, &str)> = files
+            .iter()
+            .map(|(p, t)| (p.as_str(), t.as_str()))
+            .collect();
+        let root = project(name, &files);
+        let run = scip_tsrs(&root, &["index", "--npm-workspaces"]);
+        assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+        assert_eq!(
+            document_paths(&read_index(&root.join("index.scip"))),
+            expected,
+            "{patterns}"
+        );
+    }
+}
