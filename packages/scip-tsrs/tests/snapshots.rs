@@ -324,6 +324,9 @@ fn spaces(count: i32) -> String {
 
 /// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`),
 /// without external symbols, as `main.test.ts` calls it.
+/// It is a complete port: it also writes kinds, documentation, relationships
+/// and diagnostics, which no ported input has yet. The fixtures of CTX-1830
+/// need them.
 fn format_snapshot(source: &str, document: &Document) -> String {
     let lines: Vec<&str> = source.split('\n').collect();
     let options = format_options(&lines);

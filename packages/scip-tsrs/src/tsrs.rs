@@ -4,7 +4,12 @@
 //! crate API changes only this module.
 //!
 //! The AST types (`Node`, `Symbol`, `Kind` and the flags) are re-exports, so
-//! that the other modules can read a node without a copy.
+//! that the other modules can read a node without a copy. The other modules
+//! call only the general accessors of these types: `kind`, `parent`, `name`,
+//! `initializer`, `flags`, `text`, `symbol`, `declarations`, `as_node`,
+//! `for_each_child_static` and `file_name`. A cast to a node type
+//! (`as_<kind>()`), a field of a node type, and a position go in a function of
+//! this module.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -45,9 +50,9 @@ pub struct Project {
 }
 
 impl Project {
-    /// Parses `tsconfig` and creates the program. `lib` replaces the bundled
-    /// TypeScript library directory.
-    pub fn load(tsconfig: &Path, lib: Option<&str>) -> Result<Project> {
+    /// Parses `tsconfig` and creates the program, with the bundled TypeScript
+    /// libraries.
+    pub fn load(tsconfig: &Path) -> Result<Project> {
         let directory = tsconfig
             .parent()
             .and_then(Path::to_str)
@@ -69,8 +74,8 @@ impl Project {
             eprintln!("tsconfig: {error_count} diagnostics (ignored)");
         }
         let roots: HashSet<String> = parsed.file_names().iter().cloned().collect();
-        let library = lib.map_or_else(bundled::lib_path, str::to_owned);
-        let compiler_host = new_cached_fs_compiler_host(directory, fs, &library, None, None, None);
+        let compiler_host =
+            new_cached_fs_compiler_host(directory, fs, &bundled::lib_path(), None, None, None);
         let program = new_program(ProgramOptions::new(P::new(parsed), compiler_host));
         let files: Vec<_> = program
             .source_files()
@@ -182,6 +187,37 @@ pub fn is_string_literal_like(node: P<Node>) -> bool {
 /// The text of an identifier or of a literal: for a string literal, its value.
 pub fn node_text(node: P<Node>) -> String {
     utf8(node.text().as_bytes())
+}
+
+/// The file name of a `SourceFile` node.
+pub fn source_file_name(node: P<Node>) -> String {
+    node.as_source_file().file_name().to_owned()
+}
+
+/// The end position of a parsed node.
+pub fn node_end(node: P<Node>) -> u32 {
+    node.end().expect_source("a parsed node has an end")
+}
+
+/// The type name of a `TypeReference` node.
+pub fn type_reference_name(node: P<Node>) -> P<Node> {
+    node.as_type_reference_node().type_name()
+}
+
+/// The number of declarations in a `VariableDeclarationList` node.
+pub fn declaration_count(list: P<Node>) -> usize {
+    list.as_variable_declaration_list()
+        .declarations
+        .nodes()
+        .len()
+}
+
+/// True when a class has a constructor member.
+pub fn has_constructor(class: P<Node>) -> bool {
+    class
+        .members()
+        .iter()
+        .any(|m| m.kind() == Kind::Constructor)
 }
 
 pub fn try_get_text_of_property_name(node: P<Node>) -> Option<String> {

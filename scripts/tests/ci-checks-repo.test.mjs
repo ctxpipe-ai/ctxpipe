@@ -1263,8 +1263,6 @@ test("the inputs of each project check hold its file", () => {
     )
 })
 
-// CTX-1465: a change to a file of an ops package must select the typecheck
-// and the tests of that package, as CI runs them.
 test("a cargo check runs the format check, clippy and the tests in its package directory with only the Cargo environment", () => {
   const home = mkdtempSync(join(tmpdir(), "ctxpipe-cargo-"))
   try {
@@ -1274,10 +1272,6 @@ test("a cargo check runs the format check, clippy and the tests in its package d
       join(root, "packages/scip-tsrs/rust-toolchain.toml"),
       "utf8",
     ).match(/channel = "([^"]+)"/)[1]
-    const scip = readFileSync(
-      join(root, "packages/scip-tsrs/scip-cli.txt"),
-      "utf8",
-    ).match(/\/download\/(v[^/]+)\//)[1]
     const tool = (name, body) =>
       writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, {
         mode: 0o755,
@@ -1289,7 +1283,6 @@ test("a cargo check runs the format check, clippy and the tests in its package d
   *) printf 'rustfmt-aarch64-apple-darwin\\nclippy-aarch64-apple-darwin\\n' ;;
 esac`,
     )
-    tool("scip", `echo "scip version ${scip}"`)
     tool(
       "cargo",
       `echo "$PWD|$*|$(env | cut -d= -f1 | sort | tr '\\n' ' ')" >> "$HOME/cargo.log"`,
@@ -1333,7 +1326,7 @@ esac`,
   }
 })
 
-test("the crate age check selects on each tracked Cargo.lock and its Cargo.toml", () => {
+test("the crate age check selects on the folder of each tracked Cargo.lock", () => {
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const check = JSON.parse(result.stdout).checks.find(
@@ -1347,10 +1340,11 @@ test("the crate age check selects on each tracked Cargo.lock and its Cargo.toml"
     .split("\n")
   assert.ok(locks.length > 0)
   for (const lock of locks)
-    for (const file of [lock, lock.replace(/Cargo\.lock$/, "Cargo.toml")])
-      assert.ok(check.inputs.includes(file), file)
+    assert.ok(check.inputs.includes(lock.replace(/Cargo\.lock$/, "**")), lock)
 })
 
+// CTX-1465: a change to a file of an ops package must select the typecheck
+// and the tests of that package, as CI runs them.
 test("a change to a file of an ops package selects the typecheck and the tests of that package", () => {
   const checks = listProjects()
   const commands = projectCommands()

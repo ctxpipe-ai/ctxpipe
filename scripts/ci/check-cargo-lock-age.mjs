@@ -1,9 +1,11 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gunzipSync } from "node:zlib"
+
+import { parse as parseToml } from "smol-toml"
 
 // The age rule of the Rust crates (ADR-077, decision 2), as
 // `minimumReleaseAge` in pnpm-workspace.yaml for npm. For each tracked
@@ -12,14 +14,18 @@ import { gunzipSync } from "node:zlib"
 // - a crate version that the change adds must be on crates.io for 7 days;
 // - each entry must come from crates.io: a git source or another registry
 //   has no publish date. An entry without a source is the package itself or
-//   a path dependency, and Cargo.toml must keep each path dependency inside
-//   the package folder;
+//   a path dependency;
 // - the check lists each added crate that has a build script or is a
 //   procedural macro, so that the review sees the new code that runs at
 //   build time.
+// For each Cargo.toml next to a tracked Cargo.lock, also when the lockfile
+// did not change, each path of the manifest must be inside the package
+// folder: the path of a dependency, a [patch] or a [replace] entry, a target
+// and a build script. The rule applies to the manifests of the path
+// dependencies too. Cargo does not record the folder of a path dependency in
+// Cargo.lock.
 // A pass stays true: a crate only gets older. Usage: check-cargo-lock-age.mjs
 
-const crates = "https://crates.io"
 const days = 7
 const cratesIo = new Set([
   "registry+https://github.com/rust-lang/crates.io-index",
@@ -42,34 +48,50 @@ const git = (root, ...args) =>
   })
 
 // The [[package]] entries of a Cargo.lock.
-export function parseLock(text) {
-  return text
-    .split(/^\[\[package\]\]$/m)
-    .slice(1)
-    .map((block) => {
-      const field = (name) =>
-        block.match(new RegExp(`^${name} = "([^"]*)"$`, "m"))?.[1]
-      return {
-        name: field("name"),
-        version: field("version"),
-        source: field("source"),
-        checksum: field("checksum"),
-      }
-    })
+export const parseLock = (text) => parseToml(text).package ?? []
+
+// Each path of a parsed Cargo.toml: each string value of a `path` key in any
+// table (dependencies, [patch], [replace], [lib], [[bin]] and the other
+// targets), with `package.build` and `package.workspace`.
+function manifestPaths(manifest) {
+  const paths = []
+  const walk = (value) => {
+    if (Array.isArray(value)) value.forEach(walk)
+    else if (value && typeof value === "object")
+      for (const [key, item] of Object.entries(value))
+        if (key === "path" && typeof item === "string") paths.push(item)
+        else walk(item)
+  }
+  walk(manifest)
+  for (const key of ["build", "workspace"])
+    if (typeof manifest.package?.[key] === "string")
+      paths.push(manifest.package[key])
+  return paths
 }
 
-// The `path` of each dependency in the dependency tables of a Cargo.toml.
-function pathDependencies(manifest) {
-  const paths = []
-  let inDependencies = false
-  for (const line of manifest.split("\n")) {
-    const header = line.match(/^\s*\[([^\]]+)\]/)
-    if (header)
-      inDependencies = /(^|\.)(dev-|build-)?dependencies(\.|$)/.test(header[1])
-    const path = line.match(/\bpath\s*=\s*"([^"]+)"/)
-    if (inDependencies && path) paths.push(path[1])
+// The problems of the paths of the Cargo.toml in `folder` (repo-relative),
+// and of the manifests of its path dependencies: each path must be inside
+// `folder`.
+function pathProblems(root, folder) {
+  const problems = []
+  const package_ = resolve(root, folder)
+  const seen = new Set()
+  const visit = (directory) => {
+    if (seen.has(directory)) return
+    seen.add(directory)
+    const file = join(directory, "Cargo.toml")
+    for (const path of manifestPaths(parseToml(readFileSync(file, "utf8")))) {
+      const target = resolve(directory, path)
+      const inside = relative(package_, target)
+      if (inside.startsWith("..") || resolve(package_, inside) !== target)
+        problems.push(
+          `${relative(root, file)}: the path "${path}" is outside ${folder}`,
+        )
+      else if (existsSync(join(target, "Cargo.toml"))) visit(target)
+    }
   }
-  return paths
+  visit(package_)
+  return problems
 }
 
 // The paths of the files in a .crate archive (a gzipped tar), with the text
@@ -110,14 +132,14 @@ function crateFiles(bytes) {
 // Why a crate runs code at build time, or undefined.
 function buildTimeCode({ files, manifest }) {
   const reasons = []
-  const build = manifest.match(/^build\s*=\s*(\S+)/m)?.[1]
+  const { package: package_ = {}, lib = {} } = parseToml(manifest)
   if (
-    build
-      ? build !== "false"
-      : files.some((file) => /^[^/]+\/build\.rs$/.test(file))
+    package_.build === undefined
+      ? files.some((file) => /^[^/]+\/build\.rs$/.test(file))
+      : package_.build !== false
   )
     reasons.push("build script")
-  if (/^proc[-_]macro\s*=\s*true/m.test(manifest))
+  if (lib["proc-macro"] === true || lib.proc_macro === true)
     reasons.push("procedural macro")
   return reasons.length ? reasons.join(", ") : undefined
 }
@@ -146,23 +168,18 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
     } catch {
       // A new Cargo.lock: each entry is new.
     }
+    problems.push(...pathProblems(root, dirname(lock)))
     if (text === before) continue
-    const folder = dirname(lock)
-    for (const path of pathDependencies(
-      readFileSync(join(root, folder, "Cargo.toml"), "utf8"),
-    )) {
-      const target = relative(join(root, folder), resolve(root, folder, path))
-      if (target.startsWith("..") || target === "")
-        problems.push(
-          `${folder}/Cargo.toml: the path dependency "${path}" is outside ${folder}`,
-        )
-    }
     const known = new Set(
       parseLock(before).map(({ name, version }) => `${name}@${version}`),
     )
     for (const entry of parseLock(text)) {
       const id = `${entry.name}@${entry.version}`
-      if (entry.source && !cratesIo.has(entry.source)) {
+      if (typeof entry.name !== "string" || typeof entry.version !== "string") {
+        problems.push(`${lock}: an entry has no name or no version`)
+        continue
+      }
+      if (entry.source !== undefined && !cratesIo.has(entry.source)) {
         problems.push(
           `${lock}: ${id} comes from ${entry.source}, not from crates.io, so it has no publish date`,
         )
@@ -170,7 +187,7 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
       }
       if (!entry.source || known.has(id)) continue
       if (requests++ > 0) await new Promise((done) => setTimeout(done, delayMs))
-      const api = `${crates}/api/v1/crates/${entry.name}/${entry.version}`
+      const api = `https://crates.io/api/v1/crates/${entry.name}/${entry.version}`
       const { version } = await (await fetchOk(api)).json()
       const age = (now - Date.parse(version.created_at)) / 86_400_000
       if (age < days)

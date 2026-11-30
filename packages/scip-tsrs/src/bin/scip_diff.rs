@@ -1,7 +1,7 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
 //! Usage: `scip-diff <reference.scip> <candidate.scip> [--source-root <dir>]
-//! [--samples <n>] [--seed <n>] [--normalize-locals true|false]
+//! [--samples <n>] [--seed <n>]
 //! [--document <relative path>]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
@@ -25,7 +25,7 @@ struct Loaded {
     total: usize,
 }
 
-fn load(path: &str, normalize_locals: bool) -> Result<Loaded> {
+fn load(path: &str) -> Result<Loaded> {
     let bytes = fs::read(path).with_context(|| format!("read {path}"))?;
     let index = Index::parse_from_bytes(&bytes)?;
     let mut occurrences: HashMap<Key, BTreeSet<String>> = HashMap::new();
@@ -52,7 +52,7 @@ fn load(path: &str, normalize_locals: bool) -> Result<Loaded> {
                 .entry((document.relative_path.clone(), range, role))
                 .or_default()
                 .insert(match locals.get(occurrence.symbol.as_str()) {
-                    Some(local) if normalize_locals => local.clone(),
+                    Some(local) => local.clone(),
                     _ => occurrence.symbol.clone(),
                 });
         }
@@ -75,7 +75,6 @@ struct Counts {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut source_root = None;
-    let mut normalize_locals = true;
     let mut samples = 20;
     let mut seed: u64 = 1827;
     let mut document = None;
@@ -86,14 +85,13 @@ fn main() -> Result<()> {
             "--source-root" => source_root = Some(PathBuf::from(value)),
             "--samples" => samples = value.parse()?,
             "--seed" => seed = value.parse()?,
-            "--normalize-locals" => normalize_locals = value.parse()?,
             "--document" => document = Some(value.clone()),
             _ => anyhow::bail!("unknown flag {flag}"),
         }
     }
 
-    let reference = load(&args[0], normalize_locals)?;
-    let candidate = load(&args[1], normalize_locals)?;
+    let reference = load(&args[0])?;
+    let candidate = load(&args[1])?;
     if let Some(document) = document {
         // Print all keys of one document, with the symbols of both sides.
         let mut keys: BTreeSet<&Key> = reference.occurrences.keys().collect();
@@ -238,7 +236,7 @@ fn main() -> Result<()> {
     Ok(())
 }
 
-/// The shape of one symbol: local, library, or project.
+/// The shape of one symbol: local, library, or global.
 fn kind_of(symbol: &str) -> &'static str {
     if symbol.starts_with("local") {
         "local"

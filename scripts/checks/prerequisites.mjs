@@ -49,12 +49,7 @@ const pull = (args, fix) => {
         `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1]} ms.\n`,
       )
       // A synchronous wait: the prerequisites that pull are synchronous.
-      Atomics.wait(
-        new Int32Array(new SharedArrayBuffer(4)),
-        0,
-        0,
-        waits[tries - 1],
-      )
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
     }
 }
 const quiet = (command, args, fix, env = process.env) => {
@@ -135,9 +130,12 @@ export const prerequisites = {
         ["toolchain", "list"],
         "Install rustup (rustup.rs).",
       )
+      // Each Cargo package has a cargo check (projects.mjs), so each one
+      // must have a toolchain pin.
       for (const name of readdirSync(join(root, "packages"))) {
-        const file = join(root, "packages", name, "rust-toolchain.toml")
-        if (!existsSync(file)) continue
+        if (!existsSync(join(root, "packages", name, "Cargo.toml"))) continue
+        if (!existsSync(join(root, "packages", name, "rust-toolchain.toml")))
+          throw new Error(`packages/${name} has no rust-toolchain.toml.`)
         const channel = declared(
           `packages/${name}/rust-toolchain.toml`,
           /channel = "([^"]+)"/,
@@ -162,21 +160,6 @@ export const prerequisites = {
           )
             throw new Error(`Rust ${channel} has no ${component}. ${install}`)
       }
-    },
-  },
-  // The scip command-line tool that the snapshot tests of scip-tsrs run
-  // (`scip lint`), at the version of packages/scip-tsrs/scip-cli.txt.
-  "scip-cli": {
-    prepare: () => {
-      const wanted = declared(
-        "packages/scip-tsrs/scip-cli.txt",
-        /\/releases\/download\/(v[^/]+)\//,
-      )
-      const install =
-        "Run: packages/scip-tsrs/scripts/install-scip.sh <a directory on PATH>, for example ~/.local/bin."
-      const found = quiet("scip", ["--version"], install)
-      if (found !== `scip version ${wanted}`)
-        throw new Error(`${found} is not the pinned scip ${wanted}. ${install}`)
     },
   },
   // The smoke check of OrgBench: a verdict of the smoke tier for the tool

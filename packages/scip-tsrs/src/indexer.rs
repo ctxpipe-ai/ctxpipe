@@ -31,7 +31,6 @@ pub struct ProjectState {
     pub packages: Packages,
     /// The global symbols of declaration nodes, in all files.
     global_symbols: HashMap<P<Node>, String>,
-    has_constructor: HashMap<P<Node>, bool>,
 }
 
 impl ProjectState {
@@ -39,7 +38,6 @@ impl ProjectState {
         ProjectState {
             packages,
             global_symbols: HashMap::new(),
-            has_constructor: HashMap::new(),
         }
     }
 }
@@ -168,7 +166,7 @@ impl<'a> FileIndexer<'a> {
                 };
             if is_new_target(node)
                 && declaration.kind() == Kind::ClassDeclaration
-                && self.has_constructor(declaration)
+                && tsrs::has_constructor(declaration)
             {
                 scip_symbol += &symbol::descriptor("<constructor>", Suffix::Method);
             }
@@ -311,7 +309,7 @@ impl<'a> FileIndexer<'a> {
                 let symbol = self
                     .state
                     .packages
-                    .file_symbol(node.as_source_file().file_name());
+                    .file_symbol(&tsrs::source_file_name(node));
                 return self.cached(node, symbol);
             }
             Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
@@ -415,24 +413,14 @@ impl<'a> FileIndexer<'a> {
             Kind::ModuleDeclaration => symbol::descriptor(&name()?, Suffix::Namespace),
             Kind::Parameter => symbol::descriptor(&name()?, Suffix::Parameter),
             Kind::TypeParameter => symbol::descriptor(&name()?, Suffix::TypeParameter),
-            Kind::TypeReference => symbol::descriptor(
-                &text_of_node(node.as_type_reference_node().type_name()),
-                Suffix::Meta,
-            ),
+            Kind::TypeReference => {
+                symbol::descriptor(&text_of_node(tsrs::type_reference_name(node)), Suffix::Meta)
+            }
             Kind::TypeLiteral => {
                 let ordinal = self.next_local();
                 symbol::descriptor(&format!("typeLiteral{ordinal}"), Suffix::Meta)
             }
             _ => return None,
-        })
-    }
-
-    fn has_constructor(&mut self, class: P<Node>) -> bool {
-        *self.state.has_constructor.entry(class).or_insert_with(|| {
-            class
-                .members()
-                .iter()
-                .any(|m| m.kind() == Kind::Constructor)
         })
     }
 
@@ -449,14 +437,7 @@ impl<'a> FileIndexer<'a> {
                 let target = match statement {
                     Some(statement)
                         if statement.kind() == Kind::VariableStatement
-                            && declaration
-                                .parent()
-                                .unwrap()
-                                .as_variable_declaration_list()
-                                .declarations
-                                .nodes()
-                                .len()
-                                == 1 =>
+                            && tsrs::declaration_count(declaration.parent().unwrap()) == 1 =>
                     {
                         statement
                     }
@@ -486,7 +467,7 @@ impl<'a> FileIndexer<'a> {
 
     fn node_range(&self, node: P<Node>) -> Range {
         let start = tsrs::token_start(node, self.file);
-        let end = node.end().expect_source("a parsed node has an end");
+        let end = tsrs::node_end(node);
         self.range(start, end)
     }
 

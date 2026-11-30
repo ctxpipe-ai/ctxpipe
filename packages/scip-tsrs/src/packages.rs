@@ -9,16 +9,13 @@ use crate::symbol::{self, Suffix};
 
 pub struct Packages {
     project_root: String,
-    /// The package and version for the bundled TypeScript library files.
-    bundled_lib_package: (String, String),
     cache: HashMap<String, String>,
 }
 
 impl Packages {
-    pub fn new(project_root: String, bundled_lib_package: (String, String)) -> Packages {
+    pub fn new(project_root: String) -> Packages {
         Packages {
             project_root,
-            bundled_lib_package,
             cache: HashMap::new(),
         }
     }
@@ -26,12 +23,12 @@ impl Packages {
     /// The symbol of a source file: the directory symbol and the file name.
     pub fn file_symbol(&mut self, file_name: &str) -> String {
         if let Some(lib) = file_name.strip_prefix("bundled:///libs/") {
-            // scip-typescript reads the libraries from `node_modules/typescript/lib`,
-            // so their symbols are `typescript <version> lib/<file>/`.
-            let (name, version) = &self.bundled_lib_package;
+            // scip-typescript 0.6.2 reads the libraries from
+            // `node_modules/typescript/lib` of `typescript` 6.0.3, so their
+            // symbols are `typescript 6.0.3 lib/<file>/`.
             return format!(
                 "{}{}{}",
-                symbol::package(name, version),
+                symbol::package("typescript", "6.0.3"),
                 symbol::descriptor("lib", Suffix::Namespace),
                 symbol::descriptor(lib, Suffix::Namespace)
             );

@@ -201,8 +201,64 @@ test("a source that is not crates.io and a path dependency outside the package f
   })
   const { problems } = await check({ root: dir, base, now, delayMs: 0 })
   assert.deepEqual(problems, [
-    'packages/tool/Cargo.toml: the path dependency "../other" is outside packages/tool',
+    'packages/tool/Cargo.toml: the path "../other" is outside packages/tool',
     "packages/tool/Cargo.lock: from-git@0.3.0 comes from git+https://example.test/from-git?rev=abc#abc, not from crates.io, so it has no publish date",
     "packages/tool/Cargo.lock: other-registry@1.0.0 comes from sparse+https://registry.example.test/, not from crates.io, so it has no publish date",
+  ])
+})
+
+test("each path of a manifest must be inside the package, also when the lockfile does not change", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  // Single quotes, a [patch] and a [replace] entry, a build script, and a
+  // path dependency inside the package whose own manifest points outside.
+  // The lockfile does not change: Cargo does not record these folders in it.
+  commit({
+    "packages/tool/Cargo.toml": `[package]
+name = "tool"
+version = "0.1.0"
+build = '../build.rs'
+
+[dependencies]
+inside = { path = 'crates/inside' }
+
+[patch.crates-io]
+patched = { path = '../patched' }
+
+[replace]
+"replaced:1.0.0" = { path = "/elsewhere/replaced" }
+`,
+    "packages/tool/crates/inside/Cargo.toml": `[package]
+name = "inside"
+version = "0.1.0"
+
+[dependencies]
+deeper = { path = "../../../deeper" }
+`,
+  })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems.sort(), [
+    'packages/tool/Cargo.toml: the path "../build.rs" is outside packages/tool',
+    'packages/tool/Cargo.toml: the path "../patched" is outside packages/tool',
+    'packages/tool/Cargo.toml: the path "/elsewhere/replaced" is outside packages/tool',
+    'packages/tool/crates/inside/Cargo.toml: the path "../../../deeper" is outside packages/tool',
+  ])
+})
+
+test("a source in single quotes is a source", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({
+    "packages/tool/Cargo.lock": `${lock()}\n[[package]]\nname = 'quoted'\nversion = '0.1.0'\nsource = 'git+https://example.test/quoted#abc'\n`,
+  })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [
+    "packages/tool/Cargo.lock: quoted@0.1.0 comes from git+https://example.test/quoted#abc, not from crates.io, so it has no publish date",
   ])
 })

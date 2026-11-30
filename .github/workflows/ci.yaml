@@ -929,8 +929,8 @@ jobs:
           for file in packages/*/rust-toolchain.toml; do
             (cd "$(dirname "$file")" && rustup toolchain install)
           done
-      # The snapshot tests of scip-tsrs run `scip lint` (the `scip-cli`
-      # prerequisite). The script checks the SHA-256 of the pinned release.
+      # The snapshot tests of scip-tsrs run `scip lint`, and they check its
+      # version. The script checks the SHA-256 of the pinned release.
       - name: Pinned scip command-line tool
         run: |
           packages/scip-tsrs/scripts/install-scip.sh "$RUNNER_TEMP/bin"

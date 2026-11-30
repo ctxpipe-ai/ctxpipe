@@ -3,7 +3,7 @@
 //! scip-typescript 0.6.2.
 //!
 //! Usage: `scip-tsrs index --tsconfig <path> --output <file> [--cwd <dir>]
-//! [--lib <dir>] [--lib-package <name>@<version>] [--max-file-byte-size <n>]`
+//! [--max-file-byte-size <n>]`
 
 mod indexer;
 mod packages;
@@ -26,8 +26,6 @@ struct Options {
     tsconfig: PathBuf,
     output: PathBuf,
     cwd: PathBuf,
-    lib: Option<String>,
-    lib_package: (String, String),
     max_file_byte_size: usize,
 }
 
@@ -35,15 +33,12 @@ fn parse_args() -> Result<Options> {
     let mut args = std::env::args().skip(1);
     if args.next().as_deref() != Some("index") {
         bail!(
-            "usage: scip-tsrs index --tsconfig <path> --output <file> [--cwd <dir>] [--lib <dir>] [--lib-package <name>@<version>] [--max-file-byte-size <bytes>]"
+            "usage: scip-tsrs index --tsconfig <path> --output <file> [--cwd <dir>] [--max-file-byte-size <bytes>]"
         );
     }
     let mut tsconfig = None;
     let mut output = PathBuf::from("index.scip");
     let mut cwd = std::env::current_dir()?;
-    let mut lib = None;
-    // scip-typescript 0.6.2 reads the libraries of `typescript` 6.0.3.
-    let mut lib_package = ("typescript".to_owned(), "6.0.3".to_owned());
     // scip-typescript skips a file above 1mb (1,000,000 bytes) by default.
     let mut max_file_byte_size = 1_000_000;
     while let Some(flag) = args.next() {
@@ -54,13 +49,6 @@ fn parse_args() -> Result<Options> {
             "--tsconfig" => tsconfig = Some(PathBuf::from(value)),
             "--output" => output = PathBuf::from(value),
             "--cwd" => cwd = PathBuf::from(value),
-            "--lib" => lib = Some(value),
-            "--lib-package" => {
-                let (name, version) = value
-                    .rsplit_once('@')
-                    .context("--lib-package needs <name>@<version>")?;
-                lib_package = (name.to_owned(), version.to_owned());
-            }
             "--max-file-byte-size" => max_file_byte_size = value.parse()?,
             _ => bail!("unknown flag {flag}"),
         }
@@ -69,17 +57,10 @@ fn parse_args() -> Result<Options> {
     let tsconfig = cwd
         .join(tsconfig.context("--tsconfig is necessary")?)
         .canonicalize()?;
-    let lib = lib
-        .map(|lib| -> Result<String> {
-            Ok(Path::new(&lib).canonicalize()?.to_str().unwrap().to_owned())
-        })
-        .transpose()?;
     Ok(Options {
         tsconfig,
         output,
         cwd,
-        lib,
-        lib_package,
         max_file_byte_size,
     })
 }
@@ -95,7 +76,7 @@ fn main() -> Result<()> {
 }
 
 fn run(options: &Options) -> Result<()> {
-    let project = Project::load(&options.tsconfig, options.lib.as_deref())?;
+    let project = Project::load(&options.tsconfig)?;
     let mut checker = project.checker();
     let project_root = options
         .tsconfig
@@ -104,7 +85,7 @@ fn run(options: &Options) -> Result<()> {
         .to_str()
         .unwrap()
         .to_owned();
-    let mut state = ProjectState::new(Packages::new(project_root, options.lib_package.clone()));
+    let mut state = ProjectState::new(Packages::new(project_root));
 
     let mut output = BufWriter::new(File::create(&options.output)?);
     let project_root_url = format!("file://{}/", options.cwd.display());

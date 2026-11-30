@@ -1,6 +1,6 @@
 # ADR-077: scip-tsrs, a SCIP indexer for TypeScript and JavaScript in Rust on the tsrs compiler crates
 
-**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
+**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art; the tsrs pin is tsrs5, because tsrs6 is younger than the 7-day age rule) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
 
 Ticket: [CTX-1829](https://linear.app/ctxpipe/issue/CTX-1829). Epic: [CTX-1828](https://linear.app/ctxpipe/issue/CTX-1828). Evidence: the spike [CTX-1827](https://linear.app/ctxpipe/issue/CTX-1827).
 

@@ -36,14 +36,15 @@ const opsPackages = () =>
     readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
   ).packages.filter((directory) => directory.startsWith("ops/"))
 
-// The Dockerfiles and the .dockerignore of the deploy and preview images:
-// the tests ci-deploy-images and ci-preview-images check them against their
-// inputs (scripts/ci/deploy-images.mjs).
 // The directory of each Cargo package under packages/ (the cargo checks).
 const cargoPackages = () =>
   readdirSync(join(root, "packages"))
     .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
     .map((name) => `packages/${name}`)
+
+// The Dockerfiles and the .dockerignore of the deploy and preview images:
+// the tests ci-deploy-images and ci-preview-images check them against their
+// inputs (scripts/ci/deploy-images.mjs).
 const imageBuildFiles = [
   ".dockerignore",
   "apps/backend/Dockerfile",
@@ -233,15 +234,15 @@ const definitions = () => [
     ],
     [
       "cargo-lock-age",
-      // The check reads each tracked Cargo.lock, with the path dependencies
-      // of its Cargo.toml, and asks crates.io for each crate that a change
-      // adds. A pass stays true: a crate only gets older. A test keeps this
-      // list equal to the tracked Cargo.lock files.
-      ["apps/backend/converter", ...cargoPackages()].flatMap((directory) => [
-        `${directory}/Cargo.lock`,
-        `${directory}/Cargo.toml`,
-      ]),
-      "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path dependency outside its package. Run it when a Cargo.lock or Cargo.toml changes; never for a change outside them.",
+      // The check reads each tracked Cargo.lock, and the manifests of its
+      // package and of the path dependencies in the package folder. It asks
+      // crates.io for each crate that a change adds. A pass stays true: a
+      // crate only gets older. A test keeps this list equal to the folders
+      // of the tracked Cargo.lock files.
+      ["apps/backend/converter", ...cargoPackages()].map(
+        (directory) => `${directory}/**`,
+      ),
+      "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
     ],
     [
       "pins",
@@ -577,13 +578,9 @@ const definitions = () => [
     inputs: [`${directory}/**`, "scripts/checks/projects.mjs"],
     cwd: directory,
     environment: ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"],
-    prerequisites: [
-      "cargo",
-      // The snapshot tests of the package run `scip lint`.
-      ...(existsSync(join(root, directory, "scip-cli.txt"))
-        ? ["scip-cli"]
-        : []),
-    ],
+    // The snapshot tests of scip-tsrs check the version of `scip` themselves,
+    // with the install command.
+    prerequisites: ["cargo"],
     intent: `Catches Rust code of ${directory} that is not formatted, has a clippy warning, or fails a test. Run it when a file of the package changes; never for a change outside it.`,
     commands: [
       ["cargo", "fmt", "--check"],
