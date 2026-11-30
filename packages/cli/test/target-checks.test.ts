@@ -230,6 +230,26 @@ describe("runTargetChecks", () => {
       { tools: "list_workspaces" },
       "tools/list gave no tools array",
     ],
+    [
+      "tools/call",
+      { content: [null] },
+      "list_workspaces gave a content block that is not an MCP content block",
+    ],
+    [
+      "tools/call",
+      { content: [{ type: "text" }] },
+      "list_workspaces gave a content block that is not an MCP content block",
+    ],
+    [
+      "initialize",
+      { protocolVersion: "2025-06-18" },
+      "initialize gave no capabilities object",
+    ],
+    [
+      "initialize",
+      { protocolVersion: "2025-06-18", capabilities: {} },
+      "initialize gave no serverInfo with a name and a version",
+    ],
     ["initialize", { capabilities: {} }, "initialize gave no protocolVersion"],
   ])(
     "fails the MCP read when %s gives a malformed result",

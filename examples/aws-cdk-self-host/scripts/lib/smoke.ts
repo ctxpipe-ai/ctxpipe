@@ -4,8 +4,8 @@ import { runTargetChecks } from "ctxpipe/checks"
  * The smoke test of a deployed stack. It waits until `/.status` answers,
  * then runs the target checks of `ctxpipe/checks` (the status, the UI, the
  * OAuth metadata, the authorization server, the MCP challenge, the OpenAPI
- * spec and, with an API key, an MCP read): the same checks as `ctxpipe aws
- * verify` and the backend script `validateTarget.ts`.
+ * spec and, with an API key, an MCP read): the same checks as `ctxpipe
+ * doctor mcp` and the backend script `validateTarget.ts`.
  */
 
 type SmokeOptions = {

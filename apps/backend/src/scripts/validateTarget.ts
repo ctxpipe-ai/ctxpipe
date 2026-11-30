@@ -16,9 +16,9 @@
  *
  * Environment: VALIDATE_API_KEY (a personal API key of a test organization).
  * Without it, the script stops before the first request. Give --no-mcp-read
- * to skip that check, for example on an empty database. Optional: CF_ACCESS_CLIENT_ID and
- * CF_ACCESS_CLIENT_SECRET (the Cloudflare Access service token of an
- * internal host name).
+ * to skip that check, for example on an empty database. Optional:
+ * CF_ACCESS_CLIENT_ID and CF_ACCESS_CLIENT_SECRET (the Cloudflare Access
+ * service token of an internal host name).
  *
  * Inside the target, as its one-off task with the backend's environment:
  *

@@ -2,8 +2,8 @@
  * The target checks of a deployed ctxpipe origin (ADR-076, decision 3): the
  * status, the UI, the OAuth metadata, the authorization server, the MCP
  * challenge, the OpenAPI spec and, with an API key, an MCP read. One set for
- * `ctxpipe doctor mcp`, `ctxpipe aws verify`, the backend script
- * `validateTarget.ts` and the smoke of the release test.
+ * `ctxpipe doctor mcp`, the backend script `validateTarget.ts` and the smoke
+ * of the release test. The planned `ctxpipe aws verify` (ADR-076) uses it too.
  *
  * The checks change no row. The only database write is the request counter of
  * the API key (Better Auth), which the MCP read uses.
@@ -13,7 +13,12 @@
  * the MCP SDK would add its server dependencies to each `npx ctxpipe`.
  */
 
-/** The shape of each check result of the `ctxpipe` CLI (ADR-076, decision 2). */
+/**
+ * The shape of each check result of the `ctxpipe` CLI (ADR-076, decision 2).
+ * The target checks give only `pass`, `fail` and `skip`, with `fix.say`. The
+ * other statuses and fix fields are for the planned `ctxpipe aws` checks of
+ * the deployment needs (CTX-1814), which use the same shape.
+ */
 export type CheckResult = {
   id: string
   status: "pass" | "fail" | "needs_person" | "warn" | "skip"
@@ -104,6 +109,25 @@ const isHttpsUrl = (value: unknown): value is string => {
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value)
+
+/** The string fields that each type of MCP content block must have. */
+const contentFields: Record<string, string[]> = {
+  text: ["text"],
+  image: ["data", "mimeType"],
+  audio: ["data", "mimeType"],
+  resource_link: ["uri", "name"],
+}
+
+const isContentBlock = (block: unknown): boolean => {
+  if (!isObject(block) || typeof block.type !== "string") return false
+  if (block.type === "resource")
+    return isObject(block.resource) && typeof block.resource.uri === "string"
+  const fields = contentFields[block.type]
+  return (
+    fields !== undefined &&
+    fields.every((field) => typeof block[field] === "string")
+  )
+}
 
 /**
  * The `result` object of the JSON-RPC message `id` in a JSON or a
@@ -341,9 +365,20 @@ export async function runTargetChecks(
         `initialize with the API key gave ${opened.status}`,
       )
       const init = await rpcResult(opened, 1, "initialize")
+      // The required fields of the MCP InitializeResult.
       assertCheck(
         typeof init.protocolVersion === "string",
         "initialize gave no protocolVersion",
+      )
+      assertCheck(
+        isObject(init.capabilities),
+        "initialize gave no capabilities object",
+      )
+      assertCheck(
+        isObject(init.serverInfo) &&
+          typeof init.serverInfo.name === "string" &&
+          typeof init.serverInfo.version === "string",
+        "initialize gave no serverInfo with a name and a version",
       )
       const session = opened.headers.get("mcp-session-id")
       const headers = {
@@ -385,6 +420,10 @@ export async function runTargetChecks(
       assertCheck(
         Array.isArray(result.content),
         "list_workspaces gave no content array",
+      )
+      assertCheck(
+        result.content.every(isContentBlock),
+        "list_workspaces gave a content block that is not an MCP content block",
       )
       return `${names.length} tools; list_workspaces answered`
     }),
