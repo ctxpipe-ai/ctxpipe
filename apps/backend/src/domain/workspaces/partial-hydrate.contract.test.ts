@@ -432,7 +432,7 @@ it(
       const base = (await projected(f)).graph.marker
       await commit(f, { write: { "doc-02.md": "# Doc 2\nChanged.\n" } })
       await f.resolveRevision(true)
-      // The graph store refuses each graph command during this run.
+      // The graph store refuses each connection during this run.
       const failed: HydrateResult = await withRefusedGraphStore(() =>
         hydrate(f),
       )

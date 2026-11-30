@@ -42,7 +42,7 @@ try {
     throw new Error(`Bun must satisfy package.json ${engines.bun}; found ${bun}`)
   const expected = readFileSync(
     new URL(
-      "../../apps/backend/src/domain/workspaces/workspace-chat-opencode-contract.ts",
+      "../../apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts",
       import.meta.url,
     ),
     "utf8",

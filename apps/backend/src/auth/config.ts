@@ -4,7 +4,7 @@ import { oauthProvider } from "@better-auth/oauth-provider"
 import { passkey } from "@better-auth/passkey"
 import { betterAuth } from "better-auth"
 import { drizzleAdapter } from "better-auth/adapters/drizzle"
-import { APIError } from "better-auth/api"
+import { APIError, createAuthMiddleware } from "better-auth/api"
 import {
   bearer,
   deviceAuthorization,
@@ -32,6 +32,7 @@ import { emailTransport } from "../email/configured.js"
 import { generateObjectId } from "../lib/id.js"
 import { log } from "../observability/logger.js"
 import { apiKeyLifecycleEvents } from "./api-key-events.js"
+import { limitApiKeyHeader } from "./api-key-rate-limit.js"
 import {
   endSessionOfBannedUser,
   refuseBannedOAuthSubjects,
@@ -49,7 +50,7 @@ import {
   selectOAuthOrganizationBinding,
 } from "./oauth-organization.js"
 import {
-  apiKeySessionGuardHook,
+  guardApiKeySession,
   personalApiKeyOrganizationsHook,
 } from "./personal-api-key-organizations.js"
 import {
@@ -101,11 +102,12 @@ const apiKeyExpiration = {
   disableCustomExpiresTime: false,
 } as const
 
-const apiKeyRateLimit = {
-  enabled: true,
-  timeWindow: 60 * 60 * 1000,
-  maxRequests: 1000,
-} as const
+/**
+ * Off: this limiter moves its window on each request, so a busy key gets its
+ * limit in total and not per hour (CTX-1760). The before hook below limits
+ * each key with `api-key-rate-limit.ts`.
+ */
+const apiKeyRateLimit = { enabled: false } as const
 
 /** User (`default`) + org-owned configs passed to `apiKey()`. Keep `default` for existing rows. */
 const apiKeyPluginConfigurations = [
@@ -180,10 +182,14 @@ export function createBetterAuth() {
     baseURL: env.AUTH_BASE_URL,
     basePath: "/.auth/api/v1/auth",
     // An API key cannot call the Better Auth endpoints that change keys,
-    // users, or organizations. A new personal API key gets its org set
-    // before the client sees it.
+    // users, or organizations, and each check of a key counts against its
+    // hourly limit. A new personal API key gets its org set before the client
+    // sees it.
     hooks: {
-      before: apiKeySessionGuardHook,
+      before: createAuthMiddleware(async (ctx) => {
+        guardApiKeySession(ctx)
+        await limitApiKeyHeader(ctx)
+      }),
       after: personalApiKeyOrganizationsHook,
     },
     trustedOrigins: trustedOrigins.length > 0 ? trustedOrigins : undefined,

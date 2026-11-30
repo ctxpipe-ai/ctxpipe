@@ -427,6 +427,35 @@ async function viewRows(workspaceId: string): Promise<Record<Table, Row[]>> {
 }
 
 /**
+ * The chunk counts of the file rows of the trees and of the documents of
+ * `workspaceId`: the stored count and the count of chunk rows of the file
+ * version (CTX-1773).
+ */
+async function chunkCounts(
+  workspaceId: string,
+): Promise<{ table: string; stored: number; rows: number }[]> {
+  const counted = `SELECT doc_key, version, count() AS rows FROM chunks
+    WHERE org_id = {orgId:String} AND workspace_id = {workspaceId:String}
+    GROUP BY doc_key, version`
+  return (
+    await admin.query({
+      query: `SELECT 'trees' AS table, t.chunks AS stored, c.rows AS rows
+        FROM trees AS t LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE t.org_id = {orgId:String}
+          AND t.workspace_id = {workspaceId:String} AND t.kind = 'file'
+        UNION ALL
+        SELECT 'documents' AS table, d.chunks AS stored, c.rows AS rows
+        FROM documents AS d LEFT JOIN (${counted}) AS c USING (doc_key, version)
+        WHERE d.org_id = {orgId:String}
+          AND d.workspace_id = {workspaceId:String}`,
+      query_params: { orgId, workspaceId },
+      format: "JSONEachRow",
+      clickhouse_settings: { [ORG_SETTING]: orgId },
+    })
+  ).json<{ table: string; stored: number; rows: number }>()
+}
+
+/**
  * The rows that the head shows (`viewRows`), with each key of `workspaceId`
  * written as its path. A Workspace that applied a history keeps a tombstone
  * for each removed file, and a new Workspace has none, so `empty` lists
@@ -758,6 +787,15 @@ describe("projectKnowledgePlane", () => {
       )
       for (const table of [...tables])
         expect(left[table], table).toEqual(right[table])
+      // Each file version and each file row of a tree keeps the count of
+      // the chunks of its file version (CTX-1773).
+      for (const workspace of [stepwise, rebuilt]) {
+        const counts = await chunkCounts(workspace)
+        expect(counts.filter((row) => row.stored !== Number(row.rows))).toEqual(
+          [],
+        )
+        expect(counts.some((row) => row.stored > 0)).toBe(true)
+      }
       // A document gets the time of the commit that introduced its file. A
       // change of the file keeps it; a rename is a new file. An image gets
       // the Git times of its path too (CTX-1710). A mirror file gets the
