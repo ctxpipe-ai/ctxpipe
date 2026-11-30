@@ -1,12 +1,11 @@
 import { DEFAULT_SIZE, emailFromAddress, SIZE_PROFILES } from "./ctxpipe"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
-import { bedrockPlaneEmbeddingModel } from "./internal/knowledge-plane-settings"
-import { resolveDecisionModel, resolveModelProvider } from "./model-provider"
-import type {
-  CtxPipeDecisionModelProps,
-  CtxPipeProps,
-  CtxPipeSize,
-} from "./types"
+import {
+  bedrockPlaneEmbeddingModel,
+  bedrockVisionModel,
+} from "./internal/knowledge-plane-settings"
+import { resolveModelProvider } from "./model-provider"
+import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 /** The facts of the target that the props do not hold. */
 export interface CtxPipeDeploymentTarget {
@@ -48,24 +47,22 @@ export interface CtxPipeDeploymentNeeds {
     /** The embedding model of the model proxy (`MODEL_EMBEDDING_NAME`). */
     readonly embedding?: string
     /**
-     * The image model of the knowledge plane (`MODEL_VISION_NAME`). Unset
-     * on an `openai-like` provider with no `models.vision`: the backend
-     * then uses the default of the provider.
+     * The image model of the knowledge plane: `models.vision`, else the
+     * default of the backend on Bedrock. Unset on an `openai-like` provider
+     * with no `models.vision`: the backend then uses the default of the
+     * provider.
      */
     readonly vision?: string
     /** The embedding model of the knowledge plane (Bedrock only). */
     readonly knowledgeEmbedding?: string
     /**
-     * Each Bedrock model id that the stack calls, once. Empty for an
-     * `openai-like` provider.
+     * Each Bedrock model id that the stack calls, once, without the options
+     * of a model setting (`?reasoning.effort=…`). The models of the knowledge
+     * plane are in it only when the props set `decisionModel`: with no
+     * decision model, the plane of a Bedrock install does not run. Empty for
+     * an `openai-like` provider.
      */
     readonly bedrockModelIds: readonly string[]
-  }
-  /** The decision model, when the props set one (without the key). */
-  readonly decisionModel?: {
-    readonly provider: CtxPipeDecisionModelProps["provider"]
-    readonly model?: string
-    readonly baseUrl?: string
   }
   /** The Aurora PostgreSQL engine version of a new cluster, for example `16.13`. */
   readonly auroraPostgresVersion: string
@@ -82,16 +79,16 @@ export interface CtxPipeDeploymentNeeds {
     readonly senderAddress: string
   }
   /**
-   * The monthly cost of the size in US dollars, for an idle stack in
-   * us-east-1 at on-demand prices, with the default sandbox host of the
-   * size. Model calls, data transfer and the storage that grows with use
-   * are not in it.
+   * The monthly cost in US dollars, for an idle stack in us-east-1 at
+   * on-demand prices, with the instance types of the size. Model calls, data
+   * transfer and the storage that grows with use are not in it.
    */
   readonly monthlyCostUsd: {
     readonly total: number
     readonly fargate: number
     readonly aurora: number
     readonly knowledgeStore: number
+    /** 0 when `sandboxHost.enabled` is `false`. */
     readonly sandboxHost: number
     /** The NAT gateway, the load balancer and the public IPv4 addresses. */
     readonly network: number
@@ -100,59 +97,44 @@ export interface CtxPipeDeploymentNeeds {
   }
 }
 
-const HOURS_A_MONTH = 730
-
-/** us-east-1 on-demand prices in US dollars an hour. */
-const HOURLY_PRICES: Readonly<Record<string, number>> = {
-  "t4g.medium": 0.0336,
-  "t4g.large": 0.0672,
-  "t4g.xlarge": 0.1344,
-  "r7g.large": 0.1071,
-  "r7g.xlarge": 0.2142,
-  "db.t4g.medium": 0.073,
-  "db.t4g.large": 0.146,
-  "db.r6g.xlarge": 0.519,
-}
-
-/** The vCPUs of the EC2 instance types that the sizes use. */
-const INSTANCE_VCPUS: Readonly<Record<string, number>> = {
-  "t4g.medium": 2,
-  "t4g.large": 2,
-  "t4g.xlarge": 4,
-  "r7g.large": 2,
-  "r7g.xlarge": 4,
-}
-
-function hourlyPrice(instanceType: string): number {
-  const price = HOURLY_PRICES[instanceType]
-  if (price === undefined) throw new Error(`No price for ${instanceType}`)
-  return price
+/** The us-east-1 on-demand price of `instanceType` in US dollars a month. */
+function monthlyPrice(instanceType: string): number {
+  const hourly = {
+    "t4g.medium": 0.0336,
+    "t4g.large": 0.0672,
+    "t4g.xlarge": 0.1344,
+    "r7g.large": 0.1071,
+    "r7g.xlarge": 0.2142,
+    "db.t4g.medium": 0.073,
+    "db.t4g.large": 0.146,
+    "db.r6g.xlarge": 0.519,
+  }[instanceType]
+  if (hourly === undefined) throw new Error(`No price for ${instanceType}`)
+  return hourly * 730
 }
 
 /**
- * The vCPUs of `instanceType`. A type that is not in the table gets a count
- * from its size name (`large` 2, `xlarge` 4, `Nxlarge` 4N; else 2).
+ * The vCPUs of `instanceType`, from its size: 2 up to `large` (a `medium`
+ * of a family other than `t` has 1, so this is the most it uses), 4 for
+ * `xlarge`, 4N for `Nxlarge` and `metal-Nxl`. A `metal` type with no size
+ * throws: its count differs by family.
  */
 function instanceVcpus(instanceType: string): number {
-  const known = INSTANCE_VCPUS[instanceType]
-  if (known !== undefined) return known
   const size = instanceType.split(".")[1] ?? ""
-  const multiple = /^(\d+)xlarge$/.exec(size)
+  if (/^(nano|micro|small|medium|large)$/.test(size)) return 2
+  if (size === "xlarge") return 4
+  const multiple = /^(?:metal-)?(\d+)xl(?:arge)?$/.exec(size)
   if (multiple) return 4 * Number(multiple[1])
-  return size === "xlarge" ? 4 : 2
-}
-
-/** True for an EC2 family of the "Standard (A, C, D, H, I, M, R, T, Z)" quota. */
-function standardFamily(instanceType: string): boolean {
-  return /^[acdhimrtz]/.test(instanceType)
+  throw new Error(
+    `deploymentNeeds does not know the vCPUs of ${instanceType}; use a type with a size, such as m7g.16xlarge`,
+  )
 }
 
 /**
  * The facts of this release of `@ctxpipe/aws-cdk` for `props`: the models
  * that the stack calls, the Aurora version, the CDK bootstrap version, the
- * quotas of the size, the SES sender and the monthly cost of the size. It
- * makes no AWS call. `ctxpipe aws doctor` loads it from the construct of
- * the app (ADR-076).
+ * quotas of the size, the SES sender and the monthly cost. It makes no AWS
+ * call.
  */
 export function deploymentNeeds(
   props: CtxPipeProps,
@@ -161,43 +143,42 @@ export function deploymentNeeds(
   const size = props.size ?? DEFAULT_SIZE
   const profile = SIZE_PROFILES[size]
   const resolved = resolveModelProvider(props.modelProvider, target.region)
-  const bedrock = resolved.kind === "bedrock"
-  const knowledgeEmbedding =
-    bedrock && resolved.region
-      ? bedrockPlaneEmbeddingModel(resolved.region)
-      : undefined
+  const bedrockRegion =
+    resolved.kind === "bedrock" ? resolved.region : undefined
   const models = {
     provider: resolved.kind,
-    region: resolved.region,
+    region: bedrockRegion,
     fast: resolved.fastModel,
     medium: resolved.mediumModel,
     high: resolved.highModel,
     embedding: resolved.embeddingModel,
-    vision: resolved.visionModel,
-    knowledgeEmbedding,
+    vision:
+      resolved.visionModel ??
+      (bedrockRegion ? bedrockVisionModel(bedrockRegion) : undefined),
+    knowledgeEmbedding: bedrockRegion
+      ? bedrockPlaneEmbeddingModel(bedrockRegion)
+      : undefined,
   }
-  const bedrockModelIds = bedrock
+  const called = [models.fast, models.medium, models.high, models.embedding]
+  if (props.decisionModel) called.push(models.vision, models.knowledgeEmbedding)
+  const bedrockModelIds = bedrockRegion
     ? [
         ...new Set(
-          [
-            models.fast,
-            models.medium,
-            models.high,
-            models.embedding,
-            models.vision,
-            knowledgeEmbedding,
-          ].filter((id): id is string => !!id),
+          called.flatMap((spec) => (spec ? [spec.split("?")[0]!.trim()] : [])),
         ),
       ]
     : []
 
   const sandboxHostEnabled = props.sandboxHost?.enabled !== false
-  const sandboxHostType = (
-    props.sandboxHost?.instanceType ?? profile.sandboxHost.instanceType
-  ).toString()
   const ec2Types = [
     profile.knowledgeStore.instanceType.toString(),
-    ...(sandboxHostEnabled ? [sandboxHostType] : []),
+    ...(sandboxHostEnabled
+      ? [
+          (
+            props.sandboxHost?.instanceType ?? profile.sandboxHost.instanceType
+          ).toString(),
+        ]
+      : []),
   ]
 
   const { tasks, services } = profile
@@ -216,42 +197,40 @@ export function deploymentNeeds(
     0,
   )
 
-  const month = (hourly: number) => hourly * HOURS_A_MONTH
   // gp3 is $0.08 a GiB-month; each host also has a 16 GiB root volume.
   const host = (instanceType: string, volumeGiB: number) =>
-    month(hourlyPrice(instanceType)) + (volumeGiB + 16) * 0.08
+    monthlyPrice(instanceType) + (volumeGiB + 16) * 0.08
   const cost = {
     // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
-    fargate: month(runningVcpus * 0.04048 + runningGiB * 0.004445),
+    fargate: (runningVcpus * 0.04048 + runningGiB * 0.004445) * 730,
     // The writer, and about $5 of storage, I/O and backups.
     aurora:
-      month(
-        hourlyPrice(
-          `db.${profile.database.auroraInstanceClass}.${profile.database.auroraInstanceSize}`,
-        ),
+      monthlyPrice(
+        `db.${profile.database.auroraInstanceClass}.${profile.database.auroraInstanceSize}`,
       ) + 5,
     knowledgeStore: host(
       profile.knowledgeStore.instanceType.toString(),
       profile.knowledgeStore.dataVolumeSizeGiB,
     ),
-    sandboxHost: host(
-      profile.sandboxHost.instanceType.toString(),
-      profile.sandboxHost.dockerVolumeSizeGiB,
-    ),
+    sandboxHost: sandboxHostEnabled
+      ? host(
+          profile.sandboxHost.instanceType.toString(),
+          profile.sandboxHost.dockerVolumeSizeGiB,
+        )
+      : 0,
     // One NAT gateway ($0.045), the load balancer ($0.0225 and about one
     // LCU at $0.008), and three public IPv4 addresses ($0.005 each).
-    network: month(0.045 + 0.0225 + 0.008 + 3 * 0.005),
+    network: (0.045 + 0.0225 + 0.008 + 3 * 0.005) * 730,
     other: 15,
   }
   const rounded = Object.fromEntries(
     Object.entries(cost).map(([key, usd]) => [key, Math.round(usd)]),
   ) as Record<keyof typeof cost, number>
+  const senderAddress = emailFromAddress(target.hostedZoneName)
 
   return {
     size,
     models: { ...models, bedrockModelIds },
-    decisionModel:
-      props.decisionModel && resolveDecisionModel(props.decisionModel),
     auroraPostgresVersion:
       AURORA_POSTGRES_ENGINE_VERSION.auroraPostgresFullVersion,
     cdkBootstrapVersion: 6,
@@ -268,8 +247,9 @@ export function deploymentNeeds(
         serviceCode: "ec2",
         quotaCode: "L-1216C47A",
         name: "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
+        // Only the families of this quota count.
         need: ec2Types
-          .filter(standardFamily)
+          .filter((type) => /^[acdhimrtz]/.test(type))
           .reduce((sum, type) => sum + instanceVcpus(type), 0),
       },
       {
@@ -285,10 +265,7 @@ export function deploymentNeeds(
         need: profile.network.natGateways,
       },
     ],
-    ses: {
-      senderDomain: target.hostedZoneName.replace(/\.$/, ""),
-      senderAddress: emailFromAddress(target.hostedZoneName),
-    },
+    ses: { senderDomain: senderAddress.split("@")[1]!, senderAddress },
     monthlyCostUsd: {
       total: Object.values(rounded).reduce((sum, usd) => sum + usd, 0),
       ...rounded,

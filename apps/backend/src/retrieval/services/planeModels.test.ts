@@ -221,8 +221,9 @@ describe("an OpenAI-compatible model provider", () => {
 it("gives Bedrock the geographic inference profile of the Region, never the global one", () => {
   const bedrock = (region: string) =>
     defaultVisionModel({ kind: "bedrock", region })
-  expect(bedrock("us-west-2")).toBe("us.openai.gpt-6.1-terra")
-  expect(bedrock("eu-central-1")).toBe("eu.openai.gpt-6.1-terra")
+  // Nova 2 Lite in the US and the EU: a new AWS account can call it.
+  expect(bedrock("us-west-2")).toBe("us.amazon.nova-2-lite-v1:0")
+  expect(bedrock("eu-central-1")).toBe("eu.amazon.nova-2-lite-v1:0")
   expect(bedrock("ap-southeast-2")).toBe("apac.openai.gpt-6.1-terra")
   expect(bedrock("us-gov-west-1")).toBe("us-gov.openai.gpt-6.1-terra")
   // Outside these geographies: the model id of the Region itself.
@@ -235,7 +236,9 @@ describe("a Bedrock model provider", () => {
     vi.stubEnv("MODEL_PROVIDER", "bedrock")
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "")
     vi.stubEnv("MODEL_BEDROCK_AWS_REGION", "us-east-1")
-    vi.stubEnv("MODEL_VISION_NAME", "")
+    // An OpenAI model takes the OpenAI-compatible endpoint. The default
+    // (Nova 2 Lite) takes Converse: planeModels.bedrock-converse.test.ts.
+    vi.stubEnv("MODEL_VISION_NAME", "us.openai.gpt-6.1-terra")
     // No Bedrock API key: the AWS SDK takes a defined (also an empty)
     // AWS_BEARER_TOKEN_BEDROCK as bearer auth.
     vi.stubEnv("BEDROCK_API_KEY", undefined)
@@ -258,7 +261,6 @@ describe("a Bedrock model provider", () => {
     expect(result.reading).toEqual(reading)
     expect(requests).toHaveLength(1)
     expect(requests[0]?.body).toMatchObject({
-      // The US geographic profile of us-east-1, not the global one.
       model: "us.openai.gpt-6.1-terra",
       stream: false,
     })

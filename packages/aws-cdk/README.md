@@ -75,15 +75,17 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 
 ## Deployment needs
 
-`deploymentNeeds(props, { region, hostedZoneName })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size. `ctxpipe aws doctor` uses it for its checks.
+`deploymentNeeds(props, { region, hostedZoneName })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
 
 ```ts
 import { deploymentNeeds } from "@ctxpipe/aws-cdk";
 
 const needs = deploymentNeeds(props, { region: "us-east-1", hostedZoneName: "example.com" });
-needs.models.bedrockModelIds; // ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
+needs.models.bedrockModelIds; // with decisionModel: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
 needs.monthlyCostUsd.total; // 285 for `small`
 ```
+
+The model ids of the knowledge plane are in `bedrockModelIds` only when the props set `decisionModel`, because the plane of a Bedrock install does not run without it.
 
 The cost is for an idle stack in us-east-1 at on-demand prices. It does not include model calls, data transfer, or storage that grows with use.
 
@@ -361,6 +363,15 @@ That deploy:
 - creates the `ctxpipe_console` LOGIN role (no password, `rds_iam`) for an operator console, its schemas `console` and `console_read`, and the row-level security on `openworkflow.workflow_runs` that limits it to `admin.*` jobs. With no console, the role is not used.
 - adds the chat sandbox host on the first upgrade that includes it (new resources only; nothing that holds data is replaced). The deploy waits for the host to report ready before it rolls backend and worker.
 - adds the ClickHouse knowledge store on the first upgrade that includes it (new resources only). The deploy waits until ClickHouse answers; then migrate makes its tables and the two users, before the services roll.
+
+### Bedrock model defaults in 4.0.0
+
+In 4.0.0, the Bedrock defaults change to models that a new AWS account can call. A stack that sets a model keeps it. A US or EU stack that does not set `models.embedding` or `models.vision` gets these changes:
+
+- The embedding model of the model proxy (`/v1/embeddings`) moves from `cohere.embed-v4:0` to the profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). The profile can process the text in another region of the same geography. To keep the text in the region, set `models.embedding: "cohere.embed-v4:0"`. If an SCP allows only some model ARNs, allow the profile too.
+- The image model of the knowledge plane moves from GPT-6.1 Terra to Nova 2 Lite (`us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`). The image model is part of the projection version, so the deploy rebuilds each Workspace once and reads each image again. To keep GPT-6.1 Terra, set `models.vision: "us.openai.gpt-6.1-terra"` (or `eu.`).
+
+Enable the new models in the Amazon Bedrock console before you deploy.
 
 ### Aurora PostgreSQL minor version
 

@@ -39,11 +39,10 @@ export interface CtxPipeBedrockModelTiers {
   readonly embedding?: string
   /**
    * The model that reads the images of the knowledge plane
-   * (`MODEL_VISION_NAME`). Default: Amazon Nova 2 Lite through the inference
-   * profile of the geography in a US or EU Region
-   * (`us.amazon.nova-2-lite-v1:0`), else GPT-6.1 Terra through the
-   * geographic inference profile of the Region. A stack with no concrete
-   * Region sets no value, and the backend picks the model at start.
+   * (`MODEL_VISION_NAME`). Omit it for the default of the backend: Amazon
+   * Nova 2 Lite through the inference profile of the geography in a US or EU
+   * Region (`us.amazon.nova-2-lite-v1:0`), else GPT-6.1 Terra through the
+   * geographic inference profile of the Region.
    */
   readonly vision?: string
 }

@@ -115,8 +115,10 @@ describe("deploymentNeeds", () => {
         medium: environment.MODEL_MEDIUM_NAME,
         high: environment.MODEL_HIGH_NAME,
         embedding: environment.MODEL_EMBEDDING_NAME,
-        vision: environment.MODEL_VISION_NAME,
       })
+      // The construct sets no image model: the backend default applies.
+      expect(environment.MODEL_VISION_NAME).toBeUndefined()
+      expect(needs.models.vision).toBe("us.amazon.nova-2-lite-v1:0")
 
       const [cluster] = Object.values(
         template.findResources("AWS::RDS::DBCluster"),
@@ -155,9 +157,18 @@ describe("deploymentNeeds", () => {
     },
   )
 
+  const decisionModel = {
+    provider: "openrouter" as const,
+    apiKey: cdk.SecretValue.unsafePlainText("unused"),
+  }
+
   it("gives the models that a new account can call when the props set none", () => {
     const needs = deploymentNeeds(
-      { customDomain: domain, modelProvider: { kind: "bedrock" } },
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        decisionModel,
+      },
       { region: "eu-central-1", hostedZoneName: "example.com" },
     )
 
@@ -166,12 +177,15 @@ describe("deploymentNeeds", () => {
       "eu.cohere.embed-v4:0",
       "eu.amazon.nova-2-lite-v1:0",
     ])
-    expect(needs.models.knowledgeEmbedding).toBe("eu.cohere.embed-v4:0")
   })
 
   it("adds the Titan plane model outside the US and the EU", () => {
     const needs = deploymentNeeds(
-      { customDomain: domain, modelProvider: { kind: "bedrock" } },
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        decisionModel,
+      },
       { region: "ap-southeast-2", hostedZoneName: "example.com" },
     )
 
@@ -181,6 +195,48 @@ describe("deploymentNeeds", () => {
       "apac.openai.gpt-6.1-terra",
       "amazon.titan-embed-text-v2:0",
     ])
+  })
+
+  it("gives each model id once, without the options of a tier", () => {
+    const needs = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: {
+          kind: "bedrock",
+          models: {
+            fast: "openai.gpt-oss-120b-1:0?reasoning.effort=low",
+            medium: "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
+            high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
+          },
+        },
+      },
+      { region: "us-east-1", hostedZoneName: "example.com" },
+    )
+
+    // No decision model: the plane does not run, so its models are not called.
+    expect(needs.models.bedrockModelIds).toEqual([
+      "openai.gpt-oss-120b-1:0",
+      "us.cohere.embed-v4:0",
+    ])
+  })
+
+  it("counts no sandbox host when it is off", () => {
+    const props = (enabled: boolean): CtxPipeProps => ({
+      customDomain: domain,
+      modelProvider: { kind: "bedrock" },
+      sandboxHost: { enabled },
+    })
+    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const on = deploymentNeeds(props(true), target)
+    const off = deploymentNeeds(props(false), target)
+    const ec2 = (needs: typeof on) =>
+      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
+
+    expect(off.monthlyCostUsd.sandboxHost).toBe(0)
+    expect(off.monthlyCostUsd.total).toBe(
+      on.monthlyCostUsd.total - on.monthlyCostUsd.sandboxHost,
+    )
+    expect(ec2(off)).toBe((ec2(on) ?? 0) - 2)
   })
 
   it("calls no Bedrock model with an OpenAI-compatible provider", () => {

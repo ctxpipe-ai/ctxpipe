@@ -81,7 +81,8 @@ describe("resolveModelProvider", () => {
     expect(resolved.baseUrl).toBeUndefined()
     expect(resolved.region).toBe(stackRegion)
     expect(resolved.embeddingModel).toBe("eu.cohere.embed-v4:0")
-    expect(resolved.visionModel).toBe("eu.amazon.nova-2-lite-v1:0")
+    // The backend picks the image model.
+    expect(resolved.visionModel).toBeUndefined()
     expect(resolved.taskRolePolicy).toBeDefined()
     expect(resolved.taskRolePolicy?.actions).toEqual(
       expect.arrayContaining([
@@ -199,7 +200,7 @@ describe("buildModelContainerConfig", () => {
     expect(environment.MODEL_PROVIDER_URL).toBeUndefined()
     expect(environment.MODEL_BEDROCK_AWS_REGION).toBe("us-west-2")
     expect(environment.MODEL_EMBEDDING_NAME).toBe("us.cohere.embed-v4:0")
-    expect(environment.MODEL_VISION_NAME).toBe("us.amazon.nova-2-lite-v1:0")
+    expect(environment).not.toHaveProperty("MODEL_VISION_NAME")
     expect(secrets).not.toHaveProperty("MODEL_PROVIDER_API_KEY")
     expect(Object.keys(secrets)).toEqual([])
   })
@@ -230,23 +231,14 @@ describe("buildModelContainerConfig", () => {
         mediumModel: "openai.gpt-oss-120b-1:0",
         highModel: "openai.gpt-oss-120b-1:0",
         embeddingModel: "us.cohere.embed-v4:0",
-        visionModel: "us.amazon.nova-2-lite-v1:0",
       })
     }
   })
 
-  it("keeps GPT-6.1 Terra and the plain Cohere id outside the US and the EU", () => {
-    const resolved = resolveModelProvider(bedrock(), "ap-southeast-2")
-
-    expect(resolved.embeddingModel).toBe("cohere.embed-v4:0")
-    expect(resolved.visionModel).toBe("apac.openai.gpt-6.1-terra")
-  })
-
-  it("sets no vision model and no profile for a stack with no Region", () => {
-    const stack = new cdk.Stack()
-    const resolved = resolveModelProvider(bedrock(), stack.region)
-
-    expect(resolved.embeddingModel).toBe("cohere.embed-v4:0")
-    expect(resolved.visionModel).toBeUndefined()
+  it("keeps the plain Cohere id outside the US and the EU, and with no Region", () => {
+    for (const region of ["ap-southeast-2", new cdk.Stack().region])
+      expect(resolveModelProvider(bedrock(), region).embeddingModel).toBe(
+        "cohere.embed-v4:0",
+      )
   })
 })

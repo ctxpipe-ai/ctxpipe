@@ -1,7 +1,9 @@
 ---
-"@ctxpipe/aws-cdk": minor
+"@ctxpipe/aws-cdk": major
 ---
 
-feature: The new `deploymentNeeds(props, { region, hostedZoneName })` function gives the facts of this release for a set of props, with no AWS call: the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size. `ctxpipe aws doctor` uses it.
+feature!: The new `deploymentNeeds(props, { region, hostedZoneName })` function gives the facts of this release for a set of props, with no AWS call: the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
 
-On Bedrock, each model is now optional, and the defaults are models that a new AWS account can call: the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model Cohere Embed v4 through the inference profile of the geography in a US or EU region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`; else `cohere.embed-v4:0`), and the image model Amazon Nova 2 Lite through that profile (`us.amazon.nova-2-lite-v1:0`, `eu.amazon.nova-2-lite-v1:0`) instead of GPT-6.1 Terra. In another region, the image model stays GPT-6.1 Terra. A stack that sets its models keeps them.
+On Bedrock, each model is now optional, and the defaults are models that a new AWS account can call: the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model of the model proxy through the inference profile of the geography in a US or EU region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`; else `cohere.embed-v4:0`), and the image model of the knowledge plane Amazon Nova 2 Lite through that profile (`us.amazon.nova-2-lite-v1:0`, `eu.amazon.nova-2-lite-v1:0`) instead of GPT-6.1 Terra. Nova 2 Lite answers through the Converse API of Bedrock. In another region, the image model stays GPT-6.1 Terra.
+
+Action for an existing US or EU Bedrock stack that does not set `models.embedding` or `models.vision`: enable the new models in the Amazon Bedrock console before the deploy. The new image model rebuilds each Workspace once and reads each image again. The embedding profile can process the text in another region of the same geography. To keep the old models, set `models.embedding: "cohere.embed-v4:0"` and `models.vision: "us.openai.gpt-6.1-terra"` (or `eu.`).

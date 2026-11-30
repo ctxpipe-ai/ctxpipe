@@ -4,8 +4,8 @@ import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 
 import {
-  bedrockGeography,
   bedrockPlaneEmbeddingModel,
+  bedrockProfileGeography,
 } from "./internal/knowledge-plane-settings"
 import type {
   CtxPipeDecisionModelProps,
@@ -83,32 +83,21 @@ function normalizeBedrockEmbeddingModelId(modelId: string): string {
 
 /**
  * The default Bedrock models in `region`: models that a new AWS account can
- * call. An unresolved Region (a stack with no concrete Region) has no
- * geography, so it gets the embedding model id with no profile and no
- * vision model; the backend picks the vision model at start.
+ * call. The construct sets no vision model: the backend picks it
+ * (`bedrockVisionModel`). An unresolved Region (a stack with no concrete
+ * Region) gets the embedding model id with no profile.
  */
 function defaultBedrockModels(region: string): {
   fast: string
   embedding: string
-  vision?: string
 } {
-  const fast = "openai.gpt-oss-120b-1:0"
-  if (cdk.Token.isUnresolved(region))
-    return { fast, embedding: DEFAULT_BEDROCK_EMBEDDING_MODEL }
-  const planeEmbedding = bedrockPlaneEmbeddingModel(region)
-  const geography = bedrockGeography(region)
   return {
-    fast,
-    // The plane model when it is Cohere, so that both paths call one model.
-    embedding: planeEmbedding.includes(BEDROCK_EMBEDDING_MODEL_PREFIX)
-      ? planeEmbedding
-      : DEFAULT_BEDROCK_EMBEDDING_MODEL,
-    // A new account can call Nova 2 Lite, not GPT-6.1 Terra (CTX-1746). Its
-    // US and EU profiles are known; another geography keeps GPT-6.1 Terra.
-    vision:
-      geography === "us" || geography === "eu"
-        ? `${geography}.amazon.nova-2-lite-v1:0`
-        : `${geography ? `${geography}.` : ""}openai.gpt-6.1-terra`,
+    fast: "openai.gpt-oss-120b-1:0",
+    // The model of the knowledge plane, so that both paths call one model.
+    embedding:
+      !cdk.Token.isUnresolved(region) && bedrockProfileGeography(region)
+        ? bedrockPlaneEmbeddingModel(region)
+        : DEFAULT_BEDROCK_EMBEDDING_MODEL,
   }
 }
 
@@ -162,7 +151,7 @@ export function resolveModelProvider(
       mediumModel: tiers.medium,
       highModel: tiers.high,
       embeddingModel: props.models?.embedding?.trim() || defaults.embedding,
-      visionModel: props.models?.vision?.trim() || defaults.vision,
+      visionModel: props.models?.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }
   }

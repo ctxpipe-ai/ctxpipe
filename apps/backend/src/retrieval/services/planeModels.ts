@@ -11,15 +11,21 @@
 // Azure has no route: the plane needs OpenRouter, OpenAI-compatible or
 // Bedrock settings (`knowledgePlaneSettingsProblem`).
 import type { AnyEmbeddingAdapter, AnyTextAdapter } from "@tanstack/ai"
-import { BedrockTextAdapter } from "@tanstack/ai-bedrock"
+import {
+  type BedrockConverseConfig,
+  type BedrockConverseModels as BedrockConverseModel,
+  BedrockConverseTextAdapter,
+  BedrockTextAdapter,
+} from "@tanstack/ai-bedrock"
 import {
   createOpenaiEmbedding,
   OpenAIChatCompletionsTextAdapter,
 } from "@tanstack/ai-openai"
 
 import {
-  bedrockGeography,
   bedrockPlaneEmbeddingModel,
+  bedrockProfileGeography,
+  bedrockVisionModel,
 } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import { gatewayCost } from "../../observability/gatewayCost.js"
 import { openRouterSettings } from "./modelProvider.js"
@@ -98,10 +104,9 @@ export function planeEmbeddingOverrides(
 ): EmbeddingOverrides {
   if (route?.kind === "openai") return { model: "text-embedding-3-large" }
   if (route?.kind !== "bedrock") return {}
-  const model = bedrockPlaneEmbeddingModel(route.region)
   return {
-    model,
-    maxBatchInputs: model.includes("cohere.embed-v4")
+    model: bedrockPlaneEmbeddingModel(route.region),
+    maxBatchInputs: bedrockProfileGeography(route.region)
       ? COHERE_EMBED_V4_MAX_TEXTS
       : 1,
     paced: true,
@@ -110,19 +115,12 @@ export function planeEmbeddingOverrides(
 
 /**
  * The default vision model of `route`, when `MODEL_VISION_NAME` is not set
- * (`defaultVisionModels`). On Bedrock it is the geographic inference profile
- * of the Region (for example `us.openai.gpt-6.1-terra`), never the global
- * one: Bedrock can process an image only in another Region of the same
- * geography. A Region outside these geographies gets the model id of the
- * Region itself.
+ * (`defaultVisionModels`). On Bedrock it is `bedrockVisionModel` of the
+ * Region.
  */
 export function defaultVisionModel(route: PlaneModelRoute | null): string {
-  if (route?.kind !== "bedrock")
-    return defaultVisionModels[route?.kind ?? "openrouter"]
-  const geography = bedrockGeography(route.region)
-  return geography
-    ? `${geography}.${defaultVisionModels.bedrock}`
-    : defaultVisionModels.bedrock
+  if (route?.kind === "bedrock") return bedrockVisionModel(route.region)
+  return defaultVisionModels[route?.kind ?? "openrouter"]
 }
 
 /**
@@ -227,6 +225,32 @@ function oneStructuredRequest<T extends AnyTextAdapter>(adapter: T): T {
 }
 
 /**
+ * The Converse adapter with one attempt that stops after `timeoutMs`, as the
+ * other image adapters (`readImage` retries).
+ */
+class OneAttemptConverse extends BedrockConverseTextAdapter<BedrockConverseModel> {
+  constructor(
+    config: BedrockConverseConfig,
+    model: BedrockConverseModel,
+    private readonly timeoutMs: number,
+  ) {
+    super(config, model)
+  }
+
+  protected override buildClientConfig(
+    ...args: Parameters<
+      BedrockConverseTextAdapter<BedrockConverseModel>["buildClientConfig"]
+    >
+  ) {
+    return {
+      ...super.buildClientConfig(...args),
+      maxAttempts: 1,
+      requestHandler: { requestTimeout: this.timeoutMs },
+    }
+  }
+}
+
+/**
  * The `chat()` adapter and model options of one image reading. The adapter
  * does not retry (`readImage` retries), and each attempt stops after
  * `timeoutMs`.
@@ -240,15 +264,24 @@ export function planeVisionAdapter(
   if (route.kind === "bedrock")
     return {
       adapter: oneStructuredRequest(
-        new BedrockTextAdapter(
-          {
-            region: route.region,
-            auth: "sigv4",
-            maxRetries: 0,
-            timeout: timeoutMs,
-          },
-          model as BedrockChatModel,
-        ),
+        // The OpenAI-compatible endpoint of Bedrock serves only OpenAI
+        // models. Another model, such as Nova 2 Lite (the default in the US
+        // and the EU), answers through Converse.
+        /^(?:[a-z-]+\.)?openai\./.test(model)
+          ? new BedrockTextAdapter(
+              {
+                region: route.region,
+                auth: "sigv4",
+                maxRetries: 0,
+                timeout: timeoutMs,
+              },
+              model as BedrockChatModel,
+            )
+          : new OneAttemptConverse(
+              { region: route.region, auth: "sigv4" },
+              model as BedrockConverseModel,
+              timeoutMs,
+            ),
       ),
     }
   const adapter = oneStructuredRequest(
