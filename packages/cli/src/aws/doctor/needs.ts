@@ -85,7 +85,7 @@ export async function loadNeeds(
     )
   } catch {
     return fail(
-      `The app folder has no @ctxpipe/aws-cdk: run \`npm install\` in ${app.dir}.`,
+      `The app folder has no @ctxpipe/aws-cdk: run \`npm install --ignore-scripts\` in ${app.dir}.`,
     )
   }
   try {

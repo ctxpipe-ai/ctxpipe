@@ -176,7 +176,8 @@ export async function checkAuroraVersion(
       ? `Aurora PostgreSQL ${version} is deprecated in ${region}: a new cluster cannot use it.`
       : `${region} does not offer Aurora PostgreSQL ${version}, the version of the installed construct.`,
     fix: {
-      command: "npm install @ctxpipe/aws-cdk@latest",
+      command:
+        "npm install --ignore-scripts --save-exact @ctxpipe/aws-cdk@latest",
       say: "The installed version of the ctxpipe construct pins an Aurora version that AWS no longer offers here. Install a newer construct version in the app folder, then run doctor again.",
     },
   }
