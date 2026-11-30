@@ -158,6 +158,39 @@ describe("deploymentNeeds", () => {
     },
   )
 
+  it("gives the embedding model of a stack with no Region, in each Region", () => {
+    const props: CtxPipeProps = {
+      customDomain: domain,
+      modelProvider: { kind: "bedrock" },
+    }
+    const stack = new cdk.Stack(new cdk.App(), "AgnosticStack")
+    new CtxPipe(stack, "CtxPipe", props)
+    const template = Template.fromStack(stack)
+    const mappings = template.toJSON().Mappings as Record<
+      string,
+      Record<string, Record<string, string>>
+    >
+    const value = backendEnvironment(template)
+      .MODEL_EMBEDDING_NAME as unknown as {
+      "Fn::FindInMap": [string, { Ref: string }, string]
+    }
+    const [mapping, key, attribute] = value["Fn::FindInMap"]
+    expect(key).toEqual({ Ref: "AWS::Region" })
+
+    for (const region of [
+      "us-east-1",
+      "us-west-2",
+      "eu-central-1",
+      "ap-southeast-2",
+      "us-gov-west-1",
+      "sa-east-1",
+    ])
+      expect(mappings[mapping]?.[region]?.[attribute]).toBe(
+        deploymentNeeds(props, { region, hostedZoneName: "example.com" }).models
+          .embedding,
+      )
+  })
+
   const decisionModel = {
     provider: "openrouter" as const,
     apiKey: cdk.SecretValue.unsafePlainText("unused"),

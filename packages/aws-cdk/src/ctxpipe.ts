@@ -195,6 +195,7 @@ export class CtxPipe extends Construct {
     const resolvedModel = resolveModelProvider(
       props.modelProvider,
       cdk.Stack.of(this).region,
+      this,
     )
     const resolvedDecisionModel =
       props.decisionModel && resolveDecisionModel(props.decisionModel)

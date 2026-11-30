@@ -2,6 +2,8 @@ import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
+import { RegionInfo } from "aws-cdk-lib/region-info"
+import type { Construct } from "constructs"
 
 import {
   bedrockPlaneEmbeddingModel,
@@ -82,23 +84,34 @@ function normalizeBedrockEmbeddingModelId(modelId: string): string {
 }
 
 /**
- * The default Bedrock models in `region`: models that a new AWS account can
- * call. The construct sets no vision model: the backend picks it
- * (`bedrockVisionModel`). An unresolved Region (a stack with no concrete
- * Region) gets the embedding model id with no profile.
+ * The default Bedrock embedding model of the model proxy in `region`, a
+ * model that a new AWS account can call. It is the model of the knowledge
+ * plane where Bedrock has a geographic profile of it, so that both paths
+ * call one model. For an unresolved Region (a stack with no concrete
+ * Region), the value comes from a mapping in `scope` with the value of each
+ * known Region, so that the stack calls the model that `deploymentNeeds`
+ * gives for that Region.
  */
-function defaultBedrockModels(region: string): {
-  fast: string
-  embedding: string
-} {
-  return {
-    fast: "openai.gpt-oss-120b-1:0",
-    // The model of the knowledge plane, so that both paths call one model.
-    embedding:
-      !cdk.Token.isUnresolved(region) && bedrockProfileGeography(region)
-        ? bedrockPlaneEmbeddingModel(region)
-        : DEFAULT_BEDROCK_EMBEDDING_MODEL,
-  }
+function defaultBedrockEmbeddingModel(
+  region: string,
+  scope: Construct | undefined,
+): string {
+  if (!cdk.Token.isUnresolved(region))
+    return bedrockProfileGeography(region)
+      ? bedrockPlaneEmbeddingModel(region)
+      : DEFAULT_BEDROCK_EMBEDDING_MODEL
+  if (!scope)
+    throw new Error(
+      "resolveModelProvider needs a scope for a stack with no concrete Region",
+    )
+  return new cdk.CfnMapping(scope, "BedrockEmbeddingModel", {
+    mapping: Object.fromEntries(
+      RegionInfo.regions.map(({ name }) => [
+        name,
+        { model: defaultBedrockEmbeddingModel(name, undefined) },
+      ]),
+    ),
+  }).findInMap(region, "model")
 }
 
 export function validateModelProvider(props: CtxPipeModelProviderProps): void {
@@ -132,15 +145,18 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
 export function resolveModelProvider(
   props: CtxPipeModelProviderProps,
   stackRegion: string,
+  /** The construct of the stack; needed when `stackRegion` is a token. */
+  scope?: Construct,
 ): ResolvedModelProviderConfig {
   validateModelProvider(props)
 
   if (isBedrockProvider(props)) {
     const region = props.region?.trim() || stackRegion
-    const defaults = defaultBedrockModels(region)
     const tiers = resolveTierModels({
       ...props.models,
-      fast: props.models?.fast?.trim() || defaults.fast,
+      // A model that a new AWS account can call. The construct sets no
+      // vision model: the backend picks it (`bedrockVisionModel`).
+      fast: props.models?.fast?.trim() || "openai.gpt-oss-120b-1:0",
     })
 
     return {
@@ -150,7 +166,9 @@ export function resolveModelProvider(
       fastModel: tiers.fast,
       mediumModel: tiers.medium,
       highModel: tiers.high,
-      embeddingModel: props.models?.embedding?.trim() || defaults.embedding,
+      embeddingModel:
+        props.models?.embedding?.trim() ||
+        defaultBedrockEmbeddingModel(region, scope),
       visionModel: props.models?.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }

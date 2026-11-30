@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 import { useMswServer } from "../../../test/msw.js"
 import { imageTextModel, readImage } from "../../knowledge-plane/image-text.js"
 import { embedQuery, embedTexts } from "../embeddings/textEmbeddings.js"
-import { defaultVisionModel } from "./planeModels.js"
+import { adapterFailure, defaultVisionModel } from "./planeModels.js"
 
 const server = useMswServer()
 
@@ -280,4 +280,24 @@ describe("a Bedrock model provider", () => {
       "bedrock with an AWS region",
     )
   })
+})
+
+it("gives a TLS certificate error and an HTTP/2 error of Node.js as a network error", () => {
+  // The codes as Node.js sets them; the AWS SDK can wrap the error as a cause.
+  const nodeError = (code: string) =>
+    Object.assign(new Error(`failed: ${code}`), { code })
+  for (const code of [
+    "ECONNRESET",
+    "CERT_HAS_EXPIRED",
+    "ERR_HTTP2_STREAM_ERROR",
+    "ERR_HTTP2_GOAWAY_SESSION",
+    "ERR_HTTP2_SESSION_ERROR",
+  ]) {
+    expect(adapterFailure(nodeError(code))).toEqual({ noAnswer: "network" })
+    expect(
+      adapterFailure(new Error("chat failed", { cause: nodeError(code) })),
+    ).toEqual({ noAnswer: "network" })
+  }
+  // A bug in the call is not a network error.
+  expect(adapterFailure(nodeError("ERR_INVALID_ARG_TYPE"))).toEqual({})
 })
