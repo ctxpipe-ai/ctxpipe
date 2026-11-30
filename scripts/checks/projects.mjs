@@ -42,14 +42,19 @@ const cargoPackages = () =>
     .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
     .map((name) => `packages/${name}`)
 
-// The Cargo configuration folders that Cargo reads for a package folder:
-// `.cargo/` in each folder above it, up to the repo root. A change to one
-// selects the checks of the package. The folders do not exist now, and the
-// crate age check fails when a tracked one has a configuration file.
-const cargoConfigInputs = (directory) =>
+// The files above a package folder that Cargo reads: the `.cargo/`
+// configuration folder and a workspace `Cargo.toml` with its `Cargo.lock`, in
+// each folder up to the repo root. A change to one selects the checks of the
+// package. None of them exists now, and the crate age check fails when one is
+// tracked.
+const cargoAncestorInputs = (directory) =>
   directory
     .split("/")
-    .map((_, index, parts) => [...parts.slice(0, index), ".cargo/**"].join("/"))
+    .flatMap((_, index, parts) =>
+      [".cargo/**", "Cargo.toml", "Cargo.lock"].map((name) =>
+        [...parts.slice(0, index), name].join("/"),
+      ),
+    )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
@@ -260,7 +265,10 @@ const definitions = () => [
       [
         ...new Set(
           ["apps/backend/converter", ...cargoPackages()].flatMap(
-            (directory) => [`${directory}/**`, ...cargoConfigInputs(directory)],
+            (directory) => [
+              `${directory}/**`,
+              ...cargoAncestorInputs(directory),
+            ],
           ),
         ),
       ],
@@ -599,7 +607,7 @@ const definitions = () => [
     root: directory,
     inputs: [
       `${directory}/**`,
-      ...cargoConfigInputs(directory),
+      ...cargoAncestorInputs(directory),
       "scripts/checks/projects.mjs",
     ],
     cwd: directory,

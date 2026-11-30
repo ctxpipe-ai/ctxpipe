@@ -27,6 +27,8 @@ import { parse as parseToml } from "smol-toml"
 // - the repository has no Cargo configuration file (`.cargo/config` or
 //   `.cargo/config.toml`): its [patch], `paths` or [source] entries can
 //   take code from outside a package.
+// - no Cargo.toml is in a folder above a package folder: it can make a
+//   parent workspace with its own Cargo.lock and [patch] entries.
 // A pass stays true: a crate only gets older. Usage: check-cargo-lock-age.mjs
 
 const days = 7
@@ -181,6 +183,19 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
       `${config}: a Cargo configuration file can take code from outside a package; the repository has none`,
     )
   const locks = tracked("**/Cargo.lock")
+  // A Cargo.toml above a package folder can make a parent workspace: Cargo
+  // then uses its Cargo.lock and its [patch] entries for the package.
+  const manifests = new Set(tracked("**/Cargo.toml"))
+  for (const lock of locks) {
+    const parts = dirname(lock).split("/")
+    for (let index = 0; index < parts.length; index++) {
+      const file = [...parts.slice(0, index), "Cargo.toml"].join("/")
+      if (manifests.has(file))
+        problems.push(
+          `${file}: a Cargo.toml above ${dirname(lock)} can make a parent workspace; each Cargo package is its own workspace`,
+        )
+    }
+  }
   let requests = 0
   for (const lock of locks) {
     const text = readFileSync(join(root, lock), "utf8")

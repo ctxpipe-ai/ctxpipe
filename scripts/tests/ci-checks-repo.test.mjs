@@ -138,13 +138,14 @@ test("the manifest matches its schema and lists each check of each family", asyn
     assert.ok(existsSync(join(root, check.file)), check.file)
     assert.ok(existsSync(join(root, check.root)), check.root)
     assert.ok(check.file.startsWith(check.root), check.file)
-    // A Cargo configuration folder is an input before it exists: adding one
+    // A Cargo file above a package is an input before it exists: adding one
     // must select the Rust checks (projects.mjs).
-    for (const input of check.inputs.filter(
-      (input) => !/(^|\/)\.cargo\/\*\*$/.test(input),
-    ))
+    const rust = check.family === "cargo" || check.lane === "cargo-lock-age"
+    for (const input of check.inputs)
       assert.ok(
-        existsSync(join(root, input.replace(/\/\*\*$/, ""))),
+        (rust &&
+          /(^|\/)(\.cargo\/\*\*|Cargo\.toml|Cargo\.lock)$/.test(input)) ||
+          existsSync(join(root, input.replace(/\/\*\*$/, ""))),
         `${check.lane}: ${input}`,
       )
     for (const name of check.prerequisites ?? [])
@@ -1345,12 +1346,18 @@ test("the crate age check selects on the folder of each tracked Cargo.lock", () 
   assert.ok(locks.length > 0)
   for (const lock of locks)
     assert.ok(check.inputs.includes(lock.replace(/Cargo\.lock$/, "**")), lock)
-  // A Cargo configuration file above a package selects the check and the
-  // cargo check of the package.
+  // A Cargo configuration or workspace file above a package selects the
+  // check and the cargo check of the package.
   const cargo = JSON.parse(result.stdout).checks.find(
     ({ family }) => family === "cargo",
   )
-  for (const input of [".cargo/**", "packages/.cargo/**"]) {
+  for (const input of [
+    ".cargo/**",
+    "packages/.cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "packages/Cargo.toml",
+  ]) {
     assert.ok(check.inputs.includes(input), input)
     assert.ok(cargo.inputs.includes(input), input)
   }

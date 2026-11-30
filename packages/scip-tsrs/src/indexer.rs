@@ -232,12 +232,7 @@ impl<'a> FileIndexer<'a> {
         let Some(property) = self.checker.property_of_type(ty, &name) else {
             return;
         };
-        for &declaration in property.declaration_nodes() {
-            let symbol = self.scip_symbol(declaration);
-            if !symbol.is_empty() {
-                self.push_occurrence(range.clone(), None, symbol, 0);
-            }
-        }
+        self.push_references(property.declaration_nodes(), range);
     }
 
     /// A shorthand property `{a}` is a property and a reference to the value `a`.
@@ -251,7 +246,12 @@ impl<'a> FileIndexer<'a> {
         if value.symbol_flags().contains(SymbolFlags::Alias) {
             value = self.checker.aliased_symbol(value);
         }
-        for &declaration in value.declaration_nodes() {
+        self.push_references(value.declaration_nodes(), range);
+    }
+
+    /// A reference occurrence at `range` for each declaration with a symbol.
+    fn push_references(&mut self, declarations: &[P<Node>], range: &Range) {
+        for &declaration in declarations {
             let symbol = self.scip_symbol(declaration);
             if !symbol.is_empty() {
                 self.push_occurrence(range.clone(), None, symbol, 0);

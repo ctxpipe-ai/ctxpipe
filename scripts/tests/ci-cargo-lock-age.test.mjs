@@ -307,3 +307,16 @@ test("a Cargo configuration file in the repository fails", async () => {
     ".cargo/config.toml: a Cargo configuration file can take code from outside a package; the repository has none",
   ])
 })
+
+test("a Cargo.toml above a package fails", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({ "Cargo.toml": '[workspace]\nmembers = ["packages/tool"]\n' })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [
+    "Cargo.toml: a Cargo.toml above packages/tool can make a parent workspace; each Cargo package is its own workspace",
+  ])
+})
