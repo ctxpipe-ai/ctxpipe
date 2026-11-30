@@ -340,7 +340,7 @@ export async function checkCertificate(
   if (!arn) {
     const found = await findCertificate(context.aws(), domain)
     if (!found) return noCertificate(domain, context.settings.region)
-    const certificate = await describe(context, found.arn)
+    const certificate = await describeCertificate(context, found.arn)
     if (found.status === "PENDING_VALIDATION")
       return pending(id, domain, found.arn, certificate)
     return app
@@ -359,7 +359,7 @@ export async function checkCertificate(
           detail: `The issued certificate ${found.arn} covers ${domain}; ctxpipe aws init writes it into ctxpipe.aws.json.`,
         }
   }
-  const certificate = await describe(context, arn)
+  const certificate = await describeCertificate(context, arn)
   const names = [
     certificate.DomainName ?? "",
     ...(certificate.SubjectAlternativeNames ?? []),
@@ -388,7 +388,7 @@ export async function checkCertificate(
   }
 }
 
-async function describe(
+async function describeCertificate(
   context: DoctorContext,
   arn: string,
 ): Promise<CertificateDetail> {
