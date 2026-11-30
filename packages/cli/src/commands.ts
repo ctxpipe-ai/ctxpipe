@@ -31,7 +31,7 @@ import {
   validateScope,
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
-import { assertRepositoryOperationsStayInside } from "./memory/capture-runner.js"
+import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js"
 import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
@@ -174,9 +174,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
     ...codexHookApprovalOperations(hookOps),
   ]
 
-  if (context.captureScript) {
-    assertRepositoryOperationsStayInside(operations, context.cwd)
-  }
+  assertCaptureScriptStaysInRepository(operations, context)
   await confirmAndApply({
     operations,
     json: opts.json,

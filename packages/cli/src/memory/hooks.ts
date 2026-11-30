@@ -170,12 +170,12 @@ function commandIsCtxpipeCapture(cmd: unknown, script: string | null): boolean {
  * of the repository that the config does not name. Init then keeps the host's
  * hooks as they are, so that the host does not capture twice.
  */
-function isOwnCaptureCommand(cmd: string, script: string | null): boolean {
+function isForeignCaptureCommand(cmd: string, script: string | null): boolean {
   return cmd.includes("memory capture") && !commandIsCtxpipeCapture(cmd, script)
 }
 
-function hasOwnCaptureHook(hooks: unknown, script: string | null): boolean {
-  return hookCommands(hooks).some((cmd) => isOwnCaptureCommand(cmd, script))
+function hasForeignCaptureHook(hooks: unknown, script: string | null): boolean {
+  return hookCommands(hooks).some((cmd) => isForeignCaptureCommand(cmd, script))
 }
 
 /** Strip our capture hooks from a matcher group; keep sibling handlers. */
@@ -219,7 +219,7 @@ function mergeCursorHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  if (hasOwnCaptureHook(existing.hooks, script)) return existing
+  if (hasForeignCaptureHook(existing.hooks, script)) return existing
   const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
   for (const [key, ours] of Object.entries(cursorHooks(script))) {
     const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
@@ -245,7 +245,7 @@ function mergeClaudeHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  if (hasOwnCaptureHook(existing.hooks, script)) return existing
+  if (hasForeignCaptureHook(existing.hooks, script)) return existing
   const existingHooks = isObject(existing.hooks) ? existing.hooks : {}
   const next: Record<string, unknown> = { ...existingHooks }
   for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
@@ -315,7 +315,7 @@ function upsertCodexConfigToml(
   script: string | null,
 ): string {
   const commands = activeTomlCommands(existing ?? "")
-  if (commands.some((cmd) => isOwnCaptureCommand(cmd, script))) {
+  if (commands.some((cmd) => isForeignCaptureCommand(cmd, script))) {
     return existing ?? ""
   }
   return upsertMarkedText(

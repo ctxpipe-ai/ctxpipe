@@ -12,7 +12,7 @@ import {
 import { promptMemoryInitWizard } from "../prompts.js"
 import { commandExists } from "../system.js"
 import {
-  assertRepositoryOperationsStayInside,
+  assertCaptureScriptStaysInRepository,
   validateCaptureScript,
 } from "./capture-runner.js"
 import {
@@ -115,9 +115,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
   const modeLine =
     "Markdown-only memory — candidates via hooks; promote with capture skills"
 
-  if (context.captureScript) {
-    assertRepositoryOperationsStayInside(operations, context.cwd)
-  }
+  assertCaptureScriptStaysInRepository(operations, context)
   await confirmAndApply({
     operations,
     json: opts.json,

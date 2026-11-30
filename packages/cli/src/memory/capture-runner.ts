@@ -3,7 +3,7 @@ import { dirname, join, sep } from "node:path"
 
 import type { Client } from "../constants.js"
 import { readJsonObject } from "../fs-operations.js"
-import type { Operation } from "../mcp/mcp-operations.js"
+import type { Operation, OperationContext } from "../mcp/mcp-operations.js"
 
 /** A path in the repository with no character that a shell or a JSON or TOML string treats in a special way. */
 const SCRIPT_PATH = /^(?!\/)(?!.*(?:^|\/)\.\.(?:\/|$))[A-Za-z0-9._/-]+$/
@@ -56,24 +56,36 @@ export function withCaptureRunner(text: string, script: string | null): string {
 }
 
 /**
- * With a capture script, refuses each operation whose path is in the
- * repository but resolves outside it, through a link that the repository
- * holds (for example `.agents/skills` to `~/.claude/skills`). The script
- * command would then land in a file that applies to every checkout.
+ * With a capture script, the script command must stay in files of this
+ * repository only. Refuses the init when the repository holds the home
+ * directory (its files are then the user's files too), and each operation
+ * whose path is in the repository but resolves outside it, through a link
+ * that the repository holds (for example `.agents/skills` to
+ * `~/.claude/skills`). Such files apply to every checkout, which could run its
+ * own file at the script path.
  */
-export function assertRepositoryOperationsStayInside(
+export function assertCaptureScriptStaysInRepository(
   operations: Operation[],
-  repoRoot: string,
+  context: OperationContext,
 ): void {
-  const root = realpathSync(repoRoot)
+  if (!context.captureScript) return
+  const root = realpathSync(context.cwd)
+  const home = existsSync(context.homeDir)
+    ? realpathSync(context.homeDir)
+    : context.homeDir
+  if (home === root || home.startsWith(root + sep)) {
+    throw new Error(
+      "The repository holds the home directory, so its hook files are the user's too; a capture script works only in another repository",
+    )
+  }
   for (const op of operations) {
-    if (!("path" in op) || !op.path.startsWith(repoRoot + sep)) continue
+    if (!("path" in op) || !op.path.startsWith(context.cwd + sep)) continue
     let existing = op.path
     while (!existsSync(existing)) existing = dirname(existing)
     const real = realpathSync(existing)
     if (real !== root && !real.startsWith(root + sep)) {
       throw new Error(
-        `${op.path.slice(repoRoot.length + 1)} resolves outside the repository (${real}); with a capture script, memory init writes only inside the repository`,
+        `${op.path.slice(context.cwd.length + 1)} resolves outside the repository (${real}); with a capture script, memory init writes only inside the repository`,
       )
     }
   }

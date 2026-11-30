@@ -789,3 +789,25 @@ describe("a capture script does not leave the repository through a link", () => 
     expect(existsSync(join(outside, "capture-lesson"))).toBe(false)
   })
 })
+
+describe("a capture script needs a repository that is not the home directory", () => {
+  it("refuses a capture script when the repository holds the home directory", () => {
+    const { cwd } = freshRepo("script-home-repo")
+    mkdirSync(join(cwd, "tools"), { recursive: true })
+    writeFileSync(join(cwd, "tools", "capture.sh"), "")
+
+    // HOME is the repository: its .claude/settings.json is the user's too.
+    expect(() =>
+      ctxpipe(cwd, cwd, [
+        "memory",
+        "init",
+        "--agents",
+        "claude",
+        "--capture-script",
+        "tools/capture.sh",
+        "--non-interactive",
+      ]),
+    ).toThrow(/home directory/)
+    expect(existsSync(join(cwd, ".claude", "settings.json"))).toBe(false)
+  })
+})
