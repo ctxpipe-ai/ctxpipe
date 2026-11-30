@@ -14,7 +14,7 @@ output stays local, because it holds the raw text of the events.
 
 Usage (from apps/backend):
   python3 evals/bench/mine_zulip.py --context CLONE --chat CHAT_DIR \
-    --cache DIR --out candidates.json
+    --cache DIR --out candidates.json [--families T5,...]
 """
 
 import argparse
@@ -57,6 +57,9 @@ ROUTINE = re.compile(
 # pull request: a citation of them predicts nothing.
 TEMPLATE_RULES = {"docs/contributing/index.md", "docs/git/troubleshooting.md"}
 MEMBERS = {"MEMBER", "OWNER", "COLLABORATOR"}
+# The words of a text that points at an earlier decision (T3, T5).
+DECISION = re.compile(r"\b(discuss|decid|decision|consensus|agreed|design|approv)", re.I)
+FAMILIES = ("T1", "T12", "T3", "T5", "T8a", "T10a", "T11", "chat")
 
 # The upstream changes of the impact family (T8a), read by hand from the
 # post-T events: the event whose text asks the question, and each repository
@@ -180,7 +183,10 @@ class Corpus:
         self.topics = {}
         for file in (clone / "chat" / "zulip").rglob("*.md"):
             head = frontmatter(file.read_text())
-            self.topics[(head["channelId"], head["topic"].lower())] = str(file.relative_to(clone))
+            path = str(file.relative_to(clone))
+            self.topics[(head["channelId"], head["topic"].lower())] = path
+            # A topic mention (`#**channel>topic**`) names the channel, not its id.
+            self.topics[(head.get("channel", "").lower(), head["topic"].lower())] = path
 
     def mirror(self, repo: str, number: int):
         owner, name = repo.split("/")
@@ -210,6 +216,10 @@ class Corpus:
             topic = self.chat_topic(link)
             if topic:
                 found.append(topic)
+        # A topic mention of Zulip markdown: `#**channel>topic**`, or
+        # `#**channel>topic@message**`.
+        for channel, name in re.findall(r"#\*\*([^*>\n]+?)\s*>\s*([^*\n]+?)(?:@\d+)?\*\*", text):
+            found.append(self.topics.get((channel.strip().lower(), name.strip().lower())))
         for match in re.finditer(
             r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)|(?<![\w/])zulip/([\w-]+)#(\d+)|(?<![\w/&])#(\d{2,6})\b", text
         ):
@@ -250,6 +260,29 @@ def org_evidence(refs, repo):
     """The refs outside the code of `repo`: a tracker or chat document, a
     file of another repository, or a documentation page."""
     return [ref for ref in refs if not ref.startswith(f"{repo}:") or DOCS.search(ref.split(":", 1)[1])]
+
+
+def source_kind(ref: str) -> str:
+    """The source kind of a ref: chat, issues, pulls, code or docs."""
+    if ":" in ref:
+        return "docs" if DOCS.search(ref.split(":", 1)[1]) else "code"
+    return "chat" if ref.startswith("chat/") else ref.split("/")[1]
+
+
+# The contributor guidelines and the templates that the issue templates and
+# the bots link in nearly each record: no decision trail goes through them.
+BOILERPLATE = re.compile(r"^[\w/-]+:(docs/contributing/|\.github/)")
+
+
+def decision_trail(corpus, records):
+    """The records that a T3 anchor links, and one more link hop: each
+    record, chat topic and file at T that those records link (T5)."""
+    trail = list(records)
+    for ref in records:
+        repo = "zulip/zulip" if ref.startswith("chat/") else "/".join(ref.split("/")[2:4])
+        hops = corpus.links((corpus.clone / ref).read_text(), repo)
+        trail += [hop for hop in hops if hop not in trail and not BOILERPLATE.search(hop)]
+    return trail
 
 
 def frontmatter(text: str) -> dict:
@@ -312,10 +345,19 @@ def closing_issues(text: str):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--context", type=Path, required=True, help="a clone of the frozen context repo")
-    parser.add_argument("--chat", type=Path, required=True, help="the post-T chat of `corpus chat` (DIR/zulip)")
+    parser.add_argument("--chat", type=Path, help="the post-T chat of `corpus chat` (DIR/zulip); the family chat needs it")
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument(
+        "--families", default=",".join(FAMILIES),
+        help=f"the families to mine, comma-separated (default: {','.join(FAMILIES)}); T3 and T5 need no request for each pull request",
+    )
     args = parser.parse_args()
+    families = set(args.families.split(","))
+    if families - set(FAMILIES):
+        parser.error(f"--families takes {', '.join(FAMILIES)}")
+    if "chat" in families and not args.chat:
+        parser.error("the family chat needs --chat")
     github = GitHub(args.cache)
     corpus = Corpus(args.context, github)
     people = People()
@@ -362,7 +404,7 @@ def main():
     # opened after T: the text of the task is never a pre-T text of the
     # corpus. A closed pre-T issue is evidence. The gold is each source file
     # of the fix that exists at T.
-    for item in items:
+    for item in items if families & {"T1", "T12"} else []:
         if "pull_request" not in item:
             continue
         repo, number = item["repo"], item["number"]
@@ -395,6 +437,8 @@ def main():
         # The org rule (taskset.ts `orgEvidence`): T1 needs evidence outside
         # the code of its own repository; a fix with none is a T12 control.
         family = "T1" if org_evidence(evidence, repo) else "T12"
+        if family not in families:
+            continue
         add(
             family, f"{repo.split('/')[1]}-{number}",
             min(c["created_at"] for c in asked) if asked else item["created_at"],
@@ -406,7 +450,7 @@ def main():
     # post-T item that post-T items of other repositories link (an upstream
     # change and its follow-ups). The panel removes a link that is no impact.
     links = {}
-    for item in items:
+    for item in items if "T8a" in families else []:
         if not in_window(item["created_at"]):
             continue
         notes = [c.get("body") or "" for c in comments.get((item["repo"], item["number"]), [])]
@@ -421,7 +465,7 @@ def main():
         url = by_ref[(repo, number)]["html_url"]
         if url not in known:
             seeds.append({"id": f"{repo.split('/')[1]}-{number}", "question": [url], "repos": {repo.split("/")[1]: url, **followers}})
-    for seed in seeds:
+    for seed in seeds if "T8a" in families else []:
         asked = [issue(*github_ref(url)) for url in seed["question"]]
         # The question must be a post-T text, as each task text is.
         if not all(in_window(item["created_at"]) for item in asked):
@@ -442,7 +486,7 @@ def main():
     # T10a, review prediction: a post-T pull request whose reviewers cited a
     # contributor guideline. The gold is each cited page that exists at T and
     # that is no template.
-    for item in items:
+    for item in items if "T10a" in families else []:
         if "pull_request" not in item or not in_window(item["created_at"]):
             continue
         repo, number = item["repo"], item["number"]
@@ -469,7 +513,7 @@ def main():
 
     # T3, T4 and T11 from the chat after T: the drafter picks the family of
     # each topic, or none. The evidence is what the topic links at T.
-    for file in sorted(args.chat.rglob("*.md")):
+    for file in sorted(args.chat.rglob("*.md")) if "chat" in families else []:
         text = file.read_text()
         head = frontmatter(text)
         if int(head["messages"]) < 2:
@@ -481,7 +525,11 @@ def main():
 
     # T3, why: a post-T pull request or issue whose text points at a pre-T
     # decision record of the corpus (a chat topic or a mirrored issue).
-    for item in items:
+    # T5, decision trail: a T3 anchor and one more link hop, when the trail
+    # holds two source kinds or more. The drafter and the panel pick its gold
+    # (3 to 4 records) from the trail and the nearest documents.
+    trails = {"trails": 0, "withChat": 0, "withoutChat": 0, "threeRecordsOrMore": 0}
+    for item in items if families & {"T3", "T5"} else []:
         if not in_window(item["created_at"]):
             continue
         repo, number = item["repo"], item["number"]
@@ -489,9 +537,19 @@ def main():
         text = "\n\n".join([body_of(item), *(c.get("body") or "" for c in notes)])
         records = [ref for ref in corpus.links(text, repo) if ref.startswith(("chat/", "github/"))]
         records = [ref for ref in records if ref != corpus.mirror(repo, number)]
-        if not records or not re.search(r"\b(discuss|decid|decision|consensus|agreed|design|approv)", text, re.I):
+        if not records or not DECISION.search(text):
             continue
-        add("T3", f"{repo.split('/')[1]}-{number}", item["created_at"], [item["html_url"]], [item["title"]], text, records, {"records": records})
+        key = f"{repo.split('/')[1]}-{number}"
+        if "T3" in families:
+            add("T3", key, item["created_at"], [item["html_url"]], [item["title"]], text, records, {"records": records})
+        trail = [ref for ref in decision_trail(corpus, records) if ref != corpus.mirror(repo, number)]
+        kinds = {source_kind(ref) for ref in trail}
+        if "T5" not in families or len(kinds) < 2:
+            continue
+        trails["trails"] += 1
+        trails["withChat" if "chat" in kinds else "withoutChat"] += 1
+        trails["threeRecordsOrMore"] += len(trail) >= 3
+        add("T5", key, item["created_at"], [item["html_url"]], [item["title"]], text, trail, {"records": trail})
 
     # T11, no answer: the seeded post-T events about what happened after T,
     # and each post-T release issue or pull request.
@@ -499,7 +557,7 @@ def main():
         item["html_url"] for item in items
         if in_window(item["created_at"]) and re.search(r"\brelease\b|\bv?\d+\.\d+(\.\d+)?\b", item["title"], re.I)
     ]
-    for url in dict.fromkeys([*NO_ANSWER_SEEDS, *releases]):
+    for url in dict.fromkeys([*NO_ANSWER_SEEDS, *releases]) if "T11" in families else []:
         repo, number = github_ref(url)
         item = issue(repo, number)
         # The title is no leak here: a no-answer task has no gold.
@@ -516,6 +574,9 @@ def main():
     for candidate in candidates:
         counts[candidate["family"]] = counts.get(candidate["family"], 0) + 1
     print(json.dumps(counts))
+    if "T5" in families:
+        # The yield of T5 with no model call: the trails of two source kinds or more.
+        print(json.dumps({"T5": trails}))
 
 
 if __name__ == "__main__":

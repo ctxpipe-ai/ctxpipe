@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
 
-import { judgeClaims } from "../../evals/bench/taskset.js"
+import { HOLDOUT_MOVES, judgeClaims } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
@@ -253,6 +253,12 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
     }
   })
 
+  if (twin === "zulip-v2")
+    it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", () => {
+      const splits = new Map(published.map((task) => [task.id, task.split]))
+      for (const id of HOLDOUT_MOVES) expect(splits.get(id)).toBe("holdout")
+    })
+
   const canonical = readFileSync(join(BENCH, "grade.py"), "utf8")
   it.each(published.map((task) => [task.id, task] as const))(
     "%s",
@@ -283,6 +289,10 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
         verifier: Record<string, unknown>
       }
       const fields = toml.metadata
+      expect(fields.split).toBe(task.split)
+      // A decision trail (T5) has the stratum of its unlinked hops.
+      if (task.family === "T5")
+        expect(fields.unlinked_hops).toEqual(expect.any(Number))
       for (const key of [
         "twin",
         "snapshot",

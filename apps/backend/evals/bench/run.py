@@ -336,7 +336,7 @@ def main():
     parser.add_argument("--out", type=Path, required=True, help="run folder, in a path Docker can mount")
     parser.add_argument("--twin", default="zulip-v2")
     parser.add_argument("--tasks-dir", type=Path, help="the task folders (default: tasks/<twin>)")
-    parser.add_argument("--tier", choices=["smoke", "dev", "holdout", "release"], help="the tasks of a tier of tiers.json, with its arms, models, trials and caps")
+    parser.add_argument("--tier", choices=sorted(tiers.load()["tiers"]), help="the tasks of a tier of tiers.json, with its arms, models, trials and caps")
     parser.add_argument("--tasks", help="comma-separated task ids (default: each task of the tier, else each task that is not sealed)")
     parser.add_argument("--repos", type=int, help="scale sweep, B1+ only: the count of repositories of the corpus (5, 50, 200)")
     parser.add_argument("--cap-usd", type=float, help="the spend cap of the invocation (default: the cap of the tier, else 2; never above the cap of the tier)")

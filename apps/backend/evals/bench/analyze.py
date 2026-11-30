@@ -6,7 +6,7 @@ and corpus size (the scale sweep):
 - the continuous score, pass@1 and pass^k of each arm;
 - the paired delta of each arm against B1+ for each task, with a bootstrap
   confidence interval over the tasks;
-- the strata by family, lexical hook, probe hit and repository count of the task;
+- the strata by family, lexical hook, probe hit, repository count and unlinked hops (T5) of the task;
 - the cost ($/task, $/success), the tokens and the time;
 - the process: MCP adoption, argument errors, own-service errors;
 - the failure class of each failed run;
@@ -299,7 +299,7 @@ def paired(runs_by_arm, arm, tasks_meta):
     base, other = task_score(runs_by_arm[BASELINE]), task_score(runs_by_arm[arm])
     deltas = {t: round(other[t] - base[t], 4) for t in sorted(base.keys() & other.keys())}
     strata = {}
-    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket")):
+    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket"), ("unlinkedHops", "unlinked_hops")):
         groups = collections.defaultdict(list)
         for t, d in deltas.items():
             groups[str(tasks_meta[t].get(key))].append(d)
@@ -323,6 +323,8 @@ def task_metadata(tasks_dir, task):
         "lexical_hook": meta.get("lexical_hook"),
         # The probe named a part of the gold from the task text alone (v2).
         "probe_hit": meta.get("probe_hit"),
+        # T5: the gold records that only a semantic hop reaches (CTX-1865).
+        "unlinked_hops": meta.get("unlinked_hops"),
         "repoBucket": ("3+" if count >= 3 else str(count)) if count else None,
     }
 

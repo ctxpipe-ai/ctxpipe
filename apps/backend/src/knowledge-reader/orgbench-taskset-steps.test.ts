@@ -18,6 +18,8 @@ import { openRouterRoute, useMswServer } from "../../test/msw.js"
 const BASE = "https://openrouter.example.test/api/v1"
 /** What the fake probe answers, by the task text. */
 const probeAnswers = new Map<string, string>()
+/** The gold records of a T5 task that the fake panel calls idle, by the task text. */
+const idleRecords = new Map<string, string[]>()
 
 useMswServer(
   http.post(`${BASE}/chat/completions`, async ({ request }) => {
@@ -37,6 +39,14 @@ useMswServer(
           answerableAtT: true,
           leakFree: true,
           noPerson: true,
+          ...(content.includes("idleRecords")
+            ? {
+                idleRecords:
+                  [...idleRecords].find(([text]) =>
+                    content.includes(text),
+                  )?.[1] ?? [],
+              }
+            : {}),
         }
     return HttpResponse.json({
       choices: [{ message: { content: JSON.stringify(reply) } }],
@@ -78,6 +88,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.unstubAllEnvs()
   probeAnswers.clear()
+  idleRecords.clear()
 })
 
 /** A drafted task of `family`, from a post-T event of zulip/zulip. */
@@ -96,16 +107,22 @@ function task(
     text: "The text after T.",
     evidence: goldContext.map((ref) => ({
       ref,
-      kind: ref.startsWith("chat/") ? "chat" : "code",
+      kind: ref.startsWith("chat/")
+        ? "chat"
+        : ref.startsWith("github/")
+          ? (ref.split("/")[1] ?? "issues")
+          : "code",
       url: ref.startsWith("chat/")
         ? "https://chat.zulip.org/#narrow/channel/9/near/1"
-        : `https://github.com/zulip/zulip/blob/x/${ref.split(":")[1]}`,
+        : ref.startsWith("github/")
+          ? `https://github.com/zulip/zulip/issues/${ref.length}`
+          : `https://github.com/zulip/zulip/blob/x/${ref.split(":")[1]}`,
       text: "Evidence text.",
     })),
     gold,
     task: `The task text of ${id}.`,
-    claims: family === "T3" ? ["Drafts stay on the server."] : [],
-    reference: family === "T3" ? "They stay on the server." : "",
+    claims: ["T3", "T5"].includes(family) ? ["Drafts stay on the server."] : [],
+    reference: ["T3", "T5"].includes(family) ? "They stay on the server." : "",
     goldContext,
     nearby: [],
     lexicalHook: false,
@@ -157,6 +174,75 @@ describe("the org rule of the label step", () => {
       "chat-record",
       "doc-page",
       "control",
+    ])
+  })
+})
+
+describe("the decision trail question of the label step (T5)", () => {
+  it("drops each gold record that adds no claim, and makes a trail of one source kind a T3 task", async () => {
+    const draft = join(dir, "draft.json")
+    const trail = [
+      "chat/zulip/9/1.md",
+      "github/issues/zulip/zulip/7.md",
+      "github/pulls/zulip/zulip/8--1.md",
+    ]
+    writeFileSync(
+      draft,
+      JSON.stringify({
+        tasks: [
+          task("keeps-two-kinds", "T5", trail),
+          task("one-kind-left", "T5", trail),
+        ],
+        dropped: [],
+        spentUsd: {},
+      }),
+    )
+    idleRecords.set("The task text of keeps-two-kinds.", [trail[2] ?? ""])
+    idleRecords.set("The task text of one-kind-left.", [
+      trail[1] ?? "",
+      trail[2] ?? "",
+    ])
+    await expect(
+      orgbenchTasks([
+        "label",
+        "--draft",
+        draft,
+        "--context",
+        context,
+        "--out",
+        join(dir, "labeled.json"),
+      ]),
+    ).resolves.toBe(0)
+    const labeled = JSON.parse(
+      readFileSync(join(dir, "labeled.json"), "utf8"),
+    ) as {
+      tasks: {
+        id: string
+        family: string
+        goldContext: string[]
+        idleRecords?: string[]
+      }[]
+    }
+    expect(
+      labeled.tasks.map(({ id, family, goldContext, idleRecords }) => ({
+        id,
+        family,
+        goldContext,
+        idleRecords,
+      })),
+    ).toEqual([
+      {
+        id: "keeps-two-kinds",
+        family: "T5",
+        goldContext: trail.slice(0, 2),
+        idleRecords: [trail[2]],
+      },
+      {
+        id: "one-kind-left",
+        family: "T3",
+        goldContext: trail.slice(0, 1),
+        idleRecords: trail.slice(1),
+      },
     ])
   })
 })
@@ -213,5 +299,201 @@ describe("the memorization probe", () => {
       ["one-of-three", "0.33"],
       ["none", "0.00"],
     ])
+  })
+})
+
+/**
+ * An earlier set for --base: a manifest with one public task (event
+ * …/issues/2), and a sealed folder with one sealed task (event …/issues/16)
+ * and the list of its drops.
+ */
+function earlierSet() {
+  const sealed = join(dir, "sealed")
+  mkdirSync(join(sealed, "zulip-sealed-000000000000"), { recursive: true })
+  writeFileSync(join(sealed, "salt.txt"), "fixture-salt")
+  writeFileSync(
+    join(sealed, "zulip-sealed-000000000000", "task.toml"),
+    '[metadata]\nevents = ["https://github.com/zulip/zulip/issues/16"]\n',
+  )
+  writeFileSync(
+    join(sealed, "dropped.json"),
+    JSON.stringify([{ id: "old", filter: "probe", reason: "earlier" }]),
+  )
+  const base = join(dir, "base.json")
+  writeFileSync(
+    base,
+    JSON.stringify({
+      tasks: [
+        {
+          id: "zulip-t3-zulip-2",
+          path: "zulip-t3-zulip-2",
+          family: "T3",
+          split: "dev",
+          events: ["https://github.com/zulip/zulip/issues/2"],
+        },
+      ],
+      spentUsd: { draft: 1, total: 1 },
+      dropped: { probe: 1 },
+    }),
+  )
+  return { sealed, base }
+}
+
+describe("a draft that adds to an earlier set", () => {
+  it("drops each candidate of the event of a public or a sealed task, with no model call", async () => {
+    const candidates = join(dir, "candidates.json")
+    const candidate = (id: string, event: number) => ({
+      id,
+      family: "T5",
+      baseTime: "2026-09-01T00:00:00Z",
+      events: [`https://github.com/zulip/zulip/issues/${event}`],
+      titles: [],
+      text: "The text after T.",
+      evidence: [],
+      gold: {},
+    })
+    writeFileSync(
+      candidates,
+      JSON.stringify({
+        candidates: [candidate("public", 2), candidate("sealed", 16)],
+      }),
+    )
+    const { sealed, base } = earlierSet()
+    await expect(
+      orgbenchTasks([
+        "draft",
+        "--candidates",
+        candidates,
+        "--context",
+        context,
+        "--base",
+        base,
+        "--sealed",
+        sealed,
+        "--out",
+        join(dir, "draft.json"),
+      ]),
+    ).resolves.toBe(0)
+    const drafted = step("draft.json")
+    expect(drafted.tasks).toEqual([])
+    expect(drafted.dropped).toEqual([
+      expect.objectContaining({ id: "public", filter: "event" }),
+      expect.objectContaining({ id: "sealed", filter: "event" }),
+    ])
+  })
+})
+
+describe("the build that adds tasks to a set", () => {
+  it("moves a dev task of the review to the holdout, and keeps the earlier set", async () => {
+    const files = ["zulip/zulip:web/src/drafts.ts"]
+    const siblings = ["zulip/zulip:web/src/a.ts", "zulip/zulip:web/src/b.ts"]
+    const probed = join(dir, "probed.json")
+    writeFileSync(
+      probed,
+      JSON.stringify({
+        tasks: [
+          task("zulip-t1-zulip-40509", "T1", ["chat/zulip/9/1.md"], {
+            files,
+            siblings,
+          }),
+        ],
+        dropped: [],
+        spentUsd: { draft: 0.5 },
+      }),
+    )
+    const { sealed, base } = earlierSet()
+    const out = join(dir, "tasks")
+    await expect(
+      orgbenchTasks([
+        "build",
+        "--probed",
+        probed,
+        "--context",
+        context,
+        "--out",
+        out,
+        "--sealed",
+        sealed,
+        "--base",
+        base,
+      ]),
+    ).resolves.toBe(0)
+    const manifest = JSON.parse(
+      readFileSync(join(out, "dataset.json"), "utf8"),
+    ) as {
+      tasks: { id: string; split: string }[]
+      spentUsd: Record<string, number>
+      counts: { split: Record<string, number> }
+      dropped: Record<string, number>
+    }
+    expect(manifest.tasks.map(({ id, split }) => [id, split])).toEqual([
+      ["zulip-t3-zulip-2", "dev"],
+      ["zulip-t1-zulip-40509", "holdout"],
+    ])
+    expect(manifest.counts.split).toEqual({ dev: 1, holdout: 1 })
+    expect(manifest.dropped).toEqual({ probe: 1 })
+    expect(manifest.spentUsd).toMatchObject({ draft: 1.5, total: 1.5 })
+    expect(
+      readFileSync(join(out, "zulip-t1-zulip-40509", "task.toml"), "utf8"),
+    ).toContain('split = "holdout"')
+    expect(
+      JSON.parse(readFileSync(join(sealed, "dropped.json"), "utf8")),
+    ).toEqual([expect.objectContaining({ id: "old", filter: "probe" })])
+  })
+})
+
+describe("the decision trail of the miner (T5)", () => {
+  /** A file of the frozen context repo: front matter and a body. */
+  const doc = (path: string, head: string, body: string) => {
+    mkdirSync(join(dir, "trail", path, ".."), { recursive: true })
+    writeFileSync(join(dir, "trail", path), `---\n${head}\n---\n\n${body}\n`)
+  }
+
+  it("follows one more link hop from the records of the anchor, chat topic mentions too, and not the contributor guidelines", () => {
+    const topic = (id: string, name: string) =>
+      `type: topic\nchannel: backend\nchannelId: "3"\ntopic: ${name}\nurl: https://chat.zulip.org/#narrow/channel/3/near/${id}`
+    doc(
+      "github/issues/zulip/zulip/100.md",
+      "type: issue\nrepository: zulip/zulip",
+      "The fix of #101 broke this; see #**backend > Remove SQLAlchemy** and zulip/zulip-terminal#7. Read https://zulip.readthedocs.io/en/latest/contributing/contributing.html first.",
+    )
+    doc(
+      "github/pulls/zulip/zulip/101--55.md",
+      "type: pull_request\nrepository: zulip/zulip",
+      "The rewrite.",
+    )
+    doc(
+      "github/issues/zulip/zulip-terminal/7.md",
+      "type: issue\nrepository: zulip/zulip-terminal",
+      "A terminal bug.",
+    )
+    // The third hop (issue 102) is out of the trail.
+    doc("chat/zulip/3/1.md", topic("1", "Remove SQLAlchemy"), "See #102.")
+    doc("github/issues/zulip/zulip/102.md", "type: issue", "Far away.")
+    const script = [
+      "import json, sys",
+      "from pathlib import Path",
+      "from mine_zulip import Corpus, decision_trail, source_kind",
+      "class Trees:",
+      "    def get(self, path, paginate=False):",
+      "        files = ['docs/contributing/contributing.md']",
+      "        return {'tree': [{'path': f, 'type': 'blob'} for f in files]} if '/git/trees/' in path else {}",
+      "corpus = Corpus(Path(sys.argv[1]), Trees())",
+      "trail = decision_trail(corpus, ['github/issues/zulip/zulip/100.md'])",
+      "print(json.dumps({'trail': trail, 'kinds': sorted({source_kind(ref) for ref in trail})}))",
+    ].join("\n")
+    const out = JSON.parse(
+      execFileSync("python3", ["-c", script, join(dir, "trail")], {
+        cwd: new URL("../../evals/bench/", import.meta.url).pathname,
+        encoding: "utf8",
+      }),
+    ) as { trail: string[]; kinds: string[] }
+    expect(out.trail).toEqual([
+      "github/issues/zulip/zulip/100.md",
+      "chat/zulip/3/1.md",
+      "github/issues/zulip/zulip-terminal/7.md",
+      "github/pulls/zulip/zulip/101--55.md",
+    ])
+    expect(out.kinds).toEqual(["chat", "issues", "pulls"])
   })
 })
