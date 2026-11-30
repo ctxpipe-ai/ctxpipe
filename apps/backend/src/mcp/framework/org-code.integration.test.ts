@@ -658,7 +658,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
     server.use(
       ...codesearch({
         search: (body) =>
-          body.Q === "charge(("
+          body.Q === '"charge(("'
             ? HttpResponse.json(
                 {
                   error: "Zoekt rejected the query: missing closing )",
@@ -690,7 +690,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
         limit: 10,
       }),
     ).rejects.toMatchObject({ code: "invalid_argument" })
-    expect(captured.map((request) => request.body.Q)).toEqual(["charge(("])
+    expect(captured.map((request) => request.body.Q)).toEqual(['"charge(("'])
   })
 
   it("keeps nextOffset and gives truncated only when more matches exist", async () => {

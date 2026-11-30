@@ -242,35 +242,6 @@ export function checkPathGlob(glob: string): string {
   return glob
 }
 
-/**
- * A regex query goes inside `(...)`, so that `file:` and `case:` apply to
- * the whole query. A query with an unbalanced parenthesis, or a trailing
- * backslash, could close the group early or escape it, so it is rejected.
- */
-function checkRegex(query: string): string {
-  let open = 0
-  let escaped = false
-  let inClass = false
-  for (const char of query) {
-    if (escaped) escaped = false
-    else if (char === "\\") escaped = true
-    else if (inClass) inClass = char !== "]"
-    else if (char === "[") inClass = true
-    else if (char === "(") open += 1
-    else if (char === ")") {
-      open -= 1
-      if (open < 0) break
-    }
-  }
-  if (open !== 0 || escaped || inClass) {
-    throw new McpToolError(
-      "invalid_argument",
-      "query: the regex has an unbalanced ( ), [ ], or a trailing backslash.",
-    )
-  }
-  return query
-}
-
 /** One file of a Zoekt answer, with its matching lines. */
 type CodeFileMatches = {
   repository: string
@@ -281,8 +252,8 @@ type CodeFileMatches = {
 
 /**
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
- * and `limit` counts files. `literal` quotes the text; `regex` sends it as a
- * Zoekt query (RE2). `pathGlob` adds a `file:` atom and `caseSensitive` a
+ * and `limit` counts files. `literal` and `regex` send the text as one
+ * quoted Zoekt term. `pathGlob` adds a `file:` atom and `caseSensitive` a
  * `case:` atom. A rejected query is `invalid_argument`, with no literal
  * retry. A failed request is a retryable `internal` error: Zoekt answers for
  * all repositories at once, so no single repository is at fault.
@@ -319,12 +290,10 @@ export async function searchCodeText(
       ? []
       : [input.caseSensitive ? "case:yes" : "case:no"]),
   ]
-  const text =
-    input.mode === "literal"
-      ? zoektLiteralQuery(input.query)
-      : atoms.length > 0
-        ? `(${checkRegex(input.query)})`
-        : input.query
+  // Zoekt reads a quoted string as one regex, so a space or a `|` stays in
+  // the expression and the text cannot add a `file:` or `case:` atom. An
+  // unquoted query splits at each space into terms that must all match.
+  const text = zoektLiteralQuery(input.query)
   let found: Awaited<ReturnType<typeof codeSearch>> = []
   if (scope.repositories.length > 0) {
     try {
