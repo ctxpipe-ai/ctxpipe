@@ -492,8 +492,9 @@ impl<'a> FileIndexer<'a> {
 
     /// Overloads and merged declarations share one symbol. As
     /// scip-typescript, this keeps the first entry and adds the relationships
-    /// of the others: `class C implements A {}` and `interface C extends B {}`
-    /// both define `C#`.
+    /// of the others: with `interface C extends B { m(): void }` and
+    /// `class C implements A { m() {} }`, `C#m().` relates to `B#m().` and to
+    /// `A#m().`.
     fn push_symbol_information(&mut self, info: SymbolInformation) {
         let Some(&index) = self.symbol_indexes.get(&info.symbol) else {
             self.symbol_indexes
