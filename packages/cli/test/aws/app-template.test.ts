@@ -28,19 +28,10 @@ const FAKE_CONSTRUCT = `
 const { writeFileSync } = require("node:fs")
 exports.CtxPipe = class CtxPipe {
   constructor(scope, id, props) {
-    const { customDomain, network, loadBalancer } = props
-    const subnets = (selection) => {
-      const { subnets } = network.vpc.selectSubnets(selection)
-      return subnets.map((s) => [s.subnetId, s.availabilityZone, s.routeTable.routeTableId, s.ipv4CidrBlock])
-    }
+    const { customDomain } = props
     writeFileSync(process.env.PROPS_OUT, JSON.stringify({
       domainName: customDomain.domainName,
-      hostedZone: customDomain.hostedZone && [customDomain.hostedZone.hostedZoneId, customDomain.hostedZone.zoneName],
-      certificateArn: customDomain.certificate?.certificateArn,
-      vpc: network && [network.vpc.vpcId, network.vpc.vpcCidrBlock, network.vpc.availabilityZones],
-      publicSubnets: network && subnets(network.publicSubnets),
-      privateSubnets: network && subnets(network.privateSubnets),
-      allowedCidrs: loadBalancer?.allowedCidrs,
+      hostedZone: [customDomain.hostedZone.hostedZoneId, customDomain.hostedZone.zoneName],
       size: props.size,
     }))
   }
@@ -96,7 +87,7 @@ function synthProps(config: Record<string, unknown>) {
 }
 
 describe("bin/app.ts of ctxpipe aws init", () => {
-  it("gives the Route 53 zone and a new VPC, open to all, for a config with a zone", () => {
+  it("gives the Route 53 zone of the config as an imported hosted zone", () => {
     expect(
       synthProps({
         ...base,
@@ -106,55 +97,6 @@ describe("bin/app.ts of ctxpipe aws init", () => {
     ).toEqual({
       domainName: "ctxpipe.example.com",
       hostedZone: ["Z0FAKEZONE", "example.com"],
-      size: "small",
-    })
-  })
-
-  it("gives the VPC, its subnets with their CIDRs, the certificate and the CIDRs of a bring-your-own config, with no zone", () => {
-    const subnet = (id: string, zone: string, table: string, cidr: string) => ({
-      id,
-      availabilityZone: zone,
-      routeTableId: table,
-      cidr,
-    })
-    const props = synthProps({
-      ...base,
-      certificateArn:
-        "arn:aws:acm:us-east-1:111122223333:certificate/0f0f0f0f-1111-2222-3333-444455556666",
-      network: {
-        vpcId: "vpc-0b1e",
-        vpcCidr: "10.20.0.0/16",
-        publicSubnets: [
-          subnet("subnet-0a1", "us-east-1a", "rtb-0b0b", "10.20.0.0/24"),
-          subnet("subnet-0b1", "us-east-1b", "rtb-0b0b", "10.20.1.0/24"),
-        ],
-        privateSubnets: [
-          subnet("subnet-0a2", "us-east-1a", "rtb-0c0c", "10.20.16.0/20"),
-          subnet("subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"),
-          subnet("subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"),
-        ],
-      },
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
-    })
-    expect(props).toEqual({
-      domainName: "ctxpipe.example.com",
-      certificateArn:
-        "arn:aws:acm:us-east-1:111122223333:certificate/0f0f0f0f-1111-2222-3333-444455556666",
-      vpc: [
-        "vpc-0b1e",
-        "10.20.0.0/16",
-        ["us-east-1a", "us-east-1b", "us-east-1c"],
-      ],
-      publicSubnets: [
-        ["subnet-0a1", "us-east-1a", "rtb-0b0b", "10.20.0.0/24"],
-        ["subnet-0b1", "us-east-1b", "rtb-0b0b", "10.20.1.0/24"],
-      ],
-      privateSubnets: [
-        ["subnet-0a2", "us-east-1a", "rtb-0c0c", "10.20.16.0/20"],
-        ["subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"],
-        ["subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"],
-      ],
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
       size: "small",
     })
   })

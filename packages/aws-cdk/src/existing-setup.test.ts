@@ -17,7 +17,7 @@ import type { CtxPipeProps } from "./types"
 // The two paths of the construct (ADR-076 decision 7.1): a new VPC with a
 // Route 53 zone, and a VPC, a certificate and a DNS that the customer has.
 
-function stackOf(): cdk.Stack {
+function newTestStack(): cdk.Stack {
   return new cdk.Stack(new cdk.App(), "TestStack", {
     env: { account: "123456789012", region: "us-east-1" },
   })
@@ -29,7 +29,7 @@ function synth(props: (stack: cdk.Stack) => Partial<CtxPipeProps>): {
   template: Template
   ctxpipe: CtxPipe
 } {
-  const stack = stackOf()
+  const stack = newTestStack()
   const own = props(stack)
   const ctxpipe = new CtxPipe(stack, "CtxPipe", {
     modelProvider: { kind: "bedrock" },
@@ -113,6 +113,14 @@ function field(node: unknown, key: string): unknown {
 function isDnsRecord(record: unknown): record is DnsRecord {
   return ["name", "type", "value"].every(
     (key) => typeof field(record, key) === "string",
+  )
+}
+
+/** The subnets of each ECS service of the template. */
+function serviceSubnets(template: Template): unknown[] {
+  return Object.values(template.findResources("AWS::ECS::Service")).map(
+    (service) =>
+      service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
   )
 }
 
@@ -218,12 +226,7 @@ describe("an existing VPC with a certificate and no hosted zone", () => {
       "AWS::ElasticLoadBalancingV2::LoadBalancer",
       { Subnets: PUBLIC_SUBNETS },
     )
-    const services = template.findResources("AWS::ECS::Service")
-    expect(Object.keys(services)).toHaveLength(4)
-    for (const service of Object.values(services))
-      expect(
-        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
-      ).toEqual(PRIVATE_SUBNETS)
+    expect(serviceSubnets(template)).toEqual(Array(4).fill(PRIVATE_SUBNETS))
     template.hasResourceProperties("AWS::RDS::DBSubnetGroup", {
       SubnetIds: PRIVATE_SUBNETS,
     })
@@ -291,12 +294,8 @@ describe("the other inputs", () => {
       }),
     )
 
-    for (const service of Object.values(
-      template.findResources("AWS::ECS::Service"),
-    ))
-      expect(
-        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
-      ).toEqual(["subnet-ctxpipe"])
+    for (const subnets of serviceSubnets(template))
+      expect(subnets).toEqual(["subnet-ctxpipe"])
     expect(JSON.stringify(template.toJSON())).toContain(
       "AGENT_VAULT_NETWORK_ALLOWLIST='10.1.9.0/24'",
     )
@@ -472,11 +471,7 @@ describe("the other inputs", () => {
       }),
     )
 
-    for (const service of Object.values(
-      template.findResources("AWS::ECS::Service"),
-    ))
-      expect(
-        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
-      ).toEqual(PRIVATE_SUBNETS)
+    for (const subnets of serviceSubnets(template))
+      expect(subnets).toEqual(PRIVATE_SUBNETS)
   })
 })

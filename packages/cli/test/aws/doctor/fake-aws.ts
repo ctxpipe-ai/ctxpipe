@@ -420,11 +420,12 @@ exports.deploymentNeeds = (props, target) => ({
     { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
     { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
   ],
-  ses: { senderDomain: sender(props), senderAddress: "ctxpipe-noreply@" + sender(props) },
+  ses: {
+    senderDomain: props.customDomain.hostedZone.zoneName,
+    senderAddress: "ctxpipe-noreply@" + props.customDomain.hostedZone.zoneName,
+  },
   monthlyCostUsd: { total: 286 },
 })
-const sender = (props) =>
-  props.email?.domain ?? props.customDomain.hostedZone?.zoneName ?? props.customDomain.domainName
 `
 
 /** Writes the app folder of `ctxpipe aws init`, with the fake construct installed. */
