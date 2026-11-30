@@ -454,3 +454,26 @@ describe("the claims rubric of the judge panel", () => {
     }
   })
 })
+
+describe("the image of an OrgBench task", () => {
+  it("ships Claude Code at the version of the harness, so that Harbor does not install it in each trial", () => {
+    const bench = new URL("../../evals/bench/", import.meta.url).pathname
+    const { claudeCodeVersion } = JSON.parse(
+      readFileSync(join(bench, "arms.json"), "utf8"),
+    )
+    for (const twin of ["zulip-v1", "zulip-v2"]) {
+      for (const task of readdirSync(join(bench, "tasks", twin), {
+        withFileTypes: true,
+      })) {
+        if (!task.isDirectory()) continue
+        const dockerfile = readFileSync(
+          join(bench, "tasks", twin, task.name, "environment", "Dockerfile"),
+          "utf8",
+        )
+        expect(dockerfile).toContain(
+          `bootstrap.sh | bash -s -- ${claudeCodeVersion} `,
+        )
+      }
+    }
+  })
+})
