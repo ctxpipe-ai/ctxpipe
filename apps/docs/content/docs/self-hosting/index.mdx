@@ -3,6 +3,8 @@ title: Self-host ctxpipe
 description: Run the open-source core of ctxpipe on your own infrastructure. Learn which services and tasks you own.
 ---
 
+To deploy ctxpipe to AWS with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent).
+
 Self-hosted ctxpipe is the same product as hosted ctxpipe. It runs in
 infrastructure that you control. The ctxpipe team is not in the data path. Your
 deployment holds the credentials and the source data. Model requests go from
@@ -14,6 +16,7 @@ your deployment to the provider that you choose.
 | --- | --- | --- |
 | [Docker Compose](/docs/self-hosting/deployment/docker) | You evaluate ctxpipe, or run a small internal deployment on one host. | One Compose project and its volumes |
 | [AWS CDK](/docs/self-hosting/deployment/aws) | You run ctxpipe in your own AWS account. | The `CtxPipe` construct, a domain, and model access |
+| [AWS with an agent](/docs/self-hosting/deployment/aws-agent) | Your coding agent deploys ctxpipe to your AWS account. | The same as AWS CDK |
 
 Each path provides the same services in a different way:
 

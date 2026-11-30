@@ -73,6 +73,8 @@ const definitions = () => [
           // types), and that source imports shared/.
           ui: ["apps/backend/src/**", "shared/**"],
           "self-host": ["packages/aws-cdk/**"],
+          // The remark plugin of the runbook imports the CLI's questions.
+          docs: ["packages/cli/src/aws/questions.json"],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",
@@ -405,7 +407,8 @@ const definitions = () => [
     [
       "docs",
       "apps/docs/Dockerfile",
-      ["apps/docs/**"],
+      // The runbook renders the allowed questions of `ctxpipe aws`.
+      ["apps/docs/**", "packages/cli/src/aws/questions.json"],
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-docs",
