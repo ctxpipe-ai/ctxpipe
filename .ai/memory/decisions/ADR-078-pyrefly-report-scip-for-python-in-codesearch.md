@@ -64,7 +64,7 @@ pyrefly check --config <run config> --report-scip <shard>
   --threads <n> --output-format omit-errors --progress-bar no
 ```
 
-- **The run config.** It sets the project root and the includes to the checkout (absolute paths), and sets the preset `off`. pyrefly applies its default excludes from the folder of the config file, so a hidden folder above the checkout would exclude every file. Thus the run config turns off the exclude heuristics (`disable-project-excludes-heuristics`) and lists the same default excludes (`node_modules`, `__pycache__`, `venv`, hidden folders) below the checkout. Its search path is the checkout only, its site-packages path is empty, and the search path heuristics of pyrefly are off (decision 3). It has no interpreter and no build system. Thus the project's own pyrefly, mypy and pyright settings do not change the files or the severities. If the harness shows that a `src/` layout loses resolution, codesearch can add import roots that are inside the checkout to the search path.
+- **The run config.** It sets the project root and the includes to the checkout (absolute paths), and sets the preset `off`. pyrefly applies its default excludes from the folder of the config file. With these defaults, a hidden folder above the checkout excludes every file. Thus the run config turns off the exclude heuristics (`disable-project-excludes-heuristics`) and lists the same default excludes (`node_modules`, `__pycache__`, `venv`, hidden folders) below the checkout. Its search path is the checkout only, its site-packages path is empty, and the search path heuristics of pyrefly are off (decision 3). It has no interpreter and no build system. Thus the project's own pyrefly, mypy and pyright settings do not change the files or the severities. If the harness shows that a `src/` layout loses resolution, codesearch can add import roots that are inside the checkout to the search path.
 - **The Python version.** `--python-version` is a constant in the code of codesearch. Its first value is the version that scip-python wrote in production (the `python3` of the codesearch image at the switch), so that the symbols of the standard library (`python-stdlib <major.minor>`) stay the same. The constant changes only in a pull request that runs the accuracy harness, as a pin change does. A change of the base image does not change it.
 - **Project name and version.** codesearch passes no `--report-scip-project-*` flag, as it passed none to scip-python. pyrefly takes them from `[project]` or `[tool.poetry]` of the root `pyproject.toml`, else `.`. scip-python used the Git commit as the version when the `pyproject.toml` had none. Thus the version of such a project changes from the commit SHA to `.`. The integration checks that no consumer reads that version (the backend maps only the scheme, `scip-python`, to the language).
 - **Threads.** `--threads` is the CPU share of the SCIP slot. The integration measures the peak RSS for the chosen count on the largest harness repository. A Python run needs no heap flag.
@@ -80,7 +80,8 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 - **The trap test.** A test proves these rules with a trap checkout:
   - a `.venv/bin/python`, and a project config with an interpreter command and a custom build-system command, each of which writes a marker file. The test fails when a marker exists after the run.
   - a module in a folder above the checkout that the checkout imports, and a symlink to a file outside the checkout. The test fails when a symbol or a documentation string of these files is in the index, or when the run with the symlink does not fail.
-- Each pyrefly upgrade runs this test. If a new pyrefly version adds a way to start a program or to read a file, the test must cover it before the pin moves.
+- The trap test is a test of the codesearch image lane, beside the tests that run the real indexers (`scipIndexers.realIndexers.test.ts`). It runs in PR CI on each change to the pyrefly pin in `release-assets.txt`, to the run config or to the pyrefly command line. The accuracy harness (decision 6) does not replace it.
+- If a new pyrefly version adds a way to start a program or to read a file, the test must cover it before the pin moves.
 
 ### 4. The exit code and the output
 
@@ -91,7 +92,7 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 ### 5. The pin
 
 - `apps/codesearch/release-assets.txt` pins the pyrefly GitHub release archives for linux x86_64 and arm64 (glibc builds) by URL and SHA-256. The codesearch image extracts the binary, as for scip-go. The first pin is 1.5.0.
-- A pyrefly release must be on GitHub for at least 7 days before the pin moves to it. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`.
+- A pyrefly release must be on GitHub for at least 7 days before the pin moves to it. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`. A policy check in PR CI enforces it, as `check-cargo-lock-age.mjs` does for crates: for each release URL of an outside project that a pull request adds to `release-assets.txt`, it reads the `published_at` of the GitHub release and fails when the release is less than 7 days old. The releases of this repository (`codesearch-indexers-*`) are exempt, because the reviewed code of `main` makes them.
 - A pin change is one pull request. It must carry a pass of the accuracy harness (decision 6) for the new version.
 
 ### 6. The accuracy harness and the bar for a version bump
@@ -134,7 +135,7 @@ The gaps that the harness finds go to pyrefly (pyrefly-org/pyrefly) as issues or
 - The Python symbols change in the classes of decision 7. A repository that codesearch indexed with scip-python gets the new symbols at its next index.
 - codesearch depends on an experimental feature of pyrefly. Each upgrade must pass the harness and the trap test. A pyrefly release that breaks the report stays unpinned.
 - The project's own type checker config no longer changes the Python index. scip-python read the pyright `include` and `exclude` of the project.
-- The Node heap logic of codesearch stays only for scip-typescript, until ADR-077 replaces it.
+- The Node heap logic of codesearch stays only for scip-typescript. After ADR-077, scip-typescript runs only for projects with `.svelte` files.
 - The ty spike code is not kept. `scip_diff` moves to `packages/scip-diff` and gets the two Python options.
 
 ## Alternatives considered
