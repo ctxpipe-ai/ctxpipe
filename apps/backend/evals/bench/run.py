@@ -286,6 +286,33 @@ def stack(*args):
     return done.stdout.strip().splitlines()[-1]
 
 
+def remove_dead_trials():
+    """Remove the containers and networks of Harbor trials whose agent container stopped.
+
+    A killed invocation can leave the sidecars of a trial up, and each trial
+    keeps its own Docker network. Docker has only some tens of network
+    ranges, so after some kills each new trial fails ("all predefined
+    address pools have been fully subnetted"). A trial of another
+    invocation that still runs keeps its `main` container up, so it stays.
+    """
+    listed = subprocess.run(
+        ["docker", "ps", "-a", "--filter", "name=__env-", "--format", '{{.ID}} {{.Label "com.docker.compose.project"}} {{.Names}} {{.State}}'],
+        check=False, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True,
+    ).stdout.split("\n")
+    projects = {}
+    for line in filter(None, listed):
+        container, project, name, state = line.split(" ")
+        entry = projects.setdefault(project, {"containers": [], "running": False})
+        entry["containers"].append(container)
+        entry["running"] |= name.endswith("-main-1") and state == "running"
+    dead = {project: e["containers"] for project, e in projects.items() if project and not e["running"]}
+    for project, containers in dead.items():
+        subprocess.run(["docker", "rm", "-f", *containers], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        subprocess.run(["docker", "network", "rm", f"{project}_default"], check=False, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    if dead:
+        print(f"removed {len(dead)} stopped trials of earlier invocations", flush=True)
+
+
 def start_builds(builds):
     """One backend of the bench stack for each build of a generation (`stack.sh backend start --name`).
 
@@ -571,6 +598,7 @@ def main():
             cache_path.write_text(json.dumps(run))
 
     try:
+        remove_dead_trials()
         if builds:
             endpoints = start_builds(builds)
         invocation = args.out / "invocation.json"
