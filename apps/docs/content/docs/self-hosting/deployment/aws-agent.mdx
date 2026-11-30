@@ -88,7 +88,14 @@ Now it runs each check. Fix each `fail` and send each `needs_person` to the user
 npx ctxpipe@latest aws deploy --dir ctxpipe-aws --yes --json
 ```
 
-Give `--yes` only after the user approved the cost. The command runs `doctor`, does each `byDeploy` fix (it copies `OPENROUTER_API_KEY` into Secrets Manager, makes the admin address an SES identity, and runs `cdk bootstrap`), runs `doctor` again, and then `cdk deploy`. A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
+Give `--yes` only after the user approved the cost. The command does these steps:
+
+1. It runs `doctor`.
+2. It does each `byDeploy` fix: it copies `OPENROUTER_API_KEY` into Secrets Manager, makes the admin address an SES identity, and runs `cdk bootstrap`.
+3. It runs `doctor` again.
+4. It runs `cdk deploy`.
+
+A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
 
 ### 5. `verify`
 
