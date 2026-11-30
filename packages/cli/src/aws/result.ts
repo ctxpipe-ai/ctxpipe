@@ -37,6 +37,8 @@ interface MissingFlag {
 /** The checks of a command. A command adds its own fields to it, for example the folder of the app. */
 export interface CommandOutput {
   checks: CheckResult[]
+  /** The steps for the person after the command, in order. */
+  nextSteps?: string[]
 }
 
 /** The one JSON object that a command prints with `--json`. */
@@ -156,6 +158,12 @@ export function printResult(result: AwsCommandResult, json: boolean): void {
     if (check.fix?.command) lines.push(`     run: ${check.fix.command}`)
     if (check.fix?.url) lines.push(`     see: ${check.fix.url}`)
     if (check.fix?.wait) lines.push(`     wait: ${check.fix.wait}`)
+  }
+  if (result.nextSteps?.length) {
+    lines.push("Next steps:")
+    result.nextSteps.forEach((step, index) => {
+      lines.push(`  ${index + 1}. ${step}`)
+    })
   }
   if (result.error) lines.push(`error: ${result.error}`)
   for (const m of result.missing ?? []) {

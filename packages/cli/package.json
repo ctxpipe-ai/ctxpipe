@@ -44,9 +44,11 @@
     "test:memory-live": "CTXPIPE_MEMORY_LIVE_EVAL=1 vitest run test/memory/evals"
   },
   "dependencies": {
+    "@aws-sdk/client-auto-scaling": "^3.1175.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1175.0",
     "@aws-sdk/client-cloudformation": "^3.1175.0",
     "@aws-sdk/client-cloudwatch": "^3.1175.0",
+    "@aws-sdk/client-ecs": "^3.1175.0",
     "@aws-sdk/client-rds": "^3.1175.0",
     "@aws-sdk/client-route-53": "^3.1175.0",
     "@aws-sdk/client-secrets-manager": "^3.1175.0",
