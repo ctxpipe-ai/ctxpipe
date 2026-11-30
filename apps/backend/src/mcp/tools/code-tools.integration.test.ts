@@ -1059,6 +1059,74 @@ it("drops one bad item into skipped instead of failing the call", async () => {
   })
 })
 
+it("gives one entry for the copies of a file in sibling folders, unless a pathGlob names the files", async () => {
+  const catalogs = ["de", "eo", "fr", "kk", "ru"].map(
+    (language) => `locale/${language}/LC_MESSAGES/django.po`,
+  )
+  // Two sibling files are not copies: each one stays.
+  const paths = [
+    ...catalogs,
+    "web/src/a/index.ts",
+    "web/src/b/index.ts",
+    "templates/catalog.html",
+  ]
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: paths.map((path) => ({
+            FileName: path,
+            RepositoryID: zoektRepoId,
+            LineMatches: [
+              {
+                LineNumber: 1,
+                Line: Buffer.from("Search integrations").toString("base64"),
+              },
+            ],
+          })),
+        },
+      }),
+    ),
+  )
+  const search = (args: Record<string, unknown>) =>
+    callTool({
+      name: "search_code",
+      arguments: {
+        org: seed.orgSlug,
+        excludeRepositories: [],
+        query: "Search integrations",
+        mode: "literal",
+        limit: 4,
+        ...args,
+      },
+    })
+  const result = await search({})
+  expect(result.isError).not.toBe(true)
+  const files = result.structuredContent?.files as Array<
+    Record<string, unknown>
+  >
+  expect(files.map(({ ref, copies }) => ({ ref, copies }))).toEqual([
+    {
+      ref: "example/alpha:locale/de/LC_MESSAGES/django.po",
+      copies: { count: 4, path: "locale/*/LC_MESSAGES/django.po" },
+    },
+    { ref: "example/alpha:web/src/a/index.ts", copies: undefined },
+    { ref: "example/alpha:web/src/b/index.ts", copies: undefined },
+    { ref: "example/alpha:templates/catalog.html", copies: undefined },
+  ])
+  expect(result.structuredContent?.cursor).toBeUndefined()
+
+  const listed = await search({
+    pathGlob: "locale/*/LC_MESSAGES/django.po",
+    limit: 30,
+  })
+  expect(
+    (listed.structuredContent?.files as Array<{ ref: string }>).map(
+      ({ ref }) => ref,
+    ),
+  ).toEqual(paths.map((path) => `example/alpha:${path}`))
+})
+
 it("pages search_code and find_symbol with a cursor", async () => {
   server.use(
     http.post("http://codesearch.test/search", () =>

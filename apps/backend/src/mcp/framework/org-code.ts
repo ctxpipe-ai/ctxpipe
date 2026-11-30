@@ -277,6 +277,66 @@ type CodeFileMatches = {
   path: string
   language: string | null
   matches: Array<{ line: number | null; snippet: string }>
+  /**
+   * The other matching files that have the same name in sibling folders,
+   * such as translation catalogs. They are not in the results. `path` is
+   * the path of this file with the folder that changes set to `*`.
+   */
+  copies?: { count: number; path: string }
+}
+
+/**
+ * Replaces each set of at least four files of one repository that differ in
+ * only one folder name (`locale/<language>/django.po`) with its first file
+ * and a `copies` count. Without this, such copies fill the first pages, and
+ * the source file that holds the same text comes many pages later.
+ */
+function collapseCopies(files: CodeFileMatches[]): CodeFileMatches[] {
+  const minimum = 4
+  const patterns = files.map((file) => {
+    const parts = file.path.split("/")
+    return parts
+      .slice(0, -1)
+      .map((_, at) =>
+        [
+          file.repository,
+          ...parts.map((part, index) => (index === at ? "*" : part)),
+        ].join("/"),
+      )
+  })
+  const members = new Map<string, number>()
+  for (const keys of patterns)
+    for (const key of keys) members.set(key, (members.get(key) ?? 0) + 1)
+  // Each file goes to its largest set; a set keeps only its own files.
+  const chosen = patterns.map((keys) =>
+    keys.reduce<string | undefined>(
+      (best, key) =>
+        best === undefined || (members.get(key) ?? 0) > (members.get(best) ?? 0)
+          ? key
+          : best,
+      undefined,
+    ),
+  )
+  const sizes = new Map<string, number>()
+  for (const key of chosen)
+    if (key !== undefined) sizes.set(key, (sizes.get(key) ?? 0) + 1)
+  const shown = new Set<string>()
+  return files.flatMap((file, index) => {
+    const key = chosen[index]
+    const size = key === undefined ? 0 : (sizes.get(key) ?? 0)
+    if (key === undefined || size < minimum) return [file]
+    if (shown.has(key)) return []
+    shown.add(key)
+    return [
+      {
+        ...file,
+        copies: {
+          count: size - 1,
+          path: key.slice(file.repository.length + 1),
+        },
+      },
+    ]
+  })
 }
 
 /**
@@ -376,7 +436,13 @@ export async function searchCodeText(
       },
     ]
   })
-  return capped(matches, scope, scope.skipped, input)
+  // A pathGlob names the files that the caller wants, so each one stays.
+  return capped(
+    input.pathGlob ? matches : collapseCopies(matches),
+    scope,
+    scope.skipped,
+    input,
+  )
 }
 
 /** The anchors that each graph primitive needs (the codesearch `/graph` rules). */

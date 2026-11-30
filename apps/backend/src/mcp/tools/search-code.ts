@@ -34,6 +34,7 @@ const textFileSchema = z.object({
   matches: z.array(
     z.object({ line: z.number().nullable(), snippet: z.string() }),
   ),
+  copies: z.object({ count: z.number(), path: z.string() }).optional(),
 })
 
 /** Matches that one file shows; `matchCount` counts all of them. */
@@ -48,6 +49,7 @@ type FileHits = {
     endLine: number | null
     snippet: string
   }>
+  copies?: { count: number; path: string }
 }
 
 export const searchCodeTool = defineMcpReadTool({
@@ -134,6 +136,12 @@ export const searchCodeTool = defineMcpReadTool({
           }),
         ),
         served: servedSchema,
+        copies: z
+          .object({ count: z.number().int(), path: z.string() })
+          .optional()
+          .describe(
+            "Other matching files with the same name in sibling folders, such as translations. They are not listed. Send path as pathGlob to list them.",
+          ),
       }),
     ),
     excluded: z.array(z.string()),
@@ -202,6 +210,7 @@ export const searchCodeTool = defineMcpReadTool({
             endLine: match.line,
             snippet: match.snippet,
           })),
+          ...(file.copies ? { copies: file.copies } : {}),
         }
       }
       const match = structuralMatchSchema.parse(item)
@@ -248,13 +257,24 @@ export const searchCodeTool = defineMcpReadTool({
           if (snippet !== match.snippet) cutSnippet = true
           return { ...match, snippet }
         })
+        const ref = codeFileRef(source, hit.path)
+        // The length of the private checkout prefix of the path, if any.
+        const prefix = hit.path.length - (ref.length - source.handle.length - 1)
         return {
           repository: hit.repository,
-          ref: codeFileRef(source, hit.path),
+          ref,
           language: hit.language,
           matchCount: hit.matches.length,
           matches,
           served: { branch: source.branch, sha: source.sha },
+          ...(hit.copies
+            ? {
+                copies: {
+                  count: hit.copies.count,
+                  path: hit.copies.path.slice(prefix),
+                },
+              }
+            : {}),
         }
       },
     )
