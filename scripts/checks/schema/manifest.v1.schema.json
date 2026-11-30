@@ -221,7 +221,7 @@
           "enum": ["inputs"]
         },
         "runnerInputs": {
-          "description": "The inputs of the check that run it but cannot change what it expects: the runner files of the merge gate. Each one is also in `inputs`, with the same text. A selector keeps a check of a `selectAll` lane only when another input or a reason other than a runner input reached it; a model step can drop a check that only a runner input reached. Only a `selectAll` lane uses it. Each check of a lane name has the same list, and no other input of the check matches a runner input. Optional; without it, empty.",
+          "description": "The inputs of the check that run it but cannot change what it expects: the runner files of the merge gate, and for a screenshot check `.node-version`. Each one is also in `inputs`, with the same text. A selector keeps a check of a `selectAll` lane only when another input or a reason other than a runner input reached it; a model step can drop a check that only a runner input reached. Only a `selectAll` lane uses it. Each check of a lane name has the same list, and no other input of the check matches a runner input. Optional; without it, empty.",
           "type": "array",
           "items": { "type": "string", "minLength": 1 },
           "uniqueItems": true
