@@ -238,7 +238,7 @@ fn index_project(
             .files()
             .iter()
             .copied()
-            .filter(|file| !output.indexed_files.contains(file.path()))
+            .filter(|file| !output.has_document(file.path()))
             .collect();
         if files.is_empty() {
             if project.files().is_empty() {
@@ -274,8 +274,7 @@ fn index_project(
             // 0.6.2 marks a file as indexed only when it wrote a document, so that
             // a later project can index a file with no occurrences.
             if !document.occurrences.is_empty() {
-                output.write(document)?;
-                output.indexed_files.insert(file_name.to_owned());
+                output.write(file_name, document)?;
             }
         }
         progress.finish();
@@ -339,8 +338,14 @@ impl Output {
         Ok(output)
     }
 
-    fn write(&mut self, document: Document) -> Result<()> {
+    /// True when the index has a document of the file `file_name`.
+    fn has_document(&self, file_name: &str) -> bool {
+        self.indexed_files.contains(file_name)
+    }
+
+    fn write(&mut self, file_name: &str, document: Document) -> Result<()> {
         self.documents += 1;
+        self.indexed_files.insert(file_name.to_owned());
         self.write_index(Index {
             documents: vec![document],
             ..Index::default()

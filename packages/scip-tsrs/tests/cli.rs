@@ -81,6 +81,23 @@ fn a_tsconfig_with_no_inputs_writes_no_index_and_no_diagnostic() {
 }
 
 #[test]
+fn a_directory_with_only_a_jsconfig_uses_it() {
+    let root = project(
+        "jsconfig-directory",
+        &[
+            ("app/jsconfig.json", "{}"),
+            ("app/a.js", "export function a() {}\n"),
+        ],
+    );
+    let run = scip_tsrs(&root, &["index", "app"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stdout(&run));
+    assert_eq!(
+        document_paths(&read_index(&root.join("index.scip"))),
+        ["app/a.js"]
+    );
+}
+
+#[test]
 fn a_directory_with_no_tsconfig_is_a_missing_project() {
     let root = project("no-tsconfig", &[("a.ts", "export const a = 1\n")]);
     let run = scip_tsrs(&root, &["index"]);

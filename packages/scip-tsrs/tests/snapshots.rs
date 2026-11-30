@@ -118,8 +118,8 @@ fn snapshots_match_scip_typescript() {
 /// Indexes one input project with the scip-tsrs binary and checks the index
 /// with `scip lint`. The flags come from the fixture, as in `main.test.ts` of
 /// scip-typescript 0.6.2: `--infer-tsconfig` when it has no `tsconfig.json`,
-/// and the workspace flag of its `package.json`. The `pnpm` and the `yarn` of
-/// `tests/snapshots/bin/` list the workspaces.
+/// and the pnpm or npm flag of its `package.json`. The `pnpm` of
+/// `tests/snapshots/bin/` lists the workspaces.
 fn index_project(project: &Path, name: &str) -> Index {
     let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.scip"));
     link_workspace_packages(project, name);
@@ -129,10 +129,6 @@ fn index_project(project: &Path, name: &str) -> Index {
     let npm = package_manager.starts_with("npm@");
     let flags = [
         ("--infer-tsconfig", !project.join("tsconfig.json").exists()),
-        (
-            "--yarn-workspaces",
-            !manifest["workspaces"].is_null() && !npm,
-        ),
         ("--pnpm-workspaces", package_manager.contains("pnpm")),
         ("--npm-workspaces", npm),
     ];

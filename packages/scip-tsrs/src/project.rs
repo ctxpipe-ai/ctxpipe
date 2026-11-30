@@ -46,10 +46,16 @@ impl<'a> Discovery<'a> {
     /// nothing.
     pub fn add(&mut self, project: &str, display_name: &str) -> Result<()> {
         let path = normalize(&self.cwd.join(project));
-        // As in 0.6.2, a directory means its tsconfig.json. A jsconfig.json
-        // is a project only as the path of the file.
+        // A directory means its tsconfig.json, as in 0.6.2, or else its
+        // jsconfig.json. 0.6.2 takes a jsconfig.json only as the path of the
+        // file.
         let config_path = if path.is_dir() {
-            path.join("tsconfig.json")
+            let jsconfig = path.join("jsconfig.json");
+            if !path.join("tsconfig.json").is_file() && jsconfig.is_file() {
+                jsconfig
+            } else {
+                path.join("tsconfig.json")
+            }
         } else {
             path.clone()
         };
@@ -378,106 +384,126 @@ fn matches_segments(path: &[&str], pattern: &[&str]) -> bool {
     }
 }
 
-/// True when the file name `name` matches the glob segment `pattern`: `*` is
-/// any text, `?` is one character, and `[...]` is one character of a class
-/// (with ranges, and `!` or `^` for "not"). A wildcard does not match a
-/// leading `.`, as in Node.
+/// True when the file name `name` matches the glob segment `pattern`, with
+/// the syntax of minimatch, which `fs.globSync` of 0.6.2 uses: `*` is any
+/// text, `?` is one character, `[...]` is one character of a class (with
+/// ranges, and `!` or `^` for "not"), and the extglobs `@(a|b)`, `?(a|b)`,
+/// `+(a|b)`, `*(a|b)` and `!(a|b)`. A wildcard does not match a leading `.`.
 fn matches_segment(name: &str, pattern: &str) -> bool {
     if name.starts_with('.') && !pattern.starts_with('.') {
         return false;
     }
     let name: Vec<char> = name.chars().collect();
-    let tokens = segment_tokens(pattern);
-    let (mut n, mut t) = (0, 0);
-    let mut star: Option<(usize, usize)> = None;
-    while n < name.len() {
-        match tokens.get(t) {
-            Some(Token::Star) => {
-                star = Some((t, n));
-                t += 1;
-            }
-            Some(token) if token.matches(name[n]) => {
-                n += 1;
-                t += 1;
-            }
-            _ => match star {
-                Some((star_t, star_n)) => {
-                    t = star_t + 1;
-                    n = star_n + 1;
-                    star = Some((star_t, star_n + 1));
-                }
-                None => return false,
-            },
-        }
-    }
-    tokens[t..].iter().all(|token| matches!(token, Token::Star))
+    let pattern: Vec<char> = pattern.chars().collect();
+    matches_chars(&name, &pattern)
 }
 
-/// One element of a glob segment.
-enum Token {
-    Star,
-    Any,
-    Char(char),
-    /// A class: "not", and the ranges of characters.
-    Class(bool, Vec<(char, char)>),
-}
-
-impl Token {
-    /// True when the token matches the one character `c`.
-    fn matches(&self, c: char) -> bool {
-        match self {
-            Token::Star => false,
-            Token::Any => true,
-            Token::Char(expected) => *expected == c,
-            Token::Class(not, ranges) => {
-                ranges.iter().any(|(low, high)| (*low..=*high).contains(&c)) != *not
-            }
-        }
-    }
-}
-
-fn segment_tokens(pattern: &str) -> Vec<Token> {
-    let chars: Vec<char> = pattern.chars().collect();
-    let mut tokens = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let token = match chars[i] {
-            '*' => Token::Star,
-            '?' => Token::Any,
-            '[' => match chars[i + 1..].iter().skip(1).position(|&c| c == ']') {
-                // The first character after `[` (or after `[!`) can be `]`.
-                Some(offset) => {
-                    let end = i + 2 + offset;
-                    let mut body = &chars[i + 1..end];
-                    let not = matches!(body.first(), Some('!' | '^')) && body.len() > 1;
-                    if not {
-                        body = &body[1..];
-                    }
-                    let mut ranges = Vec::new();
-                    let mut j = 0;
-                    while j < body.len() {
-                        if j + 2 < body.len() && body[j + 1] == '-' {
-                            ranges.push((body[j], body[j + 2]));
-                            j += 3;
-                        } else {
-                            ranges.push((body[j], body[j]));
-                            j += 1;
-                        }
-                    }
-                    i = end;
-                    Token::Class(not, ranges)
-                }
-                None => Token::Char('['),
-            },
-            c => Token::Char(c),
+fn matches_chars(name: &[char], pattern: &[char]) -> bool {
+    let Some(&first) = pattern.first() else {
+        return name.is_empty();
+    };
+    // An extglob: one of `?*+@!`, then a group in parentheses.
+    if matches!(first, '?' | '*' | '+' | '@' | '!')
+        && pattern.get(1) == Some(&'(')
+        && let Some(close) = closing_parenthesis(pattern, 1)
+    {
+        let alternatives = split_alternatives(&pattern[2..close]);
+        let rest = &pattern[close + 1..];
+        let group = |prefix: &[char]| alternatives.iter().any(|a| matches_chars(prefix, a));
+        // A prefix of `name` that the group matches, then the rest.
+        let split = |min: usize, then: &dyn Fn(&[char]) -> bool| {
+            (min..=name.len()).any(|k| group(&name[..k]) && then(&name[k..]))
         };
-        tokens.push(token);
-        i += 1;
+        let repeat = |tail: &[char]| {
+            let again: Vec<char> = ['*'].iter().chain(&pattern[1..]).copied().collect();
+            matches_chars(tail, &again)
+        };
+        return match first {
+            '@' => split(0, &|tail| matches_chars(tail, rest)),
+            '?' => matches_chars(name, rest) || split(0, &|tail| matches_chars(tail, rest)),
+            '+' => split(1, &repeat),
+            '*' => matches_chars(name, rest) || split(1, &repeat),
+            _ => (0..=name.len()).any(|k| !group(&name[..k]) && matches_chars(&name[k..], rest)),
+        };
     }
-    tokens
+    match first {
+        '*' => (0..=name.len()).any(|k| matches_chars(&name[k..], &pattern[1..])),
+        '?' => !name.is_empty() && matches_chars(&name[1..], &pattern[1..]),
+        '[' => match class(pattern) {
+            Some((matches, length)) => {
+                name.first().is_some_and(|&c| matches(c))
+                    && matches_chars(&name[1..], &pattern[length..])
+            }
+            None => name.first() == Some(&'[') && matches_chars(&name[1..], &pattern[1..]),
+        },
+        c => name.first() == Some(&c) && matches_chars(&name[1..], &pattern[1..]),
+    }
 }
 
-/// The patterns of the braces of `pattern`: `a/{b,c}` is `a/b` and `a/c`.
+/// The index of the `)` that closes the `(` at `open`.
+fn closing_parenthesis(pattern: &[char], open: usize) -> Option<usize> {
+    let mut depth = 0;
+    for (index, &c) in pattern.iter().enumerate().skip(open) {
+        match c {
+            '(' => depth += 1,
+            ')' => {
+                depth -= 1;
+                if depth == 0 {
+                    return Some(index);
+                }
+            }
+            _ => {}
+        }
+    }
+    None
+}
+
+/// The alternatives of a group: the parts between the `|` that are not in
+/// a nested group.
+fn split_alternatives(group: &[char]) -> Vec<Vec<char>> {
+    let mut alternatives = vec![Vec::new()];
+    let mut depth = 0;
+    for &c in group {
+        match c {
+            '(' => depth += 1,
+            ')' => depth -= 1,
+            '|' if depth == 0 => {
+                alternatives.push(Vec::new());
+                continue;
+            }
+            _ => {}
+        }
+        alternatives.last_mut().unwrap().push(c);
+    }
+    alternatives
+}
+
+/// The class at the start of `pattern` (`[...]`): a test of one character,
+/// and the length of the class. `None` when there is no closing `]`.
+fn class(pattern: &[char]) -> Option<(impl Fn(char) -> bool, usize)> {
+    let not = matches!(pattern.get(1), Some('!' | '^'));
+    let start = if not { 2 } else { 1 };
+    // The first character of the class can be `]`.
+    let end = start + 1 + pattern.get(start + 1..)?.iter().position(|&c| c == ']')?;
+    let body = &pattern[start..end];
+    let mut ranges = Vec::new();
+    let mut i = 0;
+    while i < body.len() {
+        if i + 2 < body.len() && body[i + 1] == '-' {
+            ranges.push((body[i], body[i + 2]));
+            i += 3;
+        } else {
+            ranges.push((body[i], body[i]));
+            i += 1;
+        }
+    }
+    let test = move |c: char| ranges.iter().any(|(low, high)| (*low..=*high).contains(&c)) != not;
+    Some((test, end + 1))
+}
+
+/// The patterns of the braces of `pattern`, as the brace expansion of
+/// minimatch: `a/{b,c}` is `a/b` and `a/c`, and `a{1..3}` is `a1`, `a2` and
+/// `a3` (also with letters, and with a step: `{1..9..2}`).
 fn expand_braces(pattern: &str) -> Vec<String> {
     let Some(open) = pattern.find('{') else {
         return vec![pattern.to_owned()];
@@ -489,16 +515,19 @@ fn expand_braces(pattern: &str) -> Vec<String> {
         match c {
             '{' => depth += 1,
             ',' if depth == 1 => {
-                parts.push(&pattern[start..index]);
+                parts.push(pattern[start..index].to_owned());
                 start = index + 1;
             }
             '}' => {
                 depth -= 1;
                 if depth == 0 {
-                    parts.push(&pattern[start..index]);
+                    parts.push(pattern[start..index].to_owned());
                     if parts.len() == 1 {
-                        // `{a}` is not a brace expansion.
-                        break;
+                        match brace_range(&parts[0]) {
+                            Some(range) => parts = range,
+                            // `{a}` is not a brace expansion.
+                            None => break,
+                        }
                     }
                     let (before, after) = (&pattern[..open], &pattern[index + 1..]);
                     return parts
@@ -511,6 +540,35 @@ fn expand_braces(pattern: &str) -> Vec<String> {
         }
     }
     vec![pattern.to_owned()]
+}
+
+/// The items of a range in braces (`1..3`, `a..c`, `1..9..2`).
+fn brace_range(body: &str) -> Option<Vec<String>> {
+    let parts: Vec<&str> = body.split("..").collect();
+    let step = match parts.len() {
+        2 => 1,
+        3 => parts[2].parse::<i64>().ok()?.unsigned_abs().max(1),
+        _ => return None,
+    } as usize;
+    if let (Ok(from), Ok(to)) = (parts[0].parse::<i64>(), parts[1].parse::<i64>()) {
+        let items: Vec<i64> = if from <= to {
+            (from..=to).step_by(step).collect()
+        } else {
+            (to..=from).rev().step_by(step).collect()
+        };
+        return Some(items.iter().map(i64::to_string).collect());
+    }
+    let (mut from, mut to) = (parts[0].chars(), parts[1].chars());
+    let (Some(from), None, Some(to), None) = (from.next(), from.next(), to.next(), to.next())
+    else {
+        return None;
+    };
+    let items: Vec<char> = if from <= to {
+        (from..=to).step_by(step).collect()
+    } else {
+        (to..=from).rev().step_by(step).collect()
+    };
+    Some(items.iter().map(char::to_string).collect())
 }
 
 /// The standard output of `program args` in `directory`.
@@ -567,6 +625,23 @@ mod tests {
         );
         assert_eq!(expand_braces("a/{b,{c,d}}"), ["a/b", "a/c", "a/d"]);
         assert_eq!(expand_braces("a/{b}"), ["a/{b}"]);
+        assert_eq!(expand_braces("p{1..3}"), ["p1", "p2", "p3"]);
+        assert_eq!(expand_braces("p{a..c}"), ["pa", "pb", "pc"]);
+        assert_eq!(expand_braces("p{1..5..2}"), ["p1", "p3", "p5"]);
+    }
+
+    #[test]
+    fn extglobs_match_as_in_minimatch() {
+        assert!(matches_segment("a", "@(a|b)"));
+        assert!(!matches_segment("c", "@(a|b)"));
+        assert!(matches_segment("pkg", "pkg?(-x)"));
+        assert!(matches_segment("pkg-x", "pkg?(-x)"));
+        assert!(matches_segment("aab", "+(a)b"));
+        assert!(!matches_segment("b", "+(a)b"));
+        assert!(matches_segment("b", "*(a)b"));
+        assert!(matches_segment("legacy-x", "!(new)*"));
+        assert!(!matches_segment("new", "!(new)"));
+        assert!(matches_segment("old", "!(new)"));
     }
 
     #[test]
