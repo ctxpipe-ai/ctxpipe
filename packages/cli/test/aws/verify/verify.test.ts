@@ -351,9 +351,21 @@ describe("ctxpipe aws verify", () => {
     const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toMatch(
-      /i-0new is in service, but it has not reported ready: the Cloud Map name has 10\.0\.2\.20, and the instance has i-0new 10\.0\.2\.30/,
+      /i-0new is in service, but it has not reported ready: the Cloud Map name has 10\.0\.2\.20, and the instance has 10\.0\.2\.30/,
     )
     expect(result.fix?.wait).toBe("about 10 minutes")
+  })
+
+  it("fails while a replacement runs, also when the old host is still registered", async () => {
+    world.knowledge.instances = [
+      ...world.knowledge.instances,
+      { id: "i-0new", state: "InService", health: "Healthy", ip: "10.0.2.30" },
+    ]
+    const result = await check("knowledge.store")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toContain(
+      "does not have one instance that is in service and healthy: i-0knowledge InService Healthy, i-0new InService Healthy",
+    )
   })
 
   it("fails a host that never registered its Cloud Map name", async () => {

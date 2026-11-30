@@ -234,10 +234,12 @@ const hosts = {
 }
 
 /**
- * The host of the stack is ready now: its instance is `InService` and
- * `Healthy`, and the Cloud Map name of the host has the IP of that
- * instance. A replacement instance that has not passed its readiness probe
- * yet does not pass, because the name still has the IP of the old host.
+ * The host of the stack is ready now: the group has one instance, it is
+ * `InService` and `Healthy`, and the Cloud Map name of the host has the IP
+ * of that instance. The group of each host holds at most one instance, so
+ * a second instance means that a replacement runs; and a replacement that
+ * has not passed its readiness probe yet does not pass, because the name
+ * still has the IP of the old host.
  */
 export async function checkHost(
   context: DoctorContext,
@@ -256,9 +258,6 @@ export async function checkHost(
     new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [group] }),
   )
   const instances = found.AutoScalingGroups?.[0]?.Instances ?? []
-  const inService = instances.filter(
-    (i) => i.LifecycleState === "InService" && i.HealthStatus === "Healthy",
-  )
   const fix = {
     command: awsCommand(
       context.settings,
@@ -272,11 +271,17 @@ export async function checkHost(
     say: `A new ${host.label} is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
     wait: "about 10 minutes",
   }
-  if (inService.length === 0)
+  const [instance, ...others] = instances
+  if (
+    !instance?.InstanceId ||
+    others.length > 0 ||
+    instance.LifecycleState !== "InService" ||
+    instance.HealthStatus !== "Healthy"
+  )
     return {
       id,
       status: "fail",
-      detail: `The ${host.label} is not in service: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "the group has no instance"}.`,
+      detail: `The group of the ${host.label} does not have one instance that is in service and healthy: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "it has no instance"}.`,
       fix,
     }
 
@@ -301,30 +306,23 @@ export async function checkHost(
     ?.AWS_INSTANCE_IPV4
   // The private IP of each instance, from the SSM agent of the host: the
   // EC2 client would add 27 MB to each `npx ctxpipe`.
-  const known =
-    (
-      await new SSMClient(context.aws()).send(
-        new DescribeInstanceInformationCommand({
-          Filters: [
-            {
-              Key: "InstanceIds",
-              Values: inService.flatMap((i) => i.InstanceId ?? []),
-            },
-          ],
-        }),
-      )
-    ).InstanceInformationList ?? []
-  const ready = known.find((i) => registered && i.IPAddress === registered)
-  if (ready)
+  const address = (
+    await new SSMClient(context.aws()).send(
+      new DescribeInstanceInformationCommand({
+        Filters: [{ Key: "InstanceIds", Values: [instance.InstanceId] }],
+      }),
+    )
+  ).InstanceInformationList?.[0]?.IPAddress
+  if (registered && address === registered)
     return {
       id,
       status: "pass",
-      detail: `The ${host.label} ${ready.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
+      detail: `The ${host.label} ${instance.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
     }
   return {
     id,
     status: "fail",
-    detail: `The ${host.label} ${inService.map((i) => i.InstanceId).join(", ")} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${known.map((i) => `${i.InstanceId} ${i.IPAddress}`).join(", ") || "no address in Systems Manager yet"}.`,
+    detail: `The ${host.label} ${instance.InstanceId} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${address ?? "no address in Systems Manager yet"}.`,
     fix,
   }
 }
