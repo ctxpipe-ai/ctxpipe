@@ -26,15 +26,15 @@ export interface CheckResult {
 }
 
 /** 0: each check is pass, warn or skip. 1: a check is fail. 2: a check is needs_person and none is fail. 3: a usage error. */
-export type ExitCode = 0 | 1 | 2 | 3
+type ExitCode = 0 | 1 | 2 | 3
 
-export interface MissingFlag {
+interface MissingFlag {
   flag: string
   /** The allowed question for the flag, from questions.json. */
   ask: string
 }
 
-export interface AwsCommandResult {
+interface AwsCommandResult {
   command: string
   exitCode: ExitCode
   checks: CheckResult[]
@@ -45,7 +45,7 @@ export interface AwsCommandResult {
   [key: string]: unknown
 }
 
-export interface AllowedQuestion {
+interface AllowedQuestion {
   id: string
   flag: string | null
   question: string

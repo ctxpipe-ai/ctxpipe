@@ -27,7 +27,7 @@ export interface AwsAppConfig {
  * secret values. `deploymentNeeds(props, …)` takes them. Keep it the same as
  * the `CtxPipe` props in the template of `bin/app.ts`.
  */
-export interface AppProps {
+interface AppProps {
   size: AppSize
   customDomain: { domainName: string; hostedZoneId: string }
   modelProvider: { kind: "bedrock" }
@@ -64,7 +64,7 @@ export function readAppConfig(dir: string): AwsAppConfig | undefined {
   return parseAppConfig(raw, path)
 }
 
-export function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
+function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
   if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
     throw new Error(`${source} must hold a JSON object`)
   }

@@ -1,16 +1,22 @@
 // The `ctxpipe aws` command group. Keep this file free of AWS SDK imports:
 // each subcommand loads its module (and the SDK clients) only when it runs.
 
-import { type Command, CommanderError } from "commander"
+import { type Command, CommanderError, Option } from "commander"
 
-import { errorResult, printResult, UsageError } from "./result.js"
+import { sizes } from "./app-config.js"
+import {
+  errorResult,
+  printResult,
+  runAwsCommand,
+  UsageError,
+} from "./result.js"
 
 /** Thrown after a commander usage error or a help text of an `aws` command; the result is already printed. */
 export class HandledExit extends Error {}
 
 export function addAwsCommands(program: Command, argv: string[]): Command {
   const json = argv.includes("--json")
-  return program
+  const aws = program
     .command("aws")
     .description(
       "Deploy ctxpipe to your AWS account with an agent: init, doctor, deploy, verify. Flags only, no prompts; --json prints one result object.",
@@ -28,4 +34,42 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
       process.exitCode = 3
       throw new HandledExit(err.message)
     })
+
+  aws
+    .command("init")
+    .description(
+      "Write the CDK app of ctxpipe in a new folder, then run npm install and cdk synth. Reads AWS only: the region of the profile and the Route 53 hosted zones.",
+    )
+    .option(
+      "--domain <name>",
+      "Domain name of ctxpipe (required), for example ctxpipe.example.com",
+    )
+    .option(
+      "--admin-email <address>",
+      "Email address of the first user, the admin (required)",
+    )
+    .option(
+      "--region <region>",
+      "AWS region (default: the region of the profile, else us-east-1)",
+    )
+    .option(
+      "--profile <name>",
+      "AWS profile (default: the default credentials)",
+    )
+    .addOption(
+      new Option("--size <size>", "Capacity profile")
+        .choices(sizes)
+        .default("small"),
+    )
+    .option("--stack-name <name>", "CloudFormation stack name", "Ctxpipe")
+    .option("--dir <path>", "Folder of the new CDK app", "ctxpipe-aws")
+    .option("--json", "Print one JSON result object on stdout", false)
+    .action(async (opts: Record<string, string | boolean | undefined>) => {
+      const { initApp } = await import("./init.js")
+      await runAwsCommand("init", { json: opts.json === true }, (progress) =>
+        initApp(opts as Record<string, string | undefined>, progress),
+      )
+    })
+
+  return aws
 }
