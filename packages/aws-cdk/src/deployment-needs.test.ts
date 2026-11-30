@@ -34,13 +34,13 @@ function synth(props: CtxPipeProps, region: string) {
   return { template, bootstrapVersions }
 }
 
-function backendEnvironment(template: Template): Record<string, string> {
+function backendEnvironment(template: Template): Record<string, unknown> {
   for (const resource of Object.values(
     template.findResources("AWS::ECS::TaskDefinition"),
   )) {
     const containers = resource.Properties.ContainerDefinitions as Array<{
       Name: string
-      Environment?: Array<{ Name: string; Value: string }>
+      Environment?: Array<{ Name: string; Value: unknown }>
     }>
     const backend = containers.find((container) => container.Name === "backend")
     if (backend)
@@ -86,6 +86,44 @@ function launchTemplateInstanceTypes(template: Template): string[] {
   return Object.values(template.findResources("AWS::EC2::LaunchTemplate")).map(
     (resource) => resource.Properties.LaunchTemplateData.InstanceType as string,
   )
+}
+
+/**
+ * The value of `node` when CloudFormation deploys the template in `region`:
+ * it evaluates the condition functions that the construct uses.
+ */
+function deployedValue(
+  node: unknown,
+  conditions: Record<string, unknown>,
+  region: string,
+): unknown {
+  const value = (child: unknown) => deployedValue(child, conditions, region)
+  if (typeof node !== "object" || node === null) return node
+  const [[name, args]] = Object.entries(node) as [[string, unknown]]
+  const list = args as unknown[]
+  switch (name) {
+    case "Ref":
+      if (args !== "AWS::Region") throw new Error(`no value for Ref ${args}`)
+      return region
+    case "Condition":
+      return value(conditions[args as string])
+    case "Fn::Split":
+      return (value(list[1]) as string).split(list[0] as string)
+    case "Fn::Select":
+      return (value(list[1]) as unknown[])[Number(list[0])]
+    case "Fn::Equals":
+      return value(list[0]) === value(list[1])
+    case "Fn::And":
+      return list.every((item) => value(item) === true)
+    case "Fn::Not":
+      return value(list[0]) !== true
+    case "Fn::If":
+      return value(conditions[list[0] as string]) === true
+        ? value(list[1])
+        : value(list[2])
+    default:
+      throw new Error(`no evaluator for ${name}`)
+  }
 }
 
 const domain = {
@@ -157,6 +195,38 @@ describe("deploymentNeeds", () => {
       expect(total).toBe(Object.values(items).reduce((a, b) => a + b, 0))
     },
   )
+
+  it("gives the embedding model of a stack with no Region, in each Region", () => {
+    const props: CtxPipeProps = {
+      customDomain: domain,
+      modelProvider: { kind: "bedrock" },
+    }
+    const stack = new cdk.Stack(new cdk.App(), "AgnosticStack")
+    new CtxPipe(stack, "CtxPipe", props)
+    const template = Template.fromStack(stack)
+    const conditions = (template.toJSON().Conditions ?? {}) as Record<
+      string,
+      unknown
+    >
+    const value = backendEnvironment(template).MODEL_EMBEDDING_NAME
+
+    for (const region of [
+      "us-east-1",
+      "us-west-2",
+      "eu-central-1",
+      "ap-southeast-2",
+      "us-gov-west-1",
+      "sa-east-1",
+      // Regions that are newer than this release.
+      "us-north-9",
+      "eu-east-9",
+      "mx-west-9",
+    ])
+      expect(deployedValue(value, conditions, region)).toBe(
+        deploymentNeeds(props, { region, hostedZoneName: "example.com" }).models
+          .embedding,
+      )
+  })
 
   const decisionModel = {
     provider: "openrouter" as const,
