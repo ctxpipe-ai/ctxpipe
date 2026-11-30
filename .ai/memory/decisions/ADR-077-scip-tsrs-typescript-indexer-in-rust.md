@@ -67,16 +67,19 @@ The indexer is the Rust crate in `packages/scip-tsrs/`. The working name in this
 - **License.** The package is Apache-2.0, with a `LICENSE` and a `NOTICE` file in the package directory. The rest of the repository stays MIT. The package ports logic and snapshot fixtures from scip-typescript (Apache-2.0) and links the tsrs crates (Apache-2.0). The `NOTICE` file names both projects. Each ported fixture keeps its attribution.
 - **Cargo.** The crate has its own `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml` in the package directory, as the converter has ([`apps/backend/converter`](../../../apps/backend/converter/Cargo.toml)). There is no root Cargo workspace. The toolchain pin is a Rust version that the pinned tsrs crates accept (now 1.100), because the tsrs crates set that `rust-version`.
 - **Modules.** One module, `tsrs.rs`, holds all calls to the tsrs crates and all `unsafe` code. The other modules use only this module's types. Thus a change of the crate API changes one module.
-- **npm launcher.** `packages/scip-tsrs/package.json` is the npm package of the launcher. It is a pnpm workspace package, so Changesets versions it as it versions the other packages. Its only code is a small launcher script that runs the binary of the platform package. knip checks it as any other workspace package.
+- **npm launcher.** The npm files are in `packages/scip-tsrs/npm/`: the launcher script and the templates of the `package.json` files. `packages/scip-tsrs/` has no `package.json`, so the package is not a pnpm workspace package. Thus Changesets, `pnpm release` and the canary snapshots of `deploy.yaml` do not see it, and the release workflow of decision 8 is its only publisher. The `cargo` check (decision 2) tests the launcher script.
+- **Agents.** `packages/scip-tsrs/AGENTS.md` gives the commands (build, test, update of the snapshots, parity harness) and the rules of the package. The root `AGENTS.md` links it, as it links the other packages. The agent harness check then checks its size, as for each `AGENTS.md`.
 
 ### 2. The checks
 
 - **The Rust checks.** A new check family `cargo` has one check for each Cargo package under `packages/`, for example `cargo:test:packages/scip-tsrs/Cargo.toml`. The check runs `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and `cargo test --locked`. The test step includes the snapshot tests and the SCIP validity check (decision 7). The inputs of the check are the package directory. The check runs in CI on a GitHub-hosted runner ([ADR-065](ADR-065-light-ci-jobs-on-github-hosted-runners.md)) and through `factory check`. The `cargo` prerequisite installs nothing. It fails with the `rustup` command when the toolchain is missing.
-- **Other tools.** `pnpm format` (Oxfmt) does not read Rust. `cargo fmt` formats the Rust code, in the same check. The agent harness check does not change.
+- **The environment of cargo.** Build scripts and procedural macros run in this check. Thus cargo gets only `PATH`, `HOME`, `CARGO_HOME` and `RUSTUP_HOME`, as in the converter prerequisite. The CI job has `contents: read` and no secret.
+- **The age of crates.** A pull request that changes a `Cargo.lock` runs a policy check. The check fails when a crate version that the pull request adds was published on crates.io less than 7 days before. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`. The check also lists each new crate that has a build script or is a procedural macro, so that the review sees the new code that runs at build time.
+- **Other tools.** `pnpm format` (Oxfmt) does not read Rust. `cargo fmt` formats the Rust code, in the same check.
 
 ### 3. The symbol strings of scip-typescript 0.6.2
 
-The indexer writes the symbol strings that scip-typescript 0.6.2 writes. Thus existing SCIP consumers and cross-repository links continue to work.
+The indexer writes the symbol strings that scip-typescript 0.6.2 writes. Thus the current SCIP consumers and cross-repository links continue to work.
 
 - **Scheme.** The scheme of each global symbol stays `scip-typescript`: `scip-typescript npm <package> <version> <descriptors>`. The ctxpipe backend maps a scheme to a language ([`languages.ts`](../../../apps/backend/src/mcp/framework/languages.ts)), and other consumers (for example Sourcegraph) do the same. `Metadata.tool_info.name` is `scip-tsrs`, so that a reader can see which tool wrote the index.
 - **Package.** The package name and version come from the nearest `package.json` that has a `name`, with the rules of `Packages.ts`. The version is `HEAD` when the `package.json` has no version. The package is `. .` when no `package.json` names a package. A file outside the project root with no named `package.json` above it keeps only its file name.
@@ -102,15 +105,15 @@ The parity harness names a local by the range of its definition, and it compares
 
 - **Pins.** Each tsrs crate has an exact pin (`=7.1.0-beta.tsrs6`), and all tsrs crates have the same version. `Cargo.lock` is committed.
 - **Upgrade.** An upgrade is one pull request that changes all the pins together. That pull request runs the snapshot tests and the parity harness. A change of a snapshot is part of the review. When the crate API changes, the same pull request changes `tsrs.rs`.
-- **Missing APIs.** When the indexer needs a function that is `pub(crate)`, the first choice is the public `_exported` wrapper or the `tsrs_ls` function that does the same work. If neither exists, the package copies the smallest logic it needs into `tsrs.rs`, with a comment that names the upstream function. Each such gap goes to the tsrs maintainers as an issue (an outward-facing step, so the CTO approves it first).
-- **Release rule.** A tsrs release that is not on crates.io for at least 7 days does not go into a scip-tsrs release. This is the same rule as `minimumReleaseAge` for npm.
+- **APIs that are not public.** When the indexer needs a function that is `pub(crate)`, the first choice is the public `_exported` wrapper or the `tsrs_ls` function that does the same work. If neither exists, the package copies the smallest logic it needs into `tsrs.rs`, with a comment that names the upstream function. Each such gap goes to the tsrs maintainers as an issue (an outward-facing step, so the CTO approves it first).
+- **Age.** A tsrs upgrade follows the age rule of all crates (decision 2): the tsrs release must be on crates.io for at least 7 days.
 
 ### 5. The run model and the memory
 
 - **One program at a time.** Each tsconfig project gets one `Program` in the process. The indexer writes the documents of the project to the output, and then frees the program (`free_unshared_program`) before the next project starts. The peak memory is then the peak of the largest project, not the sum of all projects.
 - **Memory target.** The spike used 3.35 GB on vscode `src`. The indexer core ([CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830)) profiles that peak and makes it smaller (for example with interned symbol strings), so that the largest known project fits in the memory share of one codesearch SCIP run.
 - **One checker for the walk.** One checker answers the queries of the walk. Thus the output does not depend on the checker count or on the file assignment. Parsing and binding can use the worker threads of tsrs. More checkers for the walk come only with a measurement that shows the same output.
-- **Streaming output.** The indexer writes each document to the output when it completes, as scip-typescript does. It does not keep the index in memory.
+- **Output by document.** The indexer writes each document to the output when it completes, as scip-typescript does. It does not keep the index in memory.
 - **Project failures.** A project that fails does not stop the other projects. The exit code is 0 when at least one document was written. It is 1 when no file was indexed, or when the arguments or the output are not valid.
 - **Messages.** The messages of scip-typescript that codesearch reads stay the same: `no files got indexed`, `no indexable files in project`, and the `error TS<code>` form of config diagnostics.
 
@@ -122,7 +125,10 @@ The parity harness names a local by the range of its definition, and it compares
 
 ### 7. The command line and the tests
 
-- **Command line.** `scip-tsrs index [projects...]` accepts the flags of `scip-typescript index`, with the same defaults: `--cwd`, `--output` (default `index.scip`), `--infer-tsconfig`, `--yarn-workspaces`, `--yarn-berry-workspaces`, `--pnpm-workspaces`, `--npm-workspaces`, `--progress-bar` and `--no-progress-bar`, `--no-global-caches`, and `--max-file-byte-size`. `--no-global-caches` has no effect, because each program is freed before the next one starts. The help text says so. The command lists the workspaces with the same package-manager commands as scip-typescript (`pnpm ls`, `yarn workspaces`, and the `workspaces` field for npm).
+- **Command line.** `scip-tsrs index [projects...]` accepts the flags of `scip-typescript index`, with the same defaults: `--cwd`, `--output` (default `index.scip`), `--infer-tsconfig`, `--yarn-workspaces`, `--yarn-berry-workspaces`, `--pnpm-workspaces`, `--npm-workspaces`, `--progress-bar` and `--no-progress-bar`, `--no-global-caches`, and `--max-file-byte-size`.
+  - The command accepts all these flags because it is a drop-in replacement: a valid `scip-typescript index` command line must not fail with an unknown flag.
+  - `--max-file-byte-size` changes the output: scip-typescript skips a file larger than 1 MB by default. The same default keeps the same documents.
+  - `--no-global-caches` and `--yarn-berry-workspaces` have no effect of their own. Each program is freed before the next one starts, so there is no cache between projects, and `--yarn-berry-workspaces` is an alias of `--yarn-workspaces`, as in scip-typescript. The help text says so. The command lists the workspaces with the same package-manager commands as scip-typescript (`pnpm ls`, `yarn workspaces`, and the `workspaces` field for npm).
 - **Snapshot tests.** The tests port the snapshot inputs of scip-typescript 0.6.2 and the expected outputs of 0.6.2. The format is the format of scip-typescript: each source line, followed by its occurrences. The test compares the scip-tsrs output with the 0.6.2 output. The test fails on a difference that is not in a committed list of known differences, and each entry in that list names its class from decision 3.
 - **Parity harness.** The harness runs scip-tsrs and scip-typescript 0.6.2 on public repositories at fixed commits. It compares the occurrences by file, range, role and symbol, and it writes `PARITY.md` with the classes of differences. The harness runs on the host through `factory`, not in PR CI, because it needs large checkouts and Node.
 - **Validity.** Each test output passes `scip lint` of the pinned `scip` command-line tool.
@@ -130,16 +136,35 @@ The parity harness names a local by the range of its definition, and it compares
 
 ### 8. The distribution and the versions
 
-- **Version numbers.** scip-tsrs has its own SemVer version. It starts at `0.1.0`, and the version in `Cargo.toml` is always the version of the npm launcher.
-  - `scip-tsrs --version`, the release notes and the npm package metadata give the pinned tsrs version and the TypeScript version, for example `scip-tsrs 0.3.0 (tsrs 7.1.0-beta.tsrs6, TypeScript 7.1.0-beta)`.
-  - A change of the tsrs pin is at least a minor version.
-- **Releases.** Changesets versions the launcher package, as for `@ctxpipe/aws-cdk`. The `version` step copies the version into `Cargo.toml` and `Cargo.lock`. A release workflow starts when a push to `main` changes the version of the package and no tag `scip-tsrs-v<version>` exists. In this order, it:
-  1. builds the binaries for linux-x64, linux-arm64, darwin-x64 and darwin-arm64,
-  2. makes a GitHub release with the archives and their SHA-256 checksums,
-  3. publishes one npm package for each platform,
-  4. publishes the launcher package, which has the platform packages as `optionalDependencies` at the same version,
-  5. publishes the crate to crates.io.
-- **Credentials.** npm and crates.io publish through trusted publishing (OIDC), so the repository stores no long-lived token. crates.io needs an API token for the first publication of a new crate. The CTO makes that token once ([CTX-1834](https://linear.app/ctxpipe/issue/CTX-1834)).
+- **Version numbers.** The version follows the pinned tsrs version. It is `<major>.<minor>.<n>`:
+  - `<major>.<minor>` is the TypeScript version that the pinned tsrs release targets. For example, tsrs `7.1.0-beta.tsrs6` targets TypeScript 7.1, so the versions are `7.1.0`, `7.1.1`, and so on.
+  - `<n>` counts the releases of scip-tsrs on that TypeScript version. A new tsrs revision on the same TypeScript version (for example `tsrs7`) is a new `<n>`.
+  - A tsrs release that targets a new TypeScript version starts a new line (for example `7.2.0`).
+  - The version is not a SemVer prerelease. Thus `cargo install` and npm `latest` select it, and `tsrsN` (which sorts as text) is not part of the order.
+  - `scip-tsrs --version`, the release notes and the npm package metadata give the full tsrs version, for example `scip-tsrs 7.1.3 (tsrs 7.1.0-beta.tsrs6)`.
+  - As with the `@types` packages, the version does not show a breaking change. The command line and the symbol strings follow scip-typescript (decisions 3 and 7), so they do not change in a breaking way on their own.
+- **Version source.** The version is in `packages/scip-tsrs/Cargo.toml`. A release pull request changes it, together with `CHANGELOG.md` of the package. The pull request carries an empty changeset, because the package is not a workspace package.
+- **One publisher.** Only the release workflow `scip-tsrs-release.yaml` publishes the package. It starts on a push to `main` that changes the version in `Cargo.toml`. A person can also start it from `main` to retry a release.
+- **The build jobs.** One build job for each target: linux-x64, linux-arm64, darwin-x64 and darwin-arm64.
+  - Each job builds and tests the binary with `--locked`, and makes the archive, its SHA-256 checksum and the npm tarball of the platform package.
+  - The build jobs have `contents: read`, no `id-token` and no secret, because build scripts and procedural macros run in them.
+  - One build job also makes the launcher tarball. The launcher names each platform package in `optionalDependencies` at the exact version of the release. This is a deliberate exception to the rule "write a range in package.json" of `AGENTS.md`: the launcher must run the binary of its own release.
+- **The publish job.** One publish job takes the artifacts of the build jobs and verifies each checksum. It runs no cargo build, no install and no package script (`npm publish --ignore-scripts` of the tarballs, and `cargo publish --no-verify`, which compiles nothing). It runs in the GitHub environment `package-release`:
+  - The environment permits deployments only from `main`, and it holds no secret.
+  - Only this job has `id-token: write` and `contents: write`.
+  - The stated need for this new environment is that the npm and crates.io trusted publishers name exactly this workflow file and this environment.
+- **The order and the retry.** In this order, the publish job:
+  1. makes a draft GitHub release with the archives and the checksums,
+  2. publishes each platform package to npm,
+  3. publishes the launcher to npm,
+  4. publishes the crate to crates.io,
+  5. publishes the GitHub release, which makes the tag `scip-tsrs-v<version>`.
+
+  Each step first checks if its work is already done (the asset, the npm version, the crates.io version), and then skips it. The tag comes last, so it means that the release is complete. After a failure, a new run of the same version completes the missing steps.
+- **Credentials.** npm and crates.io publish through trusted publishing (OIDC), so the repository stores no long-lived token. A new package or crate needs one first publication with a token before trusted publishing can be set up ([CTX-1834](https://linear.app/ctxpipe/issue/CTX-1834) confirms the current rules of each registry). The CTO makes each such token:
+  - The token has only the scope to publish the new name, and a short expiry.
+  - The CTO uses it once by hand, outside the repository, and puts it into no workflow secret.
+  - The CTO revokes it when trusted publishing is set up.
 - **codesearch.** The codesearch image installs a released, pinned version, as it installs the other indexers. It does not build the indexer from the workspace. Thus a change of the indexer reaches codesearch only through a release and a pin change.
 
 ## Open question for the CTO
@@ -155,7 +180,7 @@ Decisions 3 to 8 apply to A. For B, they are the changes that we propose upstrea
 ## Consequences
 
 - codesearch indexes large TypeScript projects without the Node heap limit. In the spike, vscode `src` needed a quarter of the memory and a sixth of the time of scip-typescript. The Node heap logic stays only for scip-python, and for TypeScript projects that contain Svelte.
-- The repository has its second Rust crate and its first published Rust crate. CI gets a `cargo` check family and a release workflow.
+- The repository has its second Rust crate and its first published Rust crate. CI gets a `cargo` check family, a crate age check, a release workflow and the environment `package-release`.
 - The indexer depends on the internals of tsrs. Each upgrade can need changes in `tsrs.rs`, and the snapshot tests and the parity harness show the effect of each upgrade.
 - The output is not identical to scip-typescript. The parity report states each difference and its cause. Consumers that compare hover text between the two indexers see changes.
 - Svelte projects stay on scip-typescript until a later decision.
@@ -165,7 +190,9 @@ Decisions 3 to 8 apply to A. For B, they are the changes that we propose upstrea
 - **scip-typescript with a bigger heap.** vscode `src` needs 13.5 GB RSS. That is more than twice the memory of the production codesearch container. The heap fix of `nodeIndexerHeapMb` is still necessary for the other Node indexers, but it does not close this gap.
 - **A port of scip-typescript to `typescript/sync` (TypeScript 7.1 API).** tsrs ships the same JavaScript client, so the port runs on typescript-go and on tsrs. But each checker query goes across a process boundary, and vscode `src` has about 9.7 million occurrences. The AST also lives in two processes. This was the fallback if the crates blocked the work, and the spike found that they do not.
 - **The TypeScript 6 library names (`typescript 6.0.3`) for library symbols.** This gives more equal strings, but the name would be false: the declarations come from the TypeScript 7 libraries, and some are in other files (difference 1).
-- **The same version as tsrs (for example `7.1.0-beta.tsrs6.1`).** Every tsrs version is a SemVer prerelease. Then `cargo install` and an npm range do not select a scip-tsrs release without an exact version. Also, `tsrsN` sorts as text, and that ordering is easy to get wrong. The tsrs version goes into the metadata instead (decision 8).
+- **The full tsrs version as the version (for example `7.1.0-beta.tsrs6.1`).** Every tsrs version is a SemVer prerelease. Then `cargo install` and an npm range do not select a scip-tsrs release without an exact version. Also, `tsrsN` sorts as text, and that order is easy to get wrong. Decision 8 takes the TypeScript version of the pin and puts the full tsrs version into the metadata.
+- **An independent SemVer (for example `0.1.0`).** It shows breaking changes, but it does not follow the tsrs version, as the epic requires.
+- **Changesets and the release job of `deploy.yaml` as the publisher.** That job publishes each changed workspace package with `contents: write` and `id-token: write`, after it runs the build and test scripts of each package. It would publish the launcher before the platform packages exist, and a cargo build would run beside the publish credentials.
 - **A new scheme `scip-tsrs`.** Each consumer that maps the scheme `scip-typescript` would need a change, and cross-repository links between the two indexers would break.
 - **More than one checker for the walk.** The output would then depend on the checker count. A measurement must show the same output first (decision 5).
 - **A child process for each project, to free the memory.** `free_unshared_program` frees a program in the process, so a child process gives no memory benefit. codesearch can still start one process for each project, as it does now.
