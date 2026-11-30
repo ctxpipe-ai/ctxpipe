@@ -27,8 +27,8 @@ use tsrs_core::arena::{Region, escape_scratch_one_level};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{CompilerOptions, Tristate};
 use tsrs_printer::{
-    EmitContext, PrintHandlers, PrinterOptions, get_single_line_string_writer, new_printer,
-    new_scratch_emit_context, new_text_writer,
+    EmitContext, EmitTextWriter, PrintHandlers, PrinterOptions, get_single_line_string_writer,
+    new_printer, new_scratch_emit_context, new_text_writer,
 };
 use tsrs_tsoptions::ParsedCommandLine;
 use tsrs_tsoptions::tsconfigparsing::{
@@ -548,32 +548,18 @@ impl Checker {
             remove_comments,
             ..PrinterOptions::default()
         };
-        let printer = self
-            .printer
-            .get_or_insert_with(|| ScratchPrinter::new(&self.handle));
-        let (node_builder, emit_context) = (printer.node_builder, printer.emit_context);
-        let _scratch = printer.region.enter_scratch();
-        let result = {
-            let _checker = escape_scratch_one_level();
-            let type_node = node_builder
+        let result = self.print_scratch(options, new_text_writer("", 0), |node_builder, handle| {
+            node_builder
                 .type_to_type_node(
-                    &mut self.handle,
+                    handle,
                     ty,
                     None,
                     node_builder_flags,
                     InternalFlags::None,
                     None,
                 )
-                .expect("should always get typenode");
-            let mut writer = new_text_writer("", 0);
-            new_printer(options, PrintHandlers::default(), Some(emit_context)).write(
-                type_node,
-                None,
-                &mut *writer,
-                None,
-            );
-            writer.string()
-        };
+                .expect("should always get typenode")
+        });
         let max_length = if self.no_error_truncation {
             NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH * 2
         } else {
@@ -605,27 +591,42 @@ impl Checker {
             never_ascii_escape: true,
             ..PrinterOptions::default()
         };
+        let (writer, _) = get_single_line_string_writer();
+        self.print_scratch(options, writer, |node_builder, handle| {
+            // With `WriteCallStyleSignature`, a construct signature is a call signature too.
+            node_builder
+                .signature_to_signature_declaration(
+                    handle,
+                    signature,
+                    Kind::CallSignature,
+                    None,
+                    flags,
+                    InternalFlags::None,
+                    None,
+                )
+                .expect("a signature declaration")
+        })
+    }
+
+    /// Prints the node that `build` makes with the scratch node builder of the
+    /// file (`ScratchPrinter`). While `build` runs, the scratch region is the
+    /// scratch region of the thread, and the checker allocates in its own
+    /// region (`escape_scratch_one_level`).
+    fn print_scratch(
+        &mut self,
+        options: PrinterOptions,
+        mut writer: Box<dyn EmitTextWriter>,
+        build: impl FnOnce(P<NodeBuilder>, &mut CheckerHandle) -> P<Node>,
+    ) -> String {
         let printer = self
             .printer
             .get_or_insert_with(|| ScratchPrinter::new(&self.handle));
         let (node_builder, emit_context) = (printer.node_builder, printer.emit_context);
         let _scratch = printer.region.enter_scratch();
         let _checker = escape_scratch_one_level();
-        // With `WriteCallStyleSignature`, a construct signature is a call signature too.
-        let declaration = node_builder
-            .signature_to_signature_declaration(
-                &mut self.handle,
-                signature,
-                Kind::CallSignature,
-                None,
-                flags,
-                InternalFlags::None,
-                None,
-            )
-            .expect("a signature declaration");
-        let (mut writer, _) = get_single_line_string_writer();
+        let node = build(node_builder, &mut self.handle);
         new_printer(options, PrintHandlers::default(), Some(emit_context)).write(
-            declaration,
+            node,
             None,
             &mut *writer,
             None,

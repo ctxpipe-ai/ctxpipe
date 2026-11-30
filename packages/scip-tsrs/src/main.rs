@@ -294,6 +294,7 @@ fn index_project(
             // 0.6.2 marks a file as indexed only when it wrote a document, so that
             // a later project can index a file with no occurrences.
             if !document.occurrences.is_empty() {
+                state.define(&document);
                 output.write(file_name, document)?;
             }
         }
@@ -382,12 +383,11 @@ impl Output {
     /// Writes the rest of the index (the external symbols, ADR-077 decision
     /// 9) and renames it to the output path.
     fn finish(mut self, external_symbols: Vec<SymbolInformation>) -> Result<()> {
-        if !external_symbols.is_empty() {
-            self.write_index(Index {
-                external_symbols,
-                ..Index::default()
-            })?;
-        }
+        // With no external symbols, the message is empty: zero bytes.
+        self.write_index(Index {
+            external_symbols,
+            ..Index::default()
+        })?;
         let writer = self.writer.take().context("the output is closed")?;
         writer.into_inner()?.sync_all()?;
         fs::rename(&self.temporary, &self.path)

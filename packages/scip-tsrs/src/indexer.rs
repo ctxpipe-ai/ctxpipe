@@ -69,6 +69,10 @@ impl ExternalSymbols {
         }
     }
 
+    fn add_candidate(&mut self, info: SymbolInformation) {
+        self.candidates.insert(info.symbol.clone(), info);
+    }
+
     /// True when a document defines `symbol`, or when it is a candidate.
     fn is_known(&self, symbol: &str) -> bool {
         self.defined.contains(&symbol_key(symbol)) || self.candidates.contains_key(symbol)
@@ -125,6 +129,19 @@ impl<'r> ProjectState<'r> {
         }
     }
 
+    /// Records the global definitions of a document that the output gets. A
+    /// file whose walk panics thus defines no symbol. Its project then also
+    /// does not call `finish`, so the global symbols that the written
+    /// documents of that project refer to can stay without information.
+    pub fn define(&mut self, document: &Document) {
+        for occurrence in &document.occurrences {
+            if occurrence.symbol_roles & DEFINITION != 0 && !symbol::is_local(&occurrence.symbol) {
+                self.external.define(&occurrence.symbol);
+                self.references.remove(&occurrence.symbol);
+            }
+        }
+    }
+
     /// Adds the information of each symbol that the documents of the project
     /// refer to and that no document defines to the candidates of the
     /// external symbols. Call this after the last file of the project, while
@@ -135,7 +152,7 @@ impl<'r> ProjectState<'r> {
                 continue;
             }
             if let Some(info) = external_information(checker, &self.cwd, declaration, symbol) {
-                self.external.candidates.insert(info.symbol.clone(), info);
+                self.external.add_candidate(info);
             }
         }
         checker.end_file();
@@ -515,10 +532,6 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
             .insert((range.clone(), role, symbol.clone()))
         {
             return;
-        }
-        if role == DEFINITION && !symbol::is_local(&symbol) {
-            self.state.external.define(&symbol);
-            self.state.references.remove(&symbol);
         }
         self.document.occurrences.push(Occurrence {
             range,
