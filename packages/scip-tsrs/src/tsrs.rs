@@ -15,13 +15,21 @@ use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
 use tsrs_checker::{CheckMode, ContextFlags, LiteralValue, TypeFormatFlags};
+use tsrs_compiler::diagnosticwriter::{FormattingOptions, write_format_diagnostic};
 use tsrs_compiler::{
-    CheckerHandle, Context, Program, ProgramOptions, new_cached_fs_compiler_host, new_program,
+    CheckerHandle, Context, Program, ProgramOptions, ProgramRegions, free_unshared_program,
+    new_cached_fs_compiler_host, new_program,
 };
-use tsrs_tsoptions::ParseConfigHost;
-use tsrs_tsoptions::tsconfigparsing::get_parsed_command_line_of_config_file;
+use tsrs_core::tspath::{self, ComparePathsOptions};
+use tsrs_core::{CompilerOptions, Tristate};
+use tsrs_tsoptions::ParsedCommandLine;
+use tsrs_tsoptions::tsconfigparsing::{
+    ParseConfigHost, get_parsed_command_line_of_config_file,
+    new_tsconfig_source_file_from_file_path, parse_json_source_file_config_file_content,
+};
 use tsrs_vfs::{FS, bundled, osvfs};
 
+use tsrs_ast::Diagnostic;
 pub use tsrs_ast::{Kind, Node, NodeFlags, SourceFile, Symbol, SymbolFlags};
 pub use tsrs_checker::Type;
 pub use tsrs_core::P;
@@ -138,66 +146,268 @@ impl ParseConfigHost for ConfigHost<'_> {
     }
 }
 
-/// One tsconfig project in a tsrs program.
-pub struct Project {
-    program: &'static Program,
-    /// The source files of the config (`fileNames`), in program order.
-    files: Vec<P<SourceFile>>,
+/// The file system of the configs and the programs: the disk, with the
+/// TypeScript libraries that tsrs embeds.
+fn file_system() -> Arc<dyn FS> {
+    Arc::new(bundled::wrap_fs(osvfs::fs()))
 }
 
-impl Project {
-    /// Parses `tsconfig` and creates the program, with the bundled TypeScript
-    /// libraries.
-    pub fn load(tsconfig: &Path) -> Result<Project> {
-        let directory = tsconfig
+/// A parsed `tsconfig.json` or `jsconfig.json`.
+pub struct Config {
+    parsed: Box<ParsedCommandLine>,
+}
+
+/// The result of `Config::parse`.
+pub enum ParsedConfig {
+    Loaded {
+        config: Config,
+        /// One warning for each config error that an option that TypeScript 7
+        /// removed causes. The parse ignores these errors (ADR-077, decision
+        /// 3, difference 6).
+        warnings: Vec<String>,
+    },
+    /// The config has errors. Each one is a diagnostic in the format of
+    /// `ts.formatDiagnostics` (`tsconfig.json(2,14): error TS6053: ...`).
+    Failed(Vec<String>),
+}
+
+impl Config {
+    /// Parses the config file `path`. When `text` is set, the parse uses it as
+    /// the text of the file, which then does not have to exist.
+    ///
+    /// A `jsconfig.json` gets the compiler options of `defaultCompilerOptions`
+    /// in `src/main.ts` of scip-typescript 0.6.2, which win over the options
+    /// of the file. 0.6.2 adds them only when the file has `compilerOptions`,
+    /// and then TypeScript 6 does not set `allowJs`. Here a `jsconfig.json`
+    /// always gets them, so that its JavaScript files are indexed.
+    ///
+    /// As in 0.6.2, the error TS18003 (no inputs) is not an error: a project
+    /// with no files is not indexed. The diagnostics have paths relative to
+    /// `cwd`.
+    pub fn parse(path: &Path, text: Option<&str>, cwd: &Path) -> Result<ParsedConfig> {
+        let name = path.to_str().context("the config path is not UTF-8")?;
+        let directory = path
             .parent()
             .and_then(Path::to_str)
-            .context("the tsconfig path has no UTF-8 parent directory")?;
-        let config_name = tsconfig
-            .to_str()
-            .context("the tsconfig path is not UTF-8")?;
-        let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
+            .context("the config path has no UTF-8 parent directory")?;
+        let fs = file_system();
         let host = ConfigHost {
             fs: &*fs,
             current_directory: directory,
         };
-        let (parsed, errors) =
-            get_parsed_command_line_of_config_file(config_name, None, None, &host, None);
-        let parsed = parsed.context("tsrs could not read the tsconfig")?;
-        // scip-typescript also continues when the config has errors.
-        let error_count = errors.len() + parsed.errors.len();
-        if error_count > 0 {
-            eprintln!("tsconfig: {error_count} diagnostics (ignored)");
+        let jsconfig = path.file_name() == Some("jsconfig.json".as_ref());
+        let defaults = CompilerOptions {
+            allow_js: Tristate::True,
+            max_node_module_js_depth: Some(2),
+            allow_synthetic_default_imports: Tristate::True,
+            skip_lib_check: Tristate::True,
+            no_emit: Tristate::True,
+            ..CompilerOptions::default()
+        };
+        let existing = jsconfig.then_some(&defaults);
+        let (parsed, mut errors) = match text {
+            Some(text) => {
+                let source = new_tsconfig_source_file_from_file_path(
+                    name,
+                    tspath::to_path(name, directory, fs.use_case_sensitive_file_names()),
+                    text,
+                );
+                let parsed = parse_json_source_file_config_file_content(
+                    source,
+                    &host,
+                    directory,
+                    existing,
+                    None,
+                    name,
+                    &[],
+                    None,
+                );
+                (Some(parsed), Vec::new())
+            }
+            None => get_parsed_command_line_of_config_file(name, existing, None, &host, None),
+        };
+        if let Some(parsed) = &parsed {
+            errors.extend(parsed.errors.iter().copied());
         }
-        let roots: HashSet<String> = parsed.file_names().iter().cloned().collect();
-        let compiler_host =
-            new_cached_fs_compiler_host(directory, fs, &bundled::lib_path(), None, None, None);
-        let program = new_program(ProgramOptions::new(P::new(parsed), compiler_host));
-        let files: Vec<_> = program
+        // TS18003: "No inputs were found in config file".
+        errors.retain(|error| error.code() != 18003);
+        let mut warnings = Vec::new();
+        errors.retain(|&error| match removed_option(error) {
+            Some(warning) => {
+                warnings.push(warning);
+                false
+            }
+            None => true,
+        });
+        let format = FormattingOptions {
+            compare_paths_options: ComparePathsOptions {
+                use_case_sensitive_file_names: fs.use_case_sensitive_file_names(),
+                current_directory: cwd.to_str().unwrap_or_default().to_owned(),
+            },
+            new_line: "\n".into(),
+        };
+        let formatted: Vec<String> = errors
+            .iter()
+            .map(|&error| {
+                let mut out = Vec::new();
+                write_format_diagnostic(&mut out, error, &format);
+                String::from_utf8_lossy(&out).into_owned()
+            })
+            .collect();
+        match parsed {
+            Some(parsed) if errors.is_empty() => Ok(ParsedConfig::Loaded {
+                config: Config {
+                    parsed: Box::new(parsed),
+                },
+                warnings,
+            }),
+            _ => Ok(ParsedConfig::Failed(formatted)),
+        }
+    }
+
+    /// The source files of the config (`fileNames`).
+    pub fn file_names(&self) -> &[String] {
+        self.parsed.file_names()
+    }
+
+    /// The paths of the project references, as the config resolves them: a
+    /// directory or a config file.
+    pub fn references(&self) -> Vec<String> {
+        self.parsed
+            .project_references()
+            .iter()
+            .map(|reference| reference.path.clone())
+            .collect()
+    }
+}
+
+/// The warning for a config error that only an option that TypeScript 7
+/// removed causes. TypeScript 6 (and thus scip-typescript 0.6.2) accepts
+/// these options and these values. tsrs does not set an option that has such
+/// an error, which is the same as a config without the option.
+fn removed_option(error: P<Diagnostic>) -> Option<String> {
+    // The options of TypeScript 6.0.3 that tsrs does not know.
+    const REMOVED_OPTIONS: [&str; 9] = [
+        "charset",
+        "importsNotUsedAsValues",
+        "keyofStringsOnly",
+        "noImplicitUseStrict",
+        "noStrictGenericChecks",
+        "out",
+        "preserveValueImports",
+        "suppressExcessPropertyErrors",
+        "suppressImplicitAnyIndexErrors",
+    ];
+    // The values of TypeScript 6.0.3 that tsrs does not accept.
+    const REMOVED_VALUES: [(&str, &str); 2] = [("--target", "es3"), ("--module", "none")];
+    // TS5023: "Unknown compiler option '{0}'."
+    const UNKNOWN_COMPILER_OPTION: i32 = 5023;
+    // TS6046: "Argument for '{0}' option must be: {1}."
+    const INVALID_OPTION_VALUE: i32 = 6046;
+    let option = error.message_args().first()?;
+    match error.code() {
+        UNKNOWN_COMPILER_OPTION if REMOVED_OPTIONS.contains(&option.as_str()) => Some(format!(
+            "TypeScript 7 removed the option '{option}'. The indexer ignores it."
+        )),
+        INVALID_OPTION_VALUE => {
+            let text = error.file()?.text();
+            let value = text.get(error.pos()? as usize..error.end()? as usize)?;
+            let value = value.trim().trim_matches('"').to_ascii_lowercase();
+            REMOVED_VALUES
+                .contains(&(option.as_str(), value.as_str()))
+                .then(|| {
+                    format!(
+                        "TypeScript 7 removed the value '{value}' of the option '{}'. The indexer \
+                     ignores the option.",
+                        option.trim_start_matches('-')
+                    )
+                })
+        }
+        _ => None,
+    }
+}
+
+/// The program of one config (`Project::with`). Dropping it frees the program
+/// and all that the program, its checker and its file loader allocated
+/// (ADR-077, decision 5).
+pub struct Project {
+    program: &'static Program,
+    /// The source files of the config (`fileNames`), in program order.
+    files: Vec<P<SourceFile>>,
+    /// The one checker that answers all queries of the walk (ADR-077,
+    /// decision 5). `None` only in `drop`.
+    checker: Option<Checker>,
+}
+
+impl Project {
+    /// Creates the program of `config`, with the bundled TypeScript
+    /// libraries, and gives it to `index`. The program is freed when `index`
+    /// returns, so `index` must not keep a node, a symbol or a type of it.
+    pub fn with<R>(config: Config, index: impl FnOnce(&mut Project) -> R) -> R {
+        index(&mut Project::load(config))
+    }
+
+    fn load(config: Config) -> Project {
+        let roots: HashSet<String> = config.file_names().iter().cloned().collect();
+        let directory = tspath::get_directory_path(config.parsed.config_name());
+        let compiler_host = new_cached_fs_compiler_host(
+            &directory,
+            file_system(),
+            &bundled::lib_path(),
+            None,
+            None,
+            None,
+        );
+        // scip-typescript 0.6.2 gives the program no project references. An
+        // import of a referenced project then resolves to its source files
+        // through the module resolution, not to its declaration outputs.
+        let mut parsed = *config.parsed;
+        parsed.parsed_config.project_references.clear();
+        parsed.parsed_config.project_references_is_nil = true;
+        let mut options = ProgramOptions::new(P::new(parsed), compiler_host);
+        // The checker and the file loader allocate in regions of their own,
+        // which `free_unshared_program` gives back. Without them, tsrs leaks
+        // each program. These are the options of `Project::load_config` in
+        // `src/project.rs` of daikonic-org/scip-tsrs, commit 22d6543.
+        options.checker_regions = true;
+        options.checker_diagnostic_regions = true;
+        options.regions = Some(Arc::new(ProgramRegions::default()));
+        let program = new_program(options);
+        let files = program
             .source_files()
             .iter()
             .copied()
             .filter(|file| roots.contains(file.file_name()))
             .collect();
-        eprintln!(
-            "loaded {} of {} config files, {} program files",
-            files.len(),
-            roots.len(),
-            program.source_files().len()
-        );
-        Ok(Project { program, files })
+        let checker = Checker {
+            handle: program.get_type_checker(&Context::background()),
+        };
+        Project {
+            program,
+            files,
+            checker: Some(checker),
+        }
     }
 
     pub fn files(&self) -> &[P<SourceFile>] {
         &self.files
     }
 
-    /// The one checker that answers all queries of the walk (ADR-077,
-    /// decision 5).
-    pub fn checker(&self) -> Checker {
-        Checker {
-            handle: self.program.get_type_checker(&Context::background()),
-        }
+    pub fn checker(&mut self) -> &mut Checker {
+        self.checker.as_mut().expect("the checker lives until drop")
+    }
+}
+
+impl Drop for Project {
+    fn drop(&mut self) {
+        // The checker handle holds the lock of a checker of the program.
+        self.checker = None;
+        // SAFETY: `new_program` made the program, and no other program shares
+        // its data. The checker is gone, and the contract of `Project::with`
+        // makes the caller drop each node, symbol and type of the program.
+        // After this, nothing reads the program. As `Drop for Project` in
+        // `src/project.rs` of daikonic-org/scip-tsrs, commit 22d6543.
+        unsafe { free_unshared_program(self.program) };
     }
 }
 
