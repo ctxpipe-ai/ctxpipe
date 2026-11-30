@@ -113,3 +113,21 @@ The decision:
 
 - A PR that changes a patch and the lockfile gets a gated run. It selects each check whose key holds a changed file. A lockfile change selects most checks, and CI runs only the checks that the author did not store.
 - A patch change that also changes many check ids in the PR listing gives a full run.
+
+## Revision 2026-11-30: a change to one prerequisite runs the selector
+
+The CTO approved this on 2026-11-30 ([CTX-1824](https://linear.app/ctxpipe/issue/CTX-1824)). From November 26 to 30, 32 of 165 PR runs of `CI` used 44% of the PR runner hours, about 3.9 runner hours for each run. 12 of them were full runs only because the PR changed `scripts/checks/prerequisites.mjs`, about 45 runner hours. The file was a full-run input: the listing imports it, it runs the checks of every family, and the key of a project check did not hold it. Also, each Vitest and Storybook key held the whole file through the import closure of `run.mjs`. Thus a change to one prerequisite missed the stored passes of all those checks.
+
+- **One module for each prerequisite.** The code of each prerequisite is in `scripts/checks/prerequisites/<name>.mjs`. Their helpers are in `prerequisites/shared.mjs`, which each module imports. `prerequisites.mjs` keeps only the names, the prerequisites that each one needs, and the dispatcher.
+- **No code that lists or runs checks imports a module.** The dispatcher starts each module in a process of its own. The process writes its result as one JSON line and stays until the runner ends, so that a prerequisite can hold a thing until the checks end (the chat sandbox image, CTX-1723). A test keeps each source file outside the modules from importing or reading a module.
+- **The key of a check holds its own prerequisites.** The listing adds `prerequisites.mjs` and the module of each prerequisite of a check (with its needs) to the `inputs` of the check. The key holds the static import closure of each input, so it holds `shared.mjs` too. A stochastic check has no key, so it gets no such input.
+- **A module is a lane input.** A change to one runs the selector with no floor and no comparison of listings. The selector selects the checks whose key holds the module, and the LLM stage decides as for other source code. A change to `shared.mjs` selects each check that has a prerequisite (fail wide).
+- **`prerequisites.mjs` is a definition of checks.** The listing imports it, and the key of each check that has a prerequisite holds it. A change to it runs the selector, the base listing runs, and the LLM stage does not decide the run.
+- **These inputs keep the full run.** `families.mjs` and `scripts/ci/vitest-launch.mjs` run checks, and the listing imports them. `toolchain.mjs` is part of each key.
+
+### Consequences of the prerequisite revision
+
+- A replay of 7 merged PRs that changed `prerequisites.mjs` through `decideMode` gives the selector for 5. The other 2 also changed `families.mjs` (and one of them `ci.yaml`), so they stay full.
+- Each prerequisite costs one Node process start, about 50 ms. A prerequisite process stays until the runner ends.
+- A new prerequisite needs a module and an entry in the map. A test keeps the modules and the map equal.
+- A data file that a prerequisite module reads (for example `scripts/ci/service-pins.json`) stays a gate input, as before.

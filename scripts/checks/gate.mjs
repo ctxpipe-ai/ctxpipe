@@ -248,11 +248,17 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // read it. Thus a change misses each stored pass of the old definition.
   // The job Merge gate base listing lists the same tree with the code and
   // the dependencies of the base revision, and runs no PR code. The plan
-  // compares the two listings (definitionChanges in plan.mjs). The files
-  // that the listing imports and that run the checks of every family stay
-  // full-run inputs: families.mjs, the prerequisites and the host pins of
-  // the runner, and toolchain.mjs, whose record is part of each key. A
-  // project key does not hold them. A patch is a definition too: the base
+  // compares the two listings (definitionChanges in plan.mjs).
+  // prerequisites.mjs is a definition too: it names the prerequisites and
+  // their needs, and the key of each check that has a prerequisite holds it
+  // (prerequisiteInputs). The code of each prerequisite is in a module of
+  // scripts/checks/prerequisites/, which no code that lists or runs checks
+  // imports. Such a module is not a gate input: the key of each check that
+  // needs it holds it, so the selector selects those checks. The files that
+  // the listing imports and that run the checks of every family stay
+  // full-run inputs: families.mjs, the host pins of the runner, and
+  // toolchain.mjs, whose record is part of each key. A project key does not
+  // hold them. A patch is a definition too: the base
   // listing installs without the patches of the PR, so a patch to a package
   // that the listing loads (Vitest, Storybook) changes the comparison. The
   // lockfile records a patch_hash for each patched package, and each key
@@ -261,7 +267,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   const definitions = inputs.filter(
     (path) =>
       !/(?:^|\/)node_modules(?:\/|$)/.test(path) &&
-      !/^scripts\/checks\/(?:families|prerequisites|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
+      !/^scripts\/checks\/(?:families|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
         path,
       ) &&
       [/^scripts\/checks\//, /^scripts\/ci\//, /^apps\//, /^patches\//].some(

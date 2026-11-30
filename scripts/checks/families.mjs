@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs"
 import { builds } from "./builds.mjs"
 import { listEvals, runEvals } from "./evals.mjs"
 import { listVitest, runVitest } from "./lanes.mjs"
-import { withNeeds } from "./prerequisites.mjs"
+import { prerequisiteInputs, withNeeds } from "./prerequisites.mjs"
 import { listProjects, runProjects } from "./projects.mjs"
 import { listStorybook, runStorybook, storybookArtifact } from "./storybook.mjs"
 
@@ -43,11 +43,22 @@ export async function listChecks() {
       ),
     ),
   )
-  const checks = markPortable(lists.flat(), denied).map((check) =>
-    check.prerequisites
-      ? { ...check, prerequisites: withNeeds(check.prerequisites) }
-      : check,
-  )
+  // The key of a check holds the code of each of its prerequisites
+  // (prerequisiteInputs), and of no other prerequisite. A stochastic check
+  // has no key, and its inputs can be the exact files that select it
+  // (`selectBy`), so it gets no such input.
+  const checks = markPortable(lists.flat(), denied).map((check) => {
+    if (!check.prerequisites) return check
+    const prerequisites = withNeeds(check.prerequisites)
+    if (check.stochastic) return { ...check, prerequisites }
+    return {
+      ...check,
+      prerequisites,
+      inputs: [
+        ...new Set([...check.inputs, ...prerequisiteInputs(prerequisites)]),
+      ],
+    }
+  })
   checks.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))
   return { schemaVersion: 1, checks, artifacts: [storybookArtifact], builds }
 }

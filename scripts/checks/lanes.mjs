@@ -43,7 +43,10 @@ const backendInputs = [
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
+  // The global setup of the backend Vitest configs runs the `converter`
+  // prerequisite through prerequisites.mjs.
   "scripts/checks/prerequisites.mjs",
+  "scripts/checks/prerequisites/converter.mjs",
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
