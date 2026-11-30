@@ -95,10 +95,10 @@ function UpgradeToast(props: {
   // One Workspace can have two items: the buttons name the item too.
   const label = `${workspace.displayName}, ${item.title}`
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+    <div className="flex flex-wrap items-center gap-3 p-3">
       <IconCircleArrowUp
-        className="size-5 shrink-0 text-teal-300"
-        stroke={1.25}
+        className="cap-icon text-sm text-teal-300"
+        stroke={1.75}
         aria-hidden
       />
       <div className="min-w-0 grow basis-64 trim-cap">
@@ -205,10 +205,10 @@ function FailedUpgradeToast(props: {
     ? upgradeFailureCopy(item.failure).reason
     : (item.failureReason ?? "ctxpipe gives no reason.")
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+    <div className="flex flex-wrap items-center gap-3 p-3">
       <IconAlertTriangle
-        className="size-5 shrink-0 text-red-300"
-        stroke={1.25}
+        className="cap-icon text-sm text-red-300"
+        stroke={1.75}
         aria-hidden
       />
       <div className="min-w-0 grow basis-64 trim-cap">
@@ -275,10 +275,10 @@ function HydrateProblemToast(props: {
   // a legacy overlay file. Name that cause too.
   const overlay = skippedFiles.find((file) => file.source === "legacy-overlay")
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
+    <div className="flex flex-wrap items-center gap-3 p-3">
       <IconAlertTriangle
-        className="size-5 shrink-0 text-amber-300"
-        stroke={1.25}
+        className="cap-icon text-sm text-amber-300"
+        stroke={1.75}
         aria-hidden
       />
       <div className="min-w-0 grow basis-64 trim-cap">

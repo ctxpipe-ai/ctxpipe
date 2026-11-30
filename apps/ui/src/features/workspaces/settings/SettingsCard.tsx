@@ -112,9 +112,9 @@ export function SettingsCard(props: {
           </p>
         ) : null}
       </div>
-      <div className="px-5 pt-3 pb-4">{props.children}</div>
+      <div className="trim-cap-end px-5 pt-3 pb-5">{props.children}</div>
       {props.footer ? (
-        <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] px-5 py-3">
+        <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] p-5">
           {props.footer}
         </div>
       ) : null}

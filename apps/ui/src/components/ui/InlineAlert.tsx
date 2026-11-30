@@ -83,16 +83,15 @@ export function InlineAlert({
       // A long URL or id wraps inside the slab.
       className={`flex gap-3 wrap-anywhere ${
         framed
-          ? `rounded-md border p-3 ${variantClass[variant]}`
+          ? `rounded-md border p-3 text-sm ${variantClass[variant]}`
           : "text-foreground"
       }`}
     >
       <Icon
         // In a frame, the trimmed text starts at the cap height, and the icon
-        // centers on it. Its margin box is then as high as the cap, so a
-        // one-line alert is as high as its text. Without a frame, the line box
-        // is not trimmed.
-        className={`${framed ? "-my-0.75" : "mt-0.5"} size-4 shrink-0 ${
+        // centers on it (`cap-icon`). Without a frame, the line box is not
+        // trimmed.
+        className={`${framed ? "cap-icon" : "mt-0.5 size-4 shrink-0"} ${
           framed && variant !== "warning"
             ? "opacity-90"
             : plainIconClass[variant]
@@ -119,7 +118,12 @@ export function InlineAlert({
         <div className={`min-w-0 flex-1 space-y-2 ${framed ? "trim-cap" : ""}`}>
           {text}
           {actions ? (
-            <div className="flex flex-wrap gap-2 pt-0.5">{actions}</div>
+            // In a frame, the space above the actions is the padding.
+            <div
+              className={`flex flex-wrap gap-2 ${framed ? "pt-1" : "pt-0.5"}`}
+            >
+              {actions}
+            </div>
           ) : null}
         </div>
       )}

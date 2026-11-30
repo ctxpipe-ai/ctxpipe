@@ -251,7 +251,7 @@ Operate density, as in chat, connectors and settings: tight, not landing-page ai
 
 Start a little loose, then tighten. Forms and help use `max-w-*` / `max-w-prose` (~45–75ch). Do not stretch a settings form to match the nav.
 
-Optical padding: the text of a padded box (a card, a dialog, an alert, a tooltip, a notice) uses the cap trim of [`styles.css`](src/styles.css). Put `trim-cap` on the block that holds the text next to the padded edge, and use one padding for all sides (`p-3`, not `px-3 py-2`). Use `trim-cap-start` on a box that ends with actions. `Card`, `Dialog`, `InlineAlert`, `Tooltip` and `SettingsCard` already have it. A `control` has its own optical padding.
+Optical padding: the text of a padded box (a card, a dialog, an alert, a tooltip, a notice) uses the cap trim of [`styles.css`](src/styles.css). Put `trim-cap` on the block that holds the text next to the padded edge, and use one padding for all sides (`p-3`, not `px-3 py-2`). Use `trim-cap-start` on a box that ends with actions. The space between the text and the actions below it is the padding too. An icon next to trimmed text uses `cap-icon`: it is 1.4 times the cap height and centers on the first line, so the space around it is even. `Card`, `Dialog`, `InlineAlert`, `Tooltip` and `SettingsCard` already have it. A `control` has its own optical padding.
 
 ### Polish
 

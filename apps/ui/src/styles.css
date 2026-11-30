@@ -462,6 +462,23 @@
   text-box: trim-end cap alphabetic;
 }
 
+/*
+ * An icon next to cap-trimmed text (an alert, a toast, a notice). The icon is
+ * 1.4 times the cap height of its font, so give it the text size of the text
+ * next to it. A negative margin on all sides makes its margin box as high and
+ * as wide as the cap: the icon centers on the first line, it does not make
+ * the box higher, and it goes past the padding edge by the same small amount
+ * at the top, the start and the end. Thus the space around the icon is even,
+ * and the gap of the row is the space to the text.
+ */
+@utility cap-icon {
+  --cap-icon-size: 1.4cap;
+  flex-shrink: 0;
+  width: var(--cap-icon-size);
+  height: var(--cap-icon-size);
+  margin: calc((1cap - var(--cap-icon-size)) / 2);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -762,6 +779,17 @@
 
 [data-sonner-toaster] [data-sonner-toast] [data-content] > :only-child {
   @apply trim-cap;
+}
+
+/* The icon of a toast takes the box of a `cap-icon`. */
+[data-sonner-toaster] [data-sonner-toast][data-styled] [data-icon] {
+  @apply cap-icon;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled] [data-icon] svg {
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] {
