@@ -97,47 +97,37 @@ export interface CtxPipeDeploymentNeeds {
   }
 }
 
-/** The us-east-1 on-demand price of `instanceType` in US dollars a month. */
-function monthlyPrice(instanceType: string): number {
-  const hourly = {
-    "t4g.medium": 0.0336,
-    "t4g.large": 0.0672,
-    "t4g.xlarge": 0.1344,
-    "t4g.2xlarge": 0.2688,
-    "m7g.large": 0.0816,
-    "m7g.xlarge": 0.1632,
-    "m7g.2xlarge": 0.3264,
-    "c7g.xlarge": 0.145,
-    "c7g.2xlarge": 0.29,
-    "r7g.large": 0.1071,
-    "r7g.xlarge": 0.2142,
-    "r7g.2xlarge": 0.4284,
-    "db.t4g.medium": 0.073,
-    "db.t4g.large": 0.146,
-    "db.r6g.xlarge": 0.519,
-  }[instanceType]
-  if (hourly === undefined)
-    throw new Error(
-      `deploymentNeeds has no price for ${instanceType}; use a priced type such as t4g.xlarge, m7g.xlarge or r7g.xlarge`,
-    )
-  return hourly * 730
+/**
+ * The us-east-1 on-demand price (US dollars an hour) and the vCPUs of each
+ * instance type that deploymentNeeds knows. Each EC2 type here is in the
+ * standard-instance quota (families A, C, D, H, I, M, R, T, Z).
+ */
+const INSTANCE_TYPES: Record<string, { hourly: number; vcpus: number }> = {
+  "t4g.medium": { hourly: 0.0336, vcpus: 2 },
+  "t4g.large": { hourly: 0.0672, vcpus: 2 },
+  "t4g.xlarge": { hourly: 0.1344, vcpus: 4 },
+  "t4g.2xlarge": { hourly: 0.2688, vcpus: 8 },
+  "m7g.medium": { hourly: 0.0408, vcpus: 1 },
+  "m7g.large": { hourly: 0.0816, vcpus: 2 },
+  "m7g.xlarge": { hourly: 0.1632, vcpus: 4 },
+  "m7g.2xlarge": { hourly: 0.3264, vcpus: 8 },
+  "c7g.xlarge": { hourly: 0.145, vcpus: 4 },
+  "c7g.2xlarge": { hourly: 0.29, vcpus: 8 },
+  "r7g.large": { hourly: 0.1071, vcpus: 2 },
+  "r7g.xlarge": { hourly: 0.2142, vcpus: 4 },
+  "r7g.2xlarge": { hourly: 0.4284, vcpus: 8 },
+  "db.t4g.medium": { hourly: 0.073, vcpus: 2 },
+  "db.t4g.large": { hourly: 0.146, vcpus: 2 },
+  "db.r6g.xlarge": { hourly: 0.519, vcpus: 4 },
 }
 
-/**
- * The vCPUs of `instanceType`, from its size: 2 up to `large` (a `medium`
- * of a family other than `t` has 1, so this is the most it uses), 4 for
- * `xlarge`, 4N for `Nxlarge` and `metal-Nxl`. A `metal` type with no size
- * throws: its count differs by family.
- */
-function instanceVcpus(instanceType: string): number {
-  const size = instanceType.split(".")[1] ?? ""
-  if (/^(nano|micro|small|medium|large)$/.test(size)) return 2
-  if (size === "xlarge") return 4
-  const multiple = /^(?:metal-)?(\d+)xl(?:arge)?$/.exec(size)
-  if (multiple) return 4 * Number(multiple[1])
-  throw new Error(
-    `deploymentNeeds does not know the vCPUs of ${instanceType}; use a type with a size, such as m7g.16xlarge`,
-  )
+function instanceType(name: string): { monthlyUsd: number; vcpus: number } {
+  const known = INSTANCE_TYPES[name]
+  if (!known)
+    throw new Error(
+      `deploymentNeeds has no price for ${name}; use a priced type such as t4g.xlarge, m7g.xlarge or r7g.xlarge`,
+    )
+  return { monthlyUsd: known.hourly * 730, vcpus: known.vcpus }
 }
 
 /**
@@ -215,16 +205,16 @@ export function deploymentNeeds(
   )
 
   // gp3 is $0.08 a GiB-month; each host also has a 16 GiB root volume.
-  const hostMonthlyUsd = (instanceType: string, volumeGiB: number) =>
-    monthlyPrice(instanceType) + (volumeGiB + 16) * 0.08
+  const hostMonthlyUsd = (type: string, volumeGiB: number) =>
+    instanceType(type).monthlyUsd + (volumeGiB + 16) * 0.08
   const cost = {
     // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
     fargate: (runningVcpus * 0.04048 + runningGiB * 0.004445) * 730,
     // The writer, and about $5 of storage, I/O and backups.
     aurora:
-      monthlyPrice(
+      instanceType(
         `db.${profile.database.auroraInstanceClass}.${profile.database.auroraInstanceSize}`,
-      ) + 5,
+      ).monthlyUsd + 5,
     knowledgeStore: hostMonthlyUsd(
       profile.knowledgeStore.instanceType.toString(),
       profile.knowledgeStore.dataVolumeSizeGiB,
@@ -264,10 +254,7 @@ export function deploymentNeeds(
         serviceCode: "ec2",
         quotaCode: "L-1216C47A",
         name: "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
-        // Only the families of this quota count.
-        need: ec2Types
-          .filter((type) => /^[acdhimrtz]/.test(type))
-          .reduce((sum, type) => sum + instanceVcpus(type), 0),
+        need: ec2Types.reduce((sum, type) => sum + instanceType(type).vcpus, 0),
       },
       {
         serviceCode: "vpc",

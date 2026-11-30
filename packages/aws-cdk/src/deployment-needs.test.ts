@@ -265,6 +265,18 @@ describe("deploymentNeeds", () => {
     expect(bigger.monthlyCostUsd.sandboxHost).toBeGreaterThan(
       base.monthlyCostUsd.sandboxHost,
     )
+    // m7g.medium has 1 vCPU; the t4g.medium of `small` has 2.
+    const ec2Need = (needs: typeof base) =>
+      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
+    const oneVcpu = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        sandboxHost: { instanceType: new ec2.InstanceType("m7g.medium") },
+      },
+      target,
+    )
+    expect(ec2Need(oneVcpu)).toBe((ec2Need(base) ?? 0) - 1)
     expect(() =>
       deploymentNeeds(
         {

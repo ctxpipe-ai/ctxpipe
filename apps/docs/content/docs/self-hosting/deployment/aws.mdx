@@ -231,9 +231,11 @@ pipeline.
 | Variant | `kind` | Required nested fields | Runtime auth |
 |---|---|---|---|
 | OpenAI-compatible | omitted or `openai-like` | `baseUrl`, `apiKey`, `models.fast` | `MODEL_PROVIDER_API_KEY` in Secrets Manager |
-| Amazon Bedrock | `bedrock` | `models.fast` | ECS task role → native Bedrock Runtime (SigV4); no model API key secret |
+| Amazon Bedrock | `bedrock` | none | ECS task role → native Bedrock Runtime (SigV4); no model API key secret |
 
-Optional on both variants: `models.medium`, `models.high`, and `models.embedding`.
+Optional on both variants: `models.medium`, `models.high`, `models.embedding`, and `models.vision`.
+
+On Bedrock, each model is optional. The defaults are models that a new AWS account can call. The chat tiers default to `openai.gpt-oss-120b-1:0`. In a US or EU region, the embedding model defaults to `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`, and the image model of the knowledge plane defaults to `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`. In another region, the embedding model defaults to `cohere.embed-v4:0`, and the image model defaults to GPT-6.1 Terra. Enable the models in the Amazon Bedrock console before you deploy.
 
 Omitted tier IDs cascade: **medium** → **fast**, **high** → **medium**. The construct maps them to `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME`, and `MODEL_EMBEDDING_NAME`. See [Model configuration](/docs/self-hosting/models) for what each tier is used for.
 
@@ -263,7 +265,6 @@ Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
 |---|---|
 | `customDomain.domainName` | Same as openai-like — public HTTPS origin. |
 | `customDomain.hostedZoneId` | Same as openai-like — DNS/TLS/SES records. |
-| `modelProvider.models.fast` | Bedrock model ID for the fast tier (`MODEL_FAST_NAME`). Enable it in the Bedrock console for the stack region. |
 
 ### Optional connector secrets
 

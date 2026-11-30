@@ -435,6 +435,28 @@ On Docker Compose, the release has no FalkorDB service. When your
 `docker-compose.override.yml` adds a `falkordb` service or volume, remove it.
 Then remove the old FalkorDB container and its volume.
 
+#### Bedrock model defaults in 4.0.0
+
+In 4.0.0, the Bedrock defaults change to models that a new AWS account can
+call. A stack that sets a model keeps it. A US or EU stack that does not set
+`models.embedding` or `models.vision` gets these changes:
+
+- The embedding model of the model proxy moves from `cohere.embed-v4:0` to
+  the profile of the geography (`us.cohere.embed-v4:0` or
+  `eu.cohere.embed-v4:0`). The profile can process the text in another region
+  of the same geography.
+- The image model of the knowledge plane moves from GPT-6.1 Terra to Nova 2
+  Lite (`us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`). The
+  deploy rebuilds each Workspace once and reads each image again.
+
+Do these steps before you deploy:
+
+1. Enable Nova 2 Lite and the Cohere Embed v4 profile of your geography in the
+   Amazon Bedrock console.
+2. If an SCP allows only some model ARNs, allow the new profiles too.
+3. To keep the old models, set `models.embedding: "cohere.embed-v4:0"` and
+   `models.vision: "us.openai.gpt-6.1-terra"` (or `eu.`).
+
 ## Docker Compose flow
 
 For source-based Compose deployments, keep your `docker-compose.override.yml`
