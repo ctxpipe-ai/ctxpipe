@@ -2,11 +2,12 @@ import { spawnSync } from "node:child_process"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it } from "vitest"
+import { describe, expect, it, vi } from "vitest"
 
 import {
   allowedQuestions,
   exitCodeOf,
+  printResult,
   requireFlags,
   UsageError,
   type CheckResult,
@@ -119,5 +120,32 @@ describe("runAwsCommand", () => {
       error: "boom",
     })
     expect(run.status).toBe(1)
+  })
+})
+
+describe("printResult", () => {
+  it("prints the next steps, in order, before the exit line of the text summary", () => {
+    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true)
+    printResult(
+      {
+        command: "verify",
+        exitCode: 0,
+        checks: [check("pass")],
+        nextSteps: ["Open the origin.", "Connect GitHub."],
+      },
+      false,
+    )
+    const text = String(write.mock.calls[0]?.[0])
+    write.mockRestore()
+    expect(text).toBe(
+      [
+        "ok   x.pass: pass",
+        "Next steps:",
+        "  1. Open the origin.",
+        "  2. Connect GitHub.",
+        "ctxpipe aws verify: exit 0",
+        "",
+      ].join("\n"),
+    )
   })
 })

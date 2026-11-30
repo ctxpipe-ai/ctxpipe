@@ -18,8 +18,8 @@ import {
   SESv2Client,
 } from "@aws-sdk/client-sesv2"
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
+import { loadSharedConfigFiles } from "@smithy/shared-ini-file-loader"
 
-import type { CheckResult } from "../result.js"
 import {
   awsCommand,
   type DoctorContext,
@@ -28,6 +28,7 @@ import {
   shellCommand,
   stackIsMissing,
 } from "../doctor/context.js"
+import type { CheckResult } from "../result.js"
 
 /** `sts:GetCallerIdentity`: the credentials work. */
 export async function checkCaller(
@@ -44,13 +45,24 @@ export async function checkCaller(
       detail: `Account ${identity.Account}, as ${identity.Arn}.`,
     }
   } catch (error) {
+    const { configFile } = await loadSharedConfigFiles()
+    const section = configFile[profile ?? "default"]
+    const sso = !!(section?.sso_session ?? section?.sso_start_url)
     return {
       id: "aws.credentials",
       status: "needs_person",
       detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${errorMessage(error)}`,
       fix: {
-        ...(profile
-          ? { command: shellCommand("aws", "sso", "login", "--profile", profile) }
+        ...(sso
+          ? {
+              command: shellCommand(
+                "aws",
+                "sso",
+                "login",
+                "--profile",
+                profile ?? "default",
+              ),
+            }
           : {}),
         say: "Sign in to the AWS account of the deploy, then tell me when you are done.",
         wait: "minutes",
@@ -280,7 +292,9 @@ export async function checkAdminIdentity(
     }
   const identity = async (name: string) => {
     try {
-      return await ses.send(new GetEmailIdentityCommand({ EmailIdentity: name }))
+      return await ses.send(
+        new GetEmailIdentityCommand({ EmailIdentity: name }),
+      )
     } catch (error) {
       if (errorName(error) === "NotFoundException") return undefined
       throw error

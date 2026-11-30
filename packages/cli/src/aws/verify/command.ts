@@ -35,9 +35,13 @@ export function addVerifyCommand(aws: Command): void {
     )
     .option("--json", "Print one JSON object on stdout")
     .action(async (options: VerifyFlags & { json?: boolean }) => {
-      await runAwsCommand("verify", { json: !!options.json }, async (progress) => {
-        const { runVerify } = await import("./index.js")
-        return runVerify(options, progress)
-      })
+      await runAwsCommand(
+        "verify",
+        { json: !!options.json },
+        async (progress) => {
+          const { runVerify } = await import("./index.js")
+          return runVerify(options, progress)
+        },
+      )
     })
 }
