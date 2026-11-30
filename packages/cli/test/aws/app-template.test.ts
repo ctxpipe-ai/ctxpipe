@@ -17,6 +17,8 @@ import { appTs } from "../../src/aws/app-template.js"
 
 /*
  * bin/app.ts of `ctxpipe aws init`, run with the real aws-cdk-lib. The
+ * construct is the one module that the test fakes: the app folder installs
+ * @ctxpipe/aws-cdk from npm, and its 4.0.0 is not released yet. The
  * construct is a fake that writes the props it gets, as the CDK resources
  * show them, so the test reads what the stack would get from
  * ctxpipe.aws.json, with no AWS call and no lookup.

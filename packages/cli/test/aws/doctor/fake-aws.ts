@@ -75,7 +75,11 @@ export interface FakeVpc {
     subnets: string[]
   }[]
   /** The names of the private hosted zones of the VPC. */
-  privateZones: string[]
+  privateZones: {
+    name: string
+    /** The Cloud Map namespace that the zone is of, as `LinkedService` names it. */
+    namespace?: string
+  }[]
 }
 
 export interface FakeCertificate {
@@ -83,6 +87,8 @@ export interface FakeCertificate {
   domain: string
   names?: string[]
   status: "ISSUED" | "PENDING_VALIDATION" | "EXPIRED"
+  /** Default RSA_2048. */
+  keyType?: string
   tags?: { Key: string; Value: string }[]
 }
 
@@ -273,6 +279,13 @@ export function awsHandlers(world: World) {
       "https://route53.amazonaws.com/2013-04-01/hostedzone/:id",
       ({ params }) => {
         world.calls.push("route53:GetHostedZone")
+        const privateZone = world.vpcs
+          .flatMap((vpc) => vpc.privateZones)
+          .find((_, index) => params.id === `ZPRIV${index}`)
+        if (privateZone)
+          return xml(
+            `<GetHostedZoneResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZone><Id>/hostedzone/${String(params.id)}</Id><Name>${privateZone.name}.</Name><CallerReference>x</CallerReference><Config><PrivateZone>true</PrivateZone></Config>${privateZone.namespace ? `<LinkedService><ServicePrincipal>servicediscovery.amazonaws.com</ServicePrincipal><Description>arn:aws:servicediscovery:us-east-1:111122223333:namespace/${privateZone.namespace}</Description></LinkedService>` : ""}</HostedZone></GetHostedZoneResponse>`,
+          )
         const zone = world.zones.find((candidate) => candidate.id === params.id)
         if (!zone)
           return xml(
@@ -465,7 +478,7 @@ export function awsHandlers(world: World) {
         const vpcId = new URL(request.url).searchParams.get("vpcid")
         const vpc = world.vpcs.find((candidate) => candidate.id === vpcId)
         return xml(
-          `<ListHostedZonesByVPCResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZoneSummaries>${(vpc?.privateZones ?? []).map((name, index) => `<HostedZoneSummary><HostedZoneId>ZPRIV${index}</HostedZoneId><Name>${name}.</Name><Owner><OwningService>servicediscovery.amazonaws.com</OwningService></Owner></HostedZoneSummary>`).join("")}</HostedZoneSummaries><MaxItems>100</MaxItems></ListHostedZonesByVPCResponse>`,
+          `<ListHostedZonesByVPCResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZoneSummaries>${(vpc?.privateZones ?? []).map(({ name }, index) => `<HostedZoneSummary><HostedZoneId>ZPRIV${index}</HostedZoneId><Name>${name}.</Name><Owner><OwningService>servicediscovery.amazonaws.com</OwningService></Owner></HostedZoneSummary>`).join("")}</HostedZoneSummaries><MaxItems>100</MaxItems></ListHostedZonesByVPCResponse>`,
         )
       },
     ),
@@ -519,6 +532,7 @@ export function awsHandlers(world: World) {
       const body = (await request.json()) as {
         CertificateArn?: string
         CertificateStatuses?: string[]
+        Includes?: { keyTypes?: string[] }
       }
       const names = (certificate: FakeCertificate) =>
         certificate.names ?? [certificate.domain]
@@ -526,6 +540,12 @@ export function awsHandlers(world: World) {
         return json({
           CertificateSummaryList: world.certificates
             .filter((c) => body.CertificateStatuses?.includes(c.status) ?? true)
+            // As ACM: with no Includes, only RSA_1024 and RSA_2048 keys.
+            .filter((c) =>
+              (body.Includes?.keyTypes ?? ["RSA_1024", "RSA_2048"]).includes(
+                c.keyType ?? "RSA_2048",
+              ),
+            )
             .map((c) => ({
               CertificateArn: c.arn,
               DomainName: c.domain,
@@ -625,7 +645,6 @@ const needs = (props, target) => ({
   ],
   ses: { senderDomain: sender(props), senderAddress: "ctxpipe-noreply@" + sender(props) },
   monthlyCostUsd: { total: 286 },
-  network: { createsVpc: !props.network },
   dns: {
     hostedZone: props.customDomain.hostedZone ? props.customDomain.hostedZone.zoneName : undefined,
     createsCertificate: !props.customDomain.certificate,

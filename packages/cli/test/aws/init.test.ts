@@ -380,6 +380,19 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(appConfig().hostedZoneId).toBeUndefined()
   })
 
+  it("with external DNS, finds an issued ECDSA certificate, which ACM does not list by default", async () => {
+    world.certificates = [
+      {
+        arn: CERT_ARN,
+        domain: "app.ctxpipe.example.com",
+        status: "ISSUED",
+        keyType: "EC_prime256v1",
+      },
+    ]
+    await initApp(byo, () => {}, work)
+    expect(appConfig()).toMatchObject({ certificateArn: CERT_ARN })
+  })
+
   it("writes the certificate of --certificate-arn, with no ACM call", async () => {
     const out = await initApp(
       { ...byo, certificateArn: CERT_ARN },
@@ -522,7 +535,7 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
         }),
       ),
     )
-    await initApp(
+    const out = await initApp(
       {
         ...byo,
         certificateArn: CERT_ARN,
@@ -531,6 +544,11 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
       () => {},
       work,
     )
+    // The ranges are not a lock of the origin: the result says so.
+    expect(out.checks.find((c) => c.id === "network.cidrs")).toMatchObject({
+      status: "warn",
+      detail: expect.stringContaining("do not prove"),
+    })
     // The load balancer has IPv4 addresses only.
     expect(appConfig().allowedCidrs).toEqual([
       "173.245.48.0/20",

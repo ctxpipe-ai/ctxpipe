@@ -80,7 +80,7 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     )
     .option(
       "--allowed-cidrs <list>",
-      "CIDRs that the load balancer admits, separated by commas; the word cloudflare gives the Cloudflare ranges (default: all)",
+      "IPv4 CIDRs that the load balancer admits, separated by commas; the word cloudflare gives the Cloudflare IPv4 ranges, which each Cloudflare account shares, so they do not prove that a request came through your zone (default: all)",
     )
     .option("--json", "Print one JSON result object on stdout", false)
     .action(async (opts: InitFlags & { json: boolean }) => {

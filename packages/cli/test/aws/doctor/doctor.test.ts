@@ -730,10 +730,14 @@ describe("ctxpipe aws doctor", () => {
     it("fails when another stack has its ctxpipe.local namespace in the VPC, and passes for its own", async () => {
       const vpc = world.vpcs.at(-1)
       if (!vpc) throw new Error("no VPC")
-      vpc.privateZones = ["ctxpipe.local", "corp.internal"]
+      vpc.privateZones = [
+        { name: "ctxpipe.local", namespace: "ns-0other" },
+        { name: "corp.internal" },
+      ]
       const other = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
       expect(other.status).toBe("fail")
       expect(other.fix?.say).toContain("Only one ctxpipe stack")
+      // The stack has a namespace, but in another VPC: the one here is of another stack.
       world.stack = {
         status: "UPDATE_COMPLETE",
         resources: [
@@ -745,7 +749,22 @@ describe("ctxpipe aws doctor", () => {
       }
       expect(
         (await check("network.vpc", { dir: appDir, vpcId: VPC_ID })).status,
+      ).toBe("fail")
+      vpc.privateZones[0] = { name: "ctxpipe.local", namespace: "ns-0abc" }
+      expect(
+        (await check("network.vpc", { dir: appDir, vpcId: VPC_ID })).status,
       ).toBe("pass")
+    })
+
+    it("fails when one private subnet has too few free addresses, though the others have many", async () => {
+      const subnet = world.vpcs
+        .at(-1)
+        ?.subnets.find((s) => s.id === "subnet-0b2")
+      if (!subnet) throw new Error("no subnet")
+      subnet.free = 4
+      const result = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("private subnet subnet-0b2 (it has 4)")
     })
 
     it("after init, fails when a subnet of ctxpipe.aws.json is gone from the VPC", async () => {

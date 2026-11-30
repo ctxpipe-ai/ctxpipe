@@ -28,8 +28,6 @@ export interface DeploymentNeeds {
   }[]
   ses: { senderDomain: string }
   monthlyCostUsd: { total: number }
-  /** Absent before `@ctxpipe/aws-cdk` 4.0.0. */
-  network?: { createsVpc: boolean }
 }
 
 /**

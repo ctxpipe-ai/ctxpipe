@@ -6,15 +6,7 @@
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
-import {
-  ACMClient,
-  DescribeCertificateCommand,
-  paginateListCertificates,
-} from "@aws-sdk/client-acm"
-import {
-  paginateListHostedZones,
-  Route53Client,
-} from "@aws-sdk/client-route-53"
+import { Route53Client } from "@aws-sdk/client-route-53"
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
 
 import {
@@ -28,8 +20,8 @@ import {
   writeAppConfig,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
+import { findCertificate, findHostedZone } from "./doctor/checks/dns.js"
 import { networkOfVpc } from "./doctor/checks/network.js"
-import { normalizeName } from "./doctor/settings.js"
 import {
   type CheckResult,
   type CommandOutput,
@@ -155,12 +147,16 @@ export async function initApp(
     )
   progress(`Region: ${region}. Finding the Route 53 hosted zone of ${domain}.`)
 
-  const zone = await findHostedZone(domain, profile)
+  // The credentials of the profile, as doctor uses them.
+  const aws = { region, credentials: fromNodeProviderChain({ profile }) }
+  const zone = await findHostedZone(domain, aws).catch((err: unknown) => ({
+    check: awsErrorCheck(err, profile, "dns.zone", "Route 53 ListHostedZones"),
+    found: undefined,
+  }))
   checks.push(zone.check)
   if (zone.check.status !== "pass" && zone.check.status !== "skip")
     return { checks }
 
-  const aws = { region, credentials: fromNodeProviderChain({ profile }) }
   let network: AwsAppConfig["network"]
   if (flags.vpcId) {
     progress(`Reading the VPC ${flags.vpcId} and its subnets.`)
@@ -220,6 +216,16 @@ export async function initApp(
       return { checks }
     }
     allowedCidrs = cidrs
+    if (cidrItems.includes("cloudflare"))
+      checks.push({
+        id: "network.cidrs",
+        status: "warn",
+        detail:
+          "The load balancer admits only the Cloudflare IPv4 ranges. Each Cloudflare account shares them, so they do not prove that a request came through your zone: a person with another Cloudflare zone can reach the load balancer without your Cloudflare Access or WAF.",
+        fix: {
+          say: "Keep the sign-in of ctxpipe on. Do not rely on Cloudflare Access as the only lock of the origin.",
+        },
+      })
   }
 
   progress(`Finding the newest stable ${constructPackage} on npm.`)
@@ -317,120 +323,6 @@ export async function initApp(
 // A POSIX shell word for a fix command that an agent runs.
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
-interface HostedZone {
-  id: string
-  name: string
-}
-
-// The public hosted zone whose name is the longest suffix of the domain.
-export async function findHostedZone(
-  domain: string,
-  profile: string | undefined,
-): Promise<{ check: CheckResult; found?: HostedZone }> {
-  // Route 53 is a global service; its API is in us-east-1. The credentials
-  // of the profile, as doctor uses them.
-  const client = new Route53Client({
-    region: "us-east-1",
-    credentials: fromNodeProviderChain({ profile }),
-  })
-  const zones: HostedZone[] = []
-  try {
-    for await (const page of paginateListHostedZones({ client }, {}))
-      for (const zone of page.HostedZones ?? [])
-        if (!zone.Config?.PrivateZone && zone.Id && zone.Name)
-          zones.push({
-            id: zone.Id.replace(/^\/hostedzone\//, ""),
-            name: zone.Name.toLowerCase().replace(/\.$/, ""),
-          })
-  } catch (err) {
-    return {
-      check: awsErrorCheck(
-        err,
-        profile,
-        "dns.zone",
-        "Route 53 ListHostedZones",
-      ),
-    }
-  }
-  const matches = zones
-    .filter((z) => domain === z.name || domain.endsWith(`.${z.name}`))
-    .sort((a, b) => b.name.length - a.name.length)
-  const best = matches[0]
-  if (!best)
-    return {
-      check: {
-        id: "dns.zone",
-        status: "skip",
-        detail: `External DNS: no public Route 53 hosted zone of this account holds ${domain}, so the DNS admin adds its records.`,
-      },
-    }
-  const twins = matches.filter((z) => z.name === best.name)
-  if (twins.length > 1)
-    return {
-      check: {
-        id: "dns.zone",
-        status: "fail",
-        detail: `More than one public hosted zone has the name ${best.name}: ${twins.map((z) => z.id).join(", ")}`,
-        fix: {
-          say: `Delete the public hosted zone ${best.name} that the registrar does not delegate to, then run init again.`,
-        },
-      },
-    }
-  return {
-    check: {
-      id: "dns.zone",
-      status: "pass",
-      detail: `The public hosted zone ${best.name} (${best.id}) holds ${domain}`,
-    },
-    found: best,
-  }
-}
-
-/** True when a name of a certificate covers the domain: the same name, or a wildcard of its parent. */
-export function covers(names: string[], domain: string): boolean {
-  const parent = domain.slice(domain.indexOf(".") + 1)
-  return names
-    .map((name) => normalizeName(name))
-    .some((name) => name === domain || name === `*.${parent}`)
-}
-
-/**
- * The ACM certificate of the region that covers the domain: an issued one
- * first, else one that waits for its validation record.
- */
-export async function findCertificate(
-  aws: {
-    region: string
-    credentials: ReturnType<typeof fromNodeProviderChain>
-  },
-  domain: string,
-): Promise<{ arn: string; status: string } | undefined> {
-  const client = new ACMClient(aws)
-  const found: { arn: string; status: string }[] = []
-  for await (const page of paginateListCertificates(
-    { client },
-    { CertificateStatuses: ["ISSUED", "PENDING_VALIDATION"] },
-  ))
-    for (const summary of page.CertificateSummaryList ?? []) {
-      if (!summary.CertificateArn || !summary.Status) continue
-      let names = [
-        summary.DomainName ?? "",
-        ...(summary.SubjectAlternativeNameSummaries ?? []),
-      ]
-      if (summary.HasAdditionalSubjectAlternativeNames) {
-        const { Certificate } = await client.send(
-          new DescribeCertificateCommand({
-            CertificateArn: summary.CertificateArn,
-          }),
-        )
-        names = Certificate?.SubjectAlternativeNames ?? names
-      }
-      if (covers(names, domain))
-        found.push({ arn: summary.CertificateArn, status: summary.Status })
-    }
-  return found.find((c) => c.status === "ISSUED") ?? found[0]
 }
 
 const credentialErrors = new Set([

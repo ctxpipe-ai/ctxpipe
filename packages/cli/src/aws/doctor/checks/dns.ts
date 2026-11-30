@@ -6,16 +6,18 @@ import {
   ACMClient,
   type CertificateDetail,
   DescribeCertificateCommand,
+  paginateListCertificates,
 } from "@aws-sdk/client-acm"
 import {
   GetHostedZoneCommand,
   ListResourceRecordSetsCommand,
+  paginateListHostedZones,
   Route53Client,
 } from "@aws-sdk/client-route-53"
 
-import { covers, findCertificate, findHostedZone } from "../../init.js"
 import type { CheckResult } from "../../result.js"
 import {
+  type AwsConfig,
   type DoctorContext,
   errorName,
   stackOwns,
@@ -67,10 +69,7 @@ export async function checkZone(
       },
     }
   if (!configuredId) {
-    const { check, found } = await findHostedZone(
-      domain,
-      context.settings.profile,
-    )
+    const { check, found } = await findHostedZone(domain, context.aws())
     return { result: check, zone: found }
   }
   const zone = await zoneOf(context, configuredId)
@@ -202,6 +201,102 @@ export async function checkRecord(
       say: `The domain ${domain} is in use already. Choose another domain name for ctxpipe, or remove the records at ${domain}.`,
     },
   }
+}
+
+/** The public hosted zone whose name is the longest suffix of the domain. */
+export async function findHostedZone(
+  domain: string,
+  aws: AwsConfig,
+): Promise<{ check: CheckResult; found?: Zone }> {
+  // Route 53 is a global service; its API is in us-east-1.
+  const client = new Route53Client({ ...aws, region: "us-east-1" })
+  const zones: Zone[] = []
+  for await (const page of paginateListHostedZones({ client }, {}))
+    for (const zone of page.HostedZones ?? [])
+      if (!zone.Config?.PrivateZone && zone.Id && zone.Name)
+        zones.push({
+          id: zone.Id.replace(/^\/hostedzone\//, ""),
+          name: normalizeName(zone.Name) ?? "",
+        })
+  const matches = zones
+    .filter((z) => domain === z.name || domain.endsWith(`.${z.name}`))
+    .sort((a, b) => b.name.length - a.name.length)
+  const best = matches[0]
+  if (!best)
+    return {
+      check: {
+        id: "dns.zone",
+        status: "skip",
+        detail: `External DNS: no public Route 53 hosted zone of this account holds ${domain}, so the DNS admin adds its records.`,
+      },
+    }
+  const twins = matches.filter((z) => z.name === best.name)
+  if (twins.length > 1)
+    return {
+      check: {
+        id: "dns.zone",
+        status: "fail",
+        detail: `More than one public hosted zone has the name ${best.name}: ${twins.map((z) => z.id).join(", ")}`,
+        fix: {
+          say: `Delete the public hosted zone ${best.name} that the registrar does not delegate to, then run init again.`,
+        },
+      },
+    }
+  return {
+    check: {
+      id: "dns.zone",
+      status: "pass",
+      detail: `The public hosted zone ${best.name} (${best.id}) holds ${domain}`,
+    },
+    found: best,
+  }
+}
+
+/** True when a name of a certificate covers the domain: the same name, or a wildcard of its parent. */
+function covers(names: string[], domain: string): boolean {
+  const parent = domain.slice(domain.indexOf(".") + 1)
+  return names
+    .map((name) => normalizeName(name))
+    .some((name) => name === domain || name === `*.${parent}`)
+}
+
+/**
+ * The ACM certificate of the region that covers the domain: an issued one
+ * first, else one that waits for its validation record.
+ */
+export async function findCertificate(
+  aws: AwsConfig,
+  domain: string,
+): Promise<{ arn: string; status: string } | undefined> {
+  const client = new ACMClient(aws)
+  const found: { arn: string; status: string }[] = []
+  for await (const page of paginateListCertificates(
+    { client },
+    {
+      CertificateStatuses: ["ISSUED", "PENDING_VALIDATION"],
+      // ACM lists only RSA_1024 and RSA_2048 keys by default. These are the
+      // key types that ACM issues, and a load balancer takes each of them.
+      Includes: { keyTypes: ["RSA_2048", "EC_prime256v1", "EC_secp384r1"] },
+    },
+  ))
+    for (const summary of page.CertificateSummaryList ?? []) {
+      if (!summary.CertificateArn || !summary.Status) continue
+      let names = [
+        summary.DomainName ?? "",
+        ...(summary.SubjectAlternativeNameSummaries ?? []),
+      ]
+      if (summary.HasAdditionalSubjectAlternativeNames) {
+        const { Certificate } = await client.send(
+          new DescribeCertificateCommand({
+            CertificateArn: summary.CertificateArn,
+          }),
+        )
+        names = Certificate?.SubjectAlternativeNames ?? names
+      }
+      if (covers(names, domain))
+        found.push({ arn: summary.CertificateArn, status: summary.Status })
+    }
+  return found.find((c) => c.status === "ISSUED") ?? found[0]
 }
 
 /** The validation record of a certificate, or undefined while ACM makes it. */

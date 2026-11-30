@@ -31,6 +31,7 @@ import {
   type KnownCause,
   knownCauses,
 } from "./deploy-failure.js"
+import { findCertificate } from "./doctor/checks/dns.js"
 import {
   createContext,
   type DoctorContext,
@@ -42,7 +43,6 @@ import {
 } from "./doctor/context.js"
 import { runDoctor } from "./doctor/index.js"
 import { resolveSettings } from "./doctor/settings.js"
-import { findCertificate } from "./init.js"
 import {
   type CheckResult,
   type CommandOutput,
@@ -360,8 +360,11 @@ function dnsRecordsOf(outputsFile: string, stackName: string): DnsRecord[] {
     /^(?:[A-Za-z0-9]*Outputs)?DnsRecords(?:[0-9A-F]{8})?$/.test(k),
   )
   if (!outputs || !key) return []
-  const records = JSON.parse(outputs[key] ?? "[]") as DnsRecord[]
-  return records.filter((r) => r.name && r.type && r.value)
+  const records: unknown = JSON.parse(outputs[key] ?? "[]")
+  if (!Array.isArray(records)) return []
+  return (records as Partial<DnsRecord>[]).filter(
+    (r): r is DnsRecord => !!(r?.name && r.type && r.value),
+  )
 }
 
 /** `cdk bootstrap` of the account and the region of the stack of the app. */
