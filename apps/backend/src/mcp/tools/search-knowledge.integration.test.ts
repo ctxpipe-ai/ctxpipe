@@ -312,7 +312,7 @@ describe("search_knowledge through the MCP client", () => {
     expect(none.structuredContent).toMatchObject({
       hits: [],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+        'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
     })
     // Jev does not answer, so the hits have the search order: no line.
     const found = await call({ workspaces: ["handbook"] })
@@ -345,7 +345,7 @@ describe("search_knowledge through the MCP client", () => {
       hits: [],
       skipped: [{ workspace: "handbook", reason: "not_ready" }],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
+        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
     })
     // An org with no Workspace.
     await withOrgDbContext(seed.orgId, (db) =>

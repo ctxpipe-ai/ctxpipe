@@ -636,33 +636,42 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       })
     })
 
-    it("reads a prefix as a unit path when the Workspace does not link that repository", async () => {
+    it("refuses a repository ref that the Workspace does not link, and names the linked repositories", async () => {
       const result = await call("read_file", {
         ref: `${handle("other-api")}:README.md`,
       })
-      expect(errorCode(result)).toBe("unknown_ref")
+      expect(errorCode(result)).toBe("repository_not_found")
+      expect(result.content?.[0]?.text).toContain(
+        `It links: ${handle("huge-api")}, ${handle("ledger")}, ${handle("payments-api")}, ${handle("unindexed")}.`,
+      )
       expect(captured).toEqual([])
     })
 
-    it("reads a repository file with no workspace, at org level, from the published checkout", async () => {
+    it("needs workspace for each read when the org has more than one Workspace", async () => {
+      // The org has more than one Workspace: the call does not guess, and
+      // the error names the valid values.
+      for (const ref of [
+        `${handle("other-api")}:README.md`,
+        "knowledge/runbooks/deploy.md",
+      ]) {
+        const result = await call("read_file", { workspace: undefined, ref })
+        expect(errorCode(result)).toBe("invalid_argument")
+        expect(result.content?.[0]?.text).toContain(
+          "This call needs workspace. Valid values: paging, payments, platform, sizes.",
+        )
+      }
+      expect(captured).toEqual([])
+    })
+
+    it("names the valid Workspaces for an unknown workspace", async () => {
       const result = await call("read_file", {
-        workspace: undefined,
-        ref: `${handle("other-api")}:README.md`,
+        workspace: "paymnts",
+        ref: "knowledge/runbooks/deploy.md",
       })
-      expect(result.isError).toBeFalsy()
-      expect(result.structuredContent).toMatchObject({
-        ref: `${handle("other-api")}:README.md`,
-        served: { branch: "main", sha: sha2 },
-        content: "# other",
-      })
-      expect(
-        errorCode(
-          await call("read_file", {
-            workspace: undefined,
-            ref: "knowledge/runbooks/deploy.md",
-          }),
-        ),
-      ).toBe("invalid_argument")
+      expect(errorCode(result)).toBe("workspace_not_found")
+      expect(result.content?.[0]?.text).toContain(
+        "Valid values: paging, payments, platform, sizes.",
+      )
     })
 
     it("sends the served SHA to the repository read", async () => {
@@ -1159,18 +1168,22 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       },
     )
 
-    it("gives unknown_ref for a folder that does not exist", async () => {
-      expect(
-        errorCode(await call("list_files", { path: "nothing-here" })),
-      ).toBe("unknown_ref")
-      expect(
-        errorCode(
-          await call("list_files", {
-            repository: handle("payments-api"),
-            path: "nothing-here",
-          }),
-        ),
-      ).toBe("unknown_ref")
+    it("gives unknown_ref for a folder that does not exist, and names the repository argument for a Workspace folder", async () => {
+      const text = (result: ToolResult) =>
+        (result._meta?.[TOOL_ERROR_META_KEY] as { message?: string })?.message
+      const unit = await call("list_files", { path: "nothing-here" })
+      expect(errorCode(unit)).toBe("unknown_ref")
+      expect(text(unit)).toContain(
+        'No folder "nothing-here" in the Workspace repository (knowledge units). For a folder of a linked repository, send repository.',
+      )
+      const linked = await call("list_files", {
+        repository: handle("payments-api"),
+        path: "nothing-here",
+      })
+      expect(errorCode(linked)).toBe("unknown_ref")
+      expect(text(linked)).toContain(
+        'No folder "nothing-here". Call list_files without path',
+      )
     })
 
     it("never lists a unit of another org", async () => {

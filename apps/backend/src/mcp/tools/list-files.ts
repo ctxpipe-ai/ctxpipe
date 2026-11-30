@@ -14,7 +14,7 @@ import { log } from "../../observability/logger.js"
 import { fitPage } from "../framework/budget.js"
 import {
   requireServed,
-  resolveCallWorkspace,
+  resolveCallWorkspaceOrOnly,
 } from "../framework/call-workspace.js"
 import { decodeCursor, encodeCursor } from "../framework/cursor.js"
 import {
@@ -56,10 +56,18 @@ function depthPattern(depth: number): string {
   return levels.length === 1 ? "*" : `{${levels.join(",")}}`
 }
 
-function folderNotFound(path: string): McpToolError {
+function folderNotFound(
+  path: string,
+  repository: string | undefined,
+): McpToolError {
+  // Without repository, the agent often names a folder of a linked repository.
+  const where =
+    repository === undefined
+      ? " in the Workspace repository (knowledge units). For a folder of a linked repository, send repository."
+      : "."
   return new McpToolError(
     "unknown_ref",
-    `No folder "${path}". Call list_files without path to see the top level.`,
+    `No folder "${path}"${where} Call list_files without path to see the top level.`,
   )
 }
 
@@ -110,7 +118,11 @@ export const listFilesTool = defineMcpReadTool({
   ].join(" "),
   org: "required",
   inputShape: {
-    workspace: workspaceArgument,
+    workspace: workspaceArgument
+      .optional()
+      .describe(
+        "Workspace slug from list_workspaces. Omit it when the org has only one Workspace.",
+      ),
     branch: branchArgument.describe(
       "For the Workspace repository: a branch of it. Default: the default branch. A branch can be listed after a commit on it is projected.",
     ),
@@ -196,7 +208,7 @@ export const listFilesTool = defineMcpReadTool({
         : input.repository === undefined
           ? checkPath(trimmed, input.path ?? "")
           : checkRepositoryPath(trimmed, input.path ?? "")
-    const workspace = await resolveCallWorkspace(org, input.workspace)
+    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     const workspaceServed = requireServed(workspace)
 
     let handle: string | null = null
@@ -260,7 +272,7 @@ export const listFilesTool = defineMcpReadTool({
         )
       } catch (error) {
         if (error instanceof CodesearchCheckoutError && error.status === 404) {
-          throw folderNotFound(folder)
+          throw folderNotFound(folder, input.repository)
         }
         log.warn({
           step: "mcp.list_files.codesearch_failed",
@@ -273,7 +285,7 @@ export const listFilesTool = defineMcpReadTool({
       }
     }
     if (entries.length === 0 && folder !== "")
-      throw withNotices(folderNotFound(folder), notices)
+      throw withNotices(folderNotFound(folder, input.repository), notices)
     if (input.glob) {
       const match = new RegExp(pathGlobRegex(input.glob))
       const prefix = folder ? `${folder}/` : ""

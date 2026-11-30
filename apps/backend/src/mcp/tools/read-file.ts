@@ -9,10 +9,9 @@ import { log } from "../../observability/logger.js"
 import { fitPage, measureResult, truncateText } from "../framework/budget.js"
 import {
   type CallWorkspace,
-  loadOrgRepositoryHandles,
   loadWorkspaceHandles,
   requireServed,
-  resolveCallWorkspace,
+  resolveCallWorkspaceOrOnly,
 } from "../framework/call-workspace.js"
 import {
   type KnowledgeNotice,
@@ -190,7 +189,7 @@ export const readFileInputShape = {
   workspace: workspaceArgument
     .optional()
     .describe(
-      "Workspace slug from list_workspaces. Needed for a unit path. For <handle>:<path> it limits the read to repositories this Workspace links.",
+      "Workspace slug from list_workspaces. Omit it when the org has only one Workspace. A <handle>:<path> ref must name a repository that this Workspace links.",
     ),
   ref: z.string().min(1).max(1_024).describe("Unit path or <handle>:<path>."),
   branch: branchArgument.describe(
@@ -246,21 +245,17 @@ export async function readFileByRef(
       "endLine must not be before startLine.",
     )
   }
-  const workspace = input.workspace
-    ? await resolveCallWorkspace(org, input.workspace)
-    : undefined
-  let ref: ReturnType<typeof parseRef>
-  if (workspace) {
-    const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
-    ref = parseRef(input.ref, handles, linked)
-  } else {
-    ref = parseRef(input.ref, await loadOrgRepositoryHandles(org))
-    if (ref.kind === "unit") {
-      throw new McpToolError(
-        "invalid_argument",
-        "A knowledge unit ref needs workspace. Name the Workspace, or read a repository file as <handle>:<path>.",
-      )
-    }
+  // Each read has a Workspace. With no workspace, it is the only Workspace
+  // of the org.
+  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
+  const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
+  const ref = parseRef(input.ref, handles)
+  if (ref.kind === "file" && !linked.has(ref.handle)) {
+    const names = [...linked].sort()
+    throw new McpToolError(
+      "repository_not_found",
+      `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${names.join(", ")}.` : "It links no repository."}`,
+    )
   }
   let text: string | null
   let frontMatter: FrontMatter | undefined
@@ -269,7 +264,6 @@ export async function readFileByRef(
   // The main-era knowledge that the plane does not serve (CTX-1715).
   let notices: KnowledgeNotice[] = []
   if (ref.kind === "unit") {
-    if (!workspace) throw new Error("A unit ref has a Workspace")
     const workspaceServed = requireServed(workspace)
     const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
     notices = legacyKnowledgeNotices([workspace])
@@ -370,7 +364,7 @@ export const readFileTool = defineMcpReadTool({
   title: "Read file",
   description: [
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
-    "A unit ref is its path (knowledge/services/api.md) and needs workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
+    "Each read needs workspace when the org has more than one Workspace. A unit ref is its path (knowledge/services/api.md). A repository file ref is <handle>:<path> (example/api:src/index.ts) of a repository that the Workspace links.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
     "Line numbers are file lines. A unit gives its front matter (kind, title, claims) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
