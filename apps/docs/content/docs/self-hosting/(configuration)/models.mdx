@@ -27,7 +27,7 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
 </Callout>
 
 <Callout type="warn" title="Bedrock embeddings (Cohere only)">
-  When `MODEL_PROVIDER=bedrock`, embeddings use the native Bedrock Runtime API. Only **Cohere** embed models work. Other Bedrock embedding models do not work yet. On AWS CDK, the default is `cohere.embed-v4:0` when you do not set `models.embedding`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
+  When `MODEL_PROVIDER=bedrock`, embeddings use the native Bedrock Runtime API. Only **Cohere** embed models work. Other Bedrock embedding models do not work yet. On AWS CDK, when you do not set `models.embedding`, the default is Cohere Embed v4 through the inference profile of the geography in a US or EU Region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
 </Callout>
 
 ## The knowledge store
@@ -48,7 +48,7 @@ You cannot change the embedding model of the knowledge store:
 provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
 model of your model provider. It must take image input and a JSON schema.
 
-On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
+On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves. The AWS CDK construct sets `MODEL_VISION_NAME` itself: in a US or EU Region, its default is Amazon Nova 2 Lite through the profile of the geography (`us.amazon.nova-2-lite-v1:0`, `eu.amazon.nova-2-lite-v1:0`), because a new AWS account can call it.
 
 On Bedrock in the US and the EU, the knowledge store embeds with Cohere
 Embed v4, with up to 96 texts in each call. It uses the inference profile of

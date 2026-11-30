@@ -13,8 +13,37 @@ export interface CtxPipeModelTiers {
   readonly embedding?: string
   /**
    * The model that reads the images of the knowledge plane
-   * (`MODEL_VISION_NAME`). Omit it for GPT-6.1 Terra of the model provider;
-   * on Bedrock, the geographic inference profile of the Region.
+   * (`MODEL_VISION_NAME`). Omit it for GPT-6.1 Terra of the model provider.
+   * On Bedrock, see `CtxPipeBedrockModelTiers.vision`.
+   */
+  readonly vision?: string
+}
+
+/**
+ * Per-tier Bedrock model IDs. Each one is optional. The defaults are models
+ * that a new AWS account can call. A blank value is the default.
+ */
+export interface CtxPipeBedrockModelTiers {
+  /** Default: `openai.gpt-oss-120b-1:0`. */
+  readonly fast?: string
+  /** Default: `fast`. */
+  readonly medium?: string
+  /** Default: `medium`. */
+  readonly high?: string
+  /**
+   * The embedding model of the model proxy (`MODEL_EMBEDDING_NAME`); Cohere
+   * models only. Default: Cohere Embed v4 through the inference profile of
+   * the geography in a US or EU Region (`us.cohere.embed-v4:0`,
+   * `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`.
+   */
+  readonly embedding?: string
+  /**
+   * The model that reads the images of the knowledge plane
+   * (`MODEL_VISION_NAME`). Default: Amazon Nova 2 Lite through the inference
+   * profile of the geography in a US or EU Region
+   * (`us.amazon.nova-2-lite-v1:0`), else GPT-6.1 Terra through the
+   * geographic inference profile of the Region. A stack with no concrete
+   * Region sets no value, and the backend picks the model at start.
    */
   readonly vision?: string
 }
@@ -48,9 +77,10 @@ export interface CtxPipeBedrockModelProviderProps {
    */
   readonly region?: string
   /**
-   * Tier model IDs (`fast` required; medium/high/embedding optional).
+   * Tier model IDs. Omit them to use the defaults of
+   * `CtxPipeBedrockModelTiers`.
    */
-  readonly models: CtxPipeModelTiers
+  readonly models?: CtxPipeBedrockModelTiers
 }
 
 /**

@@ -17,7 +17,10 @@ import {
   OpenAIChatCompletionsTextAdapter,
 } from "@tanstack/ai-openai"
 
-import { bedrockGeography } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
+  bedrockGeography,
+  bedrockPlaneEmbeddingModel,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 import { gatewayCost } from "../../observability/gatewayCost.js"
 import { openRouterSettings } from "./modelProvider.js"
 import { defaultVisionModels } from "./modelTierSpecs.js"
@@ -95,14 +98,14 @@ export function planeEmbeddingOverrides(
 ): EmbeddingOverrides {
   if (route?.kind === "openai") return { model: "text-embedding-3-large" }
   if (route?.kind !== "bedrock") return {}
-  const geography = bedrockGeography(route.region)
-  return geography === "us" || geography === "eu"
-    ? {
-        model: `${geography}.cohere.embed-v4:0`,
-        maxBatchInputs: COHERE_EMBED_V4_MAX_TEXTS,
-        paced: true,
-      }
-    : { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 1, paced: true }
+  const model = bedrockPlaneEmbeddingModel(route.region)
+  return {
+    model,
+    maxBatchInputs: model.includes("cohere.embed-v4")
+      ? COHERE_EMBED_V4_MAX_TEXTS
+      : 1,
+    paced: true,
+  }
 }
 
 /**

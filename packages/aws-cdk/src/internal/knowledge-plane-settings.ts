@@ -37,6 +37,21 @@ export function bedrockGeography(region: string): string | undefined {
 }
 
 /**
+ * The Bedrock embedding model of the knowledge plane in `region`. In a US or
+ * EU Region, it is Cohere Embed v4 through the inference profile of the
+ * geography, which can process the text in another Region of the same
+ * geography. In another Region, it is Titan Text Embeddings V2 in the
+ * Region: Bedrock has no other geographic profile of Cohere Embed v4, and
+ * its global profile can process the text in any commercial Region.
+ */
+export function bedrockPlaneEmbeddingModel(region: string): string {
+  const geography = bedrockGeography(region)
+  return geography === "us" || geography === "eu"
+    ? `${geography}.cohere.embed-v4:0`
+    : "amazon.titan-embed-text-v2:0"
+}
+
+/**
  * The first reason why these settings cannot serve the knowledge plane, or
  * undefined when they can:
  * - `unsupported-provider`: a `MODEL_PROVIDER` with no plane models

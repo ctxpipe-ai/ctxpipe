@@ -37,25 +37,27 @@ new CtxPipe(stack, "CtxPipe", {
   modelProvider: {
     kind: "bedrock",
     region: "us-east-1", // optional; defaults to stack region
+    // optional; omit `models` to use the defaults below
     models: {
       fast: "openai.gpt-oss-120b-1:0?reasoning.effort=low",
       medium: "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
       high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
-      embedding: "cohere.embed-v4:0", // optional; this is the default when omitted
     },
   },
 });
 ```
 
+Each Bedrock model is optional. The defaults are models that a new AWS account can call: the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0` (the inference profile of the geography; `cohere.embed-v4:0` in another region), and the image model `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0` (GPT-6.1 Terra through the geographic inference profile in another region).
+
 Before deploy, enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for the target region (model access / one-time enablement). Use model IDs your account can invoke; mismatches fail at runtime, not at `cdk deploy`.
 
 **Workspace chat on Bedrock:** see [Workspace chat on Bedrock](https://docs.ctxpipe.ai/docs/self-hosting/models) for the models that each tier can use.
 
-**Embeddings on Bedrock (model proxy):** `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store uses Cohere Embed v4 on Bedrock in a US or EU stack region, through the inference profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). In another region, it uses Titan Text Embeddings V2 in the region, so the text stays in the region. The model proxy only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
+**Embeddings on Bedrock (model proxy):** `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store uses Cohere Embed v4 on Bedrock in a US or EU stack region, through the inference profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). In another region, it uses Titan Text Embeddings V2 in the region, so the text stays in the region. The model proxy only supports **Cohere** embed models on Bedrock (Cohere request/response format). Default when `models.embedding` is omitted: Cohere Embed v4 through the inference profile of the geography in a US or EU region, else `cohere.embed-v4:0`. The CDK construct validates this at synth/deploy time and rejects non-Cohere `models.embedding` values (for example chat model IDs or Titan IDs).
 
 ### Decision model (knowledge plane)
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The image model is GPT-6.1 Terra through the geographic inference profile of the region (for example `us.openai.gpt-6.1-terra`), which can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
@@ -71,6 +73,20 @@ new CtxPipe(stack, "CtxPipe", {
 
 The construct keeps the key in its own Secrets Manager secret (`DecisionModelSecret`). It gives the backend and the worker `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY`.
 
+## Deployment needs
+
+`deploymentNeeds(props, { region, hostedZoneName })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size. `ctxpipe aws doctor` uses it for its checks.
+
+```ts
+import { deploymentNeeds } from "@ctxpipe/aws-cdk";
+
+const needs = deploymentNeeds(props, { region: "us-east-1", hostedZoneName: "example.com" });
+needs.models.bedrockModelIds; // ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
+needs.monthlyCostUsd.total; // 285 for `small`
+```
+
+The cost is for an idle stack in us-east-1 at on-demand prices. It does not include model calls, data transfer, or storage that grows with use.
+
 ## Model provider
 
 `modelProvider` is a discriminated union:
@@ -79,7 +95,7 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 | `kind`                                      | Auth at runtime                                | Required fields                    |
 | ------------------------------------------- | ---------------------------------------------- | ---------------------------------- |
 | `openai-like` (default when `kind` omitted) | `MODEL_PROVIDER_API_KEY` in Secrets Manager    | `baseUrl`, `apiKey`, `models.fast` |
-| `bedrock`                                   | ECS task role → native Bedrock Runtime (SigV4) | `models.fast`                      |
+| `bedrock`                                   | ECS task role → native Bedrock Runtime (SigV4) | none                               |
 
 
 
@@ -91,10 +107,11 @@ Configure all tiers under `models` (same shape for openai-like and bedrock). Omi
 
 | CDK field          | Injected env var       | Role                                              |
 | ------------------ | ---------------------- | ------------------------------------------------- |
-| `models.fast`      | `MODEL_FAST_NAME`      | Fast tier (required)                              |
+| `models.fast`      | `MODEL_FAST_NAME`      | Fast tier (required for openai-like; bedrock default: `openai.gpt-oss-120b-1:0`) |
 | `models.medium`    | `MODEL_MEDIUM_NAME`    | Medium tier                                       |
 | `models.high`      | `MODEL_HIGH_NAME`      | High tier                                         |
-| `models.embedding` | `MODEL_EMBEDDING_NAME` | Embeddings (bedrock default: `cohere.embed-v4:0`; Cohere models only) |
+| `models.embedding` | `MODEL_EMBEDDING_NAME` | Embeddings (bedrock default: `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`, else `cohere.embed-v4:0`; Cohere models only) |
+| `models.vision`    | `MODEL_VISION_NAME`    | Image model of the knowledge plane (bedrock default: `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`) |
 
 ### Migrating from older `@ctxpipe/aws-cdk` versions
 

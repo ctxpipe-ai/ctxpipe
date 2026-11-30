@@ -34,9 +34,9 @@ import { PINNED_SERVICE_IMAGE_TAG } from "./pinned-service-image-tag"
 import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 const DEFAULT_BACKUP_RETENTION_DAYS = 7
-const DEFAULT_SIZE: CtxPipeSize = "small"
+export const DEFAULT_SIZE: CtxPipeSize = "small"
 
-const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
+export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
   small: {
     size: "small",
     network: {
@@ -315,12 +315,11 @@ export class CtxPipe extends Construct {
     customDomain: ResolvedCtxPipeCustomDomainProps,
     sizeProfile: CtxPipeSizeProfile,
   ): CtxPipeResolvedDefaults {
-    const normalizedZoneName = customDomain.hostedZoneName.replace(/\.$/, "")
     return {
       databaseName: "ctxpipe",
       backupRetentionDays: sizeProfile.backupRetentionDays,
       defaultImageTag: PINNED_SERVICE_IMAGE_TAG,
-      emailFromAddress: `ctxpipe-noreply@${normalizedZoneName}`,
+      emailFromAddress: emailFromAddress(customDomain.hostedZoneName),
     }
   }
 
@@ -475,6 +474,11 @@ export class CtxPipe extends Construct {
       ? hostedZoneId
       : `/hostedzone/${hostedZoneId}`
   }
+}
+
+/** The SES sender of the stack: an address in its hosted zone. */
+export function emailFromAddress(hostedZoneName: string): string {
+  return `ctxpipe-noreply@${hostedZoneName.replace(/\.$/, "")}`
 }
 
 /**
