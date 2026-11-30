@@ -471,7 +471,7 @@ MCP auth:
   capture
     .command("summary")
     .description(
-      "Print unsummarized memory candidates as JSON for the host stop hook (does not write durable Markdown).",
+      "Print the open memory candidates for a review (does not write durable Markdown).",
     )
     .action(async () => {
       await runMemoryCaptureSummary()
@@ -480,7 +480,7 @@ MCP auth:
   capture
     .command("finalize")
     .description(
-      "Observe stdin JSON then print a candidate summary (serialized Stop hook for Claude).",
+      "Stop hook: observe stdin JSON, then print {} so that the turn ends.",
     )
     .requiredOption(
       "--host <name>",
@@ -495,7 +495,7 @@ MCP auth:
   capture
     .command("promote")
     .description(
-      "Mark candidate ids as promoted into durable Markdown (pending/surfaced → promoted).",
+      "Mark candidate ids as promoted into durable Markdown (open → promoted).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {
@@ -505,7 +505,7 @@ MCP auth:
   capture
     .command("dismiss")
     .description(
-      "Mark candidate ids as dismissed without promoting (pending/surfaced → dismissed).",
+      "Mark candidate ids as dismissed without promoting (open → dismissed).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {

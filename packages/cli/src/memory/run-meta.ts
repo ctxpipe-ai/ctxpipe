@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
+import { openCandidates } from "./capture.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
@@ -66,6 +67,8 @@ type StatusSnapshot = {
   legacyRecords: Record<string, number>
   /** null outside a git repository. */
   uncommitted: UncommittedMemory | null
+  /** Candidates in the inbox that are not promoted or dismissed yet. */
+  openCandidates: number
   mode: "markdown-only"
 }
 
@@ -81,6 +84,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     eventsDirExists: existsSync(join(memoryRoot, "events")),
     legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
+    openCandidates: openCandidates(cwd).candidates.length,
     mode: "markdown-only",
   }
 }
@@ -116,6 +120,14 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     },
     layoutCheck(status.legacyRecords),
     uncommittedCheck(status.uncommitted),
+    {
+      name: "candidates",
+      status: status.openCandidates === 0 ? "ok" : "warn",
+      detail:
+        status.openCandidates === 0
+          ? "no open candidates"
+          : `${status.openCandidates} open — review with \`npx ctxpipe memory capture summary\``,
+    },
   ]
 }
 
@@ -166,6 +178,7 @@ function formatStatusText(state: StatusSnapshot): string {
           ? "none"
           : `${state.uncommitted.files.join(", ")} on ${state.uncommitted.branch}`
     }`,
+    `candidates:     ${state.openCandidates} open`,
   ].join("\n")
 }
 
