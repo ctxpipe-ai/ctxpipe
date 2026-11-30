@@ -91,7 +91,13 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 
 ### 5. The pin
 
-- `apps/codesearch/release-assets.txt` pins the pyrefly GitHub release archives for linux x86_64 and arm64 (glibc builds) by URL and SHA-256. The codesearch image extracts the binary, as for scip-go. The first pin is 1.5.0.
+- `apps/codesearch/release-assets.txt` pins the pyrefly GitHub release archives for linux x86_64 and arm64 (glibc builds) by URL and SHA-256. The codesearch image extracts the binary, as for scip-go. The first pin is 1.5.0 (release published 2026-11-19; the assets have the same date):
+
+  | Asset | SHA-256 |
+  | --- | --- |
+  | `https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-x86_64.tar.gz` | `9ed9fe93a035c94aaf0934ec4246955b340d13031b01731b4d30091a19a5138c` |
+  | `https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-arm64.tar.gz` | `352e46f708963b23545a009a23c2f4e471e14f8d1bf08c0900e1e08b346893b5` |
+
 - A pyrefly release must be on GitHub for at least 7 days before the pin moves to it. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`. A policy check in PR CI enforces it, as `check-cargo-lock-age.mjs` does for crates: for each release URL of an outside project that a pull request adds to `release-assets.txt`, it reads the GitHub release and the entry of the pinned asset. It fails when the release (`published_at`) or the asset (`updated_at`) is less than 7 days old, because a release asset can be replaced after the release. It also fails when it cannot find the asset. The releases of this repository (`codesearch-indexers-*`) are exempt, because the reviewed code of `main` makes them.
 - A pin change is one pull request. It must carry a pass of the accuracy harness (decision 6) for the new version.
 
@@ -100,6 +106,7 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 The harness is in the repository, and it runs on the host through `factory`, not in PR CI, because it needs large checkouts and Node. A `factory` check runs it when the pin of pyrefly in `release-assets.txt` changes, so the merge gate has its pass.
 
 - **Repositories.** Public Python repositories at fixed commits: zulip (`f6470bb378888dc5f274aafd426ee79880550dc5`), django, and more from the gortex set. The list is in the harness.
+- **The candidate binary is untrusted.** The harness runs on an agent host. Before it runs a candidate pyrefly, it does the age check of decision 5 (the release and the asset are at least 7 days old) and checks the SHA-256 of the download against the line of the candidate in `release-assets.txt`. It refuses to run the binary when a check fails.
 - **Runs.** For each repository: scip-python 0.6.8 (the oracle, with a 16,000 MB heap; its output can come from a cache keyed by the repository commit), the pinned pyrefly and the candidate pyrefly, each with the command line of decision 2.
 - **Diff.** The `scip_diff` binary of ADR-077, moved from `packages/scip-tsrs` to its own crate `packages/scip-diff` so that both harnesses use one copy, with two options for Python: the columns change to characters with the source text (scip-python writes UTF-16 columns, pyrefly UTF-32), and the fallback locals have their own count.
 - **Report.** For each repository and each version: the same, different, missing and extra shares, named and all, for definitions and references; the classes of differences; the peak RSS and the wall time. The report also compares the candidate with the pinned version.
