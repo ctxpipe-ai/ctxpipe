@@ -686,6 +686,170 @@ describe("read_file and list_files on the knowledge plane", () => {
       })
     })
 
+    describe("the links of a unit", () => {
+      const issue = (number: number) =>
+        `github/issues/acme/app/${number}--${number}.md`
+      const TARGET = issue(10)
+      /** Two units with the same long body: one with links, one without. */
+      const LONG = issue(30)
+      const PLAIN_LONG = issue(31)
+      const longBody = Array.from(
+        { length: 600 },
+        (_, index) => `Line ${index}: the upload widget keeps the old picture.`,
+      ).join("\n")
+      const issueFile = (body: string) =>
+        `---\nsource: github\ntype: issue\n---\n# Issue\n\n${body}\n`
+      const docKey = (path: string) =>
+        servingIdForKnowledgePath(workspaceId, path)
+      const document = (
+        path: string,
+        day: number,
+        title = `Issue ${path}`,
+      ) => ({
+        docKey: docKey(path),
+        kind: "Issue",
+        title,
+        path,
+        sourceType: "other",
+        source: "",
+        summary: "",
+        mime: "",
+        updatedAt: new Date(Date.UTC(2026, 9, day)),
+        observedAt,
+      })
+      const linkTo = (
+        path: string,
+        predicate = "LINKS_TO",
+        confidence = 1,
+      ) => ({
+        srcChunk: 0,
+        predicate,
+        dstDoc: docKey(path),
+        confidence,
+        validFrom: null,
+        validTo: null,
+        source: "github",
+        altText: "",
+        observedAt,
+      })
+
+      beforeAll(async () => {
+        await git("checkout", "-q", "-b", "links", servedSha)
+        const linksSha = await commit({
+          [TARGET]: issueFile("The checkout button fails.\n\nSee #9."),
+          [LONG]: issueFile(longBody),
+          [PLAIN_LONG]: issueFile(longBody),
+        })
+        await git("checkout", "-q", "main")
+        const writer = createKnowledgeStore(knowledgeUrl)
+        try {
+          await writePlaneDocuments(
+            writer,
+            { orgId: seed.orgId, workspaceId },
+            [
+              {
+                document: document(TARGET, 1),
+                chunks: [],
+                // One link to a unit, and one to a unit that the view does
+                // not have.
+                relations: [linkTo(issue(9)), linkTo(issue(404))],
+              },
+              { document: document(issue(9), 2), chunks: [], relations: [] },
+              // Eleven later issues link to the target. The newest also
+              // mentions it: it comes one time, with its strongest relation.
+              ...Array.from({ length: 11 }, (_, index) => ({
+                document: document(issue(11 + index), 3 + index),
+                chunks: [],
+                relations:
+                  index === 10
+                    ? [linkTo(TARGET, "MENTIONS", 0.5), linkTo(TARGET)]
+                    : [linkTo(TARGET)],
+              })),
+              { document: document(LONG, 1), chunks: [], relations: [] },
+              { document: document(PLAIN_LONG, 1), chunks: [], relations: [] },
+              // Ten issues with long titles link to the long unit.
+              ...Array.from({ length: 10 }, (_, index) => ({
+                document: document(
+                  issue(40 + index),
+                  2,
+                  `A follow-up issue with a long title about the picture widget ${"x".repeat(120)} ${index}`,
+                ),
+                chunks: [],
+                relations: [linkTo(LONG)],
+              })),
+            ],
+            { branch: "links" },
+          )
+        } finally {
+          await writer.close()
+        }
+        const head = { orgId: seed.orgId, workspaceId, branch: "links" }
+        await beginKnowledgeRun({ ...head, isDefault: false })
+        await completeKnowledgeRun({
+          ...head,
+          tip: linksSha,
+          treeVersion: 1,
+          baseBranch: "main",
+          projectionVersion: "test",
+          failedCount: 0,
+          caseDuplicateRows: 0,
+          caseDuplicates: 0,
+        })
+      })
+
+      it("read_file gives the units that a unit links to and that link to it, newest first, at most 10 each, on the first page only", async () => {
+        const read = structured(
+          await readFile({ ref: TARGET, branch: "links" }),
+        )
+        expect(read.linksTo).toEqual([
+          {
+            ref: issue(9),
+            predicate: "LINKS_TO",
+            kind: "Issue",
+            title: `Issue ${issue(9)}`,
+          },
+        ])
+        const linkedFrom = read.linkedFrom as { ref: string }[]
+        expect(linkedFrom.map((link) => link.ref)).toEqual(
+          Array.from({ length: 10 }, (_, index) => issue(21 - index)),
+        )
+        expect(linkedFrom[0]).toEqual({
+          ref: issue(21),
+          predicate: "LINKS_TO",
+          kind: "Issue",
+          title: `Issue ${issue(21)}`,
+        })
+
+        // A later page does not repeat them.
+        const later = structured(
+          await readFile({
+            ref: TARGET,
+            branch: "links",
+            startLine: (read.startLine as number) + 1,
+          }),
+        )
+        expect(later).not.toHaveProperty("linksTo")
+        expect(later).not.toHaveProperty("linkedFrom")
+      })
+
+      it("read_file fits the links in the budget that a full first page leaves", async () => {
+        const linked = await readFile({ ref: LONG, branch: "links" })
+        const plain = await readFile({ ref: PLAIN_LONG, branch: "links" })
+        expect(linked.isError).toBeFalsy()
+        expect(plain.isError).toBeFalsy()
+        // The budget cut the page. The links do not take its lines.
+        expect(structured(plain).nextStartLine).not.toBeNull()
+        expect(structured(linked).content).toBe(structured(plain).content)
+        expect(structured(linked).nextStartLine).toBe(
+          structured(plain).nextStartLine,
+        )
+        const linkedFrom = structured(linked).linkedFrom as
+          | unknown[]
+          | undefined
+        expect(linkedFrom?.length ?? 0).toBeLessThan(10)
+      })
+    })
+
     it("both tools give the output shape of the old stack", async () => {
       const plane = {
         read: structured(await readFile({ ref: CHECKOUT })),

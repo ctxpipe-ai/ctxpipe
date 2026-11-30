@@ -15,7 +15,11 @@ import {
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { chunkKnowledgeBody } from "../../domain/workspaces/knowledge-chunks.js"
 import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
-import { readPlaneUnit } from "../../knowledge-reader/plane-files.js"
+import {
+  readPlaneUnit,
+  readPlaneUnitLinks,
+  type UnitLink,
+} from "../../knowledge-reader/plane-files.js"
 import type { KnowledgeHead } from "../../models/knowledge-state.js"
 import { activeProjectionSha } from "../../models/workspaces.js"
 import { log } from "../../observability/logger.js"
@@ -305,6 +309,13 @@ export const readFileInputShape = {
   excludeRepositories: excludeRepositoriesSchema.optional(),
 }
 
+const unitLinkSchema = z.object({
+  ref: z.string(),
+  predicate: z.string(),
+  kind: z.string().nullable(),
+  title: z.string().nullable(),
+})
+
 const readFileOutputSchema = z.object({
   ref: z.string(),
   served: servedSchema,
@@ -324,7 +335,56 @@ const readFileOutputSchema = z.object({
     .nullable()
     .describe("Send as startLine to read on. Null at the end of the range."),
   truncated: z.boolean().describe("A line was cut at the size limit."),
+  linksTo: z
+    .array(unitLinkSchema)
+    .optional()
+    .describe(
+      "Units that this unit links to, newest first. Only on the page that starts at the body.",
+    ),
+  linkedFrom: z
+    .array(unitLinkSchema)
+    .optional()
+    .describe(
+      "Units that link to this unit, such as later issues and pull requests that name it, newest first. Read them for follow-ups and later decisions. Only on the page that starts at the body.",
+    ),
 })
+
+/** Units that `linksTo` and `linkedFrom` each show at most. */
+const MAX_LINKS = 10
+
+/**
+ * The links of the unit at `path` on the knowledge plane, cut to the limits
+ * of one read. A failed read of the links gives no links and does not fail
+ * the read of the file.
+ */
+async function linksOf(
+  org: CallOrg,
+  workspace: CallWorkspace,
+  head: KnowledgeHead,
+  path: string,
+): Promise<{ out: UnitLink[]; in: UnitLink[] } | undefined> {
+  try {
+    const links = await readPlaneUnitLinks({
+      orgId: org.id,
+      workspaceId: workspace.id,
+      head,
+      path,
+      limit: MAX_LINKS,
+    })
+    const cut = (link: UnitLink) => ({
+      ...link,
+      title: link.title && truncateText(link.title, MAX_FRONT_MATTER_TEXT),
+    })
+    return { out: links.out.map(cut), in: links.in.map(cut) }
+  } catch (error) {
+    log.warn({
+      step: "mcp.read_file.links_failed",
+      workspaceId: workspace.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
+}
 
 type ReadFileInput = z.infer<z.ZodObject<typeof readFileInputShape>>
 type ReadFileOutput = z.infer<typeof readFileOutputSchema>
@@ -368,6 +428,10 @@ export async function readFileByRef(
   let served: z.infer<typeof servedSchema>
   // The main-era knowledge that the plane does not serve (CTX-1715).
   let notices: KnowledgeNotice[] = []
+  // The links of a unit on the plane come with the page that starts at the
+  // body.
+  let links: Promise<{ out: UnitLink[]; in: UnitLink[] } | undefined> =
+    Promise.resolve(undefined)
   if (ref.kind === "unit") {
     if (!workspace) throw new Error("A unit ref has a Workspace")
     const workspaceServed = requireServed(workspace)
@@ -378,9 +442,15 @@ export async function readFileByRef(
     )
     const planeHead = planeHeads.get(workspace.id)
     notices = legacyKnowledgeNotices([workspace], planeHeads)
+    // A read from line 1 is a first page, so its links are read with the
+    // file.
+    if (planeHead && startLine === 1)
+      links = linksOf(org, workspace, planeHead, ref.path)
     const unit = planeHead
       ? await readPlaneUnitFile(org, workspace, planeHead, ref.path)
       : await readUnit(org, workspace, ref.path)
+    if (planeHead && unit && startLine > 1 && startLine <= unit.lineOffset + 1)
+      links = linksOf(org, workspace, planeHead, ref.path)
     text = unit?.text ?? null
     frontMatter = unit?.frontMatter
     lineOffset = unit?.lineOffset ?? 0
@@ -459,7 +529,7 @@ export async function readFileByRef(
   // cursor always moves forward.
   const nextLine =
     page.nextOffset === null ? null : page.nextOffset + lineOffset + 1
-  return {
+  const result: ReadFileOutput = {
     ref: formatRef(ref),
     served,
     ...header,
@@ -470,6 +540,47 @@ export async function readFileByRef(
     nextStartLine: nextLine !== null && nextLine <= last ? nextLine : null,
     truncated: page.cut,
   }
+  return withLinks(result, await links)
+}
+
+/**
+ * `result` with the links that fit in the budget that its lines leave: the
+ * page keeps its lines. The links alternate, a unit that links here first,
+ * so a cut keeps the newest of both directions.
+ */
+function withLinks(
+  result: ReadFileOutput,
+  links: { out: UnitLink[]; in: UnitLink[] } | undefined,
+): ReadFileOutput {
+  if (!links) return result
+  const items = Array.from(
+    { length: Math.max(links.in.length, links.out.length) },
+    (_, index) =>
+      [
+        links.in[index] && { direction: "in" as const, link: links.in[index] },
+        links.out[index] && {
+          direction: "out" as const,
+          link: links.out[index],
+        },
+      ].filter((item) => item !== undefined),
+  ).flat()
+  const build = (page: typeof items) => {
+    const of = (direction: "in" | "out") =>
+      page.flatMap((item) => (item.direction === direction ? [item.link] : []))
+    const [linksTo, linkedFrom] = [of("out"), of("in")]
+    return {
+      ...result,
+      ...(linksTo.length ? { linksTo } : {}),
+      ...(linkedFrom.length ? { linkedFrom } : {}),
+    }
+  }
+  const { page } = fitPage(items, {
+    limit: items.length,
+    maxTokens: 6_000,
+    result: build,
+    shrink: () => null,
+  })
+  return build(page)
 }
 
 export const readFileTool = defineMcpReadTool({
@@ -479,7 +590,7 @@ export const readFileTool = defineMcpReadTool({
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
     "A unit ref is its path (knowledge/services/api.md) and needs workspace when the org has more than one Workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). The first page of a unit also gives linksTo and linkedFrom: the units that it links to and the units that link to it, such as a later issue or pull request that names it. A long file comes in pages: send nextStartLine as startLine for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",

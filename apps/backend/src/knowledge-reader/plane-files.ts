@@ -9,6 +9,7 @@ import {
   splitSourcesTree,
 } from "../domain/workspace-sources/source-tree.js"
 import { foldPath } from "../domain/workspaces/case-duplicates.js"
+import { FROM_SOURCE_PREDICATE } from "../domain/workspaces/graph-relevance.js"
 import {
   type HydrateUnit,
   hydrateKnowledgeTree,
@@ -21,6 +22,7 @@ import {
   workspaceRootPath,
 } from "../domain/workspaces/root-path.js"
 import type { DocumentTimes } from "../domain/workspaces/source-time.js"
+import type { FrontierRelation } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
@@ -179,6 +181,66 @@ export async function readPlaneUnit(input: {
     },
     sha,
   }
+}
+
+/** A unit that a unit links to, or that links to it. */
+export type UnitLink = {
+  ref: string
+  predicate: string
+  kind: string | null
+  title: string | null
+}
+
+/**
+ * The units that the unit at `path` links to (`out`) and the units that
+ * link to it (`in`), in the view of `head`. The relations come from
+ * `readFrontier`, the read of `get_related`. Only a relation to an active
+ * document of the view counts, and `FROM_SOURCE` does not count: the front
+ * matter of the unit gives its sources. Each unit comes one time for each
+ * direction, with its strongest relation. The newest unit comes first, and
+ * each direction has at most `limit` units.
+ */
+export async function readPlaneUnitLinks(input: {
+  orgId: string
+  workspaceId: string
+  head: KnowledgeHead
+  path: string
+  limit: number
+}): Promise<{ out: UnitLink[]; in: UnitLink[] }> {
+  const { orgId, workspaceId, head, path, limit } = input
+  const docKey = servingIdForKnowledgePath(workspaceId, path)
+  const relations = await knowledgeStore().readFrontier(
+    scopeOf(orgId, workspaceId, head),
+    [{ workspaceId, docKey }],
+  )
+  const strongest = {
+    out: new Map<string, FrontierRelation>(),
+    in: new Map<string, FrontierRelation>(),
+  }
+  for (const item of relations) {
+    const { neighbor, relation, direction } = item
+    if (neighbor.status !== "active" || neighbor.docKey === docKey) continue
+    if (relation.predicate === FROM_SOURCE_PREDICATE) continue
+    const seen = strongest[direction].get(neighbor.docKey)
+    if (!seen || seen.relation.confidence < relation.confidence)
+      strongest[direction].set(neighbor.docKey, item)
+  }
+  const time = ({ neighbor }: FrontierRelation) =>
+    (neighbor.updatedAt ?? neighbor.createdAt ?? neighbor.observedAt).getTime()
+  const links = (items: Map<string, FrontierRelation>) =>
+    [...items.values()]
+      .sort(
+        (a, b) =>
+          time(b) - time(a) || a.neighbor.path.localeCompare(b.neighbor.path),
+      )
+      .slice(0, limit)
+      .map(({ neighbor, relation }) => ({
+        ref: neighbor.path,
+        predicate: relation.predicate,
+        kind: neighbor.kind || null,
+        title: neighbor.title || null,
+      }))
+  return { out: links(strongest.out), in: links(strongest.in) }
 }
 
 /**
