@@ -1,6 +1,6 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
-//! Usage: `scip-diff <reference.scip> <candidate.scip> [--source-root <dir>]`
+//! Usage: `scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has

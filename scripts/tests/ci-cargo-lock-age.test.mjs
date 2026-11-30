@@ -249,6 +249,21 @@ deeper = { path = "../../../deeper" }
   ])
 })
 
+test("a folder inside the package whose name starts with two dots is inside", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({
+    "packages/tool/Cargo.toml": `${manifest}dotted = { path = "..cache/dotted" }\n`,
+    "packages/tool/..cache/dotted/Cargo.toml":
+      '[package]\nname = "dotted"\nversion = "0.1.0"\n',
+  })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [])
+})
+
 test("a source in single quotes is a source", async () => {
   const { dir, commit } = repository()
   const base = commit({

@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import { existsSync, readFileSync, realpathSync } from "node:fs"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve, sep } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gunzipSync } from "node:zlib"
 
@@ -98,7 +98,11 @@ function pathProblems(root, folder) {
     for (const path of manifestPaths(parseToml(readFileSync(file, "utf8")))) {
       const target = real(resolve(directory, path))
       const inside = relative(package_, target)
-      if (inside.startsWith("..") || resolve(package_, inside) !== target)
+      // Only a ".." component goes out: "..cache" is a folder name.
+      if (
+        inside.split(sep)[0] === ".." ||
+        resolve(package_, inside) !== target
+      )
         problems.push(
           `${relative(real(root), file)}: the path "${path}" is outside ${folder}`,
         )
