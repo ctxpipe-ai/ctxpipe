@@ -23,7 +23,7 @@ import { decideMode, fullRunResults, stepResults } from "../checks/gate.mjs"
 import { jobPlans, placeOf } from "../checks/plan.mjs"
 import { prerequisites, withNeeds } from "../checks/prerequisites.mjs"
 import { listProjects, projectCommands } from "../checks/projects.mjs"
-import { runnerFiles } from "../checks/runner-inputs.mjs"
+import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
@@ -1355,7 +1355,7 @@ test("the key of each cached check holds the module that lists and runs it", () 
     )
 })
 
-test("the runner inputs of a check of a selectAll lane are its runner files, the same in each check of a lane, and no other input matches one", () => {
+test("the runner inputs of a check of a selectAll lane are its runner files and the runner inputs of its lane, the same in each check of a lane, and no other input matches one", () => {
   // A selector keeps a screenshot check (`selectAll`) only when an input
   // other than a runner input reached it. The factory reads the lane inputs
   // from one check of each lane name, and it treats a runner file that
@@ -1389,7 +1389,13 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
   const { checks } = JSON.parse(result.stdout)
   const byLane = new Map()
   for (const check of checks) {
-    const expected = check.selectAll ? check.inputs.filter(isRunnerFile) : []
+    const expected = check.selectAll
+      ? check.inputs.filter(
+          (input) =>
+            isRunnerFile(input) ||
+            laneRunnerInputs[check.lane]?.includes(input),
+        )
+      : []
     assert.deepEqual(check.runnerInputs ?? [], expected, check.id)
     for (const file of expected)
       for (const input of check.inputs)
@@ -1407,8 +1413,11 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
     )
     byLane.set(lane, runnerList)
   }
-  // The screenshot lane has the runner as a runner input.
-  assert.equal(byLane.get("visual"), JSON.stringify(["scripts/checks/run.mjs"]))
+  // The screenshot lane has the Node pin and the runner as runner inputs.
+  assert.equal(
+    byLane.get("visual"),
+    JSON.stringify([".node-version", "scripts/checks/run.mjs"]),
+  )
 })
 
 test("the manifest lists a check for each job of the other pull request workflows", () => {
