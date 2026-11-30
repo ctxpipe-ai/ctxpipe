@@ -8,6 +8,8 @@ Harbor copies only the task folder into the container. The grader of a task
   repositories or the guideline pages that the answer names, against the gold
   set. The answer names them in its list section (`## Files`,
   `## Repositories`, `## Rules`); with no such section, the whole answer counts.
+  For `rule-set-f1`, a page in `related` (a page that a gold page links to)
+  is neither a hit nor a miss.
 - `abstention`: 1 when the first line of the answer is `NO ANSWER`, else 0.
 - `citations-and-claims` (T3): half the citation score, half the claims rubric.
 - `claims` (T4): the claims rubric.
@@ -172,7 +174,9 @@ def grade(gold: dict, text: str) -> dict:
             predicted = repo_items(scope, gold["repos"], listed is not None)
             matched = predicted & set(gold_items)
         else:
-            predicted = rule_items(scope)
+            # A reviewer who points to a page also points to the steps that
+            # it links: naming such a page is not wrong.
+            predicted = rule_items(scope) - set(gold.get("related", []))
             matched = predicted & set(gold_items)
         return {
             "reward": round(f1(len(predicted), len(matched), len(gold_items)), 4),

@@ -161,6 +161,27 @@ describe("the verifier of an OrgBench task", () => {
         "## Rules\nhttps://zulip.readthedocs.io/en/latest/contributing/commit-discipline.html#commit-messages\n",
       ).reward,
     ).toBe(1)
+    // A page that a gold page links to is neither a hit nor a miss; another
+    // page still counts against the precision.
+    const linked = {
+      ...rules,
+      related: ["docs/contributing/reviewable-prs.md"],
+    }
+    expect(
+      grade(
+        linked,
+        "## Rules\ndocs/contributing/commit-discipline.md\ndocs/contributing/reviewable-prs.md\n",
+      ).reward,
+    ).toBe(1)
+    expect(
+      grade(
+        linked,
+        "## Rules\ndocs/contributing/commit-discipline.md\ndocs/contributing/code-style.md\n",
+      ).reward,
+    ).toBeCloseTo(2 / 3, 3)
+    expect(
+      grade(linked, "## Rules\ndocs/contributing/reviewable-prs.md\n").reward,
+    ).toBe(0)
   })
 
   it("rewards an abstention only on a no-answer task", () => {

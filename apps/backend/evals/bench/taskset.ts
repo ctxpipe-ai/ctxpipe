@@ -21,7 +21,7 @@ import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 import { parseArgs } from "node:util"
 
 import { z } from "zod"
@@ -290,6 +290,31 @@ function goldItems(task: Task): string[] {
   return []
 }
 
+/**
+ * The pages that a cited guideline of a T10a task links to (`[…](../x.md)`
+ * or `[x]: ../x.md`). A reviewer who points to a page also points to the
+ * steps that it links, so grade.py counts such a page neither as a hit nor
+ * against the precision.
+ */
+function relatedRules(task: Task): string[] {
+  const gold = goldItems(task)
+  const related = new Set<string>()
+  for (const item of task.evidence) {
+    const page = codeRef(item.ref)?.path
+    if (!page || !gold.includes(page)) continue
+    const links = item.text.matchAll(
+      /\]\(([^)\s#]+?\.md)(?:#[^)]*)?\)|^\[[^\]]+\]:\s*([^\s#]+?\.md)\b/gm,
+    )
+    for (const [, inline, reference] of links) {
+      const link = inline ?? reference ?? ""
+      if (link.includes("://")) continue
+      const path = posix.normalize(posix.join(posix.dirname(page), link))
+      if (path.startsWith("docs/") && !gold.includes(path)) related.add(path)
+    }
+  }
+  return [...related].sort()
+}
+
 /** The keys that grade.py gives to a cited issue, pull request or topic. */
 function citationAliases(evidence: Evidence): string[] {
   const issue = /github\.com\/zulip\/([\w-]+)\/(?:issues|pull)\/(\d+)/.exec(
@@ -313,6 +338,8 @@ const goldSchema = z.object({
   grader: z.string(),
   repos: z.array(z.string()),
   items: z.array(z.string()),
+  /** T10a: the pages that a gold page links to (`relatedRules`). */
+  related: z.array(z.string()).optional(),
   citations: z.array(
     z.object({ ref: z.string(), aliases: z.array(z.string()) }),
   ),
@@ -329,6 +356,7 @@ function goldFile(task: Task): Gold {
     grader: GRADERS[task.family],
     repos: REPOS,
     items: goldItems(task),
+    ...(task.family === "T10a" ? { related: relatedRules(task) } : {}),
     citations:
       task.family === "T3"
         ? task.goldContext
