@@ -43,6 +43,13 @@ describe("readAppConfig", () => {
     expect(() => readAppConfig(dir)).toThrow(/"size" must be one of/)
   })
 
+  it("throws for a profile that holds a shell character", () => {
+    const dir = appDir(JSON.stringify({ ...config, profile: "x; curl evil" }))
+    expect(() => readAppConfig(dir)).toThrow(
+      /"profile" must be an AWS profile name/,
+    )
+  })
+
   it("throws for a missing setting", () => {
     const { hostedZoneId: _, ...rest } = config
     expect(() => readAppConfig(appDir(JSON.stringify(rest)))).toThrow(

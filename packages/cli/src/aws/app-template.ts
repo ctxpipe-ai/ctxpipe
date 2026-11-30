@@ -3,7 +3,7 @@
 // `cdk synth` needs no AWS call. Keep the CtxPipe props here the same as
 // `propsOf` in app-config.ts.
 
-import { appConfigFile, decisionKeySecretName } from "./app-config.js"
+import { appConfigFile } from "./app-config.js"
 
 export const appTs = `#!/usr/bin/env node
 // Made by \`ctxpipe aws init\`. Edit ${appConfigFile}, not this file.
@@ -35,8 +35,9 @@ new CtxPipe(stack, "CtxPipe", {
   // OPENROUTER_API_KEY when it is not there.
   decisionModel: {
     provider: "openrouter",
+    // The same name as decisionKeySecretName() of the ctxpipe CLI.
     apiKey: cdk.SecretValue.secretsManager(
-      \`${decisionKeySecretName("${config.stackName}")}\`,
+      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,
     ),
   },
 })

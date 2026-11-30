@@ -1,10 +1,13 @@
-import { afterEach, describe, expect, it, vi } from "vitest"
+import { spawnSync } from "node:child_process"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { describe, expect, it } from "vitest"
 
 import {
   allowedQuestions,
   exitCodeOf,
   requireFlags,
-  runAwsCommand,
   UsageError,
   type CheckResult,
 } from "../../src/aws/result.js"
@@ -13,24 +16,27 @@ function check(status: CheckResult["status"]): CheckResult {
   return { id: `x.${status}`, status, detail: status }
 }
 
-function captureStreams() {
-  const out: string[] = []
-  const err: string[] = []
-  vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-    out.push(String(chunk))
-    return true
-  })
-  vi.spyOn(process.stderr, "write").mockImplementation((chunk) => {
-    err.push(String(chunk))
-    return true
-  })
-  return { out, err }
-}
+const resultModule = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "../../dist/aws/result.js",
+)
 
-afterEach(() => {
-  vi.restoreAllMocks()
-  process.exitCode = undefined
-})
+// Runs a command body with runAwsCommand of the built CLI in a new process,
+// so that the test reads the real stdout, stderr and exit code.
+function runCommand(body: string) {
+  const script = `
+    const { requireFlags, runAwsCommand } = await import(${JSON.stringify(resultModule)})
+    await runAwsCommand("init", { json: true }, async (progress) => { ${body} })
+  `
+  const run = spawnSync(
+    process.execPath,
+    ["--input-type=module", "-e", script],
+    {
+      encoding: "utf8",
+    },
+  )
+  return { stdout: run.stdout, stderr: run.stderr, status: run.status }
+}
 
 describe("exit codes", () => {
   it("is 0 for pass, warn and skip", () => {
@@ -73,46 +79,45 @@ describe("requireFlags", () => {
 })
 
 describe("runAwsCommand", () => {
-  it("prints one JSON object on stdout and progress on stderr", async () => {
-    const { out, err } = captureStreams()
-    await runAwsCommand("init", { json: true }, async (progress) => {
+  it("prints one JSON object on stdout and progress on stderr", () => {
+    const run = runCommand(`
       progress("working")
-      return { checks: [check("pass"), check("needs_person")], dir: "/x" }
-    })
-    expect(err.join("")).toBe("working\n")
-    expect(out).toHaveLength(1)
-    expect(JSON.parse(out[0] ?? "")).toEqual({
+      return {
+        checks: [
+          { id: "x.pass", status: "pass", detail: "pass" },
+          { id: "x.needs_person", status: "needs_person", detail: "needs_person" },
+        ],
+        dir: "/x",
+      }
+    `)
+    expect(run.stderr).toBe("working\n")
+    expect(run.stdout.trim().split("\n")).toHaveLength(1)
+    expect(JSON.parse(run.stdout)).toEqual({
       command: "init",
       exitCode: 2,
       checks: [check("pass"), check("needs_person")],
       dir: "/x",
     })
-    expect(process.exitCode).toBe(2)
+    expect(run.status).toBe(2)
   })
 
-  it("gives exit code 3 and the asks for a usage error", async () => {
-    const { out } = captureStreams()
-    await runAwsCommand("init", { json: true }, async () => {
-      requireFlags({ "--domain": undefined })
-      return { checks: [] }
-    })
-    const result = JSON.parse(out[0] ?? "")
+  it("gives exit code 3 and the asks for a usage error", () => {
+    const run = runCommand(`requireFlags({ "--domain": undefined })`)
+    const result = JSON.parse(run.stdout)
     expect(result.exitCode).toBe(3)
     expect(result.missing[0].flag).toBe("--domain")
     expect(result.missing[0].ask).toMatch(/domain name/)
-    expect(process.exitCode).toBe(3)
+    expect(run.status).toBe(3)
   })
 
-  it("gives exit code 1 and the message for an unexpected error", async () => {
-    const { out } = captureStreams()
-    await runAwsCommand("init", { json: true }, async () => {
-      throw new Error("boom")
-    })
-    expect(JSON.parse(out[0] ?? "")).toEqual({
+  it("gives exit code 1 and the message for an unexpected error", () => {
+    const run = runCommand(`throw new Error("boom")`)
+    expect(JSON.parse(run.stdout)).toEqual({
       command: "init",
       exitCode: 1,
       checks: [],
       error: "boom",
     })
+    expect(run.status).toBe(1)
   })
 })

@@ -15,6 +15,7 @@ import {
   type AppSize,
   appConfigFile,
   type AwsAppConfig,
+  profileName,
   sizes,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
@@ -41,11 +42,17 @@ const constructPackage = "@ctxpipe/aws-cdk"
 // Bedrock models, no orgSlug).
 const firstConstructMajor = 4
 
+/** The checks of init, with the app folder and its config once init wrote them. */
+interface InitOutput extends CommandOutput {
+  dir?: string
+  config?: AwsAppConfig
+}
+
 export async function initApp(
   flags: InitFlags,
   progress: Progress,
   cwd: string = process.cwd(),
-): Promise<CommandOutput> {
+): Promise<InitOutput> {
   requireFlags({ "--domain": flags.domain, "--admin-email": flags.adminEmail })
   const domain = (flags.domain ?? "").trim().toLowerCase().replace(/\.$/, "")
   const adminEmail = (flags.adminEmail ?? "").trim()
@@ -62,6 +69,10 @@ export async function initApp(
     )
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(adminEmail))
     throw new UsageError(`--admin-email must be an email address`)
+  if (flags.profile !== undefined && !profileName.test(flags.profile))
+    throw new UsageError(
+      "--profile must be an AWS profile name: letters, digits and _ . + @ -",
+    )
   if (!sizes.includes(size))
     throw new UsageError(`--size must be one of ${sizes.join(", ")}`)
   if (!/^[A-Za-z][A-Za-z0-9-]{0,127}$/.test(stackName))
@@ -124,12 +135,11 @@ export async function initApp(
   })
   const output = { checks, dir, config }
 
+  // No lifecycle scripts: a package of the tree must not run code with the
+  // AWS credentials of this shell. The app needs no install script.
+  const installArgs = ["install", "--ignore-scripts", "--no-audit", "--no-fund"]
   progress("Running npm install.")
-  const install = await runProcess(
-    "npm",
-    ["install", "--no-audit", "--no-fund"],
-    dir,
-  )
+  const install = await runProcess("npm", installArgs, dir)
   checks.push(
     install.code === 0
       ? { id: "npm.install", status: "pass", detail: "npm install ended" }
@@ -137,7 +147,9 @@ export async function initApp(
           id: "npm.install",
           status: "fail",
           detail: `npm install failed (exit ${install.code}):\n${install.tail}`,
-          fix: { command: `cd ${dir} && npm install` },
+          fix: {
+            command: `cd ${shellQuote(dir)} && npm ${installArgs.join(" ")}`,
+          },
         },
   )
   if (install.code !== 0) return output
@@ -169,6 +181,11 @@ export async function initApp(
         },
   )
   return output
+}
+
+// A POSIX shell word for a fix command that an agent runs.
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`
 }
 
 interface HostedZone {

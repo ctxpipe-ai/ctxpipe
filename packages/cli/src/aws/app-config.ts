@@ -8,6 +8,9 @@ import { join } from "node:path"
 export const appConfigFile = "ctxpipe.aws.json"
 
 export const sizes = ["small", "medium", "large"] as const
+
+/** An AWS profile name. Fix commands put it in a shell command, so it holds no shell character. */
+export const profileName = /^[A-Za-z0-9_.+@-]+$/
 export type AppSize = (typeof sizes)[number]
 
 export interface AwsAppConfig {
@@ -81,8 +84,13 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
     throw new Error(`${source}: "size" must be one of ${sizes.join(", ")}`)
   }
   const profile = value.profile
-  if (profile !== undefined && typeof profile !== "string") {
-    throw new Error(`${source}: "profile" must be a string`)
+  if (
+    profile !== undefined &&
+    (typeof profile !== "string" || !profileName.test(profile))
+  ) {
+    throw new Error(
+      `${source}: "profile" must be an AWS profile name: letters, digits and _ . + @ -`,
+    )
   }
   return {
     stackName: text("stackName"),

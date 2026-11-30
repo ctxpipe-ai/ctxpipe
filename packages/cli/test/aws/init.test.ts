@@ -25,8 +25,9 @@ import {
 } from "vitest"
 
 import { initApp } from "../../src/aws/init.js"
-import { runAwsCommand, type CheckResult } from "../../src/aws/result.js"
+import type { CheckResult } from "../../src/aws/result.js"
 
+const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "../..")
 const registry = "https://registry.example.test/"
 const route53 = "https://route53.amazonaws.com/2013-04-01/hostedzone"
 
@@ -110,13 +111,11 @@ beforeEach(() => {
   vi.stubEnv("AWS_PROFILE", undefined)
   vi.stubEnv("AWS_REGION", undefined)
   vi.stubEnv("AWS_DEFAULT_REGION", undefined)
-  vi.spyOn(process.stderr, "write").mockImplementation(() => true)
 })
 
 afterEach(() => {
   server.resetHandlers()
   vi.unstubAllEnvs()
-  vi.restoreAllMocks()
 })
 
 const flags = {
@@ -173,13 +172,13 @@ describe("ctxpipe aws init", () => {
       constructs: "^10.6.0",
     })
     expect(readFileSync(join(dir, "bin", "app.ts"), "utf8")).toContain(
-      "cdk.SecretValue.secretsManager(\n      `ctxpipe/${config.stackName}/decision-model-api-key`,",
+      `cdk.SecretValue.secretsManager(\n      \`ctxpipe/\${config.stackName}/decision-model-api-key\`,`,
     )
     expect(JSON.parse(readFileSync(join(dir, "cdk.json"), "utf8"))).toEqual({
       app: "npx tsx bin/app.ts",
     })
     expect(calls()).toEqual([
-      "npm install --no-audit --no-fund",
+      "npm install --ignore-scripts --no-audit --no-fund",
       "npx --no -- cdk synth --quiet",
     ])
   })
@@ -246,6 +245,24 @@ describe("ctxpipe aws init", () => {
     ])
   })
 
+  it("refuses a --profile that holds a shell character, before any AWS call", async () => {
+    await expect(
+      initApp({ ...flags, profile: "x$(id)" }, () => {}, work),
+    ).rejects.toThrow(/--profile must be an AWS profile name/)
+  })
+
+  it("gives a retry command with the folder quoted for the shell", async () => {
+    server.use(
+      hostedZones([{ id: "ZPARENT", name: "example.com" }]),
+      npmLatest("4.0.0"),
+    )
+    vi.stubEnv("FAKE_NPM_EXIT", "1")
+    const out = await initApp({ ...flags, dir: "it's mine" }, () => {}, work)
+    expect(out.checks.find((c) => c.id === "npm.install")?.fix?.command).toBe(
+      `cd '${work}/it'\\''s mine' && npm install --ignore-scripts --no-audit --no-fund`,
+    )
+  })
+
   it("fails before it writes files when npm latest is older than 4.0.0", async () => {
     server.use(
       hostedZones([{ id: "ZPARENT", name: "example.com" }]),
@@ -269,7 +286,9 @@ describe("ctxpipe aws init", () => {
     const install = out.checks.find((c) => c.id === "npm.install")
     expect(install?.status).toBe("fail")
     expect(install?.detail).toContain("npm output")
-    expect(calls()).toEqual(["npm install --no-audit --no-fund"])
+    expect(calls()).toEqual([
+      "npm install --ignore-scripts --no-audit --no-fund",
+    ])
   })
 
   it("runs again in its own app folder, and refuses another folder that is not empty", async () => {
@@ -286,23 +305,29 @@ describe("ctxpipe aws init", () => {
 
     mkdirSync(join(work, "other"))
     writeFileSync(join(work, "other", "notes.txt"), "mine")
-    const stdout: string[] = []
-    vi.spyOn(process.stdout, "write").mockImplementation((chunk) => {
-      stdout.push(String(chunk))
-      return true
-    })
-    await runAwsCommand("init", { json: true }, (progress) =>
-      initApp({ ...flags, dir: "other" }, progress, work),
+    const run = spawnSync(
+      process.execPath,
+      [
+        join(pkgRoot, "bin/ctxpipe.js"),
+        "aws",
+        "init",
+        "--domain",
+        flags.domain,
+        "--admin-email",
+        flags.adminEmail,
+        "--dir",
+        "other",
+        "--json",
+      ],
+      { cwd: work, encoding: "utf8" },
     )
-    process.exitCode = undefined
-    expect(JSON.parse(stdout.join(""))).toMatchObject({
+    expect(run.status).toBe(3)
+    expect(JSON.parse(run.stdout)).toMatchObject({
       exitCode: 3,
       error: expect.stringContaining("is not empty"),
     })
   })
 })
-
-const pkgRoot = join(dirname(fileURLToPath(import.meta.url)), "../..")
 
 describe("ctxpipe aws init from the command line", () => {
   it("never prompts: a missing flag gives exit code 3 and its allowed question", () => {

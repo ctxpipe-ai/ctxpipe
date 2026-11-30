@@ -1,7 +1,7 @@
 // The `ctxpipe aws` command group. Keep this file free of AWS SDK imports:
 // each subcommand loads its module (and the SDK clients) only when it runs.
 
-import { type Command, CommanderError, Option } from "commander"
+import { type Command, type CommanderError, Option } from "commander"
 
 import { sizes } from "./app-config.js"
 import {

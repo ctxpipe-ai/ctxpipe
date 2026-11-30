@@ -34,15 +34,19 @@ interface MissingFlag {
   ask: string
 }
 
-interface AwsCommandResult {
+/** The checks of a command. A command adds its own fields to it, for example the folder of the app. */
+export interface CommandOutput {
+  checks: CheckResult[]
+}
+
+/** The one JSON object that a command prints with `--json`. */
+type AwsCommandResult<T extends CommandOutput = CommandOutput> = T & {
   command: string
   exitCode: ExitCode
-  checks: CheckResult[]
   /** The usage error or the unexpected error, when there is one. */
   error?: string
   /** The required flags that are missing (exit code 3). */
   missing?: MissingFlag[]
-  [key: string]: unknown
 }
 
 interface AllowedQuestion {
@@ -70,19 +74,17 @@ export class UsageError extends Error {
 export function requireFlags(values: Record<string, string | undefined>): void {
   const missing = Object.entries(values)
     .filter(([, value]) => value === undefined || value.trim() === "")
-    .map(([flag]) => ({ flag, ask: askFor(flag) }))
+    .map(([flag]) => {
+      const entry = allowedQuestions.find((q) => q.flag === flag)
+      if (!entry) throw new Error(`questions.json has no question for ${flag}`)
+      return { flag, ask: entry.question }
+    })
   if (missing.length > 0) {
     throw new UsageError(
       `Missing required flags: ${missing.map((m) => m.flag).join(", ")}`,
       missing,
     )
   }
-}
-
-function askFor(flag: string): string {
-  const entry = allowedQuestions.find((q) => q.flag === flag)
-  if (!entry) throw new Error(`questions.json has no question for ${flag}`)
-  return entry.question
 }
 
 export function exitCodeOf(checks: CheckResult[]): ExitCode {
@@ -93,24 +95,19 @@ export function exitCodeOf(checks: CheckResult[]): ExitCode {
 
 export type Progress = (message: string) => void
 
-export interface CommandOutput {
-  checks: CheckResult[]
-  [key: string]: unknown
-}
-
 /**
  * Runs the body of an `aws` command and prints its result. It sets
  * `process.exitCode` and does not throw. Each `aws` command uses it.
  */
-export async function runAwsCommand(
+export async function runAwsCommand<T extends CommandOutput>(
   command: string,
   options: { json: boolean },
-  body: (progress: Progress) => Promise<CommandOutput>,
-): Promise<AwsCommandResult> {
+  body: (progress: Progress) => Promise<T>,
+): Promise<void> {
   const progress: Progress = (message) => {
     process.stderr.write(`${message}\n`)
   }
-  let result: AwsCommandResult
+  let result: AwsCommandResult<T> | AwsCommandResult
   try {
     const output = await body(progress)
     result = { command, exitCode: exitCodeOf(output.checks), ...output }
@@ -119,7 +116,6 @@ export async function runAwsCommand(
   }
   printResult(result, options.json)
   process.exitCode = result.exitCode
-  return result
 }
 
 /** The result of a command that stopped on an error before its checks ended. */
@@ -141,18 +137,17 @@ export function errorResult(command: string, err: unknown): AwsCommandResult {
   }
 }
 
-const statusMark: Record<CheckStatus, string> = {
-  pass: "ok  ",
-  fail: "FAIL",
-  needs_person: "USER",
-  warn: "warn",
-  skip: "skip",
-}
-
 export function printResult(result: AwsCommandResult, json: boolean): void {
   if (json) {
     process.stdout.write(`${JSON.stringify(result)}\n`)
     return
+  }
+  const statusMark: Record<CheckStatus, string> = {
+    pass: "ok  ",
+    fail: "FAIL",
+    needs_person: "USER",
+    warn: "warn",
+    skip: "skip",
   }
   const lines: string[] = []
   for (const check of result.checks) {
