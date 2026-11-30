@@ -10,9 +10,12 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
   | --- | --- | --- | --- | --- | --- |
   | `@types/node` | 24.19.2 | `sha512-93d49wCWJkCyN87MxLpNN6KXPCwFw7bVUg79mGUV1OS40JGWwVCr8n61DXCSqz7CV6/VfPkb7xec7uP2M+QHWQ==` | MIT | `index.d.ts`, `globals.d.ts`, `console.d.ts`, `process.d.ts` | `syntax` reads it through `"types": ["node"]`. Its `index.d.ts` also adds library files (`/// <reference lib="es2020" />`). |
   | `@types/react` | 19.3.0 | `sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==` | MIT | `index.d.ts`, `global.d.ts` | `react` imports `react`. |
+  | `@sourcegraph/tsconfig` | 4.0.1 | `sha512-G/xsejsR84G5dj3kHJ7svKBo9E5tWl96rUHKP94Y2UDtA7BzUhAYbieM+b9ZUpIRt66h3+MlYbG5HK4UI2zDzw==` | MIT (its `package.json`; the tarball has no `LICENSE` file) | `tsconfig.json` | The root `tsconfig.json` of `invalid-package-json`, `npm-workspaces` and `pnpm-workspaces` extends it. Its `"moduleResolution": "node"` is an option that TypeScript 7 removed. |
 
   The root `.gitignore` ignores `node_modules`, with a negation for only this folder. Oxfmt, Oxlint and knip do not read it. A change to a file in a `node_modules` folder makes the merge gate run every check (`scripts/checks/gate.mjs`).
 - `known-differences.txt` has the differences that the test accepts, each with its class from ADR-077 decision 3.
+- The test gives each fixture the flags of `main.test.ts` of 0.6.2: `--infer-tsconfig` when it has no `tsconfig.json`, and the workspace flag of its `package.json`. `bin/pnpm` takes the place of `pnpm`: it writes what `pnpm ls -r --depth -1 --long --parseable` of pnpm 11 writes in each pnpm fixture. Thus the test needs no pnpm, and the `packageManager` field of a fixture does not make pnpm download another version.
+- Before `pnpm-workspaces`, the test makes the link `packages/b/node_modules/@example/a` that `pnpm install` in the `prepare` script of 0.6.2 makes. Git ignores it.
 
 ## Inputs that are not here yet
 
@@ -25,10 +28,7 @@ These fixtures of 0.6.2 need features that the indexer does not have yet. The ti
 | `syntax/src/surrogates.ts` | documentation, prototype assignments | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 | `syntax/src/overload.d.ts` | documentation | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 | `syntax/src/inheritance.ts`, `conflicting-const-interface.ts`, `symbol-kinds.ts` | relationships | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `empty-package-fields`, `pure-js`, `unnamed-package-json` | `--infer-tsconfig` | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
-| `overlapping-projects`, `package-boundary` | project references, more than one project in one run | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
-| `invalid-package-json`, `npm-workspaces`, `pnpm-workspaces` | the workspace flags, more than one project in one run | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
-| `multi-project` | the workspace flags, more than one project in one run, Svelte | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
+| `multi-project` without its `.svelte` files | documentation (`showDocs`), a `bin/yarn` for `--yarn-workspaces`, and the `node_modules/@example` links of `yarn install` | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 
 `svelte` is not here: the indexer does not index Svelte (ADR-077 decision 6, known difference 7).
 

@@ -116,14 +116,38 @@ fn snapshots_match_scip_typescript() {
 }
 
 /// Indexes one input project with the scip-tsrs binary and checks the index
-/// with `scip lint`.
+/// with `scip lint`. The flags come from the fixture, as in `main.test.ts` of
+/// scip-typescript 0.6.2: `--infer-tsconfig` when it has no `tsconfig.json`,
+/// and the workspace flag of its `package.json`. The `pnpm` and the `yarn` of
+/// `tests/snapshots/bin/` list the workspaces.
 fn index_project(project: &Path, name: &str) -> Index {
     let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.scip"));
+    link_workspace_packages(project, name);
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&fs::read(project.join("package.json")).unwrap()).unwrap();
+    let package_manager = manifest["packageManager"].as_str().unwrap_or("");
+    let npm = package_manager.starts_with("npm@");
+    let flags = [
+        ("--infer-tsconfig", !project.join("tsconfig.json").exists()),
+        (
+            "--yarn-workspaces",
+            !manifest["workspaces"].is_null() && !npm,
+        ),
+        ("--pnpm-workspaces", package_manager.contains("pnpm")),
+        ("--npm-workspaces", npm),
+    ];
+    let path = std::env::join_paths(
+        std::iter::once(snapshots().join("bin"))
+            .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
+    )
+    .unwrap();
     let run = Command::new(env!("CARGO_BIN_EXE_scip-tsrs"))
-        .args(["index", "--tsconfig", "tsconfig.json", "--output"])
+        .arg("index")
+        .args(flags.iter().filter(|(_, on)| *on).map(|(flag, _)| flag))
+        .arg("--output")
         .arg(&output)
-        .arg("--cwd")
-        .arg(project)
+        .current_dir(project)
+        .env("PATH", path)
         .output()
         .unwrap();
     assert!(
@@ -152,6 +176,25 @@ fn index_project(project: &Path, name: &str) -> Index {
         problems.join("\n")
     );
     Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap()
+}
+
+/// Makes the `node_modules` links of the workspace packages of a fixture.
+/// The `prepare` script of scip-typescript 0.6.2 makes them with
+/// `pnpm install` before its snapshot tests. Git ignores them.
+fn link_workspace_packages(project: &Path, name: &str) {
+    // The fixture, the link, and the target of the link.
+    const LINKS: [(&str, &str, &str); 1] = [(
+        "pnpm-workspaces",
+        "packages/b/node_modules/@example/a",
+        "../../../a",
+    )];
+    for (fixture, link, target) in LINKS {
+        let link = project.join(link);
+        if fixture == name && fs::symlink_metadata(&link).is_err() {
+            fs::create_dir_all(link.parent().unwrap()).unwrap();
+            std::os::unix::fs::symlink(target, &link).unwrap();
+        }
+    }
 }
 
 /// Fails unless `scip` on PATH is the version of `scip-cli.txt`.

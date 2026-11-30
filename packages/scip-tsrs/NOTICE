@@ -19,6 +19,12 @@ Copyright the tsrs contributors
 Licensed under the Apache License, Version 2.0.
 The indexer links the tsrs compiler crates (tsrs_*).
 
+daikonic-org/scip-tsrs (https://github.com/daikonic-org/scip-tsrs)
+Licensed under the Apache License, Version 2.0.
+src/tsrs.rs takes the program options that free a program, and the release
+of the program, from src/project.rs of commit 22d6543.
+
 The snapshot tests also contain files of two DefinitelyTyped packages
 (@types/node and @types/react, MIT). Each one keeps its LICENSE file in
-tests/snapshots/node_modules/.
+tests/snapshots/node_modules/. They also contain the tsconfig.json of
+@sourcegraph/tsconfig 4.0.1 (MIT).
