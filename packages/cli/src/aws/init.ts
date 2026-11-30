@@ -95,10 +95,7 @@ export async function initApp(
       "--stack-name must start with a letter and hold only letters, digits and hyphens",
     )
   checkVpcId(flags.vpcId)
-  const privateSubnetIds = flags.privateSubnetIds
-    ?.split(",")
-    .map((item) => item.trim())
-    .filter(Boolean)
+  const privateSubnetIds = listOf(flags.privateSubnetIds)
   if (
     privateSubnetIds &&
     (!flags.vpcId ||
@@ -115,10 +112,7 @@ export async function initApp(
     throw new UsageError(
       "--certificate-arn must be the ARN of an ACM certificate, for example arn:aws:acm:us-east-1:111122223333:certificate/…",
     )
-  const cidrItems = flags.allowedCidrs
-    ?.split(",")
-    .map((item) => item.trim())
-    .filter(Boolean)
+  const cidrItems = listOf(flags.allowedCidrs)
   if (
     cidrItems &&
     (cidrItems.length === 0 ||
@@ -314,6 +308,14 @@ export async function initApp(
         },
   )
   return output
+}
+
+/** The items of a flag that takes a list separated by commas. */
+function listOf(value: string | undefined): string[] | undefined {
+  return value
+    ?.split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
 }
 
 // A POSIX shell word for a fix command that an agent runs.

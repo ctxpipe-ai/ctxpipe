@@ -274,9 +274,11 @@ export async function findCertificate(
     { client },
     {
       CertificateStatuses: ["ISSUED", "PENDING_VALIDATION"],
-      // ACM lists only RSA_1024 and RSA_2048 keys by default. These are the
-      // key types that ACM issues, and a load balancer takes each of them.
-      Includes: { keyTypes: ["RSA_2048", "EC_prime256v1", "EC_secp384r1"] },
+      // ACM lists only RSA_1024 and RSA_2048 keys by default. Add the ECDSA
+      // keys that ACM issues; a load balancer takes each of these types.
+      Includes: {
+        keyTypes: ["RSA_1024", "RSA_2048", "EC_prime256v1", "EC_secp384r1"],
+      },
     },
   ))
     for (const summary of page.CertificateSummaryList ?? []) {
@@ -310,11 +312,6 @@ function validationRecord(certificate: CertificateDetail): string | undefined {
     .join("; ")
 }
 
-/**
- * External DNS, or a certificate in ctxpipe.aws.json: an ACM certificate of
- * the region covers the domain and is issued. With a Route 53 zone and no
- * certificate in ctxpipe.aws.json, the stack makes the certificate itself.
- */
 /** `dns.certificate` when no ACM certificate of the region covers the domain: `aws deploy` requests one. */
 export function noCertificate(domain: string, region: string): CheckResult {
   return {
@@ -328,6 +325,11 @@ export function noCertificate(domain: string, region: string): CheckResult {
   }
 }
 
+/**
+ * External DNS, or a certificate in ctxpipe.aws.json: an ACM certificate of
+ * the region covers the domain and is issued. With a Route 53 zone and no
+ * certificate in ctxpipe.aws.json, the stack makes the certificate itself.
+ */
 export async function checkCertificate(
   context: DoctorContext,
   domain: string,

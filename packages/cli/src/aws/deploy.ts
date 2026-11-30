@@ -118,7 +118,7 @@ export async function runDeploy(
   const fixes: [string, () => Promise<CheckResult>][] = [
     ["decision.key", () => makeDecisionKeySecret(context)],
     ["ses.sandbox", () => makeAdminIdentity(context, app.config.adminEmail)],
-    ["dns.certificate", () => certificate(context, dir, progress)],
+    ["dns.certificate", () => ensureCertificate(context, dir, progress)],
     ["cdk.bootstrap", () => bootstrap(context, dir, progress)],
   ]
   const steps: CheckResult[] = []
@@ -285,7 +285,7 @@ async function makeAdminIdentity(
  * writes the ARN into ctxpipe.aws.json. The second doctor run then gives
  * the validation record for the DNS admin.
  */
-async function certificate(
+async function ensureCertificate(
   context: DoctorContext,
   dir: string,
   progress: Progress,

@@ -470,7 +470,11 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(network?.detail).toContain(
       "subnet-0a2 (us-east-1a, 10.20.16.0/20), subnet-0b2 (us-east-1b, 10.20.32.0/20)",
     )
-    expect(network?.fix?.say).toContain("only ctxpipe uses")
+    // The person selects the subnets through question 8, not the agent.
+    expect(network?.fix?.say).toContain(
+      "Ask the person question 8: Do you want ctxpipe in a VPC that you have",
+    )
+    expect(network?.fix?.say).toContain("does only ctxpipe use?")
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
   })
 

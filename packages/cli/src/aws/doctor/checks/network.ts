@@ -16,7 +16,7 @@ import {
 } from "@aws-sdk/client-route-53"
 
 import type { AppNetwork, AppSubnet } from "../../app-config.js"
-import type { CheckResult } from "../../result.js"
+import { allowedQuestions, type CheckResult } from "../../result.js"
 import {
   type AwsConfig,
   type DoctorContext,
@@ -158,7 +158,8 @@ export async function networkOfVpc(
   const candidates = read.private
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
     .join(", ")
-  const select = `Agent Vault on the sandbox host of ctxpipe may connect to each address of its private subnets. Ask your network admin which private subnets of ${vpcId}, in two Availability Zones or more, only ctxpipe uses, and give them to --private-subnet-ids. Or deploy ctxpipe into a new VPC (no --vpc-id).`
+  // Question 8: the person selects the subnets, not the agent.
+  const select = `Ask the person question 8: ${allowedQuestions.find((q) => q.id === "vpc")?.question} Give the answer to --private-subnet-ids.`
   if (!privateSubnetIds)
     return {
       check: {
