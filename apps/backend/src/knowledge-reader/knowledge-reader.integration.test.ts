@@ -1826,6 +1826,36 @@ describe("the plane reader through the MCP tools", () => {
       partialReason: "judge_unavailable",
     })
     expect((content.hits as unknown[]).length).toBeGreaterThan(0)
+    // The search order is no p(answers): no line says that nothing answers.
+    expect(content.noRelevantMatch).toBeUndefined()
+  })
+
+  it("on: search_knowledge says plainly when no hit is likely to answer, and keeps the hits (CTX-1665)", async () => {
+    // Jev gives each of these documents a p(answers) of 0.1: none says
+    // "answer".
+    const weakResult = await searchCall({
+      workspaces: ["ready"],
+      kinds: ["Service", "Database", "Note"],
+    })
+    const weak = structured(weakResult)
+    expect((weak.hits as unknown[]).length).toBeGreaterThan(0)
+    expect(weak.noRelevantMatch).toBe(
+      'No relevant match: the best hit in Workspaces ready with kinds ["Service","Database","Note"] has p(answers) 0.1, under 0.35, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it, or say that the knowledge has no answer.',
+    )
+    // The line comes first in the text that the agent reads.
+    const text = (weakResult.content as Array<{ text: string }>)[0]?.text
+    expect(text?.startsWith("noRelevantMatch: ")).toBe(true)
+    // A hit that answers (0.9): no line.
+    const strong = structured(await searchCall({ workspaces: ["ready"] }))
+    expect(strong.noRelevantMatch).toBeUndefined()
+    // No hit at all.
+    const none = structured(
+      await searchCall({ workspaces: ["ready"], kinds: ["Missing"] }),
+    )
+    expect(none.hits).toEqual([])
+    expect(none.noRelevantMatch).toBe(
+      'No relevant match: no unit in Workspaces ready with kinds ["Missing"] matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+    )
   })
 
   it("when Jev fails, get_related fails with judge_unavailable", async () => {
