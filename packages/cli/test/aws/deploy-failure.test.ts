@@ -1,8 +1,9 @@
-import { HttpResponse, http } from "msw"
+import { http } from "msw"
 import { setupServer } from "msw/node"
 import { afterAll, beforeAll, describe, expect, test } from "vitest"
 
 import { deployFailure, knownCauses } from "../../src/aws/deploy-failure.js"
+import { json, xml } from "./doctor/fake-aws.js"
 
 /*
  * A fake account after a rolled-back upgrade, at the HTTP level: the backend
@@ -14,15 +15,6 @@ const stackName = "CtxpipeRelease-r1"
 const cluster = "CtxpipeRelease-r1-Cluster-AB12"
 const service = `arn:aws:ecs:${region}:111111111111:service/${cluster}/CtxpipeRelease-r1-BackendService-CD34`
 const targetGroup = `arn:aws:elasticloadbalancing:${region}:111111111111:targetgroup/Ctxpi-Backe-EF56/0123456789abcdef`
-
-const xml = (body: string) =>
-  new HttpResponse(`<?xml version="1.0" encoding="UTF-8"?>${body}`, {
-    headers: { "content-type": "text/xml" },
-  })
-const ecsJson = (value: object) =>
-  HttpResponse.json(value, {
-    headers: { "content-type": "application/x-amz-json-1.1" },
-  })
 
 const server = setupServer(
   http.post(
@@ -73,7 +65,7 @@ const server = setupServer(
     const body = (await request.json()) as Record<string, unknown>
     expect(body.cluster).toBe(cluster)
     if (action === "DescribeServices")
-      return ecsJson({
+      return json({
         services: [
           {
             serviceName: "BackendService",
@@ -89,10 +81,10 @@ const server = setupServer(
       })
     if (action === "ListTasks") {
       expect(body.desiredStatus).toBe("STOPPED")
-      return ecsJson({ taskArns: ["t1"] })
+      return json({ taskArns: ["t1"] })
     }
     if (action === "DescribeTasks")
-      return ecsJson({
+      return json({
         tasks: [
           {
             stoppedReason: "Task failed ELB health checks",
@@ -168,7 +160,7 @@ describe("the known causes of a failed deploy", () => {
       "aurora.version",
     ])
     expect(causes[1]?.evidence).toContain("Cannot find version 16.4")
-    expect(causes[1]?.fix.say).toContain("@ctxpipe/aws-cdk")
+    expect(causes[1]?.say).toContain("@ctxpipe/aws-cdk")
   })
 
   test("give no cause for a failure that no doctor check finds", () => {

@@ -30,9 +30,14 @@ import {
   awsHandlers,
   GOOD_KEY,
   healthyWorld,
+  json,
+  jsonError,
+  queryError,
   REGION,
+  target,
   type World,
   writeApp,
+  xml,
 } from "./doctor/fake-aws.js"
 
 /*
@@ -55,24 +60,14 @@ let home: string
 let appDir: string
 /** The writes of deploy: each AWS call that makes a resource, with its input. */
 let writes: { call: string; input: Record<string, unknown> }[]
-/** The failed stack events of the deploy, as CloudFormation gives them. */
-let failedEvents: { resource: string; reason: string }[]
-
-const xml = (body: string, status = 200) =>
-  new HttpResponse(`<?xml version="1.0" encoding="UTF-8"?>${body}`, {
-    status,
-    headers: { "content-type": "text/xml" },
-  })
-const awsJson = (body: object, status = 200, type?: string) =>
-  HttpResponse.json(body, {
-    status,
-    headers: {
-      "content-type": "application/x-amz-json-1.1",
-      ...(type ? { "x-amzn-errortype": type } : {}),
-    },
-  })
-const target = (request: Request) =>
-  request.headers.get("x-amz-target")?.split(".").pop() ?? ""
+/** The new stack of a failed deploy: its resources, and its failed events. */
+let failingStack:
+  | {
+      resources: NonNullable<World["stack"]>["resources"]
+      failedEvents: { resource: string; reason: string }[]
+    }
+  | undefined
+let stackEventReads: number
 
 /** The writes of deploy and the reads of a failed deploy. A handler that returns nothing hands the request to the doctor fake. */
 function deployHandlers() {
@@ -83,13 +78,16 @@ function deployHandlers() {
       const input = (await request.clone().json()) as Record<string, unknown>
       writes.push({ call: "secretsmanager:CreateSecret", input })
       if (world.secret)
-        return awsJson(
-          { __type: "ResourceExistsException", message: "exists" },
-          400,
-          "ResourceExistsException",
+        return jsonError(
+          {
+            status: 400,
+            type: "ResourceExistsException",
+            message: "exists",
+          },
+          "application/x-amz-json-1.1",
         )
       world.secret = { value: String(input.SecretString), readable: true }
-      return awsJson({ ARN: "arn:secret", Name: input.Name })
+      return json({ ARN: "arn:secret", Name: input.Name })
     }),
     http.post(
       `https://email.${REGION}.amazonaws.com/v2/email/identities`,
@@ -108,17 +106,27 @@ function deployHandlers() {
       )
       if (action !== "DescribeStackEvents") return
       world.calls.push(`cloudformation:${action}`)
+      // Deploy reads the events once before cdk deploy starts. After that,
+      // the new stack of a failing deploy is there.
+      stackEventReads += 1
+      if (failingStack && stackEventReads > 1)
+        world.stack = {
+          status: "CREATE_IN_PROGRESS",
+          resources: failingStack.resources,
+        }
       if (!world.stack)
-        return xml(
-          "<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Stack with id Ctxpipe does not exist</Message></Error><RequestId>1</RequestId></ErrorResponse>",
-          400,
+        return queryError(
+          "ValidationError",
+          "Stack with id Ctxpipe does not exist",
         )
       const now = new Date().toISOString()
       return xml(
-        `<DescribeStackEventsResponse><DescribeStackEventsResult><StackEvents>${failedEvents
+        `<DescribeStackEventsResponse><DescribeStackEventsResult><StackEvents>${(
+          failingStack?.failedEvents ?? []
+        )
           .map(
-            (e) =>
-              `<member><StackId>s</StackId><EventId>e</EventId><StackName>Ctxpipe</StackName><LogicalResourceId>${e.resource}</LogicalResourceId><ResourceStatus>CREATE_FAILED</ResourceStatus><ResourceStatusReason>${e.reason}</ResourceStatusReason><Timestamp>${now}</Timestamp></member>`,
+            (e, index) =>
+              `<member><StackId>s</StackId><EventId>e${index}</EventId><StackName>Ctxpipe</StackName><LogicalResourceId>${e.resource}</LogicalResourceId><ResourceStatus>CREATE_FAILED</ResourceStatus><ResourceStatusReason>${e.reason}</ResourceStatusReason><Timestamp>${now}</Timestamp></member>`,
           )
           .join(
             "",
@@ -130,16 +138,19 @@ function deployHandlers() {
       world.calls.push(`ecs:${action}`)
       // The rollback of a new stack deletes the cluster and its tasks.
       if (existsSync(join(appDir, "rolled-back")))
-        return awsJson(
-          { __type: "ClusterNotFoundException", message: "Cluster not found." },
-          400,
-          "ClusterNotFoundException",
+        return jsonError(
+          {
+            status: 400,
+            type: "ClusterNotFoundException",
+            message: "Cluster not found.",
+          },
+          "application/x-amz-json-1.1",
         )
       if (action === "DescribeServices")
-        return awsJson({ services: [{ serviceName: "Backend", events: [] }] })
-      if (action === "ListTasks") return awsJson({ taskArns: ["t1"] })
+        return json({ services: [{ serviceName: "Backend", events: [] }] })
+      if (action === "ListTasks") return json({ taskArns: ["t1"] })
       writeFileSync(join(appDir, "evidence-read"), "")
-      return awsJson({
+      return json({
         tasks: [
           {
             stoppedReason: "Essential container in task exited",
@@ -182,7 +193,8 @@ exit 2
 beforeEach(() => {
   world = healthyWorld()
   writes = []
-  failedEvents = []
+  failingStack = undefined
+  stackEventReads = 0
   server.resetHandlers(...deployHandlers(), ...awsHandlers(world))
   home = mkdtempSync(join(tmpdir(), "ctxpipe-deploy-"))
   mkdirSync(join(home, ".aws"))
@@ -220,13 +232,11 @@ const cdkCalls = () => {
     : []
 }
 
-/** Runs deploy; `onDeployStart` runs when deploy starts `cdk deploy`. */
-async function deploy(onDeployStart = () => {}) {
+async function deploy() {
   const progress: string[] = []
-  const output = await runDeploy({ yes: true, dir: appDir }, (message) => {
-    progress.push(message)
-    if (message.includes("running cdk deploy")) onDeployStart()
-  })
+  const output = await runDeploy({ yes: true, dir: appDir }, (message) =>
+    progress.push(message),
+  )
   return { output, progress, statuses: statuses(output.checks) }
 }
 
@@ -326,10 +336,7 @@ describe("ctxpipe aws deploy", () => {
         },
       },
     ])
-    expect(cdkCalls()).toEqual([
-      `cdk bootstrap aws://${ACCOUNT}/${REGION}`,
-      deployArgs,
-    ])
+    expect(cdkCalls()).toEqual(["cdk bootstrap", deployArgs])
     expect(statuses).toMatchObject({
       "deploy.decisionKey": "pass",
       "deploy.sesAdmin": "warn",
@@ -361,13 +368,13 @@ describe("ctxpipe aws deploy", () => {
         `https://secretsmanager.${REGION}.amazonaws.com/`,
         ({ request }) =>
           target(request) === "CreateSecret"
-            ? awsJson(
+            ? jsonError(
                 {
-                  __type: "AccessDeniedException",
+                  status: 400,
+                  type: "AccessDeniedException",
                   message: `not authorized to create a secret with ${GOOD_KEY}`,
                 },
-                400,
-                "AccessDeniedException",
+                "application/x-amz-json-1.1",
               )
             : undefined,
       ),
@@ -385,28 +392,25 @@ describe("ctxpipe aws deploy", () => {
       "❌  Ctxpipe failed: _ToolkitError: The stack named Ctxpipe failed creation",
     )
 
-    // The new stack is there from the start of cdk deploy, with a failed
-    // resource.
-    const { output, statuses } = await deploy(() => {
-      world.stack = {
-        status: "CREATE_IN_PROGRESS",
-        resources: [
-          { type: "AWS::ECS::Cluster", physicalId: cluster },
-          { type: "AWS::ECS::Service", physicalId: service },
-          {
-            type: "AWS::ElasticLoadBalancingV2::TargetGroup",
-            physicalId: targetGroup,
-          },
-        ],
-      }
-      failedEvents = [
+    failingStack = {
+      resources: [
+        { type: "AWS::ECS::Cluster", physicalId: cluster },
+        { type: "AWS::ECS::Service", physicalId: service },
+        {
+          type: "AWS::ElasticLoadBalancingV2::TargetGroup",
+          physicalId: targetGroup,
+        },
+      ],
+      failedEvents: [
         {
           resource: "CtxPipeDataPlaneDatabaseF6608C64",
           reason:
             "Resource handler returned message: &quot;Cannot find version 16.4 for aurora-postgresql (Service: Rds, Status Code: 400)&quot;",
         },
-      ]
-    })
+      ],
+    }
+
+    const { output, statuses } = await deploy()
 
     expect(statuses["cdk.deploy"]).toBe("fail")
     expect(exitCodeOf(output.checks)).toBe(1)

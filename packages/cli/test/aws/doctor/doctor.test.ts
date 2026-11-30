@@ -493,6 +493,17 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain("admin@person.test")
       expect(result.fix?.wait).toContain("24 hours")
     })
+
+    it("ses.sandbox needs no deploy fix for an admin address in the sender domain", async () => {
+      world.ses.production = false
+      const result = await check("ses.sandbox", {
+        dir: appDir,
+        adminEmail: `admin@${ZONE_NAME}`,
+      })
+      expect(result.status).toBe("warn")
+      expect(result.fix?.byDeploy).toBe(false)
+      expect(result.fix?.say).toContain("no extra step")
+    })
   })
 
   describe("bedrock.models", () => {

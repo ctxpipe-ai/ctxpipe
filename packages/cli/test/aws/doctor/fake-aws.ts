@@ -92,19 +92,19 @@ export function healthyWorld(): World {
   }
 }
 
-const xml = (body: string, status = 200) =>
+export const xml = (body: string, status = 200) =>
   new HttpResponse(`<?xml version="1.0" encoding="UTF-8"?>${body}`, {
     status,
     headers: { "content-type": "text/xml" },
   })
 
-const queryError = (code: string, message: string) =>
+export const queryError = (code: string, message: string) =>
   xml(
     `<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>${message}</Message></Error><RequestId>1</RequestId></ErrorResponse>`,
     400,
   )
 
-const jsonError = (error: AwsError, contentType: string) =>
+export const jsonError = (error: AwsError, contentType: string) =>
   HttpResponse.json(
     { __type: error.type, message: error.message },
     {
@@ -113,7 +113,7 @@ const jsonError = (error: AwsError, contentType: string) =>
     },
   )
 
-const json = (
+export const json = (
   body: Record<string, unknown>,
   contentType = "application/x-amz-json-1.1",
 ) => HttpResponse.json(body, { headers: { "content-type": contentType } })
@@ -136,7 +136,7 @@ const signingKey = (request: Request) =>
   )?.[1] ?? ""
 
 /** The operation of a JSON protocol call, from its X-Amz-Target header. */
-const target = (request: Request) =>
+export const target = (request: Request) =>
   request.headers.get("x-amz-target")?.split(".").pop() ?? ""
 
 export function awsHandlers(world: World) {

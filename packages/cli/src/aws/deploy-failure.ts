@@ -145,7 +145,7 @@ export interface KnownCause {
   check: string
   evidence: string
   /** The text that the agent can give to the user. */
-  fix: { say: string }
+  say: string
 }
 
 const doctorFirst =
@@ -227,7 +227,7 @@ export function knownCauses(
   const found: KnownCause[] = []
   for (const { check, pattern, say } of causes) {
     const line = lines.find((l) => pattern.test(l))
-    if (line) found.push({ check, evidence: line.trim(), fix: { say } })
+    if (line) found.push({ check, evidence: line.trim(), say })
   }
   return found
 }

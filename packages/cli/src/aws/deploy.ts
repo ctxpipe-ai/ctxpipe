@@ -13,7 +13,6 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
 import { CreateEmailIdentityCommand, SESv2Client } from "@aws-sdk/client-sesv2"
-import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
 
 import { decisionKeySecretName } from "./app-config.js"
 import {
@@ -27,13 +26,16 @@ import {
   type DoctorContext,
   errorMessage,
   errorName,
+  errorText,
+  profileArgs,
+  stackIsMissing,
 } from "./doctor/context.js"
 import { runDoctor } from "./doctor/index.js"
-import { loadNeeds } from "./doctor/needs.js"
-import { type AppFolder, resolveSettings } from "./doctor/settings.js"
+import { resolveSettings } from "./doctor/settings.js"
 import {
   type CheckResult,
   type CommandOutput,
+  exitCodeOf,
   type Progress,
   requireFlags,
 } from "./result.js"
@@ -64,9 +66,6 @@ interface DeployOutput extends CommandOutput {
   failure?: DeployReport
 }
 
-const stops = (checks: CheckResult[]) =>
-  checks.some((c) => c.status === "fail" || c.status === "needs_person")
-
 export async function runDeploy(
   flags: DeployFlags,
   progress: Progress,
@@ -92,13 +91,13 @@ export async function runDeploy(
 
   progress("ctxpipe aws deploy: running doctor.")
   const first = await runDoctor(doctorFlags, progress)
-  if (stops(first.checks)) return { checks: first.checks, dir }
+  if (exitCodeOf(first.checks) !== 0) return { checks: first.checks, dir }
 
   // The fixes of the `byDeploy` warnings, in the order of ADR-076 2.3.
   const context = createContext(settings)
-  const fixes: [string, () => Promise<CheckResult | undefined>][] = [
+  const fixes: [string, () => Promise<CheckResult>][] = [
     ["decision.key", () => makeDecisionKeySecret(context)],
-    ["ses.sandbox", () => makeAdminIdentity(context, app)],
+    ["ses.sandbox", () => makeAdminIdentity(context, app.config.adminEmail)],
     ["cdk.bootstrap", () => bootstrap(context, dir, progress)],
   ]
   const steps: CheckResult[] = []
@@ -106,7 +105,6 @@ export async function runDeploy(
     const check = first.checks.find((c) => c.id === id)
     if (check?.status !== "warn" || !check.fix?.byDeploy) continue
     const step = await fix()
-    if (!step) continue
     steps.push(step)
     if (step.status === "fail")
       return { checks: [...first.checks, ...steps], dir }
@@ -115,11 +113,11 @@ export async function runDeploy(
   progress("ctxpipe aws deploy: running doctor again.")
   const second = await runDoctor(doctorFlags, progress)
   const checks = [...second.checks, ...steps]
-  if (stops(second.checks)) return { checks, dir }
+  if (exitCodeOf(second.checks) !== 0) return { checks, dir }
 
   const { stackName } = settings
   progress(`ctxpipe aws deploy: running cdk deploy of the stack ${stackName}.`)
-  const watch = watchForFailure(context)
+  const watch = await watchForFailure(context)
   const deploy = await runProcess(
     "npx",
     [
@@ -134,7 +132,7 @@ export async function runDeploy(
       `${stackTag.Key}=${stackName}`,
       "--outputs-file",
       "cdk-outputs.json",
-      ...profileArgs(context),
+      ...profileArgs(context.settings),
     ],
     dir,
   )
@@ -162,7 +160,7 @@ export async function runDeploy(
     fix: {
       say:
         causes.length > 0
-          ? `Known causes: ${causes.map((c) => `${c.check} (${c.fix.say})`).join(" ")}`
+          ? `Known causes: ${causes.map((c) => `${c.check} (${c.say})`).join(" ")}`
           : "No known cause. The failed stack events, the stopped ECS tasks and the target health are in the failure evidence.",
     },
   })
@@ -172,11 +170,8 @@ export async function runDeploy(
 /** The tag of each resource that deploy makes, so that a sweep finds it. */
 const stackTag = { Key: "ctxpipe:stack" }
 
-const profileArgs = (context: DoctorContext) =>
-  context.settings.profile ? ["--profile", context.settings.profile] : []
-
 const failed = (id: string, error: unknown, hide?: string): CheckResult => {
-  const message = `${errorName(error) || "Error"}: ${errorMessage(error)}`
+  const message = errorText(error)
   return {
     id,
     status: "fail",
@@ -217,24 +212,15 @@ async function makeDecisionKeySecret(
 }
 
 /**
- * In the SES sandbox, SES sends only to verified addresses. The stack
- * verifies its sender domain, so an admin address in that domain needs no
- * identity.
+ * In the SES sandbox, SES sends only to verified addresses. Doctor marks
+ * this fix only for an admin address outside the sender domain of the
+ * stack, which the stack verifies itself.
  */
 async function makeAdminIdentity(
   context: DoctorContext,
-  app: AppFolder,
-): Promise<CheckResult | undefined> {
+  adminEmail: string,
+): Promise<CheckResult> {
   const id = "deploy.sesAdmin"
-  const { adminEmail } = app.config
-  const { needs } = await loadNeeds(app)
-  const sender = needs?.ses.senderDomain
-  if (sender && adminEmail.toLowerCase().endsWith(`@${sender}`))
-    return undefined
-  const fix = {
-    say: `AWS sent a mail with a verification link to ${adminEmail}. Click the link, then sign up with ${adminEmail} as the first user. Teammates get mail only after you ask for SES production access.`,
-    wait: "minutes",
-  }
   try {
     await new SESv2Client(context.aws()).send(
       new CreateEmailIdentityCommand({
@@ -254,37 +240,32 @@ async function makeAdminIdentity(
     id,
     status: "warn",
     detail: `Made ${adminEmail} an SES email identity: it needs the click on the verification link.`,
-    fix,
+    fix: {
+      say: `AWS sent a mail with a verification link to ${adminEmail}. Click the link, then sign up with ${adminEmail} as the first user. Teammates get mail only after you ask for SES production access.`,
+      wait: "minutes",
+    },
   }
 }
 
+/** `cdk bootstrap` of the account and the region of the stack of the app. */
 async function bootstrap(
   context: DoctorContext,
   dir: string,
   progress: Progress,
 ): Promise<CheckResult> {
   const id = "deploy.bootstrap"
-  let account: string | undefined
-  try {
-    account = (
-      await new STSClient(context.aws()).send(new GetCallerIdentityCommand({}))
-    ).Account
-  } catch (error) {
-    return failed(id, error)
-  }
-  const target = `aws://${account}/${context.settings.region}`
-  progress(`ctxpipe aws deploy: running cdk bootstrap ${target}.`)
+  progress("ctxpipe aws deploy: running cdk bootstrap.")
   const run = await runProcess(
     "npx",
-    ["--no", "--", "cdk", "bootstrap", target, ...profileArgs(context)],
+    ["--no", "--", "cdk", "bootstrap", ...profileArgs(context.settings)],
     dir,
   )
   return run.code === 0
-    ? { id, status: "pass", detail: `cdk bootstrap ${target} ended.` }
+    ? { id, status: "pass", detail: "cdk bootstrap ended." }
     : {
         id,
         status: "fail",
-        detail: `cdk bootstrap ${target} failed (exit ${run.code}):\n${run.tail}`,
+        detail: `cdk bootstrap failed (exit ${run.code}):\n${run.tail}`,
       }
 }
 
@@ -295,35 +276,43 @@ const readFailure = (context: DoctorContext) =>
 
 /**
  * Reads the evidence at the first failed stack event of this deploy,
- * before the rollback deletes the ECS cluster and its stopped tasks.
- * `stop` ends the watch and gives the evidence, when it read any.
+ * before the rollback deletes the ECS cluster and its stopped tasks. It
+ * reads the events before `cdk deploy` starts, so that an older failure
+ * does not count. `stop` ends the watch and gives the evidence, when it
+ * read any.
  */
-function watchForFailure(context: DoctorContext): {
-  stop: () => Promise<DeployReport["evidence"] | undefined>
-} {
-  // CloudFormation gives event times to the second.
-  const since = Date.now() - 5_000
+async function watchForFailure(context: DoctorContext): Promise<{
+  stop: () => Promise<DeployFailure | undefined>
+}> {
   const cfn = new CloudFormationClient(context.aws())
+  const stackEvents = () =>
+    cfn
+      .send(
+        new DescribeStackEventsCommand({
+          StackName: context.settings.stackName,
+        }),
+      )
+      .then(
+        ({ StackEvents = [] }) => StackEvents,
+        // A throttle or a short AWS error gives no events: look again later.
+        (error: unknown) => (stackIsMissing(error) ? [] : undefined),
+      )
+  let before = (await stackEvents())?.map((e) => e.EventId)
   let stopped = false
   let wake = () => {}
   const watch = (async () => {
     while (!stopped) {
-      const failedNow = await cfn
-        .send(
-          new DescribeStackEventsCommand({
-            StackName: context.settings.stackName,
-          }),
-        )
-        .then(({ StackEvents = [] }) =>
-          StackEvents.some(
-            (e) =>
-              e.ResourceStatus?.endsWith("_FAILED") &&
-              (e.Timestamp?.getTime() ?? 0) >= since,
-          ),
-        )
-        // No stack yet, or a throttle: look again later.
-        .catch(() => false)
-      if (failedNow) return readFailure(context)
+      const events = await stackEvents()
+      before ??= events?.map((e) => e.EventId)
+      const failedNow = events?.some(
+        (e) =>
+          e.ResourceStatus?.endsWith("_FAILED") && !before?.includes(e.EventId),
+      )
+      if (failedNow) {
+        const evidence = await readFailure(context)
+        // After an error of the read, try again at the next look.
+        if (!("error" in evidence)) return evidence
+      }
       if (stopped) break
       await new Promise<void>((done) => {
         const timer = setTimeout(done, 10_000)
