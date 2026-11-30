@@ -1,4 +1,9 @@
-import { DEFAULT_SIZE, emailFromAddress, SIZE_PROFILES } from "./ctxpipe"
+import {
+  DEFAULT_SIZE,
+  emailFromAddress,
+  resolveSandboxHost,
+  SIZE_PROFILES,
+} from "./ctxpipe"
 import { AURORA_POSTGRES_ENGINE_VERSION } from "./internal/data-plane-construct"
 import {
   bedrockPlaneEmbeddingModel,
@@ -171,18 +176,11 @@ export function deploymentNeeds(
       ]
     : []
 
-  // The same values that the stack resolves for the sandbox host.
-  const sandboxHost =
-    props.sandboxHost?.enabled === false
-      ? undefined
-      : {
-          instanceType: (
-            props.sandboxHost?.instanceType ?? profile.sandboxHost.instanceType
-          ).toString(),
-          dockerVolumeSizeGiB:
-            props.sandboxHost?.dockerVolumeSizeGiB ??
-            profile.sandboxHost.dockerVolumeSizeGiB,
-        }
+  const resolvedHost = resolveSandboxHost(props, profile)
+  const sandboxHost = resolvedHost && {
+    instanceType: resolvedHost.instanceType.toString(),
+    dockerVolumeSizeGiB: resolvedHost.dockerVolumeSizeGiB,
+  }
   const ec2Types = [
     profile.knowledgeStore.instanceType.toString(),
     ...(sandboxHost ? [sandboxHost.instanceType] : []),
