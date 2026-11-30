@@ -1,5 +1,6 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
+import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as cxapi from "aws-cdk-lib/cx-api"
 import { describe, expect, it } from "vitest"
 
@@ -237,6 +238,43 @@ describe("deploymentNeeds", () => {
       on.monthlyCostUsd.total - on.monthlyCostUsd.sandboxHost,
     )
     expect(ec2(off)).toBe((ec2(on) ?? 0) - 2)
+  })
+
+  it("prices the sandbox host that the props set", () => {
+    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const base = deploymentNeeds(
+      { customDomain: domain, modelProvider: { kind: "bedrock" } },
+      target,
+    )
+    const bigger = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        sandboxHost: {
+          instanceType: new ec2.InstanceType("t4g.xlarge"),
+          dockerVolumeSizeGiB: 500,
+        },
+      },
+      target,
+    )
+
+    // t4g.xlarge is $0.1344 an hour; the volumes are 500 + 16 GiB of gp3.
+    expect(bigger.monthlyCostUsd.sandboxHost).toBe(
+      Math.round(0.1344 * 730 + 516 * 0.08),
+    )
+    expect(bigger.monthlyCostUsd.sandboxHost).toBeGreaterThan(
+      base.monthlyCostUsd.sandboxHost,
+    )
+    expect(() =>
+      deploymentNeeds(
+        {
+          customDomain: domain,
+          modelProvider: { kind: "bedrock" },
+          sandboxHost: { instanceType: new ec2.InstanceType("x2gd.xlarge") },
+        },
+        target,
+      ),
+    ).toThrow(/no price for x2gd\.xlarge/)
   })
 
   it("calls no Bedrock model with an OpenAI-compatible provider", () => {

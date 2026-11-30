@@ -28,7 +28,7 @@ export const JEV_PROVIDER = "typesafe"
  * for a Region outside these geographies. A geographic profile can process
  * a request in another Region of the same geography only.
  */
-export function bedrockGeography(region: string): string | undefined {
+function bedrockGeography(region: string): string | undefined {
   if (region.startsWith("us-gov-")) return "us-gov"
   if (region.startsWith("us-")) return "us"
   if (region.startsWith("eu-")) return "eu"

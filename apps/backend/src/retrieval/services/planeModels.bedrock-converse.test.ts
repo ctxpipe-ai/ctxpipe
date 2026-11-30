@@ -1,3 +1,5 @@
+import net, { type AddressInfo } from "node:net"
+
 import { afterEach, expect, it, vi } from "vitest"
 
 import { imageTextModel, readImage } from "../../knowledge-plane/image-text.js"
@@ -76,4 +78,23 @@ it("reads an image with Nova 2 Lite through Converse, with the schema as a force
   expect(body.messages.flatMap((message) => message.content)).toContainEqual({
     image: { format: "png", source: { bytes: bytes.toString("base64") } },
   })
+})
+
+it("retries a Converse call that cannot connect, then fails as a network error", async () => {
+  const fake = await startFakeBedrockRuntime(() => ({ body: {} }))
+  close = fake.close
+  // A port that no server listens on: each connection is refused.
+  const free = net.createServer()
+  await new Promise<void>((resolve) => free.listen(0, "127.0.0.1", resolve))
+  const { port } = free.address() as AddressInfo
+  await new Promise((resolve) => free.close(resolve))
+  vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", `http://127.0.0.1:${port}`)
+  vi.stubEnv("MODEL_VISION_NAME", "")
+
+  await expect(
+    readImage(
+      { bytes: Buffer.from("a tiny png"), mimeType: "image/png" },
+      { model: imageTextModel(), backoffMs: 1 },
+    ),
+  ).rejects.toMatchObject({ name: "VisionError", kind: "network" })
 })

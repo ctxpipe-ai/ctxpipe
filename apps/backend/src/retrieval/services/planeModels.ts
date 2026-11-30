@@ -309,7 +309,8 @@ export function planeVisionAdapter(
 /**
  * The HTTP status and the error body of a failed adapter call, also through
  * the `cause` chain of an error of `chat()`. The OpenAI-compatible adapters
- * give `status` and `error`; the AWS SDK gives `$metadata.httpStatusCode`.
+ * give `status` and `error`; the AWS SDK gives `$metadata.httpStatusCode`,
+ * or the `code` of a Node.js system error when it got no answer.
  */
 export function adapterFailure(error: unknown): {
   status?: number
@@ -321,6 +322,7 @@ export function adapterFailure(error: unknown): {
     if (typeof e !== "object") break
     const record = e as {
       name?: unknown
+      code?: unknown
       status?: unknown
       error?: unknown
       $metadata?: { httpStatusCode?: unknown }
@@ -332,6 +334,10 @@ export function adapterFailure(error: unknown): {
     )
       return { noAnswer: "timeout" }
     if (record.name === "APIConnectionError") return { noAnswer: "network" }
+    // The AWS SDK gives the Node.js system error of a failed connection,
+    // such as ECONNREFUSED or ENOTFOUND.
+    if (typeof record.code === "string" && /^E[A-Z]+$/.test(record.code))
+      return { noAnswer: "network" }
     const status =
       typeof record.status === "number"
         ? record.status

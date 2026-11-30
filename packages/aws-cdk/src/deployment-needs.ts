@@ -103,13 +103,23 @@ function monthlyPrice(instanceType: string): number {
     "t4g.medium": 0.0336,
     "t4g.large": 0.0672,
     "t4g.xlarge": 0.1344,
+    "t4g.2xlarge": 0.2688,
+    "m7g.large": 0.0816,
+    "m7g.xlarge": 0.1632,
+    "m7g.2xlarge": 0.3264,
+    "c7g.xlarge": 0.145,
+    "c7g.2xlarge": 0.29,
     "r7g.large": 0.1071,
     "r7g.xlarge": 0.2142,
+    "r7g.2xlarge": 0.4284,
     "db.t4g.medium": 0.073,
     "db.t4g.large": 0.146,
     "db.r6g.xlarge": 0.519,
   }[instanceType]
-  if (hourly === undefined) throw new Error(`No price for ${instanceType}`)
+  if (hourly === undefined)
+    throw new Error(
+      `deploymentNeeds has no price for ${instanceType}; use a priced type such as t4g.xlarge, m7g.xlarge or r7g.xlarge`,
+    )
   return hourly * 730
 }
 
@@ -164,21 +174,28 @@ export function deploymentNeeds(
   const bedrockModelIds = bedrockRegion
     ? [
         ...new Set(
-          called.flatMap((spec) => (spec ? [spec.split("?")[0]!.trim()] : [])),
+          called.flatMap((spec) =>
+            spec ? [spec.replace(/\?.*$/s, "").trim()] : [],
+          ),
         ),
       ]
     : []
 
-  const sandboxHostEnabled = props.sandboxHost?.enabled !== false
-  const ec2Types = [
-    profile.knowledgeStore.instanceType.toString(),
-    ...(sandboxHostEnabled
-      ? [
-          (
+  // The same values that the stack resolves for the sandbox host.
+  const sandboxHost =
+    props.sandboxHost?.enabled === false
+      ? undefined
+      : {
+          instanceType: (
             props.sandboxHost?.instanceType ?? profile.sandboxHost.instanceType
           ).toString(),
-        ]
-      : []),
+          dockerVolumeSizeGiB:
+            props.sandboxHost?.dockerVolumeSizeGiB ??
+            profile.sandboxHost.dockerVolumeSizeGiB,
+        }
+  const ec2Types = [
+    profile.knowledgeStore.instanceType.toString(),
+    ...(sandboxHost ? [sandboxHost.instanceType] : []),
   ]
 
   const { tasks, services } = profile
@@ -198,7 +215,7 @@ export function deploymentNeeds(
   )
 
   // gp3 is $0.08 a GiB-month; each host also has a 16 GiB root volume.
-  const host = (instanceType: string, volumeGiB: number) =>
+  const hostMonthlyUsd = (instanceType: string, volumeGiB: number) =>
     monthlyPrice(instanceType) + (volumeGiB + 16) * 0.08
   const cost = {
     // Linux x86 Fargate: $0.04048 a vCPU-hour, $0.004445 a GiB-hour.
@@ -208,14 +225,14 @@ export function deploymentNeeds(
       monthlyPrice(
         `db.${profile.database.auroraInstanceClass}.${profile.database.auroraInstanceSize}`,
       ) + 5,
-    knowledgeStore: host(
+    knowledgeStore: hostMonthlyUsd(
       profile.knowledgeStore.instanceType.toString(),
       profile.knowledgeStore.dataVolumeSizeGiB,
     ),
-    sandboxHost: sandboxHostEnabled
-      ? host(
-          profile.sandboxHost.instanceType.toString(),
-          profile.sandboxHost.dockerVolumeSizeGiB,
+    sandboxHost: sandboxHost
+      ? hostMonthlyUsd(
+          sandboxHost.instanceType,
+          sandboxHost.dockerVolumeSizeGiB,
         )
       : 0,
     // One NAT gateway ($0.045), the load balancer ($0.0225 and about one
@@ -226,7 +243,7 @@ export function deploymentNeeds(
   const rounded = Object.fromEntries(
     Object.entries(cost).map(([key, usd]) => [key, Math.round(usd)]),
   ) as Record<keyof typeof cost, number>
-  const senderAddress = emailFromAddress(target.hostedZoneName)
+  const senderDomain = target.hostedZoneName.replace(/\.$/, "")
 
   return {
     size,
@@ -265,7 +282,7 @@ export function deploymentNeeds(
         need: profile.network.natGateways,
       },
     ],
-    ses: { senderDomain: senderAddress.split("@")[1]!, senderAddress },
+    ses: { senderDomain, senderAddress: emailFromAddress(senderDomain) },
     monthlyCostUsd: {
       total: Object.values(rounded).reduce((sum, usd) => sum + usd, 0),
       ...rounded,
