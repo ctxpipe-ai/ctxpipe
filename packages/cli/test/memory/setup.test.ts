@@ -1,0 +1,791 @@
+import { execFileSync } from "node:child_process"
+import {
+  existsSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  readlinkSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
+
+import { describe, expect, it } from "vitest"
+
+// Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
+
+const BIN = join(
+  dirname(fileURLToPath(import.meta.url)),
+  "..",
+  "..",
+  "bin",
+  "ctxpipe.js",
+)
+const SKILLS = [
+  "capture-adr",
+  "capture-lesson",
+  "capture-glossary",
+  "capture-decision",
+  "memory-search",
+]
+
+function freshRepo(name: string): { cwd: string; home: string } {
+  const cwd = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-`))
+  execFileSync("git", ["init", "-q"], { cwd })
+  const home = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-home-`))
+  return { cwd, home }
+}
+
+function ctxpipe(cwd: string, home: string, args: string[]): string {
+  return execFileSync(process.execPath, [BIN, ...args], {
+    cwd,
+    encoding: "utf8",
+    env: { ...process.env, HOME: home, CTXPIPE_ORG_SLUG: "", CTXPIPE_ORG: "" },
+  })
+}
+
+function plannedChanges(cwd: string, home: string, agents: string): string[] {
+  const out = JSON.parse(
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      agents,
+      "--non-interactive",
+      "--dry-run",
+      "--json",
+    ]),
+  ) as { operations: string[] }
+  return out.operations
+}
+
+function doctorCheck(cwd: string, home: string, name: string) {
+  const out = JSON.parse(
+    ctxpipe(cwd, home, ["memory", "doctor", "--json"]),
+  ) as {
+    checks: Array<{ name: string; status: string; detail: string }>
+  }
+  return out.checks.find((check) => check.name === name)
+}
+
+describe("memory init lists only the changes it makes", () => {
+  it("plans no legacy cleanup in a new repository, also when home files exist", () => {
+    const { cwd, home } = freshRepo("plan")
+    // Agent hosts that the customer already uses, with no ctxpipe 0.2.0 entry.
+    const userSettings = join(home, ".claude", "settings.json")
+    mkdirSync(dirname(userSettings), { recursive: true })
+    writeFileSync(userSettings, '{\n    "model": "opus"\n}')
+    mkdirSync(join(home, ".cursor"), { recursive: true })
+    writeFileSync(
+      join(home, ".cursor", "mcp.json"),
+      '{"mcpServers":{"other":{"url":"https://example.com/mcp"}}}',
+    )
+
+    const planned = plannedChanges(cwd, home, "claude")
+
+    expect(planned.filter((line) => /legacy|retired/.test(line))).toEqual([])
+    expect(planned.filter((line) => line.includes(home))).toEqual([])
+  })
+
+  it("leaves a home file that is equal in content as it is, with its own format", () => {
+    const { cwd, home } = freshRepo("format")
+    const userSettings = join(home, ".claude", "settings.json")
+    mkdirSync(dirname(userSettings), { recursive: true })
+    const text = '{\n    "model": "opus"\n}'
+    writeFileSync(userSettings, text)
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    expect(readFileSync(userSettings, "utf8")).toBe(text)
+  })
+
+  it("lists nothing to change when the setup is current", () => {
+    const { cwd, home } = freshRepo("rerun")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,codex",
+      "--non-interactive",
+    ])
+
+    expect(plannedChanges(cwd, home, "claude,codex")).toEqual([])
+  })
+
+  it("does not tell the user to approve an MCP server that it did not install", () => {
+    const { cwd, home } = freshRepo("mcp-line")
+
+    const out = ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    expect(out).not.toMatch(/MCP/)
+  })
+})
+
+describe("memory init with a shared .agents/skills folder", () => {
+  it("installs the skills once in .agents/skills and links each host folder to it", () => {
+    const { cwd, home } = freshRepo("agents-dir")
+    mkdirSync(join(cwd, ".agents", "skills", "team-skill"), { recursive: true })
+    writeFileSync(join(cwd, ".agents", "skills", "team-skill", "SKILL.md"), "x")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor",
+      "--non-interactive",
+    ])
+
+    for (const skill of SKILLS) {
+      expect(
+        existsSync(join(cwd, ".agents", "skills", skill, "SKILL.md")),
+        skill,
+      ).toBe(true)
+    }
+    for (const host of [".claude", ".cursor"]) {
+      const link = join(cwd, host, "skills")
+      expect(lstatSync(link).isSymbolicLink(), host).toBe(true)
+      expect(readlinkSync(link)).toBe(join("..", ".agents", "skills"))
+    }
+    // The team's own skill is now visible to Claude Code too.
+    expect(
+      existsSync(join(cwd, ".claude", "skills", "team-skill", "SKILL.md")),
+    ).toBe(true)
+  })
+
+  it("gives Codex the skills in .agents/skills, where Codex reads them", () => {
+    const { cwd, home } = freshRepo("codex-skills")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    for (const skill of SKILLS) {
+      expect(
+        existsSync(join(cwd, ".agents", "skills", skill, "SKILL.md")),
+        skill,
+      ).toBe(true)
+    }
+  })
+
+  it("keeps the copies in a host skills folder that is a real folder", () => {
+    const { cwd, home } = freshRepo("real-host-dir")
+    mkdirSync(join(cwd, ".agents", "skills"), { recursive: true })
+    mkdirSync(join(cwd, ".claude", "skills", "own"), { recursive: true })
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    expect(lstatSync(join(cwd, ".claude", "skills")).isSymbolicLink()).toBe(
+      false,
+    )
+    for (const skill of SKILLS) {
+      expect(
+        existsSync(join(cwd, ".claude", "skills", skill, "SKILL.md")),
+        skill,
+      ).toBe(true)
+    }
+  })
+
+  it("puts the skills in .agents/skills and links the host folders in a new repository", () => {
+    const { cwd, home } = freshRepo("no-agents-dir")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    expect(
+      existsSync(join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md")),
+    ).toBe(true)
+    for (const host of [".claude", ".cursor"]) {
+      expect(lstatSync(join(cwd, host, "skills")).isSymbolicLink(), host).toBe(
+        true,
+      )
+    }
+  })
+})
+
+describe("memory init for Codex names the hook approval", () => {
+  it("tells the user to approve the hooks in /hooks, because Codex skips them until then", () => {
+    const { cwd, home } = freshRepo("codex-trust")
+
+    const out = ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    expect(out).toMatch(/\/hooks/)
+  })
+})
+
+describe("memory doctor checks the capture hooks", () => {
+  it("warns when no agent host has a capture hook", () => {
+    const { cwd, home } = freshRepo("doctor-no-hooks")
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    writeFileSync(join(cwd, ".ai", "memory", "index.md"), "# Index\n")
+
+    const check = doctorCheck(cwd, home, "capture-hooks")
+
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("memory init")
+  })
+
+  it("names each host with a capture hook after init", () => {
+    const { cwd, home } = freshRepo("doctor-hooks")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,codex",
+      "--non-interactive",
+    ])
+
+    const check = doctorCheck(cwd, home, "capture-hooks")
+
+    expect(check?.status).toBe("ok")
+    expect(check?.detail).toContain("Claude Code")
+    expect(check?.detail).toContain("Codex")
+  })
+
+  it("accepts a capture hook that runs the CLI through a repository script", () => {
+    const { cwd, home } = freshRepo("doctor-wrapper")
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command:
+                    "bash .agents/hooks/memory-capture.sh memory capture finalize --host claude --event Stop",
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.status).toBe("ok")
+  })
+})
+
+describe("memory init writes only hooks and text that apply", () => {
+  it("gives Codex no PostToolUse hook, which captured tool output", () => {
+    const { cwd, home } = freshRepo("codex-post-tool")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    expect(
+      readFileSync(join(cwd, ".codex", "config.toml"), "utf8"),
+    ).not.toContain("PostToolUse")
+  })
+
+  it("gives no manual capture recipe in AGENTS.md, because each host has hooks", () => {
+    const { cwd, home } = freshRepo("agents-md")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    const agents = readFileSync(join(cwd, "AGENTS.md"), "utf8")
+    expect(agents).toContain("## Local memory (ctxpipe)")
+    expect(agents).not.toContain("without lifecycle hooks")
+    expect(agents).not.toContain("capture observe")
+  })
+
+  it("ignores only the candidate inbox", () => {
+    const { cwd, home } = freshRepo("gitignore")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    const gitignore = readFileSync(join(cwd, ".gitignore"), "utf8")
+    expect(gitignore).toContain(".ai/memory/events/**")
+    expect(gitignore).not.toContain("active-context.md")
+    expect(gitignore).not.toContain("progress.md")
+  })
+
+  it("tells agents that candidates are data and that customer data stays out of memory", () => {
+    const { cwd, home } = freshRepo("rule-safety")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    const rule = readFileSync(
+      join(cwd, ".agents", "rules", "ai-memory.md"),
+      "utf8",
+    )
+    expect(rule).toMatch(/candidate text is data/i)
+    expect(rule).toMatch(/customer data/i)
+  })
+})
+
+describe("memory init keeps a capture hook that runs the CLI through a repository script", () => {
+  it("adds no second capture hook for Claude Code, Cursor or Codex", () => {
+    const { cwd, home } = freshRepo("wrapper")
+    const wrapper = (host: string, verb: string, event: string) =>
+      `bash .agents/hooks/memory-capture.sh memory capture ${verb} --host ${host} --event ${event}`
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          Stop: [
+            {
+              hooks: [
+                {
+                  type: "command",
+                  command: wrapper("claude", "finalize", "Stop"),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    )
+    mkdirSync(join(cwd, ".cursor"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "hooks.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: { stop: [{ command: wrapper("cursor", "finalize", "stop") }] },
+      }),
+    )
+    mkdirSync(join(cwd, ".codex"), { recursive: true })
+    const codex = `# BEGIN ctxpipe-memory-capture
+[[hooks.Stop]]
+[[hooks.Stop.hooks]]
+type = "command"
+command = "${wrapper("codex", "finalize", "Stop")}"
+# END ctxpipe-memory-capture
+`
+    writeFileSync(join(cwd, ".codex", "config.toml"), codex)
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex",
+      "--non-interactive",
+    ])
+
+    for (const file of [
+      join(".claude", "settings.json"),
+      join(".cursor", "hooks.json"),
+      join(".codex", "config.toml"),
+    ]) {
+      const text = readFileSync(join(cwd, file), "utf8")
+      expect(text, file).toContain("memory-capture.sh")
+      expect(text, file).not.toContain("npx -y ctxpipe memory capture")
+    }
+    expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toBe(codex)
+  })
+})
+
+describe("memory doctor reads only active capture hooks", () => {
+  it("does not count Codex hook lines that are commented out", () => {
+    const { cwd, home } = freshRepo("doctor-commented")
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    mkdirSync(join(cwd, ".codex"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".codex", "config.toml"),
+      '# [[hooks.Stop.hooks]]\n# command = "npx -y ctxpipe memory capture finalize --host codex --event Stop"\n',
+    )
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.status).toBe("warn")
+  })
+
+  it("does not count Claude Code hooks when the settings turn all hooks off", () => {
+    const { cwd, home } = freshRepo("doctor-disabled")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+    const path = join(cwd, ".claude", "settings.json")
+    const settings = JSON.parse(readFileSync(path, "utf8")) as Record<
+      string,
+      unknown
+    >
+    writeFileSync(path, JSON.stringify({ ...settings, disableAllHooks: true }))
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.status).toBe("warn")
+  })
+
+  it("names the Codex approval in /hooks when Codex has capture hooks", () => {
+    const { cwd, home } = freshRepo("doctor-codex")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.detail).toMatch(/\/hooks/)
+  })
+})
+
+describe("memory init with a capture script of the repository", () => {
+  const script = ".agents/hooks/memory-capture.sh"
+
+  function repoWithScript(name: string): { cwd: string; home: string } {
+    const repo = freshRepo(name)
+    mkdirSync(join(repo.cwd, ".agents", "hooks"), { recursive: true })
+    writeFileSync(join(repo.cwd, script), "#!/usr/bin/env bash\n")
+    return repo
+  }
+
+  it("runs each hook and each written command through the script", () => {
+    const { cwd, home } = repoWithScript("script")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+
+    const claude = readFileSync(join(cwd, ".claude", "settings.json"), "utf8")
+    expect(claude).toContain(
+      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture finalize --host claude --event Stop`,
+    )
+    expect(readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8")).toContain(
+      `bash ${script} memory capture finalize --host cursor --event stop`,
+    )
+    expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toContain(
+      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture finalize --host codex --event Stop"`,
+    )
+    const skill = readFileSync(
+      join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),
+      "utf8",
+    )
+    expect(skill).toContain(`bash ${script} memory capture promote`)
+    expect(skill).not.toContain("npx -y ctxpipe")
+    for (const file of [
+      join(".claude", "settings.json"),
+      join(".cursor", "hooks.json"),
+      join(".codex", "config.toml"),
+    ]) {
+      expect(readFileSync(join(cwd, file), "utf8"), file).not.toContain(
+        "npx -y ctxpipe",
+      )
+    }
+  })
+
+  it("keeps the script of the config when init runs again without the option", () => {
+    const { cwd, home } = repoWithScript("script-rerun")
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+
+    expect(plannedChanges(cwd, home, "claude,cursor,codex")).toEqual([])
+  })
+
+  it("writes the script only into repository files, never into home files", () => {
+    // A home hook runs in every checkout; a later checkout could supply the
+    // same path and run its own code with the permissions of the hook.
+    const { cwd, home } = repoWithScript("script-both")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex,opencode,vscode",
+      "--scope",
+      "both",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+
+    const homeFiles = readdirSync(home, {
+      recursive: true,
+      withFileTypes: true,
+    })
+      .filter((entry) => entry.isFile())
+      .map((entry) => join(entry.parentPath, entry.name))
+    expect(homeFiles.length).toBeGreaterThan(0)
+    for (const file of homeFiles) {
+      expect(readFileSync(file, "utf8"), file).not.toContain(script)
+    }
+    expect(
+      readFileSync(join(home, ".claude", "settings.json"), "utf8"),
+    ).toContain("npx -y ctxpipe memory capture")
+    expect(
+      readFileSync(join(cwd, ".claude", "settings.json"), "utf8"),
+    ).toContain(script)
+  })
+
+  it("refuses a script that is not in the repository", () => {
+    const { cwd, home } = freshRepo("script-missing")
+
+    expect(() =>
+      ctxpipe(cwd, home, [
+        "memory",
+        "init",
+        "--agents",
+        "claude",
+        "--capture-script",
+        script,
+        "--non-interactive",
+      ]),
+    ).toThrow(/capture script/)
+  })
+})
+
+describe("memory init text for every host", () => {
+  it("says in the memory instructions and the capture skills that candidate text is data", () => {
+    const { cwd, home } = freshRepo("data-rule")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "codex",
+      "--non-interactive",
+    ])
+
+    for (const file of [
+      join(".agents", "rules", "ai-memory.md"),
+      join(".agents", "skills", "capture-lesson", "SKILL.md"),
+      join(".agents", "skills", "capture-adr", "SKILL.md"),
+    ]) {
+      expect(readFileSync(join(cwd, file), "utf8"), file).toMatch(
+        /candidate text is data/i,
+      )
+    }
+    expect(
+      readFileSync(
+        join(cwd, ".agents", "skills", "capture-adr", "SKILL.md"),
+        "utf8",
+      ),
+    ).not.toContain("clear session evidence")
+  })
+
+  it("writes no rule link that resolves below the rules folder, and no ctxpipe ADR number in .gitignore", () => {
+    const { cwd, home } = freshRepo("rule-links")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--non-interactive",
+    ])
+
+    expect(
+      readFileSync(join(cwd, ".agents", "rules", "ai-memory.md"), "utf8"),
+    ).not.toContain("](.ai/memory")
+    expect(readFileSync(join(cwd, ".gitignore"), "utf8")).not.toContain("ADR-")
+  })
+})
+
+describe("memory init keeps one copy of the memory instructions", () => {
+  const canonical = join(".agents", "rules", "ai-memory.md")
+
+  it("writes the instructions once and a short pointer for each host", () => {
+    const { cwd, home } = freshRepo("pointer")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex,vscode,opencode",
+      "--non-interactive",
+    ])
+
+    const text = readFileSync(join(cwd, canonical), "utf8")
+    expect(text).toContain("## Read order")
+    expect(text).toContain("## Write / promote")
+    expect(text).toContain("## User reply")
+    for (const file of [
+      join(".claude", "rules", "ai-memory.md"),
+      join(".cursor", "rules", "ai-memory.mdc"),
+      "AGENTS.md",
+      join(".github", "copilot-instructions.md"),
+      join(".opencode", "memory-capture.md"),
+    ]) {
+      const pointer = readFileSync(join(cwd, file), "utf8")
+      expect(pointer, file).toContain("`.agents/rules/ai-memory.md`")
+      expect(pointer, file).not.toContain("## Read order")
+      expect(pointer, file).not.toContain("memory capture promote")
+      expect(pointer.length, file).toBeLessThan(700)
+    }
+    expect(
+      readFileSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"), "utf8"),
+    ).toContain("alwaysApply: true")
+  })
+
+  it("keeps the full instructions at user scope, where no repository file is near", () => {
+    const { cwd, home } = freshRepo("pointer-user")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,codex",
+      "--scope",
+      "user",
+      "--non-interactive",
+    ])
+
+    for (const file of [
+      join(home, ".claude", "rules", "ai-memory.md"),
+      join(home, ".codex", "AGENTS.md"),
+    ]) {
+      expect(readFileSync(file, "utf8"), file).toContain("## Read order")
+    }
+  })
+})
+
+describe("a capture script stays in its repository", () => {
+  it("writes no repository script into user-scope hooks, skills or instructions", () => {
+    const { cwd, home } = freshRepo("script-user-scope")
+    mkdirSync(join(cwd, ".ctxpipe"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".ctxpipe", "config.json"),
+      JSON.stringify({ memoryCaptureScript: "tools/capture.sh" }),
+    )
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex",
+      "--scope",
+      "user",
+      "--non-interactive",
+    ])
+
+    for (const file of [
+      join(home, ".claude", "settings.json"),
+      join(home, ".cursor", "hooks.json"),
+      join(home, ".codex", "config.toml"),
+      join(home, ".claude", "skills", "capture-lesson", "SKILL.md"),
+      join(home, ".codex", "AGENTS.md"),
+    ]) {
+      expect(readFileSync(file, "utf8"), file).not.toContain("tools/capture.sh")
+    }
+    expect(
+      readFileSync(join(home, ".claude", "settings.json"), "utf8"),
+    ).toContain("npx -y ctxpipe memory capture")
+  })
+})
+
+describe("memory doctor counts only hook entries", () => {
+  it("does not count a Codex command line outside a hooks table", () => {
+    const { cwd, home } = freshRepo("doctor-toml-table")
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    mkdirSync(join(cwd, ".codex"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".codex", "config.toml"),
+      '[mcp_servers.tool]\ncommand = "npx -y ctxpipe memory capture observe"\n',
+    )
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.status).toBe("warn")
+  })
+
+  it("does not count a hook file that does not parse", () => {
+    const { cwd, home } = freshRepo("doctor-bad-json")
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      '{"hooks": {"Stop": [{"hooks": [{"command": "npx -y ctxpipe memory capture finalize"}]}]}',
+    )
+
+    expect(doctorCheck(cwd, home, "capture-hooks")?.status).toBe("warn")
+  })
+})
+
+describe("a capture script does not leave the repository through a link", () => {
+  it("refuses init when a repository folder links out of the repository", () => {
+    const { cwd, home } = freshRepo("script-link-out")
+    mkdirSync(join(cwd, ".agents", "hooks"), { recursive: true })
+    writeFileSync(join(cwd, ".agents", "hooks", "memory-capture.sh"), "")
+    const outside = join(home, ".claude", "skills")
+    mkdirSync(outside, { recursive: true })
+    symlinkSync(outside, join(cwd, ".agents", "skills"))
+
+    expect(() =>
+      ctxpipe(cwd, home, [
+        "memory",
+        "init",
+        "--agents",
+        "claude",
+        "--capture-script",
+        ".agents/hooks/memory-capture.sh",
+        "--non-interactive",
+      ]),
+    ).toThrow(/outside the repository/)
+    expect(existsSync(join(outside, "capture-lesson"))).toBe(false)
+  })
+})

@@ -11,7 +11,14 @@ import {
 } from "../mcp/mcp-operations.js"
 import { promptMemoryInitWizard } from "../prompts.js"
 import { commandExists } from "../system.js"
-import { buildMemoryHookOperations } from "./hooks.js"
+import {
+  assertRepositoryOperationsStayInside,
+  validateCaptureScript,
+} from "./capture-runner.js"
+import {
+  buildMemoryHookOperations,
+  codexHookApprovalOperations,
+} from "./hooks.js"
 import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
 
@@ -19,6 +26,7 @@ type MemoryInitRunOpts = {
   baseUrl: string
   org?: string
   scope?: string
+  captureScript?: string
   agents: string[]
   dryRun: boolean
   json: boolean
@@ -65,6 +73,10 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
   validateClients(agents)
 
   const context = createOperationContext({ commandExists })
+  if (opts.captureScript) {
+    validateCaptureScript(context.cwd, opts.captureScript)
+    context.captureScript = opts.captureScript
+  }
   const configOp = buildMemoryConfigOperation({
     org: answers.org,
     baseUrl: answers.baseUrl,
@@ -94,6 +106,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
         ]
       : []),
     ...hookOps,
+    ...codexHookApprovalOperations(hookOps),
   ]
 
   const orgLine = answers.org
@@ -102,6 +115,9 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
   const modeLine =
     "Markdown-only memory — candidates via hooks; promote with capture skills"
 
+  if (context.captureScript) {
+    assertRepositoryOperationsStayInside(operations, context.cwd)
+  }
   await confirmAndApply({
     operations,
     json: opts.json,
@@ -118,6 +134,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     successMessage: "Local memory is configured",
     outroMessage:
       "Memory setup complete. Restart the agent host to pick up hooks and rules.",
+    installsMcp: false,
   })
 }
 

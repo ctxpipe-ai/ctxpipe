@@ -14,7 +14,11 @@ import {
 import type { Client, McpAuthMode } from "./constants.js"
 import { CLIENT_COMMANDS, CLIENT_LABELS, CLIENTS } from "./constants.js"
 import type { ApplyOperationResult } from "./fs-operations.js"
-import { applyOperation, applyOperations } from "./fs-operations.js"
+import {
+  applyOperation,
+  applyOperations,
+  operationChanges,
+} from "./fs-operations.js"
 import { diagnoseMcpEndpoint, formatMcpDoctorResult } from "./mcp/doctor.js"
 import {
   buildCtxpipeConfigOperation,
@@ -27,7 +31,11 @@ import {
   validateScope,
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
-import { buildMemoryHookOperations } from "./memory/hooks.js"
+import { assertRepositoryOperationsStayInside } from "./memory/capture-runner.js"
+import {
+  buildMemoryHookOperations,
+  codexHookApprovalOperations,
+} from "./memory/hooks.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
 import { commandExists } from "./system.js"
@@ -163,8 +171,12 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
     ...upgradeOps,
     ...memoryOps,
     ...hookOps,
+    ...codexHookApprovalOperations(hookOps),
   ]
 
+  if (context.captureScript) {
+    assertRepositoryOperationsStayInside(operations, context.cwd)
+  }
   await confirmAndApply({
     operations,
     json: opts.json,
@@ -179,6 +191,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
       `Memory ${memoryEnabled ? "enabled (Markdown .ai/memory + capture hooks)" : "disabled"}`,
     ],
+    installsMcp: answers.mcp,
   })
 }
 
@@ -282,6 +295,7 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
       `Agents ${agentsLabel(clients, true)}`,
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
     ],
+    installsMcp: true,
   })
 }
 
@@ -333,10 +347,12 @@ type ConfirmAndApplyOpts = {
   setupSummary?: string[]
   successMessage?: string
   outroMessage?: string
+  /** Whether the operations set up the ctxpipe MCP server. */
+  installsMcp: boolean
 }
 
 export async function confirmAndApply({
-  operations,
+  operations: planned,
   json,
   nonInteractive,
   interactive,
@@ -345,7 +361,11 @@ export async function confirmAndApply({
   setupSummary,
   successMessage = "ctxpipe is connected",
   outroMessage = "Setup complete.",
+  installsMcp,
 }: ConfirmAndApplyOpts): Promise<void> {
+  // List and apply only what changes, so a re-run or a new repository shows no
+  // cleanup of files that have nothing to clean.
+  const operations = planned.filter(operationChanges)
   if (operations.length === 0) {
     writeResult(json, { status: "noop", operations: [] })
     return
@@ -409,9 +429,11 @@ export async function confirmAndApply({
     note(applied.map(describeAppliedItem).join("\n"), "Manual follow-up")
   }
   log.success(successMessage)
-  log.info(
-    "Your agents may ask you to approve ctxpipe the first time they use MCP.",
-  )
+  if (installsMcp) {
+    log.info(
+      "Your agents may ask you to approve ctxpipe the first time they use MCP.",
+    )
+  }
   outro(outroMessage)
 }
 

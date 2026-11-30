@@ -2,12 +2,14 @@ import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { dirname } from "node:path"
@@ -65,25 +67,55 @@ function writeFileAtomic(path: string, content: string): void {
   }
 }
 
-export function applyOperation(op: Operation): ApplyOperationResult {
+/** The new text of a write operation, or null when the file stays as it is. */
+function plannedWrite(op: Operation): string | null {
   if (op.type === "write-json") {
     const existing = readJsonObject(op.path)
-    const next = `${JSON.stringify(op.content(existing), null, 2)}\n`
-    const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
-    if (previous === next) {
-      return { status: "unchanged", path: op.path }
+    const next = op.content(existing)
+    // Equal in content: keep the file with its own format.
+    if (
+      existsSync(op.path) &&
+      JSON.stringify(next) === JSON.stringify(existing)
+    ) {
+      return null
     }
-    writeFileAtomic(op.path, next)
-    return { status: "written", path: op.path }
+    return `${JSON.stringify(next, null, 2)}\n`
   }
   if (op.type === "write-text") {
-    if (op.skipIfExists && existsSync(op.path)) {
-      return { status: "skipped", path: op.path }
-    }
     const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+    if (previous !== null && op.skipIfExists) return null
     const next = op.content(previous)
-    if (previous === next) {
-      return { status: "unchanged", path: op.path }
+    return next === previous ? null : next
+  }
+  return null
+}
+
+export function entryExists(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Whether applying the operation changes a file or runs a step. */
+export function operationChanges(op: Operation): boolean {
+  if (op.type === "write-json" || op.type === "write-text") {
+    return plannedWrite(op) !== null
+  }
+  if (op.type === "mkdir") return !existsSync(op.path)
+  if (op.type === "remove-path") return existsSync(op.path)
+  if (op.type === "symlink") return !entryExists(op.path)
+  return true
+}
+
+export function applyOperation(op: Operation): ApplyOperationResult {
+  if (op.type === "write-json" || op.type === "write-text") {
+    const next = plannedWrite(op)
+    if (next === null) {
+      const skipped = op.type === "write-text" && op.skipIfExists
+      return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
     writeFileAtomic(op.path, next)
     return { status: "written", path: op.path }
@@ -101,6 +133,12 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     }
     rmSync(op.path, { recursive: true, force: true })
     return { status: "removed", path: op.path }
+  }
+  if (op.type === "symlink") {
+    if (entryExists(op.path)) return { status: "unchanged", path: op.path }
+    mkdirSync(dirname(op.path), { recursive: true })
+    symlinkSync(op.target, op.path, "dir")
+    return { status: "created", path: op.path }
   }
   if (op.type === "run") {
     const command = op.command[0]

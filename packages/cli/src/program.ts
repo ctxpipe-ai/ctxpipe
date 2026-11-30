@@ -414,6 +414,10 @@ MCP auth:
         collectList,
         [] as string[],
       )
+      .option(
+        "--capture-script <path>",
+        "A script of the repository that runs the CLI for the hooks and the capture commands (for example to pin its version); stored in .ctxpipe/config.json",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -425,6 +429,7 @@ MCP auth:
       org?: string
       baseUrl: string
       scope?: string
+      captureScript?: string
       agents: string[]
       agent: string[]
       client: string[]
@@ -440,6 +445,7 @@ MCP auth:
       baseUrl: opts.baseUrl,
       org: opts.org,
       scope: opts.scope,
+      captureScript: opts.captureScript,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,

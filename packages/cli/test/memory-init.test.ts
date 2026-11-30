@@ -51,8 +51,11 @@ describe("memory init (end-to-end)", () => {
     expect(existsSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"))).toBe(
       true,
     )
+    expect(
+      readFileSync(join(cwd, ".cursor", "rules", "ai-memory.mdc"), "utf8"),
+    ).toContain(".agents/rules/ai-memory.md")
     const memoryRule = readFileSync(
-      join(cwd, ".cursor", "rules", "ai-memory.mdc"),
+      join(cwd, ".agents", "rules", "ai-memory.md"),
       "utf8",
     )
     expect(memoryRule).toMatch(/rg -i/)
@@ -203,7 +206,10 @@ describe("memory init (end-to-end)", () => {
       "utf8",
     )
     expect(rule.startsWith("# Local memory")).toBe(true)
-    expect(rule).toContain("## Commit and share")
+    expect(rule).toContain(".agents/rules/ai-memory.md")
+    expect(
+      readFileSync(join(cwd, ".agents", "rules", "ai-memory.md"), "utf8"),
+    ).toContain("## Commit and share")
     for (const skill of [
       "capture-adr",
       "capture-lesson",
@@ -297,7 +303,7 @@ describe("memory init (end-to-end)", () => {
     )
     expect(
       readFileSync(join(home, ".copilot", "copilot-instructions.md"), "utf8"),
-    ).toMatch(/--host vscode/)
+    ).toContain("## Read order")
     const vscodeUserInstructions = join(
       home,
       ".copilot",
@@ -308,8 +314,8 @@ describe("memory init (end-to-end)", () => {
     expect(readFileSync(vscodeUserInstructions, "utf8")).toMatch(
       /applyTo:\s*"\*\*"/,
     )
-    expect(readFileSync(vscodeUserInstructions, "utf8")).toMatch(
-      /--host vscode/,
+    expect(readFileSync(vscodeUserInstructions, "utf8")).toContain(
+      "## Read order",
     )
     expect(
       existsSync(join(home, ".config", "opencode", "memory-capture.md")),
@@ -650,8 +656,7 @@ describe("generated memory hooks run the newest CLI", () => {
       ".codex/config.toml",
       ".opencode/plugins/ctxpipe-memory.js",
       ".github/hooks/ctxpipe-memory.json",
-      ".github/copilot-instructions.md",
-      "AGENTS.md",
+      ".agents/skills/capture-lesson/SKILL.md",
     ]) {
       const text = readFileSync(join(cwd, rel), "utf8")
       expect(text, rel).toContain(unpinned)
@@ -1307,7 +1312,9 @@ if (args[0] === "mcp" && args[1] === "remove") {
 
   it("keeps the 0.2.0 entries for a retry when a migration step fails", () => {
     const { cwd, home } = legacySetup()
-    // A directory where the migration writes lessons-learned.md: that write fails.
+    // A patterns.md to migrate, and a directory where the migration writes
+    // lessons-learned.md: that write fails.
+    writeFileSync(join(cwd, ".ai", "memory", "patterns.md"), "- A pattern\n")
     mkdirSync(join(cwd, ".ai", "memory", "lessons-learned.md"))
 
     const failed = runRemoved(cwd, home, "mcp")
