@@ -22,7 +22,16 @@
     "README.md"
   ],
   "type": "module",
+  "exports": {
+    "./checks": "./src/checks/target.ts"
+  },
   "publishConfig": {
+    "exports": {
+      "./checks": {
+        "types": "./dist/checks/target.d.ts",
+        "default": "./dist/checks/target.js"
+      }
+    },
     "access": "public"
   },
   "scripts": {
@@ -35,9 +44,21 @@
     "test:memory-live": "CTXPIPE_MEMORY_LIVE_EVAL=1 vitest run test/memory/evals"
   },
   "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1175.0",
+    "@aws-sdk/client-cloudformation": "^3.1175.0",
+    "@aws-sdk/client-cloudwatch": "^3.1175.0",
+    "@aws-sdk/client-rds": "^3.1175.0",
     "@aws-sdk/client-route-53": "^3.1175.0",
+    "@aws-sdk/client-secrets-manager": "^3.1175.0",
+    "@aws-sdk/client-service-quotas": "^3.1175.0",
+    "@aws-sdk/client-sesv2": "^3.1175.0",
+    "@aws-sdk/client-ssm": "^3.1175.0",
+    "@aws-sdk/client-sts": "^3.1175.0",
+    "@aws-sdk/credential-providers": "^3.1175.0",
     "@clack/prompts": "^1.0.1",
     "@napi-rs/keyring": "^2.0.0",
+    "@smithy/node-http-handler": "^4.14.2",
+    "@smithy/shared-ini-file-loader": "^4.7.2",
     "chalk": "^6.0.1",
     "commander": "^15.1.0"
   },
