@@ -69,9 +69,9 @@ pyrefly check --config <run config> --report-scip <shard>
 - **Project name and version.** codesearch passes no `--report-scip-project-*` flag, as it passed none to scip-python. pyrefly takes them from `[project]` or `[tool.poetry]` of the root `pyproject.toml`, else `.`. scip-python used the Git commit as the version when the `pyproject.toml` had none. Thus the version of such a project changes from the commit SHA to `.`. The integration checks that no consumer reads that version (the backend maps only the scheme, `scip-python`, to the language).
 - **Threads.** `--threads` is the CPU share of the SCIP slot. The integration measures the peak RSS for the chosen count on the largest harness repository. A Python run needs no heap flag.
 
-### 3. The run starts no program from the checkout and reads no file outside it
+### 3. The run starts no program from the checkout and indexes no source file outside it
 
-The checkout is untrusted. The checkouts of all organizations are in one cache directory (`REPO_CACHE_DIR`), and the run config is in `indexer-cache` beside it. These rules make sure that pyrefly runs nothing from the checkout, and that the index holds no symbol or documentation from a file outside the checkout:
+The checkout is untrusted. The checkouts of all organizations are in one cache directory (`REPO_CACHE_DIR`), and the run config is in `indexer-cache` beside it. These rules make sure that pyrefly runs nothing from the checkout, and that pyrefly reads no Python source or stub file outside the checkout. Thus the index holds no symbol or documentation from such a file. The only files outside the checkout that pyrefly reads are the run config that codesearch writes, and the typeshed stubs that are bundled in the pinned binary.
 
 - `--skip-interpreter-query` and `--python-version`: pyrefly runs no Python interpreter, not even the image's.
 - `--config <run config>`: pyrefly reads no config from the checkout, so a config cannot name an interpreter, a discovery command or a build-system command.
@@ -79,7 +79,7 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 - **No symlink out of the checkout.** Before the run, codesearch looks for each symlink in the checkout whose real path is outside the checkout, with the rule of `src/domain/repositories/paths.ts`. pyrefly follows symlinks, and a search path does not stop that. When such a symlink exists, the Python run fails with an issue that names the symlink, and the other languages continue (a per-language SCIP failure).
 - **The trap test.** A test proves these rules with a trap checkout:
   - a `.venv/bin/python`, and a project config with an interpreter command and a custom build-system command, each of which writes a marker file. The test fails when a marker exists after the run.
-  - a module in a folder above the checkout that the checkout imports, and a symlink to a file outside the checkout. The test fails when a symbol or a documentation string of these files is in the index, or when the run with the symlink does not fail.
+  - a module in a folder above the checkout that the checkout imports, both with an absolute import and with a relative import that climbs above the checkout root (`from ... import x`), and a symlink to a file outside the checkout. The test fails when a symbol or a documentation string of these files is in the index, or when the run with the symlink does not fail.
 - The trap test is a test of the codesearch image lane, beside the tests that run the real indexers (`scipIndexers.realIndexers.test.ts`). It runs in PR CI on each change to the pyrefly pin in `release-assets.txt`, to the run config or to the pyrefly command line. The accuracy harness (decision 6) does not replace it.
 - If a new pyrefly version adds a way to start a program or to read a file, the test must cover it before the pin moves.
 
@@ -144,6 +144,6 @@ The gaps that the harness finds go to pyrefly (pyrefly-org/pyrefly) as issues or
 - **pyrefly as a library in our own package.** Its library API and its `report` module are private and unstable, and pyrefly is a git dependency only.
 - **scip-python with a bigger heap.** zulip needs 3.7 GB RSS, and django 4.9 GB. That does not fit beside the other users of the codesearch container.
 - **The project's own pyrefly or mypy config.** It can give better import resolution in some projects, but it can make pyrefly start a program from the checkout (decision 3), and it can change the files and the exit code. codesearch owns the config instead.
-- **The image's Python interpreter for the version and the site-packages.** It gives the same version, but pyrefly then runs a program during each index, the site-packages of the image hold no project dependency, and a base image change would change the symbols. A fixed version is simpler and runs nothing.
+- **The image's Python interpreter for the version and the site-packages.** It gives the same version, but pyrefly then runs a program during each index, the site-packages of the image hold no project dependency, and a change of the base image can change the symbols. A fixed version is simpler and runs nothing.
 - **A sandbox for the pyrefly process** (a mount namespace that shows only the checkout). It stops all reads outside the checkout, also for a way that pyrefly adds later. It needs a sandbox tool in the image and on each host, so this ADR uses the search path and the symlink check. The other SCIP indexers of codesearch also follow symlinks; a sandbox for all of them is separate work.
 - **zuban.** AGPL-3.0-only.
