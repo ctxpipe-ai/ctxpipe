@@ -32,7 +32,14 @@ export type Run = {
   indexBytes: number
 }
 
-export type Version = { label: string; run: Run; diff?: Diff }
+export type Version = {
+  label: string
+  run: Run
+  /** The diff that the bar uses. */
+  diff?: Diff
+  /** In a `src/` layout: the diff with the `src.` prefix of scip-python. */
+  rawDiff?: Diff
+}
 
 export type RepositoryResult = {
   name: string
@@ -261,7 +268,7 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Accuracy and memory",
     "",
-    "Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has.",
+    'Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has. In a `src/` layout (the run config has `<checkout>/src` as a search root), scip-python names a module by its path (`src.pkg.mod`) and pyrefly by its import name (`pkg.mod`), difference class 7. For such a repository, the pyrefly row compares without the `src.` prefix of scip-python (`scip_diff --strip-module-prefix src.`), and the bar uses it. The row "raw" keeps the prefix.',
     "",
     "| Repository | Indexer | Exit | Documents | Wall s | Peak RSS MiB | Same, all | Same, named | Different, named | Missing, named | Extra, named | Definitions | References |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -295,6 +302,15 @@ export function renderReport(input: ReportInput): string {
         result.candidate.diff,
       ),
     )
+    if (result.candidate.rawDiff)
+      out.push(
+        runRow(
+          result.name,
+          `${result.candidate.label}, raw`,
+          result.candidate.run,
+          result.candidate.rawDiff,
+        ),
+      )
   }
   if (!firstSwitch) {
     out.push(

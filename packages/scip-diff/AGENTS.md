@@ -22,6 +22,7 @@ Each option is opt-in. Without an option, the output stays the same as the outpu
 - `--source-root <dir>`: the checkout of the reference. The sample shows the source line of each difference.
 - `--characters`: changes the columns of both indexes to characters with the source text. A document that declares no position encoding has UTF-16 columns. Use it when the two indexers write different column units (scip-python writes UTF-16, pyrefly UTF-32). It needs `--source-root`. A source file that the tool cannot read stops the run with an error.
 - `--fallback-locals`: counts the fallback locals of each index (a `local N` with no definition in its document). It also gives the "named" counts, without the fallback locals of the reference, for all occurrences and by role. The sample then takes only keys where the reference names a symbol.
+- `--strip-module-prefix <prefix>`: removes the prefix from the module name of each reference symbol (`` `src.pkg.mod`/X# `` becomes `` `pkg.mod`/X# ``). scip-python names a module by its path from the project root, and pyrefly by its import name. In a `src/` layout, the prefix is `src.`.
 - `--causes python`: the cause classes of Python symbols (nested function, doubled name, and others). The default is `--causes typescript`.
 
 ## Rules

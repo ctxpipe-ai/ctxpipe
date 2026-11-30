@@ -208,4 +208,32 @@ describe("renderReport", () => {
     )
     expect(text).toContain("bar of the first switch")
   })
+
+  it("shows the raw row of a src layout below the row of the bar", () => {
+    const text = renderReport({
+      date: "2026-12-01",
+      candidateLabel: "pyrefly 1.5.0",
+      argv: ["pyrefly", "check"],
+      environment: "a Linux container",
+      results: [
+        result({
+          candidate: {
+            label: "pyrefly 1.5.0",
+            run: run(),
+            diff: diffWith(97),
+            rawDiff: diffWith(42),
+          },
+        }),
+      ],
+      failures: [],
+    })
+    const rows = text
+      .split("\n")
+      .filter((line) => line.startsWith("| zulip | pyrefly 1.5.0"))
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toContain("| 97.00% |")
+    expect(rows[1]).toMatch(
+      /^\| zulip \| pyrefly 1\.5\.0, raw \|.*\| 42\.00% \|/,
+    )
+  })
 })

@@ -1,7 +1,8 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
 //! Usage: `scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]
-//! [--characters] [--fallback-locals] [--causes typescript|python]`
+//! [--characters] [--fallback-locals] [--causes typescript|python]
+//! [--strip-module-prefix <prefix>]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has
@@ -18,6 +19,11 @@
 //!   with no definition in its document. It also gives the counts of the
 //!   "named" occurrences, without the fallback locals of the reference, and
 //!   the sample then takes only keys where the reference names a symbol.
+//! - `--strip-module-prefix <prefix>` removes the prefix from the module name
+//!   of each reference symbol (`` `src.pkg.mod`/X# `` becomes
+//!   `` `pkg.mod`/X# ``). scip-python names a module by its path from the
+//!   project root, and pyrefly by its import name: in a `src/` layout, the
+//!   prefix is `src.`.
 //! - `--causes python` gives the cause classes of Python symbols. The default
 //!   `typescript` gives the classes of TypeScript symbols.
 
@@ -40,6 +46,7 @@ enum Causes {
 struct Options {
     source_root: Option<PathBuf>,
     characters: bool,
+    strip_module_prefix: Option<String>,
     fallback_locals: bool,
     causes: Causes,
 }
@@ -271,6 +278,7 @@ fn parse_options(flags: &[String]) -> Result<Options> {
         characters: false,
         fallback_locals: false,
         causes: Causes::TypeScript,
+        strip_module_prefix: None,
     };
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
@@ -280,6 +288,10 @@ fn parse_options(flags: &[String]) -> Result<Options> {
             "--source-root" => {
                 let value = rest.next().context("--source-root needs a value")?;
                 options.source_root = Some(PathBuf::from(value));
+            }
+            "--strip-module-prefix" => {
+                let value = rest.next().context("--strip-module-prefix needs a value")?;
+                options.strip_module_prefix = Some(value.clone());
             }
             "--causes" => {
                 options.causes = match rest.next().map(String::as_str) {
@@ -310,7 +322,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         anyhow::bail!(
-            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python]"
+            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python] [--strip-module-prefix <prefix>]"
         );
     }
     let options = parse_options(&args[2..])?;
@@ -318,7 +330,15 @@ fn main() -> Result<()> {
         .source_root
         .as_deref()
         .filter(|_| options.characters);
-    let reference = load(&read_index(&args[0])?, characters)?;
+    let mut reference = load(&read_index(&args[0])?, characters)?;
+    if let Some(prefix) = &options.strip_module_prefix {
+        for symbols in reference.occurrences.values_mut() {
+            *symbols = symbols
+                .iter()
+                .map(|symbol| strip_module_prefix(symbol, prefix))
+                .collect();
+        }
+    }
     let candidate = load(&read_index(&args[1])?, characters)?;
     let Comparison {
         all: counts,
@@ -455,6 +475,32 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Removes `prefix` from the start of the module name of a symbol, the
+/// first backticked descriptor. A module name that is then one plain
+/// identifier loses its backticks, as SCIP writes it (`` `src.pkg`/X# ``
+/// becomes `pkg/X#`).
+fn strip_module_prefix(symbol: &str, prefix: &str) -> String {
+    let needle = format!("`{prefix}");
+    let Some(start) = symbol.find(&needle) else {
+        return symbol.to_owned();
+    };
+    let rest = &symbol[start + needle.len()..];
+    let Some(end) = rest.find('`') else {
+        return symbol.to_owned();
+    };
+    let module = &rest[..end];
+    let plain = !module.is_empty()
+        && module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_+-$".contains(c));
+    let quote = if plain { "" } else { "`" };
+    format!(
+        "{}{quote}{module}{quote}{}",
+        &symbol[..start],
+        &rest[end + 1..]
+    )
 }
 
 /// The language class of a document.
@@ -748,6 +794,17 @@ mod tests {
     }
 
     #[test]
+    fn a_module_prefix_goes_away() {
+        let p = "scip-python python p 1 ";
+        let strip = |s: &str| strip_module_prefix(&format!("{p}{s}"), "src.");
+        assert_eq!(strip("`src.pkg.mod`/X#"), format!("{p}`pkg.mod`/X#"));
+        assert_eq!(strip("`src.pkg`/X#f()."), format!("{p}pkg/X#f()."));
+        assert_eq!(strip("`pkg.mod`/X#"), format!("{p}`pkg.mod`/X#"));
+        assert_eq!(strip("src/__init__:"), format!("{p}src/__init__:"));
+        assert_eq!(strip_module_prefix("local 3", "src."), "local 3");
+    }
+
+    #[test]
     fn options_are_opt_in() {
         let flags = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
         let defaults = parse_options(&flags("--source-root /tmp")).unwrap();
@@ -759,6 +816,9 @@ mod tests {
         .unwrap();
         assert!(python.characters && python.fallback_locals);
         assert!(python.causes == Causes::Python);
+        assert!(python.strip_module_prefix.is_none());
+        let strip = parse_options(&flags("--strip-module-prefix src.")).unwrap();
+        assert_eq!(strip.strip_module_prefix.as_deref(), Some("src."));
         assert!(parse_options(&flags("--characters")).is_err());
         assert!(parse_options(&flags("--causes go")).is_err());
     }

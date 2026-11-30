@@ -33,6 +33,7 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   statSync,
@@ -269,6 +270,7 @@ function diff(
   candidate: string,
   checkout: string,
   output: string,
+  stripModulePrefix?: string,
 ) {
   const text = run(diffBinary, [
     reference,
@@ -279,6 +281,7 @@ function diff(
     "--fallback-locals",
     "--causes",
     "python",
+    ...(stripModulePrefix ? ["--strip-module-prefix", stripModulePrefix] : []),
   ])
   writeFileSync(output, text)
   return parseDiff(text)
@@ -420,19 +423,45 @@ async function main() {
         argv,
         binDir,
       })
-      const compared =
-        reference.run.exitCode === 0 &&
-        result.exitCode === 0 &&
-        result.indexBytes > 0
-          ? diff(
-              diffBinary,
-              reference.shard,
-              shard,
-              checkout,
-              join(outDir, "diff.txt"),
-            )
-          : undefined
-      return { label: pin.label, run: result, diff: compared, shard }
+      if (
+        reference.run.exitCode !== 0 ||
+        result.exitCode !== 0 ||
+        result.indexBytes === 0
+      )
+        return { label: pin.label, run: result, shard }
+      const raw = diff(
+        diffBinary,
+        reference.shard,
+        shard,
+        checkout,
+        join(outDir, "diff.txt"),
+      )
+      // When the run config has `<checkout>/src` as a search root (a `src/`
+      // layout), pyrefly names a module by its import name (`pkg.mod`), and
+      // scip-python by its path (`src.pkg.mod`): difference class 7. The bar
+      // uses the share without that prefix; the report shows both.
+      const searchPath = /^search-path = (.*)$/m.exec(
+        readFileSync(join(outDir, "pyrefly.toml"), "utf8"),
+      )?.[1]
+      const srcLayout = (JSON.parse(searchPath ?? "[]") as string[]).includes(
+        join(realpathSync(checkout), "src"),
+      )
+      if (!srcLayout) return { label: pin.label, run: result, diff: raw, shard }
+      const stripped = diff(
+        diffBinary,
+        reference.shard,
+        shard,
+        checkout,
+        join(outDir, "diff-without-src-prefix.txt"),
+        "src.",
+      )
+      return {
+        label: pin.label,
+        run: result,
+        diff: stripped,
+        rawDiff: raw,
+        shard,
+      }
     }
     const pinned =
       pinnedPin && pinnedBin ? await index(pinnedPin, pinnedBin) : undefined
