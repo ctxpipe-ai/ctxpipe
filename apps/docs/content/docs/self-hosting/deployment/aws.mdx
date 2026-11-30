@@ -3,7 +3,7 @@ title: AWS
 description: Deploy ctxpipe on AWS with the @ctxpipe/aws-cdk CtxPipe construct.
 ---
 
-To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent). This page is the reference for people: the construct props, the architecture, the sizes, and the costs.
+To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent). This page is the reference for people: the construct props, the architecture, the sizes, and the costs. [Deploy](#deploy) tells how to deploy without an agent.
 
 `@ctxpipe/aws-cdk` is the AWS self-hosting path for ctxpipe. It gives you one high-level construct, `CtxPipe`. The construct provisions the required infrastructure and sets the runtime configuration for you.
 
@@ -14,7 +14,14 @@ To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an
 
 ## Deploy
 
-Run the commands of the [agent runbook](/docs/self-hosting/deployment/aws-agent) yourself, or give the runbook to your agent: `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`, `aws doctor` finds each blocker before the deploy, `aws deploy --yes` deploys, and `aws verify` checks the result. To add `CtxPipe` to a CDK app of your own, follow the [package README](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md) and the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host). Set `customDomain` to a domain in a public Route 53 hosted zone of the account, set `modelProvider` (see [Model provider](#model-provider)), run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding.
+You can run the commands of the runbook yourself:
+
+- `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`.
+- `npx ctxpipe@latest aws doctor` finds each blocker before the deploy.
+- `npx ctxpipe@latest aws deploy --yes` deploys.
+- `npx ctxpipe@latest aws verify` checks the result.
+
+To add `CtxPipe` to a CDK app of your own, follow the [package README](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md) and the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host). Set `customDomain` to a domain in a public Route 53 hosted zone of the account, set `modelProvider` (see [Model provider](#model-provider)), run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding.
 
 ## Model provider
 

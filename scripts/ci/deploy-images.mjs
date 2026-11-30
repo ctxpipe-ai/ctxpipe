@@ -148,7 +148,8 @@ export const images = [
     image: "docs",
     dockerfile: "apps/docs/Dockerfile",
     packages: ["@ctxpipe/docs"],
-    inputs: [...workspace, "apps/docs"],
+    // The runbook renders the allowed questions of `ctxpipe aws`.
+    inputs: [...workspace, "apps/docs", "packages/cli/src/aws/questions.json"],
   },
 ]
 
@@ -662,7 +663,6 @@ async function lockfileChangedFor(root, baseSha, list) {
   }
 }
 
-
 /**
  * Write the plan of `list`: `build` and `reuse`, and each line of `extra`, to
  * $GITHUB_OUTPUT (else stdout), and a table of the plan to stdout (else
@@ -670,8 +670,7 @@ async function lockfileChangedFor(root, baseSha, list) {
  */
 // A reason can name a changed path, which can hold a newline or another
 // control or line separator character. A reason stays on its one table row.
-const oneLine = (text) =>
-  String(text).replace(/[\p{Cc}\u2028\u2029]/gu, " ")
+const oneLine = (text) => String(text).replace(/[\p{Cc}\u2028\u2029]/gu, " ")
 
 export function writePlan(result, list, extra = []) {
   const env = process.env

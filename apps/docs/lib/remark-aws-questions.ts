@@ -9,10 +9,9 @@ interface Node {
   type: string
   name?: string | null
   value?: string
+  align?: null[]
   children?: Node[]
 }
-
-const placeholder = "AwsAllowedQuestions"
 
 const text = (value: string): Node => ({ type: "text", value })
 const code = (value: string): Node => ({ type: "inlineCode", value })
@@ -38,7 +37,7 @@ function questionsTable(): Node {
     type: "table",
     align: [null, null, null, null],
     children: [header, ...rows],
-  } as Node
+  }
 }
 
 /** Replaces each `<AwsAllowedQuestions />` with the table of questions.json. */
@@ -46,7 +45,7 @@ export function remarkAwsQuestions() {
   const replace = (node: Node) => {
     if (!node.children) return
     node.children = node.children.map((child) =>
-      child.type === "mdxJsxFlowElement" && child.name === placeholder
+      child.type === "mdxJsxFlowElement" && child.name === "AwsAllowedQuestions"
         ? questionsTable()
         : child,
     )

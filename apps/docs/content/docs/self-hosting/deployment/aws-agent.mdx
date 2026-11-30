@@ -8,7 +8,7 @@ You are an agent, and the user wants ctxpipe in their own AWS account. Follow th
 Rules:
 
 - Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
-- Ask only the questions in the table below. Each other setting has a default.
+- Ask only the questions in the table below.
 - Never ask the user to paste a secret (an AWS key, an OpenRouter key) into the chat. Tell the user where to put it.
 - Get the user's approval of the monthly cost before `aws deploy`.
 - When a check needs a person, tell the user all such steps at once, with the expected wait, and stop until they are done.
@@ -19,7 +19,17 @@ Rules:
 
 <AwsAllowedQuestions />
 
-Each other setting has a default. Do not ask about it: the stack name `Ctxpipe`; a new VPC of the stack; the Bedrock models that a new AWS account can call (chat `openai.gpt-oss-120b-1:0`, embeddings `cohere.embed-v4:0` through the inference profile of the geography, images `us.amazon.nova-2-lite-v1:0`); the decision model Jev on OpenRouter; the chat sandbox host on; no OpenTelemetry export; no connector secrets (the product's setup wizard takes them after the deploy).
+Each other setting has a default. Do not ask about these settings:
+
+- The stack name: `Ctxpipe`.
+- The network: a new VPC of the stack.
+- The chat models: `openai.gpt-oss-120b-1:0` on Bedrock. A new AWS account can call it.
+- The embedding model: `cohere.embed-v4:0` on Bedrock, through the inference profile of the geography.
+- The image model: `us.amazon.nova-2-lite-v1:0` on Bedrock.
+- The decision model: Jev on OpenRouter.
+- The chat sandbox host: on.
+- OpenTelemetry export: off.
+- Connector secrets: none. The product's setup wizard takes them after the deploy.
 
 ## Read each result
 
@@ -34,7 +44,7 @@ Give `--json` to each command. The command prints progress on stderr, and one JS
 | Exit code | Meaning | What you do |
 | --- | --- | --- |
 | `0` | Each check is `pass`, `warn` or `skip` | Go to the next step |
-| `1` | A check is `fail` | Do the fix of each `fail`, then run the same command again |
+| `1` | A check is `fail`, or the command stopped on an error | Do the fix of each `fail`, then run the same command again. When no check is `fail`, read `error`: fix its cause, or give it to the user. Do not run the same command again without a change |
 | `2` | A check is `needs_person`, and none is `fail` | Give the user `fix.say` and `fix.wait` of each one, and stop until the user is done |
 | `3` | A usage error, or a required flag is missing | Read `error`. For each entry of `missing` (`flag`, `ask`), ask the user the `ask` text, then give the answer as that flag |
 
@@ -106,6 +116,7 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | --- | --- | --- |
 | `node` | Node.js older than 22, or no npm | The user installs Node.js 22 or later |
 | `aws.region` | The region has no SES or no Bedrock | Run `init` again with `--region us-east-1` |
+| `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
 | `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Run the `fix.command`, or give the user `fix.say` |
 | `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses a domain under another hosted zone |
