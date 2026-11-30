@@ -154,7 +154,8 @@ The parity harness names a local by the range of its definition, and it compares
   - Only this job has `id-token: write` and `contents: write`.
   - The stated need for this new environment is that the npm and crates.io trusted publishers name exactly this workflow file and this environment.
   - The job checks out only the commit of the run, which must be on `main`. It reads no cache that a build job writes.
-  - `scripts/ci/check-secret-jobs.mjs` treats an OIDC job as a job that holds a secret. The job `scip-tsrs-release.yaml:publish` joins its list of OIDC publish jobs (`oidcPublishJob`), so that the guard still applies its pin rule and its cache rule to the job.
+  - `scripts/ci/check-secret-jobs.mjs` treats an OIDC job as a job that holds a secret. The job `scip-tsrs-release.yaml:publish` joins its list of OIDC publish jobs (`oidcPublishJob`), so that the guard still applies its pin rule and its cache rule to the job. The job also joins `artifactJobs`, because it downloads the artifacts of the build jobs. It runs no downloaded file: it publishes the tarballs with `--ignore-scripts`, and it uploads the archives as release assets.
+  - The checksum check of the publish job is a transfer check only. The build jobs make the checksums, so the check does not prove that a build job made the right files. The protection is that the build jobs run only the reviewed code of `main` with `--locked`.
 - **The order and the retry.** In this order, the publish job:
   1. makes a draft GitHub release with the archives and the checksums,
   2. publishes each platform package to npm,
