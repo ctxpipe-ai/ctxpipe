@@ -5,7 +5,7 @@
  * the same way. This module uses only Node APIs, so that the harness can
  * run it on a host.
  */
-import { realpath, writeFile } from "node:fs/promises"
+import { lstat, realpath, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 /**
@@ -48,6 +48,12 @@ export async function preparePyreflyRun(input: {
   // pyrefly matches the includes against real paths.
   const checkout = await realpath(input.checkoutPath)
   const root = escapeGlob(checkout)
+  // pyright's rule for a `src/` layout: `<checkout>/src` comes first, so
+  // that a module under it has one name, its import name (`pkg.mod`). With
+  // the checkout first, the definitions get `src.pkg.mod` and the
+  // references `pkg.mod`. A symlink does not count, so the search path
+  // stays inside the checkout.
+  const srcPath = join(checkout, "src")
   // The excludes that pyrefly applies by default: its required excludes,
   // and each hidden file or directory. pyrefly anchors the hidden-directory
   // filter at the folder of the config, which is outside the checkout. Then
@@ -65,7 +71,10 @@ export async function preparePyreflyRun(input: {
     "project-includes": [root],
     "project-excludes": excludes.map((glob) => `${root}/${glob}`),
     "disable-project-excludes-heuristics": true,
-    "search-path": [checkout],
+    "search-path": [
+      ...((await isDirectory(srcPath)) ? [srcPath] : []),
+      checkout,
+    ],
     "site-package-path": [],
     "disable-search-path-heuristics": true,
     preset: "off",
@@ -89,6 +98,11 @@ export async function preparePyreflyRun(input: {
     "--progress-bar",
     "no",
   ]
+}
+
+/** True for a directory; false for a symlink, another file, or nothing. */
+async function isDirectory(path: string): Promise<boolean> {
+  return (await lstat(path).catch(() => undefined))?.isDirectory() ?? false
 }
 
 /**

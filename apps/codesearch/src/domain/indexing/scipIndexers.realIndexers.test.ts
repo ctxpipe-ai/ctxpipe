@@ -119,3 +119,26 @@ it(
     )
   },
 )
+
+it(
+  "gives a module of a src layout one name, its import name",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols, occurrences } = await indexFixture(
+      "scip-python-src",
+      "python",
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "src/fixture_src/greeter.py",
+        "src/fixture_src/main.py",
+      ]),
+    )
+    const greet =
+      "scip-python python fixture-src 0.1.0 `fixture_src.greeter`/Greeter#greet()."
+    // The definition and the reference in main.py have the same symbol.
+    expect(symbols).toContain(greet)
+    expect(occurrences.filter((symbol) => symbol === greet).length).toBe(2)
+    expect(occurrences.filter((symbol) => symbol.includes("`src."))).toEqual([])
+  },
+)
