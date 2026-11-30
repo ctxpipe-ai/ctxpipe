@@ -189,6 +189,14 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "visual",
       `${check.id}: selectAll`,
     )
+  // Only the CI job upgrade-from-previous-release makes the checkout of the
+  // previous release, so a host leaves the upgrade check to CI.
+  for (const check of manifest.checks)
+    assert.equal(
+      check.ciOnly ?? false,
+      check.lane === "upgrade",
+      `${check.id}: ciOnly`,
+    )
   // An expensive check states its intent in under about 40 words. A check
   // that calls a model or a wall clock is stochastic; a check that reads
   // remote state or base images by tag is not cacheable.

@@ -162,7 +162,9 @@ const lanes = {
   },
   // The upgrade from the previous release (the CI job
   // upgrade-from-previous-release). It makes its own database, so its
-  // DATABASE_URL is a role that can create databases and roles.
+  // DATABASE_URL is a role that can create databases and roles. Only that CI
+  // job makes the checkout of the previous release (RELEASE_TREE), so it is
+  // `ciOnly`: an agent host leaves it to CI.
   upgrade: {
     directory: "apps/backend",
     runtime: "node",
@@ -180,6 +182,7 @@ const lanes = {
     ],
     portable: true,
     programs: ["git", "zoekt", "ast-grep"],
+    ciOnly: true,
   },
   ui: {
     directory: "apps/ui",
@@ -331,6 +334,7 @@ export async function listVitest() {
         prerequisites,
         stochastic,
         portable,
+        ciOnly,
       } = lanes[lane]
       const programs = [
         ...(lanes[lane].programs ?? []),
@@ -353,6 +357,7 @@ export async function listVitest() {
         ...(prerequisites && { prerequisites }),
         ...(stochastic && { stochastic }),
         ...(portable && { portable }),
+        ...(ciOnly && { ciOnly }),
         ...(programs.length && { programs }),
         ...(existsSync(intent) && {
           intent: readFileSync(intent, "utf8").trim(),
