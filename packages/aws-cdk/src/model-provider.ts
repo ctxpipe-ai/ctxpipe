@@ -1,8 +1,12 @@
-import type * as cdk from "aws-cdk-lib"
+import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 
+import {
+  bedrockPlaneEmbeddingModel,
+  bedrockProfileGeography,
+} from "./internal/knowledge-plane-settings"
 import type {
   CtxPipeDecisionModelProps,
   CtxPipeModelProviderProps,
@@ -77,16 +81,29 @@ function normalizeBedrockEmbeddingModelId(modelId: string): string {
   return modelId.replace(BEDROCK_INFERENCE_PROFILE_PREFIX, "")
 }
 
+/**
+ * The default Bedrock models in `region`: models that a new AWS account can
+ * call. The construct sets no vision model: the backend picks it
+ * (`bedrockVisionModel`). An unresolved Region (a stack with no concrete
+ * Region) gets the embedding model id with no profile.
+ */
+function defaultBedrockModels(region: string): {
+  fast: string
+  embedding: string
+} {
+  return {
+    fast: "openai.gpt-oss-120b-1:0",
+    // The model of the knowledge plane, so that both paths call one model.
+    embedding:
+      !cdk.Token.isUnresolved(region) && bedrockProfileGeography(region)
+        ? bedrockPlaneEmbeddingModel(region)
+        : DEFAULT_BEDROCK_EMBEDDING_MODEL,
+  }
+}
+
 export function validateModelProvider(props: CtxPipeModelProviderProps): void {
   if (isBedrockProvider(props)) {
-    const fast = props.models.fast?.trim()
-    if (!fast) {
-      throw new Error(
-        "Bedrock modelProvider requires models.fast (non-empty model ID)",
-      )
-    }
-
-    const embedding = props.models.embedding?.trim()
+    const embedding = props.models?.embedding?.trim()
     if (
       embedding &&
       !normalizeBedrockEmbeddingModelId(embedding)
@@ -120,9 +137,11 @@ export function resolveModelProvider(
 
   if (isBedrockProvider(props)) {
     const region = props.region?.trim() || stackRegion
-    const tiers = resolveTierModels(props.models)
-    const embeddingModel =
-      props.models.embedding?.trim() || DEFAULT_BEDROCK_EMBEDDING_MODEL
+    const defaults = defaultBedrockModels(region)
+    const tiers = resolveTierModels({
+      ...props.models,
+      fast: props.models?.fast?.trim() || defaults.fast,
+    })
 
     return {
       kind: "bedrock",
@@ -131,8 +150,8 @@ export function resolveModelProvider(
       fastModel: tiers.fast,
       mediumModel: tiers.medium,
       highModel: tiers.high,
-      embeddingModel,
-      visionModel: props.models.vision?.trim() || undefined,
+      embeddingModel: props.models?.embedding?.trim() || defaults.embedding,
+      visionModel: props.models?.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }
   }

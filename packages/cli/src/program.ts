@@ -1,5 +1,6 @@
 import { Command, Option } from "commander"
 
+import { addAwsCommands, HandledExit } from "./aws/command.js"
 import {
   runAuthLogin,
   runAuthLogout,
@@ -66,7 +67,9 @@ function addNonInteractiveOption(command: Command): Command {
 export async function runProgram(argv: string[]): Promise<void> {
   const program = new Command()
     .name("ctxpipe")
-    .description("Initialize repos and connect ctxpipe MCP to your agents.")
+    .description(
+      "Initialize repos and connect ctxpipe MCP to your agents.\nDeploy ctxpipe to your AWS account: npx ctxpipe@latest aws --help",
+    )
     .version(packageVersion, "-V, --version", "output the version number")
     .addHelpText(
       "after",
@@ -561,10 +564,17 @@ MCP auth:
       })
   }
 
+  addAwsCommands(program, argv)
+
   if (argv.length === 0) {
     program.outputHelp()
     return
   }
 
-  await program.parseAsync(argv, { from: "user" })
+  try {
+    await program.parseAsync(argv, { from: "user" })
+  } catch (err) {
+    if (err instanceof HandledExit) return
+    throw err
+  }
 }
