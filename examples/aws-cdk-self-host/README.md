@@ -76,7 +76,7 @@ To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It do
 
 ### Smoke
 
-`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the backend's `validateTarget` checks: the status, the UI, the OAuth metadata, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read. The smoke runs the checks with Bun (`apps/backend/src/scripts/validateTarget.ts`), so install Bun.
+`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the target checks of `ctxpipe/checks` (`packages/cli/src/checks/target.ts`): the status, the UI, the OAuth metadata, the authorization server, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read.
 
 ```bash
 # The origin from -c domainName (or cdk.json)

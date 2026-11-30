@@ -7,8 +7,6 @@ import {
   resolveModelProvider,
   validateModelProvider,
 } from "./model-provider"
-
-const DEFAULT_BEDROCK_EMBEDDING_MODEL = "cohere.embed-v4:0"
 import type { CtxPipeModelProviderProps } from "./types"
 
 function openAiLike(
@@ -82,7 +80,9 @@ describe("resolveModelProvider", () => {
     expect(resolved.provider).toBe("bedrock")
     expect(resolved.baseUrl).toBeUndefined()
     expect(resolved.region).toBe(stackRegion)
-    expect(resolved.embeddingModel).toBe(DEFAULT_BEDROCK_EMBEDDING_MODEL)
+    expect(resolved.embeddingModel).toBe("eu.cohere.embed-v4:0")
+    // The backend picks the image model.
+    expect(resolved.visionModel).toBeUndefined()
     expect(resolved.taskRolePolicy).toBeDefined()
     expect(resolved.taskRolePolicy?.actions).toEqual(
       expect.arrayContaining([
@@ -123,15 +123,6 @@ describe("validateModelProvider", () => {
         baseUrl: "https://example.com/v1",
         apiKey: cdk.SecretValue.unsafePlainText("k"),
         models: { fast: "  " },
-      }),
-    ).toThrow(/models\.fast/i)
-  })
-
-  it("rejects bedrock without models.fast", () => {
-    expect(() =>
-      validateModelProvider({
-        kind: "bedrock",
-        models: { fast: "" },
       }),
     ).toThrow(/models\.fast/i)
   })
@@ -208,9 +199,8 @@ describe("buildModelContainerConfig", () => {
     expect(environment.MODEL_PROVIDER).toBe("bedrock")
     expect(environment.MODEL_PROVIDER_URL).toBeUndefined()
     expect(environment.MODEL_BEDROCK_AWS_REGION).toBe("us-west-2")
-    expect(environment.MODEL_EMBEDDING_NAME).toBe(
-      DEFAULT_BEDROCK_EMBEDDING_MODEL,
-    )
+    expect(environment.MODEL_EMBEDDING_NAME).toBe("us.cohere.embed-v4:0")
+    expect(environment).not.toHaveProperty("MODEL_VISION_NAME")
     expect(secrets).not.toHaveProperty("MODEL_PROVIDER_API_KEY")
     expect(Object.keys(secrets)).toEqual([])
   })
@@ -226,6 +216,28 @@ describe("buildModelContainerConfig", () => {
       "us-west-2",
     )
 
-    expect(resolved.embeddingModel).toBe(DEFAULT_BEDROCK_EMBEDDING_MODEL)
+    expect(resolved.embeddingModel).toBe("us.cohere.embed-v4:0")
+  })
+
+  it("uses the models that a new account can call when bedrock sets none", () => {
+    for (const models of [undefined, { fast: "  " }]) {
+      const resolved = resolveModelProvider(
+        { kind: "bedrock", models },
+        "us-east-1",
+      )
+
+      expect(resolved).toMatchObject({
+        fastModel: "openai.gpt-oss-120b-1:0",
+        mediumModel: "openai.gpt-oss-120b-1:0",
+        highModel: "openai.gpt-oss-120b-1:0",
+        embeddingModel: "us.cohere.embed-v4:0",
+      })
+    }
+  })
+
+  it("keeps the plain Cohere id outside the US and the EU", () => {
+    expect(
+      resolveModelProvider(bedrock(), "ap-southeast-2").embeddingModel,
+    ).toBe("cohere.embed-v4:0")
   })
 })

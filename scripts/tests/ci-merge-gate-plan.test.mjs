@@ -1079,6 +1079,7 @@ test("the runner jobs are the jobs of a pull_request run whose steps call the ru
     "test-shards": backend,
     "package-tests": ui,
     packages: "build:package-cli:packages/cli/package.json",
+    cargo: "cargo:test:packages/scip-tsrs/Cargo.toml",
     "storybook-plays": story,
     "storybook-visual": "storybook:visual:apps/ui/src/d.stories.tsx#d--one",
     "upgrade-from-previous-release":
@@ -1889,6 +1890,7 @@ test("each job of the plan needs the plan job, starts only with its output, and 
     "package-tests",
     "production-builds",
     "packages",
+    "cargo",
     "storybook-build",
     "storybook-plays",
     "storybook-visual",
@@ -1926,6 +1928,7 @@ test("each job of the plan needs the plan job, starts only with its output, and 
     "test-shards",
     "package-tests",
     "packages",
+    "cargo",
     "storybook-plays",
     "storybook-visual",
     "upgrade-from-previous-release",

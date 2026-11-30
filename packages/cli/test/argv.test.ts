@@ -58,7 +58,7 @@ describe("CLI help and argv", () => {
     expect(out).toContain("--url")
     expect(out).toContain("--timeout")
     expect(out).toContain("--json")
-    expect(out).toContain("Streamable HTTP")
+    expect(out).toContain("target checks")
     expect(out).toContain("does not run browser OAuth")
     expect(out).toContain("CTXPIPE_API_KEY")
     expect(out).toContain("x-api-key")

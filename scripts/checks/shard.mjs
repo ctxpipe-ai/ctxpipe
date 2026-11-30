@@ -39,6 +39,7 @@ const runsIn = {
   lint: { job: "lint", profile: "project" },
   policy: { job: "lint", profile: "project" },
   typecheck: { job: "typecheck", profile: "project" },
+  cargo: { job: "cargo" },
   "storybook:required": { job: "storybook-required", profile: "storybook" },
   "storybook:visual": { job: "storybook-visual", profile: "visual" },
   storybook: { job: "storybook-plays", profile: "storybook" },

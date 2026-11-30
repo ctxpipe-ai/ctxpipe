@@ -2,6 +2,8 @@
 .cursor/rules/openmemory.mdc
 .cursor/plans
 node_modules
+# The vendored type packages of the scip-tsrs snapshot fixtures.
+!packages/scip-tsrs/tests/snapshots/node_modules/
 .env
 .pnpm-store
 AGENTS.md
@@ -10,6 +12,7 @@ AGENTS.md
 !apps/backend/AGENTS.md
 !apps/codesearch/AGENTS.md
 !apps/docs/AGENTS.md
+!packages/scip-tsrs/AGENTS.md
 **/tsconfig.tsbuildinfo
 apps/codesearch/.env.local
 apps/codesearch/.data/

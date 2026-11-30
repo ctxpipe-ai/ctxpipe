@@ -1,0 +1,25 @@
+#!/bin/sh
+# The `pnpm` of the snapshot tests (tests/snapshots.rs). It writes what
+# `pnpm ls -r --depth -1 --long --parseable` of pnpm 11 writes in each pnpm
+# fixture. Thus the tests need no pnpm, and the `packageManager` field of a
+# fixture does not make pnpm download another version.
+if [ "$*" != "ls -r --depth -1 --long --parseable" ]; then
+  echo "pnpm: unexpected arguments: $*" >&2
+  exit 1
+fi
+dir=$(pwd -P)
+case "${dir##*/}" in
+pnpm-workspaces)
+  printf '%s\n' "$dir:pnpm-workspaces@1.0.0:PRIVATE" \
+    "$dir/packages/a:@example/a@1.0.0" "$dir/packages/b:@example/b@1.0.0"
+  ;;
+invalid-package-json)
+  # pnpm writes no name for a package that has no name.
+  printf '%s\n' "$dir:invalid-package-json@1.0.0:PRIVATE" \
+    "$dir/packages/a:@example/a" "$dir/packages/b"
+  ;;
+*)
+  echo "pnpm: no workspaces for $dir" >&2
+  exit 1
+  ;;
+esac

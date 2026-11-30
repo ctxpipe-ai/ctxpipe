@@ -30,11 +30,13 @@ RUN bun install -g pnpm@11.28.13
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/backend/package.json apps/backend/package.json
-# apps/backend links @ctxpipe/visual-review (workspace:*, a dev dependency).
+# apps/backend links @ctxpipe/visual-review and ctxpipe (workspace:*, dev
+# dependencies).
 # pnpm 11.28.13 and later stop a frozen install when the manifest of a linked
 # workspace package is missing, even under --prod. --filter-prod keeps that
 # package's own dependencies out of the image.
 COPY packages/visual-review/package.json packages/visual-review/package.json
+COPY packages/cli/package.json packages/cli/package.json
 # The pnpm store is a BuildKit cache mount (scripts/checks/README.md, Builds).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --store-dir /pnpm/store --frozen-lockfile --prod --filter-prod @ctxpipe/backend... --config.confirmModulesPurge=false
