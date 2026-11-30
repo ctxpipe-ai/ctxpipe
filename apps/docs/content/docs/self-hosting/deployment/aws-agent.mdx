@@ -63,16 +63,17 @@ For each check:
 First, ask the user for the domain name and the admin email address (the two questions with no default). Then run:
 
 ```bash
-npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com --json
+npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com \
+  [--profile <name>] [--region <region>] --json
 ```
 
-It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Add `--profile` and `--region` only when the user gave them. Then give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
+It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Give `--profile` and `--region` (in brackets) only when the user gave them. Give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
 
 ### 2. `init`
 
 ```bash
-# Add the --profile and --region of step 1, when the user gave them.
-npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com --json
+npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com \
+  [--profile <name>] [--region <region>] --json
 ```
 
 It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
