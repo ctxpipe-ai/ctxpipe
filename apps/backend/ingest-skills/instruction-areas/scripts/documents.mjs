@@ -223,24 +223,22 @@ export function selectDocuments(source, rootPaths = null) {
     a.path.split("/").length - b.path.split("/").length ||
     (a.path < b.path ? -1 : 1)
   documents.sort(order)
-  // The guides that fit in GUIDE_BUDGET of read bytes, in rank order.
+  // The guides that fit in GUIDE_BUDGET of read bytes, in rank order. Each
+  // guide that does not fit gets a `skipped` entry.
   let guideBytes = 0
-  let leftOut = 0
   const listed = documents.filter((d) => {
     if (d.class !== "guide") return true
     const bytes = Math.min(d.bytes, READ_LIMIT)
     if (guideBytes + bytes > GUIDE_BUDGET) {
-      leftOut++
+      skipped.push({
+        path: d.path,
+        reason: `The guides fill at most ${GUIDE_BUDGET / 1024} KiB of read bytes, so this guide was left out`,
+      })
       return false
     }
     guideBytes += bytes
     return true
   })
-  if (leftOut)
-    skipped.push({
-      path: null,
-      reason: `${leftOut} guides were left out: the guides fill at most ${GUIDE_BUDGET / 1024} KiB of read bytes`,
-    })
   return { documents: listed, skipped }
 }
 

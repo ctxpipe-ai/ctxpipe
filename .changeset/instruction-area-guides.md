@@ -2,4 +2,4 @@
 "@ctxpipe/aws-cdk": patch
 ---
 
-fix: Ingestion keeps the rules of each repository in a shared instruction area, and reads the guides in docs folders.
+improvement: Ingestion reads the guides in the docs folders of a repository as a source of instruction rules.

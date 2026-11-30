@@ -9,6 +9,7 @@ import { measuredGitFetch } from "../../services/git/fetch-bytes.js"
 import { workspaceRelativePath } from "../../services/git/root-folder.js"
 import { joinAreaSource } from "./area-file.js"
 import { parseYamlObject, splitFrontMatter } from "./front-matter.js"
+import { logIngestEvent } from "./ingest-telemetry.js"
 import {
   AREA_PATH,
   disallowedPathReason,
@@ -400,6 +401,7 @@ export async function pushIngestAssemble(input: {
       .trim()
     if (conflicts.length && input.semanticMerge) {
       const merged = await mergeConflicts(repoDir, {
+        runId: input.job.runId,
         pinnedRevision: input.pinnedRevision,
         tree,
         conflicts,
@@ -521,6 +523,7 @@ export async function mergeIngestPublish(input: {
     const withheldReasons: WithheldReason[] = []
     if (conflicts.length) {
       const merged = await mergeConflicts(repoDir, {
+        runId: input.runId,
         pinnedRevision: input.pinnedRevision,
         tree,
         conflicts,
@@ -1089,18 +1092,22 @@ export type IngestConflictResolver = (
  * Resolve the paths that more than one shard changes, one round for each
  * further version: round `n` merges version `n` into the result so far.
  * The host joins an area file that another source shares
- * (`joinAreaSource`); the model merges each other path.
+ * (`joinAreaSource`); the model merges each other path. The host logs each
+ * rule or note that a join leaves out (`ingestion-v2.area-join-left-out`),
+ * and it rejects the file of a source whose practice is different.
  * Then the patch validator checks the merged files as one step on `tree`
- * (the pinned revision plus the other shards' ops). A model wrote them, so
- * they get the same checks as a step's files. The merged files get the
- * host fields of the file on the step's base, and the validator stamps them
- * again. Returns the validated tree and the rejections. A rejected file
- * keeps its version on `tree`; the caller decides whether a rejection
- * refuses the job or withholds the file.
+ * (the pinned revision plus the other shards' ops). The model or the join
+ * wrote them from the text of more than one run, so they get the same
+ * checks as a step's files. The merged files get the host fields of the
+ * file on the step's base, and the validator stamps them again. Returns
+ * the validated tree and the rejections. A rejected file keeps its version
+ * on `tree`; the caller decides whether a rejection refuses the job or
+ * withholds the file.
  */
 async function mergeConflicts(
   repoDir: string,
   input: {
+    runId: string
     pinnedRevision: string
     tree: string
     conflicts: Array<{ path: string; versions: Array<string | null> }>
@@ -1125,8 +1132,13 @@ async function mergeConflicts(
     )
   }
   const source = sourceIdentity(input.merge.sourcePath)
+  const rejections: PatchRejection[] = []
+  // The paths that the join rejected: each keeps its version on `tree`.
+  const different = new Set<string>()
   for (let round = 1; ; round++) {
-    const open = input.conflicts.filter((c) => c.versions.length > round)
+    const open = input.conflicts.filter(
+      (c) => c.versions.length > round && !different.has(c.path),
+    )
     if (!open.length) break
     const asked: IngestMergeConflict[] = []
     for (const conflict of open) {
@@ -1134,16 +1146,32 @@ async function mergeConflicts(
       const incoming = await text(conflict.versions[round] ?? null)
       // An area file that another source shares: the host joins the
       // evidence of this source with no model (concept section 5.3).
+      const area = workspaceRelativePath(input.rootPath, conflict.path) ?? ""
       const joined =
         sofar !== null &&
-        AREA_PATH.test(
-          workspaceRelativePath(input.rootPath, conflict.path) ?? "",
-        ) &&
+        AREA_PATH.test(area) &&
         fileSources(sofar).some((s) => s !== source)
           ? joinAreaSource({ current: sofar, incoming, source })
           : undefined
-      if (joined !== undefined) {
-        current.set(conflict.path, joined)
+      if (joined && "conflict" in joined) {
+        rejections.push({
+          path: area,
+          rule: "shared_file",
+          reason: joined.conflict,
+        })
+        different.add(conflict.path)
+        continue
+      }
+      if (joined) {
+        // A reason holds a topic key or the source path, and no other
+        // text of the file.
+        for (const reason of joined.leftOut)
+          logIngestEvent("warn", "ingestion-v2.area-join-left-out", {
+            ingestionRunId: input.runId,
+            area,
+            reason,
+          })
+        current.set(conflict.path, joined.text)
         continue
       }
       asked.push({
@@ -1181,11 +1209,11 @@ async function mergeConflicts(
   }
   const groups = new Map<string | undefined, typeof input.conflicts>()
   for (const conflict of input.conflicts) {
+    if (different.has(conflict.path)) continue
     const root = await rootOf(conflict)
     groups.set(root, [...(groups.get(root) ?? []), conflict])
   }
   let tree = input.tree
-  const rejections: PatchRejection[] = []
   for (const [root, conflicts] of groups) {
     const baseCommit = (
       await runGit(

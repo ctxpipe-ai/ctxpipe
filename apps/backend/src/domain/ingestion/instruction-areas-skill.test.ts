@@ -420,13 +420,13 @@ describe("document selection (concept 5.4)", () => {
       "guide docs/guides/part-2.md",
       "guide docs/api-guidelines.md",
     ])
-    expect(skipped).toEqual([
-      {
-        path: null,
+    expect(skipped).toEqual(
+      ["docs/guides/part-3.md", "docs/guides/part-4.md"].map((path) => ({
+        path,
         reason:
-          "2 guides were left out: the guides fill at most 256 KiB of read bytes",
-      },
-    ])
+          "The guides fill at most 256 KiB of read bytes, so this guide was left out",
+      })),
+    )
   })
 })
 

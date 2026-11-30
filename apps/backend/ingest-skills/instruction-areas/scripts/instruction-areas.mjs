@@ -47,8 +47,7 @@ import { readTracked } from "../../discover-roots/scripts/roots-lib.mjs"
 import {
   cleanText,
   compareRules,
-  MAX_NOTES,
-  MAX_RULES,
+  joinSource,
   MIN_NEW_AREA_RULES,
   newFront,
   normalizeSource,
@@ -57,6 +56,7 @@ import {
   SEED_AREAS,
   SEED_SLUGS,
   slugify,
+  withoutSource,
 } from "./areas-lib.mjs"
 import { documentPage, selectDocuments } from "./documents.mjs"
 import { measurePattern } from "./patterns.mjs"
@@ -261,23 +261,9 @@ const toEvidence = (rule) => ({
   ...(rule.pattern === undefined ? {} : { pattern: rule.pattern }),
 })
 
-/** The file's rules and notes without this source, and without a rule that has no evidence left. */
-function withoutSource(parsed) {
-  const rules = []
-  for (const rule of parsed.area.rules) {
-    const own = new Map(rule.sources)
-    own.delete(sourceId)
-    if (own.size) rules.push({ ...rule, sources: own })
-  }
-  return {
-    rules,
-    notes: parsed.area.notes.filter((n) => n.source !== sourceId),
-  }
-}
-
 /** The source leaves a file: its evidence and notes go; the file goes when it was the last source. */
 function leave(parsed) {
-  const rest = withoutSource(parsed)
+  const rest = withoutSource(parsed.area, sourceId)
   if (parsed.sources.every((s) => s === sourceId)) {
     if (parsed.human.length)
       skip(parsed.path, "The file has a human section, so the script keeps it")
@@ -291,96 +277,26 @@ function leave(parsed) {
 }
 
 /**
- * Join, update, or make a file. On a later page, the rules and notes of the
- * source from the earlier pages stay. A rule or a note that the file cannot
- * take (60 rules, 100 notes, 63 KiB with the host fields) gets a `skipped`
- * entry; the rules and notes that the file had stay.
+ * Join, update, or make a file (`joinSource`). On a later page, the rules
+ * and notes of the source from the earlier pages stay. A rule or a note
+ * that the file cannot take (60 rules, 100 notes, 63 KiB with the host
+ * fields) gets a `skipped` entry; the rules and notes that the file had
+ * stay.
  */
 function mergeInto(parsed, area) {
-  const rest = laterPage
-    ? {
-        rules: parsed.area.rules.map((r) => ({
-          ...r,
-          sources: new Map(r.sources),
-        })),
-        notes: parsed.area.notes,
-      }
-    : withoutSource(parsed)
-  const rules = rest.rules
-  const notes = [...rest.notes]
-  const added = [] // the new rules and notes, in the order of the file
-  const leftOut = (limit, what) =>
-    skip(
-      parsed.path,
-      `The area file holds at most ${limit}, so ${what} was left out`,
-    )
-  const addNote = (text) => {
-    if (notes.some((n) => n.source === sourceId && n.text === text)) return
-    if (notes.length >= MAX_NOTES)
-      return leftOut(`${MAX_NOTES} notes`, `a note of ${sourceId}`)
-    const note = { source: sourceId, text }
-    notes.push(note)
-    added.push({ note })
-  }
-  for (const text of area.notes) addNote(text)
-  for (const rule of [...area.rules].sort((a, b) => (a.key < b.key ? -1 : 1))) {
-    const known = rules.find((r) => r.key === rule.key)
-    if (!known && rules.length >= MAX_RULES) {
-      leftOut(`${MAX_RULES} rules`, `the rule ${rule.key}`)
-    } else if (!known) {
-      const shared = {
-        section: rule.section,
-        key: rule.key,
-        value: rule.value,
-        core: rule.core,
-        text: rule.text,
-        sources: new Map([[sourceId, toEvidence(rule)]]),
-      }
-      rules.push(shared)
-      added.push({ rule: shared })
-    } else if (nameKeyDiffers(known.value, rule.value)) {
-      addNote(
-        `Uses \`${rule.value}\` for \`${rule.key}\`; the shared rule says \`${known.value}\`.`,
-      )
-    } else if (known.section !== rule.section) {
-      addNote(
-        rule.section === "replaced"
-          ? `The practice \`${rule.key}\` falls in this repository.`
-          : `This repository follows \`${rule.key}\`, which the shared file lists as being replaced.`,
-      )
-    } else known.sources.set(sourceId, toEvidence(rule))
-  }
-  const render = () =>
-    renderAreaFile(parsed.front, { ...parsed.area, rules, notes }, parsed.human)
-  // The validator adds host fields of at most 1 KiB to a file.
-  let text = render()
-  while (
-    Buffer.byteLength(text) > STEP_LIMITS.fileBytes - 1024 &&
-    added.length
-  ) {
-    const last = added.pop()
-    if (last.note) {
-      notes.splice(notes.indexOf(last.note), 1)
-      leftOut("63 KiB", `a note of ${sourceId}`)
-    } else {
-      rules.splice(rules.indexOf(last.rule), 1)
-      leftOut("63 KiB", `the rule ${last.rule.key}`)
-    }
-    text = render()
-  }
-  // The evidence that the source adds to shared rules can still make the
-  // file too large.
-  if (Buffer.byteLength(text) > STEP_LIMITS.fileBytes - 1024)
-    skip(
-      parsed.path,
-      "The area file would be larger than 63 KiB, so the script did not change it",
-    )
-  else outputs.set(parsed.path, text)
+  const { text, leftOut } = joinSource({
+    file: parsed,
+    source: sourceId,
+    rules: area.rules.map((rule) => ({
+      ...rule,
+      sources: new Map([[sourceId, toEvidence(rule)]]),
+    })),
+    notes: area.notes,
+    keep: laterPage,
+  })
+  for (const reason of leftOut) skip(parsed.path, reason)
+  if (text !== null) outputs.set(parsed.path, text)
 }
-
-const nameKeyDiffers = (a, b) =>
-  a.toLowerCase().replace(/[^a-z0-9]/g, "") !==
-  b.toLowerCase().replace(/[^a-z0-9]/g, "")
 
 /** The name of a new file that differs from the family: the slug and the value of a differing rule. */
 function differenceName(slug, family, comparisons, area) {
