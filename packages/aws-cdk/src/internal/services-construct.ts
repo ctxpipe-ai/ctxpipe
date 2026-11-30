@@ -1,4 +1,3 @@
-import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import { Construct } from "constructs"
 

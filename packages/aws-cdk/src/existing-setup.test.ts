@@ -327,8 +327,9 @@ describe("the other inputs", () => {
         Properties: { GroupDescription: Match.stringLikeRegexp("Alb") },
       }),
     )
+    if (!group) throw new Error("no security group of the load balancer")
     const rules = (
-      group?.Properties.SecurityGroupIngress as Array<Record<string, unknown>>
+      group.Properties.SecurityGroupIngress as Array<Record<string, unknown>>
     ).map((rule) => `${rule.CidrIp ?? rule.CidrIpv6}:${rule.FromPort}`)
     expect(rules.sort()).toEqual([
       "2001:db8::/32:443",
@@ -431,7 +432,7 @@ describe("the other inputs", () => {
       "an address that is not a CIDR",
       (stack) =>
         external(stack, { loadBalancer: { allowedCidrs: ["203.0.113.7"] } }),
-      /allowedCidrs must hold IPv4 or IPv6 CIDRs/,
+      /CIDR mask is missing/,
     ],
     [
       "an empty allowedCidrs",

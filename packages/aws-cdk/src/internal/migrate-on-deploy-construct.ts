@@ -1,5 +1,4 @@
 import * as cdk from "aws-cdk-lib"
-import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as iam from "aws-cdk-lib/aws-iam"
 import * as lambda from "aws-cdk-lib/aws-lambda"
 import * as cr from "aws-cdk-lib/custom-resources"

@@ -1,5 +1,3 @@
-import { isIP } from "node:net"
-
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
@@ -99,7 +97,10 @@ export class NetworkingConstruct extends Construct {
       throw new Error(
         "loadBalancer: set allowedCidrs or securityGroup, not both. With securityGroup, add the ingress rules to it yourself.",
       )
-    const peers = allowedCidrs?.map(loadBalancerPeer)
+    // CDK checks that each entry is a CIDR.
+    const peers = allowedCidrs?.map((cidr) =>
+      cidr.includes(":") ? ec2.Peer.ipv6(cidr) : ec2.Peer.ipv4(cidr),
+    )
     if (peers && !peers.length)
       throw new Error(
         "loadBalancer.allowedCidrs is empty; omit it to admit all addresses",
@@ -140,24 +141,4 @@ export class NetworkingConstruct extends Construct {
       listenersOpen,
     }
   }
-}
-
-/**
- * The peer of one entry of `loadBalancer.allowedCidrs`: an IPv4 or IPv6
- * CIDR. It throws for another value.
- */
-function loadBalancerPeer(cidr: string): ec2.IPeer {
-  const [address = "", prefix, ...rest] = cidr.split("/")
-  const family = isIP(address)
-  if (
-    family &&
-    !rest.length &&
-    prefix !== undefined &&
-    /^\d{1,3}$/.test(prefix) &&
-    Number(prefix) <= (family === 4 ? 32 : 128)
-  )
-    return family === 4 ? ec2.Peer.ipv4(cidr) : ec2.Peer.ipv6(cidr)
-  throw new Error(
-    `loadBalancer.allowedCidrs must hold IPv4 or IPv6 CIDRs such as 203.0.113.0/24; got ${JSON.stringify(cidr)}`,
-  )
 }
