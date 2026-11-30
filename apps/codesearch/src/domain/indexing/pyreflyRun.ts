@@ -51,9 +51,14 @@ export async function preparePyreflyRun(input: {
   // pyright's rule for a `src/` layout: `<checkout>/src` comes first, so
   // that a module under it has one name, its import name (`pkg.mod`). With
   // the checkout first, the definitions get `src.pkg.mod` and the
-  // references `pkg.mod`. A symlink does not count, so the search path
-  // stays inside the checkout.
+  // references `pkg.mod`. A `src` with an `__init__.py` (or `.pyi`) is a
+  // package that the code imports as `src.x`, so it is not a root then. A
+  // symlink does not count, so the search path stays inside the checkout.
   const srcPath = join(checkout, "src")
+  const srcRoot =
+    (await isDirectory(srcPath)) &&
+    !(await exists(join(srcPath, "__init__.py"))) &&
+    !(await exists(join(srcPath, "__init__.pyi")))
   // The excludes that pyrefly applies by default: its required excludes,
   // and each hidden file or directory. pyrefly anchors the hidden-directory
   // filter at the folder of the config, which is outside the checkout. Then
@@ -71,10 +76,7 @@ export async function preparePyreflyRun(input: {
     "project-includes": [root],
     "project-excludes": excludes.map((glob) => `${root}/${glob}`),
     "disable-project-excludes-heuristics": true,
-    "search-path": [
-      ...((await isDirectory(srcPath)) ? [srcPath] : []),
-      checkout,
-    ],
+    "search-path": srcRoot ? [srcPath, checkout] : [checkout],
     "site-package-path": [],
     "disable-search-path-heuristics": true,
     preset: "off",
@@ -103,6 +105,11 @@ export async function preparePyreflyRun(input: {
 /** True for a directory; false for a symlink, another file, or nothing. */
 async function isDirectory(path: string): Promise<boolean> {
   return (await lstat(path).catch(() => undefined))?.isDirectory() ?? false
+}
+
+/** True when the path exists, also as a symlink. */
+async function exists(path: string): Promise<boolean> {
+  return (await lstat(path).catch(() => undefined)) !== undefined
 }
 
 /**

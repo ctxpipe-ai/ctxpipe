@@ -56,6 +56,15 @@ it("searches <checkout>/src before the checkout, as pyright does", async () => {
   )
 })
 
+it.each(["__init__.py", "__init__.pyi"])(
+  "does not search a src with an %s: it is a package named src",
+  async (marker) => {
+    await mkdir(join(checkout, "src"))
+    await writeFile(join(checkout, "src", marker), "")
+    expect(await searchPath()).toBe(`search-path = ["${checkout}"]`)
+  },
+)
+
 it("does not search a src that is a symlink or a file", async () => {
   await mkdir(join(directory, "elsewhere"))
   await symlink(join(directory, "elsewhere"), join(checkout, "src"))
