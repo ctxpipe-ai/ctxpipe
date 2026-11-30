@@ -192,11 +192,7 @@ export class CtxPipe extends Construct {
     super(scope, id)
 
     validateModelProvider(props.modelProvider)
-    const resolvedModel = resolveModelProvider(
-      props.modelProvider,
-      cdk.Stack.of(this).region,
-      this,
-    )
+    const resolvedModel = resolveModelProvider(props.modelProvider, this)
     const resolvedDecisionModel =
       props.decisionModel && resolveDecisionModel(props.decisionModel)
     const sizeProfile = this.resolveSizeProfile(props)

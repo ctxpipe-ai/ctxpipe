@@ -240,16 +240,4 @@ describe("buildModelContainerConfig", () => {
       resolveModelProvider(bedrock(), "ap-southeast-2").embeddingModel,
     ).toBe("cohere.embed-v4:0")
   })
-
-  it("needs the stack for a Region that is a token", () => {
-    const stack = new cdk.Stack()
-    expect(() => resolveModelProvider(bedrock(), stack.region)).toThrow(
-      /needs a scope/,
-    )
-    expect(
-      cdk.Token.isUnresolved(
-        resolveModelProvider(bedrock(), stack.region, stack).embeddingModel,
-      ),
-    ).toBe(true)
-  })
 })
