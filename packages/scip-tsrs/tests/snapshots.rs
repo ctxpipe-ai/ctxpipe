@@ -10,10 +10,15 @@
 //! Each index also passes `scip lint` of the pinned scip command-line tool
 //! (`scip-cli.txt`, installed by `scripts/install-scip.sh`).
 //!
+//! The additions of ADR-077, decision 9 (known difference 8) are lines of
+//! their own: `addition <field> <value>`. The comparison with 0.6.2 does not
+//! read them. `tests/snapshots/additions.txt` has each of them, so that a
+//! review sees each addition, and the test fails when they change.
+//!
 //! `UPDATE_SNAPSHOTS=1` writes the actual outputs to
 //! `tests/snapshots/actual/`, with `unexplained.txt` (the differences that the
-//! list does not have, as entries of class `?`). It never changes the 0.6.2
-//! outputs.
+//! list does not have, as entries of class `?`) and `additions.txt`. It never
+//! changes the 0.6.2 outputs.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
@@ -21,16 +26,25 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use protobuf::Message;
-use scip::types::{Document, Index, SymbolRole};
+use scip::types::{Document, Index, Relationship, SymbolInformation, SymbolRole};
 use similar::{ChangeTag, TextDiff};
 
 const STRIP_INDEXER_PREFIX: &str = "scip-typescript npm ";
 const FORMAT_OPTIONS_PREFIX: &str = "// format-options:";
+/// The marker of a line that shows an addition of ADR-077, decision 9.
+const ADDITION: &str = "addition ";
 /// The `scip lint` error of a reference to a symbol of another package or of
 /// a library file. The indexer writes no external symbols yet, and neither
 /// does scip-typescript 0.6.2. CTX-1830 adds them and removes this exception.
 const NO_EXTERNAL_SYMBOL: &str =
     "but there is no matching SymbolInformation in external symbols or any document";
+/// The `scip lint` error of a relationship to a symbol that the lint did not
+/// see yet. It has two causes: the target is an external symbol (see above),
+/// or a later document defines it. The lint reads the documents in order and
+/// checks a relationship only against the documents before it, so the order
+/// of the files of the program changes the result.
+const NO_EARLIER_RELATIONSHIP_TARGET: &str =
+    "but couldn't find #2 in external symbols or some other document";
 
 /// One different line of a snapshot: the output file, `-` (only in the 0.6.2
 /// output) or `+` (only in the scip-tsrs output), and the line.
@@ -52,6 +66,7 @@ fn snapshots_match_scip_typescript() {
 
     check_scip_version();
     let mut differences = Vec::new();
+    let mut additions = Vec::new();
     for project in sorted_entries(&root.join("input")) {
         let name = project.file_name().unwrap().to_str().unwrap().to_owned();
         let index = index_project(&project, &name);
@@ -68,7 +83,13 @@ fn snapshots_match_scip_typescript() {
             let expected =
                 fs::read_to_string(expected_root.join(&document.relative_path)).unwrap_or_default();
             expected_files.remove(&document.relative_path);
-            differences.extend(line_differences(&path, &expected, &obtained));
+            let (compared, file_additions) = split_additions(&obtained);
+            additions.extend(
+                file_additions
+                    .into_iter()
+                    .map(|addition| format!("{path} {addition}")),
+            );
+            differences.extend(line_differences(&path, &expected, &compared));
             if update {
                 let file = actual_root.join(&path);
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
@@ -96,9 +117,11 @@ fn snapshots_match_scip_typescript() {
         .iter()
         .map(|(path, sign, line)| format!("? {path} {sign}{line}\n"))
         .collect();
+    let additions_text: String = additions.iter().map(|line| format!("{line}\n")).collect();
     if update {
         fs::create_dir_all(&actual_root).unwrap();
         fs::write(actual_root.join("unexplained.txt"), &unexplained_text).unwrap();
+        fs::write(actual_root.join("additions.txt"), &additions_text).unwrap();
     }
     assert!(
         unexplained.is_empty(),
@@ -113,6 +136,54 @@ fn snapshots_match_scip_typescript() {
         "known-differences.txt has entries that no snapshot line uses. Remove them:\n{}",
         unused.join("\n")
     );
+    let committed: Vec<String> = fs::read_to_string(root.join("additions.txt"))
+        .unwrap()
+        .lines()
+        .filter(|line| !line.trim().is_empty() && !line.starts_with('#'))
+        .map(str::to_owned)
+        .collect();
+    let changed: String = line_differences(
+        "additions.txt",
+        &committed.join("\n"),
+        &additions.join("\n"),
+    )
+    .into_iter()
+    .map(|(_, sign, line)| format!("{sign}{line}\n"))
+    .collect();
+    assert!(
+        changed.is_empty(),
+        "the additions of ADR-077, decision 9 are not those of \
+         tests/snapshots/additions.txt. Check each change, then copy \
+         tests/snapshots/actual/additions.txt (UPDATE_SNAPSHOTS=1):\n{changed}"
+    );
+}
+
+/// Removes the addition lines from a snapshot. Returns the snapshot that the
+/// test compares with 0.6.2, and each addition line, with its prefix
+/// removed, after the occurrence line that it belongs to.
+fn split_additions(snapshot: &str) -> (String, Vec<String>) {
+    let mut compared = String::new();
+    let mut additions = Vec::new();
+    let mut occurrence = "";
+    for line in snapshot.split_inclusive('\n') {
+        let content = line
+            .strip_prefix("//")
+            .map(|rest| rest.trim_start_matches(' '));
+        match content.and_then(|rest| rest.strip_prefix(ADDITION)) {
+            Some(addition) => {
+                additions.push(format!("{} | {}", occurrence.trim(), addition.trim_end()));
+            }
+            None => {
+                if line.starts_with("//") && line.contains(" definition ") {
+                    occurrence = line
+                        .rsplit_once(" definition ")
+                        .map_or(line, |(_, symbol)| symbol);
+                }
+                compared.push_str(line);
+            }
+        }
+    }
+    (compared, additions)
 }
 
 /// Indexes one input project with the scip-tsrs binary and checks the index
@@ -144,7 +215,11 @@ fn index_project(project: &Path, name: &str) -> Index {
                 .map(str::to_owned)
                 .collect::<Vec<_>>()
         })
-        .filter(|line| !line.trim().is_empty() && !line.ends_with(NO_EXTERNAL_SYMBOL))
+        .filter(|line| {
+            !line.trim().is_empty()
+                && !line.ends_with(NO_EXTERNAL_SYMBOL)
+                && !line.ends_with(NO_EARLIER_RELATIONSHIP_TARGET)
+        })
         .collect();
     assert!(
         problems.is_empty(),
@@ -283,24 +358,33 @@ impl Range {
     }
 }
 
-/// `parseOptions` of `SnapshotTesting.ts`: true when the first
-/// `// format-options:` line has `showRanges`. The ported fixtures use no
-/// other option, so another option fails the test. CTX-1830 adds `showDocs`
-/// and `showKinds` with the fixtures that use them.
-fn show_ranges(lines: &[&str]) -> bool {
+/// The format options of a fixture (`parseOptions` of `SnapshotTesting.ts`).
+#[derive(Default)]
+struct FormatOptions {
+    show_docs: bool,
+    show_kinds: bool,
+    show_ranges: bool,
+}
+
+/// `parseOptions` of `SnapshotTesting.ts`: the options of the first
+/// `// format-options:` line.
+fn parse_options(lines: &[&str]) -> FormatOptions {
+    let mut options = FormatOptions::default();
     let Some(line) = lines
         .iter()
         .find(|line| line.starts_with(FORMAT_OPTIONS_PREFIX))
     else {
-        return false;
+        return options;
     };
     for option in line[FORMAT_OPTIONS_PREFIX.len()..].trim().split(',') {
         match option.trim() {
-            "showRanges" => {}
-            other => panic!("format option not supported yet: {other}"),
+            "showDocs" => options.show_docs = true,
+            "showKinds" => options.show_kinds = true,
+            "showRanges" => options.show_ranges = true,
+            other => panic!("Invalid format option: {other}"),
         }
     }
-    true
+    options
 }
 
 fn symbol_name(symbol: &str) -> &str {
@@ -315,18 +399,98 @@ fn spaces(count: i32) -> String {
     " ".repeat(count.max(0) as usize)
 }
 
+/// The first 40 UTF-16 code units of a line, and `...` when the line is
+/// longer. As in JavaScript, a cut in a surrogate pair leaves a lone
+/// surrogate, and the UTF-8 encoder writes U+FFFD for it.
+fn truncate_utf16(line: &str) -> String {
+    let units: Vec<u16> = line.encode_utf16().collect();
+    if units.len() <= 40 {
+        return line.to_owned();
+    }
+    String::from_utf16_lossy(&units[..40]) + "..."
+}
+
+/// `pushDoc` of `formatSnapshot`: the kind, the documentation, the signature
+/// and the relationships of a symbol, after its occurrence. The additions of
+/// ADR-077, decision 9 come after the kind, under the same option.
+fn push_doc(out: &mut String, options: &FormatOptions, prefix: &str, info: &SymbolInformation) {
+    let push_lines = |out: &mut String, label: &str, lines: &[&str]| {
+        for (index, line) in lines.iter().enumerate() {
+            out.push_str(prefix);
+            if index == 0 {
+                out.push_str(label);
+                out.push(' ');
+            } else {
+                out.push_str("            > ");
+            }
+            out.push_str(&truncate_utf16(line));
+        }
+    };
+    if options.show_kinds {
+        out.push_str(prefix);
+        out.push_str(&format!("kind {:?}", info.kind.enum_value_or_default()));
+        if !info.display_name.is_empty() {
+            out.push_str(prefix);
+            out.push_str(&format!("{ADDITION}display_name {}", info.display_name));
+        }
+        if !info.enclosing_symbol.is_empty() {
+            out.push_str(prefix);
+            out.push_str(&format!(
+                "{ADDITION}enclosing_symbol {}",
+                symbol_name(&info.enclosing_symbol)
+            ));
+        }
+    }
+    if options.show_docs {
+        for documentation in &info.documentation {
+            let lines: Vec<&str> = documentation.split('\n').collect();
+            push_lines(out, "documentation", &lines);
+        }
+        if let Some(signature) = info.signature_documentation.as_ref() {
+            let mut lines = vec![signature.language.as_str()];
+            lines.extend(signature.text.split('\n'));
+            push_lines(out, "signature_documentation", &lines);
+        }
+    }
+    let mut relationships: Vec<&Relationship> = info.relationships.iter().collect();
+    relationships.sort_by(|a, b| a.symbol.cmp(&b.symbol));
+    for relationship in relationships {
+        out.push_str(prefix);
+        out.push_str("relationship");
+        if relationship.is_implementation {
+            out.push_str(" implementation");
+        }
+        if relationship.is_reference {
+            out.push_str(" reference");
+        }
+        if relationship.is_type_definition {
+            out.push_str(" type_definition");
+        }
+        out.push(' ');
+        out.push_str(symbol_name(&relationship.symbol));
+    }
+}
+
 /// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`),
-/// without external symbols, as `main.test.ts` calls it. It writes the
-/// definition and reference lines and the enclosing ranges. The ported inputs
-/// have no documentation, kinds, relationships or diagnostics, so the port
-/// does not write them. CTX-1830 adds them with the fixtures that test them.
+/// without external symbols, as `main.test.ts` calls it.
 fn format_snapshot(source: &str, document: &Document) -> String {
     let lines: Vec<&str> = source.split('\n').collect();
-    let show_ranges = show_ranges(&lines);
+    let options = parse_options(&lines);
+    let symbol_table: HashMap<&str, &SymbolInformation> = document
+        .symbols
+        .iter()
+        .map(|info| (info.symbol.as_str(), info))
+        .collect();
 
+    let mut symbols_with_definitions = HashSet::new();
     let mut enclosing_ranges = Vec::new();
     for occurrence in &document.occurrences {
-        if show_ranges && let Some(range) = Range::from_scip(&occurrence.enclosing_range) {
+        if is_definition(occurrence.symbol_roles) {
+            symbols_with_definitions.insert(occurrence.symbol.as_str());
+        }
+        if options.show_ranges
+            && let Some(range) = Range::from_scip(&occurrence.enclosing_range)
+        {
             enclosing_ranges.push((range, occurrence.symbol.as_str()));
         }
     }
@@ -340,6 +504,30 @@ fn format_snapshot(source: &str, document: &Document) -> String {
     }
 
     let mut out = format!("// language {}\n", document.language);
+    let mut emitted_docs: HashSet<&str> = HashSet::new();
+    // `pushDoc`: the information of a definition, or of a symbol that has
+    // no definition in the document, once for each symbol.
+    let mut push_doc_once =
+        |out: &mut String, range: Range, symbol: &'_ str, definition: bool, start_of_line: bool| {
+            if emitted_docs.contains(symbol)
+                || (!definition && symbols_with_definitions.contains(symbol))
+            {
+                out.push('\n');
+                return;
+            }
+            let info = symbol_table.get(symbol).copied();
+            if let Some(info) = info {
+                emitted_docs.insert(info.symbol.as_str());
+            }
+            let mut prefix = String::from("\n//");
+            if !start_of_line {
+                prefix.push_str(&spaces(range.start.1 - 2));
+            }
+            if let Some(info) = info {
+                push_doc(out, &options, &prefix, info);
+            }
+            out.push('\n');
+        };
     let push_enclosing_range = |out: &mut String, range: Range, symbol: &str, end: bool| {
         out.push_str("//");
         out.push_str(&spaces((range.start.1 - 2).max(1)));
@@ -375,11 +563,12 @@ fn format_snapshot(source: &str, document: &Document) -> String {
                 });
                 out.push(' ');
                 out.push_str(symbol_name(&occurrence.symbol));
-                out.push_str("\n\n");
+                push_doc_once(&mut out, range, &occurrence.symbol, definition, true);
+                out.push('\n');
                 next += 1;
             }
         }
-        if show_ranges {
+        if options.show_ranges {
             for &(range, symbol) in &starts[line_number] {
                 push_enclosing_range(&mut out, range, symbol, false);
             }
@@ -408,9 +597,27 @@ fn format_snapshot(source: &str, document: &Document) -> String {
                 " reference "
             });
             out.push_str(&symbol_name(&occurrence.symbol).replacen('\n', "|", 1));
-            out.push('\n');
+            push_doc_once(
+                &mut out,
+                range,
+                &occurrence.symbol,
+                definition,
+                start_of_line,
+            );
+            for diagnostic in &occurrence.diagnostics {
+                let indent = spaces(range.start.1 - 2);
+                out.push_str(&format!(
+                    "//{indent}diagnostic {:?}:\n",
+                    diagnostic.severity.enum_value_or_default()
+                ));
+                if !diagnostic.message.is_empty() {
+                    for message_line in diagnostic.message.split('\n') {
+                        out.push_str(&format!("//{indent}> {message_line}\n"));
+                    }
+                }
+            }
         }
-        if show_ranges {
+        if options.show_ranges {
             for &(range, symbol) in &ends[line_number] {
                 push_enclosing_range(&mut out, range, symbol, true);
             }

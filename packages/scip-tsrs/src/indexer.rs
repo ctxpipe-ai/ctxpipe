@@ -1,18 +1,26 @@
 //! The occurrences and symbols of one source file. This follows `FileIndexer`
-//! of scip-typescript 0.6.2 (`src/FileIndexer.ts`), so that the symbol strings
-//! are the same.
+//! of scip-typescript 0.6.2 (`src/FileIndexer.ts`), so that the symbol strings,
+//! the symbol information and the diagnostics are the same.
 //!
-//! Not ported yet:
-//! - documentation (hover text and JSDoc), diagnostics, and relationships;
-//! - prototype assignments in JavaScript (`C.prototype.m = ...`,
-//!   `Object.defineProperty`);
-//! - Svelte.
+//! These are additions of ADR-077, decision 9 (known difference 8). They
+//! change no symbol, range or role:
+//! - `display_name` of each definition, and `enclosing_symbol` of each local
+//!   symbol;
+//! - the documentation of the base member when a declaration has no JSDoc of
+//!   its own (`Checker::documentation_comment`);
+//! - the relationships to the bases that only the checker resolves, for
+//!   example `class C extends mixin(Base)`.
+//!
+//! Not ported: Svelte (ADR-077, decision 6).
 
 use std::collections::{HashMap, HashSet};
 
-use protobuf::EnumOrUnknown;
+use protobuf::{EnumOrUnknown, MessageField};
 use scip::types::symbol_information::Kind as SymbolKind;
-use scip::types::{Document, Occurrence, SymbolInformation, SymbolRole};
+use scip::types::{
+    Diagnostic, DiagnosticTag, Document, Occurrence, Relationship, Severity, Signature,
+    SymbolInformation, SymbolRole,
+};
 
 use crate::packages::Packages;
 use crate::symbol::{self, Suffix};
@@ -30,17 +38,32 @@ type Range = Vec<i32>;
 /// The state that all files of one project share.
 pub struct ProjectState {
     pub packages: Packages,
+    /// The working directory. scip-typescript removes it from the hover text,
+    /// so that the text does not depend on the machine.
+    cwd: String,
     /// The global symbols of declaration nodes, in all files.
     global_symbols: HashMap<P<Node>, String>,
+    /// The `@deprecated` message of each referenced symbol, or `None`.
+    deprecations: HashMap<P<Symbol>, Option<String>>,
 }
 
 impl ProjectState {
-    pub fn new(packages: Packages) -> ProjectState {
+    pub fn new(packages: Packages, cwd: String) -> ProjectState {
         ProjectState {
             packages,
+            cwd,
             global_symbols: HashMap::new(),
+            deprecations: HashMap::new(),
         }
     }
+}
+
+/// A member that a JavaScript prototype assignment declares, or an object
+/// literal that it assigns to a prototype (`member_name` is `None` then).
+struct PrototypeAssignment {
+    /// The declaration of the constructor.
+    declaration: P<Node>,
+    member_name: Option<String>,
 }
 
 pub struct FileIndexer<'a> {
@@ -52,7 +75,8 @@ pub struct FileIndexer<'a> {
     property_counters: HashMap<String, u32>,
     local_symbols: HashMap<P<Node>, String>,
     occurrence_keys: HashSet<(Range, i32, String)>,
-    defined_symbols: HashSet<String>,
+    /// The index in `document.symbols` of each symbol.
+    symbol_indexes: HashMap<String, usize>,
 }
 
 impl<'a> FileIndexer<'a> {
@@ -71,7 +95,7 @@ impl<'a> FileIndexer<'a> {
             property_counters: HashMap::new(),
             local_symbols: HashMap::new(),
             occurrence_keys: HashSet::new(),
-            defined_symbols: HashSet::new(),
+            symbol_indexes: HashMap::new(),
         }
     }
 
@@ -80,9 +104,23 @@ impl<'a> FileIndexer<'a> {
         let symbol = self.scip_symbol(root);
         if !symbol.is_empty() {
             let enclosing = self.node_range(root);
-            self.push_occurrence(vec![0, 0, 0], Some(enclosing), symbol.clone(), DEFINITION);
+            self.push_occurrence(
+                vec![0, 0, 0],
+                Some(enclosing),
+                symbol.clone(),
+                DEFINITION,
+                Vec::new(),
+            );
             let display_name = file_basename(self.file.path()).to_owned();
-            self.push_symbol_information(symbol, SymbolKind::File, display_name);
+            self.push_symbol_information(SymbolInformation {
+                symbol,
+                kind: EnumOrUnknown::new(SymbolKind::File),
+                signature_documentation: signature_documentation(format!(
+                    "module \"{display_name}\""
+                )),
+                display_name,
+                ..SymbolInformation::default()
+            });
         }
         self.visit(root);
         self.document
@@ -115,7 +153,10 @@ impl<'a> FileIndexer<'a> {
             self.constructor_keyword_start(node)?;
             return node.parent_node()?.declared_symbol();
         }
-        let symbol = self.checker.symbol_at_location(node)?;
+        let symbol = match self.checker.symbol_at_location(node) {
+            Some(symbol) => symbol,
+            None => self.prototype_element_symbol(node)?,
+        };
         if symbol.symbol_flags().contains(SymbolFlags::Alias)
             && node.node_kind() == Kind::Identifier
             && let Some(&first) = symbol.declaration_nodes().first()
@@ -140,8 +181,21 @@ impl<'a> FileIndexer<'a> {
         };
         let parent = node.parent_node().unwrap();
         let mut declarations = self.declarations_for_property_assignment(node);
-        let is_definition_node = declarations.is_empty() && is_definition(node);
+        let is_prototype_member_definition = (access_name(parent).is_some()
+            || tsrs::call_expression(parent)
+                .is_some_and(|(_, arguments)| arguments.get(1) == Some(&node)))
+            && symbol.declaration_nodes().contains(&parent)
+            && self
+                .prototype_assignment(parent)
+                .is_some_and(|assignment| assignment.member_name.is_some());
+        let is_definition_node =
+            declarations.is_empty() && (is_definition(node) || is_prototype_member_definition);
         let role = if is_definition_node { DEFINITION } else { 0 };
+        let diagnostics = if is_definition_node {
+            Vec::new()
+        } else {
+            self.diagnostics_for(symbol)
+        };
         if declarations.is_empty() {
             declarations = if is_constructor {
                 vec![node]
@@ -171,15 +225,15 @@ impl<'a> FileIndexer<'a> {
             if scip_symbol.is_empty() {
                 continue;
             }
-            self.push_occurrence(range.clone(), enclosing_range, scip_symbol.clone(), role);
+            self.push_occurrence(
+                range.clone(),
+                enclosing_range,
+                scip_symbol.clone(),
+                role,
+                diagnostics.clone(),
+            );
             if is_definition_node {
-                let kind = symbol_kind(declaration, symbol);
-                let display_name = if is_constructor {
-                    "constructor".to_owned()
-                } else {
-                    tsrs::identifier_or_literal_value(node)
-                };
-                self.push_symbol_information(scip_symbol, kind, display_name);
+                self.add_symbol_information(node, symbol, declaration, scip_symbol);
                 self.handle_object_binding_pattern(node, &range);
                 break;
             }
@@ -254,7 +308,7 @@ impl<'a> FileIndexer<'a> {
         for &declaration in declarations {
             let symbol = self.scip_symbol(declaration);
             if !symbol.is_empty() {
-                self.push_occurrence(range.clone(), None, symbol, 0);
+                self.push_occurrence(range.clone(), None, symbol, 0, Vec::new());
             }
         }
     }
@@ -265,6 +319,7 @@ impl<'a> FileIndexer<'a> {
         enclosing_range: Option<Range>,
         symbol: String,
         role: i32,
+        diagnostics: Vec<Diagnostic>,
     ) {
         if !self
             .occurrence_keys
@@ -277,21 +332,570 @@ impl<'a> FileIndexer<'a> {
             enclosing_range: enclosing_range.unwrap_or_default(),
             symbol,
             symbol_roles: role,
+            diagnostics,
             ..Occurrence::default()
         });
     }
 
-    fn push_symbol_information(&mut self, symbol: String, kind: SymbolKind, display_name: String) {
-        // Overloads share one symbol. Keep the first entry.
-        if !self.defined_symbols.insert(symbol.clone()) {
-            return;
+    /// `diagnosticsFor` of scip-typescript: a reference to a symbol with a
+    /// `@deprecated` tag gets a diagnostic.
+    fn diagnostics_for(&mut self, symbol: P<Symbol>) -> Vec<Diagnostic> {
+        let message = match self.state.deprecations.get(&symbol) {
+            Some(message) => message.clone(),
+            None => {
+                let message = self.checker.deprecated_message(symbol);
+                self.state.deprecations.insert(symbol, message.clone());
+                message
+            }
+        };
+        message
+            .map(|message| {
+                vec![Diagnostic {
+                    severity: EnumOrUnknown::new(Severity::Information),
+                    code: "DEPRECATED".to_owned(),
+                    message,
+                    tags: vec![EnumOrUnknown::new(DiagnosticTag::Deprecated)],
+                    ..Diagnostic::default()
+                }]
+            })
+            .unwrap_or_default()
+    }
+
+    /// `addSymbolInformation` of scip-typescript, with the additions of
+    /// ADR-077, decision 9: the display name and the enclosing symbol of a
+    /// local symbol.
+    fn add_symbol_information(
+        &mut self,
+        node: P<Node>,
+        symbol: P<Symbol>,
+        declaration: P<Node>,
+        scip_symbol: String,
+    ) {
+        let documentation = self.checker.documentation_comment(symbol);
+        let mut signature = self.signature_for_documentation(node, symbol, declaration);
+        if !self.state.cwd.is_empty() {
+            signature = signature.replace(&self.state.cwd, "");
         }
-        self.document.symbols.push(SymbolInformation {
-            symbol,
-            kind: EnumOrUnknown::new(kind),
+        let relationships = self.relationships(declaration, &scip_symbol);
+        let display_name = if node.node_kind() == Kind::Constructor {
+            "constructor".to_owned()
+        } else {
+            tsrs::identifier_or_literal_value(node)
+        };
+        let enclosing_symbol = if symbol::is_local(&scip_symbol) {
+            self.enclosing_symbol(declaration)
+        } else {
+            String::new()
+        };
+        self.push_symbol_information(SymbolInformation {
+            symbol: scip_symbol,
+            documentation: if documentation.is_empty() {
+                Vec::new()
+            } else {
+                vec![documentation]
+            },
+            signature_documentation: signature_documentation(signature),
+            relationships,
+            kind: EnumOrUnknown::new(symbol_kind(declaration, symbol)),
             display_name,
+            enclosing_symbol,
             ..SymbolInformation::default()
         });
+    }
+
+    /// Overloads share one symbol. As scip-typescript, this keeps the first
+    /// documentation and signature and merges the relationships.
+    fn push_symbol_information(&mut self, info: SymbolInformation) {
+        let Some(&index) = self.symbol_indexes.get(&info.symbol) else {
+            self.symbol_indexes
+                .insert(info.symbol.clone(), self.document.symbols.len());
+            self.document.symbols.push(info);
+            return;
+        };
+        let existing = &mut self.document.symbols[index];
+        if existing.documentation.is_empty() {
+            existing.documentation = info.documentation;
+        }
+        if existing.signature_documentation.is_none() {
+            existing.signature_documentation = info.signature_documentation;
+        }
+        for relationship in info.relationships {
+            match existing
+                .relationships
+                .iter_mut()
+                .find(|candidate| candidate.symbol == relationship.symbol)
+            {
+                Some(previous) => {
+                    previous.is_definition |= relationship.is_definition;
+                    previous.is_reference |= relationship.is_reference;
+                    previous.is_implementation |= relationship.is_implementation;
+                    previous.is_type_definition |= relationship.is_type_definition;
+                }
+                None => existing.relationships.push(relationship),
+            }
+        }
+    }
+
+    /// `signatureForDocumentation` of scip-typescript: the hover text.
+    fn signature_for_documentation(
+        &mut self,
+        node: P<Node>,
+        symbol: P<Symbol>,
+        declaration: P<Node>,
+    ) -> String {
+        let text = || text_of_node(node);
+        match script_element_kind(node, symbol) {
+            ElementKind::Variable => format!("var {}: {}", text(), self.type_text(node)),
+            ElementKind::MemberVariable => {
+                format!("(property) {}: {}", text(), self.type_text(node))
+            }
+            ElementKind::Parameter => format!("(parameter) {}: {}", text(), self.type_text(node)),
+            ElementKind::Const => format!("const {}: {}", text(), self.type_text(node)),
+            ElementKind::Let => format!("let {}: {}", text(), self.type_text(node)),
+            ElementKind::Alias => format!("type {}", text()),
+            ElementKind::Class if node.node_kind() == Kind::Constructor => {
+                format!(
+                    "constructor{}",
+                    self.signature_text(node, declaration).unwrap_or_default()
+                )
+            }
+            ElementKind::Class => format!("class {}", text()),
+            ElementKind::Interface => format!("interface {}", text()),
+            ElementKind::Enum => format!("enum {}", text()),
+            ElementKind::EnumMember => {
+                let value = symbol
+                    .declaration_nodes()
+                    .first()
+                    .filter(|first| first.node_kind() == Kind::EnumMember)
+                    .and_then(|&first| self.checker.constant_value(first));
+                match value {
+                    Some(value) => format!("(enum member) {} = {value}", text()),
+                    None => format!("(enum member) {}", text()),
+                }
+            }
+            ElementKind::Function => {
+                format!(
+                    "function {}{}",
+                    text(),
+                    self.signature_or_type(node, declaration)
+                )
+            }
+            ElementKind::MemberFunction => {
+                format!(
+                    "(method) {}{}",
+                    text(),
+                    self.signature_or_type(node, declaration)
+                )
+            }
+            ElementKind::Getter => format!("get {}: {}", text(), self.type_text(node)),
+            ElementKind::Setter => format!("set {}{}", text(), self.type_text(node)),
+            ElementKind::ConstructorImplementation => String::new(),
+            ElementKind::Unknown => format!("{}: {}", text(), self.type_text(node)),
+        }
+    }
+
+    fn type_text(&mut self, node: P<Node>) -> String {
+        let ty = self.checker.type_at_location(node);
+        self.checker.type_to_string(ty)
+    }
+
+    /// The signature of a constructor, a function or a method declaration.
+    fn signature_text(&mut self, node: P<Node>, declaration: P<Node>) -> Option<String> {
+        let signature_declaration = if node.node_kind() == Kind::Constructor {
+            node
+        } else if matches!(
+            declaration.node_kind(),
+            Kind::FunctionDeclaration | Kind::MethodDeclaration | Kind::MethodSignature
+        ) {
+            declaration
+        } else {
+            return None;
+        };
+        Some(self.checker.signature_of_declaration(signature_declaration))
+    }
+
+    fn signature_or_type(&mut self, node: P<Node>, declaration: P<Node>) -> String {
+        match self.signature_text(node, declaration) {
+            Some(signature) if !signature.is_empty() => signature,
+            _ => self.type_text(node),
+        }
+    }
+
+    /// `relationships` of scip-typescript: a class implements its bases, and
+    /// a member implements and references the members of the same name in
+    /// the bases. After them come the bases that only the checker resolves
+    /// (ADR-077, decision 9).
+    fn relationships(
+        &mut self,
+        declaration: P<Node>,
+        declaration_symbol: &str,
+    ) -> Vec<Relationship> {
+        let mut targets = Vec::new();
+        match declaration.node_kind() {
+            Kind::ClassDeclaration => {
+                for ancestor in self.ancestors(declaration) {
+                    targets.push((ancestor, false));
+                }
+            }
+            Kind::MethodDeclaration
+            | Kind::MethodSignature
+            | Kind::PropertyAssignment
+            | Kind::PropertyDeclaration => {
+                let name = declaration.name_node().map(text_of_node);
+                for ancestor in self.ancestors(declaration.parent_node().unwrap()) {
+                    for &member in tsrs::members(ancestor) {
+                        if member.name_node().map(text_of_node) == name {
+                            targets.push((member, true));
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        let mut relationships = Vec::new();
+        let mut added = HashSet::new();
+        let mut push = |symbol: String, is_reference: bool| {
+            if symbol.is_empty() || symbol == declaration_symbol || !added.insert(symbol.clone()) {
+                return;
+            }
+            relationships.push(Relationship {
+                symbol,
+                is_implementation: true,
+                is_reference,
+                ..Relationship::default()
+            });
+        };
+        for (target, is_reference) in targets {
+            push(self.scip_symbol(target), is_reference);
+        }
+        for (target, is_reference) in self.checker_base_targets(declaration) {
+            // Only a symbol that needs no counter: an addition must not move
+            // the numbers of the other symbols of the file.
+            if let Some(symbol) = self.counter_free_symbol(target) {
+                push(symbol, is_reference);
+            }
+        }
+        relationships
+    }
+
+    /// `forEachAncestor` of scip-typescript: the declaration itself when it
+    /// is a class or an interface, and the classes and interfaces that its
+    /// heritage clauses name, recursively. For an object literal, the
+    /// declarations of its contextual type.
+    fn ancestors(&mut self, node: P<Node>) -> Vec<P<Node>> {
+        let mut visited = HashSet::new();
+        let mut ancestors = Vec::new();
+        self.collect_ancestors(node, &mut visited, &mut ancestors);
+        ancestors
+    }
+
+    fn collect_ancestors(
+        &mut self,
+        declaration: P<Node>,
+        visited: &mut HashSet<P<Node>>,
+        ancestors: &mut Vec<P<Node>>,
+    ) {
+        if !visited.insert(declaration) {
+            return;
+        }
+        let is_class_or_interface = tsrs::is_class_like(declaration)
+            || declaration.node_kind() == Kind::InterfaceDeclaration;
+        if is_class_or_interface {
+            ancestors.push(declaration);
+        }
+        if declaration.node_kind() == Kind::ObjectLiteralExpression {
+            let ty = match self.checker.contextual_type(declaration) {
+                Some(ty) => ty,
+                None => self.checker.type_at_location(declaration),
+            };
+            let declarations = ty.type_symbol().map_or(&[][..], |s| s.declaration_nodes());
+            for &next in declarations {
+                self.collect_ancestors(next, visited, ancestors);
+            }
+        } else if is_class_or_interface {
+            for expression in tsrs::heritage_expressions(declaration) {
+                if let Some(symbol) = self.ts_symbol_at_location(expression) {
+                    for &next in symbol.declaration_nodes() {
+                        self.collect_ancestors(next, visited, ancestors);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The relationship targets through the base types of the checker
+    /// (ADR-077, decision 9): the bases of a class at all depths, and the
+    /// members of the same name in the bases of the class or the interface
+    /// of a member. Most of them are also targets of `ancestors`.
+    fn checker_base_targets(&mut self, declaration: P<Node>) -> Vec<(P<Node>, bool)> {
+        let mut targets = Vec::new();
+        match declaration.node_kind() {
+            Kind::ClassDeclaration => {
+                let Some(class) = declaration.declared_symbol() else {
+                    return targets;
+                };
+                for base in self.base_symbols(class) {
+                    for &node in base.declaration_nodes() {
+                        if is_class_or_interface(node) {
+                            targets.push((node, false));
+                        }
+                    }
+                }
+            }
+            Kind::MethodDeclaration | Kind::MethodSignature | Kind::PropertyDeclaration => {
+                let owner = declaration.parent_node().unwrap();
+                let name = declaration.name_node().map(text_of_node);
+                let Some(owner_symbol) = owner
+                    .declared_symbol()
+                    .filter(|_| is_class_or_interface(owner))
+                else {
+                    return targets;
+                };
+                for base in self.base_symbols(owner_symbol) {
+                    for &node in base.declaration_nodes() {
+                        if !is_class_or_interface(node) {
+                            continue;
+                        }
+                        for &member in tsrs::members(node) {
+                            if member.name_node().map(text_of_node) == name {
+                                targets.push((member, true));
+                            }
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        targets
+    }
+
+    /// The class and interface symbols of the base types of a class or an
+    /// interface, at all depths, also in the parts of an intersection.
+    fn base_symbols(&mut self, symbol: P<Symbol>) -> Vec<P<Symbol>> {
+        let mut seen = HashSet::from([symbol]);
+        let mut bases = Vec::new();
+        let mut pending = vec![symbol];
+        while let Some(current) = pending.pop() {
+            let ty = self.checker.declared_type_of_symbol(current);
+            // The instance type of a mixin base is an intersection.
+            let base_types = self.checker.base_types(ty);
+            let parts = base_types
+                .iter()
+                .flat_map(|base| std::iter::once(base).chain(base.intersection_types()));
+            for base in parts {
+                let Some(base_symbol) = base.type_symbol() else {
+                    continue;
+                };
+                if !base_symbol
+                    .symbol_flags()
+                    .intersects(SymbolFlags::Class | SymbolFlags::Interface)
+                    || !seen.insert(base_symbol)
+                {
+                    continue;
+                }
+                bases.push(base_symbol);
+                pending.push(base_symbol);
+            }
+        }
+        bases
+    }
+
+    /// The global symbol of a declaration when it needs no counter of the
+    /// file: a named declaration in named declarations up to the file. It
+    /// does not change a cache.
+    fn counter_free_symbol(&mut self, node: P<Node>) -> Option<String> {
+        if let Some(cached) = self.state.global_symbols.get(&node) {
+            return (!symbol::is_local(cached)).then(|| cached.clone());
+        }
+        if self.local_symbols.contains_key(&node) {
+            return None;
+        }
+        match node.node_kind() {
+            Kind::SourceFile => Some(
+                self.state
+                    .packages
+                    .file_symbol(&tsrs::source_file_name(node)),
+            ),
+            Kind::ModuleBlock | Kind::VariableStatement | Kind::VariableDeclarationList => {
+                self.counter_free_symbol(node.parent_node()?)
+            }
+            Kind::ClassDeclaration
+            | Kind::InterfaceDeclaration
+            | Kind::EnumDeclaration
+            | Kind::TypeAliasDeclaration
+            | Kind::FunctionDeclaration
+            | Kind::MethodDeclaration
+            | Kind::MethodSignature
+            | Kind::Constructor
+            | Kind::PropertyDeclaration
+            | Kind::PropertySignature
+            | Kind::EnumMember
+            | Kind::VariableDeclaration
+            | Kind::GetAccessor
+            | Kind::SetAccessor
+            | Kind::ModuleDeclaration => {
+                let owner = self.counter_free_symbol(node.parent_node()?)?;
+                Some(owner + &self.descriptor(node)?)
+            }
+            _ => None,
+        }
+    }
+
+    /// The symbol of the nearest declaration around a local symbol that has
+    /// a symbol (ADR-077, decision 9). The list of declaration kinds comes
+    /// from `is_enclosing_symbol` of daikonic-org/scip-tsrs
+    /// (`src/metadata.rs`, commit `22d6543`, Apache-2.0).
+    fn enclosing_symbol(&self, declaration: P<Node>) -> String {
+        let mut ancestor = declaration.parent_node();
+        while let Some(node) = ancestor {
+            if matches!(
+                node.node_kind(),
+                Kind::SourceFile
+                    | Kind::ModuleDeclaration
+                    | Kind::ClassDeclaration
+                    | Kind::InterfaceDeclaration
+                    | Kind::EnumDeclaration
+                    | Kind::TypeAliasDeclaration
+                    | Kind::FunctionDeclaration
+                    | Kind::MethodDeclaration
+                    | Kind::MethodSignature
+                    | Kind::Constructor
+                    | Kind::GetAccessor
+                    | Kind::SetAccessor
+            ) && let Some(symbol) = self
+                .state
+                .global_symbols
+                .get(&node)
+                .or_else(|| self.local_symbols.get(&node))
+            {
+                return symbol.clone();
+            }
+            ancestor = node.parent_node();
+        }
+        String::new()
+    }
+
+    /// `prototypeOwner` of scip-typescript: the constructor of `C.prototype`
+    /// or `C['prototype']`.
+    fn prototype_owner(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        if access_name(node).as_deref() != Some("prototype") {
+            return None;
+        }
+        let (object, _) = tsrs::access_expression(node)?;
+        let symbol = self.checker.symbol_at_location(object)?;
+        Some(if symbol.symbol_flags().contains(SymbolFlags::Alias) {
+            self.checker.aliased_symbol(symbol)
+        } else {
+            symbol
+        })
+    }
+
+    /// The member of `C.prototype['member']` when the checker has no symbol
+    /// at the string literal (the branch of `getTSSymbolAtLocation`).
+    fn prototype_element_symbol(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        let parent = node.parent_node()?;
+        let (object, argument) = tsrs::access_expression(parent)?;
+        if parent.node_kind() != Kind::ElementAccessExpression
+            || argument != node
+            || !tsrs::is_string_literal_like(node)
+        {
+            return None;
+        }
+        let owner = self.prototype_owner(object)?;
+        let ty = self.checker.declared_type_of_symbol(owner);
+        self.checker
+            .property_of_type(ty, &tsrs::identifier_or_literal_value(node))
+    }
+
+    /// `prototypeAssignment` of scip-typescript: `C.prototype.m = ...`,
+    /// `C.prototype = {...}` and `Object.defineProperty(C.prototype, 'm', ...)`.
+    fn prototype_assignment(&mut self, node: P<Node>) -> Option<PrototypeAssignment> {
+        if let Some((callee, arguments)) = tsrs::call_expression(node) {
+            let [target, name, _] = arguments else {
+                return None;
+            };
+            if !tsrs::is_string_literal_like(*name)
+                || callee.node_kind() != Kind::PropertyAccessExpression
+            {
+                return None;
+            }
+            let (object, method) = tsrs::access_expression(callee)?;
+            if tsrs::identifier_or_literal_value(method) != "defineProperty"
+                || object.node_kind() != Kind::Identifier
+                || tsrs::identifier_or_literal_value(object) != "Object"
+            {
+                return None;
+            }
+            // A shadowed `Object` does not define a member: only the global
+            // `Object` has that meaning.
+            let object_symbol = self.checker.symbol_at_location(object)?;
+            if Some(object_symbol) != self.checker.global_object() {
+                return None;
+            }
+            let owner = self.prototype_owner(*target)?;
+            return Some(PrototypeAssignment {
+                declaration: first_declaration(owner)?,
+                member_name: Some(tsrs::identifier_or_literal_value(*name)),
+            });
+        }
+
+        let parent = node.parent_node();
+        let assignment = match node.node_kind() {
+            Kind::BinaryExpression => Some(node),
+            Kind::ObjectLiteralExpression
+            | Kind::PropertyAccessExpression
+            | Kind::ElementAccessExpression => parent,
+            Kind::Identifier if parent.is_some_and(|p| tsrs::access_expression(p).is_some()) => {
+                parent?.parent_node()
+            }
+            _ if tsrs::is_string_literal_like(node)
+                && parent.is_some_and(|p| tsrs::access_expression(p).is_some()) =>
+            {
+                parent?.parent_node()
+            }
+            Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment
+                if parent.map(|p| p.node_kind()) == Some(Kind::ObjectLiteralExpression) =>
+            {
+                parent?.parent_node()
+            }
+            _ => None,
+        }?;
+        let (left, operator, right) = tsrs::binary_expression(assignment)?;
+        if operator != Kind::EqualsToken {
+            return None;
+        }
+        let (left_object, _) = tsrs::access_expression(left)?;
+
+        let (prototype, member_name) =
+            if node == left && access_name(left_object).as_deref() == Some("prototype") {
+                (left_object, Some(access_name(node)?))
+            } else {
+                if right.node_kind() != Kind::ObjectLiteralExpression {
+                    return None;
+                }
+                let member_name = match node.node_kind() {
+                    Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
+                        let name = node.name_node()?;
+                        let name = tsrs::computed_property_expression(name).unwrap_or(name);
+                        Some(
+                            if tsrs::is_string_literal_like(name)
+                                || name.node_kind() == Kind::NumericLiteral
+                            {
+                                tsrs::identifier_or_literal_value(name)
+                            } else {
+                                text_of_node(node.name_node()?)
+                            },
+                        )
+                    }
+                    _ => None,
+                };
+                (left, member_name)
+            };
+        let owner = self.prototype_owner(prototype)?;
+        Some(PrototypeAssignment {
+            declaration: first_declaration(owner)?,
+            member_name,
+        })
     }
 
     /// The SCIP symbol of a declaration node, cached per node.
@@ -313,6 +917,26 @@ impl<'a> FileIndexer<'a> {
                     .file_symbol(&tsrs::source_file_name(node));
                 return self.cached(node, symbol);
             }
+            _ => {}
+        }
+        if let Some(assignment) = self.prototype_assignment(node) {
+            // A prototype member and the object literal of a prototype
+            // belong to the constructor. A member gets its own descriptor,
+            // not a local symbol or the counter of an object literal property.
+            let owner = self.scip_symbol(assignment.declaration);
+            if owner.is_empty() || symbol::is_local(&owner) {
+                return match assignment.member_name {
+                    Some(_) => self.new_local_symbol(node),
+                    None => owner,
+                };
+            }
+            let symbol = match assignment.member_name {
+                Some(name) => owner + &symbol::descriptor(&name, Suffix::Term),
+                None => owner,
+            };
+            return self.cached(node, symbol);
+        }
+        match node.node_kind() {
             Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
                 // Object literal properties get a counter per name and file.
                 let name = text_of_node(node.name_node().unwrap());
@@ -492,6 +1116,115 @@ impl<'a> FileIndexer<'a> {
             ]
         }
     }
+}
+
+/// `signatureDocumentation` of scip-typescript: no signature for an empty
+/// text. The language is `typescript` also for JavaScript.
+fn signature_documentation(text: String) -> MessageField<Signature> {
+    if text.is_empty() {
+        return MessageField::none();
+    }
+    MessageField::some(Signature {
+        language: "typescript".to_owned(),
+        text,
+        ..Signature::default()
+    })
+}
+
+/// `accessName` of scip-typescript: the name of `a.name` or `a['name']`.
+fn access_name(node: P<Node>) -> Option<String> {
+    let (_, name) = tsrs::access_expression(node)?;
+    (node.node_kind() == Kind::PropertyAccessExpression || tsrs::is_string_literal_like(name))
+        .then(|| tsrs::identifier_or_literal_value(name))
+}
+
+/// `symbol.valueDeclaration ?? symbol.declarations[0]`.
+fn first_declaration(symbol: P<Symbol>) -> Option<P<Node>> {
+    symbol
+        .value_declaration_node()
+        .or_else(|| symbol.declaration_nodes().first().copied())
+}
+
+fn is_class_or_interface(node: P<Node>) -> bool {
+    tsrs::is_class_like(node) || node.node_kind() == Kind::InterfaceDeclaration
+}
+
+/// The `ts.ScriptElementKind` values that `signatureForDocumentation` uses.
+enum ElementKind {
+    Alias,
+    Class,
+    Interface,
+    Enum,
+    EnumMember,
+    MemberFunction,
+    Getter,
+    Setter,
+    ConstructorImplementation,
+    Function,
+    Parameter,
+    Const,
+    Let,
+    Variable,
+    MemberVariable,
+    Unknown,
+}
+
+/// `scriptElementKind` of scip-typescript. As there, `node` is the name of
+/// the definition. A name has no `Const` or `Let` flag, so a variable is
+/// `var` in the hover text of scip-typescript 0.6.2.
+fn script_element_kind(node: P<Node>, symbol: P<Symbol>) -> ElementKind {
+    let flags = symbol.symbol_flags();
+    let table = [
+        (SymbolFlags::TypeAlias, ElementKind::Alias),
+        (SymbolFlags::Class, ElementKind::Class),
+        (SymbolFlags::Interface, ElementKind::Interface),
+        (SymbolFlags::Enum, ElementKind::Enum),
+        (SymbolFlags::EnumMember, ElementKind::EnumMember),
+        (SymbolFlags::Method, ElementKind::MemberFunction),
+        (SymbolFlags::GetAccessor, ElementKind::Getter),
+        (SymbolFlags::SetAccessor, ElementKind::Setter),
+        (
+            SymbolFlags::Constructor,
+            ElementKind::ConstructorImplementation,
+        ),
+        (SymbolFlags::Function, ElementKind::Function),
+    ];
+    for (flag, kind) in table {
+        if flags.intersects(flag) {
+            return kind;
+        }
+    }
+    if flags.intersects(SymbolFlags::Variable) {
+        return if is_parameter(symbol) {
+            ElementKind::Parameter
+        } else if node.node_flags().contains(NodeFlags::Const) {
+            ElementKind::Const
+        } else if node.node_flags().contains(NodeFlags::Let) {
+            ElementKind::Let
+        } else {
+            ElementKind::Variable
+        };
+    }
+    if flags.intersects(SymbolFlags::ClassMember) {
+        return ElementKind::MemberVariable;
+    }
+    ElementKind::Unknown
+}
+
+/// `isParameter` of scip-typescript: the first declaration is a parameter,
+/// or a binding element in the pattern of a parameter.
+fn is_parameter(symbol: P<Symbol>) -> bool {
+    let mut node = symbol.declaration_nodes().first().copied();
+    while let Some(current) = node {
+        match current.node_kind() {
+            Kind::Parameter => return true,
+            Kind::BindingElement | Kind::ObjectBindingPattern | Kind::ArrayBindingPattern => {
+                node = current.parent_node();
+            }
+            _ => return false,
+        }
+    }
+    false
 }
 
 fn file_basename(file_name: &str) -> &str {
@@ -698,12 +1431,18 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
         (SymbolFlags::TypeParameter, SymbolKind::TypeParameter),
         (SymbolFlags::NamespaceModule, SymbolKind::Namespace),
         (SymbolFlags::Property, SymbolKind::Property),
-        (SymbolFlags::Variable, SymbolKind::Variable),
     ];
-    table
-        .into_iter()
-        .find(|(flag, _)| flags.intersects(*flag))
-        .map_or(SymbolKind::UnspecifiedKind, |(_, kind)| kind)
+    if let Some((_, kind)) = table.into_iter().find(|(flag, _)| flags.intersects(*flag)) {
+        return kind;
+    }
+    if flags.intersects(SymbolFlags::Variable) {
+        return if is_parameter(symbol) {
+            SymbolKind::Parameter
+        } else {
+            SymbolKind::Variable
+        };
+    }
+    SymbolKind::UnspecifiedKind
 }
 
 fn variable_kind(declaration: P<Node>) -> SymbolKind {

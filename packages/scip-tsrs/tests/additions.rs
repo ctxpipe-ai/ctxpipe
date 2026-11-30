@@ -1,0 +1,135 @@
+//! The additions of ADR-077, decision 9 that the fixtures of scip-typescript
+//! 0.6.2 do not show: the documentation of a base member, and the
+//! relationships to the bases that only the checker resolves. The test
+//! indexes a small project with the scip-tsrs binary and reads the symbol
+//! information.
+
+use std::fs;
+use std::path::PathBuf;
+use std::process::Command;
+
+use protobuf::Message;
+use scip::types::{Index, SymbolInformation};
+
+const SOURCE: &str = r#"export class Base {
+  /** The documentation of the base. */
+  run(): void {}
+  /** The documentation of the base stop. */
+  stop(): void {}
+}
+
+export class Child extends Base {
+  run(): void {}
+  /** The own documentation wins. */
+  stop(): void {}
+}
+
+type BaseAlias = Base
+
+export interface Viewer extends BaseAlias {
+  run(): void
+}
+
+function mixin<T extends new (...args: any[]) => object>(base: T) {
+  return class extends base {}
+}
+
+export class Mixed extends mixin(Base) {
+  run(): void {}
+}
+"#;
+
+fn index() -> Index {
+    let project = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("additions-project");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("index.ts"), SOURCE).unwrap();
+    fs::write(
+        project.join("package.json"),
+        r#"{"name": "additions", "version": "1.0.0"}"#,
+    )
+    .unwrap();
+    fs::write(
+        project.join("tsconfig.json"),
+        r#"{"compilerOptions": {"strict": true}, "files": ["index.ts"]}"#,
+    )
+    .unwrap();
+    let output = project.join("index.scip");
+    let run = Command::new(env!("CARGO_BIN_EXE_scip-tsrs"))
+        .args(["index", "--tsconfig", "tsconfig.json", "--output"])
+        .arg(&output)
+        .arg("--cwd")
+        .arg(&project)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "scip-tsrs failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap()
+}
+
+fn info<'a>(index: &'a Index, descriptors: &str) -> &'a SymbolInformation {
+    let symbol = format!("scip-typescript npm additions 1.0.0 `index.ts`/{descriptors}");
+    index
+        .documents
+        .iter()
+        .flat_map(|document| &document.symbols)
+        .find(|info| info.symbol == symbol)
+        .unwrap_or_else(|| panic!("no symbol information for {symbol}"))
+}
+
+fn relationships(info: &SymbolInformation) -> Vec<String> {
+    let mut relationships: Vec<String> = info
+        .relationships
+        .iter()
+        .map(|relationship| {
+            let descriptors = relationship.symbol.rsplit('/').next().unwrap();
+            format!(
+                "{descriptors} implementation={} reference={}",
+                relationship.is_implementation, relationship.is_reference
+            )
+        })
+        .collect();
+    relationships.sort();
+    relationships
+}
+
+#[test]
+fn a_member_without_jsdoc_gets_the_documentation_of_the_base_member() {
+    let index = index();
+    assert_eq!(
+        info(&index, "Child#run().").documentation,
+        ["The documentation of the base."]
+    );
+    assert_eq!(
+        info(&index, "Child#stop().").documentation,
+        ["The own documentation wins."]
+    );
+}
+
+#[test]
+fn the_checker_resolves_bases_that_the_heritage_clause_does_not_name() {
+    let index = index();
+    // `extends BaseAlias`: the heritage clause names a type alias.
+    assert_eq!(
+        relationships(info(&index, "Viewer#run().")),
+        ["Base#run(). implementation=true reference=true"]
+    );
+    // `extends mixin(Base)`: the heritage clause is a call.
+    assert_eq!(
+        relationships(info(&index, "Mixed#")),
+        ["Base# implementation=true reference=false"]
+    );
+    assert_eq!(
+        relationships(info(&index, "Mixed#run().")),
+        ["Base#run(). implementation=true reference=true"]
+    );
+}
+
+#[test]
+fn every_definition_has_a_display_name() {
+    let index = index();
+    assert_eq!(info(&index, "Mixed#run().").display_name, "run");
+    assert_eq!(info(&index, "").display_name, "index.ts");
+}

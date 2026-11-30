@@ -1,0 +1,50 @@
+# The additions of ADR-077, decision 9 (known difference 8) in the snapshot
+# outputs of scip-tsrs. scip-typescript 0.6.2 does not write them. Each line
+# is one `addition` line of a snapshot:
+#
+#   <output file> <definition symbol> | <field> <value>
+#
+# The snapshot shows the additions with the same format options as the
+# fields of 0.6.2: `display_name` and `enclosing_symbol` with `showKinds`.
+# `UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the
+# current list to `tests/snapshots/actual/additions.txt`.
+
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/ | display_name symbol-kinds.ts
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/constant. | display_name constant
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/mutable. | display_name mutable
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/legacy. | display_name legacy
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Alias# | display_name Alias
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Alias#[T] | display_name T
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Alias#typeLiteral0:value. | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Contract# | display_name Contract
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Contract#[T] | display_name T
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Contract#property. | display_name property
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Contract#method(). | display_name method
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Contract#method().(value) | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Choice# | display_name Choice
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Choice#First. | display_name First
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Space/ | display_name Space
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Space/nested. | display_name nested
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example# | display_name Example
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#[T] | display_name T
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#staticProperty. | display_name staticProperty
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#property. | display_name property
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#`<constructor>`(). | display_name constructor
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#`<constructor>`().(property) | display_name property
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#method(). | display_name method
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#method().(value) | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#staticMethod(). | display_name staticMethod
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#staticMethod().(value) | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#`<get>accessor`(). | display_name accessor
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#`<set>accessor`(). | display_name accessor
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#`<set>accessor`().(value) | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#explicitThis(). | display_name explicitThis
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#explicitThis().(this) | display_name this
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/Example#explicitThis().(value) | display_name value
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/identity(). | display_name identity
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/identity().[T] | display_name T
+syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/identity().(value) | display_name value
+syntax/src/symbol-kinds.ts local 3 | display_name local
+syntax/src/symbol-kinds.ts local 3 | enclosing_symbol syntax 1.0.0 src/`symbol-kinds.ts`/identity().
+syntax/src/symbol-kinds.ts local 6 | display_name mutableLocal
+syntax/src/symbol-kinds.ts local 6 | enclosing_symbol syntax 1.0.0 src/`symbol-kinds.ts`/identity().

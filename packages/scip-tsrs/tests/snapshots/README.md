@@ -13,6 +13,7 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
 
   The root `.gitignore` ignores `node_modules`, with a negation for only this folder. Oxfmt, Oxlint and knip do not read it. A change to a file in a `node_modules` folder makes the merge gate run every check (`scripts/checks/gate.mjs`).
 - `known-differences.txt` has the differences that the test accepts, each with its class from ADR-077 decision 3.
+- `additions.txt` has the additions of ADR-077 decision 9 (known difference 8). The snapshot shows each addition on a line of its own (`addition <field> <value>`), with the format option of the 0.6.2 field next to it: `display_name` and `enclosing_symbol` with `showKinds`. The comparison with 0.6.2 does not read these lines. The test fails when the additions are not those of `additions.txt`.
 
 ## Inputs that are not here yet
 
@@ -20,11 +21,6 @@ These fixtures of 0.6.2 need features that the indexer does not have yet. The ti
 
 | Fixture | Needs | Comes with |
 | --- | --- | --- |
-| `diagnostics` | diagnostics (`@deprecated`) | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `prototype-members` | JavaScript prototype assignments, documentation | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `syntax/src/surrogates.ts` | documentation, prototype assignments | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `syntax/src/overload.d.ts` | documentation | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `syntax/src/inheritance.ts`, `conflicting-const-interface.ts`, `symbol-kinds.ts` | relationships | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 | `empty-package-fields`, `pure-js`, `unnamed-package-json` | `--infer-tsconfig` | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
 | `overlapping-projects`, `package-boundary` | project references, more than one project in one run | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
 | `invalid-package-json`, `npm-workspaces`, `pnpm-workspaces` | the workspace flags, more than one project in one run | [CTX-1831](https://linear.app/ctxpipe/issue/CTX-1831) |
@@ -34,4 +30,4 @@ These fixtures of 0.6.2 need features that the indexer does not have yet. The ti
 
 ## Update
 
-`UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the scip-tsrs outputs to `actual/` (ignored by git), and the differences that `known-differences.txt` does not have to `actual/unexplained.txt`. It never changes `output/`.
+`UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the scip-tsrs outputs to `actual/` (ignored by git), the differences that `known-differences.txt` does not have to `actual/unexplained.txt`, and the additions to `actual/additions.txt`. It never changes `output/`.

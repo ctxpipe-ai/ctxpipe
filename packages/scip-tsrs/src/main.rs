@@ -85,7 +85,8 @@ fn run(options: &Options) -> Result<()> {
         .to_str()
         .unwrap()
         .to_owned();
-    let mut state = ProjectState::new(Packages::new(project_root));
+    let cwd = options.cwd.to_str().unwrap().to_owned();
+    let mut state = ProjectState::new(Packages::new(project_root), cwd);
 
     let mut output = BufWriter::new(File::create(&options.output)?);
     let project_root_url = format!("file://{}/", options.cwd.display());
