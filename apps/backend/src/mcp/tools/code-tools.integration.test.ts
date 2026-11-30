@@ -208,7 +208,7 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   })
   expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({
-    Q: '"charge(1)"',
+    Q: '"charge\\\\(1\\\\)"',
     RepoIDs: [zoektRepoId],
   })
   // Retrieval facts (CTX-1137): names, lengths and counts, no query text.
@@ -220,6 +220,45 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   })
   expect(attributes["ctxpipe.mcp.result.top_score"]).toBeUndefined()
   expect(JSON.stringify(attributes)).not.toContain("charge")
+})
+
+it("sends a literal query that Zoekt reads as exact text", async () => {
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({ Result: { Files: [] } })
+    }),
+  )
+  // Zoekt reads a quoted string as a regex: it removes the quotes and each
+  // backslash escape, and then compiles the rest.
+  const zoektRegex = (q: string) =>
+    new RegExp(q.slice(1, -1).replace(/\\(.)/g, "$1"))
+  for (const query of [
+    "register(",
+    "tippy-box[data-placement",
+    "docs/**/*.md",
+    'endsWith("topic:")',
+    "a|b",
+    "settings.X ^ $y + {1}?",
+    "C:\\path",
+  ]) {
+    const result = await callTool({
+      name: "search_code",
+      arguments: {
+        org: seed.orgSlug,
+        query,
+        mode: "literal",
+        excludeRepositories: [],
+      },
+    })
+    expect(result.isError).not.toBe(true)
+    const regex = zoektRegex(String(requests.at(-1)?.Q))
+    expect(regex.test(`x ${query} y`)).toBe(true)
+    // The regex has no operator left: it is the exact text.
+    expect(regex.source.replace(/\\(.)/g, "$1")).toBe(query)
+    if (query === "a|b") expect(regex.test("a")).toBe(false)
+  }
 })
 
 it("sends regex syntax unchanged and reports rejected syntax without a literal retry", async () => {

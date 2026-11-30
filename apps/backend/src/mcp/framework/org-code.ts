@@ -281,7 +281,7 @@ type CodeFileMatches = {
 
 /**
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
- * and `limit` counts files. `literal` quotes the text; `regex` sends it as a
+ * and `limit` counts files. `literal` escapes and quotes the text; `regex` sends it as a
  * Zoekt query (RE2). `pathGlob` adds a `file:` atom and `caseSensitive` a
  * `case:` atom. A rejected query is `invalid_argument`, with no literal
  * retry. A failed request is a retryable `internal` error: Zoekt answers for
@@ -319,9 +319,11 @@ export async function searchCodeText(
       ? []
       : [input.caseSensitive ? "case:yes" : "case:no"]),
   ]
+  // Zoekt parses a quoted string as a regex too. Escape the RE2 operators,
+  // so that a literal such as `register(` or `a[b]` is exact text.
   const text =
     input.mode === "literal"
-      ? zoektLiteralQuery(input.query)
+      ? zoektLiteralQuery(input.query.replace(/[\\.+*?()|[\]{}^$]/g, "\\$&"))
       : atoms.length > 0
         ? `(${checkRegex(input.query)})`
         : input.query
