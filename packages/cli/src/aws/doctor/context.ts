@@ -108,10 +108,15 @@ export function awsCommand(
   return shellCommand(
     "aws",
     ...args,
-    ...(settings.profile ? ["--profile", settings.profile] : []),
+    ...profileArgs(settings),
     "--region",
     settings.region,
   )
+}
+
+/** The `--profile` argument of a command for the profile of the run, if there is one. */
+export function profileArgs(settings: DoctorSettings): string[] {
+  return settings.profile ? ["--profile", settings.profile] : []
 }
 
 /** The name of an AWS SDK error, for example `AccessDeniedException`. */
@@ -121,6 +126,11 @@ export function errorName(error: unknown): string {
 
 export function errorMessage(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/** `<error name>: <message>`, for the detail of a failed check. */
+export function errorText(error: unknown): string {
+  return `${errorName(error) || "Error"}: ${errorMessage(error)}`
 }
 
 /** True when IAM or an SCP denies the call to the caller of doctor. */
@@ -144,7 +154,7 @@ export function resultOfError(id: string, error: unknown): CheckResult {
   return {
     id,
     status: "fail",
-    detail: `The check failed with an error: ${errorName(error) || "Error"}: ${errorMessage(error)}`,
+    detail: `The check failed with an error: ${errorText(error)}`,
   }
 }
 

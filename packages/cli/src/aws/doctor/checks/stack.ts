@@ -13,6 +13,7 @@ import {
   awsCommand,
   type DoctorContext,
   errorName,
+  profileArgs,
   shellCommand,
   stackIsMissing,
 } from "../context.js"
@@ -53,9 +54,7 @@ export async function checkBootstrap(
         "cdk",
         "bootstrap",
         `aws://${account}/${region}`,
-        ...(context.settings.profile
-          ? ["--profile", context.settings.profile]
-          : []),
+        ...profileArgs(context.settings),
       ),
       say: "`ctxpipe aws deploy` runs `cdk bootstrap` in this account and region after your approval.",
       byDeploy: true,
