@@ -365,8 +365,8 @@ export async function runScipIndexer(input: {
  *
  * - the service: 1024 MB. In production, the service and Zoekt used about
  *   1.5 GB beside one indexer (#810).
- * - one `zoekt-index` in a second process slot: 640 MB. Its peak on vscode
- *   was 577 MB.
+ * - one `zoekt-index` in each other process slot: 640 MB each. Its peak on
+ *   vscode was 577 MB.
  * - the indexer outside its heap: 256 MB. It was about 170 MB.
  *
  * In a 6 GiB container with two slots, the heap is 2995 MB. With no memory
@@ -375,7 +375,7 @@ export async function runScipIndexer(input: {
 function nodeIndexerHeapMb(): number {
   const memoryMb = process.constrainedMemory() / 1024 / 1024
   if (!memoryMb) return 4096
-  const zoektMb = getIndexerProcessConcurrency() > 1 ? 640 : 0
+  const zoektMb = (getIndexerProcessConcurrency() - 1) * 640
   const heapMb = Math.floor(memoryMb * 0.8) - 1024 - zoektMb - 256
   return Math.max(512, Math.min(8192, heapMb))
 }

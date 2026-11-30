@@ -153,10 +153,11 @@ describe("runScipIndexer", () => {
   it.each([
     // [container GiB, process slots, heap MB]: 80% of the container, less
     // the service (1024), the indexer outside its heap (256), and one
-    // zoekt-index (640) when it can run in a second slot.
+    // zoekt-index (640) in each other slot.
     [4, 1, 1996],
     [6, 2, 2995],
     [8, 2, 4633],
+    [8, 4, 3353],
     [12, 2, 7910],
     [32, 2, 8192],
     [2, 1, 512],
