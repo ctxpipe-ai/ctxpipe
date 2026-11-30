@@ -4,6 +4,8 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
 
+import { AuthPanel } from "./AuthPanel"
+
 type OAuthOrganizationOption = {
   id: string
   name: string
@@ -30,7 +32,7 @@ export function OAuthOrganizationSelector({
 
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
-      <section className="space-y-6 rounded-md border border-border bg-card/80 p-6 trim-cap-start">
+      <AuthPanel>
         <div className="space-y-2">
           <h1 className="text-xl font-medium">Choose an organization</h1>
           <p className="text-sm text-muted-foreground">
@@ -101,7 +103,7 @@ export function OAuthOrganizationSelector({
             </Button>
           </div>
         ) : null}
-      </section>
+      </AuthPanel>
     </main>
   )
 }

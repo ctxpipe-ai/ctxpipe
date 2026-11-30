@@ -41,6 +41,7 @@ export function AlertDialog({
           >
             {title}
           </Heading>
+          {/* The icon centers on the cap height of the trimmed title. */}
           <div
             className={`w-6 h-6 absolute right-6 top-4.75 stroke-2 ${variant === "destructive" ? "text-destructive" : "text-blue-500"}`}
           >

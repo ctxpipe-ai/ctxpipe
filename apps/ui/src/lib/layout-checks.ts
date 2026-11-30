@@ -127,8 +127,10 @@ function overflowProblems(root: Element): LayoutProblem[] {
 }
 
 /**
- * True when a `text-box-trim` on the element or on a block around it can cut
- * the first or the last line of the element.
+ * True when a `text-box-trim` reaches the text: the trim is on the parent of
+ * the text, or on a block above it with only block boxes in flow between
+ * them. A flex, grid or inline-block box, a float and a positioned box stop
+ * the trim, as in the browser.
  */
 function capTrimmed(element: Element): boolean {
   for (
@@ -136,8 +138,24 @@ function capTrimmed(element: Element): boolean {
     box && box !== document.body;
     box = box.parentElement
   ) {
-    const trim = getComputedStyle(box).getPropertyValue("text-box-trim")
+    const style = getComputedStyle(box)
+    const trim = style.getPropertyValue("text-box-trim")
     if (trim && trim !== "none") return true
+    const inline = style.display === "inline" || style.display === "contents"
+    const inFlowBlock =
+      (style.display === "block" || style.display === "list-item") &&
+      style.float === "none" &&
+      (style.position === "static" || style.position === "relative")
+    if (!inline && !inFlowBlock) return false
+    const parent = box.parentElement
+    if (!parent) return false
+    const around = getComputedStyle(parent).display
+    if (
+      !["block", "list-item", "flow-root", "inline", "contents"].includes(
+        around,
+      )
+    )
+      return false
   }
   return false
 }

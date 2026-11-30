@@ -24,6 +24,7 @@ import {
 } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { InlineAlert } from "@/components/ui/InlineAlert"
 import { cn } from "@/lib/utils"
 
 import { FloatingPanel } from "./FloatingPanel"
@@ -1314,11 +1315,14 @@ function GraphUnavailable({
   message: string | null
 }) {
   return (
-    <div className="w-full max-w-sm space-y-1 rounded-md border border-red-500/40 bg-red-950/35 p-4 text-left trim-cap">
-      <p className="text-sm font-medium text-red-50">{title}</p>
+    <div className="w-full max-w-sm text-left">
       {message ? (
-        <p className="break-words text-sm text-red-200">{message}</p>
-      ) : null}
+        <InlineAlert variant="error" title={title}>
+          {message}
+        </InlineAlert>
+      ) : (
+        <InlineAlert variant="error">{title}</InlineAlert>
+      )}
     </div>
   )
 }
