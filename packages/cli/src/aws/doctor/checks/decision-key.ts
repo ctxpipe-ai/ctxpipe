@@ -8,7 +8,7 @@ import {
   SecretsManagerClient,
 } from "@aws-sdk/client-secrets-manager"
 
-import { decisionKeySecretName } from "../../app-config.js"
+import { decisionKeyAdvice, decisionKeySecretName } from "../../app-config.js"
 import type { CheckResult } from "../../result.js"
 import { type DoctorContext, errorName, isAccessDenied } from "../context.js"
 
@@ -80,7 +80,7 @@ export async function checkDecisionKey(
   const secretName = decisionKeySecretName(context.settings.stackName)
   const client = new SecretsManagerClient(context.aws())
   const fix = {
-    say: `ctxpipe on AWS needs an OpenRouter API key for its decision model. Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ${secretName} (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`,
+    say: `ctxpipe on AWS needs an OpenRouter API key for its decision model. ${decisionKeyAdvice(secretName)}`,
     url: "https://openrouter.ai/settings/keys",
     wait: "minutes",
   }
