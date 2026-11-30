@@ -53,7 +53,7 @@ const git = (root, ...args) =>
   })
 
 // The [[package]] entries of a Cargo.lock.
-export const parseLock = (text) => parseToml(text).package ?? []
+const parseLock = (text) => parseToml(text).package ?? []
 
 // Each path of a parsed Cargo.toml: each string value of a `path` key in any
 // table (dependencies, [patch], [replace], [lib], [[bin]] and the other

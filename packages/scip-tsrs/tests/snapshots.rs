@@ -21,8 +21,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 
 use protobuf::Message;
-use scip::types::symbol_information::Kind as SymbolKind;
-use scip::types::{Document, Index, SymbolInformation, SymbolRole};
+use scip::types::{Document, Index, SymbolRole};
 use similar::{ChangeTag, TextDiff};
 
 const STRIP_INDEXER_PREFIX: &str = "scip-typescript npm ";
@@ -284,30 +283,24 @@ impl Range {
     }
 }
 
-#[derive(Default)]
-struct FormatOptions {
-    show_docs: bool,
-    show_kinds: bool,
-    show_ranges: bool,
-}
-
-/// `parseOptions` of `SnapshotTesting.ts`: the first `// format-options:` line.
-fn format_options(lines: &[&str]) -> FormatOptions {
-    let mut options = FormatOptions::default();
-    if let Some(line) = lines
+/// `parseOptions` of `SnapshotTesting.ts`: true when the first
+/// `// format-options:` line has `showRanges`. The ported fixtures use no
+/// other option, so another option fails the test. CTX-1830 adds `showDocs`
+/// and `showKinds` with the fixtures that use them.
+fn show_ranges(lines: &[&str]) -> bool {
+    let Some(line) = lines
         .iter()
         .find(|line| line.starts_with(FORMAT_OPTIONS_PREFIX))
-    {
-        for option in line[FORMAT_OPTIONS_PREFIX.len()..].trim().split(',') {
-            match option.trim() {
-                "showDocs" => options.show_docs = true,
-                "showKinds" => options.show_kinds = true,
-                "showRanges" => options.show_ranges = true,
-                other => panic!("invalid format option: {other}"),
-            }
+    else {
+        return false;
+    };
+    for option in line[FORMAT_OPTIONS_PREFIX.len()..].trim().split(',') {
+        match option.trim() {
+            "showRanges" => {}
+            other => panic!("format option not supported yet: {other}"),
         }
     }
-    options
+    true
 }
 
 fn symbol_name(symbol: &str) -> &str {
@@ -323,28 +316,17 @@ fn spaces(count: i32) -> String {
 }
 
 /// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`),
-/// without external symbols, as `main.test.ts` calls it.
-/// It is a complete port: it also writes kinds, documentation, relationships
-/// and diagnostics, which no ported input has yet. The fixtures of CTX-1830
-/// need them.
+/// without external symbols, as `main.test.ts` calls it. It writes the
+/// definition and reference lines and the enclosing ranges. The ported inputs
+/// have no documentation, kinds, relationships or diagnostics, so the port
+/// does not write them. CTX-1830 adds them with the fixtures that test them.
 fn format_snapshot(source: &str, document: &Document) -> String {
     let lines: Vec<&str> = source.split('\n').collect();
-    let options = format_options(&lines);
-    let symbol_table: HashMap<&str, &SymbolInformation> = document
-        .symbols
-        .iter()
-        .map(|info| (info.symbol.as_str(), info))
-        .collect();
+    let show_ranges = show_ranges(&lines);
 
-    let mut symbols_with_definitions = HashSet::new();
     let mut enclosing_ranges = Vec::new();
     for occurrence in &document.occurrences {
-        if is_definition(occurrence.symbol_roles) {
-            symbols_with_definitions.insert(occurrence.symbol.as_str());
-        }
-        if options.show_ranges
-            && let Some(range) = Range::from_scip(&occurrence.enclosing_range)
-        {
+        if show_ranges && let Some(range) = Range::from_scip(&occurrence.enclosing_range) {
             enclosing_ranges.push((range, occurrence.symbol.as_str()));
         }
     }
@@ -358,48 +340,6 @@ fn format_snapshot(source: &str, document: &Document) -> String {
     }
 
     let mut out = format!("// language {}\n", document.language);
-    let mut emitted_docs: HashSet<String> = HashSet::new();
-    let mut push_doc =
-        |out: &mut String, range: Range, symbol: &str, definition: bool, start_of_line: bool| {
-            if emitted_docs.contains(symbol)
-                || (!definition && symbols_with_definitions.contains(symbol))
-            {
-                out.push('\n');
-                return;
-            }
-            emitted_docs.insert(symbol.to_owned());
-            let mut prefix = "\n//".to_owned();
-            if !start_of_line {
-                prefix += &spaces(range.start.1 - 2);
-            }
-            if let Some(info) = symbol_table.get(symbol) {
-                if options.show_kinds {
-                    out.push_str(&prefix);
-                    out.push_str(&format!("kind {}", kind_name(info)));
-                }
-                if options.show_docs {
-                    push_documentation(out, &prefix, info);
-                }
-                let mut relationships: Vec<_> = info.relationships.iter().collect();
-                relationships.sort_by(|a, b| a.symbol.cmp(&b.symbol));
-                for relationship in relationships {
-                    out.push_str(&prefix);
-                    out.push_str("relationship");
-                    if relationship.is_implementation {
-                        out.push_str(" implementation");
-                    }
-                    if relationship.is_reference {
-                        out.push_str(" reference");
-                    }
-                    if relationship.is_type_definition {
-                        out.push_str(" type_definition");
-                    }
-                    out.push(' ');
-                    out.push_str(symbol_name(&relationship.symbol));
-                }
-            }
-            out.push('\n');
-        };
     let push_enclosing_range = |out: &mut String, range: Range, symbol: &str, end: bool| {
         out.push_str("//");
         out.push_str(&spaces((range.start.1 - 2).max(1)));
@@ -435,12 +375,11 @@ fn format_snapshot(source: &str, document: &Document) -> String {
                 });
                 out.push(' ');
                 out.push_str(symbol_name(&occurrence.symbol));
-                push_doc(&mut out, range, &occurrence.symbol, definition, true);
-                out.push('\n');
+                out.push_str("\n\n");
                 next += 1;
             }
         }
-        if options.show_ranges {
+        if show_ranges {
             for &(range, symbol) in &starts[line_number] {
                 push_enclosing_range(&mut out, range, symbol, false);
             }
@@ -469,65 +408,13 @@ fn format_snapshot(source: &str, document: &Document) -> String {
                 " reference "
             });
             out.push_str(&symbol_name(&occurrence.symbol).replacen('\n', "|", 1));
-            push_doc(
-                &mut out,
-                range,
-                &occurrence.symbol,
-                definition,
-                start_of_line,
-            );
-            for diagnostic in &occurrence.diagnostics {
-                let indent = spaces(range.start.1 - 2);
-                out.push_str(&format!(
-                    "//{indent}diagnostic {:?}:\n",
-                    diagnostic.severity.enum_value_or_default()
-                ));
-                if !diagnostic.message.is_empty() {
-                    for message_line in diagnostic.message.split('\n') {
-                        out.push_str(&format!("//{indent}> {message_line}\n"));
-                    }
-                }
-            }
+            out.push('\n');
         }
-        if options.show_ranges {
+        if show_ranges {
             for &(range, symbol) in &ends[line_number] {
                 push_enclosing_range(&mut out, range, symbol, true);
             }
         }
     }
     out
-}
-
-/// The documentation lines of a symbol (`pushOneDoc`), cut at 40 characters.
-fn push_documentation(out: &mut String, prefix: &str, info: &SymbolInformation) {
-    let mut push_lines = |label: &str, lines: Vec<&str>| {
-        for (index, line) in lines.iter().enumerate() {
-            out.push_str(prefix);
-            if index == 0 {
-                out.push_str(label);
-                out.push(' ');
-            } else {
-                out.push_str("            > ");
-            }
-            let units: Vec<u16> = line.encode_utf16().collect();
-            out.push_str(&String::from_utf16_lossy(&units[..units.len().min(40)]));
-            if units.len() > 40 {
-                out.push_str("...");
-            }
-        }
-    };
-    for documentation in &info.documentation {
-        push_lines("documentation", documentation.split('\n').collect());
-    }
-    if let Some(signature) = info.signature_documentation.as_ref() {
-        let mut lines = vec![signature.language.as_str()];
-        lines.extend(signature.text.split('\n'));
-        push_lines("signature_documentation", lines);
-    }
-}
-
-/// The name of a symbol kind as the TypeScript SCIP bindings print it.
-fn kind_name(info: &SymbolInformation) -> String {
-    let kind: SymbolKind = info.kind.enum_value_or_default();
-    format!("{kind:?}")
 }

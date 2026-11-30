@@ -1361,6 +1361,9 @@ test("the crate age check selects on the folder of each tracked Cargo.lock", () 
     assert.ok(check.inputs.includes(input), input)
     assert.ok(cargo.inputs.includes(input), input)
   }
+  // A new Cargo package in any folder selects the crate age check.
+  for (const input of ["**/Cargo.lock", "**/Cargo.toml"])
+    assert.ok(check.inputs.includes(input), input)
 })
 
 // CTX-1465: a change to a file of an ops package must select the typecheck

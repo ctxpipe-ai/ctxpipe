@@ -268,7 +268,7 @@ pub fn is_string_literal_like(node: P<Node>) -> bool {
 }
 
 /// The text of an identifier or of a literal: for a string literal, its value.
-pub fn node_text(node: P<Node>) -> String {
+pub fn identifier_or_literal_value(node: P<Node>) -> String {
     utf8(node.text().as_bytes())
 }
 

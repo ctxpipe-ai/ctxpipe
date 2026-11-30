@@ -36,8 +36,9 @@ const opsPackages = () =>
     readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
   ).packages.filter((directory) => directory.startsWith("ops/"))
 
-// The directory of each Cargo package under packages/ (the cargo checks).
-const cargoPackages = () =>
+// The directory of each Cargo package under packages/ (the cargo checks and
+// the cargo prerequisite).
+export const cargoPackages = () =>
   readdirSync(join(root, "packages"))
     .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
     .map((name) => `packages/${name}`)
@@ -261,16 +262,19 @@ const definitions = () => [
       // package and of the path dependencies in the package folder. It asks
       // crates.io for each crate that a change adds. A pass stays true: a
       // crate only gets older. A test keeps this list equal to the folders
-      // of the tracked Cargo.lock files.
+      // of the tracked Cargo.lock files. A new Cargo.lock or Cargo.toml in
+      // any folder also selects the check before the merge.
       [
-        ...new Set(
-          ["apps/backend/converter", ...cargoPackages()].flatMap(
+        ...new Set([
+          ...["apps/backend/converter", ...cargoPackages()].flatMap(
             (directory) => [
               `${directory}/**`,
               ...cargoAncestorInputs(directory),
             ],
           ),
-        ),
+          "**/Cargo.lock",
+          "**/Cargo.toml",
+        ]),
       ],
       "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
     ],

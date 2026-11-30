@@ -177,7 +177,7 @@ impl<'a> FileIndexer<'a> {
                 let display_name = if is_constructor {
                     "constructor".to_owned()
                 } else {
-                    tsrs::node_text(node)
+                    tsrs::identifier_or_literal_value(node)
                 };
                 self.push_symbol_information(scip_symbol, kind, display_name);
                 self.handle_object_binding_pattern(node, &range);

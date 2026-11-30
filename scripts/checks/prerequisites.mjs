@@ -1,11 +1,12 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readdirSync, readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { prepareSmoke } from "./evals.mjs"
+import { cargoPackages } from "./projects.mjs"
 
 // The named prerequisites of checks (the `prerequisites` of a manifest
 // record). Each one makes a thing or verifies it, and throws an error with
@@ -132,12 +133,11 @@ export const prerequisites = {
       )
       // Each Cargo package has a cargo check (projects.mjs), so each one
       // must have a toolchain pin.
-      for (const name of readdirSync(join(root, "packages"))) {
-        if (!existsSync(join(root, "packages", name, "Cargo.toml"))) continue
-        if (!existsSync(join(root, "packages", name, "rust-toolchain.toml")))
-          throw new Error(`packages/${name} has no rust-toolchain.toml.`)
+      for (const directory of cargoPackages()) {
+        if (!existsSync(join(root, directory, "rust-toolchain.toml")))
+          throw new Error(`${directory} has no rust-toolchain.toml.`)
         const channel = declared(
-          `packages/${name}/rust-toolchain.toml`,
+          `${directory}/rust-toolchain.toml`,
           /channel = "([^"]+)"/,
         )
         const install = `Run: rustup toolchain install ${channel} --component rustfmt,clippy`
@@ -145,7 +145,7 @@ export const prerequisites = {
           !installed.split("\n").some((line) => line.startsWith(`${channel}-`))
         )
           throw new Error(
-            `Rust ${channel} (packages/${name}) is not installed. ${install}`,
+            `Rust ${channel} (${directory}) is not installed. ${install}`,
           )
         const components = quiet(
           "rustup",

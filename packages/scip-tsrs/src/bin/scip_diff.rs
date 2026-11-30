@@ -1,8 +1,6 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
-//! Usage: `scip-diff <reference.scip> <candidate.scip> [--source-root <dir>]
-//! [--samples <n>] [--seed <n>]
-//! [--document <relative path>]`
+//! Usage: `scip-diff <reference.scip> <candidate.scip> [--source-root <dir>]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has
@@ -75,41 +73,20 @@ struct Counts {
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
-        anyhow::bail!(
-            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--samples <n>] [--seed <n>] [--document <path>]"
-        );
+        anyhow::bail!("usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]");
     }
     let mut source_root = None;
-    let mut samples = 20;
-    let mut seed: u64 = 1827;
-    let mut document = None;
     let mut rest = args[2..].iter();
     while let Some(flag) = rest.next() {
         let value = rest.next().context("flag needs a value")?;
         match flag.as_str() {
             "--source-root" => source_root = Some(PathBuf::from(value)),
-            "--samples" => samples = value.parse()?,
-            "--seed" => seed = value.parse()?,
-            "--document" => document = Some(value.clone()),
             _ => anyhow::bail!("unknown flag {flag}"),
         }
     }
 
     let reference = load(&args[0])?;
     let candidate = load(&args[1])?;
-    if let Some(document) = document {
-        // Print all keys of one document, with the symbols of both sides.
-        let mut keys: BTreeSet<&Key> = reference.occurrences.keys().collect();
-        keys.extend(candidate.occurrences.keys());
-        let empty = BTreeSet::new();
-        for key in keys.into_iter().filter(|key| key.0 == document) {
-            let a = reference.occurrences.get(key).unwrap_or(&empty);
-            let b = candidate.occurrences.get(key).unwrap_or(&empty);
-            let mark = if a == b { ' ' } else { '*' };
-            println!("{mark} {:?} role={} ref={a:?} cand={b:?}", key.1, key.2);
-        }
-        return Ok(());
-    }
     let mut counts = Counts::default();
     let mut by_role: BTreeMap<i32, Counts> = BTreeMap::new();
     // Each difference: (key, reference symbols, candidate symbols, kind).
@@ -206,8 +183,8 @@ fn main() -> Result<()> {
         println!("  {outcome:9} {language} {cause:22} {count}");
     }
 
-    // A fixed-seed sample of differing keys.
-    let mut state = seed;
+    // A fixed-seed sample of 20 differing keys.
+    let mut state: u64 = 1827;
     let mut next = || {
         state = state
             .wrapping_mul(6364136223846793005)
@@ -215,7 +192,7 @@ fn main() -> Result<()> {
         (state >> 33) as usize
     };
     let mut lines: HashMap<String, Vec<String>> = HashMap::new();
-    for _ in 0..samples.min(differences.len()) {
+    for _ in 0..20.min(differences.len()) {
         let index = next() % differences.len();
         let ((path, range, role), only_a, only_b, kind) = differences.swap_remove(index);
         println!("\n[{kind}] {path} {range:?} role={role}");
