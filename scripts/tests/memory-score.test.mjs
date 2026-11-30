@@ -4,7 +4,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { after, test } from "node:test"
+import { fileURLToPath } from "node:url"
 
+const script = fileURLToPath(new URL("../memory/score.mjs", import.meta.url))
 const root = mkdtempSync(join(tmpdir(), "memory-score-"))
 after(() => rmSync(root, { recursive: true, force: true }))
 
@@ -19,8 +21,24 @@ const assistant = (id, n, usage, content = []) => ({
   timestamp: at(n),
   message: { id, usage, content },
 })
+const result = (id, chars) => ({
+  type: "user",
+  cwd: repo,
+  message: {
+    content: [
+      { type: "tool_result", tool_use_id: id, content: "x".repeat(chars) },
+    ],
+  },
+})
+const bash = (id, command) => ({
+  type: "tool_use",
+  id,
+  name: "Bash",
+  input: { command },
+})
 
-// One session: it reads the lessons, then a Stop follow-up turn costs one call that dismisses a candidate.
+// One session of four API calls. Call 1 reads the lessons, call 2 searches the memory tree and reads two files in one
+// command, and call 4 is a Stop follow-up turn that dismisses a candidate.
 const followUp =
   "Memory candidates (1 pending). Promote via skills/rules — do not auto-write ADRs from hooks."
 const session = [
@@ -43,21 +61,25 @@ const session = [
       },
     ],
   ),
-  {
-    type: "user",
-    cwd: repo,
-    timestamp: at(2),
-    message: {
-      content: [
-        { type: "tool_result", tool_use_id: "t1", content: "x".repeat(400) },
-      ],
-    },
-  },
-  assistant("m2", 3, {
-    input_tokens: 10,
-    cache_read_input_tokens: 2000,
-    output_tokens: 20,
+  // A later record of the same message carries its final usage.
+  assistant("m1", 1, {
+    input_tokens: 100,
+    cache_read_input_tokens: 1000,
+    output_tokens: 30,
   }),
+  result("t1", 400),
+  assistant(
+    "m2",
+    2,
+    { input_tokens: 10, cache_read_input_tokens: 2000, output_tokens: 20 },
+    [
+      bash("t2", "rg -i keyword .ai/memory --glob '*.md'"),
+      bash("t3", "cat .ai/memory/README.md .ai/memory/index.md"),
+    ],
+  ),
+  result("t2", 40),
+  result("t3", 80),
+  assistant("m3", 3, { cache_read_input_tokens: 2500, output_tokens: 10 }),
   {
     type: "attachment",
     cwd: repo,
@@ -73,22 +95,12 @@ const session = [
     cwd: repo,
     hookErrors: [followUp],
   },
-  assistant(
-    "m3",
-    5,
-    { input_tokens: 0, cache_read_input_tokens: 3000, output_tokens: 40 },
-    [
-      {
-        type: "tool_use",
-        id: "t2",
-        name: "Bash",
-        input: {
-          command:
-            "bash .agents/hooks/memory-capture.sh memory capture dismiss c1",
-        },
-      },
-    ],
-  ),
+  assistant("m4", 5, { cache_read_input_tokens: 3000, output_tokens: 40 }, [
+    bash(
+      "t4",
+      "bash .agents/hooks/memory-capture.sh memory capture dismiss c1",
+    ),
+  ]),
   { type: "system", subtype: "stop_hook_summary", cwd: repo, hookErrors: [] },
 ]
 mkdirSync(join(projects, "p1"), { recursive: true })
@@ -138,7 +150,7 @@ const labels = join(root, "labels.jsonl")
 writeFileSync(
   labels,
   lines([
-    { candidateId: "c1", useful: false },
+    { candidateId: "c1", useful: false, reason: "assistant status text" },
     { candidateId: "c3", useful: true },
   ]),
 )
@@ -148,7 +160,7 @@ const score = () =>
     execFileSync(
       process.execPath,
       [
-        "scripts/memory/score.mjs",
+        script,
         "--projects",
         projects,
         "--cwd",
@@ -165,19 +177,37 @@ const score = () =>
 test("scores reads, the Stop follow-up turn and the capture inbox of the sessions in scope", () => {
   const report = score()
   assert.equal(report.sessions.total, 1)
-  assert.equal(report.sessions.apiCalls, 3)
+  assert.equal(report.sessions.apiCalls, 4)
+  // m1 350 (its final record: output 30), m2 310, m3 300, m4 500.
+  assert.equal(report.headline.weightedTokensPerSession, 1460)
   assert.equal(report.alwaysLoaded.agentsMemorySectionTokens, 104)
 
-  assert.equal(report.reads.calls, 1)
-  assert.equal(report.reads.instructionCaused, 1)
-  // 100 result tokens: written to the cache once (1.25) and read by the two later calls (0.1 each).
-  assert.equal(report.reads.topFiles[0].weightedTokens, 145)
+  assert.equal(report.reads.calls, 4)
+  assert.equal(report.reads.instructionCaused, 3)
+  assert.deepEqual(report.reads.byMode, { whole: 3, search: 1 })
+  const files = Object.fromEntries(
+    report.reads.topFiles.map((f) => [f.file, f]),
+  )
+  // 100 result tokens enter the context at call 2: a cache write there, one re-read at call 3, none at follow-up call 4.
+  assert.equal(files["lessons-learned.md"].weightedTokens, 135)
+  assert.equal(files["(tree)"].search, 1)
+  // One `cat` of two files: each gets half of the 20 result tokens.
+  assert.equal(files["README.md"].tokens, 10)
+  assert.equal(files["index.md"].tokens, 10)
 
   assert.equal(report.followUps.count, 1)
   assert.equal(report.followUps.apiCalls, 1)
   assert.equal(report.followUps.triageCommands, 1)
   assert.equal(report.followUps.weightedTokensPerFollowUp, 500)
-  assert.equal(report.headline.topLevelSessionsWithFollowUp, 1)
+  // Always-loaded 104 tokens × (1.25 + 0.1 × 2 non-follow-up re-reads) = 151, reads 135 + 3 × 12.5, follow-up 500.
+  assert.deepEqual(report.headline.split, {
+    alwaysLoaded: 151,
+    reads: 173,
+    readsInstructionCaused: 160,
+    readsTriageCaused: 0,
+    stopFollowUps: 500,
+  })
+  assert.equal(report.headline.memoryWeightedTokensPerSession, 823)
 
   assert.deepEqual(report.capture.byState, { dismissed: 2, promoted: 1 })
   assert.deepEqual(report.capture.noise, {
@@ -188,6 +218,6 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
     n: 2,
     useful: 1,
     precision: 0.5,
-    reasons: { "?": 1, useful: 1 },
+    reasons: { "assistant status text": 1, useful: 1 },
   })
 })

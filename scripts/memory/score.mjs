@@ -10,7 +10,6 @@
 // Usage:
 //   node scripts/memory/score.mjs [--since YYYY-MM-DD] [--until YYYY-MM-DD]
 //     [--projects DIR]... [--cwd REGEX] [--repo DIR] [--labels FILE]
-//     [--sessions FILE]
 //
 //   --projects  Claude Code projects folder (default: ~/.claude/projects).
 //   --cwd       Regex for the session working folder (default: this repo,
@@ -18,9 +17,9 @@
 //   --repo      Checkout whose AGENTS.md and skills count as always loaded
 //               (default: this repo). Candidates come from every checkout
 //               that the default --cwd names.
-//   --labels    JSONL of {"candidateId","useful":true|false} hand labels;
-//               adds the classifier precision.
-//   --sessions  Write one JSON line per session (counts and paths only).
+//   --labels    JSONL of {"candidateId", "useful": true|false, "reason"?}
+//               hand labels; adds the classifier precision and the count of
+//               each reason.
 
 import {
   createReadStream,
@@ -28,32 +27,36 @@ import {
   readdirSync,
   readFileSync,
   statSync,
-  writeFileSync,
 } from "node:fs"
 import { homedir } from "node:os"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
-const REPO = resolve(dirname(fileURLToPath(import.meta.url)), "../..")
-const MEMORY_PATH = /(?:^|[\s"'=/])\.ai\/memory\/([^\s"'`|;)]*)/
+// `.ai/memory` or a path below it. The group holds only path characters, so no transcript text gets into a file name.
+const MEMORY_PATH =
+  /(?:^|[\s"'=/])\.ai\/memory(?:\/([\w./-]*))?(?=$|[\s"'`|;)*])/g
 const CAPTURE_CMD =
   /memory[ -]capture(?:\.sh)?\b.*\b(promote|dismiss|summary|list)\b/
 // A shell command that changes a memory file: a redirect, `tee`, `sed -i`, or a script that opens one for writing.
 const MEMORY_WRITE =
   /(>>?|\btee)\s*\S*\.ai\/memory\/|sed -i[^|;&]*\.ai\/memory\/|open\([^)]*\.ai\/memory\/[^)]*\)[\s\S]*\.write\(/
-const FOLLOW_UP = /Memory candidates \(|Uncommitted memory \(/
+const CANDIDATES_FOLLOW_UP = /Memory candidates \(/
+const UNCOMMITTED_FOLLOW_UP = /Uncommitted memory \(/
+const isFollowUp = (text) =>
+  CANDIDATES_FOLLOW_UP.test(text) || UNCOMMITTED_FOLLOW_UP.test(text)
+// Anthropic list prices relative to one uncached input token.
+const PRICE = { input: 1, cacheWrite: 1.25, cacheRead: 0.1, output: 5 }
 const charsToTokens = (chars) => Math.round(chars / 4)
 
 function parseArgs(argv) {
   const args = {
     projects: [],
     since: "",
-    until: "9999",
+    until: "",
     cwd: "",
-    repo: REPO,
+    repo: resolve(dirname(fileURLToPath(import.meta.url)), "../.."),
     labels: "",
-    sessions: "",
   }
   for (let i = 0; i < argv.length; i++) {
     const key = argv[i].replace(/^--/, "")
@@ -64,43 +67,36 @@ function parseArgs(argv) {
   }
   if (args.projects.length === 0)
     args.projects.push(join(homedir(), ".claude/projects"))
-  if (!args.cwd) {
-    const escape = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
-    const roots = [
-      ...siblingClones(args.repo),
-      ...paseoWorktreeRoots(args.repo),
-    ]
-    args.cwd = roots.map((r) => `^${escape(r)}(/|$)`).join("|")
-  }
+  const escape = (p) => p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+  args.cwd ||= checkoutRoots(args.repo)
+    .map((r) => `^${escape(r)}(/|$)`)
+    .join("|")
+  args.inWindow = (timestamp) =>
+    (!args.since || timestamp >= args.since) &&
+    (!args.until || timestamp < args.until)
   return args
 }
 
-// Clones next to the repository (`ctxpipe`, `ctxpipe-foo`) that share its origin.
-function siblingClones(repo) {
+// The folders that hold checkouts of the repository: clones next to the main checkout (`ctxpipe`, `ctxpipe-foo`) that
+// share its origin, and each Paseo worktree folder (~/.paseo/worktrees/<id>/) whose worktrees share it.
+function checkoutRoots(repo) {
   const origin = gitConfigOrigin(repo)
   if (!origin) return [repo]
   const main = dirname(commonGitDir(repo))
-  const parent = dirname(main)
-  const name = basename(main)
-  return safeReaddir(parent)
-    .filter((n) => n === name || n.startsWith(`${name}-`))
-    .map((n) => join(parent, n))
+  const siblings = safeReaddir(dirname(main))
+    .filter((n) => n === basename(main) || n.startsWith(`${basename(main)}-`))
+    .map((n) => join(dirname(main), n))
     .filter((dir) => gitConfigOrigin(dir) === origin)
-}
-
-// Paseo puts the worktrees of one repository under ~/.paseo/worktrees/<id>/; find the ids whose worktrees share our origin.
-function paseoWorktreeRoots(repo) {
-  const root = join(homedir(), ".paseo/worktrees")
-  const origin = gitConfigOrigin(repo)
-  if (!existsSync(root) || !origin) return []
-  return readdirSync(root)
-    .map((id) => join(root, id))
+  const paseo = join(homedir(), ".paseo/worktrees")
+  const worktreeRoots = safeReaddir(paseo)
+    .map((id) => join(paseo, id))
     .filter((dir) => {
       const first = safeReaddir(dir).find((w) =>
         existsSync(join(dir, w, ".git")),
       )
       return first && gitConfigOrigin(join(dir, first)) === origin
     })
+  return [...siblings, ...worktreeRoots]
 }
 
 // The `.git` folder of the main checkout, also for a linked worktree.
@@ -158,40 +154,46 @@ function textOf(content) {
     .join("\n")
 }
 
-// `weighted` prices each token class relative to one uncached input token (Anthropic list prices:
-// cache write 1.25x, cache read 0.1x, output 5x), so a cached re-read of a long context counts for what it costs.
-const usageTokens = (u) => ({
-  output: u?.output_tokens ?? 0,
-  weighted:
-    (u?.input_tokens ?? 0) +
-    1.25 * (u?.cache_creation_input_tokens ?? 0) +
-    0.1 * (u?.cache_read_input_tokens ?? 0) +
-    5 * (u?.output_tokens ?? 0),
-})
+// Weighted tokens price each token class relative to one uncached input token, so a cached re-read of a long context
+// counts for what it costs.
+const weighUsage = (u) =>
+  (u?.input_tokens ?? 0) * PRICE.input +
+  (u?.cache_creation_input_tokens ?? 0) * PRICE.cacheWrite +
+  (u?.cache_read_input_tokens ?? 0) * PRICE.cacheRead +
+  (u?.output_tokens ?? 0) * PRICE.output
+
+// The cost of text that is in the context from call `first` (0-based) on: that call writes it to the cache, and each
+// later call reads it again. A Stop follow-up call is left out, because the follow-up part of the headline already
+// holds the whole context of those calls.
+function cachedCost(tokens, callFlags, first) {
+  if (first >= callFlags.length) return 0
+  const write = callFlags[first] ? 0 : PRICE.cacheWrite
+  const rereads = callFlags
+    .slice(first + 1)
+    .filter((followUp) => !followUp).length
+  return tokens * (write + PRICE.cacheRead * rereads)
+}
 
 // One pass over one transcript. Returns null when the session is out of scope.
 async function scanSession({ file, subagent }, args, cwdRe) {
   const s = {
-    file,
     subagent,
     cwd: "",
     start: "",
-    calls: 0,
-    weightedTokens: 0,
-    toolCalls: 0,
     reads: [],
     followUps: 0,
-    followUpKinds: { candidates: 0, uncommitted: 0 },
-    followUpCalls: 0,
-    followUpOutputTokens: 0,
-    followUpWeightedTokens: 0,
+    candidateFollowUps: 0,
+    uncommittedFollowUps: 0,
     triageCommands: 0,
     memoryWrites: 0,
     followUpWrites: 0,
-    skills: {},
+    captureSkillCalls: 0,
   }
-  const seenMessages = new Set()
-  const pending = new Map() // tool_use id -> read record
+  // One entry per API call (message id), in order. Claude Code writes one record per content block, so a later record
+  // of the same message replaces the usage of an earlier one.
+  const messages = new Map()
+  const pending = new Map() // tool_use id -> the memory reads of that call
+  let toolCalls = 0
   let inFollowUp = false
   const lines = createInterface({
     input: createReadStream(file),
@@ -207,17 +209,11 @@ async function scanSession({ file, subagent }, args, cwdRe) {
     }
     if (!s.cwd && r.cwd) {
       s.cwd = r.cwd
-      if (!cwdRe.test(s.cwd)) {
-        lines.close()
-        return null
-      }
+      if (!cwdRe.test(s.cwd)) return null
     }
     if (!s.start && r.timestamp) {
       s.start = r.timestamp
-      if (s.start < args.since || s.start >= args.until) {
-        lines.close()
-        return null
-      }
+      if (!args.inWindow(s.start)) return null
     }
     if (
       r.type === "attachment" &&
@@ -225,58 +221,54 @@ async function scanSession({ file, subagent }, args, cwdRe) {
       r.attachment.hookEvent === "Stop"
     ) {
       const text = r.attachment.blockingError?.blockingError ?? ""
-      if (FOLLOW_UP.test(text)) {
+      if (isFollowUp(text)) {
         s.followUps++
-        if (/Memory candidates \(/.test(text)) s.followUpKinds.candidates++
-        if (/Uncommitted memory \(/.test(text)) s.followUpKinds.uncommitted++
+        if (CANDIDATES_FOLLOW_UP.test(text)) s.candidateFollowUps++
+        if (UNCOMMITTED_FOLLOW_UP.test(text)) s.uncommittedFollowUps++
         inFollowUp = true
       }
       continue
     }
     if (r.type === "system" && r.subtype === "stop_hook_summary") {
       // The next Stop after the follow-up ends the follow-up turn; a Stop that blocks again starts a new one above.
-      if (!(r.hookErrors ?? []).some((e) => FOLLOW_UP.test(e)))
-        inFollowUp = false
+      if (!(r.hookErrors ?? []).some(isFollowUp)) inFollowUp = false
       continue
     }
     if (r.type === "assistant" && r.message) {
       const id = r.message.id ?? r.uuid
-      if (!seenMessages.has(id)) {
-        seenMessages.add(id)
-        const t = usageTokens(r.message.usage)
-        s.calls++
-        s.weightedTokens += t.weighted
-        if (inFollowUp) {
-          s.followUpWeightedTokens += t.weighted
-          s.followUpCalls++
-          s.followUpOutputTokens += t.output
-        }
-      }
+      const known = messages.get(id)
+      if (known) known.usage = r.message.usage ?? known.usage
+      else messages.set(id, { usage: r.message.usage, followUp: inFollowUp })
       for (const c of Array.isArray(r.message.content)
         ? r.message.content
         : []) {
         if (c?.type !== "tool_use") continue
-        s.toolCalls++
-        const read = memoryRead(c, s.toolCalls)
-        if (read)
-          pending.set(c.id, { ...read, atCall: s.calls, triage: inFollowUp })
-        if (c.name === "Bash" && CAPTURE_CMD.test(c.input?.command ?? ""))
-          s.triageCommands++
+        toolCalls++
+        const reads = memoryReads(c, toolCalls)
+        if (reads.length)
+          pending.set(c.id, {
+            reads,
+            atCall: messages.size,
+            triage: inFollowUp,
+          })
         const cmd = c.name === "Bash" ? (c.input?.command ?? "") : ""
+        if (CAPTURE_CMD.test(cmd)) s.triageCommands++
         const shellWrite =
           MEMORY_WRITE.test(cmd) && !/\.ai\/memory\/events/.test(cmd)
-        if (
-          shellWrite ||
-          (["Edit", "Write", "MultiEdit"].includes(c.name) &&
-            MEMORY_PATH.test(c.input?.file_path ?? ""))
-        ) {
+        const toolWrite =
+          ["Edit", "Write", "MultiEdit"].includes(c.name) &&
+          /\.ai\/memory\//.test(c.input?.file_path ?? "")
+        if (shellWrite || toolWrite) {
           s.memoryWrites++
           if (inFollowUp) s.followUpWrites++
         }
-        if (c.name === "Skill") {
-          const skill = String(c.input?.skill ?? c.input?.command ?? "")
-          if (/capture-|memory-search/.test(skill))
-            s.skills[skill] = (s.skills[skill] ?? 0) + 1
+        if (
+          c.name === "Skill" &&
+          /capture-|memory-search/.test(
+            String(c.input?.skill ?? c.input?.command ?? ""),
+          )
+        ) {
+          s.captureSkillCalls++
         }
       }
       continue
@@ -284,54 +276,72 @@ async function scanSession({ file, subagent }, args, cwdRe) {
     if (r.type === "user" && Array.isArray(r.message?.content)) {
       for (const c of r.message.content) {
         if (c?.type !== "tool_result" || !pending.has(c.tool_use_id)) continue
-        const read = pending.get(c.tool_use_id)
+        const { reads, atCall, triage } = pending.get(c.tool_use_id)
         pending.delete(c.tool_use_id)
-        read.resultTokens = charsToTokens(textOf(c.content).length)
-        s.reads.push(read)
+        // One command can read several files; each gets an equal part of the result.
+        const tokens = charsToTokens(textOf(c.content).length) / reads.length
+        for (const read of reads)
+          s.reads.push({ ...read, resultTokens: tokens, atCall, triage })
       }
     }
   }
-  if (!s.cwd || !cwdRe.test(s.cwd)) return null
-  // A read result is written to the cache once and then read again by every later call of the session.
-  for (const r of s.reads)
-    r.weightedTokens = Math.round(
-      (r.resultTokens ?? 0) * (1.25 + 0.1 * (s.calls - r.atCall)),
+  if (!s.cwd) return null
+  const calls = [...messages.values()]
+  const followUpCalls = calls.filter((m) => m.followUp)
+  s.calls = calls.length
+  s.callFlags = calls.map((m) => m.followUp)
+  s.weightedTokens = sum(calls, (m) => weighUsage(m.usage))
+  s.followUpCalls = followUpCalls.length
+  s.followUpWeightedTokens = sum(followUpCalls, (m) => weighUsage(m.usage))
+  s.followUpOutputTokens = sum(
+    followUpCalls,
+    (m) => m.usage?.output_tokens ?? 0,
+  )
+  // The result of a tool call of call k (1-based) enters the context at call k + 1, which is index k.
+  for (const read of s.reads)
+    read.weightedTokens = cachedCost(
+      read.resultTokens,
+      s.callFlags,
+      read.atCall,
     )
   return s
 }
 
-// A tool call that reads `.ai/memory`: Read of a file, Grep in it, or a shell read/search. Capture commands are not reads.
-function memoryRead(call, index) {
+// The `.ai/memory` reads of one tool call: Read of a file, Grep or Glob in it, or a shell read or search.
+// Capture commands and writes are not reads.
+function memoryReads(call, index) {
   const input = call.input ?? {}
   let target = ""
   let mode = ""
   if (call.name === "Read") {
     target = input.file_path ?? ""
     mode = input.offset || input.limit ? "part" : "whole"
-  } else if (call.name === "Grep" || call.name === "Glob") {
-    target = `${input.path ?? ""}/${input.glob ?? input.pattern ?? ""}`
+  } else if (call.name === "Grep") {
+    target = [input.path, input.glob].filter(Boolean).join("/")
+    mode = "search"
+  } else if (call.name === "Glob") {
+    target = [input.path, input.pattern].filter(Boolean).join("/")
     mode = "search"
   } else if (call.name === "Bash") {
     const cmd = input.command ?? ""
     // Only a command that starts with a read or search verb; `git add .ai/memory/…` and the like are not reads.
     const verb = cmd.match(/^\s*(?:cd \S+ (?:&&|;) )?(\w+)/)?.[1] ?? ""
-    if (
-      MEMORY_WRITE.test(cmd) ||
-      CAPTURE_CMD.test(cmd) ||
-      !MEMORY_PATH.test(cmd) ||
-      !/^(cat|sed|head|tail|less|rg|grep|ag|find|ls|wc)$/.test(verb)
+    const readVerb = /^(cat|sed|head|tail|less|rg|grep|ag|find|ls|wc)$/.test(
+      verb,
     )
-      return null
+    if (MEMORY_WRITE.test(cmd) || CAPTURE_CMD.test(cmd) || !readVerb) return []
     target = cmd
     mode = /^(rg|grep|ag|find|ls|wc)$/.test(verb)
       ? "search"
       : verb === "cat"
         ? "whole"
         : "part"
-  } else return null
-  const m = target.match(MEMORY_PATH)
-  if (!m) return null
-  const file = m[1].replace(/\/+$/, "") || "(tree)"
+  } else return []
+  const files = new Set(
+    [...` ${target}`.matchAll(MEMORY_PATH)].map(
+      (m) => m[1]?.replace(/\/+$/, "") || "(tree)",
+    ),
+  )
   // A read of a file that the AGENTS.md read order names, in the first 15 tool calls, is an instruction-caused read.
   const readOrder = [
     "README.md",
@@ -340,32 +350,11 @@ function memoryRead(call, index) {
     "decisions/index.md",
     "product-context.md",
   ]
-  return {
+  return [...files].map((file) => ({
     file,
     mode,
-    tool: call.name,
-    index,
-    boot: index <= 15 && readOrder.includes(file),
-  }
-}
-
-// Every checkout of the repository that the default --cwd finds keeps its own `.ai/memory/events/`.
-function checkouts(repo) {
-  const roots = [
-    ...siblingClones(repo),
-    ...paseoWorktreeRoots(repo).flatMap((r) =>
-      safeReaddir(r).map((w) => join(r, w)),
-    ),
-  ]
-  const main = dirname(commonGitDir(repo))
-  roots.push(
-    ...safeReaddir(join(main, ".claude/worktrees")).map((w) =>
-      join(main, ".claude/worktrees", w),
-    ),
-  )
-  return [...new Set(roots)].filter((dir) =>
-    existsSync(join(dir, ".ai/memory/events/candidates.jsonl")),
-  )
+    instructionCaused: index <= 15 && readOrder.includes(file),
+  }))
 }
 
 function readJsonLines(file) {
@@ -381,9 +370,34 @@ function readJsonLines(file) {
     })
 }
 
-function captureQuality(repo, args) {
+const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0)
+const share = (n, d) => (d ? +(n / d).toFixed(3) : 0)
+const count = (items, key) => {
+  const counts = {}
+  for (const item of items) counts[key(item)] = (counts[key(item)] ?? 0) + 1
+  return counts
+}
+
+// Every checkout keeps its own `.ai/memory/events/`.
+function captureQuality(args) {
+  const main = dirname(commonGitDir(args.repo))
+  const dirs = [
+    ...new Set(
+      [
+        args.repo,
+        ...checkoutRoots(args.repo).flatMap((root) => [
+          root,
+          ...safeReaddir(root).map((w) => join(root, w)),
+        ]),
+        ...safeReaddir(join(main, ".claude/worktrees")).map((w) =>
+          join(main, ".claude/worktrees", w),
+        ),
+      ].filter((dir) =>
+        existsSync(join(dir, ".ai/memory/events/candidates.jsonl")),
+      ),
+    ),
+  ]
   const candidates = []
-  const dirs = checkouts(repo)
   for (const dir of dirs) {
     const events = join(dir, ".ai/memory/events")
     const lifecycleFile = join(events, "lifecycle.json")
@@ -397,23 +411,13 @@ function captureQuality(repo, args) {
       ]),
     )
     for (const c of readJsonLines(join(events, "candidates.jsonl"))) {
-      const created = String(c.createdAt ?? "")
-      if (created < args.since || created >= args.until) continue
-      const id = c.candidateId
-      c.state = sets.promoted.has(id)
-        ? "promoted"
-        : sets.dismissed.has(id)
-          ? "dismissed"
-          : sets.surfaced.has(id)
-            ? "surfaced"
-            : "open"
+      if (!args.inWindow(String(c.createdAt ?? ""))) continue
+      c.state =
+        ["promoted", "dismissed", "surfaced"].find((k) =>
+          sets[k].has(c.candidateId),
+        ) ?? "open"
       candidates.push(c)
     }
-  }
-  const count = (key) => {
-    const counts = {}
-    for (const c of candidates) counts[key(c)] = (counts[key(c)] ?? 0) + 1
-    return counts
   }
   // Noise that needs no hand label: text that is not a person stating a rule.
   const noise = {
@@ -426,9 +430,9 @@ function captureQuality(repo, args) {
   const result = {
     checkouts: dirs.length,
     candidates: candidates.length,
-    byKind: count((c) => c.kind ?? "?"),
-    bySource: count((c) => c.sourceEventType ?? "(unrecorded)"),
-    byState: count((c) => c.state),
+    byKind: count(candidates, (c) => c.kind ?? "?"),
+    bySource: count(candidates, (c) => c.sourceEventType ?? "(unrecorded)"),
+    byState: count(candidates, (c) => c.state),
     promotedShare: share(
       candidates.filter((c) => c.state === "promoted").length,
       candidates.length,
@@ -441,25 +445,25 @@ function captureQuality(repo, args) {
     const labels = new Map(
       readJsonLines(args.labels).map((l) => [l.candidateId, l]),
     )
-    const labeled = candidates.filter((c) => labels.has(c.candidateId))
-    const useful = labeled.filter((c) => labels.get(c.candidateId).useful)
+    const labeled = candidates
+      .filter((c) => labels.has(c.candidateId))
+      .map((c) => labels.get(c.candidateId))
+    const useful = labeled.filter((l) => l.useful).length
     result.labeled = {
       n: labeled.length,
-      useful: useful.length,
-      precision: share(useful.length, labeled.length),
-      reasons: labeled.reduce((acc, c) => {
-        const reason =
-          labels.get(c.candidateId).reason ??
-          (labels.get(c.candidateId).useful ? "useful" : "?")
-        acc[reason] = (acc[reason] ?? 0) + 1
-        return acc
-      }, {}),
+      useful,
+      precision: share(useful, labeled.length),
+      reasons: count(
+        labeled,
+        (l) => l.reason ?? (l.useful ? "useful" : "not useful"),
+      ),
     }
   }
   return result
 }
 
-// Text that each session loads before any work: the AGENTS.md memory section and the memory skill descriptions.
+// Tokens of the text that each session loads before any work: the AGENTS.md memory section and the memory skill
+// descriptions.
 function alwaysLoaded(repo) {
   const agents = existsSync(join(repo, "AGENTS.md"))
     ? readFileSync(join(repo, "AGENTS.md"), "utf8")
@@ -476,32 +480,13 @@ function alwaysLoaded(repo) {
         )?.[1] ?? "",
     )
     .join("\n")
-  const memoryFiles = Object.fromEntries(
-    [
-      "README.md",
-      "index.md",
-      "lessons-learned.md",
-      "glossary.md",
-      "product-context.md",
-      "decisions/index.md",
-    ]
-      .filter((f) => existsSync(join(repo, ".ai/memory", f)))
-      .map((f) => [
-        f,
-        charsToTokens(readFileSync(join(repo, ".ai/memory", f), "utf8").length),
-      ]),
-  )
   return {
     agentsMemorySectionTokens: charsToTokens(section.length),
     memorySkillDescriptionTokens: charsToTokens(skillDescriptions.length),
-    memoryFileTokens: memoryFiles,
   }
 }
 
-const sum = (xs, f) => xs.reduce((a, x) => a + f(x), 0)
-const share = (n, d) => (d ? +(n / d).toFixed(3) : 0)
-
-function summarize(sessions, loaded) {
+function summarize(sessions, alwaysLoadedTokens) {
   const top = sessions.filter((s) => !s.subagent)
   const reads = sessions.flatMap((s) => s.reads)
   const byFile = {}
@@ -512,30 +497,36 @@ function summarize(sessions, loaded) {
         whole: 0,
         part: 0,
         search: 0,
-        boot: 0,
+        instructionCaused: 0,
         tokens: 0,
         weightedTokens: 0,
         sessions: new Set(),
       })
       f.reads++
       f[r.mode]++
-      if (r.boot) f.boot++
-      f.tokens += r.resultTokens ?? 0
+      if (r.instructionCaused) f.instructionCaused++
+      f.tokens += r.resultTokens
       f.weightedTokens += r.weightedTokens
       f.sessions.add(i)
     }
   })
   const files = Object.entries(byFile)
-    .map(([file, f]) => ({ file, ...f, sessions: f.sessions.size }))
+    .map(([file, f]) => ({
+      file,
+      ...f,
+      tokens: Math.round(f.tokens),
+      weightedTokens: Math.round(f.weightedTokens),
+      sessions: f.sessions.size,
+    }))
     .sort((a, b) => b.weightedTokens - a.weightedTokens)
   const weighted = sum(sessions, (s) => s.weightedTokens)
   const readWeighted = sum(reads, (r) => r.weightedTokens)
   const followUpWeighted = sum(sessions, (s) => s.followUpWeightedTokens)
-  // The always-loaded memory text rides along in every call of every session.
-  const alwaysWeighted = sum(
-    sessions,
-    (s) => loaded * (1.25 + 0.1 * Math.max(0, s.calls - 1)),
+  // The always-loaded memory text is in the context from the first call on.
+  const alwaysWeighted = sum(sessions, (s) =>
+    cachedCost(alwaysLoadedTokens, s.callFlags, 0),
   )
+  const memoryWeighted = readWeighted + followUpWeighted + alwaysWeighted
   const followUps = sum(sessions, (s) => s.followUps)
   const perSession = (n) => Math.round(n / Math.max(1, sessions.length))
   return {
@@ -545,22 +536,18 @@ function summarize(sessions, loaded) {
       subagents: sessions.length - top.length,
       apiCalls: sum(sessions, (s) => s.calls),
     },
-    // Weighted tokens are in units of one uncached input token; see usageTokens.
+    // Weighted tokens are in units of one uncached input token (see PRICE). The parts do not overlap: the follow-up
+    // part holds the whole context of the follow-up calls, and the other parts count only the other calls.
     headline: {
       weightedTokensPerSession: perSession(weighted),
-      memoryWeightedTokensPerSession: perSession(
-        readWeighted + followUpWeighted + alwaysWeighted,
-      ),
-      memoryShareOfWeightedTokens: share(
-        readWeighted + followUpWeighted + alwaysWeighted,
-        weighted,
-      ),
+      memoryWeightedTokensPerSession: perSession(memoryWeighted),
+      memoryShareOfWeightedTokens: share(memoryWeighted, weighted),
       split: {
         alwaysLoaded: perSession(alwaysWeighted),
         reads: perSession(readWeighted),
         readsInstructionCaused: perSession(
           sum(
-            reads.filter((r) => r.boot),
+            reads.filter((r) => r.instructionCaused),
             (r) => r.weightedTokens,
           ),
         ),
@@ -592,22 +579,17 @@ function summarize(sessions, loaded) {
         top.length,
       ),
       calls: reads.length,
-      instructionCaused: reads.filter((r) => r.boot).length,
+      instructionCaused: reads.filter((r) => r.instructionCaused).length,
       // Reads inside a Stop follow-up turn: the agent checks the stores before it promotes or dismisses a candidate.
       triageCaused: reads.filter((r) => r.triage).length,
-      byMode: Object.fromEntries(
-        ["whole", "part", "search"].map((m) => [
-          m,
-          reads.filter((r) => r.mode === m).length,
-        ]),
-      ),
-      resultTokens: sum(reads, (r) => r.resultTokens ?? 0),
+      byMode: count(reads, (r) => r.mode),
+      resultTokens: Math.round(sum(reads, (r) => r.resultTokens)),
       topFiles: files.slice(0, 15),
     },
     followUps: {
       count: followUps,
-      candidates: sum(sessions, (s) => s.followUpKinds.candidates),
-      uncommitted: sum(sessions, (s) => s.followUpKinds.uncommitted),
+      candidates: sum(sessions, (s) => s.candidateFollowUps),
+      uncommitted: sum(sessions, (s) => s.uncommittedFollowUps),
       sessions: sessions.filter((s) => s.followUps > 0).length,
       apiCalls: sum(sessions, (s) => s.followUpCalls),
       outputTokens: sum(sessions, (s) => s.followUpOutputTokens),
@@ -618,9 +600,7 @@ function summarize(sessions, loaded) {
       memoryWrites: sum(sessions, (s) => s.memoryWrites),
       // Edits of `.ai/memory` inside a follow-up turn: the follow-ups that led to a promotion.
       followUpWrites: sum(sessions, (s) => s.followUpWrites),
-      captureSkillCalls: sum(sessions, (s) =>
-        sum(Object.values(s.skills), (n) => n),
-      ),
+      captureSkillCalls: sum(sessions, (s) => s.captureSkillCalls),
     },
   }
 }
@@ -635,54 +615,15 @@ async function main() {
       if (s) sessions.push(s)
     }
   }
-  if (args.sessions) {
-    const rows = sessions.map((s) => ({
-      file: relative(homedir(), s.file),
-      subagent: s.subagent,
-      start: s.start,
-      calls: s.calls,
-      weightedTokens: Math.round(s.weightedTokens),
-      reads: s.reads.map(
-        ({
-          file,
-          mode,
-          boot,
-          triage,
-          resultTokens,
-          weightedTokens,
-          index,
-        }) => ({
-          file,
-          mode,
-          boot,
-          triage,
-          resultTokens,
-          weightedTokens,
-          index,
-        }),
-      ),
-      followUps: s.followUps,
-      followUpWeightedTokens: Math.round(s.followUpWeightedTokens),
-      triageCommands: s.triageCommands,
-      memoryWrites: s.memoryWrites,
-    }))
-    writeFileSync(
-      args.sessions,
-      `${rows.map((r) => JSON.stringify(r)).join("\n")}\n`,
-    )
-  }
   const loaded = alwaysLoaded(args.repo)
   const report = {
-    window: {
-      since: args.since || null,
-      until: args.until === "9999" ? null : args.until,
-    },
+    window: { since: args.since || null, until: args.until || null },
     alwaysLoaded: loaded,
     ...summarize(
       sessions,
       loaded.agentsMemorySectionTokens + loaded.memorySkillDescriptionTokens,
     ),
-    capture: captureQuality(args.repo, args),
+    capture: captureQuality(args),
   }
   process.stdout.write(`${JSON.stringify(report, null, 2)}\n`)
 }
