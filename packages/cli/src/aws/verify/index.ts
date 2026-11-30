@@ -9,8 +9,7 @@ import { runTargetChecks } from "../../checks/target.js"
 import {
   createContext,
   type DoctorContext,
-  errorMessage,
-  errorName,
+  errorText,
   skip,
 } from "../doctor/context.js"
 import { type DoctorFlags, resolveSettings } from "../doctor/settings.js"
@@ -115,7 +114,7 @@ function failed(id: string, error: unknown): CheckResult {
   return {
     id,
     status: "fail",
-    detail: `The check could not run: ${errorName(error) || "Error"}: ${errorMessage(error)}`,
+    detail: `The check could not run: ${errorText(error)}`,
   }
 }
 

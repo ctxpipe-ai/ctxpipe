@@ -30,6 +30,7 @@ import {
   describeStack,
   type DoctorContext,
   errorName,
+  profileArgs,
   shellCommand,
 } from "../doctor/context.js"
 import type { CheckResult } from "../result.js"
@@ -93,7 +94,7 @@ export async function checkStack(
                   "--yes",
                   "--dir",
                   deploys,
-                  ...(profile ? ["--profile", profile] : []),
+                  ...profileArgs(context.settings),
                 ),
               }
             : {}),
@@ -124,7 +125,7 @@ export async function checkStack(
                 stackName,
                 "--region",
                 region,
-                ...(profile ? ["--profile", profile] : []),
+                ...profileArgs(context.settings),
               ),
               say: "The last change of the stack did not complete. Run doctor for the fix of the stack state, then deploy again.",
             },

@@ -86,7 +86,9 @@ export async function checkSesSandbox(
           : `SES sends mail only to verified addresses. \`ctxpipe aws deploy\` makes ${admin} an SES identity: click the link in the mail from AWS, and you can sign up as the first user.`
       } Teammates get mail only after you ask for SES production access on the SES account page.`,
       wait: "link: minutes; production access: about 24 hours",
-      byDeploy: true,
+      // Deploy makes the admin address an identity only outside the sender
+      // domain.
+      byDeploy: !inSenderDomain,
     },
   }
 }

@@ -4,6 +4,7 @@
 import { type Command, type CommanderError, Option } from "commander"
 
 import { sizes } from "./app-config.js"
+import type { DeployFlags } from "./deploy.js"
 import { addDoctorCommand } from "./doctor/command.js"
 import type { InitFlags } from "./init.js"
 import {
@@ -75,6 +76,28 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     })
 
   addDoctorCommand(aws)
+
+  aws
+    .command("deploy")
+    .description(
+      "Deploy the CDK app of `ctxpipe aws init` after the user approves the cost: runs doctor, does the fixes that doctor marks byDeploy, runs cdk deploy, and explains a failure.",
+    )
+    .option(
+      "--yes",
+      "The user approved the deploy and its monthly cost (required)",
+    )
+    .option(
+      "--dir <path>",
+      "The app folder of `ctxpipe aws init` (default: . or ./ctxpipe-aws)",
+    )
+    .option("--profile <name>", "The AWS profile")
+    .option("--json", "Print one JSON object on stdout")
+    .action(async (opts: DeployFlags & { json?: boolean }) => {
+      await runAwsCommand("deploy", { json: !!opts.json }, async (progress) => {
+        const { runDeploy } = await import("./deploy.js")
+        return runDeploy(opts, progress)
+      })
+    })
   addVerifyCommand(aws)
   return aws
 }

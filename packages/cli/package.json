@@ -23,13 +23,18 @@
   ],
   "type": "module",
   "exports": {
-    "./checks": "./src/checks/target.ts"
+    "./checks": "./src/checks/target.ts",
+    "./aws/deploy-failure": "./src/aws/deploy-failure.ts"
   },
   "publishConfig": {
     "exports": {
       "./checks": {
         "types": "./dist/checks/target.d.ts",
         "default": "./dist/checks/target.js"
+      },
+      "./aws/deploy-failure": {
+        "types": "./dist/aws/deploy-failure.d.ts",
+        "default": "./dist/aws/deploy-failure.js"
       }
     },
     "access": "public"
@@ -49,6 +54,7 @@
     "@aws-sdk/client-cloudformation": "^3.1175.0",
     "@aws-sdk/client-cloudwatch": "^3.1175.0",
     "@aws-sdk/client-ecs": "^3.1175.0",
+    "@aws-sdk/client-elastic-load-balancing-v2": "^3.1175.0",
     "@aws-sdk/client-rds": "^3.1175.0",
     "@aws-sdk/client-route-53": "^3.1175.0",
     "@aws-sdk/client-secrets-manager": "^3.1175.0",

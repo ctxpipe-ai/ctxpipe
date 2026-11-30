@@ -8,7 +8,7 @@
 
 import { HttpResponse, http } from "msw"
 
-import { queryError, target, xml } from "../fake-aws-protocol.js"
+import { queryError, target, xml } from "../doctor/fake-aws.js"
 
 export const REGION = "us-east-1"
 const ACCOUNT = "111122223333"

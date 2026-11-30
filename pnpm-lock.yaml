@@ -848,6 +848,9 @@ importers:
       '@aws-sdk/client-ecs':
         specifier: ^3.1175.0
         version: 3.1175.0
+      '@aws-sdk/client-elastic-load-balancing-v2':
+        specifier: ^3.1175.0
+        version: 3.1175.0
       '@aws-sdk/client-rds':
         specifier: ^3.1175.0
         version: 3.1175.0
@@ -1126,6 +1129,10 @@ packages:
 
   '@aws-sdk/client-elastic-load-balancing-v2@3.1169.0':
     resolution: {integrity: sha512-owcAvNN536rUE/HBrhvuftlSg/xjM5pE8OomVr9NoJ+M/LSm454RTfAytZ25mV91nok9LAJ/PzZ/a5QX2gsOmg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-elastic-load-balancing-v2@3.1175.0':
+    resolution: {integrity: sha512-1+2nyl4PQobbIFoDgXx9+WsnsctWdtqNNEcI27tEQrqo7nivcPUbCE0nzsfn01byO/uE33tUunVPS8Es7SKvUQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-neptune@3.1169.0':
@@ -15225,6 +15232,17 @@ snapshots:
       '@smithy/node-http-handler': 4.14.2
       '@smithy/types': 4.20.0
       tslib: 2.8.1
+
+  '@aws-sdk/client-elastic-load-balancing-v2@3.1175.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.40.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
 
   '@aws-sdk/client-neptune@3.1169.0':
     dependencies:
