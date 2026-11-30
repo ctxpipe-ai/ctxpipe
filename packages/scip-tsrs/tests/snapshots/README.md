@@ -14,7 +14,7 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
 
   The root `.gitignore` ignores `node_modules`, with a negation for only this folder. Oxfmt, Oxlint and knip do not read it. A change to a file in a `node_modules` folder makes the merge gate run every check (`scripts/checks/gate.mjs`).
 - `known-differences.txt` has the differences that the test accepts, each with its class from ADR-077 decision 3.
-- `additions.txt` has the additions of ADR-077 decision 9 (known difference 8). The snapshot shows each addition on a line of its own (`addition <field> <value>`), with the format option of the 0.6.2 field next to it: `display_name` and `enclosing_symbol` with `showKinds`. The comparison with 0.6.2 does not read these lines. The test fails when the additions are not those of `additions.txt`.
+- `additions.txt` has the additions (ADR-077, known difference 8 of decision 3). The snapshot shows each addition on a line of its own (`addition <field> <value>`), with the format option of the 0.6.2 field next to it: `display_name` and `enclosing_symbol` with `showKinds`. The comparison with 0.6.2 does not read these lines. The test fails when the additions are not those of `additions.txt`.
 
 ## Inputs that are not here yet
 

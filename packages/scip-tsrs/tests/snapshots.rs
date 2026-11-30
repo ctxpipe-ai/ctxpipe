@@ -10,7 +10,7 @@
 //! Each index also passes `scip lint` of the pinned scip command-line tool
 //! (`scip-cli.txt`, installed by `scripts/install-scip.sh`).
 //!
-//! The additions of ADR-077, decision 9 (known difference 8) are lines of
+//! The additions (ADR-077, known difference 8 of decision 3) are lines of
 //! their own: `addition <field> <value>`. The comparison with 0.6.2 does not
 //! read them. `tests/snapshots/additions.txt` has each of them, so that a
 //! review sees each addition, and the test fails when they change.
@@ -31,7 +31,7 @@ use similar::{ChangeTag, TextDiff};
 
 const STRIP_INDEXER_PREFIX: &str = "scip-typescript npm ";
 const FORMAT_OPTIONS_PREFIX: &str = "// format-options:";
-/// The marker of a line that shows an addition of ADR-077, decision 9.
+/// The marker of a line that shows an addition (known difference 8).
 const ADDITION: &str = "addition ";
 /// The `scip lint` error of a reference to a symbol of another package or of
 /// a library file. The indexer writes no external symbols yet, and neither
@@ -152,7 +152,7 @@ fn snapshots_match_scip_typescript() {
     .collect();
     assert!(
         changed.is_empty(),
-        "the additions of ADR-077, decision 9 are not those of \
+        "the additions (known difference 8) are not those of \
          tests/snapshots/additions.txt. Check each change, then copy \
          tests/snapshots/actual/additions.txt (UPDATE_SNAPSHOTS=1):\n{changed}"
     );
@@ -412,7 +412,7 @@ fn truncate_utf16(line: &str) -> String {
 
 /// `pushDoc` of `formatSnapshot`: the kind, the documentation and the
 /// relationships of a symbol, after its occurrence. The additions of
-/// ADR-077, decision 9 come after the kind, under the same option.
+/// known difference 8 come after the kind, under the same option.
 fn push_doc(out: &mut String, options: &FormatOptions, prefix: &str, info: &SymbolInformation) {
     if options.show_kinds {
         out.push_str(prefix);

@@ -3,14 +3,15 @@
 //! the symbol strings, the symbol information and the diagnostics are the
 //! same.
 //!
-//! These are additions of ADR-077, decision 9 (known difference 8). They
+//! These are additions (ADR-077, known difference 8 of decision 3). They
 //! change no symbol, range or role:
-//! - `display_name` of each definition, and `enclosing_symbol` of each local
-//!   symbol;
+//! - `display_name` of each definition (decision 9);
+//! - `enclosing_symbol` of each local symbol. Decision 3 names this field,
+//!   and scip-typescript 0.6.2 does not write it;
 //! - the documentation of the base member when a declaration has no JSDoc of
-//!   its own (`Checker::documentation_comment`);
+//!   its own (`Checker::documentation_comment`, decision 9);
 //! - the relationships to the bases that only the checker resolves, for
-//!   example `class C extends mixin(Base)`.
+//!   example `class C extends mixin(Base)` (decision 9).
 //!
 //! Not ported: Svelte (ADR-077, decision 6).
 
@@ -436,8 +437,8 @@ impl<'a> FileIndexer<'a> {
     }
 
     /// `addSymbolInformation` of scip-typescript 0.6.2: the hover text, then
-    /// the JSDoc comment, in `documentation`. With the additions of ADR-077,
-    /// decision 9: the display name, and the enclosing symbol of a local
+    /// the JSDoc comment, in `documentation`. With two additions (known
+    /// difference 8): the display name, and the enclosing symbol of a local
     /// symbol.
     fn add_symbol_information(
         &mut self,
@@ -818,7 +819,8 @@ impl<'a> FileIndexer<'a> {
     }
 
     /// The symbol of the nearest declaration around a local symbol that has
-    /// a symbol (ADR-077, decision 9). The list of declaration kinds comes
+    /// a symbol (ADR-077, decision 3, known difference 8). The list of
+    /// declaration kinds comes
     /// from `is_enclosing_symbol` of daikonic-org/scip-tsrs
     /// (`src/metadata.rs`, commit `22d6543`, Apache-2.0).
     fn enclosing_symbol(&self, declaration: P<Node>) -> String {

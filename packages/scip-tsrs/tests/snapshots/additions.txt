@@ -1,4 +1,4 @@
-# The additions of ADR-077, decision 9 (known difference 8) in the snapshot
+# The additions (ADR-077, known difference 8 of decision 3) in the snapshot
 # outputs of scip-tsrs. scip-typescript 0.6.2 does not write them. Each line
 # is one `addition` line of a snapshot:
 #
