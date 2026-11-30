@@ -44,7 +44,13 @@ export const SCIP_INDEXER_ARGV: Readonly<
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip", "."],
   clang: ["scip-clang", "--compdb-path=compile_commands.json"],
-  ruby: ["scip-ruby"],
+  // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
+  // ignores the Sorbet config of the repository (--no-config). Thus it also
+  // ignores the --ignore lines of the repository; we accept that cost. No
+  // --gem-metadata: scip-ruby reads the gem name from the gemspec, and the
+  // version "latest" when it cannot read it. With no gemspec, the name is
+  // the folder name, which is enough inside one index.
+  ruby: ["scip-ruby", "--no-config", "."],
   dotnet: ["scip-dotnet", "index"],
   dart: ["scip_dart"],
   php: ["scip-php"],
@@ -230,7 +236,18 @@ async function runIndexerSubprocess(
         "scip.process.cpu_ms": Math.round(Number(usage.cpuTime.total) / 1000),
       })
 
-    if (exitCode !== 0) {
+    // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
+    // errors in the code, for example a gemspec version that it cannot read.
+    // It still writes the full index (the last argument). A critical error
+    // exits with 10. Exit 100 with no index fails with the stderr of Sorbet.
+    const acceptedSorbetErrorExit =
+      input.indexerId === "ruby" &&
+      exitCode === 100 &&
+      (await stat(input.argv.at(-1) as string).then(
+        (shard) => shard.size > 0,
+        () => false,
+      ))
+    if (exitCode !== 0 && !acceptedSorbetErrorExit) {
       if (exitCode === 137) {
         tryEmitIndexEvent("codesearch.index.memory_exceeded", {
           indexerId: input.indexerId,
