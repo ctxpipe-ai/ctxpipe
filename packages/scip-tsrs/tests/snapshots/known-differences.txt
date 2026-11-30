@@ -8,6 +8,16 @@
 # in ADR-077, decision 3 (1 to 7). A difference with no class is a bug, not
 # an entry. A comment above each group gives the cause.
 
+# `packages/b/tsconfig.json` maps `@example/a` with `paths` relative to
+# `"baseUrl": "./src"`. TypeScript 7 removed `baseUrl`, so tsrs resolves the
+# path relative to the config, where there is no file. The import of `a` then
+# has no target.
+6 npm-workspaces/packages/b/src/b.ts -//       ^ reference @example/a 1.0.0 src/`a.ts`/a().
+6 npm-workspaces/packages/b/src/b.ts -//                ^^^^^^^^^^^^ reference @example/a 1.0.0 src/`a.ts`/
+6 npm-workspaces/packages/b/src/b.ts +//       ^ reference local 0
+6 npm-workspaces/packages/b/src/b.ts -//       ^ reference @example/a 1.0.0 src/`a.ts`/a().
+6 npm-workspaces/packages/b/src/b.ts +//       ^ reference local 0
+
 # TypeScript 7 writes the JSDoc text of `{@link bar}` without the space that
 # TypeScript 6 adds before the closing brace (class 5, checker answers).
 5 diagnostics/index.ts -//> sure to reference {@link bar } for some reason

@@ -1,7 +1,5 @@
 import {
-  acknowledgeSurfaced,
   extractWorkspaceCwd,
-  formatStopHookOutput,
   markDismissed,
   markPromoted,
   observeCapture,
@@ -36,39 +34,6 @@ function writeStdoutJson(payload: unknown): Promise<void> {
   })
 }
 
-async function writeStopStdout(
-  host: CaptureHost,
-  cwd: string | undefined,
-  payload: Record<string, unknown>,
-): Promise<void> {
-  let delivered = false
-  try {
-    const result = summarizeCapture({ cwd, host })
-    const output = formatStopHookOutput(host, result, payload)
-    await writeStdoutJson(output)
-    delivered = true
-    // Only after confirmed delivery, and only when the host received the text.
-    if (
-      Object.keys(output).length > 0 &&
-      (result.surfacedIds.length > 0 || result.uncommittedKey)
-    ) {
-      acknowledgeSurfaced(result.surfacedIds, {
-        cwd,
-        uncommittedKey: result.uncommittedKey,
-      })
-    }
-  } catch {
-    // Never emit a second JSON document after a successful write (hosts parse one object).
-    if (!delivered) {
-      try {
-        await writeStdoutJson({})
-      } catch {
-        // fail-open
-      }
-    }
-  }
-}
-
 /** Read stdin JSON only when piped; interactive TTY must not hang waiting for EOF. */
 async function readOptionalStdinJson(): Promise<Record<string, unknown>> {
   if (process.stdin.isTTY) return {}
@@ -101,42 +66,35 @@ export async function runMemoryCaptureObserve(opts: {
   process.exitCode = 0
 }
 
+/** Print the open candidates for a review on request. */
 export async function runMemoryCaptureSummary(): Promise<void> {
-  const payload = await readOptionalStdinJson()
-  const cwd = extractWorkspaceCwd(payload)
-  // Manual/summary fallback uses Cursor followup shape unless a host is implied.
-  await writeStopStdout("cursor", cwd, payload)
+  process.stdout.write(`${summarizeCapture().message}\n`)
   process.exitCode = 0
 }
 
-/** Single Stop handler: observe stdin payload then summarize (serialized). */
+/**
+ * Stop handler: observe the payload, then print `{}` so that the turn ends.
+ * It never continues the turn (ADR-024); the inbox is reviewed on request.
+ */
 export async function runMemoryCaptureFinalize(opts: {
   host: string
   event: string
 }): Promise<void> {
   // Hooks always pipe JSON; still tolerate empty/TTY for local debugging.
   const payload = await readOptionalStdinJson()
-  const host = hostFor(opts.host, payload)
-  if (!host) {
-    try {
-      await writeStdoutJson({})
-    } catch {
-      // fail-open
+  try {
+    const host = hostFor(opts.host, payload)
+    if (host) {
+      observeCapture({ host, eventType: opts.event || "Stop", payload })
     }
-    process.exitCode = 0
-    return
+  } catch {
+    // fail-open: never break the host agent session
   }
   try {
-    observeCapture({
-      host,
-      eventType: opts.event || "Stop",
-      payload,
-    })
+    await writeStdoutJson({})
   } catch {
-    // fail-open: still attempt summary so prior candidates can surface
+    // fail-open
   }
-  const cwd = extractWorkspaceCwd(payload)
-  await writeStopStdout(host, cwd, payload)
   process.exitCode = 0
 }
 

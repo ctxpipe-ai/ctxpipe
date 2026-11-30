@@ -27,4 +27,5 @@ that names its source file.
 
 The snapshot tests also contain files of two DefinitelyTyped packages
 (@types/node and @types/react, MIT). Each one keeps its LICENSE file in
-tests/snapshots/node_modules/.
+tests/snapshots/node_modules/. They also contain the tsconfig.json of
+@sourcegraph/tsconfig 4.0.1 (MIT).

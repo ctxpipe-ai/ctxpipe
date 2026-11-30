@@ -82,10 +82,9 @@ fn make_index() -> Index {
     .unwrap();
     let output = project.join("index.scip");
     let run = Command::new(env!("CARGO_BIN_EXE_scip-tsrs"))
-        .args(["index", "--tsconfig", "tsconfig.json", "--output"])
+        .args(["index", "--output"])
         .arg(&output)
-        .arg("--cwd")
-        .arg(&project)
+        .current_dir(&project)
         .output()
         .unwrap();
     assert!(

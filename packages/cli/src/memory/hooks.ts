@@ -17,7 +17,7 @@ import { AI_MEMORY_RULE_BODY } from "./seed.js"
 
 const OBSERVE = (host: string, event: string) =>
   `npx -y ctxpipe memory capture observe --host ${host} --event ${event}`
-/** Observe then summarize in one process (hosts that run Stop handlers in parallel). */
+/** Stop hook: observe the last assistant message; it never continues the turn. */
 const FINALIZE = (host: string, event: string) =>
   `npx -y ctxpipe memory capture finalize --host ${host} --event ${event}`
 
@@ -25,7 +25,7 @@ const CURSOR_HOOKS = {
   beforeSubmitPrompt: [{ command: OBSERVE("cursor", "beforeSubmitPrompt") }],
   // afterFileEdit / postToolUse mint tool dumps (MCP schemas, grep, test edits).
   // Cursor capture is prompt + Stop only; those events are stripped on merge.
-  stop: [{ command: FINALIZE("cursor", "stop"), loop_limit: 1 }],
+  stop: [{ command: FINALIZE("cursor", "stop") }],
 }
 
 const CLAUDE_HOOK_BLOCK = {
@@ -39,7 +39,7 @@ const CLAUDE_HOOK_BLOCK = {
       ],
     },
   ],
-  // Stop carries last_assistant_message; one sync finalize (observe + summary).
+  // Stop carries last_assistant_message; finalize observes it and ends the turn.
   // PostToolUse classified tool dumps as lessons — same Cursor hole. Prompt + Stop only.
   Stop: [
     {
@@ -64,24 +64,18 @@ const VSCODE_HOOKS = {
 }
 
 /**
- * OpenCode has no Stop hook: after the turn ends (`session.idle`) the plugin
- * posts the follow-up as a new message, as Cursor does with followup_message.
- * Observe is not awaited so npx start-up never delays a prompt.
+ * OpenCode: observe each user prompt. Observe is not awaited so npx start-up
+ * never delays a prompt. Nothing runs at the end of a turn (ADR-024).
  */
 export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`npx ctxpipe memory init\`; edits are overwritten.
-export const CtxpipeMemory = async ({ client, $, directory }) => {
-  const capture = async (command, event, payload) => {
+export const CtxpipeMemory = async ({ $, directory }) => {
+  const observe = (payload) => {
     const input = new Response(JSON.stringify({ cwd: directory, ...payload }))
-    const out = await $\`npx -y ctxpipe memory capture \${command} --host opencode --event \${event} < \${input}\`
+    return $\`npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit < \${input}\`
       .cwd(directory)
       .quiet()
       .nothrow()
       .text()
-    try {
-      return JSON.parse(out)
-    } catch {
-      return {}
-    }
   }
 
   return {
@@ -91,19 +85,7 @@ export const CtxpipeMemory = async ({ client, $, directory }) => {
         .map((part) => part.text)
         .join("\\n")
       if (!prompt.trim()) return
-      capture("observe", "UserPromptSubmit", { prompt, session_id: input.sessionID }).catch(() => {})
-    },
-    event: async ({ event }) => {
-      if (event.type !== "session.idle") return
-      const sessionID = event.properties?.sessionID
-      if (!sessionID) return
-      const out = await capture("finalize", "Stop", { session_id: sessionID })
-      const text = typeof out.followup_message === "string" ? out.followup_message.trim() : ""
-      if (!text) return
-      await client.session.prompt({
-        path: { id: sessionID },
-        body: { parts: [{ type: "text", text }] },
-      })
+      observe({ prompt, session_id: input.sessionID }).catch(() => {})
     },
   }
 }
@@ -126,17 +108,18 @@ JSON payload that includes \`cwd\` **and** fact-bearing text (\`prompt\`,
 
 \`\`\`bash
 printf '%s' '{"cwd":".","prompt":"We decided the billing service runs on port 4000"}' \\
-  | npx -y ctxpipe memory capture observe --host ${host} --event PostToolUse
+  | npx -y ctxpipe memory capture observe --host ${host} --event UserPromptSubmit
 printf '%s' '{"cwd":".","last_assistant_message":"Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth."}' \\
   | npx -y ctxpipe memory capture finalize --host ${host} --event Stop
 \`\`\`
 
-When candidates surface, write durable Markdown, update the matching \`index.md\`, then:
+To review the candidates on request, list them, write durable Markdown for a lasting
+rule, update the matching \`index.md\`, then close each id:
 
 \`\`\`bash
+npx -y ctxpipe memory capture summary
 npx -y ctxpipe memory capture promote <candidateId>
 # or: npx -y ctxpipe memory capture dismiss <candidateId>
-npx -y ctxpipe memory capture summary
 \`\`\`
 
 Commit \`.ai/memory/\` changes with the work they came from, on that work's branch, and
@@ -154,11 +137,6 @@ function codexHooksToml(): string {
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "${OBSERVE("codex", "UserPromptSubmit")}"
-
-[[hooks.PostToolUse]]
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "${OBSERVE("codex", "PostToolUse")}"
 
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
