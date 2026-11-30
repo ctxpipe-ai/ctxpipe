@@ -1,0 +1,179 @@
+import assert from "node:assert/strict"
+import { execFileSync } from "node:child_process"
+import { createHash } from "node:crypto"
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs"
+import { tmpdir } from "node:os"
+import { dirname, join } from "node:path"
+import { after, afterEach, before, test } from "node:test"
+
+import { http, HttpResponse } from "msw"
+import { setupServer } from "msw/node"
+
+import { check } from "../ci/check-cargo-lock-age.mjs"
+
+// crates.io is an outside service: msw answers its HTTP calls. An unhandled
+// request fails the test, so a test also proves which crates the check asks
+// for.
+const server = setupServer()
+before(() => server.listen({ onUnhandledFrame: "error" }))
+afterEach(() => server.resetHandlers())
+after(() => server.close())
+
+const now = Date.parse("2026-12-01T00:00:00Z")
+const daysAgo = (days) => new Date(now - days * 86_400_000).toISOString()
+const registry = "registry+https://github.com/rust-lang/crates.io-index"
+
+function git(dir, ...args) {
+  return execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim()
+}
+
+/** A repository with one Rust package. `commit` writes files and commits. */
+function repository() {
+  const dir = mkdtempSync(join(tmpdir(), "ctxpipe-cargo-lock-age-"))
+  git(dir, "init", "--quiet", "--initial-branch=main")
+  git(dir, "config", "user.email", "ci@example.test")
+  git(dir, "config", "user.name", "CI")
+  const commit = (files) => {
+    for (const [path, content] of Object.entries(files)) {
+      mkdirSync(dirname(join(dir, path)), { recursive: true })
+      writeFileSync(join(dir, path), content)
+    }
+    git(dir, "add", "--all")
+    git(dir, "commit", "--quiet", "-m", "change")
+    return git(dir, "rev-parse", "HEAD")
+  }
+  return { dir, commit }
+}
+
+/** A .crate archive with these files, and its SHA-256. */
+function crateArchive(name, version, files) {
+  const work = mkdtempSync(join(tmpdir(), "ctxpipe-crate-"))
+  const folder = `${name}-${version}`
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(work, folder, path)), { recursive: true })
+    writeFileSync(join(work, folder, path), content)
+  }
+  execFileSync("tar", ["-czf", "crate.crate", folder], {
+    cwd: work,
+    // No AppleDouble files from the macOS tar.
+    env: { ...process.env, COPYFILE_DISABLE: "1" },
+  })
+  const bytes = readFileSync(join(work, "crate.crate"))
+  rmSync(work, { recursive: true })
+  return { bytes, sha: createHash("sha256").update(bytes).digest("hex") }
+}
+
+/** crates.io serves the crate, published `age` days ago. Returns its lock entry. */
+function onCratesIo(name, version, age, files = {}) {
+  const { bytes, sha } = crateArchive(name, version, {
+    "Cargo.toml": `[package]\nname = "${name}"\nversion = "${version}"\n`,
+    "src/lib.rs": "",
+    ...files,
+  })
+  const api = `https://crates.io/api/v1/crates/${name}/${version}`
+  server.use(
+    http.get(api, () =>
+      HttpResponse.json({ version: { crate: name, num: version, created_at: daysAgo(age) } }),
+    ),
+    http.get(`${api}/download`, () => new HttpResponse(bytes)),
+  )
+  return lockEntry(name, version, registry, sha)
+}
+
+function lockEntry(name, version, source, checksum) {
+  return [
+    "[[package]]",
+    `name = "${name}"`,
+    `version = "${version}"`,
+    ...(source ? [`source = "${source}"`] : []),
+    ...(checksum ? [`checksum = "${checksum}"`] : []),
+  ].join("\n")
+}
+
+const lock = (...entries) =>
+  ["version = 4", lockEntry("tool", "0.1.0"), ...entries].join("\n\n") + "\n"
+const manifest = '[package]\nname = "tool"\nversion = "0.1.0"\n\n[dependencies]\n'
+
+test("a lockfile without a change makes no request", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(lockEntry("young", "1.0.0", registry, "00")),
+  })
+  const result = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(result, { problems: [], buildTime: [] })
+})
+
+test("an added crate passes at 7 days, and the check lists the code that runs at build time", async () => {
+  const { dir, commit } = repository()
+  const kept = lockEntry("kept", "1.0.0", registry, "00")
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(kept),
+  })
+  commit({
+    "packages/tool/Cargo.lock": lock(
+      kept,
+      onCratesIo("plain", "1.0.0", 30),
+      onCratesIo("with-build", "2.1.0", 7, { "build.rs": "fn main() {}\n" }),
+      onCratesIo("derive", "1.0.0", 400, {
+        "Cargo.toml": '[package]\nname = "derive"\nversion = "1.0.0"\n\n[lib]\nproc-macro = true\n',
+      }),
+    ),
+  })
+  const result = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(result, {
+    problems: [],
+    buildTime: [
+      "packages/tool/Cargo.lock: with-build@2.1.0 (build script)",
+      "packages/tool/Cargo.lock: derive@1.0.0 (procedural macro)",
+    ],
+  })
+})
+
+test("an added crate younger than 7 days fails", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({ "packages/tool/Cargo.lock": lock(onCratesIo("young", "0.2.0", 2)) })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.equal(problems.length, 1)
+  assert.match(problems[0], /^packages\/tool\/Cargo\.lock: young@0\.2\.0 was published on .*, 2\.0 days ago/)
+})
+
+test("a download that does not match the lockfile checksum fails", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  const entry = onCratesIo("swapped", "1.0.0", 30).replace(/checksum = "\w+"/, `checksum = "${"0".repeat(64)}"`)
+  commit({ "packages/tool/Cargo.lock": lock(entry) })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.equal(problems.length, 1)
+  assert.match(problems[0], /swapped@1\.0\.0 has the SHA-256 \w+, not the checksum of the lockfile/)
+})
+
+test("a source that is not crates.io and a path dependency outside the package fail", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({
+    "packages/tool/Cargo.toml": `${manifest}inside = { path = "crates/inside" }\noutside = { path = "../other" }\n\n[[bin]]\nname = "tool"\npath = "src/main.rs"\n`,
+    "packages/tool/Cargo.lock": lock(
+      lockEntry("inside", "0.1.0"),
+      lockEntry("from-git", "0.3.0", "git+https://example.test/from-git?rev=abc#abc"),
+      lockEntry("other-registry", "1.0.0", "sparse+https://registry.example.test/"),
+    ),
+  })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [
+    'packages/tool/Cargo.toml: the path dependency "../other" is outside packages/tool',
+    "packages/tool/Cargo.lock: from-git@0.3.0 comes from git+https://example.test/from-git?rev=abc#abc, not from crates.io, so it has no publish date",
+    "packages/tool/Cargo.lock: other-registry@1.0.0 comes from sparse+https://registry.example.test/, not from crates.io, so it has no publish date",
+  ])
+})

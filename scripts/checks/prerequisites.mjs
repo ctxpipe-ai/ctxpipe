@@ -1,5 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { existsSync, readdirSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
@@ -49,7 +49,12 @@ const pull = (args, fix) => {
         `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1]} ms.\n`,
       )
       // A synchronous wait: the prerequisites that pull are synchronous.
-      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
+      Atomics.wait(
+        new Int32Array(new SharedArrayBuffer(4)),
+        0,
+        0,
+        waits[tries - 1],
+      )
     }
 }
 const quiet = (command, args, fix, env = process.env) => {
@@ -119,6 +124,60 @@ export const prerequisites = {
   },
   docker: {
     prepare: () => quiet("docker", ["info"], "Start Docker."),
+  },
+  // The Rust of each Cargo package under packages/ (the cargo checks,
+  // ADR-077): the pin of its rust-toolchain.toml with rustfmt and clippy. It
+  // installs nothing.
+  cargo: {
+    prepare: () => {
+      const installed = quiet(
+        "rustup",
+        ["toolchain", "list"],
+        "Install rustup (rustup.rs).",
+      )
+      for (const name of readdirSync(join(root, "packages"))) {
+        const file = join(root, "packages", name, "rust-toolchain.toml")
+        if (!existsSync(file)) continue
+        const channel = declared(
+          `packages/${name}/rust-toolchain.toml`,
+          /channel = "([^"]+)"/,
+        )
+        const install = `Run: rustup toolchain install ${channel} --component rustfmt,clippy`
+        if (
+          !installed.split("\n").some((line) => line.startsWith(`${channel}-`))
+        )
+          throw new Error(
+            `Rust ${channel} (packages/${name}) is not installed. ${install}`,
+          )
+        const components = quiet(
+          "rustup",
+          ["component", "list", "--installed", "--toolchain", channel],
+          install,
+        )
+        for (const component of ["rustfmt", "clippy"])
+          if (
+            !components
+              .split("\n")
+              .some((line) => line.startsWith(`${component}-`))
+          )
+            throw new Error(`Rust ${channel} has no ${component}. ${install}`)
+      }
+    },
+  },
+  // The scip command-line tool that the snapshot tests of scip-tsrs run
+  // (`scip lint`), at the version of packages/scip-tsrs/scip-cli.txt.
+  "scip-cli": {
+    prepare: () => {
+      const wanted = declared(
+        "packages/scip-tsrs/scip-cli.txt",
+        /\/releases\/download\/(v[^/]+)\//,
+      )
+      const install =
+        "Run: packages/scip-tsrs/scripts/install-scip.sh <a directory on PATH>, for example ~/.local/bin."
+      const found = quiet("scip", ["--version"], install)
+      if (found !== `scip version ${wanted}`)
+        throw new Error(`${found} is not the pinned scip ${wanted}. ${install}`)
+    },
   },
   // The smoke check of OrgBench: a verdict of the smoke tier for the tool
   // surface of the checkout, or a host that can run the tier (evals.mjs).
