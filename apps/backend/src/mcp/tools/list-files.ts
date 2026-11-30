@@ -181,7 +181,7 @@ export const listFilesTool = defineMcpReadTool({
       .max(512)
       .optional()
       .describe(
-        "Only files whose path below path matches this glob, such as **/*.md. With glob, folders are not listed.",
+        "Only files whose path below path matches this glob, such as **/*.md, at any depth: depth does not apply. With glob, folders are not listed.",
       ),
     limit: z.number().int().min(1).max(500).optional().describe("Default 200."),
     cursor: z
@@ -221,7 +221,7 @@ export const listFilesTool = defineMcpReadTool({
       .boolean()
       .optional()
       .describe(
-        "The folder has more entries than one listing holds, an entry was cut, or with glob, files may lie deeper than depth.",
+        "The folder has more entries than one listing holds, or an entry was cut.",
       ),
     cursor: z.string().optional(),
     notices: knowledgeNoticesSchema,
@@ -271,7 +271,8 @@ export const listFilesTool = defineMcpReadTool({
             })
           : await listUnitRows(org.id, workspace.id, folder),
         folder,
-        input.depth,
+        // A glob matches at any depth.
+        input.glob ? Number.POSITIVE_INFINITY : input.depth,
       )
     } else {
       const repository = await requireLinkedRepository(
@@ -288,10 +289,11 @@ export const listFilesTool = defineMcpReadTool({
           repositoryId: repository.repositoryId,
           orgId: org.id,
           sha: repository.sha,
+          // A glob matches at any depth, so it goes to codesearch as it is.
           request: {
-            pattern: depthPattern(input.depth),
+            pattern: input.glob ?? depthPattern(input.depth),
             path: folder,
-            onlyFiles: false,
+            onlyFiles: input.glob !== undefined,
             dot: true,
             limit: GLOB_LIMIT,
           },
@@ -320,22 +322,14 @@ export const listFilesTool = defineMcpReadTool({
         )
       }
     }
-    if (entries.length === 0 && folder !== "")
+    // Codesearch gives 404 for a missing folder. A glob that matches no file
+    // of a folder that exists gives no entries.
+    const globbedCheckout = input.repository !== undefined && input.glob
+    if (entries.length === 0 && folder !== "" && !globbedCheckout)
       throw withNotices(folderNotFound(folder, input.repository), notices)
     if (input.glob) {
       const match = new RegExp(pathGlobRegex(input.glob))
       const prefix = folder ? `${folder}/` : ""
-      // A folder at the last level may hold files that the depth hides. Show
-      // the miss with `truncated`.
-      if (
-        entries.some(
-          (entry) =>
-            entry.type === "dir" &&
-            entry.path.slice(prefix.length).split("/").length >= input.depth,
-        )
-      ) {
-        listTruncated = true
-      }
       entries = entries.filter(
         (entry) =>
           entry.type === "file" && match.test(entry.path.slice(prefix.length)),
