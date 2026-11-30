@@ -35,6 +35,7 @@
     "test:memory-live": "CTXPIPE_MEMORY_LIVE_EVAL=1 vitest run test/memory/evals"
   },
   "dependencies": {
+    "@aws-sdk/client-route-53": "^3.1175.0",
     "@clack/prompts": "^1.0.1",
     "@napi-rs/keyring": "^2.0.0",
     "chalk": "^6.0.1",
@@ -42,6 +43,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "msw": "^3.0.7",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },
