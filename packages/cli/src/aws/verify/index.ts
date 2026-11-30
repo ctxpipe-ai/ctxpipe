@@ -83,21 +83,18 @@ export async function runVerify(
     progress(`Running the target checks against ${origin}`)
     targets = await runTargetChecks({ baseUrl: origin, apiKey })
   } else {
-    // The ids of the target checks of `ctxpipe/checks`.
+    // The target checks of `ctxpipe/checks` need the origin. A complete stack
+    // with no origin is no working deploy.
     targets = [
-      "target.status",
-      "target.ui",
-      "target.oauth_metadata",
-      "target.oauth_server",
-      "target.mcp_challenge",
-      "target.openapi",
-      "target.mcp_read",
-    ].map((id) =>
-      skip(
-        id,
-        stack ? "The stack has no output AppUrl." : "Needs stack.status.",
-      ),
-    )
+      stack
+        ? {
+            id: "target",
+            status: "fail",
+            detail:
+              "The stack has no output AppUrl, so the target checks cannot run.",
+          }
+        : skip("target", "Needs stack.status."),
+    ]
   }
 
   const checks = [caller, stackResult, ...resources, ...targets]

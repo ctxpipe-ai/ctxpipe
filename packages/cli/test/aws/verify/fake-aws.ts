@@ -29,7 +29,6 @@ interface Instance {
 }
 
 interface Host {
-  desired: number
   instances: Instance[]
   /** The address at the Cloud Map name of the host; none: it never registered. */
   registered?: string
@@ -81,7 +80,6 @@ export function deployedWorld(): World {
     })),
     denied: [],
     sandbox: {
-      desired: 1,
       instances: [
         {
           id: "i-0sandbox",
@@ -93,7 +91,6 @@ export function deployedWorld(): World {
       registered: "10.0.1.10",
     },
     knowledge: {
-      desired: 1,
       instances: [
         {
           id: "i-0knowledge",
@@ -274,7 +271,7 @@ export function awsHandlers(world: World) {
         `<DescribeAutoScalingGroupsResponse xmlns="http://autoscaling.amazonaws.com/doc/2011-01-01/"><DescribeAutoScalingGroupsResult><AutoScalingGroups>${
           group
             ? member(
-                `<AutoScalingGroupName>${name}</AutoScalingGroupName><MinSize>1</MinSize><MaxSize>1</MaxSize><DesiredCapacity>${group.desired}</DesiredCapacity><Instances>${group.instances
+                `<AutoScalingGroupName>${name}</AutoScalingGroupName><MinSize>1</MinSize><MaxSize>1</MaxSize><DesiredCapacity>1</DesiredCapacity><Instances>${group.instances
                   .map((i) =>
                     member(
                       `<InstanceId>${i.id}</InstanceId><InstanceType>t4g.large</InstanceType><AvailabilityZone>us-east-1a</AvailabilityZone><LifecycleState>${i.state}</LifecycleState><HealthStatus>${i.health}</HealthStatus><ProtectedFromScaleIn>false</ProtectedFromScaleIn>`,

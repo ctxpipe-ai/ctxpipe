@@ -214,11 +214,36 @@ describe("ctxpipe aws verify", () => {
     const output = await verify()
     expect(output.checks.find((c) => c.id === "stack.status")).toMatchObject({
       status: "fail",
-      fix: { command: `cd ${appDir} && npx ctxpipe@latest aws deploy --yes` },
+      fix: { command: `npx ctxpipe@latest aws deploy --yes --dir ${appDir}` },
     })
-    expect(
-      output.checks.filter((c) => c.status === "skip").map((c) => c.id),
-    ).toContain("target.status")
+    expect(output.checks.find((c) => c.id === "target")).toMatchObject({
+      status: "skip",
+    })
+    expect(exitCodeOf(output.checks)).toBe(1)
+    expect(output.nextSteps).toBeUndefined()
+
+    // The app folder deploys another stack than the one of this run.
+    const other = await check("stack.status", {
+      dir: appDir,
+      stackName: "Other",
+    })
+    expect(other.status).toBe("fail")
+    expect(other.fix?.command).toBeUndefined()
+    expect(other.fix?.say).toMatch(/--stack-name, --region and --profile/)
+  })
+
+  it("fails when a complete stack has no origin for the target checks", async () => {
+    world.stack = {
+      status: "CREATE_COMPLETE",
+      outputs: {
+        [SANDBOX_OUTPUT]: "Ctxpipe-CtxPipeSandboxHostAutoScalingGroup-Def456",
+      },
+    }
+    const output = await verify()
+    expect(output.checks.find((c) => c.id === "target")).toMatchObject({
+      status: "fail",
+      detail: expect.stringMatching(/no output AppUrl/),
+    })
     expect(exitCodeOf(output.checks)).toBe(1)
     expect(output.nextSteps).toBeUndefined()
   })

@@ -23,6 +23,7 @@ import {
 } from "@aws-sdk/client-ssm"
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
 
+import { readAppConfig } from "../app-config.js"
 import { noCredentials } from "../doctor/checks/account.js"
 import {
   awsCommand,
@@ -58,9 +59,7 @@ export async function checkCaller(
  */
 export function stackOutput(stack: Stack, name: string): string | undefined {
   const key = new RegExp(`^[A-Za-z0-9]*Outputs${name}[0-9A-F]{8}$`)
-  return stack.Outputs?.find(
-    (o) => o.OutputKey === name || key.test(o.OutputKey ?? ""),
-  )?.OutputValue
+  return stack.Outputs?.find((o) => key.test(o.OutputKey ?? ""))?.OutputValue
 }
 
 /** The stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`. Gives the stack when it is. */
@@ -70,6 +69,11 @@ export async function checkStack(
   const { stackName, region, profile, app } = context.settings
   const stack = await describeStack(context)
   const status = stack?.StackStatus
+  const file = app && readAppConfig(app.dir)
+  const deploys =
+    file?.stackName === stackName && file.region === region
+      ? app?.dir
+      : undefined
   if (!stack || !status)
     return {
       result: {
@@ -77,9 +81,20 @@ export async function checkStack(
         status: "fail",
         detail: `No stack ${stackName} in ${region}${profile ? ` for the profile ${profile}` : ""}.`,
         fix: {
-          ...(app
+          // `aws deploy` deploys the stack of the app folder, so it fits only
+          // when that is the stack and the region of this run.
+          ...(deploys
             ? {
-                command: `cd ${shellCommand(app.dir)} && npx ctxpipe@latest aws deploy --yes`,
+                command: shellCommand(
+                  "npx",
+                  "ctxpipe@latest",
+                  "aws",
+                  "deploy",
+                  "--yes",
+                  "--dir",
+                  deploys,
+                  ...(profile ? ["--profile", profile] : []),
+                ),
               }
             : {}),
           say: `There is no ctxpipe stack ${stackName} in ${region}. Give the --stack-name, --region and --profile of the deploy, or deploy it with \`npx ctxpipe@latest aws deploy --yes\` in the app folder.`,
@@ -199,7 +214,9 @@ export async function checkServices(
  * The two EC2 hosts of the construct. Each host registers its private IP at
  * its Cloud Map name only after its own readiness probe (Docker over TLS for
  * the sandbox host, the ClickHouse answer for the knowledge store), with a
- * fixed instance id (`DISCOVERY_INSTANCE_ID` in the construct).
+ * fixed instance id: keep `instanceId` equal to `DISCOVERY_INSTANCE_ID` of
+ * `sandbox-host-construct.ts` and `knowledge-store-construct.ts` in
+ * packages/aws-cdk.
  */
 const hosts = {
   "sandbox.host": {
