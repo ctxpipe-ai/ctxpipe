@@ -2,6 +2,7 @@ import { z } from "zod"
 
 import {
   loadOrgRepositoryHandles,
+  loadWorkspaceHandles,
   resolveCallWorkspace,
 } from "../framework/call-workspace.js"
 import { decodeCursor } from "../framework/cursor.js"
@@ -42,7 +43,7 @@ export const findSymbolTool = defineMcpReadTool({
       .max(100)
       .optional()
       .describe(
-        "Repository handles (owner/name, or the name alone when one linked repository has it) or git URLs to search. Omit it to use every linked repository in scope.",
+        "Repository handles (owner/name, or the name alone when one repository of the Workspace has it) or git URLs to search. Omit it to use every linked repository in scope.",
       ),
     excludeRepositories: excludeRepositoriesSchema,
     symbol: z
@@ -127,7 +128,11 @@ export const findSymbolTool = defineMcpReadTool({
     let filePath = input.filePath
     let repositories = input.repositories
     if (filePath) {
-      const ref = parseRef(filePath, await loadOrgRepositoryHandles(org))
+      // A name alone resolves only among the links of the Workspace.
+      const { handles, linked } = workspace
+        ? await loadWorkspaceHandles(org, workspace.id)
+        : { handles: await loadOrgRepositoryHandles(org), linked: undefined }
+      const ref = parseRef(filePath, handles, linked)
       filePath = ref.path
       if (ref.kind === "file" && !repositories?.length) {
         repositories = [ref.handle]

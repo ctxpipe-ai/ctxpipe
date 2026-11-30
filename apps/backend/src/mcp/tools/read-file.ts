@@ -81,7 +81,7 @@ function frontMatterOf(unit: {
   kind: string | null
   title: string | null
   source: string | null
-  state?: string | null
+  state: string | null
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
@@ -149,7 +149,7 @@ async function readPlaneUnitFile(
       kind: unit.kind ?? null,
       title: unit.title,
       source: unit.source,
-      state: unit.state,
+      state: unit.state ?? null,
       ...times,
       claims: unit.claims,
     }),

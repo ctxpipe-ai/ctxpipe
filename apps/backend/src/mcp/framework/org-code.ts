@@ -117,7 +117,6 @@ export async function resolveCodeScope(
   },
 ): Promise<CodeScope> {
   const handles = RepositoryHandles.from(await listOrgRepositoryUrls(org))
-  const exclusion = handles.exclusion(input.excludeRepositories)
   const inWorkspace = input.workspaceId
     ? new Set(
         RepositoryHandles.from(
@@ -127,6 +126,10 @@ export async function resolveCodeScope(
           .map((repository) => handles.resolve(repository.url).handle),
       )
     : null
+  const exclusion = handles.exclusion(
+    input.excludeRepositories,
+    inWorkspace ?? undefined,
+  )
   const wanted = input.repositories?.length
     ? input.repositories.map((name) => {
         const { handle } = handles.resolve(name, inWorkspace ?? undefined)
@@ -253,8 +256,8 @@ type CodeFileMatches = {
 /**
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
  * and `limit` counts files. `literal` and `regex` send the text as one
- * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob` adds a `file:` atom and `caseSensitive` a
- * `case:` atom. A rejected query is `invalid_argument`, with no literal
+ * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob`
+ * adds a `file:` atom and `caseSensitive` a `case:` atom. A rejected query is `invalid_argument`, with no literal
  * retry. A failed request is a retryable `internal` error: Zoekt answers for
  * all repositories at once, so no single repository is at fault.
  */

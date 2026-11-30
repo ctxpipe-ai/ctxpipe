@@ -132,7 +132,7 @@ export const listFilesTool = defineMcpReadTool({
       .max(512)
       .optional()
       .describe(
-        "Linked repository handle (owner/name, or the name alone when one linked repository has it) or git URL. Omit for the Workspace repository.",
+        "Linked repository handle (owner/name, or the name alone when one repository of the Workspace has it) or git URL. Omit for the Workspace repository.",
       ),
     path: z
       .string()
@@ -288,10 +288,13 @@ export const listFilesTool = defineMcpReadTool({
     }
     // Codesearch gives 404 for a missing folder. A glob that matches no file
     // of a folder that exists gives no entries.
-    const globbedCheckout = input.repository !== undefined && input.glob
-    if (entries.length === 0 && folder !== "" && !globbedCheckout)
+    const repositoryGlob =
+      input.repository !== undefined && input.glob !== undefined
+    if (entries.length === 0 && folder !== "" && !repositoryGlob)
       throw withNotices(folderNotFound(folder, input.repository), notices)
-    if (input.glob) {
+    // Codesearch applies the glob of a repository listing itself. Only the
+    // Workspace listing is filtered here, so each listing has one matcher.
+    if (input.glob && input.repository === undefined) {
       const match = new RegExp(pathGlobRegex(input.glob))
       const prefix = folder ? `${folder}/` : ""
       entries = entries.filter(

@@ -949,7 +949,7 @@ it("resolves search refs with the shared file resolver and refuses unknown scope
   })
 })
 
-it("takes a repository by its name alone when one linked repository has that name", async () => {
+it("takes a repository by its name alone when one repository that the Workspace links has that name", async () => {
   requests = []
   server.use(
     http.post("http://codesearch.test/search", async ({ request }) => {
@@ -981,7 +981,7 @@ it("takes a repository by its name alone when one linked repository has that nam
   for (const name of ["alpha", "Alpha"]) {
     const result = await callTool({
       name: "search_code",
-      arguments: { ...args, repositories: [name] },
+      arguments: { ...args, workspace: "payments", repositories: [name] },
     })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toMatchObject({
@@ -993,34 +993,48 @@ it("takes a repository by its name alone when one linked repository has that nam
     expect(requests.at(-1)).toMatchObject({ RepoIDs: [zoektRepoId] })
   }
 
-  // Two linked repositories with the name: the call does not guess.
-  const otherWorkspaceId = generateObjectId("ws")
+  // With no Workspace, a name alone names no repository: there is no
+  // org-level resolution.
+  const orgLevel = await callTool({
+    name: "search_code",
+    arguments: { ...args, repositories: ["alpha"] },
+  })
+  expect(orgLevel._meta?.["ai.ctxpipe/error"]).toMatchObject({
+    code: "repository_not_found",
+  })
+
+  // Another Workspace links other/alpha: the name still resolves among the
+  // links of the payments Workspace. A Workspace that links both gives
+  // ambiguous_repository; the call does not guess.
+  const otherId = generateObjectId("ws")
+  const bothId = generateObjectId("ws")
   await withOrgDbContext(seed.orgId, async (db) => {
-    await db.insert(workspaces).values({
-      id: otherWorkspaceId,
-      orgId: seed.orgId,
-      slug: "other",
-      displayName: "Other",
-      workspaceRepositoryUrl: `/tmp/${otherWorkspaceId}`,
-    })
-    await insertLinkedRepositoryRows(db, {
-      id: generateObjectId("wlr"),
-      orgId: seed.orgId,
-      workspaceId: otherWorkspaceId,
-      gitUrl: "https://github.com/other/alpha.git",
-    })
+    await db.insert(workspaces).values(
+      [
+        { id: otherId, slug: "other" },
+        { id: bothId, slug: "both" },
+      ].map(({ id, slug }) => ({
+        id,
+        orgId: seed.orgId,
+        slug,
+        displayName: slug,
+        workspaceRepositoryUrl: `/tmp/${id}`,
+      })),
+    )
+    await insertLinkedRepositoryRows(db, [
+      {
+        orgId: seed.orgId,
+        workspaceId: otherId,
+        gitUrl: "https://github.com/other/alpha.git",
+      },
+      ...["example", "other"].map((owner) => ({
+        orgId: seed.orgId,
+        workspaceId: bothId,
+        gitUrl: `https://github.com/${owner}/alpha.git`,
+      })),
+    ])
   })
   try {
-    const result = await callTool({
-      name: "search_code",
-      arguments: { ...args, repositories: ["alpha"] },
-    })
-    expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
-      code: "ambiguous_repository",
-      message: expect.stringMatching(/example\/alpha, other\/alpha/),
-    })
-    // With a Workspace, the name alone resolves only among the
-    // repositories that this Workspace links.
     const inWorkspace = await callTool({
       name: "search_code",
       arguments: { ...args, workspace: "payments", repositories: ["alpha"] },
@@ -1031,9 +1045,21 @@ it("takes a repository by its name alone when one linked repository has that nam
         { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
       ],
     })
+    for (const name of ["repositories", "excludeRepositories"]) {
+      const result = await callTool({
+        name: "search_code",
+        arguments: { ...args, workspace: "both", [name]: ["alpha"] },
+      })
+      expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
+        code: "ambiguous_repository",
+        message: expect.stringMatching(/example\/alpha, other\/alpha/),
+      })
+    }
   } finally {
     await withOrgDbContext(seed.orgId, async (db) => {
-      await db.delete(workspaces).where(eq(workspaces.id, otherWorkspaceId))
+      await db
+        .delete(workspaces)
+        .where(inArray(workspaces.id, [otherId, bothId]))
     })
   }
 })

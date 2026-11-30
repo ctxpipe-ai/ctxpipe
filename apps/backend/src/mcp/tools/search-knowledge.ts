@@ -327,20 +327,23 @@ export const searchKnowledgeTool = defineMcpReadTool({
       return []
     })
     const reader = planeKnowledgeReader({ heads })
+    const request = {
+      orgId: org.id,
+      workspaceIds: workspaces.map((w) => w.id),
+      query: input.query,
+      pathPrefix: input.pathPrefix,
+      updatedAfter: input.updatedAfter
+        ? new Date(input.updatedAfter)
+        : undefined,
+      limit: 50,
+    }
     const { hits, partialReason } =
       workspaces.length === 0
         ? { hits: [], partialReason: undefined }
         : await reader.search({
-            orgId: org.id,
-            workspaceIds: workspaces.map((w) => w.id),
-            query: input.query,
+            ...request,
             kinds: input.kinds,
-            pathPrefix: input.pathPrefix,
             sources: input.sources,
-            updatedAfter: input.updatedAfter
-              ? new Date(input.updatedAfter)
-              : undefined,
-            limit: 50,
           })
     // The query matches units, but the kinds or sources filter removed each
     // of them: say which values the units have.
@@ -350,29 +353,16 @@ export const searchKnowledgeTool = defineMcpReadTool({
       partialReason === undefined &&
       !input.cursor &&
       (input.kinds !== undefined || input.sources !== undefined)
-        ? await reader
-            .search({
-              orgId: org.id,
-              workspaceIds: workspaces.map((w) => w.id),
-              query: input.query,
-              pathPrefix: input.pathPrefix,
-              updatedAfter: input.updatedAfter
-                ? new Date(input.updatedAfter)
-                : undefined,
-              limit: 50,
-            })
-            .then(({ hits: found }) =>
-              found.length === 0
-                ? undefined
-                : {
-                    kinds: [
-                      ...new Set(found.flatMap((hit) => hit.kind ?? [])),
-                    ].sort(),
-                    sources: [
-                      ...new Set(found.map((hit) => hit.source)),
-                    ].sort(),
-                  },
-            )
+        ? await reader.search(request).then(({ hits: found }) =>
+            found.length === 0
+              ? undefined
+              : {
+                  kinds: [
+                    ...new Set(found.flatMap((hit) => hit.kind ?? [])),
+                  ].sort(),
+                  sources: [...new Set(found.map((hit) => hit.source))].sort(),
+                },
+          )
         : undefined
     const { cursor, ...parameters } = input
     const binding = {
