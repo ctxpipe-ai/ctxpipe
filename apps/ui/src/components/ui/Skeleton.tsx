@@ -165,6 +165,22 @@ export function Skeleton({
 }
 
 /**
+ * The bone of a house button. It has the box of the button and the hidden
+ * label (and icon) of the loaded button, so that the bone has the width of the
+ * button in any font.
+ */
+export function SkeletonButton(props: { label: string; icon?: ReactNode }) {
+  return (
+    // `inline-flex` replaces the `inline-block` of the bone: a bone class
+    // comes after `control` in the CSS.
+    <Skeleton className="control inline-flex shrink-0 rounded-md border-transparent text-sm *:invisible">
+      {props.icon}
+      <span>{props.label}</span>
+    </Skeleton>
+  )
+}
+
+/**
  * Wait text inside a skeleton (for example "Loading your files"). It follows
  * the same delay as the bones, so a fast load shows nothing.
  */

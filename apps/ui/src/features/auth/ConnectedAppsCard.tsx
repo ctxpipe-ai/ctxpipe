@@ -20,6 +20,7 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
 import {
   Skeleton,
+  SkeletonButton,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -151,14 +152,11 @@ export function ConnectedAppsCard() {
                   </div>
                   {/* The two buttons of a loaded row: Edit organizations, Revoke. */}
                   <div className="flex shrink-0 items-center gap-2">
-                    {/* The hidden labels give each bone the width of its button in any font. */}
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-transparent px-3.5 text-sm">
-                      <span className="invisible">Edit organizations</span>
-                    </Skeleton>
-                    <Skeleton className="box-border inline-flex h-9 shrink-0 items-center gap-2 rounded-md border border-transparent px-3.5 text-sm">
-                      <span className="invisible size-4" />
-                      <span className="invisible">Revoke</span>
-                    </Skeleton>
+                    <SkeletonButton label="Edit organizations" />
+                    <SkeletonButton
+                      label="Revoke"
+                      icon={<IconTrash aria-hidden />}
+                    />
                   </div>
                 </div>
               ))}
@@ -236,7 +234,7 @@ export function ConnectedAppsCard() {
                           setRevoking(app)
                         }}
                       >
-                        <IconTrash className="size-4" aria-hidden />
+                        <IconTrash aria-hidden />
                         Revoke
                       </Button>
                     </div>

@@ -7,10 +7,7 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 import { madeUpPrivateKey } from "../../../test/made-up-key.js"
 import { useMswServer } from "../../../test/msw.js"
 import { bedrockModelProvider } from "../../retrieval/services/providers/bedrockModelProvider.js"
-import {
-  handleBedrockChatCompletion,
-  handleBedrockEmbedding,
-} from "./bedrockOpenAiProxy.js"
+import { handleBedrockChatCompletion } from "./bedrockOpenAiProxy.js"
 
 const server = useMswServer()
 afterEach(() => vi.unstubAllEnvs())
@@ -70,33 +67,6 @@ function eventStreamFrame(
   view.setUint32(total - 4, crc32(frame.subarray(0, total - 4)))
   return frame
 }
-
-describe("handleBedrockEmbedding", () => {
-  it("sends no secret that is split over its inputs: they become one text", async () => {
-    stubAwsCredentials()
-    const pem = madeUpPrivateKey(2048)
-    let sent = ""
-    server.use(
-      http.post(
-        "https://bedrock-runtime.us-east-1.amazonaws.com/model/cohere.embed-v4/invoke",
-        async ({ request }) => {
-          sent = await request.text()
-          return HttpResponse.json({
-            embeddings: { float: [Array<number>(1536).fill(0.5)] },
-          })
-        },
-      ),
-    )
-    const response = await handleBedrockEmbedding(env, {
-      model: "cohere.embed-v4",
-      input: pem.split("\n"),
-    })
-    expect(response.status).toBe(200)
-    for (const line of pem.split("\n").slice(1, -1))
-      expect(sent).not.toContain(line)
-    expect(sent).toContain("[REDACTED:betterleaks.private-key]")
-  })
-})
 
 describe("handleBedrockChatCompletion", () => {
   it("sends nothing for a secret split over two messages of one role, which Converse joins", async () => {
@@ -332,7 +302,7 @@ it("merges consecutive roles through the host provider", async () => {
       })
     }),
   )
-  const { chat: adapter } = bedrockModelProvider({
+  const adapter = bedrockModelProvider({
     models: ["fast-model"],
     apiKey: "",
     env: { MODEL_BEDROCK_AWS_REGION: "us-east-1" },

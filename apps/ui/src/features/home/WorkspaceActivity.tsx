@@ -235,7 +235,9 @@ export function WorkspaceActivity(props: {
           <p className={sectionHeadingClassName}>
             {search.day ? formatCalendarDate(search.day) : "Recent"}
           </p>
-          <div className="flex items-center gap-4">
+          {/* The filters are quiet buttons with their own padding, so a
+              small gap is enough between them. */}
+          <div className="flex items-center gap-1">
             <AuthorFilterMenu
               authors={data.authors}
               author={search.author}
@@ -249,8 +251,9 @@ export function WorkspaceActivity(props: {
             {filtered ? (
               <Button
                 variant="quiet"
+                size="sm"
                 onPress={() => setSearch({ scope: search.scope })}
-                className="-my-1.5 h-7 px-2"
+                className="flush-y"
               >
                 Reset
               </Button>
@@ -279,11 +282,14 @@ export function WorkspaceActivity(props: {
                 <div className="mt-2 flex items-center gap-3 pl-6">
                   <Button
                     variant="quiet"
+                    size="sm"
                     isPending={listQuery.isFetchingNextPage}
                     onPress={() => {
                       void listQuery.fetchNextPage()
                     }}
-                    className="-my-1.5 h-7 px-2"
+                    // The negative margin keeps the row 18px high. `flush-y`
+                    // makes it 16px high and moves the content below it.
+                    className="-my-1.5"
                   >
                     Load more
                   </Button>
@@ -302,12 +308,13 @@ export function WorkspaceActivity(props: {
   )
 }
 
-/** A quiet menu trigger, like the scope menu. */
-const quietMenuButtonClassName = cn(
-  "-my-1 inline-flex max-w-48 items-center gap-1 rounded-md bg-transparent px-0 py-1 text-sm text-muted-foreground",
-  "hover:text-foreground",
-  focusVisibleClassName,
-)
+/**
+ * The quiet house button of a filter menu. `flush-y` keeps the row of the
+ * filters as high as a line of text. While the menu is open, the trigger keeps
+ * its hover look.
+ */
+const quietMenuButtonClassName =
+  "flush-y aria-expanded:bg-foreground/[0.06] aria-expanded:text-foreground"
 
 /** Picks one author of the heatmap window, or all authors. */
 function AuthorFilterMenu(props: {
@@ -322,8 +329,9 @@ function AuthorFilterMenu(props: {
       placement="bottom end"
       popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
     >
-      <RACButton
-        className={quietMenuButtonClassName}
+      <Button
+        variant="quiet"
+        className={cn(quietMenuButtonClassName, "max-w-48")}
         aria-label={`Filter commits by author: ${label}`}
       >
         {props.author ? (
@@ -335,8 +343,8 @@ function AuthorFilterMenu(props: {
           />
         ) : null}
         <span className="truncate">{label}</span>
-        <IconChevronDown aria-hidden className="size-4 shrink-0" />
-      </RACButton>
+        <IconChevronDown aria-hidden />
+      </Button>
       <Menu
         aria-label="Author"
         className="max-h-80 rounded-md"
@@ -419,13 +427,14 @@ export function DateRangeMenu(props: {
       : null
   return (
     <DialogTrigger isOpen={open} onOpenChange={setOpen}>
-      <RACButton
-        className={quietMenuButtonClassName}
+      <Button
+        variant="quiet"
+        className={cn(quietMenuButtonClassName, "max-w-48")}
         aria-label={`Filter commits by date: ${label}`}
       >
         <span className="truncate">{label}</span>
-        <IconChevronDown aria-hidden className="size-4 shrink-0" />
-      </RACButton>
+        <IconChevronDown aria-hidden />
+      </Button>
       <Popover
         placement="bottom end"
         className="rounded-md border-zinc-800 bg-zinc-900 p-1"
@@ -487,7 +496,9 @@ export function DateRangeMenu(props: {
               <Label className="text-xs text-muted-foreground">
                 Custom range
               </Label>
-              <Group className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 py-1 pl-2 pr-1 text-sm focus-within:border-zinc-600">
+              {/* The 2px block and end padding keep the field 36px high
+                  around the small calendar button. */}
+              <Group className="flex items-center gap-1 rounded-md border border-zinc-800 bg-zinc-950 py-0.5 pl-2 pr-0.5 text-sm focus-within:border-zinc-600">
                 <DateInput slot="start" className="flex">
                   {(segment) => (
                     <DateSegment
@@ -507,15 +518,14 @@ export function DateRangeMenu(props: {
                     />
                   )}
                 </DateInput>
-                <RACButton
+                <Button
+                  variant="secondary"
+                  size="sm"
                   aria-label="Open calendar"
-                  className={cn(
-                    "ml-auto flex shrink-0 items-center justify-center rounded-md border border-zinc-700 bg-zinc-800 p-1 text-zinc-300 hover:bg-zinc-700 hover:text-foreground",
-                    focusVisibleClassName,
-                  )}
+                  className="ml-auto"
                 >
-                  <IconCalendar aria-hidden className="size-4" />
-                </RACButton>
+                  <IconCalendar aria-hidden />
+                </Button>
               </Group>
               <Popover
                 placement="bottom end"
@@ -587,17 +597,16 @@ function ActivityScopeMenu(props: {
       placement="bottom end"
       popoverClassName="overflow-hidden rounded-md border-zinc-800 bg-zinc-900"
     >
-      <RACButton
-        className={cn(
-          "-my-1 inline-flex items-center gap-1 rounded-md bg-transparent px-0 py-1 text-sm text-muted-foreground",
-          "hover:text-foreground",
-          focusVisibleClassName,
-        )}
+      {/* `flush-e` puts the chevron glyph on the right edge of the heatmap
+          below. */}
+      <Button
+        variant="quiet"
+        className={cn(quietMenuButtonClassName, "flush-e")}
         aria-label={`Show activity for: ${label}`}
       >
         {label}
-        <IconChevronDown aria-hidden className="size-4" />
-      </RACButton>
+        <IconChevronDown aria-hidden />
+      </Button>
       <Menu
         aria-label="Activity scope"
         className="rounded-md"

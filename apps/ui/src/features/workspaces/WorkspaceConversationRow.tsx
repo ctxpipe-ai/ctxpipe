@@ -286,16 +286,17 @@ export function WorkspaceConversationRow(props: {
       <MenuTrigger placement="bottom end">
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           aria-label={`Actions for ${item.name}`}
           isDisabled={remove.isPending}
           className={[
-            "absolute top-0 right-1.5 z-20 size-8 min-w-8 text-zinc-400 opacity-0 hover:text-zinc-100 focus-visible:opacity-100 aria-expanded:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100",
+            // top-px puts the 30px button in the center of the 32px row.
+            "absolute top-px right-1.5 z-20 text-zinc-400 opacity-0 hover:text-zinc-100 focus-visible:opacity-100 aria-expanded:opacity-100 group-focus-within/row:opacity-100 group-hover/row:opacity-100 pointer-coarse:opacity-100",
             // The collapsed rail has no room. The overlay drawer shows names.
             navExpanded ? "" : "hidden max-md:inline-flex",
           ].join(" ")}
         >
-          <IconDots className="size-4" aria-hidden />
+          <IconDots aria-hidden />
         </Button>
         <Menu
           aria-label={`Actions for ${item.name}`}

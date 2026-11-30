@@ -1,8 +1,8 @@
 /**
  * The knowledge-plane evals (ADR-069 decisions 5 to 7). Run from
  * `apps/backend`, with the backend environment of the database that holds
- * the eval Workspaces (`DATABASE_URL`, `AUTH_SECRET`, `GRAPH_DB_URI`,
- * `CLICKHOUSE_URL`, and the model settings `MODEL_PROVIDER_*`):
+ * the eval Workspaces (`DATABASE_URL`, `AUTH_SECRET`, `CLICKHOUSE_URL`,
+ * and the model settings `MODEL_PROVIDER_*`):
  *
  *   bun evals/knowledge/cli.ts hydrate --dataset FILE --out DIR [--cap-usd 5]
  *   bun evals/knowledge/cli.ts run --dataset FILE --targets FILE --out DIR \
@@ -43,7 +43,6 @@ import { z } from "zod"
 import { closeDb, initDb } from "../../src/db/client.js"
 import { ORCHESTRATOR_DEFAULTS } from "../../src/knowledge-reader/orchestrator.js"
 import { initEvlog } from "../../src/observability/logger.js"
-import { closeGraphDb } from "../../src/platform/graph/client.js"
 import { DEFAULT_OPENROUTER_BASE } from "../../src/retrieval/services/openRouterProvider.js"
 import { orgbenchTasks } from "../bench/taskset.js"
 import {
@@ -132,10 +131,14 @@ export async function executeRun(input: {
   /** The quiet time before the first calls of each arm (check 7). */
   quietMs: number
   /**
-   * An earlier run folder (`--baseline-from`): the run reuses its answers of
-   * the old stack, and runs only the plane.
+   * An earlier run folder (`--baseline-from`, or the `--from` folder of a
+   * rescore): the run reuses its answers of the old stack. The old stack is
+   * gone (CTX-1713), so the run runs only the plane. With none, the report
+   * has the plane only. With `asRecorded` (a rescore), the run keeps each
+   * old-stack answer of the folder as it is, also when a question has none:
+   * a run that the spend cap stopped has only some.
    */
-  baseline?: RunFolder
+  baseline?: RunFolder & { asRecorded?: true }
   /**
    * An earlier run folder (`--reuse-from`): each model request of the run
    * that is the same as a recorded request of that folder (the same arm,
@@ -153,17 +156,10 @@ export async function executeRun(input: {
       added: true,
     })
   const baseline =
-    input.baseline && storedBaseline(input.dataset, input.baseline, questions)
-  // Both arms answer at the same query time. A reused request holds the
-  // query time, so the run takes the one of the reused folder.
-  const times = [input.baseline, input.reuse].flatMap((folder) =>
-    folder ? [folder.run.manifest.now] : [],
-  )
-  if (new Set(times).size > 1)
-    throw new SetupError(
-      "--baseline-from and --reuse-from have other query times.",
-    )
-  const now = times[0] ? new Date(times[0]) : input.now
+    input.baseline &&
+    (input.baseline.asRecorded
+      ? recordedBaseline(input.baseline.run)
+      : storedBaseline(input.dataset, input.baseline, questions))
   // A replay sends no call. Each client of a live run sends the provider
   // block (ADR-070). A run with `--reuse-from` sends only the calls that
   // the recording does not hold.
@@ -179,12 +175,11 @@ export async function executeRun(input: {
   )
   // The folder keeps the calls of the reused answers, so that a replay of
   // this run has each call of both arms.
-  if (baseline)
-    calls.records.push(
-      ...(input.baseline?.run.calls ?? []).filter(
-        (call) => call.arm === "legacy" && baseline.has(call.question),
-      ),
-    )
+  calls.records.push(
+    ...(input.baseline?.run.calls ?? []).filter(
+      (call) => call.arm === "legacy" && baseline?.has(call.question),
+    ),
+  )
   // An eval has no time budget, so that a slow step does not hide what the
   // loop finds (the CTO, 2026-11-22). `--set timeBudgetMs=…` sets one.
   const productBudgetMs = ORCHESTRATOR_DEFAULTS.timeBudgetMs
@@ -196,14 +191,13 @@ export async function executeRun(input: {
       questions,
       targets: input.targets,
       calls,
-      now,
       quietMs: input.quietMs,
       ...(baseline ? { baseline } : {}),
     })
     const manifest: Manifest = {
       datasetVersion: input.dataset.version,
       splits: input.splits,
-      now: now.toISOString(),
+      now: input.now.toISOString(),
       settings: input.settings,
       loop: { ...ORCHESTRATOR_DEFAULTS },
       productBudgetMs,
@@ -300,6 +294,15 @@ function checkSameDataset(
   }
 }
 
+/** The answers of the old stack in a run, by question id, as they are. */
+function recordedBaseline(run: RunFolder["run"]): Map<string, ArmAnswer> {
+  return new Map(
+    run.answers
+      .filter((answer) => answer.arm === "legacy")
+      .map((answer) => [answer.question, answer]),
+  )
+}
+
 /**
  * The stored answers of the old stack in `baseline`, by question id, for
  * the `questions` of the run. Refuses a folder that `checkSameDataset`
@@ -313,11 +316,7 @@ function storedBaseline(
 ): Map<string, ArmAnswer> {
   checkSameDataset("--baseline-from", dataset, baseline, questions)
   const { folder, run } = baseline
-  const answers = new Map(
-    run.answers
-      .filter((answer) => answer.arm === "legacy")
-      .map((answer) => [answer.question, answer]),
-  )
+  const answers = recordedBaseline(run)
   const kept = new Map<string, ArmAnswer>()
   for (const question of questions) {
     // A replay that missed a call scores no answer, and the metrics of a
@@ -345,7 +344,7 @@ function storedBaseline(
 const QUIET_MS = 31_000
 
 /**
- * Hydrate each corpus into both stacks in `org` (`hydrate.ts`), and write the
+ * Hydrate each corpus into the plane in `org` (`hydrate.ts`), and write the
  * targets of `run` (`targets.json`) to `out`. It writes the spend and the
  * failed documents of the plane (`hydrate.json`) also when the hydrate
  * fails. Returns the exit code: 3 when the spend cap stopped a call. Then it
@@ -852,7 +851,6 @@ export async function main(argv: string[]): Promise<number> {
         capUsd,
       })
     } finally {
-      await closeGraphDb()
       await closeDb()
     }
   }
@@ -867,7 +865,7 @@ export async function main(argv: string[]): Promise<number> {
       if (!values.from) throw new SetupError("rescore needs --from.")
       if (values["baseline-from"] || values["reuse-from"])
         throw new SetupError(
-          "rescore takes no --baseline-from and no --reuse-from: it replays both arms of --from.",
+          "rescore takes no --baseline-from and no --reuse-from: it replays the plane of --from, and keeps its answers of the old stack.",
         )
       const fill = values["unrecorded-yes"]
       const unrecordedYes = fill === undefined ? undefined : Number(fill)
@@ -893,6 +891,16 @@ export async function main(argv: string[]): Promise<number> {
           ...(unrecordedYes === undefined ? {} : { unrecordedYes }),
         },
         quietMs: QUIET_MS,
+        // The answers of the old stack of --from, when it has them.
+        ...(recorded.answers.some((answer) => answer.arm === "legacy")
+          ? {
+              baseline: {
+                folder: values.from,
+                run: recorded,
+                asRecorded: true as const,
+              },
+            }
+          : {}),
       })
     } else {
       if (!dataset || !values.targets)
@@ -954,7 +962,6 @@ export async function main(argv: string[]): Promise<number> {
     }
     return 0
   } finally {
-    await closeGraphDb()
     await closeDb()
   }
 }

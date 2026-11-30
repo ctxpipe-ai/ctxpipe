@@ -4,17 +4,11 @@ import {
   connectorMirrorRoot,
 } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import { foldPath } from "../domain/workspaces/case-duplicates.js"
-import type {
-  ExpandedEdge,
-  ExpandedNode,
-  GraphExpansion,
-} from "../domain/workspaces/graph-expand.js"
 import {
   FROM_SOURCE_PREDICATE,
   kindKey,
 } from "../domain/workspaces/graph-relevance.js"
 import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
-import type { KnowledgeHit } from "../domain/workspaces/knowledge-search.js"
 import {
   RANKED_LIMIT,
   type Ranking,
@@ -22,8 +16,11 @@ import {
   type RelatedResult,
   round,
   unknownRefError,
-} from "../domain/workspaces/related-ranking.js"
-import { workspaceGraphFromSignals } from "../domain/workspaces/workspace-graph.js"
+} from "../domain/workspaces/related-results.js"
+import {
+  type WorkspaceGraphPayload,
+  workspaceGraphFromSignals,
+} from "../domain/workspaces/workspace-graph.js"
 import {
   createKnowledgeStore,
   type DocumentRef,
@@ -49,7 +46,11 @@ import {
 } from "../retrieval/jev/disagreement.js"
 import { BudgetSpentError } from "./failure.js"
 import type {
-  KnowledgeReader,
+  ExpandRequest,
+  ExpandedEdge,
+  ExpandedNode,
+  GraphExpansion,
+  KnowledgeHit,
   RelatedRequest,
   SearchRequest,
   SearchResult,
@@ -88,7 +89,7 @@ export function knowledgeStore(): KnowledgeStore {
  */
 export function planeKnowledgeReader(input: {
   heads: ReadonlyMap<string, KnowledgeHead>
-}): KnowledgeReader {
+}) {
   /** The read scope of `workspaceIds`, with the head of each one. */
   const scopeOf = (
     orgId: string,
@@ -119,17 +120,22 @@ export function planeKnowledgeReader(input: {
       }
     })
   return {
-    stack: "plane",
-    search: (request) =>
+    search: (request: SearchRequest): Promise<SearchResult> =>
       search(
         request,
         scopeOf(request.orgId, request.workspaceIds),
         input.heads,
         embed,
       ),
-    related: (request) =>
+    related: (request: RelatedRequest): Promise<Ranking> =>
       related(request, scopeOf(request.org.id, [request.workspace.id]), embed),
-    graph: async ({ orgId, workspaceId }) => {
+    graph: async ({
+      orgId,
+      workspaceId,
+    }: {
+      orgId: string
+      workspaceId: string
+    }): Promise<WorkspaceGraphPayload> => {
       // The graph view shows at most 5,000 documents and relations.
       const graph = await knowledgeStore().readGraph(
         scopeOf(orgId, [workspaceId]),
@@ -170,7 +176,11 @@ export function planeKnowledgeReader(input: {
       if (graph.truncated) payload.metrics.truncated = true
       return payload
     },
-    expand: ({ orgId, workspaceId, params }) =>
+    expand: ({
+      orgId,
+      workspaceId,
+      params,
+    }: ExpandRequest): Promise<GraphExpansion> =>
       expand(scopeOf(orgId, [workspaceId]), workspaceId, params),
   }
 }
@@ -794,29 +804,22 @@ async function expand(
   },
 ): Promise<GraphExpansion> {
   const store = knowledgeStore()
-  // The default of the old walk (`expandWorkspaceGraph`).
   const maxFanOut = params.maxFanOut ?? 50
   const seeds = await store.readDocuments(
     scope,
     params.seeds.map((docKey) => ({ workspaceId, docKey })),
   )
   const nodes = new Map<string, ExpandedNode>()
-  const add = (document: KnowledgeDocument, depth: number) =>
+  const add = (document: KnowledgeDocument) =>
     nodes.set(document.docKey, {
       id: document.docKey,
       kind: document.kind || "KnowledgeUnit",
       name: fileName(document.path),
       summary: document.summary || null,
-      path: document.path || null,
-      degree: 0,
-      inDegree: 0,
-      outDegree: 0,
-      depth,
     })
   for (const seed of seeds)
-    if (seed?.document.status === "active") add(seed.document, 0)
+    if (seed?.document.status === "active") add(seed.document)
   const edges: ExpandedEdge[] = []
-  const cappedHubs: string[] = []
   let frontier = [...nodes.keys()]
   for (
     let depth = 1;
@@ -829,7 +832,6 @@ async function expand(
     )
     const next: string[] = []
     for (const docKey of frontier) {
-      const node = nodes.get(docKey)
       const own = relations
         .filter(
           ({ direction, relation }) =>
@@ -837,21 +839,9 @@ async function expand(
             docKey,
         )
         .sort((a, b) => b.relation.confidence - a.relation.confidence)
-      if (node) {
-        node.outDegree = own.filter((item) => item.direction === "out").length
-        node.inDegree = own.length - node.outDegree
-        node.degree = own.length
-      }
-      if (own.length > maxFanOut) cappedHubs.push(docKey)
       for (const { relation, neighbor } of own.slice(0, maxFanOut)) {
         if (neighbor?.status !== "active") continue
         edges.push({
-          id: [
-            relation.srcDoc,
-            relation.srcChunk,
-            relation.predicate,
-            relation.dstDoc,
-          ].join("\0"),
           sourceId: relation.srcDoc,
           targetId: relation.dstDoc,
           predicate: relation.predicate,
@@ -859,20 +849,13 @@ async function expand(
           validFrom: relation.validFrom?.toISOString() ?? null,
           validTo: relation.validTo?.toISOString() ?? null,
           source: relation.source || null,
-          lastObservedAt: relation.observedAt.toISOString(),
         })
         if (nodes.has(neighbor.docKey)) continue
-        add(neighbor, depth)
+        add(neighbor)
         next.push(neighbor.docKey)
       }
     }
     frontier = next
   }
-  return {
-    nodes: [...nodes.values()],
-    edges,
-    partial: false,
-    partialReason: null,
-    cappedHubs,
-  }
+  return { nodes: [...nodes.values()], edges }
 }

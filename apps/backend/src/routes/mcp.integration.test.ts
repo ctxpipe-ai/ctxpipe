@@ -126,6 +126,8 @@ describe("/mcp route (Postgres)", () => {
       }),
     })
     expect(response.status).toBe(200)
+    // evlog emits the request event of a streamed response when the stream ends.
+    await response.text()
     await new Promise((resolve) => setTimeout(resolve, 50))
     const logged = events.find(
       (event) => (event as { step?: string }).step === "mcp.request",

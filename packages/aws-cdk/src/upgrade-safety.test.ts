@@ -4,7 +4,6 @@ import { CtxPipe as ReleasedCtxPipe } from "@ctxpipe/aws-cdk-baseline"
 import type { CtxPipeProps as ReleasedCtxPipeProps } from "@ctxpipe/aws-cdk-baseline"
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
-import type * as neptune from "aws-cdk-lib/aws-neptune"
 import type * as rds from "aws-cdk-lib/aws-rds"
 import { describe, expect, it } from "vitest"
 
@@ -195,7 +194,16 @@ const CASES: UpgradeCase[] = [
 // `replacements` writes it. A reviewer accepts each entry, and the release
 // notes of the next release tell operators about it. Remove the entries when
 // you move the baseline to a new release.
-const EXPECTED_REPLACEMENTS: Record<string, string> = {}
+const EXPECTED_REPLACEMENTS: Record<string, string> = {
+  "CtxPipeDataPlaneNeptuneC72C2089 (AWS::Neptune::DBCluster) is deleted":
+    "4.0.0 removes the old knowledge stack (CTX-1713). Neptune held only a derived graph, ClickHouse holds the knowledge, and the cluster keeps a final snapshot.",
+  "CtxPipeDataPlaneNeptuneInstance43D41827 (AWS::Neptune::DBInstance) is deleted":
+    "4.0.0 removes the old knowledge stack (CTX-1713): the instance of the Neptune cluster goes with it.",
+}
+
+/** The findings of an upgrade that `EXPECTED_REPLACEMENTS` does not hold. */
+const unreviewed = (found: readonly string[]) =>
+  found.filter((finding) => !Object.hasOwn(EXPECTED_REPLACEMENTS, finding))
 
 type CfnResource = { Type: string; Properties?: Record<string, unknown> }
 
@@ -279,7 +287,8 @@ function auroraCluster(ctxpipe: CtxPipe): rds.CfnDBCluster {
     .defaultChild as rds.CfnDBCluster
 }
 
-describe("upgrade from the released construct", () => {
+// Each test synthesizes the released construct and this construct. That CPU work can take more than the default 5 s on a busy runner.
+describe("upgrade from the released construct", { timeout: 60_000 }, () => {
   it("replaces or deletes only the reviewed resources", () => {
     const found = new Set(CASES.flatMap((upgradeCase) => upgrade(upgradeCase)))
 
@@ -303,7 +312,7 @@ describe("upgrade from the released construct", () => {
       auroraCluster(ctxpipe).masterUsername = "renamed"
     })
 
-    expect(found).toEqual([
+    expect(unreviewed(found)).toEqual([
       "CtxPipeDataPlaneDatabaseF6608C64 (AWS::RDS::DBCluster) is replaced: MasterUsername",
       "CtxPipeDataPlaneDatabasewriter466CBE0A (AWS::RDS::DBInstance) is replaced: DBClusterIdentifier",
     ])
@@ -313,13 +322,14 @@ describe("upgrade from the released construct", () => {
     const found = upgrade(REQUIRED_PROPS, (ctxpipe) => {
       const subnetGroup = ctxpipe.node
         .findChild("DataPlane")
-        .node.findChild("NeptuneSubnetGroup") as neptune.CfnDBSubnetGroup
+        .node.findChild("Database")
+        .node.findChild("Subnets").node.defaultChild as rds.CfnDBSubnetGroup
       subnetGroup.dbSubnetGroupName = "renamed"
     })
 
-    expect(found).toEqual([
-      "CtxPipeDataPlaneNeptuneC72C2089 (AWS::Neptune::DBCluster) is replaced: DBSubnetGroupName",
-      "CtxPipeDataPlaneNeptuneInstance43D41827 (AWS::Neptune::DBInstance) is replaced: DBClusterIdentifier",
+    expect(unreviewed(found)).toEqual([
+      "CtxPipeDataPlaneDatabaseF6608C64 (AWS::RDS::DBCluster) is replaced: DBSubnetGroupName",
+      "CtxPipeDataPlaneDatabasewriter466CBE0A (AWS::RDS::DBInstance) is replaced: DBClusterIdentifier",
     ])
   })
 })

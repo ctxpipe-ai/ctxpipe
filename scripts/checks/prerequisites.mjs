@@ -1,12 +1,10 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
 import { createRequire } from "node:module"
-import { connect } from "node:net"
 import { hostname } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { graphReady } from "../ci/graph-ready.mjs"
 import { prepareSmoke } from "./evals.mjs"
 
 // The named prerequisites of checks (the `prerequisites` of a manifest
@@ -32,6 +30,27 @@ const step = (command, args, fix, cwd = root, env = process.env) => {
     throw new Error(
       `${command} ${args.join(" ")} failed (${result.error?.message ?? `exit ${result.status}`}). ${fix}`,
     )
+}
+// Pulls an image. A pull can fail for a short time in containerd ("failed
+// commit on ref ... rename ...") or at the registry, and the next pull of the
+// same image works at once. Thus a failed pull tries again, 3 tries in
+// total, after a short wait of 200 ms and then 500 ms. The waits are short, so
+// that the tests of a failed pull do not wait long. Only the pull tries again:
+// the other docker steps do not.
+const pull = (args, fix) => {
+  const waits = [200, 500]
+  for (let tries = 1; ; tries++)
+    try {
+      return step("docker", ["pull", ...args], fix)
+    } catch (error) {
+      if (tries > waits.length)
+        throw new Error(`After ${tries} tries: ${error.message}`)
+      process.stderr.write(
+        `docker pull failed. Try ${tries + 1} of ${waits.length + 1} starts in ${waits[tries - 1]} ms.\n`,
+      )
+      // A synchronous wait: the prerequisites that pull are synchronous.
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, waits[tries - 1])
+    }
 }
 const quiet = (command, args, fix, env = process.env) => {
   try {
@@ -75,40 +94,6 @@ const pgQuery = async (sql) => {
 const pins = JSON.parse(
   readFileSync(join(root, "scripts/ci/service-pins.json"), "utf8"),
 )
-// Asks FalkorDB for the version of its graph module through the Redis
-// protocol (MODULE LIST), so no client library is needed.
-export const falkordbModuleVersion = (uri) =>
-  new Promise((resolve, reject) => {
-    const url = new URL(uri)
-    const bulk = (value) => `$${Buffer.byteLength(value)}\r\n${value}\r\n`
-    const socket = connect({
-      host: url.hostname,
-      port: Number(url.port || 6379),
-    })
-    let reply = ""
-    const timer = setTimeout(
-      () => socket.destroy(new Error("no reply")),
-      10_000,
-    )
-    socket.setEncoding("utf8")
-    socket.on("connect", () => {
-      if (url.password)
-        socket.write(
-          `*2\r\n${bulk("AUTH")}${bulk(decodeURIComponent(url.password))}`,
-        )
-      socket.write(`*2\r\n${bulk("MODULE")}${bulk("LIST")}`)
-    })
-    socket.on("data", (chunk) => {
-      reply += chunk
-      const found = reply.match(/\$5\r\ngraph\r\n\$3\r\nver\r\n:(\d+)\r\n/)
-      if (!found) return
-      socket.destroy()
-      resolve(Number(found[1]))
-    })
-    socket.on("close", () => reject(new Error("no graph module in the reply")))
-    socket.on("error", reject)
-    socket.on("close", () => clearTimeout(timer))
-  })
 // Each entry: `needs` (other prerequisites, made first) and `prepare` (makes
 // or verifies). Keep this a small map; it is not a build system.
 export const prerequisites = {
@@ -220,20 +205,6 @@ export const prerequisites = {
         )
     },
   },
-  falkordb: {
-    prepare: async () => {
-      const uri = required(
-        "GRAPH_DB_URI",
-        "Start FalkorDB (pnpm dev:infra) and set GRAPH_DB_URI.",
-      )
-      await graphReady(uri)
-      const found = await falkordbModuleVersion(uri)
-      if (found !== pins.falkordb.moduleVersion)
-        throw new Error(
-          `FalkorDB module version must be ${pins.falkordb.moduleVersion}; found ${found}. Run: docker compose pull falkordb && pnpm dev:infra`,
-        )
-    },
-  },
   // Pulls a missing contract image by its pinned digest. The image is only
   // inspected, never run, so a disk cleanup on a shared Docker host can
   // remove it between runs; the digest makes the pull as fixed as a lockfile.
@@ -267,7 +238,7 @@ export const prerequisites = {
           }
         }
         if (pinned()) continue
-        step("docker", ["pull", image], fix)
+        pull([image], fix)
         if (!pinned())
           throw new Error(`${image} does not have the pinned digest. ${fix}`)
       }
@@ -295,9 +266,8 @@ export const prerequisites = {
       try {
         quiet("docker", ["image", "inspect", image], "")
       } catch {
-        step(
-          "docker",
-          ["pull", "--platform", visualPin.platform, image],
+        pull(
+          ["--platform", visualPin.platform, image],
           `Run: docker pull ${image}`,
         )
       }
@@ -588,7 +558,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
           ? `failed ${name}: ${failed.get(name)}\n`
           : `ready ${name}\n`,
       )
-    // A socket (FalkorDB, Postgres) can keep the event loop alive, so exit
+    // A socket (Postgres) can keep the event loop alive, so exit
     // once stdout has the lines.
     process.stdout.write("", () => process.exit(failed.size ? 1 : 0))
   }

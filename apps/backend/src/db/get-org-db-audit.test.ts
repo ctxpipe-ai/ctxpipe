@@ -7,11 +7,7 @@ import { describe, expect, it } from "vitest"
 const SRC = fileURLToPath(new URL("..", import.meta.url))
 
 /** Production modules allowed to call getOrgDb() without wrapping themselves. */
-const ALLOWLIST = new Set([
-  "db/client.ts",
-  "db/org-sql.ts",
-  "scripts/reprojectClaimsToGraph.ts",
-])
+const ALLOWLIST = new Set(["db/client.ts", "db/org-sql.ts"])
 
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
@@ -46,7 +42,7 @@ describe("getOrgDb ambient-context audit", () => {
 
   it("getSystemDb does not query tenant tables except the migrate-role allowlist", () => {
     const tenantTables =
-      "connections|repositories|objects|claims|claimEvidence|workspaces|workspaceWriteJobs|workspaceSandboxInstances|workspaceKnowledgeUnits|workspaceKnowledgeChunks|workspaceRepositoryCommits|workspaceCommitProjections|orgMemberPreferences|conversationMessages|conversations|confluenceSpaces|confluenceSyncTargets|orgOnboarding|repositoryCheckouts"
+      "connections|repositories|objects|claims|claimEvidence|workspaces|workspaceWriteJobs|workspaceSandboxInstances|workspaceKnowledgeUnits|workspaceRepositoryCommits|workspaceCommitProjections|orgMemberPreferences|conversationMessages|conversations|confluenceSpaces|confluenceSyncTargets|orgOnboarding|repositoryCheckouts"
     const tenantFrom = new RegExp(
       `(?:\\.from\\(\\s*(?:${tenantTables})\\s*\\)|\\.(?:insert|update|delete)\\(\\s*(?:${tenantTables})\\s*\\)|\\.query\\.(?:${tenantTables}))`,
     )

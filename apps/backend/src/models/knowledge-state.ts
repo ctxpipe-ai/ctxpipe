@@ -197,14 +197,60 @@ export async function readyKnowledgeHeads(
 }
 
 /**
+ * The Workspaces of `workspaceIds` whose last run of `branch` failed
+ * (`failKnowledgeRun`); without `branch`, the last run of the default
+ * branch. A read then gives the failure, not only a missing head.
+ */
+export async function knowledgeRunFailed(
+  orgId: string,
+  workspaceIds: readonly string[],
+  branch?: string,
+): Promise<string[]> {
+  if (workspaceIds.length === 0) return []
+  const ids = [...workspaceIds]
+  const rows = await withOrgDbContext(orgId, (db) =>
+    branch === undefined
+      ? db
+          .select({ workspaceId: knowledgeState.workspaceId })
+          .from(knowledgeState)
+          .where(
+            and(
+              eq(knowledgeState.organizationId, orgId),
+              inArray(knowledgeState.workspaceId, ids),
+              eq(knowledgeState.runStatus, "failed"),
+            ),
+          )
+      : db
+          .select({ workspaceId: knowledgeBranchHeads.workspaceId })
+          .from(knowledgeBranchHeads)
+          .where(
+            and(
+              eq(knowledgeBranchHeads.organizationId, orgId),
+              inArray(knowledgeBranchHeads.workspaceId, ids),
+              eq(knowledgeBranchHeads.branch, branch),
+              eq(knowledgeBranchHeads.runStatus, "failed"),
+            ),
+          ),
+  )
+  return rows.map((row) => row.workspaceId)
+}
+
+/**
  * The tip of the default branch of each Workspace of the org that has a
  * ready head, with the count of the hidden copies of the files of that tip
- * (`case_duplicates`, CTX-1697). Null when a run of an earlier release made
- * the head.
+ * (`case_duplicates`, CTX-1697; null when a run of an earlier release made
+ * the head) and the projection version of the run.
  */
-export async function defaultCaseDuplicates(
-  orgId: string,
-): Promise<Map<string, { sha: string; caseDuplicates: number | null }>> {
+export async function defaultCaseDuplicates(orgId: string): Promise<
+  Map<
+    string,
+    {
+      sha: string
+      caseDuplicates: number | null
+      projectionVersion: string | null
+    }
+  >
+> {
   const rows = await withOrgDbContext(orgId, (db) =>
     db
       .select()
@@ -219,7 +265,11 @@ export async function defaultCaseDuplicates(
   return new Map(
     [...defaultHeads(rows)].map(([workspaceId, row]) => [
       workspaceId,
-      { sha: row.lastSha ?? "", caseDuplicates: row.caseDuplicates },
+      {
+        sha: row.lastSha ?? "",
+        caseDuplicates: row.caseDuplicates,
+        projectionVersion: row.projectionVersion,
+      },
     ]),
   )
 }

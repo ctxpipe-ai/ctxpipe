@@ -37,10 +37,10 @@ import {
   useState,
 } from "react"
 
+import { Button } from "@/components/ui/Button"
 import {
   InputGroup,
   InputGroupAddon,
-  InputGroupButton,
   InputGroupTextarea,
 } from "@/components/ui/input-group"
 import { Spinner } from "@/components/ui/spinner"
@@ -907,7 +907,7 @@ export const PromptInputTools = ({
 // Note: Actions that perform side-effects (like opening a file dialog)
 // are provided in opt-in modules (e.g., prompt-input-attachments).
 
-type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
+type PromptInputSubmitProps = ComponentProps<typeof Button> & {
   status?: ChatStatus
   onStop?: () => void
 }
@@ -917,9 +917,7 @@ type PromptInputSubmitProps = ComponentProps<typeof InputGroupButton> & {
  * answer.
  */
 export const PromptInputSubmit = ({
-  className,
-  variant = "default",
-  size = "icon-sm",
+  size = "sm",
   status,
   onStop,
   onClick,
@@ -928,14 +926,14 @@ export const PromptInputSubmit = ({
 }: PromptInputSubmitProps) => {
   const isGenerating = status === "submitted" || status === "streaming"
 
-  let Icon = <CornerDownLeftIcon className="size-4" />
+  let Icon = <CornerDownLeftIcon />
 
   if (status === "submitted") {
     Icon = <Spinner />
   } else if (status === "streaming") {
-    Icon = <SquareIcon className="size-4" />
+    Icon = <SquareIcon />
   } else if (status === "error") {
-    Icon = <XIcon className="size-4" />
+    Icon = <XIcon />
   }
 
   const handleClick = useCallback(
@@ -951,16 +949,14 @@ export const PromptInputSubmit = ({
   )
 
   return (
-    <InputGroupButton
+    <Button
       aria-label={isGenerating ? "Stop" : "Send"}
-      className={cn(className)}
       onClick={handleClick}
       size={size}
       type={isGenerating && onStop ? "button" : "submit"}
-      variant={variant}
       {...props}
     >
       {children ?? Icon}
-    </InputGroupButton>
+    </Button>
   )
 }

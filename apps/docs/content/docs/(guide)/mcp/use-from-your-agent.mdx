@@ -6,8 +6,7 @@ description: The seven read-only ctxpipe MCP tools, how an agent calls them, and
 The ctxpipe MCP gives a coding agent seven read-only tools. The agent does the
 reasoning and drives the search. ctxpipe returns facts with stable refs. It
 does not write an answer. `search_knowledge` and `get_related` use an embedding
-model to find matches, and on the knowledge plane a model also ranks the
-results. See [How ctxpipe uses models](/docs/resources/data-processing#how-ctxpipe-uses-models).
+model to find matches, and a model also ranks the results. See [How ctxpipe uses models](/docs/resources/data-processing#how-ctxpipe-uses-models).
 To connect a client, see
 [Connect your agent](/docs/mcp/mcp-docs).
 
@@ -40,8 +39,7 @@ Each result of `search_knowledge` and `get_related`, and the front matter that
 `updatedAfter` gives only the units whose `updatedAt` is after the time that
 you give. Use it to find what changed since your last search.
 
-When your organization is on the knowledge plane, `get_related` also gives
-`claims`: what connects its top results. A claim is one of these:
+`get_related` also gives `claims`: what connects its top results. A claim is one of these:
 
 - A relation that a file states (`by: edge`), with its predicate, its
   `source`, its `validFrom` and `validTo`, and its `confidence`. A
@@ -50,8 +48,7 @@ When your organization is on the knowledge plane, `get_related` also gives
   `PARTLY_CONTRADICTS`, with its `confidence`.
 
 ctxpipe does not decide which result is current. Your agent compares the
-times of the results, and on the knowledge plane also the claims and the
-`sourceType` of each result. Then it decides.
+times, the claims, and the `sourceType` of the results. Then it decides.
 
 The server also gives each file as a resource, `ctxpipe://{org}/{workspace}/{ref}`.
 A client that supports resources lets you @-mention a file in your prompt.

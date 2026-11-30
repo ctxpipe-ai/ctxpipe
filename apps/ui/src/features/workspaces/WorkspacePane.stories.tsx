@@ -792,7 +792,8 @@ export const SelectedTabInView = meta.story({
 
 /**
  * File tab strip of the Files pane, with text tabs and icon tabs. Text tabs
- * keep 12px side padding, active or idle, and icon tabs are square.
+ * keep the 12px side padding of a house button, active or idle, and icon tabs
+ * are square.
  */
 export const TextTabsKeepPadding = meta.story({
   tags: ["required"],
@@ -801,12 +802,15 @@ export const TextTabsKeepPadding = meta.story({
     fileTabs: [ledgerPath, "knowledge/notes/meeting-notes-1.md"],
     previewPath: null,
   },
+  // The tab padding uses the cap height of Geist. Load the fonts before the
+  // first render, so that no late font load changes a tab width.
+  loaders: SelectedTabInView.input.loaders,
   beforeEach: SelectedTabInView.input.beforeEach,
   parameters: {
     ...SelectedTabInView.input.parameters,
     visual: { allow: { contrast: "Text below WCAG AA on main (CTX-1278)." } },
     intent:
-      "Catches file tabs with the wrong padding or a missing fade-in, or an icon tab that is not square. Text tabs keep 12px side padding. Not for tab selection.",
+      "Catches file tabs with the wrong padding or a missing fade-in, or an icon tab that is not square. Text tabs keep the 12px button side padding. Not for tab selection.",
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
@@ -814,19 +818,23 @@ export const TextTabsKeepPadding = meta.story({
     const idle = await canvas.findByRole("tab", {
       name: "meeting-notes-1.md",
     })
-    for (const tab of [active, idle]) {
-      const style = getComputedStyle(tab)
-      expect(style.paddingLeft).toBe("12px")
-      expect(style.paddingRight).toBe("12px")
-    }
     // A new tab fades in when it mounts.
     expectFadeCue(active)
     expectFadeCue(idle)
     const files = await canvas.findByRole("tab", { name: "Files" })
     await document.fonts.ready
-    // The icon tab is about square: 10px + 1px border on each side of the
-    // 16px icon.
-    expect(files.getBoundingClientRect().width).toBe(38)
+    // The button box gives 0.5em + (1lh - 1cap) / 2: 12.03px at 14px Geist.
+    for (const tab of [active, idle]) {
+      const style = getComputedStyle(tab)
+      expect(Number.parseFloat(style.paddingLeft)).toBeCloseTo(12, 0)
+      expect(style.paddingRight).toBe(style.paddingLeft)
+    }
+    // The icon tab is square: 1px border and 7px on each side of the 20px
+    // icon, as an icon-only house button. The padding uses the cap height, so
+    // the width can have a fraction.
+    const box = files.getBoundingClientRect()
+    expect(box.width).toBeCloseTo(36, 1)
+    expect(box.height).toBe(36)
   },
 })
 
@@ -841,6 +849,9 @@ export const TabChangeKeepsPosition = meta.story({
     fileTabs: [ledgerPath, "knowledge/notes/meeting-notes-1.md"],
     previewPath: null,
   },
+  // The tab padding uses the cap height of Geist. Load the fonts before the
+  // first render, so that no late font load changes a tab width.
+  loaders: SelectedTabInView.input.loaders,
   beforeEach: SelectedTabInView.input.beforeEach,
   parameters: {
     ...SelectedTabInView.input.parameters,
@@ -994,7 +1005,7 @@ export const GraphPhasePending = meta.story({
   },
   parameters: {
     intent:
-      "Catches a graph pane that reads the graph while its build phase is pending. The pane must wait and send no graph request. Not for failed or ready phases.",
+      "Catches a graph pane that reads the graph while its build phase is pending. The pane must wait and send no graph request. Not for a ready phase.",
     storyRoute: graphPaneRoute,
   },
   play: async ({ canvasElement }) => {
@@ -1015,75 +1026,14 @@ export const GraphPhasePending = meta.story({
   },
 })
 
-const graphRebuilds = { count: 0 }
-
 /**
- * Graph pane of a Workspace, which shows its knowledge graph. The graph build
- * failed, so an error in plain words, not the store error, says that ctxpipe
- * builds it again. Try again asks the server to build the graph again.
+ * Graph pane of a Workspace, which shows its knowledge graph. The Workspace
+ * detail says that the graph is ready, but the knowledge plane does not
+ * serve the Workspace when the pane reads it (for example a new default
+ * branch), so the route answers building, and the pane shows the building
+ * state. The graph opens when a later read has it.
  */
-export const GraphPhaseFailed = meta.story({
-  tags: ["required"],
-  args: {
-    pane: { kind: "graph" },
-    workspace: {
-      ...docsWorkspaceDetail,
-      hydratePhases: {
-        graph: { kind: "failed" },
-      },
-    },
-  },
-  beforeEach: ({ msw }) => {
-    msw.use(
-      http.post(
-        ({ request }) =>
-          /\/api\/v1\/workspaces\/[^/]+\/rebuild-graph$/.test(
-            new URL(request.url).pathname,
-          ),
-        () => {
-          graphRebuilds.count += 1
-          return HttpResponse.json(
-            {
-              ...docsWorkspaceDetail,
-              hydratePhases: { graph: { kind: "pending" } },
-            },
-            { status: 202 },
-          )
-        },
-      ),
-    )
-    graphRebuilds.count = 0
-  },
-  parameters: {
-    intent:
-      "Catches a failed graph phase that shows the raw store error, or that has no Try again action. Try again sends one rebuild-graph request. Not for pending or ready phases.",
-    storyRoute: graphPaneRoute,
-  },
-  play: async ({ canvasElement }) => {
-    const canvas = within(canvasElement)
-    await waitFor(() =>
-      expect(canvas.getByText("Could not build graph")).toBeVisible(),
-    )
-    expect(
-      canvas.getByText(
-        "ctxpipe rebuilds the graph automatically. You can also try again now.",
-      ),
-    ).toBeVisible()
-    // The tab fades in for 100 ms when the pane mounts.
-    await waitFor(() =>
-      expect(canvas.getByRole("tab", { name: "Graph" })).toBeVisible(),
-    )
-    await userEvent.click(canvas.getByRole("button", { name: "Try again" }))
-    await waitFor(() => expect(graphRebuilds.count).toBe(1))
-  },
-})
-
-/**
- * Graph pane of a Workspace, which shows its knowledge graph. The graph store
- * lost a ready graph, so the route answers building, and the pane shows the
- * building state. The graph opens when a later read has it.
- */
-export const GraphLostRebuilds = meta.story({
+export const GraphRouteBuilding = meta.story({
   tags: ["required"],
   args: {
     pane: { kind: "graph" },
@@ -1111,7 +1061,7 @@ export const GraphLostRebuilds = meta.story({
   },
   parameters: {
     intent:
-      "Catches a ready graph that the store lost and the pane then shows an error. The pane shows the building state and opens the graph when a later read has it. Not for failed phases.",
+      "Catches a graph route that answers building after a ready phase, and the pane then shows an error. The pane shows the building state and opens the graph when a later read has it. Not for a pending phase.",
     storyRoute: graphPaneRoute,
   },
   play: async ({ canvasElement }) => {

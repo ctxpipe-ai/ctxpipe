@@ -61,6 +61,50 @@ export function workspaceChatRunError(message: string): StreamChunk {
   } as StreamChunk
 }
 
+/**
+ * A model can end its turn with no answer text after its last tool call, for
+ * example gpt-oss on Bedrock after hidden reasoning only (CTX-1786). The run
+ * then ends with RUN_ERROR and a clear message, not with a silent
+ * RUN_FINISHED. The chat engine sees the error, so the stored run fails.
+ */
+async function* failingRunWithoutAnswer(
+  chunks: AsyncIterable<StreamChunk>,
+): AsyncIterable<StreamChunk> {
+  let answered = false
+  for await (const chunk of chunks) {
+    if (chunk.type === "TOOL_CALL_START") answered = false
+    if (chunk.type === "TEXT_MESSAGE_CONTENT" && chunk.delta.trim())
+      answered = true
+    if (chunk.type === "RUN_FINISHED" && !answered) {
+      const message =
+        "The model ended its turn without an answer. Send a message to continue."
+      yield {
+        type: "RUN_ERROR",
+        model: chunk.model,
+        timestamp: Date.now(),
+        message,
+        code: "empty-answer",
+        error: { message, code: "empty-answer" },
+        ...(chunk.usage ? { usage: chunk.usage } : {}),
+      } as StreamChunk
+      continue
+    }
+    yield chunk
+  }
+}
+
+/** The adapter, with its stream passed through `failingRunWithoutAnswer`. */
+export function withAnswerRequired<
+  T extends { chatStream(options: never): AsyncIterable<StreamChunk> },
+>(adapter: T): T {
+  return Object.create(adapter, {
+    chatStream: {
+      value: (options: never) =>
+        failingRunWithoutAnswer(adapter.chatStream(options)),
+    },
+  }) as T
+}
+
 function abortControllerForRequest(request?: Request): AbortController {
   const abortController = new AbortController()
   const signal = request?.signal

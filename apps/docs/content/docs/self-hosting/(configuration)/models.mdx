@@ -22,13 +22,17 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
   When you deploy with [`@ctxpipe/aws-cdk`](/docs/self-hosting/deployment/aws) and `modelProvider.kind: "bedrock"`, the construct does **not** store a static `MODEL_PROVIDER_API_KEY`. Backend and worker tasks receive IAM permissions (`bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`) and call Bedrock Runtime through the AWS SDK. They use the ECS task role (SigV4). Enable your chosen model IDs in the Bedrock console for the stack region before you use them. If the account is in an AWS Organization, also confirm that **service control policies (SCPs)** allow those same foundation-model ARNs. An SCP explicit deny overrides the task role. It shows as `AccessDeniedException` … `explicit deny in a service control policy`.
 </Callout>
 
+<Callout type="info" title="Workspace chat on Bedrock (OpenAI models only)">
+  Workspace chat and ingestion on Bedrock use the [Chat Completions API of Bedrock](https://docs.aws.amazon.com/bedrock/latest/userguide/inference-chat-completions.html) (`bedrock-runtime.{region}.amazonaws.com/openai/v1`). The backend signs each call with its AWS credentials (on ECS, the task role). The chat sandbox holds no AWS credential. This API serves only OpenAI models, so each tier (`fast`, `medium`, `high`) must be one of them, for example `openai.gpt-oss-120b-1:0`. With a model that the API does not serve, such as an Anthropic model, a chat turn fails with the error of Bedrock.
+</Callout>
+
 <Callout type="warn" title="Bedrock embeddings (Cohere only)">
   When `MODEL_PROVIDER=bedrock`, embeddings use the native Bedrock Runtime API. Only **Cohere** embed models work. Other Bedrock embedding models do not work yet. On AWS CDK, the default is `cohere.embed-v4:0` when you do not set `models.embedding`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
 </Callout>
 
 ## The knowledge store
 
-The [new knowledge store](/docs/self-hosting/configuration#knowledge-store)
+The [knowledge store](/docs/self-hosting/configuration#knowledge-store)
 calls three models: an embedding model, an image model, and a decision model.
 The embedding model and the image model are on your model provider:
 
@@ -36,29 +40,62 @@ The embedding model and the image model are on your model provider:
 | ---------------- | --------------------------------- | ----------------------------------------- |
 | `openrouter`, or `openai-like` on `openrouter.ai` | `openai/text-embedding-3-large` | `openai/gpt-6.1-terra` |
 | `openai-like` on another URL (OpenAI or a compatible server) | `text-embedding-3-large` | `gpt-6.1-terra` |
-| `bedrock` | `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
+| `bedrock` | In the US and the EU: Cohere Embed v4 through the inference profile of your geography (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`). In other Regions: `amazon.titan-embed-text-v2:0` (Titan Text Embeddings V2) | `openai.gpt-6.1-terra` through the geographic inference profile of your Region (for example `us.openai.gpt-6.1-terra`) |
 
 You cannot change the embedding model of the knowledge store:
-`MODEL_EMBEDDING_NAME` sets the embedding model of the old knowledge store
-only. Each model provider is its own vector space: a change of the model
+`MODEL_EMBEDDING_NAME` sets only the embedding model of the model proxy
+(`/v1/embeddings`). Each model provider is its own vector space: a change of the model
 provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
 model of your model provider. It must take image input and a JSON schema.
 
 On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves.
+
+On Bedrock in the US and the EU, the knowledge store embeds with Cohere
+Embed v4, with up to 96 texts in each call. It uses the inference profile of
+your geography (`us.` or `eu.`), which can process text in another Region of
+the same geography. The default quotas of a new AWS account for these
+profiles are 20 calls and 300,000 tokens a minute (Service Quotas, Amazon
+Bedrock: "Cross-region model inference tokens per minute for Cohere Embed
+V4"). A chunk has at most 2,048 characters, about 500 tokens. For example, a
+Workspace with 2,000 chunks (about 200 Markdown files) gets its first
+projection in about 3 minutes.
+
+Bedrock has no other geographic profile of Cohere Embed v4, and its global
+profile can process text in any commercial Region. Thus in another Region,
+the knowledge store keeps the text in your Region: it embeds with Titan Text
+Embeddings V2, which takes one text in each call. The default quota of a new
+AWS account is 60 calls a minute ("On-demand model inference requests per
+minute for Amazon Titan Text Embeddings V2"), so the first projection embeds
+about 45 to 60 chunks a minute. For example, a Workspace with 2,000 chunks
+gets its first projection in about 35 to 45 minutes.
+
+The worker paces its calls to the quota and retries each throttled call. A
+later projection embeds only the changed chunks. To make the first
+projection faster, ask AWS for a higher quota; the worker uses it with no
+change of settings.
+
+When the embedding model changes, for example on an upgrade from Titan Text
+Embeddings V2 to Cohere Embed v4, the worker indexes each Workspace again,
+because the embedding model is part of the projection version. The hourly
+tip check queues the projection of each Workspace with vectors of another
+model. Until that projection is done, a search of that Workspace can give
+weaker results.
 
 On OpenRouter, each call allows only zero data retention (ZDR) endpoints. On
 another model provider, the data terms of that provider apply.
 
 The decision model is Jev on OpenRouter by default. Only OpenRouter serves
 Jev, so with another model provider you must set a decision model (see
-[Decision model](#decision-model)). On Bedrock, enable Titan Text Embeddings
-V2 and the image model in the Amazon Bedrock console for your region.
+[Decision model](#decision-model)). On Bedrock, enable the embedding model
+(Cohere Embed v4 in the US and the EU, else Titan Text Embeddings V2) and the
+image model in the Amazon Bedrock console for your region.
 
 With `azure`, `openrouter` or `openai-like` with no key, `bedrock` with no AWS
 region, or no reachable decision model, the worker does not index a Workspace
-in the new knowledge store, and it logs the error
-`knowledge_plane.model_settings` at start. No Workspace becomes ready in the
-new knowledge store, and the old knowledge store answers.
+in the knowledge store, and it logs the error
+`knowledge_plane.model_settings` at start. No Workspace becomes ready, so
+knowledge search, related-item lookups, and the graph do not work. The
+knowledge tools give `workspace_not_ready` with the cause.
 
 ## Quick Start (OpenRouter)
 

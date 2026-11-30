@@ -121,7 +121,7 @@ jobs:
           GITHUB_APP_ID: ${{ secrets.GH_APP_ID }}
           GITHUB_PRIVATE_KEY: ${{ secrets.GH_PRIVATE_KEY }}
         run: |
-          # Postgres, FalkorDB, Agent Vault, the DinD sandbox host, migrate,
+          # Postgres, ClickHouse, Agent Vault, the DinD sandbox host, migrate,
           # backend, worker, UI and codesearch. `migrate` runs before the backend
           # starts. `chat-sandbox-image` builds the chat sandbox image inside DinD.
           docker compose up -d --build

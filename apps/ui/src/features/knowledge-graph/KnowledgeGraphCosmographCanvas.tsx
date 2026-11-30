@@ -522,7 +522,9 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
               links: {
                 linkSourceBy: "source",
                 linkTargetsBy: ["target" as const],
-                linkColorBy: "predicate",
+                // One neutral tone for each edge (DESIGN.md: one accent).
+                // The width shows the confidence; the inspector names the
+                // predicate.
                 linkWidthBy: "confidence",
                 linkIncludeColumns: [
                   "predicate",
@@ -608,10 +610,11 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         pointDefaultSize: 7,
         pointSizeRange: isLargeGraph ? [1, 22] : [4, 12],
         linkDefaultColor: LINK_BASE,
+        linkColorStrategy: "single",
         linkDefaultWidth: isLargeGraph ? 0.5 : 0.8,
         linkWidthRange: isLargeGraph ? [0.25, 2.8] : [0.5, 3.2],
         linkWidthStrategy: "average",
-        hoveredLinkColor: "#f8fafc",
+        hoveredLinkColor: "#fafafa",
         hoveredLinkWidthIncrease: isLargeGraph ? 1.8 : 2.4,
         backgroundColor: PAGE_BG,
         fitViewOnInit: false,
@@ -632,9 +635,16 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         showTopLabelsLimit: isLargeGraph ? 24 : 40,
         showDynamicLabelsLimit: isLargeGraph ? 20 : 40,
         showUnselectedPointLabels: false,
-        usePointColorStrategyForClusterLabels: true,
+        // Labels in one neutral text tone, so that each passes the text
+        // contrast floor on the dark canvas; the points keep the kind colors.
+        usePointColorStrategyForClusterLabels: false,
+        pointLabelColor: "rgb(212, 212, 216)",
+        // One size for each cluster label: scaled by its point count, a
+        // small cluster's label fell below the 12 px minimum (DESIGN.md).
+        scaleClusterLabels: false,
+        clusterLabelFontSize: 12,
         clusterLabelClassName:
-          "background: none; font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
+          "background: none; color: rgb(212, 212, 216); font-family: var(--font-geist-sans); font-weight: 500; letter-spacing: -0.02em; opacity: 0.9;",
         pointGreyoutOpacity: 0.15,
         disableLogging: import.meta.env.PROD,
         unknownColor: UNKNOWN_COLOR,
@@ -731,8 +741,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
         {prepStage === "preparing" ? (
           <GraphWaitState
             title="Preparing graph"
-            detail={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
-            status="Building view"
+            counts={`${points.length.toLocaleString()} nodes · ${links.length.toLocaleString()} edges`}
           />
         ) : null}
         {prepStage === "error" ? <GraphPrepFailed message={prepError} /> : null}
@@ -834,7 +843,7 @@ export const KnowledgeGraphCosmographCanvas = forwardRef<
                       label={tipsActive ? "Hide tips" : "Show tips"}
                       onClick={onTips}
                     >
-                      <IconHelp className="size-[18px]" aria-hidden />
+                      <IconHelp aria-hidden />
                     </GraphControlButton>
                   </ToolRail>
                   {tipsActive && tipsPanel ? (
@@ -973,14 +982,17 @@ function FallbackGraphSearch({
         <div className="absolute left-0 right-0 top-full z-50 mt-2 max-h-72 overflow-y-auto rounded-md border border-border bg-zinc-900 p-1">
           {matches.length > 0 ? (
             <>
-              <button
-                type="button"
-                onClick={focusMatches}
-                className="mb-1 w-full rounded-md border border-teal-500/30 bg-teal-500/10 px-2 py-1.5 text-left text-sm text-teal-200 hover:bg-teal-500/15"
+              {/* The teal face marks the action that acts on all the
+                  matches. The 1px border and 7px inline padding put the label
+                  on the 8px text inset of the match rows below it. */}
+              <Button
+                variant="quiet"
+                onPress={focusMatches}
+                className="mb-1 w-full justify-start border-teal-500/30 bg-teal-500/10 px-[7px] text-left text-teal-200 hover:bg-teal-500/15 hover:text-teal-200 pressed:bg-teal-500/20"
               >
                 Focus {matches.length.toLocaleString()} result
                 {matches.length === 1 ? "" : "s"}
-              </button>
+              </Button>
               {matches.map((point) => (
                 <button
                   key={point.id}
@@ -1141,7 +1153,7 @@ function GraphControlButton({
   return (
     <Button
       variant="quiet"
-      size="icon-sm"
+      size="sm"
       aria-label={label}
       aria-pressed={active}
       isDisabled={isDisabled}
@@ -1155,7 +1167,8 @@ function GraphControlButton({
 
 function ToolRail({ children }: { children: ReactNode }) {
   return (
-    <FloatingPanel className="flex flex-col items-center gap-0.5 p-0.5 text-muted-foreground">
+    // No gap: the padding of each button gives the space between the icons.
+    <FloatingPanel className="flex flex-col items-center p-0.5 text-muted-foreground">
       {children}
     </FloatingPanel>
   )
@@ -1163,12 +1176,7 @@ function ToolRail({ children }: { children: ReactNode }) {
 
 function PlayIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Play layout</title>
       <path d="M8 5v14l11-7z" />
     </svg>
@@ -1177,12 +1185,7 @@ function PlayIcon() {
 
 function PauseIcon() {
   return (
-    <svg
-      aria-hidden
-      viewBox="0 0 24 24"
-      className="h-[18px] w-[18px]"
-      fill="currentColor"
-    >
+    <svg aria-hidden viewBox="0 0 24 24" fill="currentColor">
       <title>Pause layout</title>
       <path d="M7 5h4v14H7z" />
       <path d="M13 5h4v14h-4z" />
@@ -1195,7 +1198,6 @@ function LassoIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1215,7 +1217,6 @@ function ClearIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1235,7 +1236,6 @@ function CameraIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1254,7 +1254,6 @@ function ZoomInIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1272,7 +1271,6 @@ function ZoomOutIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1289,7 +1287,6 @@ function ResetViewIcon() {
     <svg
       aria-hidden
       viewBox="0 0 24 24"
-      className="h-5 w-5"
       fill="none"
       stroke="currentColor"
       strokeLinecap="round"
@@ -1304,17 +1301,6 @@ function ResetViewIcon() {
     </svg>
   )
 }
-
-/** Rotating phase labels — pure cosmetics; the real simulation doesn't expose
- * staged progress, but the rotation gives the user a "something's happening"
- * signal without lying about percentage. */
-const LAYOUT_PHASES = [
-  "Preparing layout",
-  "Placing nodes",
-  "Grouping connections",
-  "Settling",
-]
-const PHASE_ROTATION_MS = 2800
 
 function GraphPrepFailed({ message }: { message: string | null }) {
   return <GraphUnavailable title="Couldn’t prepare graph" message={message} />
@@ -1337,8 +1323,8 @@ function GraphUnavailable({
   )
 }
 
-/** Thin wrapper around `GraphWaitState` that manages the elapsed timer +
- * phase rotation for the brief first-fit window. We hide only the initial
+/** Thin wrapper around `GraphWaitState` that manages the elapsed timer for
+ * the brief first-fit window. We hide only the initial
  * random scramble, then reveal while Cosmograph continues simulating. */
 function LayoutProgressOverlay({
   hidden,
@@ -1367,14 +1353,7 @@ function LayoutProgressOverlay({
 
   // Clamp at 99% so the bar never reads as "done" before the reveal fires.
   const progress = Math.min(99, (elapsed / estimatedMs) * 100)
-  const phase =
-    LAYOUT_PHASES[
-      Math.min(
-        LAYOUT_PHASES.length - 1,
-        Math.floor(elapsed / PHASE_ROTATION_MS),
-      )
-    ] ?? LAYOUT_PHASES[0]
-  const detail =
+  const counts =
     nodeCount > 0
       ? `${nodeCount.toLocaleString()} nodes · ${edgeCount.toLocaleString()} edges · ${(elapsed / 1000).toFixed(1)} s`
       : undefined
@@ -1391,8 +1370,7 @@ function LayoutProgressOverlay({
     >
       <GraphWaitState
         title="Laying out graph"
-        detail={detail}
-        status={phase ?? "Settling"}
+        counts={counts}
         progress={progress}
       />
     </div>

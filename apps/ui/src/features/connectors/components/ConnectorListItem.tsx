@@ -14,7 +14,11 @@ import { Button as AriaButton } from "react-aria-components"
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
-import { Disclosure, DisclosurePanel } from "@/components/ui/Disclosure"
+import {
+  Disclosure,
+  DisclosurePanel,
+  rowButtonStyles,
+} from "@/components/ui/Disclosure"
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -48,12 +52,18 @@ function TileTrigger({
   describedBy?: string
 }) {
   return (
-    <Button
+    // A list row, not a button face, so it is a raw React Aria button.
+    <AriaButton
       ref={ref}
       aria-describedby={describedBy}
       slot="trigger"
-      variant="quiet"
-      className="h-auto min-w-0 justify-start gap-3 rounded-md px-1.5 py-1.5 text-left"
+      className={(renderProps) =>
+        rowButtonStyles({
+          ...renderProps,
+          className:
+            "inline-flex min-w-0 items-center gap-3 px-1.5 py-1.5 text-left text-sm text-muted-foreground",
+        })
+      }
     >
       <span aria-hidden className="ctx-node h-9 w-9 shrink-0">
         {icon}
@@ -61,7 +71,7 @@ function TileTrigger({
       <span className="min-w-0 truncate text-sm font-medium text-foreground">
         {name}
       </span>
-    </Button>
+    </AriaButton>
   )
 }
 
@@ -78,13 +88,9 @@ function ConnectorActionsMenu({
     <DropdownMenu>
       <DropdownMenuTrigger
         render={
-          <button
-            type="button"
-            aria-label={ariaLabel}
-            className="inline-flex size-8 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground"
-          >
-            <IconDotsVertical className="size-4" aria-hidden />
-          </button>
+          <Button variant="quiet" size="sm" aria-label={ariaLabel}>
+            <IconDotsVertical aria-hidden />
+          </Button>
         }
       />
       <DropdownMenuContent align="end" className="min-w-40">

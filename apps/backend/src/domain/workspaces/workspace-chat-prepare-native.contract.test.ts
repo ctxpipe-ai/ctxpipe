@@ -1191,6 +1191,125 @@ it(
 )
 
 it(
+  "sends each text delta of a Bedrock gpt-oss stream to the chat (CTX-1786)",
+  { timeout: 60_000 },
+  async () => {
+    // The shape of a captured Bedrock answer: `include_reasoning: false`
+    // sends each hidden reasoning token as an empty delta, and each event has
+    // an `obfuscation` field. The text reaches the chat through the model
+    // proxy and OpenCode, so a turn with no text had no content delta.
+    const event = (delta: Record<string, unknown> | null, finish?: string) => ({
+      id: "chatcmpl-bedrock-shape",
+      object: "chat.completion.chunk",
+      created: 1,
+      model: "openai.gpt-oss-120b-1:0",
+      service_tier: "default",
+      obfuscation: "x7Qp",
+      choices: delta
+        ? [
+            {
+              index: 0,
+              delta,
+              finish_reason: finish ?? null,
+              obfuscation: "Nq3h",
+            },
+          ]
+        : [],
+      ...(delta
+        ? {}
+        : {
+            usage: {
+              completion_tokens: 71,
+              prompt_tokens: 17385,
+              total_tokens: 17456,
+            },
+          }),
+    })
+    const pieces = ["The backend uses ", "the beta dist-tag."]
+    await withNativeChatFixture(
+      async (f) => {
+        const deltas: string[] = []
+        const types: string[] = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          runId: `${f.conversationId}-bedrock-shape`,
+          prompt: "Which dist-tag does the backend use?",
+        })) {
+          types.push(chunk.type)
+          if (chunk.type === "TEXT_MESSAGE_CONTENT") deltas.push(chunk.delta)
+        }
+        expect(deltas.join("")).toBe(pieces.join(""))
+        expect(types.at(-1)).toBe("RUN_FINISHED")
+      },
+      undefined,
+      {
+        replyChunks: [
+          event({ content: "", role: "assistant" }),
+          ...Array.from({ length: 12 }, () => event({})),
+          ...pieces.map((content) => event({ content })),
+          event({}, "stop"),
+          event(null),
+        ],
+      },
+    )
+  },
+)
+
+it.each([
+  { name: "no text and no tool call", toolCalls: 0 },
+  { name: "no text after its tool call", toolCalls: 1 },
+])(
+  "fails a turn with a clear error when the model ends it with $name (CTX-1786)",
+  { timeout: 60_000 },
+  async ({ toolCalls }) => {
+    // gpt-oss on Bedrock can end a generation with `stop` after hidden
+    // reasoning only: the answer has no content delta.
+    await withNativeChatFixture(
+      async (f) => {
+        const runId = `${f.conversationId}-empty-answer`
+        const chunks: Array<{ type: string; message?: string }> = []
+        for await (const chunk of streamTanstackWorkspaceChat({
+          conversationId: f.conversationId,
+          orgId: f.orgId,
+          orgSlug: f.orgSlug,
+          workspaceId: f.workspaceId,
+          desiredUrl: f.directory,
+          desiredSha: f.sha,
+          defaultBranch: "main",
+          writeStatus: "read_only",
+          runId,
+          prompt: "Which dist-tag does the backend use?",
+        }))
+          chunks.push(chunk as { type: string; message?: string })
+        expect(f.modelRequests).toHaveLength(toolCalls + 1)
+        expect(chunks.map((chunk) => chunk.type)).not.toContain("RUN_FINISHED")
+        const message =
+          "The model ended its turn without an answer. Send a message to continue."
+        expect(chunks.at(-1)).toMatchObject({ type: "RUN_ERROR", message })
+        expect(
+          await workspaceChatPersistence().stores.runs.get(runId),
+        ).toMatchObject({ status: "failed", error: { message } })
+      },
+      undefined,
+      {
+        reply: "",
+        toolCall: (request) =>
+          (request.messages as unknown[]).length <= 2 && toolCalls > 0
+            ? { name: "glob", arguments: JSON.stringify({ pattern: "*.md" }) }
+            : undefined,
+      },
+    )
+  },
+)
+
+it(
   "sends the same bounded Workspace orientation with each turn",
   { timeout: 60_000 },
   async () => {

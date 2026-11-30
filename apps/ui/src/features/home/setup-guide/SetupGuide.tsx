@@ -196,6 +196,7 @@ export function SetupGuideCard(props: {
 function ActionButton(props: {
   action: GuideAction | undefined
   variant: "primary" | "outline" | "quiet"
+  size?: "default" | "sm"
   className?: string
 }) {
   const { action } = props
@@ -210,6 +211,7 @@ function ActionButton(props: {
   return (
     <Button
       variant={props.variant}
+      size={props.size}
       className={props.className}
       isPending={action.isPending}
       onPress={action.onPress}
@@ -255,11 +257,7 @@ function WorkspaceBuild(props: {
           <span className="ctx-indexing-failed-dot" aria-hidden />
           Build failed
         </p>
-        <Button
-          variant="quiet"
-          className="h-6 px-1 text-xs"
-          onPress={props.onOpenBuild}
-        >
+        <Button variant="quiet" size="sm" onPress={props.onOpenBuild}>
           See the error
         </Button>
       </div>
@@ -353,7 +351,7 @@ function GuideRows(props: {
             <ActionButton
               action={props.actions[row.id]}
               variant="quiet"
-              className="h-7 px-1 text-xs"
+              size="sm"
             />
           </li>
         )
@@ -443,11 +441,7 @@ function SetupGuidePanel(props: {
             This guide goes away on your next visit.
           </span>
         </p>
-        <Button
-          variant="quiet"
-          className="h-7 px-1 text-xs"
-          onPress={guide.dismiss}
-        >
+        <Button variant="quiet" size="sm" onPress={guide.dismiss}>
           Dismiss
         </Button>
       </section>
@@ -498,14 +492,15 @@ function SetupGuidePanel(props: {
               <ActionButton
                 action={actions[view.next]}
                 variant="outline"
-                className="h-7 px-2 text-xs"
+                size="sm"
               />
             </span>
           ) : null}
           {/* ml-auto: on a narrow screen Dismiss wraps and stays at the right. */}
           <Button
             variant="quiet"
-            className="ml-auto h-7 px-1 text-xs"
+            size="sm"
+            className="ml-auto"
             onPress={guide.dismiss}
           >
             Dismiss

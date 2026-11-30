@@ -527,7 +527,7 @@ def main():
                 out=args.out, run_id=run_id, model=model_name, arm=arm_name, task=task, trial=trial,
                 attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"],
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
-                org_slug=twin["ctxOrg"], task_dir=task_dir, snapshot=snapshot,
+                task_dir=task_dir, snapshot=snapshot,
             )
             # Each Claude generation of the run must use the Anthropic key of
             # the account (BYOK). The judge panel checks its own calls, and

@@ -11,7 +11,7 @@
 // Azure has no route: the plane needs OpenRouter, OpenAI-compatible or
 // Bedrock settings (`knowledgePlaneSettingsProblem`).
 import type { AnyEmbeddingAdapter, AnyTextAdapter } from "@tanstack/ai"
-import { BedrockTextAdapter, bedrockEmbedding } from "@tanstack/ai-bedrock"
+import { BedrockTextAdapter } from "@tanstack/ai-bedrock"
 import {
   createOpenaiEmbedding,
   OpenAIChatCompletionsTextAdapter,
@@ -22,12 +22,15 @@ import { gatewayCost } from "../../observability/gatewayCost.js"
 import { openRouterSettings } from "./modelProvider.js"
 import { defaultVisionModels } from "./modelTierSpecs.js"
 import { isOpenRouterCall, openRouterProvider } from "./openRouterProvider.js"
+import {
+  COHERE_EMBED_V4_MAX_TEXTS,
+  CohereV4BedrockEmbedding,
+} from "./providers/bedrockEmbeddingAdapter.js"
 import { resolveBedrockRegion } from "./providers/bedrockRegion.js"
 
 // The adapter types list only the model ids of their own vendor. OpenRouter,
 // a compatible server and a Bedrock inference profile take others, so a
 // model id of the settings goes in as the type of its adapter.
-type BedrockEmbeddingModel = Parameters<typeof bedrockEmbedding>[0]
 type OpenAIEmbeddingModel = Parameters<typeof createOpenaiEmbedding>[0]
 type OpenAIChatModel = ConstructorParameters<
   typeof OpenAIChatCompletionsTextAdapter
@@ -67,25 +70,39 @@ export function planeModelRoute(): PlaneModelRoute | null {
  * projection version (ADR-067), so the vectors of one route never mix with
  * those of another.
  * - OpenAI: text-embedding-3-large with its OpenAI id (ADR-068 decision 5).
- * - Bedrock: Titan Text Embeddings V2, the 1024-dimension text model that the
- *   Bedrock adapter of TanStack AI supports (it has no Cohere Embed v4).
- *   It takes one text for each call, so a batch is small.
+ * - Bedrock in the US or the EU: Cohere Embed v4 at 1024 dimensions
+ *   (CTX-1785), through the inference profile of the geography (`us.`,
+ *   `eu.`). It can process the text in another Region of the same
+ *   geography. One call takes up to 96 texts. The default quotas of a new
+ *   AWS account for these profiles are 20 calls and 300,000 tokens a
+ *   minute.
+ * - Bedrock in another Region: Titan Text Embeddings V2 in the Region. Bedrock
+ *   has no other geographic profile of Cohere Embed v4, and its global
+ *   profile can process the text in any commercial Region, so the text stays
+ *   in the Region. Titan takes one text for each call, and the default
+ *   quota of a new AWS account is 60 calls a minute.
+ * On Bedrock, the requests are paced (CTX-1777).
  */
-const EMBEDDING_OVERRIDES: Record<
-  PlaneModelRoute["kind"],
-  { model?: string; maxBatchInputs?: number }
-> = {
-  openrouter: {},
-  openai: { model: "text-embedding-3-large" },
-  bedrock: { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 64 },
+type EmbeddingOverrides = {
+  model?: string
+  maxBatchInputs?: number
+  paced?: boolean
 }
 
 /** The embedding settings that `route` changes (none for OpenRouter). */
-export function planeEmbeddingOverrides(route: PlaneModelRoute | null): {
-  model?: string
-  maxBatchInputs?: number
-} {
-  return route ? EMBEDDING_OVERRIDES[route.kind] : {}
+export function planeEmbeddingOverrides(
+  route: PlaneModelRoute | null,
+): EmbeddingOverrides {
+  if (route?.kind === "openai") return { model: "text-embedding-3-large" }
+  if (route?.kind !== "bedrock") return {}
+  const geography = bedrockGeography(route.region)
+  return geography === "us" || geography === "eu"
+    ? {
+        model: `${geography}.cohere.embed-v4:0`,
+        maxBatchInputs: COHERE_EMBED_V4_MAX_TEXTS,
+        paced: true,
+      }
+    : { model: "amazon.titan-embed-text-v2:0", maxBatchInputs: 1, paced: true }
 }
 
 /**
@@ -143,27 +160,32 @@ function observingFetch(observed: ObservedAnswer): typeof fetch {
   return observe as typeof fetch
 }
 
+/** An embedding request of an ingest batch, or of a search question. */
+export type EmbeddingPurpose = "ingest" | "query"
+
 /**
  * The `embed()` adapter and model options of one embedding request. No
- * adapter retries: `embedTexts` retries an ingest batch, and a query does
- * not retry.
+ * adapter retries an ingest request: `embedTexts` retries it. A query does
+ * not retry, but on Bedrock, the AWS SDK retries a throttled query: a query
+ * is not paced. Cohere Embed v4 on Bedrock embeds a chunk as a document and
+ * a question as a query.
  */
 export function planeEmbeddingAdapter(
   route: PlaneModelRoute,
   model: string,
   observed: ObservedAnswer,
-  sort?: "latency",
+  purpose: EmbeddingPurpose,
 ): { adapter: AnyEmbeddingAdapter; modelOptions?: Record<string, unknown> } {
-  if (route.kind === "bedrock")
+  if (route.kind === "bedrock") {
     return {
-      // The AWS SDK retries a throttled call itself; the adapter has no
-      // setting for it.
-      adapter: bedrockEmbedding(model as BedrockEmbeddingModel, {
-        region: route.region,
-        auth: "sigv4",
-      }),
-      modelOptions: { normalize: true },
+      adapter: new CohereV4BedrockEmbedding(route.region, model, purpose),
+      // Cohere reads `inputType`, Titan `normalize`.
+      modelOptions: {
+        inputType: purpose === "query" ? "search_query" : "search_document",
+        normalize: true,
+      },
     }
+  }
   const adapter = createOpenaiEmbedding(
     model as OpenAIEmbeddingModel,
     route.apiKey,
@@ -179,7 +201,10 @@ export function planeEmbeddingAdapter(
   return {
     adapter,
     modelOptions: {
-      provider: { ...openRouterProvider(), ...(sort ? { sort } : {}) },
+      provider: {
+        ...openRouterProvider(),
+        ...(purpose === "query" ? { sort: "latency" } : {}),
+      },
     },
   }
 }

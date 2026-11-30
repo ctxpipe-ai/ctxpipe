@@ -7,7 +7,7 @@ import { parseEnv } from "../../config/env.js"
 import { readImage } from "../../knowledge-plane/image-text.js"
 import { embedQuery } from "../embeddings/textEmbeddings.js"
 import { decideNoul } from "../jev/client.js"
-import { generateEmbeddings, getModel } from "./modelProvider.js"
+import { getModel } from "./modelProvider.js"
 import {
   isOpenRouterCall,
   openRouterProvider,
@@ -65,7 +65,6 @@ describe("providerAllowlist", () => {
     const env = {
       NODE_ENV: "test",
       DATABASE_URL: "postgres://localhost:5432/fixture",
-      GRAPH_DB_URI: "redis://localhost:6379",
       AUTH_BASE_URL: "https://backend.example.com",
       AUTH_SECRET: "fixture-provider-allowlist-secret-32-chars",
     }
@@ -82,7 +81,6 @@ describe("providerAllowlist", () => {
     const env = {
       NODE_ENV: "test",
       DATABASE_URL: "postgres://localhost:5432/fixture",
-      GRAPH_DB_URI: "redis://localhost:6379",
       AUTH_BASE_URL: "https://backend.example.com",
       AUTH_SECRET: "fixture-provider-allowlist-secret-32-chars",
       MODEL_PROVIDER_ALLOWLIST: ALLOWLIST,
@@ -279,16 +277,6 @@ describe("each model client sends the provider block", () => {
       stream: false,
     })
     expect(bodies[0]).not.toHaveProperty("provider")
-  })
-
-  it("the embeddings of the current stack", async () => {
-    server.use(
-      answer("/embeddings", {
-        data: [{ index: 0, embedding: Array(2000).fill(0.1) }],
-      }),
-    )
-    await generateEmbeddings(["hi"])
-    expect(bodies[0]?.provider).toEqual(BLOCK)
   })
 
   it("the embeddings of the knowledge plane", async () => {

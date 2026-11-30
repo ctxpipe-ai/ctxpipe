@@ -169,15 +169,13 @@ hydrate() {
   : >"$state/migrate.log"
   migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
   echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$cap); log $out/hydrate.log" >&2
-  compose --profile hydrate up --detach --wait falkordb >&2
   local started=$SECONDS status=0
   backend_env "$state" DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
-    GRAPH_DB_URI=redis://127.0.0.1:6660 AUTH_SECRET="$(auth_secret)" \
+    AUTH_SECRET="$(auth_secret)" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
     bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
-  compose --profile hydrate rm --stop --force falkordb >&2
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
   state_set hydrated "$target"
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
@@ -494,7 +492,7 @@ case "${1:-}" in
       b_pid_file="$file"
       backend_stop
     done
-    compose --profile hydrate down >&2
+    compose down >&2
     ;;
   *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | down" ;;
 esac

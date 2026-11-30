@@ -31,7 +31,6 @@ export function WorkspaceGraphPaneSkeleton() {
       <GraphWaitState
         title="Loading graph"
         detail="Large graphs may take a few seconds to arrive and lay out."
-        status="Fetching graph"
       />
     </div>
   )
@@ -116,7 +115,7 @@ export function WorkspaceSurfaceSkeleton(props: { paneOpen: boolean }) {
         >
           <div className="flex min-h-0 flex-1 flex-col">
             <div className={workspaceChromeTabStripClassName}>
-              <div className={cn(workspaceChromeTabClassName, "px-3")}>
+              <div className={workspaceChromeTabClassName}>
                 <SkeletonText className="w-40" boneClassName="w-full" />
               </div>
             </div>
@@ -141,7 +140,11 @@ export function WorkspaceSurfaceSkeleton(props: { paneOpen: boolean }) {
                 key={index}
                 className={workspaceChromeIconTabClassName(selected)}
               >
-                <Skeleton className="size-4" />
+                {/* The bone takes the place of the tab icon and fills the
+                    glyph box of the icon slot. */}
+                <span data-slot="icon">
+                  <Skeleton className="block size-full" />
+                </span>
               </div>
             ))}
           </div>

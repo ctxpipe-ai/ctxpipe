@@ -3,7 +3,6 @@ import { parseArgs } from "node:util"
 
 import { closeDb, initDb } from "../../src/db/client.js"
 import { initEvlog } from "../../src/observability/logger.js"
-import { closeGraphDb } from "../../src/platform/graph/client.js"
 import { allowlistProblem, buildConverter } from "../knowledge/chat.js"
 import { hydrateCommand } from "../knowledge/cli.js"
 
@@ -74,7 +73,6 @@ const code = await hydrateCommand({
     return 1
   })
   .finally(async () => {
-    await closeGraphDb()
     await closeDb()
   })
 // The ClickHouse client of the plane keeps the process open.

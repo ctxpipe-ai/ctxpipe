@@ -215,11 +215,11 @@ export function CompactSourceRow(props: {
             <MenuTrigger placement="bottom end">
               <Button
                 variant="quiet"
-                size="icon-sm"
+                size="sm"
                 aria-label={`Actions of ${props.name}`}
                 className="text-muted-foreground opacity-60 transition-opacity group-hover/row:opacity-100 focus-visible:opacity-100"
               >
-                <IconDots className="size-4" aria-hidden />
+                <IconDots aria-hidden />
               </Button>
               <Menu
                 onAction={(key) =>
@@ -312,12 +312,12 @@ export function SourceGroupAddButton(props: {
     <TooltipTrigger delay={200}>
       <Button
         variant="quiet"
-        size="icon-sm"
+        size="sm"
         aria-label={props.label}
         onPress={props.onPress}
         className="text-muted-foreground hover:text-foreground"
       >
-        <IconPlus className="size-4" aria-hidden />
+        <IconPlus aria-hidden />
       </Button>
       <Tooltip
         placement="top"

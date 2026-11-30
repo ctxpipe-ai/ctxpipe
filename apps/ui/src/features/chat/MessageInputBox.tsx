@@ -15,7 +15,6 @@ import {
 } from "@/components/ai-elements/prompt-input"
 import { Button } from "@/components/ui/Button"
 import type { ChatStatus } from "@/features/chat/types"
-import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
 import { chatColumnClassName } from "./chat-column"
@@ -114,20 +113,15 @@ export function MessageInputBox(props: {
               controls share its center line. */}
           <PromptInputFooter className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-2 border-0 bg-transparent pt-0 pr-3 pb-3 pl-4 shadow-none">
             <PromptInputTools>{tools}</PromptInputTools>
+            {/* The send button has no dark hairline: it sits on the composer fill. */}
             <PromptInputSubmit
-              size="icon-sm"
-              variant="primary"
               status={status}
               onStop={onStop}
               isDisabled={isDisabled && !isGenerating}
-              className={cn(
-                "size-8 shrink-0 rounded-md border-0 bg-primary text-primary-foreground shadow-none",
-                "hover:bg-primary/90",
-                focusVisibleClassName,
-              )}
+              className="shrink-0 dark:border-transparent"
             >
               {isGenerating ? undefined : (
-                <IconArrowUp aria-hidden className="size-4" stroke={1.75} />
+                <IconArrowUp aria-hidden stroke={1.75} />
               )}
             </PromptInputSubmit>
           </PromptInputFooter>
@@ -207,7 +201,7 @@ function MessageInputSuggestions(props: {
             variant="quiet"
             size="sm"
             isDisabled={props.isDisabled}
-            className="border border-white/10 px-2.5 font-normal"
+            className="border border-white/10 font-normal"
             onPress={() => {
               controller.textInput.setInput(suggestion.prompt)
               props.textareaRef.current?.focus()

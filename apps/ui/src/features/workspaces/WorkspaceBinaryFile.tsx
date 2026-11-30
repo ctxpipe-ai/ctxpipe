@@ -134,7 +134,7 @@ function DownloadButton(props: { name: string; rawUrl: string }) {
       download={props.name}
       aria-label={`Download ${props.name}`}
     >
-      <IconDownload aria-hidden className="size-3.5" />
+      <IconDownload aria-hidden />
       Download
     </Button>
   )

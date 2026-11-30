@@ -1,9 +1,9 @@
+import type { HostTextAdapter } from "./hostTextAdapter.js"
 import { openAiHostAdapter } from "./openAiHostAdapter.js"
 import { lowerOpenAiChatCompletionsParams } from "./openAILikeModelProvider.js"
 import type {
   OpenAiCompatibleFetch,
   ProviderCallOpts,
-  ProviderCallResult,
 } from "./providerTypes.js"
 
 /** Azure OpenAI: `api-key` header, not Bearer — strip Authorization from the client. */
@@ -16,7 +16,7 @@ function azureFetch(apiKey: string): OpenAiCompatibleFetch {
   }
 }
 
-export function azureModelProvider(opts: ProviderCallOpts): ProviderCallResult {
+export function azureModelProvider(opts: ProviderCallOpts): HostTextAdapter {
   const baseURL = opts.env.MODEL_PROVIDER_URL?.trim()
   if (!baseURL) {
     throw new Error("MODEL_PROVIDER_URL is required for MODEL_PROVIDER=azure")
@@ -24,8 +24,5 @@ export function azureModelProvider(opts: ProviderCallOpts): ProviderCallResult {
 
   const modelKwargs = lowerOpenAiChatCompletionsParams(opts.modelParams)
   const fetchFn = azureFetch(opts.apiKey)
-  return {
-    chat: openAiHostAdapter(opts, "azure", baseURL, fetchFn, modelKwargs),
-    fetch: fetchFn,
-  }
+  return openAiHostAdapter(opts, "azure", baseURL, fetchFn, modelKwargs)
 }

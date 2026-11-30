@@ -2,7 +2,6 @@ import { IconAlertTriangle, IconCircleArrowUp } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useEffect, useRef, useState } from "react"
-import { Button as RACButton } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -33,14 +32,12 @@ import type {
   Workspace,
   WorkspaceSkippedFile,
 } from "@/features/workspaces/types"
-import { focusVisibleClassName } from "@/lib/focus-styles"
 import { useIsOrgAdmin } from "@/lib/org-member-role"
 import {
   withDismissedUpgrade,
   withoutDismissedUpgrades,
 } from "@/lib/user-preferences"
 import { useViewTransitionValue } from "@/lib/useViewTransitionValue"
-import { cn } from "@/lib/utils"
 
 import { useHomeNotices } from "./use-home-notices"
 
@@ -443,7 +440,9 @@ export function ShowNoticesButton(props: {
     problems > 0 ? plural(problems, "problem") : null,
   ].filter(Boolean)
   return (
-    <RACButton
+    <Button
+      variant="quiet"
+      size="sm"
       aria-label={`Show notices: ${counts.join(", ")}`}
       onPress={() =>
         updatePreferences((previous) =>
@@ -453,10 +452,8 @@ export function ShowNoticesButton(props: {
           ),
         )
       }
-      className={cn(
-        "inline-flex h-7 items-center gap-2 rounded-md px-1.5 text-xs font-medium tabular-nums hover:bg-foreground/[0.06]",
-        focusVisibleClassName,
-      )}
+      // The counts are numbers in a row, so they use medium tabular figures.
+      className="font-medium tabular-nums"
     >
       {upgrades > 0 ? (
         <span className="inline-flex items-center gap-0.5 text-teal-300">
@@ -470,6 +467,6 @@ export function ShowNoticesButton(props: {
           {problems}
         </span>
       ) : null}
-    </RACButton>
+    </Button>
   )
 }

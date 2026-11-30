@@ -14,6 +14,7 @@ import { gatewayRoutingError } from "../../observability/gatewayError.js"
 import { withLlmGeneration } from "../../observability/llm-spans.js"
 import {
   adapterFailure,
+  type EmbeddingPurpose,
   type ObservedAnswer,
   type PlaneModelRoute,
   planeEmbeddingAdapter,
@@ -21,6 +22,7 @@ import {
   planeModelRoute,
 } from "../services/planeModels.js"
 import { scrubForModel } from "../services/scrubForModel.js"
+import { pacerOf } from "./requestPacer.js"
 
 /*
  * The embedding client of the knowledge plane (ADR-068 decisions 1, 5 and 7).
@@ -37,7 +39,7 @@ import { scrubForModel } from "../services/scrubForModel.js"
  */
 
 /**
- * A failure of the embedding call: an error status (`status`), an answer of
+ * A failure of the embedding call: an error status, an answer of
  * the wrong shape, or model settings with no route to a model. The
  * client throws it for each failure that does not retry. A 429, a 5xx and a
  * network error are `TransientHttpError`s and fetch errors, so that
@@ -47,12 +49,6 @@ import { scrubForModel } from "../services/scrubForModel.js"
  */
 class EmbeddingError extends Error {
   override readonly name = "EmbeddingError"
-  constructor(
-    message: string,
-    readonly status?: number,
-  ) {
-    super(message)
-  }
 }
 
 /**
@@ -98,6 +94,12 @@ export const textEmbeddingConfig = {
   /** The first backoff. Each retry doubles it, up to `maxBackoffMs`. */
   backoffMs: 500,
   maxBackoffMs: 8000,
+  /**
+   * Pace the ingest requests in this process (`RequestPacer`), and retry a
+   * throttle (429) with no attempt cap. On OpenRouter (hosted), a 429
+   * retries as a 5xx does.
+   */
+  paced: false,
 }
 
 type TextEmbeddingConfig = typeof textEmbeddingConfig
@@ -116,8 +118,8 @@ const embeddingsSchema = z.array(
 
 /**
  * The embedding settings of the install's model provider:
- * `textEmbeddingConfig`, with the model and the batch size of its route
- * (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
+ * `textEmbeddingConfig`, with the model, the batch size and the pacing of its
+ * route (`planeEmbeddingOverrides`). On OpenRouter (hosted) it is
  * `textEmbeddingConfig` as it is.
  */
 export function planeEmbeddingConfig(): TextEmbeddingConfig {
@@ -168,7 +170,10 @@ export function embeddingKey(
  * at most `concurrency` requests are in flight. On OpenRouter, every request
  * sets `provider.data_collection: "deny"` and `provider.zdr: true`, so
  * OpenRouter routes it only to a ZDR endpoint. A 429, a 5xx and a network error retry
- * with backoff, up to `maxAttempts`.
+ * with backoff, up to `maxAttempts`. With `paced` (Bedrock), each request
+ * waits for its turn of the pacer, and a 429 retries at its next turn, with
+ * no attempt cap: the pacer gives a turn at least once a minute, so a
+ * throttled projection continues until the provider answers again.
  * `onRequest` is called before each HTTP request, also before each retry.
  */
 export async function embedTexts(
@@ -181,11 +186,15 @@ export async function embedTexts(
   // cut can remove the end of a secret, and then no rule finds it.
   const inputs = await scrubForModel(rawInputs)
 
+  const pacer = config.paced ? pacerOf(config.model) : undefined
   const embedBatch = async (texts: string[]): Promise<number[][]> => {
+    const send = () => {
+      onRequest?.()
+      return embedRequest(texts, config, "ingest")
+    }
     for (let attempt = 1; ; attempt++) {
       try {
-        onRequest?.()
-        return await embedRequest(texts, config)
+        return await (pacer ? pacer.send(send, isThrottle) : send())
       } catch (err) {
         // A 429, a 5xx and a network error of fetch (no answer) retry. The
         // message of a network error holds no input text.
@@ -222,6 +231,11 @@ export async function embedTexts(
   ).flat()
 }
 
+/** A throttle of the provider: the pacer sends the request again. */
+function isThrottle(err: unknown): boolean {
+  return err instanceof TransientHttpError && err.status === 429
+}
+
 /**
  * Embed one search question (the query path), as it is, up to
  * `maxInputBytes`: the model needs no instruction line. The request has the provider block of `embedTexts`, and
@@ -237,7 +251,7 @@ export async function embedQuery(
   const [vector] = await embedRequest(
     [fitInput(await scrubForModel(text), config.maxInputBytes)],
     config,
-    "latency",
+    "query",
   )
   if (!vector)
     throw new EmbeddingError("The embedding endpoint returned no vector")
@@ -245,14 +259,15 @@ export async function embedQuery(
 }
 
 /**
- * One `embed()` call with `texts`, in one span. On OpenRouter, the provider
- * block has the ZDR fields, and `sort` when it is set. The span holds
- * counts, never content.
+ * One `embed()` call with `texts`, in one span, for an ingest batch or a
+ * search question (`purpose`). On OpenRouter, the provider block has the ZDR
+ * fields, and a query sorts by latency. The span holds counts, never
+ * content.
  */
 function embedRequest(
   texts: string[],
   config: TextEmbeddingConfig,
-  sort?: "latency",
+  purpose: EmbeddingPurpose,
 ): Promise<number[][]> {
   assertNotInOrgDbContext()
   // With no route, no content goes to a model.
@@ -282,7 +297,7 @@ function embedRequest(
         route,
         config.model,
         observed,
-        sort,
+        purpose,
       )
       const result = await embed({
         adapter,
@@ -343,7 +358,7 @@ function embeddingErrorOf(
     const message = `Embedding request failed: HTTP ${failure.status}${routing ? `: ${routing}` : ""}`
     return failure.status === 429 || failure.status >= 500
       ? new TransientHttpError(message, failure.status)
-      : new EmbeddingError(message, failure.status)
+      : new EmbeddingError(message)
   }
   if (failure.noAnswer || isRetryableFetchFailure(error))
     return new TypeError("fetch failed: the embedding request got no answer")

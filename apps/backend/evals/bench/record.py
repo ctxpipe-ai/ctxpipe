@@ -5,9 +5,9 @@ the tool calls of the transcript, the MCP proxy counts, and the MCP server
 spans of the run. The recorder reads the spans from HyperDX (production), or
 from the span files of the bench stack (the environment `local-bench`),
 joined by the conversation id that the MCP proxy sends
-(`x-ctxpipe-conversation-id`, the span attribute `ctxpipe.mcp.conversation.id`). A CTX run is valid only with
-the proof of decision D5: no `knowledge_plane.fallback` log of the bench org
-during the run, and a span for each tool call that the proxy forwarded. `analyze.py` reads the records.
+(`x-ctxpipe-conversation-id`, the span attribute `ctxpipe.mcp.conversation.id`).
+A CTX run is valid only with a span for each tool call that the proxy
+forwarded. `analyze.py` reads the records.
 """
 
 import collections
@@ -198,61 +198,33 @@ def hyperdx_sql(sql, started, ended):
     return result["result"]["data"]
 
 
-def otlp_records(folder, signal):
-    """Each span (`traces`) or log record (`logs`) of the OTLP JSON files of
-    the collector in `folder`, with its attributes in `attrs` and the
-    `service.name` of its resource in `service`."""
-    resources, scopes, records = {"traces": ("resourceSpans", "scopeSpans", "spans"), "logs": ("resourceLogs", "scopeLogs", "logRecords")}[signal]
-    for path in sorted(folder.glob(f"{signal}*.jsonl")):
+def otlp_spans(folder):
+    """Each span of the OTLP JSON files of the collector in `folder`, with
+    its attributes in `attrs`."""
+    for path in sorted(folder.glob("traces*.jsonl")):
         with path.open(errors="replace") as file:
             for line in file:
                 try:
                     message = json.loads(line)
                 except ValueError:
                     continue  # the line that the collector writes now
-                for resource in message.get(resources, []):
-                    attributes = {a.get("key"): a.get("value", {}).get("stringValue") for a in resource.get("resource", {}).get("attributes", [])}
-                    service, env = attributes.get("service.name"), attributes.get("deployment.environment")
-                    for scope in resource.get(scopes, []):
-                        for record in scope.get(records, []):
-                            record["attrs"] = {
-                                a["key"]: next(iter(a.get("value", {}).values()), None) for a in record.get("attributes", [])
+                for resource in message.get("resourceSpans", []):
+                    for scope in resource.get("scopeSpans", []):
+                        for span in scope.get("spans", []):
+                            span["attrs"] = {
+                                a["key"]: next(iter(a.get("value", {}).values()), None) for a in span.get("attributes", [])
                             }
-                            record["service"] = service
-                            record["env"] = env
-                            yield record
+                            yield span
 
 
-def stack_telemetry(folder, conversation_id, org_slug, started, ended, env=STACK_ENV):
-    """The counts of `server_spans` from the span and log files of the bench stack, for the backend of `env`.
-
-    The builds of a generation write to the same files at the same time, each
-    with its own environment, so only the records of `env` count.
-    """
+def stack_telemetry(folder, conversation_id):
+    """The counts of `server_spans` from the span files of the bench stack."""
     traces = {
-        span["traceId"] for span in otlp_records(folder, "traces")
+        span["traceId"] for span in otlp_spans(folder)
         if span.get("name", "").startswith("mcp.tool") and span["attrs"].get("ctxpipe.mcp.conversation.id") == conversation_id
     }
-    spans = [span for span in otlp_records(folder, "traces") if span.get("traceId") in traces]
+    spans = [span for span in otlp_spans(folder) if span.get("traceId") in traces]
     tool_spans = [span for span in spans if span.get("name", "").startswith("mcp.tool")]
-    # As in HyperDX: the fallbacks during the run.
-    window = (int(started * 1e9), int(ended * 1e9))
-    fallbacks, logs_through = 0, 0
-    for record in otlp_records(folder, "logs"):
-        # Only the backend of `env` counts: a fallback of another build is
-        # not a fallback of this run.
-        if record["env"] != env:
-            continue
-        at = int(record.get("timeUnixNano") or record.get("observedTimeUnixNano") or 0)
-        # Only the backend logs a fallback: a later log of codesearch does
-        # not show that the logs of the backend are in the files.
-        if record["service"] == "backend":
-            logs_through = max(logs_through, at)
-        fallbacks += (
-            record["attrs"].get("step") == "knowledge_plane.fallback"
-            and (record["attrs"].get("ctxpipe.org.slug") == org_slug or record.get("traceId") in traces)
-            and window[0] <= at <= window[1]
-        )
     return {
         "toolSpans": len(tool_spans),
         "tools": [span["attrs"].get("ctxpipe.mcp.tool") for span in tool_spans],
@@ -260,23 +232,18 @@ def stack_telemetry(folder, conversation_id, org_slug, started, ended, env=STACK
         "jevCalls": sum(span.get("name") == "jev.decide" for span in spans),
         "clickhouseSpans": sum(span["attrs"].get("db.system.name") == "clickhouse" for span in spans),
         "modelCostUsd": sum(float(span["attrs"].get("gen_ai.usage.cost") or 0) for span in spans),
-        "fallbackLogs": fallbacks,
-        # The time of the newest log record of the backend: the logs of the run are in the
-        # files when a record after its end is (run.py reads the Workspace
-        # snapshot after each run, and the backend logs that request).
-        "logsThrough": logs_through / 1e9,
     }
 
 
-def server_spans(conversation_id, *, env, org_slug, started, ended, expected_calls):
-    """The MCP server spans of one run and the D5 proof, from HyperDX, or
-    from the span files of the bench stack for its environment.
+def server_spans(conversation_id, *, env, started, ended, expected_calls):
+    """The MCP server spans of one run, from HyperDX, or from the span files
+    of the bench stack for its environment.
 
     The backend exports spans in batches, so the recorder reads again until
     the spans of each forwarded tool call are there, for at most five minutes.
     """
     # The ids are ours (run.py, arms.json); check them anyway, because they go into SQL.
-    for value in (conversation_id, env, org_slug):
+    for value in (conversation_id, env):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise ValueError(f"unsafe value for SQL: {value!r}")
     folder = STACK_TELEMETRY if env == STACK_ENV or env.startswith(f"{STACK_ENV}-") else None
@@ -294,28 +261,17 @@ def server_spans(conversation_id, *, env, org_slug, started, ended, expected_cal
         " sum(toFloat64OrZero(SpanAttributes['gen_ai.usage.cost'])) AS modelCostUsd"
         f" FROM otel.otel_traces WHERE $__timeFilter(Timestamp) AND DeploymentEnvironment = '{env}' AND TraceId IN ({traces})"
     )
-    # Each fallback of the bench org during the run counts, also one with no trace of the run.
-    logs_sql = (
-        "SELECT count() AS fallbackLogs FROM otel.otel_logs WHERE $__timeFilter(Timestamp)"
-        f" AND DeploymentEnvironment = '{env}' AND LogAttributes['step'] = 'knowledge_plane.fallback'"
-        f" AND (LogAttributes['ctxpipe.org.slug'] = '{org_slug}' OR TraceId IN ({traces}))"
-    )
     deadline = time.time() + 300
     try:
         while True:
             if folder:
-                spans = logs = stack_telemetry(folder, conversation_id, org_slug, started, ended, env)
+                spans = stack_telemetry(folder, conversation_id)
             else:
                 spans = hyperdx_sql(spans_sql, started - 60, max(time.time(), ended) + 60)[0]
-            logged = not folder or spans["logsThrough"] >= ended
-            if (int(spans["toolSpans"]) >= expected_calls and logged) or time.time() > deadline:
+            if int(spans["toolSpans"]) >= expected_calls or time.time() > deadline:
                 break
             # The collector of the stack writes a batch within seconds.
             time.sleep(5 if folder else 20)
-        if folder and not logged:
-            raise ValueError("no log record after the end of the run, so a fallback log can be missing")
-        if not folder:
-            logs = hyperdx_sql(logs_sql, started, ended)[0]
     except (OSError, RuntimeError, KeyError, ValueError) as error:
         return {"error": f"{'the span files of the bench stack' if folder else 'HyperDX'}: {error}"}
     return {
@@ -324,7 +280,6 @@ def server_spans(conversation_id, *, env, org_slug, started, ended, expected_cal
         "errors": dict(collections.Counter(spans["errors"])),
         "jevCalls": int(spans["jevCalls"]),
         "clickhouseSpans": int(spans["clickhouseSpans"]),
-        "planeFallbackLogs": int(logs["fallbackLogs"]),
         "modelCostUsd": round(float(spans["modelCostUsd"]), 6),
     }
 
@@ -433,7 +388,7 @@ def read_json(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, org_slug, task_dir, snapshot):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
     result, tools, mcp_errors, served, tool_text, init_tools = transcript(trial_dir / "agent" / "claude-code.txt")
@@ -447,7 +402,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     expected_spans = proxy.get("toolCallsAnswered", 0) - mcp_errors.count("schema")
     server = {}
     if mcp:
-        server = server_spans(run_id, env=telemetry_env, org_slug=org_slug, started=started, ended=ended, expected_calls=expected_spans)
+        server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     statuses = proxy.get("statuses", {})
     own_service = (
         sum(n for code, n in statuses.items() if code == "429" or code.startswith("5"))
@@ -489,8 +444,6 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         if "error" in server:
             invalid.append(server["error"])
         else:
-            if server["planeFallbackLogs"]:
-                invalid.append(f"{server['planeFallbackLogs']} knowledge_plane.fallback logs")
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
     seen, gold_count = gold_seen(task_dir, tool_text)

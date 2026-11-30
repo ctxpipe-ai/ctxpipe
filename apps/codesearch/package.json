@@ -12,7 +12,6 @@
     "test:vitest": "node scripts/run-vitest-contracts.mjs",
     "cutover:export-indexes": "bun src/cutover/exportIndexes.ts",
     "cutover:import-indexes": "bun src/cutover/importIndexes.ts",
-    "cutover:verify-graph": "bun src/cutover/verifyGraph.ts",
     "cutover:seed-shard-store": "bun src/cutover/seedShardStore.ts",
     "cutover:reset-indexes": "bun src/cutover/resetIndexes.ts"
   },
@@ -31,7 +30,7 @@
     "@opentelemetry/sdk-trace-node": "^2.12.1",
     "@scalar/hono-api-reference": "^0.12.0",
     "drizzle-orm": "beta",
-    "evlog": "^2.13.0",
+    "evlog": "^2.37.0",
     "hono": "^4.13.19",
     "jose": "^6.2.17",
     "pg": "^8.18.0",

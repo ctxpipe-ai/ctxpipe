@@ -1,73 +1,132 @@
-import http2 from "node:http2"
-import type { AddressInfo } from "node:net"
-
 import { afterEach, expect, it, vi } from "vitest"
 
-import { embedQuery } from "../embeddings/textEmbeddings.js"
+import {
+  type BedrockRequest,
+  cohereEmbedAnswer,
+  startFakeBedrockRuntime,
+} from "../../test/bedrock-runtime.js"
+import {
+  embedQuery,
+  embedTexts,
+  planeEmbeddingConfig,
+} from "../embeddings/textEmbeddings.js"
 
-// The plane embeddings on Bedrock (CTX-1733). The AWS SDK sends InvokeModel
-// over HTTP/2, and msw stops that request, so this file has no msw server:
-// a local HTTP/2 server is the Bedrock endpoint.
+// The plane embeddings on Bedrock (CTX-1733, CTX-1785): Cohere Embed v4 at
+// 1024 dimensions, with up to 96 texts in one call. A local HTTP/2 server is
+// the Bedrock endpoint (`startFakeBedrockRuntime`).
 
-type Captured = { url: string; authorization: string | null; body: unknown }
+let close: (() => Promise<void>) | undefined
 
-afterEach(() => {
+afterEach(async () => {
+  await close?.()
+  close = undefined
+})
+
+const vector = () => Array.from({ length: 1024 }, () => 0.5)
+
+it("embeds a question as a search query with the geographic profile of the Region, signed with SigV4", async () => {
+  const fake = await startFakeBedrockRuntime((request) =>
+    cohereEmbedAnswer(request.body, vector),
+  )
+  close = fake.close
+
+  expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
+
+  expect(fake.requests).toHaveLength(1)
+  expect(fake.requests[0]?.url).toBe("/model/us.cohere.embed-v4%3A0/invoke")
+  expect(fake.requests[0]?.body).toEqual({
+    texts: ["Is the sky blue?"],
+    input_type: "search_query",
+    embedding_types: ["float"],
+    output_dimension: 1024,
+  })
+  expect(fake.requests[0]?.authorization).toMatch(
+    /^AWS4-HMAC-SHA256 Credential=fixture-access\/\d+\/us-east-1\/bedrock\/aws4_request/,
+  )
+})
+
+it("embeds 200 chunks as documents in three calls of at most 96 texts, and keeps the input order", async () => {
+  const fake = await startFakeBedrockRuntime((request) =>
+    // Each vector holds the number of its chunk, so the order shows.
+    cohereEmbedAnswer(request.body, (text) => {
+      const chunk = Number(/chunk (\d+)/.exec(text)?.[1])
+      return Array.from({ length: 1024 }, () => chunk)
+    }),
+  )
+  close = fake.close
+  const inputs = Array.from({ length: 200 }, (_, chunk) => ({
+    text: `chunk ${chunk}`,
+    documentTitle: "Notes",
+    chunkIndex: chunk,
+    chunkCount: 200,
+  }))
+
+  const vectors = await embedTexts(inputs)
+
+  expect(vectors.map((row) => row[0])).toEqual(inputs.map((_, i) => i))
+  const bodies = fake.requests.map(
+    (request) => request.body as { texts: string[]; input_type: string },
+  )
+  expect(bodies.map((body) => body.texts.length).sort()).toEqual([8, 96, 96])
+  expect(new Set(bodies.map((body) => body.input_type))).toEqual(
+    new Set(["search_document"]),
+  )
+})
+
+it("sends a throttled batch again at the next turn of the pacer", async () => {
+  let calls = 0
+  const fake = await startFakeBedrockRuntime((request) =>
+    ++calls === 1 ? "throttle" : cohereEmbedAnswer(request.body, vector),
+  )
+  close = fake.close
+  const input = {
+    text: "The queue",
+    documentTitle: "Notes",
+    chunkIndex: 0,
+    chunkCount: 1,
+  }
+
+  expect(await embedTexts([input])).toHaveLength(1)
+  // One attempt for each call of the AWS SDK: the pacer saw the throttle
+  // and sent the batch again.
+  expect(fake.requests.map((request: BedrockRequest) => request.url)).toEqual([
+    "/model/us.cohere.embed-v4%3A0/invoke",
+    "/model/us.cohere.embed-v4%3A0/invoke",
+  ])
+})
+
+it("uses the profile of the geography of the Region in the US and the EU, else Titan in the Region", () => {
+  const modelIn = (region: string) => {
+    vi.stubEnv("MODEL_PROVIDER", "bedrock")
+    vi.stubEnv("MODEL_BEDROCK_AWS_REGION", region)
+    const { model, maxBatchInputs } = planeEmbeddingConfig()
+    return `${model} ${maxBatchInputs}`
+  }
+  expect(modelIn("us-west-2")).toBe("us.cohere.embed-v4:0 96")
+  expect(modelIn("eu-central-1")).toBe("eu.cohere.embed-v4:0 96")
+  // Bedrock has no other geographic profile of Cohere Embed v4, and the
+  // global one can process the text in any commercial Region.
+  expect(modelIn("ap-southeast-2")).toBe("amazon.titan-embed-text-v2:0 1")
+  expect(modelIn("ca-central-1")).toBe("amazon.titan-embed-text-v2:0 1")
+  expect(modelIn("us-gov-west-1")).toBe("amazon.titan-embed-text-v2:0 1")
   vi.unstubAllEnvs()
 })
 
-it("embeds with Titan Text Embeddings V2 at 1024 dimensions, signed with SigV4", async () => {
-  vi.stubEnv("MODEL_PROVIDER", "bedrock")
-  vi.stubEnv("MODEL_PROVIDER_API_KEY", "")
-  vi.stubEnv("MODEL_BEDROCK_AWS_REGION", "us-east-1")
-  // No Bedrock API key: the AWS SDK takes a defined (also an empty)
-  // AWS_BEARER_TOKEN_BEDROCK as bearer auth.
-  vi.stubEnv("BEDROCK_API_KEY", undefined)
-  vi.stubEnv("AWS_BEARER_TOKEN_BEDROCK", undefined)
-  // The default AWS chain reads these, as from an ECS task role.
-  vi.stubEnv("AWS_ACCESS_KEY_ID", "fixture-access")
-  vi.stubEnv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
-  // A local HTTP/2 server takes the InvokeModel request, at the endpoint
-  // setting of the AWS SDK.
-  const requests: Captured[] = []
-  const runtimeServer = http2.createServer((request, response) => {
-    let text = ""
-    request.on("data", (part: Buffer) => {
-      text += part.toString("utf8")
-    })
-    request.on("end", () => {
-      requests.push({
-        url: request.url,
-        authorization: String(request.headers.authorization ?? ""),
-        body: JSON.parse(text) as unknown,
-      })
-      response.setHeader("content-type", "application/json")
-      response.end(
-        JSON.stringify({
-          embedding: Array.from({ length: 1024 }, () => 0.5),
-          inputTextTokenCount: 5,
-        }),
-      )
-    })
-  })
-  await new Promise<void>((resolve) =>
-    runtimeServer.listen(0, "127.0.0.1", resolve),
+it("embeds with Titan Text Embeddings V2 in a Region outside the US and the EU, one text in each call", async () => {
+  const fake = await startFakeBedrockRuntime(
+    () => ({ body: { embedding: vector(), inputTextTokenCount: 5 } }),
+    "ap-southeast-2",
   )
-  const { port } = runtimeServer.address() as AddressInfo
-  vi.stubEnv("AWS_ENDPOINT_URL_BEDROCK_RUNTIME", `http://127.0.0.1:${port}`)
-  try {
-    expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
-  } finally {
-    await new Promise((resolve) => runtimeServer.close(resolve))
-  }
+  close = fake.close
 
-  expect(requests).toHaveLength(1)
-  expect(requests[0]?.url).toBe("/model/amazon.titan-embed-text-v2%3A0/invoke")
-  expect(requests[0]?.body).toEqual({
+  expect(await embedQuery("Is the sky blue?")).toHaveLength(1024)
+
+  expect(fake.requests.map((request) => request.url)).toEqual([
+    "/model/amazon.titan-embed-text-v2%3A0/invoke",
+  ])
+  expect(fake.requests[0]?.body).toEqual({
     inputText: "Is the sky blue?",
     dimensions: 1024,
     normalize: true,
   })
-  expect(requests[0]?.authorization).toMatch(
-    /^AWS4-HMAC-SHA256 Credential=fixture-access\/\d+\/us-east-1\/bedrock\/aws4_request/,
-  )
 })

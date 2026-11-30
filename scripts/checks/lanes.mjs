@@ -52,7 +52,6 @@ const backendInputs = [
 // run that code, and not the whole lane.
 const nativeInputs = [
   "scripts/ci/prerequisites.mjs",
-  "scripts/ci/graph-ready.mjs",
   "apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts",
   "scripts/chat-sandbox/**",
   // The file converter that the knowledge-plane tests run (the
@@ -98,7 +97,7 @@ const codesearchInputs = [
 const backendTraceInputs = { "apps/backend/migrations/**": "tables" }
 // The named prerequisites (prerequisites.mjs) that the runner makes or
 // verifies before a lane runs. The CI jobs set up the same things.
-const databases = ["postgres", "migrations", "falkordb"]
+const databases = ["postgres", "migrations"]
 const nativePrerequisites = [
   ...databases,
   "bun",
@@ -174,7 +173,6 @@ const lanes = {
     env: [...backendEnv, { name: "RELEASE_TREE", mode: "presence" }],
     prerequisites: [
       "postgres",
-      "falkordb",
       "bun",
       "zoekt",
       "ast-grep",

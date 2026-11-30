@@ -7,8 +7,10 @@ import {
   IconX,
 } from "@tabler/icons-react"
 import { type ReactNode, useMemo, useState } from "react"
+import { Button as RACButton } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
+import { rowButtonStyles } from "@/components/ui/Disclosure"
 import { cn } from "@/lib/utils"
 
 import { type ActivityBuckets, activityBuckets } from "./activity-buckets"
@@ -266,16 +268,22 @@ function NodeDetailDrawerBody({
     <>
       <div className="flex items-start gap-2 border-b border-border px-4 py-3">
         <div className="min-w-0 flex-1">
-          <Button
-            variant="quiet"
+          {/* The title is the heading text, not a button face, so it is a raw React Aria button. */}
+          <RACButton
             onPress={onFocus}
             aria-label={`Focus ${title} on the graph`}
-            className="-ml-1 h-auto max-w-full justify-start px-1 py-0 text-left"
+            className={(renderProps) =>
+              rowButtonStyles({
+                ...renderProps,
+                className:
+                  "-ml-1 inline-flex max-w-full items-center px-1 text-left",
+              })
+            }
           >
             <span className="block truncate text-lg font-medium leading-tight text-foreground">
               {title}
             </span>
-          </Button>
+          </RACButton>
           <div className="mt-1.5 flex flex-wrap items-center gap-1.5">
             <Tag>
               <span
@@ -308,11 +316,11 @@ function NodeDetailDrawerBody({
         </div>
         <Button
           variant="quiet"
-          size="icon-sm"
+          size="sm"
           onPress={onClose}
           aria-label="Close details"
         >
-          <IconX className="size-4 text-muted-foreground" aria-hidden />
+          <IconX className="text-muted-foreground" aria-hidden />
         </Button>
       </div>
 
@@ -327,24 +335,28 @@ function NodeDetailDrawerBody({
             </p>
             <Button
               variant="quiet"
+              size="sm"
               onPress={copyId}
               aria-label={copied ? "Path copied" : "Copy path"}
-              className="size-5 min-h-5 min-w-5 p-0"
+              // The button fits in the 20px line of the path.
+              className="size-5 p-0"
             >
               {copied ? (
-                <IconCheck className="size-3.5 text-teal-400" aria-hidden />
+                <IconCheck className="text-teal-400" aria-hidden />
               ) : (
-                <IconCopy className="size-3.5" aria-hidden />
+                <IconCopy aria-hidden />
               )}
             </Button>
             {canOpenSource ? (
               <Button
                 variant="quiet"
+                size="sm"
                 onPress={() => onOpenSource(sourcePath)}
                 aria-label="Go to definition"
-                className="size-5 min-h-5 min-w-5 p-0"
+                // The button fits in the 20px line of the path.
+                className="size-5 p-0"
               >
-                <IconArrowUpRight className="size-3.5" aria-hidden />
+                <IconArrowUpRight aria-hidden />
               </Button>
             ) : null}
           </div>
@@ -420,10 +432,16 @@ function NodeDetailDrawerBody({
                 const name = nb?.name?.trim() || nid
                 return (
                   <li key={nid}>
-                    <Button
-                      variant="quiet"
+                    {/* A list row, not a button face, so it is a raw React Aria button. */}
+                    <RACButton
                       onPress={() => onNeighborSelect(nid)}
-                      className="h-auto w-full justify-start gap-2 px-2 py-1.5"
+                      className={(renderProps) =>
+                        rowButtonStyles({
+                          ...renderProps,
+                          className:
+                            "inline-flex w-full items-center gap-2 px-2 py-1.5 text-sm text-muted-foreground",
+                        })
+                      }
                     >
                       <span
                         className="inline-block size-2 shrink-0 rounded-sm"
@@ -439,7 +457,7 @@ function NodeDetailDrawerBody({
                       <span className="shrink-0 text-xs tabular-nums text-muted-foreground">
                         ×{count}
                       </span>
-                    </Button>
+                    </RACButton>
                   </li>
                 )
               })}
@@ -458,7 +476,7 @@ function NodeDetailDrawerBody({
                     variant={active ? "secondary" : "quiet"}
                     onPress={() => setPredicateFilter(active ? null : pred)}
                     aria-pressed={active}
-                    className="h-7 px-2"
+                    size="sm"
                   >
                     <span>{pred}</span>
                     <span className="tabular-nums text-muted-foreground">
@@ -471,7 +489,7 @@ function NodeDetailDrawerBody({
                 <Button
                   variant="quiet"
                   onPress={() => setPredicateFilter(null)}
-                  className="h-7 px-2"
+                  size="sm"
                 >
                   Clear filter
                 </Button>
@@ -589,10 +607,16 @@ function ClaimList({
         const key = `${c.direction}-${c.predicate}-${c.neighborId}-${i}`
         return (
           <li key={key}>
-            <Button
-              variant="quiet"
+            {/* A list row, not a button face, so it is a raw React Aria button. */}
+            <RACButton
               onPress={() => onNeighborSelect(c.neighborId)}
-              className="h-auto w-full flex-col items-stretch gap-0.5 rounded-md px-2 py-1.5"
+              className={(renderProps) =>
+                rowButtonStyles({
+                  ...renderProps,
+                  className:
+                    "inline-flex w-full flex-col items-stretch gap-0.5 px-2 py-1.5 text-sm text-muted-foreground",
+                })
+              }
             >
               <div className="flex items-center gap-1.5">
                 <IconArrowRight
@@ -628,7 +652,7 @@ function ClaimList({
                   {when}
                 </span>
               </div>
-            </Button>
+            </RACButton>
           </li>
         )
       })}
