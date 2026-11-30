@@ -253,7 +253,7 @@ type CodeFileMatches = {
 /**
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
  * and `limit` counts files. `literal` and `regex` send the text as one
- * quoted Zoekt term. `pathGlob` adds a `file:` atom and `caseSensitive` a
+ * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob` adds a `file:` atom and `caseSensitive` a
  * `case:` atom. A rejected query is `invalid_argument`, with no literal
  * retry. A failed request is a retryable `internal` error: Zoekt answers for
  * all repositories at once, so no single repository is at fault.
@@ -292,8 +292,14 @@ export async function searchCodeText(
   ]
   // Zoekt reads a quoted string as one regex, so a space or a `|` stays in
   // the expression and the text cannot add a `file:` or `case:` atom. An
-  // unquoted query splits at each space into terms that must all match.
-  const text = zoektLiteralQuery(input.query)
+  // unquoted query splits at each space into terms that must all match. A
+  // literal escapes the RE2 operators first, so that `register(` or `a[b]`
+  // is exact text.
+  const text = zoektLiteralQuery(
+    input.mode === "literal"
+      ? input.query.replace(/[\.+*?()|[\]{}^$]/g, "\$&")
+      : input.query,
+  )
   let found: Awaited<ReturnType<typeof codeSearch>> = []
   if (scope.repositories.length > 0) {
     try {
