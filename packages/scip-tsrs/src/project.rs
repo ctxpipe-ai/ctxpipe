@@ -46,6 +46,8 @@ impl<'a> Discovery<'a> {
     /// nothing.
     pub fn add(&mut self, project: &str, display_name: &str) -> Result<()> {
         let path = normalize(&self.cwd.join(project));
+        // As in 0.6.2, a directory means its tsconfig.json. A jsconfig.json
+        // is a project only as the path of the file.
         let config_path = if path.is_dir() {
             path.join("tsconfig.json")
         } else {
@@ -169,7 +171,7 @@ impl InferWalk {
 /// line for each workspace. A line with no `:` (a package with no name) is
 /// not a workspace, as in 0.6.2.
 pub fn pnpm_workspaces(directory: &Path) -> Result<Vec<String>> {
-    let output = run(
+    let output = command_stdout(
         directory,
         "pnpm",
         &["ls", "-r", "--depth", "-1", "--long", "--parseable"],
@@ -185,11 +187,11 @@ pub fn pnpm_workspaces(directory: &Path) -> Result<Vec<String>> {
 /// `yarn --json workspaces list` (Yarn 2 and later), then
 /// `yarn --silent --json workspaces info` (Yarn 1), as in 0.6.2.
 pub fn yarn_workspaces(directory: &Path) -> Result<Vec<String>> {
-    let locations = match run(directory, "yarn", &["--json", "workspaces", "list"])
+    let locations = match command_stdout(directory, "yarn", &["--json", "workspaces", "list"])
         .and_then(|output| yarn_workspaces_list(&output))
     {
         Ok(locations) => locations,
-        Err(_) => yarn_workspaces_info(&run(
+        Err(_) => yarn_workspaces_info(&command_stdout(
             directory,
             "yarn",
             &["--silent", "--json", "workspaces", "info"],
@@ -261,12 +263,14 @@ pub fn npm_workspaces(directory: &Path) -> Result<Vec<String>> {
     let mut exclude: Vec<String> = Vec::new();
     for raw in patterns {
         let unbanged = raw.trim_start_matches('!');
-        let pattern = strip_leading_dot_slashes(unbanged).to_owned();
-        if (raw.len() - unbanged.len()) % 2 == 1 {
-            exclude.push(pattern);
-        } else {
-            exclude.retain(|negated| !matches_glob(&pattern, negated));
-            include.push(pattern);
+        let negated = (raw.len() - unbanged.len()) % 2 == 1;
+        for pattern in expand_braces(strip_leading_dot_slashes(unbanged)) {
+            if negated {
+                exclude.push(pattern);
+            } else {
+                exclude.retain(|negated| !matches_glob(&pattern, negated));
+                include.push(pattern);
+            }
         }
     }
     let mut matches: Vec<String> = Vec::new();
@@ -375,36 +379,142 @@ fn matches_segments(path: &[&str], pattern: &[&str]) -> bool {
 }
 
 /// True when the file name `name` matches the glob segment `pattern`: `*` is
-/// any text and `?` is one character. A wildcard does not match a leading
-/// `.`, as in Node.
+/// any text, `?` is one character, and `[...]` is one character of a class
+/// (with ranges, and `!` or `^` for "not"). A wildcard does not match a
+/// leading `.`, as in Node.
 fn matches_segment(name: &str, pattern: &str) -> bool {
     if name.starts_with('.') && !pattern.starts_with('.') {
         return false;
     }
     let name: Vec<char> = name.chars().collect();
-    let pattern: Vec<char> = pattern.chars().collect();
-    let (mut n, mut p) = (0, 0);
+    let tokens = segment_tokens(pattern);
+    let (mut n, mut t) = (0, 0);
     let mut star: Option<(usize, usize)> = None;
     while n < name.len() {
-        if p < pattern.len() && (pattern[p] == '?' || pattern[p] == name[n]) {
-            n += 1;
-            p += 1;
-        } else if p < pattern.len() && pattern[p] == '*' {
-            star = Some((p, n));
-            p += 1;
-        } else if let Some((star_p, star_n)) = star {
-            p = star_p + 1;
-            n = star_n + 1;
-            star = Some((star_p, star_n + 1));
-        } else {
-            return false;
+        match tokens.get(t) {
+            Some(Token::Star) => {
+                star = Some((t, n));
+                t += 1;
+            }
+            Some(token) if token.matches(name[n]) => {
+                n += 1;
+                t += 1;
+            }
+            _ => match star {
+                Some((star_t, star_n)) => {
+                    t = star_t + 1;
+                    n = star_n + 1;
+                    star = Some((star_t, star_n + 1));
+                }
+                None => return false,
+            },
         }
     }
-    pattern[p..].iter().all(|&c| c == '*')
+    tokens[t..].iter().all(|token| matches!(token, Token::Star))
+}
+
+/// One element of a glob segment.
+enum Token {
+    Star,
+    Any,
+    Char(char),
+    /// A class: "not", and the ranges of characters.
+    Class(bool, Vec<(char, char)>),
+}
+
+impl Token {
+    /// True when the token matches the one character `c`.
+    fn matches(&self, c: char) -> bool {
+        match self {
+            Token::Star => false,
+            Token::Any => true,
+            Token::Char(expected) => *expected == c,
+            Token::Class(not, ranges) => {
+                ranges.iter().any(|(low, high)| (*low..=*high).contains(&c)) != *not
+            }
+        }
+    }
+}
+
+fn segment_tokens(pattern: &str) -> Vec<Token> {
+    let chars: Vec<char> = pattern.chars().collect();
+    let mut tokens = Vec::new();
+    let mut i = 0;
+    while i < chars.len() {
+        let token = match chars[i] {
+            '*' => Token::Star,
+            '?' => Token::Any,
+            '[' => match chars[i + 1..].iter().skip(1).position(|&c| c == ']') {
+                // The first character after `[` (or after `[!`) can be `]`.
+                Some(offset) => {
+                    let end = i + 2 + offset;
+                    let mut body = &chars[i + 1..end];
+                    let not = matches!(body.first(), Some('!' | '^')) && body.len() > 1;
+                    if not {
+                        body = &body[1..];
+                    }
+                    let mut ranges = Vec::new();
+                    let mut j = 0;
+                    while j < body.len() {
+                        if j + 2 < body.len() && body[j + 1] == '-' {
+                            ranges.push((body[j], body[j + 2]));
+                            j += 3;
+                        } else {
+                            ranges.push((body[j], body[j]));
+                            j += 1;
+                        }
+                    }
+                    i = end;
+                    Token::Class(not, ranges)
+                }
+                None => Token::Char('['),
+            },
+            c => Token::Char(c),
+        };
+        tokens.push(token);
+        i += 1;
+    }
+    tokens
+}
+
+/// The patterns of the braces of `pattern`: `a/{b,c}` is `a/b` and `a/c`.
+fn expand_braces(pattern: &str) -> Vec<String> {
+    let Some(open) = pattern.find('{') else {
+        return vec![pattern.to_owned()];
+    };
+    let mut depth = 0;
+    let mut parts = Vec::new();
+    let mut start = open + 1;
+    for (index, c) in pattern[open..].char_indices().map(|(i, c)| (open + i, c)) {
+        match c {
+            '{' => depth += 1,
+            ',' if depth == 1 => {
+                parts.push(&pattern[start..index]);
+                start = index + 1;
+            }
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    parts.push(&pattern[start..index]);
+                    if parts.len() == 1 {
+                        // `{a}` is not a brace expansion.
+                        break;
+                    }
+                    let (before, after) = (&pattern[..open], &pattern[index + 1..]);
+                    return parts
+                        .iter()
+                        .flat_map(|part| expand_braces(&format!("{before}{part}{after}")))
+                        .collect();
+                }
+            }
+            _ => {}
+        }
+    }
+    vec![pattern.to_owned()]
 }
 
 /// The standard output of `program args` in `directory`.
-fn run(directory: &Path, program: &str, args: &[&str]) -> Result<String> {
+fn command_stdout(directory: &Path, program: &str, args: &[&str]) -> Result<String> {
     let output = Command::new(program)
         .args(args)
         .current_dir(directory)
@@ -437,6 +547,26 @@ mod tests {
         // A directory matches `dir/**`, as `dir/` matches it in Node.
         assert!(matches_glob("packages", "packages/**"));
         assert!(!matches_glob("packages/a", "packages/b"));
+        assert!(matches_segment("b", "[ab]"));
+        assert!(matches_segment("pkg-c", "pkg-[a-c]"));
+        assert!(!matches_segment("pkg-d", "pkg-[a-c]"));
+        assert!(matches_segment("d", "[!abc]"));
+        assert!(!matches_segment("a", "[^abc]"));
+        assert!(matches_segment("x[", "x["));
+    }
+
+    #[test]
+    fn braces_expand_as_in_node() {
+        assert_eq!(
+            expand_braces("packages/{a,b}"),
+            ["packages/a", "packages/b"]
+        );
+        assert_eq!(
+            expand_braces("{apps,libs}/{x,y}"),
+            ["apps/x", "apps/y", "libs/x", "libs/y"]
+        );
+        assert_eq!(expand_braces("a/{b,{c,d}}"), ["a/b", "a/c", "a/d"]);
+        assert_eq!(expand_braces("a/{b}"), ["a/{b}"]);
     }
 
     #[test]

@@ -37,14 +37,21 @@ const USAGE: &str = "usage: scip-tsrs index [projects...] [--output <file>] [--i
 [--yarn-workspaces] [--pnpm-workspaces] [--npm-workspaces] [--progress-bar] \
 [--max-file-byte-size <size>]";
 
-#[derive(Debug, Default, PartialEq)]
+/// A workspace flag. When a command line has more than one, the highest wins,
+/// as in 0.6.2: Yarn, then pnpm, then npm.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Workspaces {
+    Npm,
+    Pnpm,
+    Yarn,
+}
+
+#[derive(Debug, Default)]
 struct Options {
     projects: Vec<String>,
     output: String,
     infer_tsconfig: bool,
-    yarn_workspaces: bool,
-    pnpm_workspaces: bool,
-    npm_workspaces: bool,
+    workspaces: Option<Workspaces>,
     progress_bar: bool,
     /// Skip a file that has more bytes. 0 skips no file.
     max_file_byte_size: f64,
@@ -79,9 +86,15 @@ fn parse_args(args: impl IntoIterator<Item = String>) -> Result<Options> {
             "--output" => options.output = value()?,
             "--max-file-byte-size" => max_file_byte_size = value()?,
             "--infer-tsconfig" => options.infer_tsconfig = true,
-            "--yarn-workspaces" => options.yarn_workspaces = true,
-            "--pnpm-workspaces" => options.pnpm_workspaces = true,
-            "--npm-workspaces" => options.npm_workspaces = true,
+            "--yarn-workspaces" => {
+                options.workspaces = options.workspaces.max(Some(Workspaces::Yarn))
+            }
+            "--pnpm-workspaces" => {
+                options.workspaces = options.workspaces.max(Some(Workspaces::Pnpm))
+            }
+            "--npm-workspaces" => {
+                options.workspaces = options.workspaces.max(Some(Workspaces::Npm))
+            }
             "--progress-bar" => options.progress_bar = true,
             _ if flag.starts_with('-') => bail!("unknown option '{arg}'\n{USAGE}"),
             _ => options.projects.push(arg),
@@ -157,14 +170,12 @@ fn main() -> ExitCode {
 fn run(options: &Options) -> Result<bool> {
     let cwd = std::env::current_dir()?.canonicalize()?;
     let mut projects = options.projects.clone();
-    if options.yarn_workspaces {
-        projects.extend(project::yarn_workspaces(&cwd)?);
-    } else if options.pnpm_workspaces {
-        projects.extend(project::pnpm_workspaces(&cwd)?);
-    } else if options.npm_workspaces {
-        projects.extend(project::npm_workspaces(&cwd)?);
-    } else if projects.is_empty() {
-        projects.push(cwd.display().to_string());
+    match options.workspaces {
+        Some(Workspaces::Yarn) => projects.extend(project::yarn_workspaces(&cwd)?),
+        Some(Workspaces::Pnpm) => projects.extend(project::pnpm_workspaces(&cwd)?),
+        Some(Workspaces::Npm) => projects.extend(project::npm_workspaces(&cwd)?),
+        None if projects.is_empty() => projects.push(cwd.display().to_string()),
+        None => {}
     }
 
     let mut output = Output::create(&cwd.join(&options.output), &cwd)?;
@@ -190,8 +201,9 @@ fn run(options: &Options) -> Result<bool> {
     }
 
     if output.documents > 0 {
-        let path = output.finish()?;
-        println!("done {}", path.display());
+        output.finish()?;
+        // 0.6.2 writes the output path as the command line gives it.
+        println!("done {}", options.output);
         Ok(true)
     } else {
         drop(output);
@@ -205,8 +217,8 @@ fn run(options: &Options) -> Result<bool> {
 }
 
 /// Indexes the files of one config that no earlier project indexed. This is
-/// `ProjectIndexer.index` of 0.6.2. The program lives only in this function,
-/// so that the run holds one program at a time (ADR-077, decision 5).
+/// `ProjectIndexer.index` of 0.6.2. The program lives only in this call, so
+/// that the run holds one program at a time (ADR-077, decision 5).
 fn index_project(
     config: ProjectConfig,
     options: &Options,
@@ -219,59 +231,62 @@ fn index_project(
         root,
         config,
     } = config;
-    let mut project = Project::load(config);
-    let files: Vec<_> = project
-        .files()
-        .iter()
-        .copied()
-        .filter(|file| !output.indexed_files.contains(file.path()))
-        .collect();
-    if files.is_empty() {
-        if project.files().is_empty() {
-            eprintln!("error: no indexable files in project '{display_name}'");
+    // The state holds nodes of the program, so it lives only in the closure,
+    // and `Project::with` frees the program after it.
+    let indexed = Project::with(config, |project| -> Result<bool> {
+        let files: Vec<_> = project
+            .files()
+            .iter()
+            .copied()
+            .filter(|file| !output.indexed_files.contains(file.path()))
+            .collect();
+        if files.is_empty() {
+            if project.files().is_empty() {
+                eprintln!("error: no indexable files in project '{display_name}'");
+            }
+            // Else an earlier project indexed each file. A document path must be
+            // unique in the index.
+            return Ok(false);
         }
-        // Else an earlier project indexed each file. A document path must be
-        // unique in the index.
-        return Ok(());
-    }
-    // The state holds nodes of the program, so it goes before the project.
-    let mut state = ProjectState::new(Packages::new(root.display().to_string()));
-    let mut progress = Progress::new(&display_name, files.len(), options.progress_bar);
-    for (index, file) in files.into_iter().enumerate() {
-        let file_name = file.path();
-        progress.tick(index, &relative_path(cwd, Path::new(file_name)));
-        let size = file.source_text().len() as f64;
-        if options.max_file_byte_size > 0.0 && size > options.max_file_byte_size {
-            println!(
-                "info: skipping file '{file_name}' because it has byte size {} that exceeds the \
+        let mut state = ProjectState::new(Packages::new(root.display().to_string()));
+        let mut progress = Progress::new(&display_name, files.len(), options.progress_bar);
+        for (index, file) in files.into_iter().enumerate() {
+            let file_name = file.path();
+            progress.tick(index, &relative_path(cwd, Path::new(file_name)));
+            let size = file.source_text().len() as f64;
+            if options.max_file_byte_size > 0.0 && size > options.max_file_byte_size {
+                println!(
+                    "info: skipping file '{file_name}' because it has byte size {} that exceeds the \
                  maximum threshold {}. If you intended to index this file, use the flag \
                  --max-file-byte-size to configure the maximum file size threshold.",
-                format_byte_size(size),
-                format_byte_size(options.max_file_byte_size)
-            );
-            continue;
+                    format_byte_size(size),
+                    format_byte_size(options.max_file_byte_size)
+                );
+                continue;
+            }
+            let document = Document {
+                language: language(file_name).into(),
+                relative_path: relative_path(cwd, Path::new(file_name)),
+                position_encoding: PositionEncoding::UTF16CodeUnitOffsetFromLineStart.into(),
+                ..Document::default()
+            };
+            let document = FileIndexer::new(project.checker(), &mut state, file, document).index();
+            // 0.6.2 marks a file as indexed only when it wrote a document, so that
+            // a later project can index a file with no occurrences.
+            if !document.occurrences.is_empty() {
+                output.write(document)?;
+                output.indexed_files.insert(file_name.to_owned());
+            }
         }
-        let document = Document {
-            language: language(file_name).into(),
-            relative_path: relative_path(cwd, Path::new(file_name)),
-            position_encoding: PositionEncoding::UTF16CodeUnitOffsetFromLineStart.into(),
-            ..Document::default()
-        };
-        let document = FileIndexer::new(project.checker(), &mut state, file, document).index();
-        // 0.6.2 marks a file as indexed only when it wrote a document, so that
-        // a later project can index a file with no occurrences.
-        if !document.occurrences.is_empty() {
-            output.write(document)?;
-            output.indexed_files.insert(file_name.to_owned());
-        }
+        progress.finish();
+        Ok(true)
+    })?;
+    if indexed {
+        println!(
+            "+ {display_name} ({})",
+            pretty_milliseconds(start.elapsed())
+        );
     }
-    progress.finish();
-    drop(state);
-    drop(project);
-    println!(
-        "+ {display_name} ({})",
-        pretty_milliseconds(start.elapsed())
-    );
     Ok(())
 }
 
@@ -339,12 +354,12 @@ impl Output {
     }
 
     /// Writes the rest of the index and renames it to the output path.
-    fn finish(mut self) -> Result<PathBuf> {
+    fn finish(mut self) -> Result<()> {
         let writer = self.writer.take().context("the output is closed")?;
         writer.into_inner()?.sync_all()?;
         fs::rename(&self.temporary, &self.path)
             .with_context(|| format!("cannot write {}", self.path.display()))?;
-        Ok(self.path.clone())
+        Ok(())
     }
 }
 
@@ -485,7 +500,12 @@ mod tests {
         assert_eq!(options.projects, ["a", "b/tsconfig.json"]);
         assert_eq!(options.output, "out.scip");
         assert_eq!(options.max_file_byte_size, 2000.0);
-        assert!(options.infer_tsconfig && options.pnpm_workspaces && options.progress_bar);
+        assert!(options.infer_tsconfig && options.progress_bar);
+        assert_eq!(options.workspaces, Some(Workspaces::Pnpm));
+        let options = parse_args(args(
+            "index --npm-workspaces --yarn-workspaces --pnpm-workspaces",
+        ));
+        assert_eq!(options.unwrap().workspaces, Some(Workspaces::Yarn));
     }
 
     #[test]

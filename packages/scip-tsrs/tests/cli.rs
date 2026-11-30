@@ -109,7 +109,7 @@ fn a_config_error_is_a_typescript_diagnostic_and_the_other_projects_continue() {
         stdout(&run)
     );
     assert!(stdout(&run).contains("+ good ("));
-    assert!(stdout(&run).contains(&format!("done {}", root.join("index.scip").display())));
+    assert!(stdout(&run).contains("done index.scip\n"));
     let index = read_index(&root.join("index.scip"));
     assert_eq!(document_paths(&index), ["good/good.ts"]);
 }
@@ -156,9 +156,11 @@ fn a_jsconfig_indexes_the_javascript_files() {
     let root = project(
         "jsconfig",
         &[
+            // The defaults of a jsconfig.json win over its own options, as in
+            // 0.6.2.
             (
                 "jsconfig.json",
-                r#"{"compilerOptions": {"checkJs": false}}"#,
+                r#"{"compilerOptions": {"allowJs": false}}"#,
             ),
             ("a.js", "export function a() {}\n"),
         ],
@@ -294,4 +296,44 @@ fn a_failed_workspace_listing_writes_no_index() {
     assert_eq!(run.status.code(), Some(1));
     assert!(stderr(&run).contains("package.json"), "{}", stderr(&run));
     assert!(!root.join("index.scip").exists());
+}
+
+/// The `workspaces` of npm as an object, with braces, a class, and a pattern
+/// that a later pattern includes again (`listNpmWorkspaces` of 0.6.2).
+/// The projects come in the order of the patterns.
+#[test]
+fn npm_workspaces_follow_the_patterns_of_npm() {
+    let mut files = vec![(
+        "package.json".to_owned(),
+        r#"{"workspaces": {"packages": ["packages/{a,b}", "!packages/b", "libs/[x]", "packages/b", "!!packages/c"]}}"#
+            .to_owned(),
+    )];
+    for package in ["packages/a", "packages/b", "packages/c", "libs/x", "libs/y"] {
+        let name = package.rsplit('/').next().unwrap();
+        files.push((
+            format!("{package}/package.json"),
+            format!(r#"{{"name": "{name}"}}"#),
+        ));
+        files.push((format!("{package}/tsconfig.json"), "{}".to_owned()));
+        files.push((
+            format!("{package}/{name}.ts"),
+            format!("export const {name} = 1\n"),
+        ));
+    }
+    let files: Vec<(&str, &str)> = files
+        .iter()
+        .map(|(p, t)| (p.as_str(), t.as_str()))
+        .collect();
+    let root = project("npm-patterns", &files);
+    let run = scip_tsrs(&root, &["index", "--npm-workspaces"]);
+    assert_eq!(run.status.code(), Some(0), "{}", stderr(&run));
+    assert_eq!(
+        document_paths(&read_index(&root.join("index.scip"))),
+        [
+            "packages/a/a.ts",
+            "packages/b/b.ts",
+            "libs/x/x.ts",
+            "packages/c/c.ts"
+        ]
+    );
 }

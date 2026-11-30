@@ -12,6 +12,8 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
   | `@types/react` | 19.3.0 | `sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==` | MIT | `index.d.ts`, `global.d.ts` | `react` imports `react`. |
   | `@sourcegraph/tsconfig` | 4.0.1 | `sha512-G/xsejsR84G5dj3kHJ7svKBo9E5tWl96rUHKP94Y2UDtA7BzUhAYbieM+b9ZUpIRt66h3+MlYbG5HK4UI2zDzw==` | MIT (its `package.json`; the tarball has no `LICENSE` file) | `tsconfig.json` | The root `tsconfig.json` of `invalid-package-json`, `npm-workspaces` and `pnpm-workspaces` extends it. Its `"moduleResolution": "node"` is an option that TypeScript 7 removed. |
 
+  The `@sourcegraph/tsconfig` tarball has no `LICENSE` file, so its folder has none. Its `package.json` gives the MIT license.
+
   The root `.gitignore` ignores `node_modules`, with a negation for only this folder. Oxfmt, Oxlint and knip do not read it. A change to a file in a `node_modules` folder makes the merge gate run every check (`scripts/checks/gate.mjs`).
 - `known-differences.txt` has the differences that the test accepts, each with its class from ADR-077 decision 3.
 - The test gives each fixture the flags of `main.test.ts` of 0.6.2: `--infer-tsconfig` when it has no `tsconfig.json`, and the workspace flag of its `package.json`. `bin/pnpm` takes the place of `pnpm`: it writes what `pnpm ls -r --depth -1 --long --parseable` of pnpm 11 writes in each pnpm fixture. Thus the test needs no pnpm, and the `packageManager` field of a fixture does not make pnpm download another version.

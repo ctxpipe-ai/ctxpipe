@@ -216,7 +216,8 @@ impl Config {
         if let Some(parsed) = &parsed {
             errors.extend(parsed.errors.iter().copied());
         }
-        errors.retain(|error| error.code() != NO_INPUTS_FOUND);
+        // TS18003: "No inputs were found in config file".
+        errors.retain(|error| error.code() != 18003);
         let mut warnings = Vec::new();
         errors.retain(|&error| match removed_option(error) {
             Some(warning) => {
@@ -267,13 +268,6 @@ impl Config {
     }
 }
 
-/// TS18003: "No inputs were found in config file".
-const NO_INPUTS_FOUND: i32 = 18003;
-/// TS5023: "Unknown compiler option '{0}'."
-const UNKNOWN_COMPILER_OPTION: i32 = 5023;
-/// TS6046: "Argument for '{0}' option must be: {1}."
-const INVALID_OPTION_VALUE: i32 = 6046;
-
 /// The warning for a config error that only an option that TypeScript 7
 /// removed causes. TypeScript 6 (and thus scip-typescript 0.6.2) accepts
 /// these options and these values. tsrs does not set an option that has such
@@ -293,6 +287,10 @@ fn removed_option(error: P<Diagnostic>) -> Option<String> {
     ];
     // The values of TypeScript 6.0.3 that tsrs does not accept.
     const REMOVED_VALUES: [(&str, &str); 2] = [("--target", "es3"), ("--module", "none")];
+    // TS5023: "Unknown compiler option '{0}'."
+    const UNKNOWN_COMPILER_OPTION: i32 = 5023;
+    // TS6046: "Argument for '{0}' option must be: {1}."
+    const INVALID_OPTION_VALUE: i32 = 6046;
     let option = error.message_args().first()?;
     match error.code() {
         UNKNOWN_COMPILER_OPTION if REMOVED_OPTIONS.contains(&option.as_str()) => Some(format!(
@@ -316,10 +314,9 @@ fn removed_option(error: P<Diagnostic>) -> Option<String> {
     }
 }
 
-/// The program of one config. Dropping it frees the program and all that the
-/// program, its checker and its file loader allocated (ADR-077, decision 5).
-/// The caller drops each value that holds a node, a symbol or a type of the
-/// program (for example the `ProjectState`) before the project.
+/// The program of one config (`Project::with`). Dropping it frees the program
+/// and all that the program, its checker and its file loader allocated
+/// (ADR-077, decision 5).
 pub struct Project {
     program: &'static Program,
     /// The source files of the config (`fileNames`), in program order.
@@ -330,8 +327,14 @@ pub struct Project {
 }
 
 impl Project {
-    /// Creates the program of `config`, with the bundled TypeScript libraries.
-    pub fn load(config: Config) -> Project {
+    /// Creates the program of `config`, with the bundled TypeScript
+    /// libraries, and gives it to `index`. The program is freed when `index`
+    /// returns, so `index` must not keep a node, a symbol or a type of it.
+    pub fn with<R>(config: Config, index: impl FnOnce(&mut Project) -> R) -> R {
+        index(&mut Project::load(config))
+    }
+
+    fn load(config: Config) -> Project {
         let roots: HashSet<String> = config.file_names().iter().cloned().collect();
         let directory = tspath::get_directory_path(config.parsed.config_name());
         let compiler_host = new_cached_fs_compiler_host(
@@ -386,10 +389,9 @@ impl Drop for Project {
     fn drop(&mut self) {
         // The checker handle holds the lock of a checker of the program.
         self.checker = None;
-        self.files.clear();
         // SAFETY: `new_program` made the program, and no other program shares
-        // its data. The checker is gone, and the contract of `Project` makes
-        // the caller drop each node, symbol and type of the program first.
+        // its data. The checker is gone, and the contract of `Project::with`
+        // makes the caller drop each node, symbol and type of the program.
         // After this, nothing reads the program. As `Drop for Project` in
         // `src/project.rs` of daikonic-org/scip-tsrs, commit 22d6543.
         unsafe { free_unshared_program(self.program) };
