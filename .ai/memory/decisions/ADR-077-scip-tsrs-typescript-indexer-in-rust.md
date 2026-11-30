@@ -153,6 +153,8 @@ The parity harness names a local by the range of its definition, and it compares
   - The environment permits deployments only from `main`, and it holds no secret.
   - Only this job has `id-token: write` and `contents: write`.
   - The stated need for this new environment is that the npm and crates.io trusted publishers name exactly this workflow file and this environment.
+  - The job checks out only the commit of the run, which must be on `main`. It reads no cache that a build job writes.
+  - `scripts/ci/check-secret-jobs.mjs` treats an OIDC job as a job that holds a secret. The job `scip-tsrs-release.yaml:publish` joins its list of OIDC publish jobs (`oidcPublishJob`), so that the guard still applies its pin rule and its cache rule to the job.
 - **The order and the retry.** In this order, the publish job:
   1. makes a draft GitHub release with the archives and the checksums,
   2. publishes each platform package to npm,
@@ -165,6 +167,7 @@ The parity harness names a local by the range of its definition, and it compares
   - The token has only the scope to publish the new name, and a short expiry.
   - The CTO uses it once by hand, outside the repository, and puts it into no workflow secret.
   - The CTO revokes it when trusted publishing is set up.
+- **Documentation and promotion.** The package has a `README.md` (install, usage, the flags, the known differences of decision 3, the limits and the benchmarks), a `CONTRIBUTING.md` and a security policy. The listing in the SCIP indexer list and the contact with the tsrs maintainers are outward-facing steps: the CTO approves each one ([CTX-1836](https://linear.app/ctxpipe/issue/CTX-1836)).
 - **codesearch.** The codesearch image installs a released, pinned version, as it installs the other indexers. It does not build the indexer from the workspace. Thus a change of the indexer reaches codesearch only through a release and a pin change.
 
 ## Open question for the CTO
