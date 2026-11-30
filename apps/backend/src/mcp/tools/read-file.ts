@@ -9,6 +9,7 @@ import { log } from "../../observability/logger.js"
 import { fitPage, measureResult, truncateText } from "../framework/budget.js"
 import {
   type CallWorkspace,
+  capList,
   loadWorkspaceHandles,
   requireServed,
   resolveCallWorkspaceOrOnly,
@@ -250,12 +251,13 @@ export async function readFileByRef(
   const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
   const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
   const ref = parseRef(input.ref, handles)
+  // requireLinkedRepository checks the link too. This check comes first on
+  // purpose: its error names the repositories that the Workspace links.
   if (ref.kind === "file" && !linked.has(ref.handle)) {
     const names = [...linked].sort()
-    const more = names.length - 20
     throw new McpToolError(
       "repository_not_found",
-      `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${names.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more (call list_workspaces with the workspace)` : ""}.` : "It links no repository."}`,
+      `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${capList(names, "call list_workspaces with the workspace")}.` : "It links no repository."}`,
     )
   }
   let text: string | null

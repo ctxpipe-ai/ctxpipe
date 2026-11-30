@@ -72,10 +72,18 @@ export async function resolveCallWorkspace(
   }
 }
 
-/** The Workspace slugs for an error text: at most 20, then the count of the others. */
+/**
+ * Names for an error text: at most 20, then the count of the others with
+ * `hint`, the call that lists them all.
+ */
+export function capList(names: readonly string[], hint: string): string {
+  const more = names.length - 20
+  return `${names.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more (${hint})` : ""}`
+}
+
+/** The Workspace slugs for an error text. */
 function validValues(slugs: readonly string[]): string {
-  const more = slugs.length - 20
-  return `Valid values: ${slugs.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more (call list_workspaces)` : ""}.`
+  return `Valid values: ${capList(slugs, "call list_workspaces")}.`
 }
 
 /**
