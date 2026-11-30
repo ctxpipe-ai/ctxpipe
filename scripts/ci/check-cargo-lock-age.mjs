@@ -1,7 +1,7 @@
 import { execFileSync } from "node:child_process"
 import { createHash } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
-import { dirname, join, relative, resolve } from "node:path"
+import { existsSync, readFileSync, realpathSync } from "node:fs"
+import { basename, dirname, join, relative, resolve } from "node:path"
 import { pathToFileURL } from "node:url"
 import { gunzipSync } from "node:zlib"
 
@@ -23,7 +23,10 @@ import { parse as parseToml } from "smol-toml"
 // folder: the path of a dependency, a [patch] or a [replace] entry, a target
 // and a build script. The rule applies to the manifests of the path
 // dependencies too. Cargo does not record the folder of a path dependency in
-// Cargo.lock.
+// Cargo.lock. A path is checked after its symbolic links are resolved.
+// - the repository has no Cargo configuration file (`.cargo/config` or
+//   `.cargo/config.toml`): its [patch], `paths` or [source] entries can
+//   take code from outside a package.
 // A pass stays true: a crate only gets older. Usage: check-cargo-lock-age.mjs
 
 const days = 7
@@ -74,18 +77,28 @@ function manifestPaths(manifest) {
 // `folder`.
 function pathProblems(root, folder) {
   const problems = []
-  const package_ = resolve(root, folder)
+  // The real path: a symbolic link inside the package can point outside it.
+  // A path that does not exist gets the real path of its nearest folder.
+  const real = (path) => {
+    const missing = []
+    while (!existsSync(path)) {
+      missing.unshift(basename(path))
+      path = dirname(path)
+    }
+    return join(realpathSync(path), ...missing)
+  }
+  const package_ = real(resolve(root, folder))
   const seen = new Set()
   const visit = (directory) => {
     if (seen.has(directory)) return
     seen.add(directory)
     const file = join(directory, "Cargo.toml")
     for (const path of manifestPaths(parseToml(readFileSync(file, "utf8")))) {
-      const target = resolve(directory, path)
+      const target = real(resolve(directory, path))
       const inside = relative(package_, target)
       if (inside.startsWith("..") || resolve(package_, inside) !== target)
         problems.push(
-          `${relative(root, file)}: the path "${path}" is outside ${folder}`,
+          `${relative(real(root), file)}: the path "${path}" is outside ${folder}`,
         )
       else if (existsSync(join(target, "Cargo.toml"))) visit(target)
     }
@@ -156,9 +169,18 @@ const fetchOk = async (url) => {
 export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
   const problems = []
   const buildTime = []
-  const locks = git(root, "ls-files", "-z", "--", ":(glob)**/Cargo.lock")
-    .split("\0")
-    .filter(Boolean)
+  const tracked = (pattern) =>
+    git(root, "ls-files", "-z", "--", `:(glob)${pattern}`)
+      .split("\0")
+      .filter(Boolean)
+  for (const config of [
+    ...tracked("**/.cargo/config"),
+    ...tracked("**/.cargo/config.toml"),
+  ])
+    problems.push(
+      `${config}: a Cargo configuration file can take code from outside a package; the repository has none`,
+    )
+  const locks = tracked("**/Cargo.lock")
   let requests = 0
   for (const lock of locks) {
     const text = readFileSync(join(root, lock), "utf8")
@@ -170,9 +192,11 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
     }
     problems.push(...pathProblems(root, dirname(lock)))
     if (text === before) continue
-    const known = new Set(
-      parseLock(before).map(({ name, version }) => `${name}@${version}`),
-    )
+    // The source is part of the identity: a path dependency that becomes a
+    // crates.io crate of the same name and version is a new crate.
+    const identity = ({ name, version, source }) =>
+      `${name}@${version} ${source ?? "path"}`
+    const known = new Set(parseLock(before).map(identity))
     for (const entry of parseLock(text)) {
       const id = `${entry.name}@${entry.version}`
       if (typeof entry.name !== "string" || typeof entry.version !== "string") {
@@ -185,7 +209,7 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
         )
         continue
       }
-      if (!entry.source || known.has(id)) continue
+      if (!entry.source || known.has(identity(entry))) continue
       if (requests++ > 0) await new Promise((done) => setTimeout(done, delayMs))
       const api = `https://crates.io/api/v1/crates/${entry.name}/${entry.version}`
       const { version } = await (await fetchOk(api)).json()

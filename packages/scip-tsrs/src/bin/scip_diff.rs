@@ -74,6 +74,11 @@ struct Counts {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.len() < 2 {
+        anyhow::bail!(
+            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--samples <n>] [--seed <n>] [--document <path>]"
+        );
+    }
     let mut source_root = None;
     let mut samples = 20;
     let mut seed: u64 = 1827;

@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -260,5 +261,49 @@ test("a source in single quotes is a source", async () => {
   const { problems } = await check({ root: dir, base, now, delayMs: 0 })
   assert.deepEqual(problems, [
     "packages/tool/Cargo.lock: quoted@0.1.0 comes from git+https://example.test/quoted#abc, not from crates.io, so it has no publish date",
+  ])
+})
+
+test("a symbolic link inside the package that points outside it fails", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+    "packages/other/Cargo.toml":
+      '[package]\nname = "other"\nversion = "0.1.0"\n',
+  })
+  symlinkSync("../other", join(dir, "packages/tool/crates-link"))
+  commit({
+    "packages/tool/Cargo.toml": `${manifest}other = { path = "crates-link" }\n`,
+  })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [
+    'packages/tool/Cargo.toml: the path "crates-link" is outside packages/tool',
+  ])
+})
+
+test("a path dependency that becomes a crates.io crate of the same version is a new crate", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(lockEntry("shared", "1.0.0")),
+  })
+  const entry = onCratesIo("shared", "1.0.0", 2)
+  commit({ "packages/tool/Cargo.lock": lock(entry) })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.equal(problems.length, 1)
+  assert.match(problems[0], /shared@1\.0\.0 was published on .*, 2\.0 days ago/)
+})
+
+test("a Cargo configuration file in the repository fails", async () => {
+  const { dir, commit } = repository()
+  const base = commit({
+    "packages/tool/Cargo.toml": manifest,
+    "packages/tool/Cargo.lock": lock(),
+  })
+  commit({ ".cargo/config.toml": '[patch.crates-io]\nx = { path = "/x" }\n' })
+  const { problems } = await check({ root: dir, base, now, delayMs: 0 })
+  assert.deepEqual(problems, [
+    ".cargo/config.toml: a Cargo configuration file can take code from outside a package; the repository has none",
   ])
 })
