@@ -611,12 +611,16 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       })
     })
 
-    it("reads a prefix as a unit path when the Workspace does not link that repository", async () => {
+    it("reads a repository ref at org level when the Workspace does not link that repository", async () => {
+      // The ref names its repository, so the extra workspace is not an error.
       const result = await call("read_file", {
         ref: `${handle("other-api")}:README.md`,
       })
-      expect(errorCode(result)).toBe("unknown_ref")
-      expect(captured).toEqual([])
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({
+        ref: `${handle("other-api")}:README.md`,
+        content: "# other",
+      })
     })
 
     it("reads a repository file with no workspace, at org level, from the published checkout", async () => {
@@ -630,14 +634,27 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
         served: { branch: "main", sha: sha2 },
         content: "# other",
       })
-      expect(
-        errorCode(
-          await call("read_file", {
-            workspace: undefined,
-            ref: "knowledge/runbooks/deploy.md",
-          }),
-        ),
-      ).toBe("invalid_argument")
+      // The org has more than one Workspace: the call does not guess, and
+      // the error names the valid values.
+      const unit = await call("read_file", {
+        workspace: undefined,
+        ref: "knowledge/runbooks/deploy.md",
+      })
+      expect(errorCode(unit)).toBe("invalid_argument")
+      expect(unit.content?.[0]?.text).toContain(
+        "Valid values: paging, payments, platform.",
+      )
+    })
+
+    it("names the valid Workspaces for an unknown workspace", async () => {
+      const result = await call("read_file", {
+        workspace: "paymnts",
+        ref: "knowledge/runbooks/deploy.md",
+      })
+      expect(errorCode(result)).toBe("workspace_not_found")
+      expect(result.content?.[0]?.text).toContain(
+        "Valid values: paging, payments, platform.",
+      )
     })
 
     it("sends the served SHA to the repository read", async () => {
