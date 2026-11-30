@@ -94,7 +94,11 @@ export class RepositoryHandles {
     return this.entries.map(({ handle, url }) => ({ handle, url }))
   }
 
-  /** All linked repositories that an input (handle or URL) names. */
+  /**
+   * All linked repositories that an input (handle, URL, or the name alone)
+   * names. A name with no `/` is the last segment of a handle, so
+   * `payments-api` names `example/payments-api`.
+   */
   private match(input: string): Entry[] {
     const located = locate(input)
     if (located) {
@@ -102,6 +106,11 @@ export class RepositoryHandles {
       return this.entries.filter((entry) => entry.key === key)
     }
     const wanted = cleanPath(input.trim())
+    if (wanted !== "" && !wanted.includes("/")) {
+      return this.entries.filter((entry) =>
+        entry.shortHandle.endsWith(`/${wanted}`),
+      )
+    }
     return this.entries.filter(
       (entry) => entry.key === wanted || entry.shortHandle === wanted,
     )

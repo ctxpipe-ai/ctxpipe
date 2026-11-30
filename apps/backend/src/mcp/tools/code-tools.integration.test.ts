@@ -949,6 +949,83 @@ it("resolves search refs with the shared file resolver and refuses unknown scope
   })
 })
 
+it("takes a repository by its name alone when one linked repository has that name", async () => {
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: "src/index.ts",
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                {
+                  LineNumber: 1,
+                  Line: Buffer.from("charge(1)").toString("base64"),
+                },
+              ],
+            },
+          ],
+        },
+      })
+    }),
+  )
+  const args = {
+    org: seed.orgSlug,
+    query: "charge",
+    mode: "literal",
+    excludeRepositories: [],
+  }
+  for (const name of ["alpha", "Alpha"]) {
+    const result = await callTool({
+      name: "search_code",
+      arguments: { ...args, repositories: [name] },
+    })
+    expect(result.isError).not.toBe(true)
+    expect(result.structuredContent).toMatchObject({
+      files: [
+        { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
+      ],
+      skipped: [],
+    })
+    expect(requests.at(-1)).toMatchObject({ RepoIDs: [zoektRepoId] })
+  }
+
+  // Two linked repositories with the name: the call does not guess.
+  const otherWorkspaceId = generateObjectId("ws")
+  await withOrgDbContext(seed.orgId, async (db) => {
+    await db.insert(workspaces).values({
+      id: otherWorkspaceId,
+      orgId: seed.orgId,
+      slug: "other",
+      displayName: "Other",
+      workspaceRepositoryUrl: `/tmp/${otherWorkspaceId}`,
+    })
+    await insertLinkedRepositoryRows(db, {
+      id: generateObjectId("wlr"),
+      orgId: seed.orgId,
+      workspaceId: otherWorkspaceId,
+      gitUrl: "https://github.com/other/alpha.git",
+    })
+  })
+  try {
+    const result = await callTool({
+      name: "search_code",
+      arguments: { ...args, repositories: ["alpha"] },
+    })
+    expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "ambiguous_repository",
+      message: expect.stringMatching(/example\/alpha, other\/alpha/),
+    })
+  } finally {
+    await withOrgDbContext(seed.orgId, async (db) => {
+      await db.delete(workspaces).where(eq(workspaces.id, otherWorkspaceId))
+    })
+  }
+})
+
 it("reports a missing SCIP index and a rejected structural pattern", async () => {
   server.use(
     http.post("http://codesearch.test/:repository/graph", () =>
