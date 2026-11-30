@@ -35,9 +35,7 @@ import { join } from "node:path"
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs"
 import { EC2Client } from "@aws-sdk/client-ec2"
-import { ECSClient } from "@aws-sdk/client-ecs"
 import { EFSClient } from "@aws-sdk/client-efs"
-import { ElasticLoadBalancingV2Client } from "@aws-sdk/client-elastic-load-balancing-v2"
 import { NeptuneClient } from "@aws-sdk/client-neptune"
 import { RDSClient } from "@aws-sdk/client-rds"
 import { Route53Client } from "@aws-sdk/client-route-53"
@@ -45,6 +43,7 @@ import { S3Client } from "@aws-sdk/client-s3"
 import { SecretsManagerClient } from "@aws-sdk/client-secrets-manager"
 import { SESv2Client } from "@aws-sdk/client-sesv2"
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
+import { type DeployFailure, deployFailure } from "ctxpipe/aws/deploy-failure"
 
 import { clientConfig } from "./lib/aws"
 import {
@@ -59,7 +58,6 @@ import {
   deleteDecisionKeySecret,
 } from "./lib/release/decision-key"
 import { lostResources } from "./lib/release/declared-removals"
-import { type DeployFailure, deployFailure } from "./lib/release/deploy-failure"
 import { commandInbox, deleteAddress, verifyAddress } from "./lib/release/inbox"
 import { type BackendStart, backendStarts } from "./lib/release/listen"
 import {
@@ -358,14 +356,7 @@ async function main(): Promise<void> {
       })
     } catch (error) {
       // The teardown deletes the evidence: read it first.
-      const failure = await deployFailure(
-        {
-          cfn,
-          ecs: new ECSClient(config),
-          elb: new ElasticLoadBalancingV2Client(config),
-        },
-        stackName,
-      ).catch((readError: unknown) => ({
+      const failure = await deployFailure(config, stackName).catch((readError: unknown) => ({
         error:
           readError instanceof Error ? readError.message : String(readError),
       }))
