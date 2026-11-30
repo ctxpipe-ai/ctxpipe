@@ -179,8 +179,38 @@ pub fn is_string_literal_like(node: P<Node>) -> bool {
     tsrs_ast::is_string_literal_like(node)
 }
 
+/// The text of an identifier or of a literal: for a string literal, its value.
+pub fn node_text(node: P<Node>) -> String {
+    utf8(node.text().as_bytes())
+}
+
 pub fn try_get_text_of_property_name(node: P<Node>) -> Option<String> {
-    tsrs_ast::try_get_text_of_property_name(node)
+    tsrs_ast::try_get_text_of_property_name(node).map(|text| utf8(text.as_bytes()))
+}
+
+/// tsrs keeps the value of a string literal as WTF-8: a lone UTF-16 surrogate
+/// is the three bytes `ED A0..=BF 80..=BF`, which are not UTF-8. A protobuf
+/// string must be UTF-8. As the UTF-8 encoder of scip-typescript, this writes
+/// one U+FFFD for each lone surrogate.
+fn utf8(bytes: &[u8]) -> String {
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.to_owned();
+    }
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == 0xED
+            && matches!(bytes.get(index + 1), Some(0xA0..=0xBF))
+            && matches!(bytes.get(index + 2), Some(0x80..=0xBF))
+        {
+            out.extend_from_slice("\u{FFFD}".as_bytes());
+            index += 3;
+        } else {
+            out.push(bytes[index]);
+            index += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
 }
 
 pub fn is_function_like(node: P<Node>) -> bool {
@@ -197,4 +227,17 @@ pub fn is_variable_declaration_initialized_to_bare_or_accessed_require(node: P<N
 
 pub fn has_static_modifier(node: P<Node>) -> bool {
     tsrs_ast::has_static_modifier(node)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::utf8;
+
+    #[test]
+    fn utf8_writes_one_replacement_character_for_each_lone_surrogate() {
+        // `'\ud800' + 'a' + '😀' + '\udfff'` in WTF-8.
+        let wtf8 = b"\xED\xA0\x80a\xF0\x9F\x98\x80\xED\xBF\xBF";
+        assert_eq!(utf8(wtf8), "\u{FFFD}a😀\u{FFFD}");
+        assert_eq!(utf8("café".as_bytes()), "café");
+    }
 }

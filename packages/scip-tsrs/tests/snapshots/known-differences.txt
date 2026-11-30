@@ -1,0 +1,9 @@
+# The known differences between the scip-tsrs snapshots and the snapshots of
+# scip-typescript 0.6.2. Each entry is one line of the snapshot diff:
+#
+#   <class> <output file> <-|+><snapshot line>
+#
+# `-` is a line that only the 0.6.2 output has, and `+` is a line that only
+# the scip-tsrs output has. The class is the number of the known difference
+# in ADR-077, decision 3 (1 to 7). A difference with no class is a bug, not
+# an entry. A comment above each group gives the cause.

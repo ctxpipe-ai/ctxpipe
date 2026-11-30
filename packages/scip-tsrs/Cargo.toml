@@ -3,7 +3,7 @@ name = "scip-tsrs"
 version = "0.0.0"
 edition = "2024"
 publish = false
-description = "Spike (CTX-1827): a SCIP TypeScript indexer on the tsrs checker crates"
+description = "A SCIP indexer for TypeScript and JavaScript on the tsrs compiler crates"
 license = "Apache-2.0"
 
 [[bin]]
@@ -25,3 +25,6 @@ tsrs_vfs = "=7.1.0-beta.tsrs6"
 
 [profile.release]
 debug = "line-tables-only"
+
+[dev-dependencies]
+similar = "3.2.1"
