@@ -224,6 +224,7 @@ describe("deploymentNeeds", () => {
           privateSubnetIds: ["subnet-priv-a", "subnet-priv-b"],
           privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
         }),
+        privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       },
       modelProvider: { kind: "bedrock" },
     }

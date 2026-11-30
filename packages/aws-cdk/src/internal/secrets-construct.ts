@@ -1,7 +1,7 @@
 import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as lambda from "aws-cdk-lib/aws-lambda"
-import * as route53 from "aws-cdk-lib/aws-route53"
+import type * as route53 from "aws-cdk-lib/aws-route53"
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import * as ses from "aws-cdk-lib/aws-ses"
 import * as cr from "aws-cdk-lib/custom-resources"
@@ -9,7 +9,6 @@ import { Construct } from "constructs"
 
 import type {
   ClickHouseUser,
-  CtxPipeDnsRecord,
   SecretsConstructProps,
   SecretsResources,
 } from "./contracts"
@@ -262,31 +261,18 @@ export class SecretsConstruct extends Construct {
         })
       : undefined
 
-    // The SES domain identity. With the zone apex, the identity writes its
-    // DKIM records in the zone (the logical ids of 3.x stay). In a subdomain
-    // of the zone, the stack writes them; else `DnsRecords` gives them.
+    // The SES domain identity. With a hosted zone that holds the domain, the
+    // identity writes its DKIM records in the zone, under the logical ids of
+    // 3.x. Else the output `DnsRecords` gives them. `Identity.publicHostedZone`
+    // would take the zone name as the domain, so the identity takes both here.
     const { domain, hostedZone } = props.email
     const sesIdentity = new ses.EmailIdentity(this, "SesIdentity", {
-      identity:
-        hostedZone && domain === hostedZone.zoneName
-          ? ses.Identity.publicHostedZone(
-              // The hosted zone passed to CtxPipe is expected to be public.
-              hostedZone as route53.IPublicHostedZone,
-            )
-          : ses.Identity.domain(domain),
+      identity: {
+        value: domain,
+        // The hosted zone passed to CtxPipe is expected to be public.
+        hostedZone: hostedZone as route53.IPublicHostedZone | undefined,
+      },
     })
-    const dkimRecords = sesIdentity.dkimRecords.map(
-      ({ name, value }): CtxPipeDnsRecord => ({ name, type: "CNAME", value }),
-    )
-    if (hostedZone && domain !== hostedZone.zoneName)
-      dkimRecords.forEach(
-        ({ name, value }, index) =>
-          new route53.CnameRecord(this, `SesDkimRecord${index + 1}`, {
-            zone: hostedZone,
-            recordName: `${name}.`,
-            domainName: value,
-          }),
-      )
 
     const connectorSecret = props.connectorSecrets
       ? new secretsmanager.Secret(this, "ConnectorSecret", {
@@ -526,8 +512,13 @@ export class SecretsConstruct extends Construct {
       runtimeDatabaseUrlWriter,
       modelProviderSecret,
       decisionModelSecret,
-      sesIdentity,
-      externalDkimRecords: hostedZone ? [] : dkimRecords,
+      externalDkimRecords: hostedZone
+        ? []
+        : sesIdentity.dkimRecords.map(({ name, value }) => ({
+            name,
+            type: "CNAME",
+            value,
+          })),
       connectorSecret,
       connectorEnv,
       clickhouseAdminUrlSecret: clickhouseAdminUrl.secret,

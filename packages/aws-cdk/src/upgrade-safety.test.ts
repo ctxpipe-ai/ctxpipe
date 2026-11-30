@@ -155,6 +155,7 @@ type UpgradeCase = {
 function upgradedProps(
   stack: cdk.Stack,
   { customDomain, ...props }: ReleasedCtxPipeProps,
+  zoneName = ZONE_NAME,
 ): CtxPipeProps {
   return {
     ...props,
@@ -163,7 +164,7 @@ function upgradedProps(
       hostedZone: route53.HostedZone.fromHostedZoneAttributes(
         stack,
         "HostedZone",
-        { hostedZoneId: customDomain.hostedZoneId, zoneName: ZONE_NAME },
+        { hostedZoneId: customDomain.hostedZoneId, zoneName },
       ),
     },
   }
@@ -321,44 +322,48 @@ describe("upgrade from the released construct", { timeout: 60_000 }, () => {
       expect(reason.trim(), `the reason of ${finding}`).not.toBe("")
   })
 
-  it("keeps the certificate, the SES identity and the records of the zone path", () => {
-    // The released construct finds the zone name with a lookup at deploy
-    // time; this construct takes it from the props. The value is the same.
-    const lookedUp = (value: unknown): unknown => {
-      if (Array.isArray(value)) return value.map(lookedUp)
-      if (!value || typeof value !== "object") return value
-      const getAtt = (value as Record<string, unknown>)["Fn::GetAtt"]
-      if (Array.isArray(getAtt) && getAtt[1] === "HostedZoneName")
-        return ZONE_NAME
-      return Object.fromEntries(
-        Object.entries(value).map(([key, inner]) => [key, lookedUp(inner)]),
+  // A zone name from the Route 53 API ends in a dot.
+  it.each([ZONE_NAME, `${ZONE_NAME}.`])(
+    "keeps the certificate, the SES identity and the records of the zone path (zone %s)",
+    (zoneName) => {
+      // The released construct finds the zone name with a lookup at deploy
+      // time; this construct takes it from the props. The value is the same.
+      const lookedUp = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(lookedUp)
+        if (!value || typeof value !== "object") return value
+        const getAtt = (value as Record<string, unknown>)["Fn::GetAtt"]
+        if (Array.isArray(getAtt) && getAtt[1] === "HostedZoneName")
+          return ZONE_NAME
+        return Object.fromEntries(
+          Object.entries(value).map(([key, inner]) => [key, lookedUp(inner)]),
+        )
+      }
+      const zonePath = new Set([
+        "AWS::CertificateManager::Certificate",
+        "AWS::SES::EmailIdentity",
+        "AWS::Route53::RecordSet",
+      ])
+      const released = resources(
+        (stack) => new ReleasedCtxPipe(stack, "CtxPipe", REQUIRED_PROPS.props),
       )
-    }
-    const zonePath = new Set([
-      "AWS::CertificateManager::Certificate",
-      "AWS::SES::EmailIdentity",
-      "AWS::Route53::RecordSet",
-    ])
-    const released = resources(
-      (stack) => new ReleasedCtxPipe(stack, "CtxPipe", REQUIRED_PROPS.props),
-    )
-    const candidate = resources(
-      (stack) =>
-        new CtxPipe(
-          stack,
-          "CtxPipe",
-          upgradedProps(stack, REQUIRED_PROPS.props),
-        ),
-    )
-    const kept = Object.entries(released).filter(([, resource]) =>
-      zonePath.has(resource.Type),
-    )
+      const candidate = resources(
+        (stack) =>
+          new CtxPipe(
+            stack,
+            "CtxPipe",
+            upgradedProps(stack, REQUIRED_PROPS.props, zoneName),
+          ),
+      )
+      const kept = Object.entries(released).filter(([, resource]) =>
+        zonePath.has(resource.Type),
+      )
 
-    // The certificate, the identity, the two alias records and three DKIM records.
-    expect(kept).toHaveLength(7)
-    for (const [logicalId, resource] of kept)
-      expect(candidate[logicalId], logicalId).toEqual(lookedUp(resource))
-  })
+      // The certificate, the identity, the two alias records and three DKIM records.
+      expect(kept).toHaveLength(7)
+      for (const [logicalId, resource] of kept)
+        expect(candidate[logicalId], logicalId).toEqual(lookedUp(resource))
+    },
+  )
 
   it("finds a changed logical id of a resource that holds data", () => {
     const found = upgrade(REQUIRED_PROPS, (ctxpipe) =>

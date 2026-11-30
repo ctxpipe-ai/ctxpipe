@@ -418,16 +418,22 @@ the provider is not OpenRouter), no Workspace becomes ready, and knowledge
 search, related-item lookups, and the graph stop working. The worker log
 `knowledge_plane.model_settings` names the problem.
 
-1. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
-   and AWS keeps a final snapshot of the cluster. The `orgSlug` prop is
+1. Change `customDomain.hostedZoneId` to `customDomain.hostedZone` in your
+   app: one line, `HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+   hostedZoneId, zoneName })`. Without it, `cdk synth` fails. See
+   [Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
+2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
+   and AWS keeps a final snapshot of the cluster. It also deletes the SES SMTP
+   IAM user, its access key, and the SMTP secret: the backend and the worker
+   send mail through the SES API with their task roles. The `orgSlug` prop is
    deprecated and has no effect: you can remove it from your props.
-2. The migrate task drops the Postgres knowledge chunk tables. A rollback to
+3. The migrate task drops the Postgres knowledge chunk tables. A rollback to
    3.x after this step needs the database backup.
-3. Until the knowledge projection of a Workspace ends, its knowledge tools give
+4. Until the knowledge projection of a Workspace ends, its knowledge tools give
    `workspace_not_ready`, and the graph view shows that the graph is building.
    The knowledge from before Workspaces comes back only with the re-ingestion
    of the Workspace (see [Re-ingestion](#re-ingestion)).
-4. When the plane serves each Workspace, delete the final Neptune snapshot. It
+5. When the plane serves each Workspace, delete the final Neptune snapshot. It
    holds a copy of the old knowledge graph of each organization, also of an
    organization that you delete later, and nothing removes that copy for you.
 

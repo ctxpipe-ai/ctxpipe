@@ -62,7 +62,10 @@ function external(
   more: Partial<CtxPipeProps> = {},
 ): Partial<CtxPipeProps> {
   return {
-    network: { vpc: existingVpc(stack) },
+    network: {
+      vpc: existingVpc(stack),
+      privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+    },
     customDomain: {
       domainName: "app.example.com",
       certificate: acm.Certificate.fromCertificateArn(
@@ -319,7 +322,7 @@ describe("the other inputs", () => {
   it("admits only allowedCidrs to the load balancer, on ports 80 and 443", () => {
     const { template } = synth((stack) =>
       external(stack, {
-        loadBalancer: { allowedCidrs: ["203.0.113.0/24", "2001:db8::/32"] },
+        loadBalancer: { allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"] },
       }),
     )
     const [group] = Object.values(
@@ -332,8 +335,8 @@ describe("the other inputs", () => {
       group.Properties.SecurityGroupIngress as Array<Record<string, unknown>>
     ).map((rule) => `${rule.CidrIp ?? rule.CidrIpv6}:${rule.FromPort}`)
     expect(rules.sort()).toEqual([
-      "2001:db8::/32:443",
-      "2001:db8::/32:80",
+      "198.51.100.0/24:443",
+      "198.51.100.0/24:80",
       "203.0.113.0/24:443",
       "203.0.113.0/24:80",
     ])
@@ -435,6 +438,36 @@ describe("the other inputs", () => {
       /CIDR mask is missing/,
     ],
     [
+      "an IPv6 CIDR for the IPv4 load balancer",
+      (stack) =>
+        external(stack, { loadBalancer: { allowedCidrs: ["2001:db8::/32"] } }),
+      /IPv4 addresses only/,
+    ],
+    [
+      "a VPC of the customer with no private subnets selected while the sandbox host is on",
+      (stack) =>
+        external(stack, { network: { vpc: existingVpc(stack, "Bare") } }),
+      /network\.privateSubnets: select the subnets of the stack/,
+    ],
+    [
+      "a private subnet with no IPv4 CIDR",
+      (stack) =>
+        external(stack, {
+          network: {
+            vpc: existingVpc(stack, "NoCidr"),
+            privateSubnets: {
+              subnets: [
+                ec2.Subnet.fromSubnetAttributes(stack, "NoCidrSubnet", {
+                  subnetId: "subnet-no-cidr",
+                  availabilityZone: "us-east-1a",
+                }),
+              ],
+            },
+          },
+        }),
+      /subnet subnet-no-cidr has no IPv4 CIDR/,
+    ],
+    [
       "an empty allowedCidrs",
       (stack) => external(stack, { loadBalancer: { allowedCidrs: [] } }),
       /allowedCidrs is empty/,
@@ -446,5 +479,21 @@ describe("the other inputs", () => {
     ],
   ])("refuses %s", (_, props, error) => {
     expect(() => synth(props)).toThrow(error)
+  })
+
+  it("takes the default private subnets of a VPC of the customer when the sandbox host is off", () => {
+    const { template } = synth((stack) =>
+      external(stack, {
+        network: { vpc: existingVpc(stack, "NoHost") },
+        sandboxHost: { enabled: false },
+      }),
+    )
+
+    for (const service of Object.values(
+      template.findResources("AWS::ECS::Service"),
+    ))
+      expect(
+        service.Properties.NetworkConfiguration.AwsvpcConfiguration.Subnets,
+      ).toEqual(PRIVATE_SUBNETS)
   })
 })

@@ -257,7 +257,16 @@ export class SandboxHostConstruct extends Construct {
         // are rejected below.
         backendSubnetCidrs: vpc
           .selectSubnets(privateSubnets)
-          .subnets.map((subnet) => subnet.ipv4CidrBlock),
+          .subnets.map((subnet) => {
+            // An imported subnet throws when it has no CIDR.
+            try {
+              return subnet.ipv4CidrBlock
+            } catch {
+              throw new Error(
+                `network.privateSubnets: subnet ${subnet.subnetId} has no IPv4 CIDR, which the sandbox host needs. Import the VPC with Vpc.fromLookup, or give the CIDRs (privateSubnetIpv4CidrBlocks, or ipv4CidrBlock of Subnet.fromSubnetAttributes).`,
+              )
+            }
+          }),
         operatorAllowlist: props.agentVaultNetworkAllowlist ?? [],
       }),
     )

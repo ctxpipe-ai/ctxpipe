@@ -9,7 +9,6 @@ import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
 import type * as rds from "aws-cdk-lib/aws-rds"
 import type * as route53 from "aws-cdk-lib/aws-route53"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
-import type * as ses from "aws-cdk-lib/aws-ses"
 import type { IDependable } from "constructs"
 
 import type {
@@ -109,9 +108,7 @@ export interface CtxPipeSandboxHostProfile {
 
 export interface NetworkingResources {
   readonly vpc: ec2.IVpc
-  /** The subnets of the load balancer. */
-  readonly publicSubnets: ec2.SubnetSelection
-  /** The subnets of everything else. */
+  /** The subnets of everything but the load balancer. */
   readonly privateSubnets: ec2.SubnetSelection
   readonly appSecurityGroup: ec2.SecurityGroup
   readonly dbSecurityGroup: ec2.SecurityGroup
@@ -148,8 +145,6 @@ export interface SecretsResources {
   readonly runtimeDatabaseUrlWriter: cdk.CustomResource
   readonly modelProviderSecret?: secretsmanager.Secret
   readonly decisionModelSecret?: secretsmanager.Secret
-  /** The task roles of the backend and the worker send through it. */
-  readonly sesIdentity: ses.EmailIdentity
   /** The DKIM records that are not in a hosted zone of the stack. */
   readonly externalDkimRecords: CtxPipeDnsRecord[]
   readonly connectorSecret?: secretsmanager.Secret

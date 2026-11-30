@@ -97,10 +97,14 @@ export class NetworkingConstruct extends Construct {
       throw new Error(
         "loadBalancer: set allowedCidrs or securityGroup, not both. With securityGroup, add the ingress rules to it yourself.",
       )
-    // CDK checks that each entry is a CIDR.
-    const peers = allowedCidrs?.map((cidr) =>
-      cidr.includes(":") ? ec2.Peer.ipv6(cidr) : ec2.Peer.ipv4(cidr),
-    )
+    // The load balancer has IPv4 addresses only. CDK checks each CIDR.
+    const peers = allowedCidrs?.map((cidr) => {
+      if (cidr.includes(":"))
+        throw new Error(
+          `loadBalancer.allowedCidrs: the load balancer has IPv4 addresses only, so give IPv4 CIDRs; got ${JSON.stringify(cidr)}`,
+        )
+      return ec2.Peer.ipv4(cidr)
+    })
     if (peers && !peers.length)
       throw new Error(
         "loadBalancer.allowedCidrs is empty; omit it to admit all addresses",
@@ -130,7 +134,6 @@ export class NetworkingConstruct extends Construct {
 
     this.resources = {
       vpc,
-      publicSubnets,
       privateSubnets,
       appSecurityGroup,
       dbSecurityGroup,

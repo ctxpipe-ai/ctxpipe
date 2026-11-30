@@ -149,10 +149,11 @@ export interface CtxPipeNetworkProps {
    * The subnets of the services, the database, EFS, the knowledge store and
    * the sandbox host. They need a route to the internet (for example a NAT
    * gateway): the services pull images and call the model provider. Agent
-   * Vault on the sandbox host may dial each address in them. Thus give the
-   * stack subnets of its own, or make sure that the security groups of your
-   * other resources in them do not admit the sandbox host. Default: the
-   * private subnets with egress of `vpc`.
+   * Vault on the sandbox host may connect to each address in them, so give
+   * subnets that only ctxpipe uses. Each subnet needs its IPv4 CIDR
+   * (`Vpc.fromLookup` gives it). Required while the sandbox host is on; with
+   * `sandboxHost.enabled: false`, the default is the private subnets with
+   * egress of `vpc`.
    */
   readonly privateSubnets?: ec2.SubnetSelection
 }
@@ -176,9 +177,9 @@ export interface CtxPipeEmailProps {
 /** Who can reach the public load balancer. */
 export interface CtxPipeLoadBalancerProps {
   /**
-   * The IPv4 and IPv6 CIDRs that may connect on ports 80 and 443, for
-   * example the ranges of a proxy in front of the stack. Default: all
-   * (`0.0.0.0/0` and `::/0`).
+   * The IPv4 CIDRs that may connect on ports 80 and 443, for example the
+   * ranges of a proxy in front of the stack. The load balancer has IPv4
+   * addresses only. Default: all (`0.0.0.0/0`).
    */
   readonly allowedCidrs?: readonly string[]
   /**

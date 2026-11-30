@@ -370,6 +370,12 @@ export function resolveSandboxHost(
   sizeProfile: CtxPipeSizeProfile,
 ): CtxPipeSizeProfile["sandboxHost"] | undefined {
   if (props.sandboxHost?.enabled === false) return undefined
+  // Agent Vault on the host may connect to each address of the private
+  // subnets. In a VPC of the customer, the customer selects them on purpose.
+  if (props.network && !props.network.privateSubnets)
+    throw new Error(
+      "network.privateSubnets: select the subnets of the stack. Agent Vault on the sandbox host may connect to each address in them, so give subnets that only ctxpipe uses, or set sandboxHost.enabled to false.",
+    )
   const dockerVolumeSizeGiB =
     props.sandboxHost?.dockerVolumeSizeGiB ??
     sizeProfile.sandboxHost.dockerVolumeSizeGiB

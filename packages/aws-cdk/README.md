@@ -11,16 +11,14 @@ import { CtxPipe } from "@ctxpipe/aws-cdk";
 
 const app = new cdk.App();
 const stack = new cdk.Stack(app, "CtxPipeStack");
+const hostedZone = route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+  hostedZoneId: "Z0123456789ABCDEF",
+  zoneName: "example.com",
+});
 
 new CtxPipe(stack, "CtxPipe", {
   size: "medium",
-  customDomain: {
-    domainName: "app.example.com",
-    hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-      hostedZoneId: "Z0123456789ABCDEF",
-      zoneName: "example.com",
-    }),
-  },
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     baseUrl: "https://api.openai.com/v1",
     apiKey: cdk.SecretValue.unsafePlainText("replace-model-api-key"),
@@ -36,6 +34,9 @@ Deploy with your CDK app as usual (`cdk synth`, then `cdk deploy`).
 The construct plugs into an AWS setup that you have. Each of these props takes a resource that you have, and the stack makes the resource only when you omit it:
 
 ```ts
+import * as acm from "aws-cdk-lib/aws-certificatemanager";
+import * as ec2 from "aws-cdk-lib/aws-ec2";
+
 new CtxPipe(stack, "CtxPipe", {
   customDomain: {
     domainName: "ctxpipe.example.com",
@@ -44,7 +45,7 @@ new CtxPipe(stack, "CtxPipe", {
   },
   network: {
     vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
-    // Optional. Defaults: the public subnets, and the private subnets with egress.
+    // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
     privateSubnets: { subnetGroupName: "ctxpipe" },
   },
   loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
@@ -52,11 +53,11 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets`. The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`, which need a route to the internet (for example a NAT gateway). Agent Vault on the sandbox host may dial each address of `privateSubnets`, so give the stack subnets of its own, or make sure that the security groups of your other resources there do not admit the sandbox host. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
+- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`, which need a route to the internet (for example a NAT gateway) and an IPv4 CIDR each (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of `privateSubnets`, so give subnets that only ctxpipe uses: with `network.vpc`, `privateSubnets` is required while the sandbox host is on. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
 - `customDomain.hostedZone`: a public Route 53 zone that holds the domain, imported with `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`. With a zone, the stack writes the certificate validation record, the alias records and the DKIM records in it.
 - `customDomain.certificate`: an issued ACM certificate in the stack Region that covers the domain. Without it, the stack makes a certificate and validates it in the zone. Synth fails when you set neither `hostedZone` nor `certificate`.
 - `email`: `domain` is the SES domain identity (default: the zone name, else the app domain), and `fromAddress` is the sender (default `ctxpipe-noreply@<domain>`).
-- `loadBalancer`: `allowedCidrs` admits only these IPv4 and IPv6 CIDRs on ports 80 and 443 (default: all addresses). With `securityGroup`, the load balancer uses your group, and you own its ingress rules.
+- `loadBalancer`: `allowedCidrs` admits only these IPv4 CIDRs on ports 80 and 443 (default: all addresses). The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. With `securityGroup`, the load balancer uses your group, and you own its ingress rules.
 
 Without a zone, the stack output `DnsRecords` is a JSON list of the records that your DNS admin writes: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs of the SES identity (`[{ "name", "type": "CNAME", "value" }]`). The stack also gives the DKIM records there when the email domain is not in the zone.
 
@@ -87,7 +88,7 @@ When `modelProvider.kind` is `"bedrock"`, the construct wires `MODEL_PROVIDER=be
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  customDomain: { domainName: "app.example.com", hostedZone }, // the zone of the Quickstart
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     kind: "bedrock",
     region: "us-east-1", // optional; defaults to stack region

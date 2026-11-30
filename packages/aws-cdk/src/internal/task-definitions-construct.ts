@@ -122,9 +122,9 @@ export class TaskDefinitionsConstruct extends Construct {
       EMAIL_FROM_ADDRESS: props.email.fromAddress,
     }
     const { account, partition, region } = Stack.of(this)
-    for (const task of [backendTask, workerTask]) {
-      props.secrets.sesIdentity.grantSendEmail(task.taskRole)
-      // In the SES sandbox, SES also authorizes each recipient identity.
+    // One statement covers the sender identity and, in the SES sandbox, the
+    // identity of each recipient, which SES authorizes too.
+    for (const task of [backendTask, workerTask])
       task.taskRole.addToPrincipalPolicy(
         new iam.PolicyStatement({
           actions: ["ses:SendEmail", "ses:SendRawEmail"],
@@ -134,7 +134,6 @@ export class TaskDefinitionsConstruct extends Construct {
           },
         }),
       )
-    }
 
     codesearchTask.addVolume({
       name: "codesearch-data",

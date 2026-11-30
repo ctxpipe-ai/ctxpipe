@@ -68,6 +68,7 @@ const ctxPipeProps: CtxPipeProps = {
       "HostedZone",
       { hostedZoneId, zoneName: String(ctx("hostedZoneName") ?? "") },
     ),
+    // A spread, so that the 4.0.0 type allows this 3.x prop.
     ...{ hostedZoneId },
   },
 }
