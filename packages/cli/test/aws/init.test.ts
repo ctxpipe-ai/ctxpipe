@@ -240,6 +240,8 @@ describe("ctxpipe aws init", () => {
         status: "needs_person",
         fix: expect.objectContaining({
           command: "aws sso login --profile sandbox",
+          // The user never signs in in a shell of the agent.
+          say: expect.stringContaining("in a terminal of your own"),
         }),
       }),
     ])

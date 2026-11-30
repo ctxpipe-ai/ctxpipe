@@ -19,6 +19,8 @@ import {
   ElasticLoadBalancingV2Client,
 } from "@aws-sdk/client-elastic-load-balancing-v2"
 
+import { decisionKeyAdvice, decisionKeySecretName } from "./app-config.js"
+
 /*
  * Why a deploy failed. After a rollback, the stack events, the events and
  * the stopped tasks of each ECS service, and the health of each target are
@@ -160,7 +162,7 @@ const causes: { check: string; pattern: RegExp; say: string }[] = [
     check: "aws.credentials",
     pattern:
       /Token is expired|ExpiredToken|security token included in the request is (expired|invalid)/i,
-    say: `The AWS session ended during the deploy. Sign in again (aws sso login) with a session that lasts at least 45 minutes. ${doctorFirst}`,
+    say: `The AWS session ended during the deploy. Sign in again in a terminal of your own (aws sso login) with a session that lasts at least 45 minutes. ${doctorFirst}`,
   },
   {
     check: "stack.state",
@@ -197,7 +199,7 @@ const causes: { check: string; pattern: RegExp; say: string }[] = [
   {
     check: "decision.key",
     pattern: /Secrets Manager can't find the specified secret/i,
-    say: `The secret of the decision-model key is not there. Set OPENROUTER_API_KEY in your shell. Do not paste the key into this chat. ${doctorFirst}`,
+    say: `The secret of the decision-model key is not there. ${decisionKeyAdvice(decisionKeySecretName("<stack name>"))} ${doctorFirst}`,
   },
   {
     check: "quotas.compute",
