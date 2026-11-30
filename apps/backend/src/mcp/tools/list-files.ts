@@ -17,7 +17,7 @@ import { log } from "../../observability/logger.js"
 import { fitPage } from "../framework/budget.js"
 import {
   requireServed,
-  resolveCallWorkspace,
+  resolveCallWorkspaceOrOnly,
 } from "../framework/call-workspace.js"
 import { decodeCursor, encodeCursor } from "../framework/cursor.js"
 import {
@@ -145,7 +145,11 @@ export const listFilesTool = defineMcpReadTool({
   ].join(" "),
   org: "required",
   inputShape: {
-    workspace: workspaceArgument,
+    workspace: workspaceArgument
+      .optional()
+      .describe(
+        "Workspace slug from list_workspaces. Omit it when the org has only one Workspace.",
+      ),
     branch: branchArgument.describe(
       "For the Workspace repository: a branch of it. Default: the default branch. A branch can be listed after a commit on it is projected.",
     ),
@@ -231,7 +235,7 @@ export const listFilesTool = defineMcpReadTool({
         : input.repository === undefined
           ? checkPath(trimmed, input.path ?? "")
           : checkRepositoryPath(trimmed, input.path ?? "")
-    const workspace = await resolveCallWorkspace(org, input.workspace)
+    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     const workspaceServed = requireServed(workspace)
 
     let handle: string | null = null
