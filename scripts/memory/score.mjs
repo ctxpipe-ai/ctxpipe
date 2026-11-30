@@ -33,9 +33,8 @@ import { basename, dirname, join, resolve } from "node:path"
 import { createInterface } from "node:readline"
 import { fileURLToPath } from "node:url"
 
-// `.ai/memory` or a path below it. The group holds only path characters, so no transcript text gets into a file name.
-const MEMORY_PATH =
-  /(?:^|[\s"'=/])\.ai\/memory(?:\/([\w./-]*))?(?=$|[\s"'`|;)*])/g
+// The capture skills and the recall skill of the memory kit.
+const MEMORY_SKILL = /^(capture-|memory-search)/
 const CAPTURE_CMD =
   /memory[ -]capture(?:\.sh)?\b.*\b(promote|dismiss|summary|list)\b/
 // A shell command that changes a memory file: a redirect, `tee`, `sed -i`, or a script that opens one for writing.
@@ -165,10 +164,10 @@ const weighUsage = (u) =>
 // The cost of text that is in the context from call `first` (0-based) on: that call writes it to the cache, and each
 // later call reads it again. A Stop follow-up call is left out, because the follow-up part of the headline already
 // holds the whole context of those calls.
-function cachedCost(tokens, callFlags, first) {
-  if (first >= callFlags.length) return 0
-  const write = callFlags[first] ? 0 : PRICE.cacheWrite
-  const rereads = callFlags
+function cachedCost(tokens, followUpByCall, first) {
+  if (first >= followUpByCall.length) return 0
+  const write = followUpByCall[first] ? 0 : PRICE.cacheWrite
+  const rereads = followUpByCall
     .slice(first + 1)
     .filter((followUp) => !followUp).length
   return tokens * (write + PRICE.cacheRead * rereads)
@@ -264,9 +263,7 @@ async function scanSession({ file, subagent }, args, cwdRe) {
         }
         if (
           c.name === "Skill" &&
-          /capture-|memory-search/.test(
-            String(c.input?.skill ?? c.input?.command ?? ""),
-          )
+          MEMORY_SKILL.test(String(c.input?.skill ?? c.input?.command ?? ""))
         ) {
           s.captureSkillCalls++
         }
@@ -289,7 +286,7 @@ async function scanSession({ file, subagent }, args, cwdRe) {
   const calls = [...messages.values()]
   const followUpCalls = calls.filter((m) => m.followUp)
   s.calls = calls.length
-  s.callFlags = calls.map((m) => m.followUp)
+  s.followUpByCall = calls.map((m) => m.followUp)
   s.weightedTokens = sum(calls, (m) => weighUsage(m.usage))
   s.followUpCalls = followUpCalls.length
   s.followUpWeightedTokens = sum(followUpCalls, (m) => weighUsage(m.usage))
@@ -301,7 +298,7 @@ async function scanSession({ file, subagent }, args, cwdRe) {
   for (const read of s.reads)
     read.weightedTokens = cachedCost(
       read.resultTokens,
-      s.callFlags,
+      s.followUpByCall,
       read.atCall,
     )
   return s
@@ -317,7 +314,8 @@ function memoryReads(call, index) {
     target = input.file_path ?? ""
     mode = input.offset || input.limit ? "part" : "whole"
   } else if (call.name === "Grep") {
-    target = [input.path, input.glob].filter(Boolean).join("/")
+    // The glob only filters the files below the path; the path is the target.
+    target = input.path ?? ""
     mode = "search"
   } else if (call.name === "Glob") {
     target = [input.path, input.pattern].filter(Boolean).join("/")
@@ -326,19 +324,26 @@ function memoryReads(call, index) {
     const cmd = input.command ?? ""
     // Only a command that starts with a read or search verb; `git add .ai/memory/…` and the like are not reads.
     const verb = cmd.match(/^\s*(?:cd \S+ (?:&&|;) )?(\w+)/)?.[1] ?? ""
-    const readVerb = /^(cat|sed|head|tail|less|rg|grep|ag|find|ls|wc)$/.test(
-      verb,
+    const searchVerbs = ["rg", "grep", "ag", "find", "ls", "wc"]
+    const readVerbs = ["cat", "sed", "head", "tail", "less", ...searchVerbs]
+    if (
+      MEMORY_WRITE.test(cmd) ||
+      CAPTURE_CMD.test(cmd) ||
+      !readVerbs.includes(verb)
     )
-    if (MEMORY_WRITE.test(cmd) || CAPTURE_CMD.test(cmd) || !readVerb) return []
+      return []
     target = cmd
-    mode = /^(rg|grep|ag|find|ls|wc)$/.test(verb)
+    mode = searchVerbs.includes(verb)
       ? "search"
       : verb === "cat"
         ? "whole"
         : "part"
   } else return []
+  // `.ai/memory` or a path below it. The group holds only path characters, so no transcript text gets into a file name.
+  const memoryPath =
+    /(?:^|[\s"'=/])\.ai\/memory(?:\/([\w./-]*))?(?=$|[\s"'`|;)*])/g
   const files = new Set(
-    [...` ${target}`.matchAll(MEMORY_PATH)].map(
+    [...` ${target}`.matchAll(memoryPath)].map(
       (m) => m[1]?.replace(/\/+$/, "") || "(tree)",
     ),
   )
@@ -472,7 +477,7 @@ function alwaysLoaded(repo) {
     agents.match(/## Local agent memory[\s\S]*?(?=\n## )/)?.[0] ?? ""
   const skillsDir = join(repo, ".agents/skills")
   const skillDescriptions = safeReaddir(skillsDir)
-    .filter((n) => /^(capture-|memory-search)/.test(n))
+    .filter((n) => MEMORY_SKILL.test(n))
     .map(
       (n) =>
         readFileSync(join(skillsDir, n, "SKILL.md"), "utf8").match(
@@ -524,7 +529,7 @@ function summarize(sessions, alwaysLoadedTokens) {
   const followUpWeighted = sum(sessions, (s) => s.followUpWeightedTokens)
   // The always-loaded memory text is in the context from the first call on.
   const alwaysWeighted = sum(sessions, (s) =>
-    cachedCost(alwaysLoadedTokens, s.callFlags, 0),
+    cachedCost(alwaysLoadedTokens, s.followUpByCall, 0),
   )
   const memoryWeighted = readWeighted + followUpWeighted + alwaysWeighted
   const followUps = sum(sessions, (s) => s.followUps)

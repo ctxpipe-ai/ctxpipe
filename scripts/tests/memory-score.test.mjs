@@ -75,10 +75,17 @@ const session = [
     [
       bash("t2", "rg -i keyword .ai/memory --glob '*.md'"),
       bash("t3", "cat .ai/memory/README.md .ai/memory/index.md"),
+      {
+        type: "tool_use",
+        id: "t5",
+        name: "Grep",
+        input: { path: ".ai/memory", glob: "*.md", pattern: "keyword" },
+      },
     ],
   ),
   result("t2", 40),
   result("t3", 80),
+  result("t5", 40),
   assistant("m3", 3, { cache_read_input_tokens: 2500, output_tokens: 10 }),
   {
     type: "attachment",
@@ -182,15 +189,17 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
   assert.equal(report.headline.weightedTokensPerSession, 1460)
   assert.equal(report.alwaysLoaded.agentsMemorySectionTokens, 104)
 
-  assert.equal(report.reads.calls, 4)
+  assert.equal(report.reads.calls, 5)
   assert.equal(report.reads.instructionCaused, 3)
-  assert.deepEqual(report.reads.byMode, { whole: 3, search: 1 })
+  assert.deepEqual(report.reads.byMode, { whole: 3, search: 2 })
   const files = Object.fromEntries(
     report.reads.topFiles.map((f) => [f.file, f]),
   )
   // 100 result tokens enter the context at call 2: a cache write there, one re-read at call 3, none at follow-up call 4.
   assert.equal(files["lessons-learned.md"].weightedTokens, 135)
-  assert.equal(files["(tree)"].search, 1)
+  // `rg … .ai/memory` and a Grep of `.ai/memory` with a glob both search the tree; the glob is no file.
+  assert.equal(files["(tree)"].search, 2)
+  assert.equal(files["*.md"], undefined)
   // One `cat` of two files: each gets half of the 20 result tokens.
   assert.equal(files["README.md"].tokens, 10)
   assert.equal(files["index.md"].tokens, 10)
@@ -199,15 +208,15 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
   assert.equal(report.followUps.apiCalls, 1)
   assert.equal(report.followUps.triageCommands, 1)
   assert.equal(report.followUps.weightedTokensPerFollowUp, 500)
-  // Always-loaded 104 tokens × (1.25 + 0.1 × 2 non-follow-up re-reads) = 151, reads 135 + 3 × 12.5, follow-up 500.
+  // Always-loaded 104 tokens × (1.25 + 0.1 × 2 non-follow-up re-reads) = 151, reads 135 + 4 × 12.5, follow-up 500.
   assert.deepEqual(report.headline.split, {
     alwaysLoaded: 151,
-    reads: 173,
+    reads: 185,
     readsInstructionCaused: 160,
     readsTriageCaused: 0,
     stopFollowUps: 500,
   })
-  assert.equal(report.headline.memoryWeightedTokensPerSession, 823)
+  assert.equal(report.headline.memoryWeightedTokensPerSession, 836)
 
   assert.deepEqual(report.capture.byState, { dismissed: 2, promoted: 1 })
   assert.deepEqual(report.capture.noise, {
