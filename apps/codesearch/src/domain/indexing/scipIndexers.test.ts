@@ -150,43 +150,57 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("caps the Node heap of scip-python like scip-typescript", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    await mkdir(checkoutPath)
-    writeFileSync(join(checkoutPath, "tsconfig.json"), "{}")
-    // A 6 GiB container with two indexer process slots.
-    vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
-    vi.spyOn(process, "constrainedMemory").mockReturnValue(6 * 1024 ** 3)
-    const spawn = vi.fn((argv: string[], _options?: object) => {
-      writeFileSync(outputOf(argv), "index")
-      return fakeSubprocess(Promise.resolve(0))
-    })
-    vi.stubGlobal("Bun", { spawn })
+  it.each([
+    // [container GiB, process slots, heap MB]: 80% of the container, less
+    // the service (1024), the indexer outside its heap (256), and one
+    // zoekt-index (640) when it can run in a second slot.
+    [4, 1, 1996],
+    [6, 2, 2995],
+    [8, 2, 4633],
+    [12, 2, 7910],
+    [32, 2, 8192],
+    [2, 1, 512],
+  ])(
+    "gives scip-python and scip-typescript the heap that a %s GiB container with %s slots leaves",
+    async (containerGiB, slots, heapMb) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      await mkdir(checkoutPath)
+      writeFileSync(join(checkoutPath, "tsconfig.json"), "{}")
+      vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", String(slots))
+      vi.spyOn(process, "constrainedMemory").mockReturnValue(
+        containerGiB * 1024 ** 3,
+      )
+      const spawn = vi.fn((argv: string[], _options?: object) => {
+        writeFileSync(outputOf(argv), "index")
+        return fakeSubprocess(Promise.resolve(0))
+      })
+      vi.stubGlobal("Bun", { spawn })
 
-    try {
-      for (const indexerId of ["python", "typescript"] as const) {
-        await runScipIndexer({
-          indexerId,
-          checkoutPath,
-          shardPath: join(directory, "shards", `${indexerId}.scip`),
-        })
+      try {
+        for (const indexerId of ["python", "typescript"] as const) {
+          await runScipIndexer({
+            indexerId,
+            checkoutPath,
+            shardPath: join(directory, "shards", `${indexerId}.scip`),
+          })
+        }
+        expect(
+          spawn.mock.calls.map(([argv, options]) => [
+            argv[0],
+            (options as { env: Record<string, string> }).env.NODE_OPTIONS,
+          ]),
+        ).toEqual([
+          ["scip-python", `--max-old-space-size=${heapMb}`],
+          ["scip-typescript", `--max-old-space-size=${heapMb}`],
+        ])
+      } finally {
+        vi.restoreAllMocks()
+        vi.unstubAllEnvs()
+        await rm(directory, { recursive: true, force: true })
       }
-      expect(
-        spawn.mock.calls.map(([argv, options]) => [
-          argv[0],
-          (options as { env: Record<string, string> }).env.NODE_OPTIONS,
-        ]),
-      ).toEqual([
-        ["scip-python", "--max-old-space-size=2304"],
-        ["scip-typescript", "--max-old-space-size=2304"],
-      ])
-    } finally {
-      vi.restoreAllMocks()
-      vi.unstubAllEnvs()
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+    },
+  )
 
   it("serializes default-output indexers per checkout and publishes after exit", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

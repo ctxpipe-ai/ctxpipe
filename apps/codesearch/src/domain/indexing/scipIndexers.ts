@@ -359,15 +359,25 @@ export async function runScipIndexer(input: {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-typescript, scip-python). The
- * default heap follows host memory (2 GB in an 8 GB container), which a large
- * project outgrows; give the indexer 3/4 of its process slot's share of the
- * container. A fixed cap also keeps the indexer inside that share.
+ * The V8 heap of a Node-based indexer (scip-typescript, scip-python). Only one
+ * SCIP indexer runs at a time (`withScipIndexerSlot`), so its heap is the part
+ * of 80% of the container that the other users leave (CTX-1837):
+ *
+ * - the service: 1024 MB. In production, the service and Zoekt used about
+ *   1.5 GB beside one indexer (#810).
+ * - one `zoekt-index` in a second process slot: 640 MB. Its peak on vscode
+ *   was 577 MB.
+ * - the indexer outside its heap: 256 MB. It was about 170 MB.
+ *
+ * In a 6 GiB container with two slots, the heap is 2995 MB. With no memory
+ * limit, the heap is 4096 MB. The heap is never less than 512 MB.
  */
 function nodeIndexerHeapMb(): number {
-  const shareMb =
-    process.constrainedMemory() / 1024 / 1024 / getIndexerProcessConcurrency()
-  return Math.min(8192, Math.floor(shareMb * 0.75)) || 4096
+  const memoryMb = process.constrainedMemory() / 1024 / 1024
+  if (!memoryMb) return 4096
+  const zoektMb = getIndexerProcessConcurrency() > 1 ? 640 : 0
+  const heapMb = Math.floor(memoryMb * 0.8) - 1024 - zoektMb - 256
+  return Math.max(512, Math.min(8192, heapMb))
 }
 
 type ProjectOutcome =
