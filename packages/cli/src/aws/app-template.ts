@@ -1,7 +1,6 @@
 // The files of the CDK app that `ctxpipe aws init` writes. The app reads
 // ctxpipe.aws.json and makes one CtxPipe. It makes no CDK lookup, so
-// `cdk synth` needs no AWS call. Keep the CtxPipe props here the same as
-// `propsOf` in app-config.ts.
+// `cdk synth` needs no AWS call.
 
 import { appConfigFile } from "./app-config.js"
 

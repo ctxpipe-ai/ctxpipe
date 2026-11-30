@@ -8,10 +8,10 @@ import { join } from "node:path"
 export const appConfigFile = "ctxpipe.aws.json"
 
 export const sizes = ["small", "medium", "large"] as const
+export type AppSize = (typeof sizes)[number]
 
 /** An AWS profile name. Fix commands put it in a shell command, so it holds no shell character. */
 export const profileName = /^[A-Za-z0-9_.+@-]+$/
-export type AppSize = (typeof sizes)[number]
 
 export interface AwsAppConfig {
   stackName: string
@@ -23,30 +23,6 @@ export interface AwsAppConfig {
   size: AppSize
   hostedZoneId: string
   hostedZoneName: string
-}
-
-/**
- * The props of `CtxPipe` that `bin/app.ts` gives for a config, without the
- * secret values. `deploymentNeeds(props, …)` takes them. Keep it the same as
- * the `CtxPipe` props in the template of `bin/app.ts`.
- */
-interface AppProps {
-  size: AppSize
-  customDomain: { domainName: string; hostedZoneId: string }
-  modelProvider: { kind: "bedrock" }
-  decisionModel: { provider: "openrouter" }
-}
-
-export function propsOf(config: AwsAppConfig): AppProps {
-  return {
-    size: config.size,
-    customDomain: {
-      domainName: config.domain,
-      hostedZoneId: config.hostedZoneId,
-    },
-    modelProvider: { kind: "bedrock" },
-    decisionModel: { provider: "openrouter" },
-  }
 }
 
 /** The Secrets Manager secret that holds the decision-model (OpenRouter) key. */

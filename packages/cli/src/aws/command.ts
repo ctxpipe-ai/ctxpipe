@@ -4,6 +4,7 @@
 import { type Command, type CommanderError, Option } from "commander"
 
 import { sizes } from "./app-config.js"
+import type { InitFlags } from "./init.js"
 import {
   errorResult,
   printResult,
@@ -64,10 +65,10 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     .option("--stack-name <name>", "CloudFormation stack name", "Ctxpipe")
     .option("--dir <path>", "Folder of the new CDK app", "ctxpipe-aws")
     .option("--json", "Print one JSON result object on stdout", false)
-    .action(async (opts: Record<string, string | boolean | undefined>) => {
+    .action(async (opts: InitFlags & { json: boolean }) => {
       const { initApp } = await import("./init.js")
-      await runAwsCommand("init", { json: opts.json === true }, (progress) =>
-        initApp(opts as Record<string, string | undefined>, progress),
+      await runAwsCommand("init", { json: opts.json }, (progress) =>
+        initApp(opts, progress),
       )
     })
 

@@ -27,7 +27,7 @@ import {
   UsageError,
 } from "./result.js"
 
-interface InitFlags {
+export interface InitFlags {
   domain?: string
   adminEmail?: string
   region?: string

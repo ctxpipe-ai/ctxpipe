@@ -6,7 +6,6 @@ import { describe, expect, it } from "vitest"
 
 import {
   decisionKeySecretName,
-  propsOf,
   readAppConfig,
 } from "../../src/aws/app-config.js"
 
@@ -58,21 +57,9 @@ describe("readAppConfig", () => {
   })
 })
 
-describe("propsOf", () => {
-  it("gives the CtxPipe props of bin/app.ts without the secret", () => {
-    const dir = appDir(JSON.stringify(config))
-    const read = readAppConfig(dir)
-    if (!read) throw new Error("no config")
-    expect(propsOf(read)).toEqual({
-      size: "small",
-      customDomain: {
-        domainName: "ctxpipe.example.com",
-        hostedZoneId: "Z0123456789ABCDEF",
-      },
-      modelProvider: { kind: "bedrock" },
-      decisionModel: { provider: "openrouter" },
-    })
-    expect(decisionKeySecretName(read.stackName)).toBe(
+describe("decisionKeySecretName", () => {
+  it("is the secret that bin/app.ts reads for the stack", () => {
+    expect(decisionKeySecretName("Ctxpipe")).toBe(
       "ctxpipe/Ctxpipe/decision-model-api-key",
     )
   })
