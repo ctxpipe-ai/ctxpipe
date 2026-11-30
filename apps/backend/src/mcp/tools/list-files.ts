@@ -42,6 +42,8 @@ import { defineMcpReadTool } from "../framework/tool-registry.js"
 
 /** Entries that one codesearch glob gives at most. */
 const GLOB_LIMIT = 5_000
+/** Folders beside a listed folder that a result names at most. */
+const SIBLING_LIMIT = 50
 
 type Entry = {
   path: string
@@ -140,7 +142,7 @@ export const listFilesTool = defineMcpReadTool({
   description: [
     "List a folder tree of the Workspace repository (knowledge units) or of a linked repository, two levels deep by default. A unit folder shows how many units it holds.",
     "Without repository, it lists the Workspace repository. With repository (handle or git URL), it lists that linked repository.",
-    "Each file has a ref for read_file. Send path to go into a folder, and cursor for the next page.",
+    "Each file has a ref for read_file. Send path to go into a folder, and cursor for the next page. A folder of a linked repository also shows the folders beside it.",
     "Do not list the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",
@@ -217,6 +219,12 @@ export const listFilesTool = defineMcpReadTool({
           .describe("Knowledge units below a Workspace repository folder."),
       }),
     ),
+    siblingFolders: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "For a folder of a linked repository: the other folders in its parent folder.",
+      ),
     truncated: z
       .boolean()
       .optional()
@@ -243,6 +251,7 @@ export const listFilesTool = defineMcpReadTool({
     // The key of the listed view, for the cursor (`knowledgeViewKey`).
     let viewKey = workspaceServed.sha
     let entries: Entry[]
+    let siblingFolders: string[] = []
     let listTruncated = false
     // The main-era knowledge that the plane does not list (CTX-1715).
     let notices: KnowledgeNotice[] = []
@@ -284,6 +293,28 @@ export const listFilesTool = defineMcpReadTool({
       handle = repository.handle
       served = { branch: repository.branch, sha: repository.sha }
       viewKey = repository.sha
+      // The related files are often in a folder beside the listed one. A
+      // shell user sees them with one `ls` of several folders; name them.
+      const parent = folder.split("/").slice(0, -1).join("/")
+      const siblings =
+        folder === ""
+          ? Promise.resolve([])
+          : globCheckoutFiles({
+              repositoryId: repository.repositoryId,
+              orgId: org.id,
+              sha: repository.sha,
+              request: { pattern: "*", path: parent, limit: GLOB_LIMIT },
+            }).then(
+              (found) =>
+                found.entries
+                  .filter((entry) => entry.type === "dir")
+                  .map((entry) => entry.path)
+                  .filter((path) => path !== folder)
+                  .sort()
+                  .slice(0, SIBLING_LIMIT),
+              // The listing does not need them.
+              () => [],
+            )
       try {
         const found = await globCheckoutFiles({
           repositoryId: repository.repositoryId,
@@ -308,6 +339,7 @@ export const listFilesTool = defineMcpReadTool({
                 ref: `${repository.handle}:${entry.path}`,
               },
         )
+        siblingFolders = await siblings
       } catch (error) {
         if (error instanceof CodesearchCheckoutError && error.status === 404) {
           throw folderNotFound(folder, input.repository)
@@ -358,6 +390,7 @@ export const listFilesTool = defineMcpReadTool({
         path: folder,
         served,
         entries: fitted,
+        ...(siblingFolders.length ? { siblingFolders } : {}),
         truncated: true,
         ...(notices.length ? { notices } : {}),
       }),
@@ -368,6 +401,7 @@ export const listFilesTool = defineMcpReadTool({
       path: folder,
       served,
       entries: page.page,
+      ...(siblingFolders.length ? { siblingFolders } : {}),
       ...(truncated ? { truncated: true } : {}),
       ...(page.nextOffset === null
         ? {}

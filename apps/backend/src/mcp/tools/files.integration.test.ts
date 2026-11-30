@@ -109,7 +109,13 @@ const REPOSITORY_FILES: Record<string, Record<string, string>> = {
     "src/index.ts": "export * from './limits'\n",
     "README.md": "# payments-api\n",
   },
-  ledger: { "README.md": "# ledger\n" },
+  ledger: {
+    "README.md": "# ledger\n",
+    "docs/contributing/commits.md": "# Commits\n",
+    "docs/contributing/screenshots.md": "# Screenshots\n",
+    "docs/documentation/api.md": "# API docs\n",
+    "docs/processes/api-design.md": "# API design\n",
+  },
   "huge-api": { "README.md": "# huge\n" },
   "other-api": { "README.md": "# other\n" },
 }
@@ -1178,6 +1184,33 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       for (const ref of refs) {
         const read = await call("read_file", { ref })
         expect(read.isError).toBeFalsy()
+      }
+    })
+
+    it("names the folders beside a listed folder of a linked repository", async () => {
+      // An agent lists one folder of guides and does not see that the
+      // related guides are in a sibling folder.
+      const result = await call("list_files", {
+        repository: handle("ledger"),
+        path: "docs/contributing",
+      })
+      expect(result.isError).toBeFalsy()
+      expect(result.structuredContent).toMatchObject({
+        path: "docs/contributing",
+        entries: [
+          { path: "docs/contributing/commits.md", type: "file" },
+          { path: "docs/contributing/screenshots.md", type: "file" },
+        ],
+        siblingFolders: ["docs/documentation", "docs/processes"],
+      })
+      // The root has no parent, and a folder with no sibling folder has none.
+      for (const path of [undefined, "docs"]) {
+        const listed = await call("list_files", {
+          repository: handle("ledger"),
+          ...(path ? { path } : {}),
+        })
+        expect(listed.isError).toBeFalsy()
+        expect(listed.structuredContent).not.toHaveProperty("siblingFolders")
       }
     })
 
