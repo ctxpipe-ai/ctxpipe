@@ -61,21 +61,15 @@ async function useOf(
   )
 }
 
-/** The quotas that only a new VPC uses: VPCs per Region and Elastic IPs (of the NAT gateways). */
-const newVpcQuotas = new Set(["L-F678F1CE", "L-0263D0A3"])
-
 export async function checkComputeQuotas(
   context: DoctorContext,
   needs: DeploymentNeeds,
 ): Promise<CheckResult> {
-  const { region, vpcId } = context.settings
+  const { region } = context.settings
   const client = new ServiceQuotasClient(context.aws())
   const cloudWatch = new CloudWatchClient(context.aws())
-  const quotas = vpcId
-    ? needs.quotas.filter((need) => !newVpcQuotas.has(need.quotaCode))
-    : needs.quotas
   const rows = await Promise.all(
-    quotas.map(async (need) => {
+    needs.quotas.map(async (need) => {
       const quota = await quotaOf(client, need)
       const limit = quota?.Value ?? 0
       const use = await useOf(cloudWatch, quota)

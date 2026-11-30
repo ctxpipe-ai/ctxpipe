@@ -598,8 +598,13 @@ exports.deploymentNeeds = (props, target) => ({
   quotas: [
     { serviceCode: "fargate", quotaCode: "L-3032A538", name: "Fargate On-Demand vCPU resource count", need: 12 },
     { serviceCode: "ec2", quotaCode: "L-1216C47A", name: "Running On-Demand Standard instances", need: 4 },
-    { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
-    { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
+    // As 4.0.0: only a new VPC needs a VPC and the Elastic IP of its NAT gateway.
+    ...(props.network
+      ? []
+      : [
+          { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
+          { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
+        ]),
   ],
   ses: { senderDomain: sender(props), senderAddress: "ctxpipe-noreply@" + sender(props) },
   monthlyCostUsd: { total: 286 },

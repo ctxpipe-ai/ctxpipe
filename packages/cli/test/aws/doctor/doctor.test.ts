@@ -774,13 +774,30 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
-    it("quotas.compute checks the VPC and Elastic IP quotas only for a new VPC", async () => {
+    it("quotas.compute gives the VPC of ctxpipe.aws.json to deploymentNeeds, which leaves out the quotas of a new VPC", async () => {
       world.quotas["L-F678F1CE"] = { value: 5, use: 5 }
       expect((await check("quotas.compute")).status).toBe("needs_person")
-      const result = await check("quotas.compute", {
-        dir: appDir,
-        vpcId: VPC_ID,
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          publicSubnets: [
+            {
+              id: "subnet-0a1",
+              availabilityZone: "us-east-1a",
+              routeTableId: "rtb-0b0b",
+            },
+          ],
+          privateSubnets: [
+            {
+              id: "subnet-0a2",
+              availabilityZone: "us-east-1a",
+              routeTableId: "rtb-0c0c",
+            },
+          ],
+        },
       })
+      const result = await check("quotas.compute")
       expect(result.status).toBe("pass")
       expect(result.detail).not.toContain("VPCs per Region")
     })
