@@ -102,35 +102,33 @@ function transportFor(budget: Budget): Required<CodesearchHttpOptions> {
 }
 
 /**
- * Org + optional Workspace + repository handles → the repositories to search
- * (ADR-051 §4, §7). Repositories resolve at org level, so a repository that
- * several Workspaces link occurs once. Exclusion runs before any request. A
+ * Org + Workspace + repository handles → the repositories to search
+ * (ADR-051 §4, §7). The scope is only the repositories that the Workspace
+ * links: there is no org-level read. Handles are unique in the org, so a ref
+ * is valid in each Workspace that links its repository. Exclusion runs
+ * before any request. A
  * linked repository with no published checkout, or with a checkout that has
  * no commit SHA, is `not_indexed`.
  */
 export async function resolveCodeScope(
   org: CallOrg,
   input: {
-    workspaceId?: string
+    workspaceId: string
     repositories?: readonly string[]
     excludeRepositories: readonly string[]
   },
 ): Promise<CodeScope> {
   const handles = RepositoryHandles.from(await listOrgRepositoryUrls(org))
-  const exclusion = handles.exclusion(input.excludeRepositories)
-  const inWorkspace = input.workspaceId
-    ? new Set(
-        RepositoryHandles.from(
-          await listOrgRepositoryUrls(org, input.workspaceId),
-        )
-          .list()
-          .map((repository) => handles.resolve(repository.url).handle),
-      )
-    : null
+  const inWorkspace = new Set(
+    RepositoryHandles.from(await listOrgRepositoryUrls(org, input.workspaceId))
+      .list()
+      .map((repository) => handles.resolve(repository.url).handle),
+  )
+  const exclusion = handles.exclusion(input.excludeRepositories, inWorkspace)
   const wanted = input.repositories?.length
     ? input.repositories.map((name) => {
-        const { handle } = handles.resolve(name)
-        if (inWorkspace && !inWorkspace.has(handle)) {
+        const { handle } = handles.resolve(name, inWorkspace)
+        if (!inWorkspace.has(handle)) {
           throw new McpToolError(
             "repository_not_found",
             `The Workspace does not link "${name}". Call list_workspaces with the workspace to see its repositories.`,
@@ -141,7 +139,7 @@ export async function resolveCodeScope(
     : handles
         .list()
         .map((repository) => repository.handle)
-        .filter((handle) => !inWorkspace || inWorkspace.has(handle))
+        .filter((handle) => inWorkspace.has(handle))
   const excludedHandles = new Set(exclusion.excluded)
   const inScope = [...new Set(wanted)].sort()
 
@@ -242,35 +240,6 @@ export function checkPathGlob(glob: string): string {
   return glob
 }
 
-/**
- * A regex query goes inside `(...)`, so that `file:` and `case:` apply to
- * the whole query. A query with an unbalanced parenthesis, or a trailing
- * backslash, could close the group early or escape it, so it is rejected.
- */
-function checkRegex(query: string): string {
-  let open = 0
-  let escaped = false
-  let inClass = false
-  for (const char of query) {
-    if (escaped) escaped = false
-    else if (char === "\\") escaped = true
-    else if (inClass) inClass = char !== "]"
-    else if (char === "[") inClass = true
-    else if (char === "(") open += 1
-    else if (char === ")") {
-      open -= 1
-      if (open < 0) break
-    }
-  }
-  if (open !== 0 || escaped || inClass) {
-    throw new McpToolError(
-      "invalid_argument",
-      "query: the regex has an unbalanced ( ), [ ], or a trailing backslash.",
-    )
-  }
-  return query
-}
-
 /** One file of a Zoekt answer, with its matching lines. */
 type CodeFileMatches = {
   repository: string
@@ -281,11 +250,12 @@ type CodeFileMatches = {
 
 /**
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
- * and `limit` counts files. `literal` quotes the text; `regex` sends it as a
- * Zoekt query (RE2). `pathGlob` adds a `file:` atom and `caseSensitive` a
- * `case:` atom. A rejected query is `invalid_argument`, with no literal
- * retry. A failed request is a retryable `internal` error: Zoekt answers for
- * all repositories at once, so no single repository is at fault.
+ * and `limit` counts files. `literal` and `regex` send the text as one
+ * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob`
+ * adds a `file:` atom and `caseSensitive` a `case:` atom. A rejected query
+ * is `invalid_argument`, with no literal retry. A failed request is a
+ * retryable `internal` error: Zoekt answers for all repositories at once,
+ * so no single repository is at fault.
  */
 export async function searchCodeText(
   org: CallOrg,
@@ -319,12 +289,16 @@ export async function searchCodeText(
       ? []
       : [input.caseSensitive ? "case:yes" : "case:no"]),
   ]
-  const text =
+  // Zoekt reads a quoted string as one regex, so a space or a `|` stays in
+  // the expression and the text cannot add a `file:` or `case:` atom. An
+  // unquoted query splits at each space into terms that must all match. A
+  // literal escapes the RE2 operators first, so that `register(` or `a[b]`
+  // is exact text.
+  const text = zoektLiteralQuery(
     input.mode === "literal"
-      ? zoektLiteralQuery(input.query)
-      : atoms.length > 0
-        ? `(${checkRegex(input.query)})`
-        : input.query
+      ? input.query.replace(/[\\.+*?()|[\]{}^$]/g, "\\$&")
+      : input.query,
+  )
   let found: Awaited<ReturnType<typeof codeSearch>> = []
   if (scope.repositories.length > 0) {
     try {
