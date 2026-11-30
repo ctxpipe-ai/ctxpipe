@@ -304,7 +304,7 @@ describe("search_knowledge through the MCP client", () => {
     ).toEqual([])
   })
 
-  it("says plainly when no unit matches; the old stack has no p(answers), so a weak hit gets no line (CTX-1665)", async () => {
+  it("says plainly when no unit matches; a partial result gets no line (CTX-1665)", async () => {
     const none = await call({
       workspaces: ["handbook"],
       pathPrefix: "missing/",
@@ -314,9 +314,10 @@ describe("search_knowledge through the MCP client", () => {
       noRelevantMatch:
         'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. Try other words or fewer filters. If none matches, the knowledge has no answer.',
     })
-    // The scores of the old stack are search scores, far under 0.35.
+    // Jev does not answer, so the hits have the search order: no line.
     const found = await call({ workspaces: ["handbook"] })
     expect(found.structuredContent?.hits).toHaveLength(1)
+    expect(found.structuredContent?.partial).toBe(true)
     expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
     // The most filters: the line stays short, and the page fits.
     const many = (prefix: string) =>
@@ -336,7 +337,7 @@ describe("search_knowledge through the MCP client", () => {
     await withOrgDbContext(seed.orgId, (db) =>
       db
         .update(workspaces)
-        .set({ activeProjectionSha: null })
+        .set({ activeProjectionSha: null, activeRevision: null })
         .where(eq(workspaces.id, workspaceId)),
     )
     const skipped = await call({ pathPrefix: "missing/" })
