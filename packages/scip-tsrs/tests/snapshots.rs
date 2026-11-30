@@ -410,22 +410,10 @@ fn truncate_utf16(line: &str) -> String {
     String::from_utf16_lossy(&units[..40]) + "..."
 }
 
-/// `pushDoc` of `formatSnapshot`: the kind, the documentation, the signature
-/// and the relationships of a symbol, after its occurrence. The additions of
+/// `pushDoc` of `formatSnapshot`: the kind, the documentation and the
+/// relationships of a symbol, after its occurrence. The additions of
 /// ADR-077, decision 9 come after the kind, under the same option.
 fn push_doc(out: &mut String, options: &FormatOptions, prefix: &str, info: &SymbolInformation) {
-    let push_lines = |out: &mut String, label: &str, lines: &[&str]| {
-        for (index, line) in lines.iter().enumerate() {
-            out.push_str(prefix);
-            if index == 0 {
-                out.push_str(label);
-                out.push(' ');
-            } else {
-                out.push_str("            > ");
-            }
-            out.push_str(&truncate_utf16(line));
-        }
-    };
     if options.show_kinds {
         out.push_str(prefix);
         out.push_str(&format!("kind {:?}", info.kind.enum_value_or_default()));
@@ -443,13 +431,15 @@ fn push_doc(out: &mut String, options: &FormatOptions, prefix: &str, info: &Symb
     }
     if options.show_docs {
         for documentation in &info.documentation {
-            let lines: Vec<&str> = documentation.split('\n').collect();
-            push_lines(out, "documentation", &lines);
-        }
-        if let Some(signature) = info.signature_documentation.as_ref() {
-            let mut lines = vec![signature.language.as_str()];
-            lines.extend(signature.text.split('\n'));
-            push_lines(out, "signature_documentation", &lines);
+            for (index, line) in documentation.split('\n').enumerate() {
+                out.push_str(prefix);
+                out.push_str(if index == 0 {
+                    "documentation "
+                } else {
+                    "            > "
+                });
+                out.push_str(&truncate_utf16(line));
+            }
         }
     }
     let mut relationships: Vec<&Relationship> = info.relationships.iter().collect();
@@ -471,8 +461,8 @@ fn push_doc(out: &mut String, options: &FormatOptions, prefix: &str, info: &Symb
     }
 }
 
-/// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`),
-/// without external symbols, as `main.test.ts` calls it.
+/// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts` of the
+/// npm package), without external symbols, as `main.test.ts` calls it.
 fn format_snapshot(source: &str, document: &Document) -> String {
     let lines: Vec<&str> = source.split('\n').collect();
     let options = parse_options(&lines);

@@ -260,10 +260,16 @@ impl Checker {
     }
 
     /// `checker.signatureToString(checker.getSignatureFromDeclaration(node))`.
+    /// TypeScript 6 prints the signature of a constructor in the call style
+    /// (`(a: string): C`); tsrs needs `WriteCallStyleSignature` for that.
     pub fn signature_of_declaration(&mut self, node: P<Node>) -> String {
         let signature = self.handle.get_signature_from_declaration_exported(node);
-        self.handle
-            .signature_to_string_ex(signature, None, TypeFormatFlags::None, None)
+        self.handle.signature_to_string_ex(
+            signature,
+            None,
+            TypeFormatFlags::WriteCallStyleSignature,
+            None,
+        )
     }
 
     /// The constant value of an enum member as JavaScript writes it. As in

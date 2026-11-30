@@ -1,6 +1,7 @@
 //! The occurrences and symbols of one source file. This follows `FileIndexer`
-//! of scip-typescript 0.6.2 (`src/FileIndexer.ts`), so that the symbol strings,
-//! the symbol information and the diagnostics are the same.
+//! of scip-typescript 0.6.2 (`src/FileIndexer.ts` of the npm package), so that
+//! the symbol strings, the symbol information and the diagnostics are the
+//! same.
 //!
 //! These are additions of ADR-077, decision 9 (known difference 8). They
 //! change no symbol, range or role:
@@ -15,11 +16,11 @@
 
 use std::collections::{HashMap, HashSet};
 
-use protobuf::{EnumOrUnknown, MessageField};
+use protobuf::EnumOrUnknown;
 use scip::types::symbol_information::Kind as SymbolKind;
 use scip::types::{
-    Diagnostic, DiagnosticTag, Document, Occurrence, Relationship, Severity, Signature,
-    SymbolInformation, SymbolRole,
+    Diagnostic, DiagnosticTag, Document, Occurrence, Relationship, Severity, SymbolInformation,
+    SymbolRole,
 };
 
 use crate::packages::Packages;
@@ -115,9 +116,7 @@ impl<'a> FileIndexer<'a> {
             self.push_symbol_information(SymbolInformation {
                 symbol,
                 kind: EnumOrUnknown::new(SymbolKind::File),
-                signature_documentation: signature_documentation(format!(
-                    "module \"{display_name}\""
-                )),
+                documentation: vec![hover_documentation(&format!("module \"{display_name}\""))],
                 display_name,
                 ..SymbolInformation::default()
             });
@@ -361,9 +360,10 @@ impl<'a> FileIndexer<'a> {
             .unwrap_or_default()
     }
 
-    /// `addSymbolInformation` of scip-typescript, with the additions of
-    /// ADR-077, decision 9: the display name and the enclosing symbol of a
-    /// local symbol.
+    /// `addSymbolInformation` of scip-typescript 0.6.2: the hover text, then
+    /// the JSDoc comment, in `documentation`. With the additions of ADR-077,
+    /// decision 9: the display name, and the enclosing symbol of a local
+    /// symbol.
     fn add_symbol_information(
         &mut self,
         node: P<Node>,
@@ -371,12 +371,28 @@ impl<'a> FileIndexer<'a> {
         declaration: P<Node>,
         scip_symbol: String,
     ) {
-        let documentation = self.checker.documentation_comment(symbol);
         let mut signature = self.signature_for_documentation(node, symbol, declaration);
         if !self.state.cwd.is_empty() {
             signature = signature.replace(&self.state.cwd, "");
         }
-        let relationships = self.relationships(declaration, &scip_symbol);
+        let (relationships, base_members) = self.relationships(declaration, &scip_symbol);
+        let mut documentation = vec![hover_documentation(&signature)];
+        let mut comment = self.checker.documentation_comment(symbol);
+        // ADR-077, decision 9: a member with no comment of its own gets the
+        // comment of the first base member that has one. The helper of tsrs_ls
+        // reads only the base classes; scip-typescript 0.6.2 also reads the
+        // implemented interfaces.
+        for member in base_members {
+            if !comment.is_empty() {
+                break;
+            }
+            if let Some(member_symbol) = member.declared_symbol() {
+                comment = self.checker.documentation_comment(member_symbol);
+            }
+        }
+        if !comment.is_empty() {
+            documentation.push(comment);
+        }
         let display_name = if node.node_kind() == Kind::Constructor {
             "constructor".to_owned()
         } else {
@@ -389,12 +405,7 @@ impl<'a> FileIndexer<'a> {
         };
         self.push_symbol_information(SymbolInformation {
             symbol: scip_symbol,
-            documentation: if documentation.is_empty() {
-                Vec::new()
-            } else {
-                vec![documentation]
-            },
-            signature_documentation: signature_documentation(signature),
+            documentation,
             relationships,
             kind: EnumOrUnknown::new(symbol_kind(declaration, symbol)),
             display_name,
@@ -404,7 +415,7 @@ impl<'a> FileIndexer<'a> {
     }
 
     /// Overloads share one symbol. As scip-typescript, this keeps the first
-    /// documentation and signature and merges the relationships.
+    /// documentation and merges the relationships.
     fn push_symbol_information(&mut self, info: SymbolInformation) {
         let Some(&index) = self.symbol_indexes.get(&info.symbol) else {
             self.symbol_indexes
@@ -415,9 +426,6 @@ impl<'a> FileIndexer<'a> {
         let existing = &mut self.document.symbols[index];
         if existing.documentation.is_empty() {
             existing.documentation = info.documentation;
-        }
-        if existing.signature_documentation.is_none() {
-            existing.signature_documentation = info.signature_documentation;
         }
         for relationship in info.relationships {
             match existing
@@ -524,12 +532,12 @@ impl<'a> FileIndexer<'a> {
     /// `relationships` of scip-typescript: a class implements its bases, and
     /// a member implements and references the members of the same name in
     /// the bases. After them come the bases that only the checker resolves
-    /// (ADR-077, decision 9).
+    /// (ADR-077, decision 9). Also returns the base members, in that order.
     fn relationships(
         &mut self,
         declaration: P<Node>,
         declaration_symbol: &str,
-    ) -> Vec<Relationship> {
+    ) -> (Vec<Relationship>, Vec<P<Node>>) {
         let mut targets = Vec::new();
         match declaration.node_kind() {
             Kind::ClassDeclaration => {
@@ -553,10 +561,14 @@ impl<'a> FileIndexer<'a> {
             _ => {}
         }
         let mut relationships = Vec::new();
+        let mut base_members = Vec::new();
         let mut added = HashSet::new();
-        let mut push = |symbol: String, is_reference: bool| {
+        let mut push = |target: P<Node>, symbol: String, is_reference: bool| {
             if symbol.is_empty() || symbol == declaration_symbol || !added.insert(symbol.clone()) {
                 return;
+            }
+            if is_reference {
+                base_members.push(target);
             }
             relationships.push(Relationship {
                 symbol,
@@ -566,16 +578,16 @@ impl<'a> FileIndexer<'a> {
             });
         };
         for (target, is_reference) in targets {
-            push(self.scip_symbol(target), is_reference);
+            push(target, self.scip_symbol(target), is_reference);
         }
         for (target, is_reference) in self.checker_base_targets(declaration) {
             // Only a symbol that needs no counter: an addition must not move
             // the numbers of the other symbols of the file.
             if let Some(symbol) = self.counter_free_symbol(target) {
-                push(symbol, is_reference);
+                push(target, symbol, is_reference);
             }
         }
-        relationships
+        (relationships, base_members)
     }
 
     /// `forEachAncestor` of scip-typescript: the declaration itself when it
@@ -1118,17 +1130,10 @@ impl<'a> FileIndexer<'a> {
     }
 }
 
-/// `signatureDocumentation` of scip-typescript: no signature for an empty
-/// text. The language is `typescript` also for JavaScript.
-fn signature_documentation(text: String) -> MessageField<Signature> {
-    if text.is_empty() {
-        return MessageField::none();
-    }
-    MessageField::some(Signature {
-        language: "typescript".to_owned(),
-        text,
-        ..Signature::default()
-    })
+/// The hover text as scip-typescript 0.6.2 writes it: the first entry of
+/// `documentation`, a TypeScript code block, also for JavaScript.
+fn hover_documentation(text: &str) -> String {
+    format!("```ts\n{text}\n```")
 }
 
 /// `accessName` of scip-typescript: the name of `a.name` or `a['name']`.

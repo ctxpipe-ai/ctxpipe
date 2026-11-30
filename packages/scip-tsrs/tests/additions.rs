@@ -24,6 +24,15 @@ export class Child extends Base {
   stop(): void {}
 }
 
+export interface Contract {
+  /** The documentation of the interface. */
+  run(): void
+}
+
+export class Implementation implements Contract {
+  run(): void {}
+}
+
 type BaseAlias = Base
 
 export interface Viewer extends BaseAlias {
@@ -79,6 +88,11 @@ fn info<'a>(index: &'a Index, descriptors: &str) -> &'a SymbolInformation {
         .unwrap_or_else(|| panic!("no symbol information for {symbol}"))
 }
 
+/// The JSDoc comment: the entries of `documentation` after the hover text.
+fn comment(info: &SymbolInformation) -> &[String] {
+    &info.documentation[1..]
+}
+
 fn relationships(info: &SymbolInformation) -> Vec<String> {
     let mut relationships: Vec<String> = info
         .relationships
@@ -99,12 +113,16 @@ fn relationships(info: &SymbolInformation) -> Vec<String> {
 fn a_member_without_jsdoc_gets_the_documentation_of_the_base_member() {
     let index = index();
     assert_eq!(
-        info(&index, "Child#run().").documentation,
+        comment(info(&index, "Child#run().")),
         ["The documentation of the base."]
     );
     assert_eq!(
-        info(&index, "Child#stop().").documentation,
+        comment(info(&index, "Child#stop().")),
         ["The own documentation wins."]
+    );
+    assert_eq!(
+        comment(info(&index, "Implementation#run().")),
+        ["The documentation of the interface."]
     );
 }
 

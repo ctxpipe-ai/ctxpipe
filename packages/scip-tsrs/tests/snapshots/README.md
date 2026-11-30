@@ -4,6 +4,7 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
 
 - `input/` has the input projects of `snapshots/input/`.
 - `output/` has the expected outputs of `snapshots/output/` that scip-typescript 0.6.2 wrote. Do not change them: they are the reference.
+- The commit above is on `main` after the release of 0.6.2. It writes the hover text in `signature_documentation`. The npm package `@sourcegraph/scip-typescript@0.6.2`, which codesearch runs, writes it as the first entry of `documentation`. Thus the outputs of `syntax/src/overload.d.ts` and `syntax/src/surrogates.ts`, which show the documentation, come from `snapshots/output/` of the npm package. The other outputs are the same in the commit and in the npm package.
 - `node_modules/@types/` has the type packages that the inputs need. `snapshots/package.json` of scip-typescript installs them. Each folder has only the files that the test reads, byte-identical to the npm tarball, with the `package.json` and the `LICENSE` of the package. With them, the `react` and `syntax` outputs agree with 0.6.2.
 
   | Package | Version | `dist.integrity` (`npm view`) | License | Files | Reason |
