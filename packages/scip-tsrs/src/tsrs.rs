@@ -4,12 +4,10 @@
 //! crate API changes only this module.
 //!
 //! The AST types (`Node`, `Symbol`, `Kind` and the flags) are re-exports, so
-//! that the other modules can read a node without a copy. The other modules
-//! call only the general accessors of these types: `kind`, `parent`, `name`,
-//! `initializer`, `flags`, `text`, `symbol`, `declarations`, `as_node`,
-//! `for_each_child_static` and `file_name`. A cast to a node type
-//! (`as_<kind>()`), a field of a node type, and a position go in a function of
-//! this module.
+//! that the other modules can keep a node without a copy. The other modules
+//! read them only through the traits `NodeApi`, `SymbolApi`, `SourceFileApi`
+//! and `TypeApi` and the functions of this module, never through a method of
+//! a tsrs crate.
 
 use std::collections::HashSet;
 use std::path::Path;
@@ -27,6 +25,91 @@ use tsrs_vfs::{FS, bundled, osvfs};
 pub use tsrs_ast::{Kind, Node, NodeFlags, SourceFile, Symbol, SymbolFlags};
 pub use tsrs_checker::Type;
 pub use tsrs_core::P;
+
+/// The node accessors that the other modules use.
+pub trait NodeApi {
+    fn node_kind(&self) -> Kind;
+    fn parent_node(&self) -> Option<P<Node>>;
+    fn name_node(&self) -> Option<P<Node>>;
+    fn initializer_node(&self) -> Option<P<Node>>;
+    fn node_flags(&self) -> NodeFlags;
+    /// The symbol that the binder gave to a declaration.
+    fn declared_symbol(&self) -> Option<P<Symbol>>;
+    /// Calls `visit` for each child, in source order.
+    fn visit_children(&self, visit: &mut dyn FnMut(P<Node>));
+}
+
+impl NodeApi for P<Node> {
+    fn node_kind(&self) -> Kind {
+        self.kind()
+    }
+    fn parent_node(&self) -> Option<P<Node>> {
+        self.parent()
+    }
+    fn name_node(&self) -> Option<P<Node>> {
+        self.name()
+    }
+    fn initializer_node(&self) -> Option<P<Node>> {
+        self.initializer()
+    }
+    fn node_flags(&self) -> NodeFlags {
+        self.flags()
+    }
+    fn declared_symbol(&self) -> Option<P<Symbol>> {
+        self.symbol()
+    }
+    fn visit_children(&self, visit: &mut dyn FnMut(P<Node>)) {
+        self.for_each_child_static(&mut |child| {
+            visit(child);
+            false
+        });
+    }
+}
+
+/// The symbol accessors that the other modules use.
+pub trait SymbolApi {
+    fn symbol_flags(&self) -> SymbolFlags;
+    fn declaration_nodes(&self) -> &'static [P<Node>];
+}
+
+impl SymbolApi for P<Symbol> {
+    fn symbol_flags(&self) -> SymbolFlags {
+        self.flags()
+    }
+    fn declaration_nodes(&self) -> &'static [P<Node>] {
+        self.declarations()
+    }
+}
+
+/// The source file accessors that the other modules use.
+pub trait SourceFileApi {
+    fn root_node(&self) -> P<Node>;
+    fn path(&self) -> &str;
+    fn source_text(&self) -> &str;
+}
+
+impl SourceFileApi for P<SourceFile> {
+    fn root_node(&self) -> P<Node> {
+        self.as_node()
+    }
+    fn path(&self) -> &str {
+        self.file_name()
+    }
+    fn source_text(&self) -> &str {
+        self.text()
+    }
+}
+
+/// The type accessors that the other modules use.
+pub trait TypeApi {
+    fn type_symbol(&self) -> Option<P<Symbol>>;
+}
+
+impl TypeApi for P<Type> {
+    fn type_symbol(&self) -> Option<P<Symbol>> {
+        self.symbol()
+    }
+}
 
 struct ConfigHost<'a> {
     fs: &'a dyn FS,

@@ -18,7 +18,7 @@ The check `cargo:test:packages/scip-tsrs/Cargo.toml` runs `cargo fmt --check`, `
 
 ## Rules
 
-- **The tsrs seam.** All calls to a `tsrs_*` crate and all `unsafe` code go in `src/tsrs.rs`. The other modules use only the types and the functions of that module. On the re-exported AST types they call only the general accessors that the module doc of `src/tsrs.rs` lists. A cast to a node type, a field of a node type and a position go in a function of `src/tsrs.rs`. A tsrs upgrade then changes only `src/tsrs.rs`.
+- **The tsrs seam.** All calls to a `tsrs_*` crate and all `unsafe` code go in `src/tsrs.rs`. The other modules use only the types and the functions of that module. They read the re-exported AST types only through the traits `NodeApi`, `SymbolApi`, `SourceFileApi` and `TypeApi` of `src/tsrs.rs`, never through a method of a tsrs crate. A new accessor goes in one of these traits. A tsrs upgrade then changes only `src/tsrs.rs`.
 - **Pins.** Each tsrs crate has the same exact pin (`=<version>`). An upgrade changes all pins in one pull request. A new crate version must be on crates.io for at least 7 days (`scripts/ci/check-cargo-lock-age.mjs`).
 - **The 0.6.2 outputs are the reference.** Do not change `tests/snapshots/output/`. A difference from 0.6.2 is a bug, or an entry in `tests/snapshots/known-differences.txt` with its class from ADR-077 decision 3. Never add an entry without a class.
 - **Fixtures.** A ported fixture keeps its attribution in `tests/snapshots/README.md`. A vendored package keeps its `LICENSE`.

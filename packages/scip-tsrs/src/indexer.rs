@@ -17,7 +17,8 @@ use scip::types::{Document, Occurrence, SymbolInformation, SymbolRole};
 use crate::packages::Packages;
 use crate::symbol::{self, Suffix};
 use crate::tsrs::{
-    self, Checker, Kind, Node, NodeFlags, P, SourceFile, Symbol, SymbolFlags, text_of_node,
+    self, Checker, Kind, Node, NodeApi, NodeFlags, P, SourceFile, SourceFileApi, Symbol, SymbolApi,
+    SymbolFlags, TypeApi, text_of_node,
 };
 
 const DEFINITION: i32 = SymbolRole::Definition as i32;
@@ -75,12 +76,12 @@ impl<'a> FileIndexer<'a> {
     }
 
     pub fn index(mut self) -> Document {
-        let root = self.file.as_node();
+        let root = self.file.root_node();
         let symbol = self.scip_symbol(root);
         if !symbol.is_empty() {
             let enclosing = self.node_range(root);
             self.push_occurrence(vec![0, 0, 0], Some(enclosing), symbol.clone(), DEFINITION);
-            let display_name = file_basename(self.file.file_name()).to_owned();
+            let display_name = file_basename(self.file.path()).to_owned();
             self.push_symbol_information(symbol, SymbolKind::File, display_name);
         }
         self.visit(root);
@@ -90,10 +91,10 @@ impl<'a> FileIndexer<'a> {
     fn visit(&mut self, node: P<Node>) {
         // TypeScript 7 re-parses JSDoc types of JavaScript files into the
         // tree. TypeScript 6 does not, so scip-typescript does not see them.
-        if node.flags().contains(NodeFlags::Reparsed) {
+        if node.node_flags().contains(NodeFlags::Reparsed) {
             return;
         }
-        let kind = node.kind();
+        let kind = node.node_kind();
         if (matches!(
             kind,
             Kind::Constructor | Kind::Identifier | Kind::PrivateIdentifier
@@ -102,30 +103,27 @@ impl<'a> FileIndexer<'a> {
         {
             self.visit_symbol_occurrence(node, symbol);
         }
-        node.for_each_child_static(&mut |child| {
-            self.visit(child);
-            false
-        });
+        node.visit_children(&mut |child| self.visit(child));
     }
 
     /// The checker symbol at a name. An alias at its import declaration
     /// resolves to the imported symbol (as go-to-definition does).
     fn ts_symbol_at_location(&mut self, node: P<Node>) -> Option<P<Symbol>> {
-        if node.kind() == Kind::Constructor {
+        if node.node_kind() == Kind::Constructor {
             // scip-typescript asks for the symbol of the first token. Only the
             // `constructor` keyword has one: the symbol of the class.
             self.constructor_keyword_start(node)?;
-            return node.parent()?.symbol();
+            return node.parent_node()?.declared_symbol();
         }
         let symbol = self.checker.symbol_at_location(node)?;
-        if symbol.flags().contains(SymbolFlags::Alias)
-            && node.kind() == Kind::Identifier
-            && let Some(&first) = symbol.declarations().first()
-            && (node.parent() == Some(first) || should_skip_alias(first))
+        if symbol.symbol_flags().contains(SymbolFlags::Alias)
+            && node.node_kind() == Kind::Identifier
+            && let Some(&first) = symbol.declaration_nodes().first()
+            && (node.parent_node() == Some(first) || should_skip_alias(first))
         {
             let aliased = self.checker.aliased_symbol(symbol);
             // The unknown symbol has no declarations: keep the alias then.
-            if !aliased.declarations().is_empty() {
+            if !aliased.declaration_nodes().is_empty() {
                 return Some(aliased);
             }
         }
@@ -133,14 +131,14 @@ impl<'a> FileIndexer<'a> {
     }
 
     fn visit_symbol_occurrence(&mut self, node: P<Node>, symbol: P<Symbol>) {
-        let is_constructor = node.kind() == Kind::Constructor;
+        let is_constructor = node.node_kind() == Kind::Constructor;
         let range = if is_constructor {
             let start = self.constructor_keyword_start(node).unwrap();
             self.range(start, start + "constructor".len() as u32)
         } else {
             self.node_range(node)
         };
-        let parent = node.parent().unwrap();
+        let parent = node.parent_node().unwrap();
         let mut declarations = self.declarations_for_property_assignment(node);
         let is_definition_node = declarations.is_empty() && is_definition(node);
         let role = if is_definition_node { DEFINITION } else { 0 };
@@ -152,7 +150,7 @@ impl<'a> FileIndexer<'a> {
                 // has a value and a type declaration.
                 vec![parent]
             } else {
-                symbol.declarations().to_vec()
+                symbol.declaration_nodes().to_vec()
             };
         }
         for declaration in declarations {
@@ -165,7 +163,7 @@ impl<'a> FileIndexer<'a> {
                     None
                 };
             if is_new_target(node)
-                && declaration.kind() == Kind::ClassDeclaration
+                && declaration.node_kind() == Kind::ClassDeclaration
                 && tsrs::has_constructor(declaration)
             {
                 scip_symbol += &symbol::descriptor("<constructor>", Suffix::Method);
@@ -195,18 +193,21 @@ impl<'a> FileIndexer<'a> {
         let Some(element) = containing_object_literal_element(node) else {
             return Vec::new();
         };
-        let object = element.parent().unwrap();
+        let object = element.parent_node().unwrap();
         let Some(contextual) = self.checker.contextual_type(object) else {
             return Vec::new();
         };
         let owner = self.checker.non_nullable_type(contextual);
-        let Some(name) = element.name().and_then(tsrs::try_get_text_of_property_name) else {
+        let Some(name) = element
+            .name_node()
+            .and_then(tsrs::try_get_text_of_property_name)
+        else {
             return Vec::new();
         };
         let Some(property) = self.checker.property_of_type(owner, &name) else {
             return Vec::new();
         };
-        let declarations = property.declarations();
+        let declarations = property.declaration_nodes();
         // An inferred object type can resolve a property back to itself. That
         // is a definition, not a reference.
         if declarations.contains(&element) {
@@ -218,20 +219,20 @@ impl<'a> FileIndexer<'a> {
     /// A destructured property is also a reference to the property of the
     /// type: in `({property}) => property`, `property` is both.
     fn handle_object_binding_pattern(&mut self, node: P<Node>, range: &Range) {
-        let parent = node.parent().unwrap();
-        if node.kind() != Kind::Identifier
-            || parent.kind() != Kind::BindingElement
-            || parent.parent().map(|p| p.kind()) != Some(Kind::ObjectBindingPattern)
+        let parent = node.parent_node().unwrap();
+        if node.node_kind() != Kind::Identifier
+            || parent.node_kind() != Kind::BindingElement
+            || parent.parent_node().map(|p| p.node_kind()) != Some(Kind::ObjectBindingPattern)
         {
             return;
         }
-        let pattern = parent.parent().unwrap();
+        let pattern = parent.parent_node().unwrap();
         let ty = self.checker.type_at_location(pattern);
         let name = text_of_node(node);
         let Some(property) = self.checker.property_of_type(ty, &name) else {
             return;
         };
-        for &declaration in property.declarations() {
+        for &declaration in property.declaration_nodes() {
             let symbol = self.scip_symbol(declaration);
             if !symbol.is_empty() {
                 self.push_occurrence(range.clone(), None, symbol, 0);
@@ -241,16 +242,16 @@ impl<'a> FileIndexer<'a> {
 
     /// A shorthand property `{a}` is a property and a reference to the value `a`.
     fn handle_shorthand_property_value(&mut self, declaration: P<Node>, range: &Range) {
-        if declaration.kind() != Kind::ShorthandPropertyAssignment {
+        if declaration.node_kind() != Kind::ShorthandPropertyAssignment {
             return;
         }
         let Some(mut value) = self.checker.shorthand_assignment_value_symbol(declaration) else {
             return;
         };
-        if value.flags().contains(SymbolFlags::Alias) {
+        if value.symbol_flags().contains(SymbolFlags::Alias) {
             value = self.checker.aliased_symbol(value);
         }
-        for &declaration in value.declarations() {
+        for &declaration in value.declaration_nodes() {
             let symbol = self.scip_symbol(declaration);
             if !symbol.is_empty() {
                 self.push_occurrence(range.clone(), None, symbol, 0);
@@ -303,7 +304,7 @@ impl<'a> FileIndexer<'a> {
         {
             return cached.clone();
         }
-        match node.kind() {
+        match node.node_kind() {
             Kind::Block => return String::new(),
             Kind::SourceFile => {
                 let symbol = self
@@ -314,12 +315,12 @@ impl<'a> FileIndexer<'a> {
             }
             Kind::PropertyAssignment | Kind::ShorthandPropertyAssignment => {
                 // Object literal properties get a counter per name and file.
-                let name = text_of_node(node.name().unwrap());
+                let name = text_of_node(node.name_node().unwrap());
                 let counter = self.property_counters.entry(name.clone()).or_default();
                 let descriptor = symbol::descriptor(&format!("{name}{counter}"), Suffix::Meta);
                 *counter += 1;
                 let file = tsrs::source_file_of_node(node).unwrap();
-                let owner = self.scip_symbol(file.as_node());
+                let owner = self.scip_symbol(file.root_node());
                 return self.cached(node, owner + &descriptor);
             }
             Kind::JsxAttribute => {
@@ -330,7 +331,7 @@ impl<'a> FileIndexer<'a> {
             _ => {}
         }
 
-        let Some(parent) = node.parent() else {
+        let Some(parent) = node.parent_node() else {
             return self.new_local_symbol(node);
         };
         let owner = self.scip_symbol(parent);
@@ -341,11 +342,11 @@ impl<'a> FileIndexer<'a> {
             return self.cached(node, owner);
         }
         if matches!(
-            node.kind(),
+            node.node_kind(),
             Kind::ImportSpecifier | Kind::ImportClause | Kind::NamespaceImport
         ) {
             let ty = self.checker.type_at_location(node);
-            if let Some(&declaration) = ty.symbol().and_then(|s| s.declarations().first())
+            if let Some(&declaration) = ty.type_symbol().and_then(|s| s.declaration_nodes().first())
                 && declaration != node
             {
                 return self.scip_symbol(declaration);
@@ -362,14 +363,14 @@ impl<'a> FileIndexer<'a> {
     /// The declaration of a JSX attribute, through the props parameter of the
     /// resolved signature of the element.
     fn jsx_attribute_declaration(&mut self, node: P<Node>) -> Option<P<Node>> {
-        let element = node.parent()?.parent()?;
+        let element = node.parent_node()?.parent_node()?;
         let props = self
             .checker
             .first_parameter_of_resolved_signature(element)?;
         let ty = self.checker.type_of_symbol_at_location(props, node)?;
-        let name = tsrs::try_get_text_of_property_name(node.name()?)?;
+        let name = tsrs::try_get_text_of_property_name(node.name_node()?)?;
         let property = self.checker.property_of_type(ty, &name)?;
-        property.declarations().first().copied()
+        property.declaration_nodes().first().copied()
     }
 
     fn new_local_symbol(&mut self, node: P<Node>) -> String {
@@ -390,8 +391,8 @@ impl<'a> FileIndexer<'a> {
     }
 
     fn descriptor(&mut self, node: P<Node>) -> Option<String> {
-        let name = || node.name().map(text_of_node);
-        Some(match node.kind() {
+        let name = || node.name_node().map(text_of_node);
+        Some(match node.node_kind() {
             Kind::InterfaceDeclaration | Kind::EnumDeclaration | Kind::TypeAliasDeclaration => {
                 symbol::descriptor(&name()?, Suffix::Type)
             }
@@ -426,18 +427,20 @@ impl<'a> FileIndexer<'a> {
 
     /// The range that a definition encloses, as in scip-typescript.
     fn enclosing_range(&self, declaration: P<Node>) -> Option<Range> {
-        match declaration.kind() {
+        match declaration.node_kind() {
             Kind::VariableDeclaration => {
-                let initializer = declaration.initializer()?;
+                let initializer = declaration.initializer_node()?;
                 if !tsrs::is_function_like(initializer) {
                     return None;
                 }
                 // The whole `const name = ...` statement when it has one declaration.
-                let statement = declaration.parent().and_then(|list| list.parent());
+                let statement = declaration
+                    .parent_node()
+                    .and_then(|list| list.parent_node());
                 let target = match statement {
                     Some(statement)
-                        if statement.kind() == Kind::VariableStatement
-                            && tsrs::declaration_count(declaration.parent().unwrap()) == 1 =>
+                        if statement.node_kind() == Kind::VariableStatement
+                            && tsrs::declaration_count(declaration.parent_node().unwrap()) == 1 =>
                     {
                         statement
                     }
@@ -460,7 +463,7 @@ impl<'a> FileIndexer<'a> {
     /// the declaration (no modifiers and no decorators before it).
     fn constructor_keyword_start(&self, node: P<Node>) -> Option<u32> {
         let start = tsrs::token_start(node, self.file);
-        self.file.text()[start as usize..]
+        self.file.source_text()[start as usize..]
             .starts_with("constructor")
             .then_some(start)
     }
@@ -497,9 +500,11 @@ fn file_basename(file_name: &str) -> &str {
 
 /// `shouldSkipAlias` of scip-typescript (from the TypeScript services).
 fn should_skip_alias(node: P<Node>) -> bool {
-    match node.kind() {
+    match node.node_kind() {
         Kind::ImportClause | Kind::ImportEqualsDeclaration => true,
-        Kind::ImportSpecifier => node.parent().map(|p| p.kind()) == Some(Kind::NamedImports),
+        Kind::ImportSpecifier => {
+            node.parent_node().map(|p| p.node_kind()) == Some(Kind::NamedImports)
+        }
         Kind::BindingElement | Kind::VariableDeclaration => {
             tsrs::is_in_js_file(node)
                 && tsrs::is_variable_declaration_initialized_to_bare_or_accessed_require(node)
@@ -511,7 +516,7 @@ fn should_skip_alias(node: P<Node>) -> bool {
 /// `ts.isObjectLiteralElement`, which includes JSX attributes.
 fn is_object_literal_element(node: P<Node>) -> bool {
     matches!(
-        node.kind(),
+        node.node_kind(),
         Kind::JsxAttribute
             | Kind::JsxSpreadAttribute
             | Kind::PropertyAssignment
@@ -525,31 +530,31 @@ fn is_object_literal_element(node: P<Node>) -> bool {
 
 /// `getContainingObjectLiteralElement` of the TypeScript services.
 fn containing_object_literal_element(node: P<Node>) -> Option<P<Node>> {
-    let parent = node.parent()?;
-    let element = match node.kind() {
+    let parent = node.parent_node()?;
+    let element = match node.node_kind() {
         Kind::StringLiteral | Kind::NoSubstitutionTemplateLiteral | Kind::NumericLiteral
-            if parent.kind() == Kind::ComputedPropertyName =>
+            if parent.node_kind() == Kind::ComputedPropertyName =>
         {
-            let element = parent.parent()?;
+            let element = parent.parent_node()?;
             is_object_literal_element(element).then_some(element)?
         }
         Kind::StringLiteral
         | Kind::NoSubstitutionTemplateLiteral
         | Kind::NumericLiteral
         | Kind::Identifier => {
-            let grandparent = parent.parent()?;
+            let grandparent = parent.parent_node()?;
             (is_object_literal_element(parent)
                 && matches!(
-                    grandparent.kind(),
+                    grandparent.node_kind(),
                     Kind::ObjectLiteralExpression | Kind::JsxAttributes
                 )
-                && parent.name() == Some(node))
+                && parent.name_node() == Some(node))
             .then_some(parent)?
         }
         _ => return None,
     };
     matches!(
-        element.parent()?.kind(),
+        element.parent_node()?.node_kind(),
         Kind::ObjectLiteralExpression | Kind::JsxAttributes
     )
     .then_some(element)
@@ -557,14 +562,14 @@ fn containing_object_literal_element(node: P<Node>) -> Option<P<Node>> {
 
 /// True when `node` is the name of its parent declaration, or a constructor.
 fn is_definition(node: P<Node>) -> bool {
-    if node.kind() == Kind::Constructor {
+    if node.node_kind() == Kind::Constructor {
         return true;
     }
-    let Some(parent) = node.parent() else {
+    let Some(parent) = node.parent_node() else {
         return false;
     };
     matches!(
-        parent.kind(),
+        parent.node_kind(),
         Kind::BindingElement
             | Kind::EnumDeclaration
             | Kind::EnumMember
@@ -584,17 +589,17 @@ fn is_definition(node: P<Node>) -> bool {
             | Kind::TypeAliasDeclaration
             | Kind::InterfaceDeclaration
             | Kind::ClassDeclaration
-    ) && parent.name() == Some(node)
+    ) && parent.name_node() == Some(node)
 }
 
 fn is_anonymous_container_of_symbols(node: P<Node>) -> bool {
-    match node.kind() {
+    match node.node_kind() {
         Kind::ModuleBlock
         | Kind::ImportDeclaration
         | Kind::NamedImports
         | Kind::VariableStatement
         | Kind::VariableDeclarationList => true,
-        Kind::ImportClause => node.name().is_none(),
+        Kind::ImportClause => node.name_node().is_none(),
         _ => false,
     }
 }
@@ -602,17 +607,17 @@ fn is_anonymous_container_of_symbols(node: P<Node>) -> bool {
 /// `new C()` and `new ns.C()` reference the constructor of `C`. As in
 /// scip-typescript, this also matches an identifier argument of `new`.
 fn is_new_target(node: P<Node>) -> bool {
-    let Some(parent) = node.parent() else {
+    let Some(parent) = node.parent_node() else {
         return false;
     };
-    (node.kind() == Kind::Identifier && parent.kind() == Kind::NewExpression)
-        || (parent.kind() == Kind::PropertyAccessExpression
-            && parent.parent().map(|p| p.kind()) == Some(Kind::NewExpression))
+    (node.node_kind() == Kind::Identifier && parent.node_kind() == Kind::NewExpression)
+        || (parent.node_kind() == Kind::PropertyAccessExpression
+            && parent.parent_node().map(|p| p.node_kind()) == Some(Kind::NewExpression))
 }
 
 /// `symbolKind` of scip-typescript.
 fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
-    match declaration.kind() {
+    match declaration.node_kind() {
         Kind::ClassDeclaration | Kind::ClassExpression => return SymbolKind::Class,
         Kind::InterfaceDeclaration => return SymbolKind::Interface,
         Kind::TypeAliasDeclaration => return SymbolKind::TypeAlias,
@@ -641,7 +646,7 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
         }
         Kind::Parameter => {
             let is_this = declaration
-                .name()
+                .name_node()
                 .is_some_and(|n| text_of_node(n) == "this");
             return if is_this {
                 SymbolKind::ThisParameter
@@ -651,7 +656,8 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
         }
         Kind::TypeParameter => return SymbolKind::TypeParameter,
         Kind::ModuleDeclaration => {
-            let is_string = declaration.name().map(|n| n.kind()) == Some(Kind::StringLiteral);
+            let is_string =
+                declaration.name_node().map(|n| n.node_kind()) == Some(Kind::StringLiteral);
             return if is_string {
                 SymbolKind::Module
             } else {
@@ -660,16 +666,16 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
         }
         Kind::VariableDeclaration => return variable_kind(declaration),
         Kind::BindingElement => {
-            let mut owner = declaration.parent();
+            let mut owner = declaration.parent_node();
             while let Some(node) = owner
                 && matches!(
-                    node.kind(),
+                    node.node_kind(),
                     Kind::BindingElement | Kind::ArrayBindingPattern | Kind::ObjectBindingPattern
                 )
             {
-                owner = node.parent();
+                owner = node.parent_node();
             }
-            return match owner.map(|n| n.kind()) {
+            return match owner.map(|n| n.node_kind()) {
                 Some(Kind::Parameter) => SymbolKind::Parameter,
                 Some(Kind::VariableDeclaration) => variable_kind(owner.unwrap()),
                 _ => SymbolKind::Variable,
@@ -677,7 +683,7 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
         }
         _ => {}
     }
-    let flags = symbol.flags();
+    let flags = symbol.symbol_flags();
     let table = [
         (SymbolFlags::TypeAlias, SymbolKind::TypeAlias),
         (SymbolFlags::Class, SymbolKind::Class),
@@ -701,10 +707,12 @@ fn symbol_kind(declaration: P<Node>, symbol: P<Symbol>) -> SymbolKind {
 }
 
 fn variable_kind(declaration: P<Node>) -> SymbolKind {
-    let list = declaration.parent();
+    let list = declaration.parent_node();
     if list.is_some_and(|list| {
-        list.kind() == Kind::VariableDeclarationList
-            && list.flags().intersects(NodeFlags::Const | NodeFlags::Using)
+        list.node_kind() == Kind::VariableDeclarationList
+            && list
+                .node_flags()
+                .intersects(NodeFlags::Const | NodeFlags::Using)
     }) {
         SymbolKind::Constant
     } else {

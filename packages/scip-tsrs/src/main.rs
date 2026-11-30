@@ -20,7 +20,7 @@ use scip::types::{Document, Index, Metadata, PositionEncoding, TextEncoding, Too
 
 use crate::indexer::{FileIndexer, ProjectState};
 use crate::packages::Packages;
-use crate::tsrs::Project;
+use crate::tsrs::{Project, SourceFileApi};
 
 struct Options {
     tsconfig: PathBuf,
@@ -108,8 +108,8 @@ fn run(options: &Options) -> Result<()> {
     let mut documents = 0;
     let mut occurrences = 0;
     for &file in project.files() {
-        let file_name = file.file_name();
-        if file.text().len() > options.max_file_byte_size {
+        let file_name = file.path();
+        if file.source_text().len() > options.max_file_byte_size {
             eprintln!(
                 "skip {file_name}: larger than {} bytes",
                 options.max_file_byte_size
