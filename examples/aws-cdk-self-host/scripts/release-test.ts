@@ -356,10 +356,12 @@ async function main(): Promise<void> {
       })
     } catch (error) {
       // The teardown deletes the evidence: read it first.
-      const failure = await deployFailure(config, stackName).catch((readError: unknown) => ({
-        error:
-          readError instanceof Error ? readError.message : String(readError),
-      }))
+      const failure = await deployFailure(config, stackName).catch(
+        (readError: unknown) => ({
+          error:
+            readError instanceof Error ? readError.message : String(readError),
+        }),
+      )
       facts.deployFailures = [...(facts.deployFailures ?? []), failure]
       throw error
     }

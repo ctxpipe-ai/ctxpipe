@@ -243,8 +243,7 @@ async function makeAdminIdentity(
       }),
     )
   } catch (error) {
-    if (errorName(error) !== "AlreadyExistsException")
-      return failed(id, error)
+    if (errorName(error) !== "AlreadyExistsException") return failed(id, error)
     return {
       id,
       status: "pass",

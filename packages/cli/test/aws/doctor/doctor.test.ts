@@ -27,6 +27,7 @@ import {
   NAME_SERVERS,
   REGION,
   type World,
+  writeApp,
   ZONE_ID,
   ZONE_NAME,
 } from "./fake-aws.js"
@@ -38,60 +39,6 @@ afterAll(() => server.close())
 let world: World
 let home: string
 let appDir: string
-
-/** The `@ctxpipe/aws-cdk` of the app folder: a release with `deploymentNeeds`. */
-const FAKE_CONSTRUCT = `
-exports.deploymentNeeds = (props, target) => ({
-  size: props.size,
-  models: {
-    provider: "bedrock",
-    region: target.region,
-    fast: "openai.gpt-oss-120b-1:0",
-    medium: "openai.gpt-oss-120b-1:0",
-    high: "openai.gpt-oss-120b-1:0",
-    embedding: "us.cohere.embed-v4:0",
-    vision: "us.amazon.nova-2-lite-v1:0",
-    knowledgeEmbedding: "us.cohere.embed-v4:0",
-    bedrockModelIds: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"],
-  },
-  decisionModel: { provider: props.decisionModel.provider },
-  auroraPostgresVersion: "16.13",
-  cdkBootstrapVersion: 6,
-  quotas: [
-    { serviceCode: "fargate", quotaCode: "L-3032A538", name: "Fargate On-Demand vCPU resource count", need: 12 },
-    { serviceCode: "ec2", quotaCode: "L-1216C47A", name: "Running On-Demand Standard instances", need: 4 },
-    { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
-    { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
-  ],
-  ses: { senderDomain: target.hostedZoneName, senderAddress: "ctxpipe-noreply@" + target.hostedZoneName },
-  monthlyCostUsd: { total: 286 },
-})
-`
-
-function writeApp(dir: string) {
-  mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
-  writeFileSync(
-    join(dir, "ctxpipe.aws.json"),
-    JSON.stringify({
-      stackName: "Ctxpipe",
-      region: REGION,
-      domain: DOMAIN,
-      adminEmail: "admin@person.test",
-      size: "small",
-      hostedZoneId: ZONE_ID,
-      hostedZoneName: ZONE_NAME,
-    }),
-  )
-  writeFileSync(join(dir, "package.json"), '{"name":"app","private":true}')
-  writeFileSync(
-    join(dir, "node_modules/@ctxpipe/aws-cdk/package.json"),
-    '{"name":"@ctxpipe/aws-cdk","version":"4.0.0","main":"index.js"}',
-  )
-  writeFileSync(
-    join(dir, "node_modules/@ctxpipe/aws-cdk/index.js"),
-    FAKE_CONSTRUCT,
-  )
-}
 
 beforeEach(() => {
   world = healthyWorld()
