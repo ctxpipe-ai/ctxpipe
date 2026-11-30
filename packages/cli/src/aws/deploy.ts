@@ -301,7 +301,8 @@ async function watchForFailure(context: DoctorContext): Promise<{
   let stopped = false
   let wake = () => {}
   const watch = (async () => {
-    while (!stopped) {
+    // After `stop`, it looks once more: a failure can come during a sleep.
+    for (;;) {
       const events = await stackEvents()
       before ??= events?.map((e) => e.EventId)
       const failedNow = events?.some(
