@@ -300,11 +300,27 @@ def result_code(block):
     return match.group(1) if match else "other"
 
 
+# The list of hits of a search or list tool: empty when the tool found nothing.
+HIT_LISTS = {"search_code": "files", "search_knowledge": "hits", "list_files": "entries"}
+
+
+def empty_result(name, block):
+    """Whether an MCP result of `search_code`, `search_knowledge` or `list_files` has no hit."""
+    key = HIT_LISTS.get(name.split("__")[-1])
+    if key is None or block.get("is_error"):
+        return False
+    try:
+        data = json.loads(result_text(block))
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get(key) == []
+
+
 def transcript(stream_path):
-    """The result event, the tool calls, the MCP error codes, the served snapshots, the tool text and the session tools of a Claude Code transcript."""
-    result, tools, names, errors, text, served, init_tools = {}, collections.Counter(), {}, [], [], collections.Counter(), []
+    """The result event, the tool calls, the MCP error codes, the served snapshots, the tool text, the session tools and the empty results of a Claude Code transcript."""
+    result, tools, names, errors, text, served, init_tools, empty = {}, collections.Counter(), {}, [], [], collections.Counter(), [], 0
     if not stream_path.is_file():
-        return result, tools, errors, served, "", init_tools
+        return result, tools, errors, served, "", init_tools, None
     for line in stream_path.read_text(errors="replace").splitlines():
         if not line.startswith("{"):
             continue
@@ -327,8 +343,9 @@ def transcript(stream_path):
                 if names.get(block.get("tool_use_id"), "").startswith("mcp__"):
                     if block.get("is_error"):
                         errors.append(result_code(block))
+                    empty += empty_result(names[block["tool_use_id"]], block)
                     served.update(f"{branch}@{sha}" for branch, sha in SERVED.findall(result_text(block)))
-    return result, tools, errors, served, "\n".join(text), init_tools
+    return result, tools, errors, served, "\n".join(text), init_tools, empty
 
 
 def tree_hash(folder):
@@ -391,7 +408,7 @@ def read_json(path):
 def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
-    result, tools, mcp_errors, served, tool_text, init_tools = transcript(trial_dir / "agent" / "claude-code.txt")
+    result, tools, mcp_errors, served, tool_text, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
@@ -490,6 +507,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),
         "ownServiceErrors": own_service,
+        # The MCP searches and lists that returned no hit.
+        "emptyResults": empty,
         "goldSeen": seen,
         "goldCount": gold_count,
         # The snapshot that the CTX arm read: `branch@sha` of each served hit

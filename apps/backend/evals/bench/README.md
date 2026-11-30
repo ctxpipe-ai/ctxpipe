@@ -279,6 +279,27 @@ The report of a generation has the keep rule of ADR-075 decision 9 for each cand
 - **Non-inferiority:** for the score, the cost ($ of a run) and the harm (the score on the tasks of the `harmFamilies`, T12), the 95% bootstrap interval of the per-task delta must exclude a loss larger than its margin (`tiers.json`: 0.05 of score, 20% of the kept cost, 0.05 of harm score). The margins are fixed before the run.
 - **The verdict:** `keep` when it wins and each guard is non-inferior; `reject` when an interval shows a loss larger than its margin; else `inconclusive`, which does not keep the change. Fewer paired tasks than `minTasks` (10) are inconclusive. The report gives the delta, the interval and the margin of each guard, and the gain and the interval of each process metric.
 
+## How to judge a change
+
+The score of one run has much noise. One full dev run (30 tasks, 2 trials) has an error of about ±0.06 on the mean score, and a small fix is worth about +0.02 to +0.05. Thus a score run cannot show if a small fix is good or bad: 17 loops of [CTX-1665](https://linear.app/ctxpipe/issue/CTX-1665) showed this. Use the score only for a big bet.
+
+- **A bug fix** (a small change to one mechanism): judge it by the process metrics of the report, not by the score. Ship it as a bug fix when its process metrics improve and its score shows no large loss.
+- **A big bet** (a change that can move the score by much more than 0.06): run a score run of the full dev split with 4 or more trials (`run.py --tier dev --trials 4 --kept REF --candidate REF`), and read the keep rule (see [The keep rule](#the-keep-rule)).
+
+**The process metrics.** For each run with the kept build (`ctx:kept`), `report.md` has a table below the score table, and `report.json` has `processMetrics` in each group. For each arm, it gives the mean of a run, and the delta of the arm against `ctx:kept`, paired by task, with a 95% bootstrap interval over the tasks:
+
+| Metric | What it is | Better |
+| --- | --- | --- |
+| Gold reach | The share of the gold sources of the task that the run saw (`goldSeen` / `goldCount`). A task with no gold source has no value. | Higher |
+| Failed tool calls | The MCP error results of the run (`mcpErrors`): tool errors and argument errors. | Lower |
+| Empty results | The `search_code`, `search_knowledge` and `list_files` calls that returned no hit (`emptyResults`). The analyzer counts them from the transcript for a record of an earlier recorder. | Lower |
+| Turns | The turns of the agent. | Lower |
+| $/run | The cost of the run. | Lower |
+
+A metric improves when the 95% interval of its delta is fully on the better side of 0. An interval that includes 0 shows no change.
+
+**A targeted run.** A bug fix changes one mechanism, so run the candidate only on the tasks where that mechanism applies: `run.py --tier dev --kept REF --candidate REF --tasks a,b,c`. Choose the tasks before the run, from the transcripts of an earlier run of the kept build (the trial folders of its run folder): take the tasks where the agent hit the defect that the fix removes, for example an empty `search_code` result or an argument error of one tool. Also add some tasks where the mechanism does not apply, to see harm. Then read the process metrics of the candidate on these tasks. The keep rule needs at least `minTasks` (10) paired tasks, so a smaller targeted run is always inconclusive on the score.
+
 ## The smoke check
 
 The smoke tier is also a check of the check manifest: `eval:bench:apps/backend/evals/bench/tiers.json#smoke` ([`scripts/checks/evals.mjs`](../../../../scripts/checks/evals.mjs)). `factory check` selects it only when a file of the MCP tool surface changes: each tool with its name, description and input schema (`src/mcp/tools.ts`, `src/mcp/tools/`), the tool registry and framework (`src/mcp/framework/`), and the agent guidance (`plugins/ctxpipe/skills/`), without tests. No other change selects it, and no model step adds or drops it (`selectBy: "inputs"` in the manifest).
@@ -310,7 +331,7 @@ The same run by hand:
 
 ## The record of a run
 
-`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the gold files that the run saw, the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
+`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the MCP searches and lists with no hit (`emptyResults`), the gold files that the run saw (`goldSeen`, of `goldCount`), the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
 
 ## The report
 
@@ -320,4 +341,5 @@ The same run by hand:
 - the paired delta of each arm against B1+: the mean over the tasks of the difference of the mean trial scores, with a 95% bootstrap interval over the tasks, and the strata by `family`, `lexical_hook` and repository count;
 - the process of the CTX arm: the MCP calls and their share of the tool calls, the tasks with no MCP call, the argument errors and their rate, the runs with an own-service error, the server tools, the Jev calls, the D5 counts, and the served snapshots (two SHAs of the Workspace branch mean that the snapshot changed during the runs);
 - for a generation: one row for each candidate build (and the diagnostic arm), with its ref and SHA, the verdict, the score and its delta against the kept build with the 95% interval, the cost and its delta, the harm delta, the tool adoption and the argument error rate with their gains, and the reasons of the verdict (see [The keep rule](#the-keep-rule)); the top candidates with the command of their holdout confirmation; and the drift of the B1+ sentinel;
+- for a run with the kept build: the process metrics of each arm, with the delta of each against the kept build (see [How to judge a change](#how-to-judge-a-change));
 - the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold seen (the run saw a gold file, or the arm is ORACLE), bad args (an argument error and no gold file seen), or retrieval miss.

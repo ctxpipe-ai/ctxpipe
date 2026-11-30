@@ -10,6 +10,9 @@ and corpus size (the scale sweep):
 - the cost ($/task, $/success), the tokens and the time;
 - the process: MCP adoption, argument errors, own-service errors;
 - the failure class of each failed run;
+- for a run with the kept build: the process metrics of each arm (gold
+  reach, failed tool calls, empty results, turns, cost), each with its delta
+  against the kept build, paired by task;
 - for a generation: one row for each candidate build with the keep rule
   (ADR-075 decision 9) against the kept build, the top candidates for the
   holdout confirmation, and the B1+ sentinel.
@@ -28,7 +31,7 @@ import random
 import statistics
 from pathlib import Path
 
-from record import run_cost, run_key, task_config
+from record import run_cost, run_key, task_config, transcript
 
 BASELINE = "b1plus"
 # The kept build of a generation, and the diagnostic arm: the kept build with
@@ -229,6 +232,54 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
     return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
 
 
+def empty_results(run):
+    """The MCP searches and lists of a run that found nothing; a record of an earlier recorder reads them from its transcript."""
+    if "emptyResults" in run:
+        return run["emptyResults"]
+    return transcript(Path(run.get("trialDir", "")) / "agent" / "claude-code.txt")[6]
+
+
+# The process metrics of a run: facts of the run with less noise than its score.
+PROCESS_METRICS = {
+    # The share of the gold sources of the task that the run saw; none for a task with no gold source.
+    "goldReach": lambda r: len(r["goldSeen"]) / r["goldCount"] if r.get("goldCount") else None,
+    # The MCP error results: tool errors and argument errors.
+    "failedToolCalls": lambda r: sum(r.get("mcpErrors", {}).values()),
+    "emptyResults": empty_results,
+    "turns": lambda r: r.get("turns"),
+    "costUsd": run_cost,
+}
+
+
+def process_metrics(by_arm):
+    """The process metrics of each arm, and the delta of each arm against the kept build, paired by task.
+
+    A delta is the mean over the paired tasks of (mean of the arm's trials -
+    mean of the kept trials), with a 95% bootstrap interval over the tasks. A
+    run with no value (a task with no gold source, a run with no transcript)
+    is left out.
+    """
+    values = {arm: [(r["task"], {m: f(r) for m, f in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
+
+    def per_task(arm, metric):
+        tasks = collections.defaultdict(list)
+        for task, v in values[arm]:
+            if v[metric] is not None:
+                tasks[task].append(v[metric])
+        return {t: statistics.fmean(v) for t, v in tasks.items()}
+
+    # The kept build first: the row that each delta compares with.
+    arms = {arm: {m: mean(v[m] for _, v in values[arm]) for m in PROCESS_METRICS} for arm in sorted(by_arm, key=lambda a: (a != KEPT, a))}
+    paired = {}
+    for arm in sorted(a for a in by_arm if a != KEPT):
+        paired[arm] = {}
+        for metric in PROCESS_METRICS:
+            other, kept = per_task(arm, metric), per_task(KEPT, metric)
+            deltas = [other[t] - kept[t] for t in sorted(other.keys() & kept.keys())]
+            paired[arm][metric] = {"tasks": len(deltas), "delta": mean(deltas), "ci95": bootstrap_ci(deltas)}
+    return {"arms": arms, "paired": paired}
+
+
 def sentinel_drift(runs, rules):
     """The B1+ sentinel: the fresh B1+ runs of a candidate batch against their cached records."""
     pairs = [(r["score"], r["cachedScore"]) for r in runs if r.get("sentinel")]
@@ -323,6 +374,8 @@ def analyze(folder, pass_at, l0_wins=()):
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
             ],
         }
+        if KEPT in by_arm:
+            entry["processMetrics"] = process_metrics(by_arm)
         if KEPT in by_arm and len([a for a in by_arm if a.startswith("ctx:")]) > 1:
             entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))
         if any(r.get("sentinel") for r in runs):
@@ -363,6 +416,19 @@ def markdown(report):
             t = s["tokens"]
             lines.append(f"| {arm} | {s['runs']} | {s['tasks']} | {s['score']} | {s['pass@1']} | {s[k]} ({k}) | {s['usdPerTask']} | {s['usdPerSuccess']} | {t['input']} | {t['output']} | {t['cacheRead']} | {t['cacheWrite']} | {s['wallSeconds']} | {s['turns']} | {s['cachedRuns']} |")
         lines.append("")
+        if "processMetrics" in g:
+            pm = g["processMetrics"]
+            lines.append(f"**Process metrics against {KEPT}:** the mean of a run, and the delta of the arm − {KEPT}, paired by task, with its 95% bootstrap interval over the tasks (n paired tasks). Gold reach is the share of the gold sources of the task that the run saw. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
+            lines.append("")
+            lines += ["| Arm | Gold reach | Δ (95% CI) | Failed tool calls | Δ (95% CI) | Empty results | Δ (95% CI) | Turns | Δ (95% CI) | $/run | Δ (95% CI) |",
+                      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+            for arm, a in pm["arms"].items():
+                cells = []
+                for metric in PROCESS_METRICS:
+                    d = pm["paired"].get(arm, {}).get(metric)
+                    cells += [str(a[metric]), f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—"]
+                lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+            lines.append("")
         for arm, p in g["paired"].items():
             lines.append(f"**{arm} − {BASELINE}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
             for name, strata in p.get("strata", {}).items():
