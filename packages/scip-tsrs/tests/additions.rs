@@ -7,6 +7,7 @@
 use std::fs;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::OnceLock;
 
 use protobuf::Message;
 use scip::types::{Index, SymbolInformation};
@@ -48,7 +49,13 @@ export class Mixed extends mixin(Base) {
 }
 "#;
 
-fn index() -> Index {
+/// The index of the project, made once for all tests.
+fn index() -> &'static Index {
+    static INDEX: OnceLock<Index> = OnceLock::new();
+    INDEX.get_or_init(make_index)
+}
+
+fn make_index() -> Index {
     let project = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("additions-project");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("index.ts"), SOURCE).unwrap();
@@ -113,15 +120,15 @@ fn relationships(info: &SymbolInformation) -> Vec<String> {
 fn a_member_without_jsdoc_gets_the_documentation_of_the_base_member() {
     let index = index();
     assert_eq!(
-        comment(info(&index, "Child#run().")),
+        comment(info(index, "Child#run().")),
         ["The documentation of the base."]
     );
     assert_eq!(
-        comment(info(&index, "Child#stop().")),
+        comment(info(index, "Child#stop().")),
         ["The own documentation wins."]
     );
     assert_eq!(
-        comment(info(&index, "Implementation#run().")),
+        comment(info(index, "Implementation#run().")),
         ["The documentation of the interface."]
     );
 }
@@ -131,16 +138,16 @@ fn the_checker_resolves_bases_that_the_heritage_clause_does_not_name() {
     let index = index();
     // `extends BaseAlias`: the heritage clause names a type alias.
     assert_eq!(
-        relationships(info(&index, "Viewer#run().")),
+        relationships(info(index, "Viewer#run().")),
         ["Base#run(). implementation=true reference=true"]
     );
     // `extends mixin(Base)`: the heritage clause is a call.
     assert_eq!(
-        relationships(info(&index, "Mixed#")),
+        relationships(info(index, "Mixed#")),
         ["Base# implementation=true reference=false"]
     );
     assert_eq!(
-        relationships(info(&index, "Mixed#run().")),
+        relationships(info(index, "Mixed#run().")),
         ["Base#run(). implementation=true reference=true"]
     );
 }
@@ -148,6 +155,6 @@ fn the_checker_resolves_bases_that_the_heritage_clause_does_not_name() {
 #[test]
 fn every_definition_has_a_display_name() {
     let index = index();
-    assert_eq!(info(&index, "Mixed#run().").display_name, "run");
-    assert_eq!(info(&index, "").display_name, "index.ts");
+    assert_eq!(info(index, "Mixed#run().").display_name, "run");
+    assert_eq!(info(index, "").display_name, "index.ts");
 }

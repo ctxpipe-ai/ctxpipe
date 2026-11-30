@@ -46,6 +46,9 @@ pub struct ProjectState {
     global_symbols: HashMap<P<Node>, String>,
     /// The `@deprecated` message of each referenced symbol, or `None`.
     deprecations: HashMap<P<Symbol>, Option<String>>,
+    /// The global symbols of the JavaScript prototype members that only the
+    /// syntax declares (`visit_undeclared_prototype_member`).
+    prototype_members: HashSet<String>,
 }
 
 impl ProjectState {
@@ -55,6 +58,7 @@ impl ProjectState {
             cwd,
             global_symbols: HashMap::new(),
             deprecations: HashMap::new(),
+            prototype_members: HashSet::new(),
         }
     }
 }
@@ -132,13 +136,15 @@ impl<'a> FileIndexer<'a> {
             return;
         }
         let kind = node.node_kind();
-        if (matches!(
+        if matches!(
             kind,
             Kind::Constructor | Kind::Identifier | Kind::PrivateIdentifier
-        ) || tsrs::is_string_literal_like(node))
-            && let Some(symbol) = self.ts_symbol_at_location(node)
+        ) || tsrs::is_string_literal_like(node)
         {
-            self.visit_symbol_occurrence(node, symbol);
+            match self.ts_symbol_at_location(node) {
+                Some(symbol) => self.visit_symbol_occurrence(node, symbol),
+                None => self.visit_undeclared_prototype_member(node),
+            }
         }
         node.visit_children(&mut |child| self.visit(child));
     }
@@ -180,10 +186,13 @@ impl<'a> FileIndexer<'a> {
         };
         let parent = node.parent_node().unwrap();
         let mut declarations = self.declarations_for_property_assignment(node);
+        // TypeScript 6 binds a prototype write in a JavaScript file as a
+        // declaration of the member. TypeScript 7 does not, so the indexer
+        // decides from the syntax in a JavaScript file.
         let is_prototype_member_definition = (access_name(parent).is_some()
             || tsrs::call_expression(parent)
                 .is_some_and(|(_, arguments)| arguments.get(1) == Some(&node)))
-            && symbol.declaration_nodes().contains(&parent)
+            && (symbol.declaration_nodes().contains(&parent) || tsrs::is_in_js_file(node))
             && self
                 .prototype_assignment(parent)
                 .is_some_and(|assignment| assignment.member_name.is_some());
@@ -238,6 +247,72 @@ impl<'a> FileIndexer<'a> {
             }
         }
         self.handle_shorthand_property_value(parent, &range);
+    }
+
+    /// A member name of a JavaScript prototype write or read that has no
+    /// checker symbol. TypeScript 6 declares the member at the write
+    /// (`C.prototype.m = ...`, `Object.defineProperty(C.prototype, 'm', ...)`),
+    /// and scip-typescript writes a definition there and a reference at each
+    /// read. TypeScript 7 declares no member, so the indexer writes the same
+    /// occurrences from the syntax. A read in another file needs the type of
+    /// the instance, which TypeScript 7 does not have (known difference 4).
+    fn visit_undeclared_prototype_member(&mut self, node: P<Node>) {
+        let Some(parent) = node.parent_node() else {
+            return;
+        };
+        let is_member_name = tsrs::access_expression(parent).is_some_and(|(_, name)| name == node)
+            || tsrs::call_expression(parent)
+                .is_some_and(|(_, arguments)| arguments.get(1) == Some(&node));
+        if !is_member_name || !tsrs::is_in_js_file(node) {
+            return;
+        }
+        let range = self.node_range(node);
+        if self
+            .prototype_assignment(parent)
+            .is_some_and(|assignment| assignment.member_name.is_some())
+        {
+            let symbol = self.scip_symbol(parent);
+            if symbol.is_empty() {
+                return;
+            }
+            let enclosing_symbol = if symbol::is_local(&symbol) {
+                self.enclosing_symbol(parent)
+            } else {
+                self.state.prototype_members.insert(symbol.clone());
+                String::new()
+            };
+            self.push_occurrence(range, None, symbol.clone(), DEFINITION, Vec::new());
+            let hover = format!(
+                "(property) {}: {}",
+                text_of_node(node),
+                self.type_text(node)
+            );
+            self.push_symbol_information(SymbolInformation {
+                symbol,
+                kind: EnumOrUnknown::new(SymbolKind::Property),
+                documentation: vec![hover_documentation(&hover)],
+                display_name: tsrs::identifier_or_literal_value(node),
+                enclosing_symbol,
+                ..SymbolInformation::default()
+            });
+            return;
+        }
+        // A read, or a write that is not `=`, of a member that a prototype
+        // write of the project declares.
+        let Some((object, _)) = tsrs::access_expression(parent) else {
+            return;
+        };
+        let Some(declaration) = self.prototype_owner(object).and_then(first_declaration) else {
+            return;
+        };
+        let Some(owner) = self.counter_free_symbol(declaration) else {
+            return;
+        };
+        let symbol =
+            owner + &symbol::descriptor(&tsrs::identifier_or_literal_value(node), Suffix::Term);
+        if self.state.prototype_members.contains(&symbol) {
+            self.push_occurrence(range, None, symbol, 0, Vec::new());
+        }
     }
 
     /// The properties of the contextual type that an object literal member or
@@ -414,8 +489,10 @@ impl<'a> FileIndexer<'a> {
         });
     }
 
-    /// Overloads share one symbol. As scip-typescript, this keeps the first
-    /// documentation and merges the relationships.
+    /// Overloads and merged declarations share one symbol. As
+    /// scip-typescript, this keeps the first entry and adds the relationships
+    /// of the others: `class C implements A {}` and `interface C extends B {}`
+    /// both define `C#`.
     fn push_symbol_information(&mut self, info: SymbolInformation) {
         let Some(&index) = self.symbol_indexes.get(&info.symbol) else {
             self.symbol_indexes
@@ -424,21 +501,15 @@ impl<'a> FileIndexer<'a> {
             return;
         };
         let existing = &mut self.document.symbols[index];
-        if existing.documentation.is_empty() {
-            existing.documentation = info.documentation;
-        }
         for relationship in info.relationships {
             match existing
                 .relationships
                 .iter_mut()
                 .find(|candidate| candidate.symbol == relationship.symbol)
             {
-                Some(previous) => {
-                    previous.is_definition |= relationship.is_definition;
-                    previous.is_reference |= relationship.is_reference;
-                    previous.is_implementation |= relationship.is_implementation;
-                    previous.is_type_definition |= relationship.is_type_definition;
-                }
+                // Each relationship is an implementation; only the reference
+                // flag can differ.
+                Some(previous) => previous.is_reference |= relationship.is_reference,
                 None => existing.relationships.push(relationship),
             }
         }
@@ -452,14 +523,12 @@ impl<'a> FileIndexer<'a> {
         declaration: P<Node>,
     ) -> String {
         let text = || text_of_node(node);
-        match script_element_kind(node, symbol) {
+        match script_element_kind(symbol) {
             ElementKind::Variable => format!("var {}: {}", text(), self.type_text(node)),
             ElementKind::MemberVariable => {
                 format!("(property) {}: {}", text(), self.type_text(node))
             }
             ElementKind::Parameter => format!("(parameter) {}: {}", text(), self.type_text(node)),
-            ElementKind::Const => format!("const {}: {}", text(), self.type_text(node)),
-            ElementKind::Let => format!("let {}: {}", text(), self.type_text(node)),
             ElementKind::Alias => format!("type {}", text()),
             ElementKind::Class if node.node_kind() == Kind::Constructor => {
                 format!(
@@ -551,10 +620,8 @@ impl<'a> FileIndexer<'a> {
             | Kind::PropertyDeclaration => {
                 let name = declaration.name_node().map(text_of_node);
                 for ancestor in self.ancestors(declaration.parent_node().unwrap()) {
-                    for &member in tsrs::members(ancestor) {
-                        if member.name_node().map(text_of_node) == name {
-                            targets.push((member, true));
-                        }
+                    for member in same_name_members(ancestor, &name) {
+                        targets.push((member, true));
                     }
                 }
             }
@@ -610,9 +677,8 @@ impl<'a> FileIndexer<'a> {
         if !visited.insert(declaration) {
             return;
         }
-        let is_class_or_interface = tsrs::is_class_like(declaration)
-            || declaration.node_kind() == Kind::InterfaceDeclaration;
-        if is_class_or_interface {
+        let class_or_interface = is_class_or_interface(declaration);
+        if class_or_interface {
             ancestors.push(declaration);
         }
         if declaration.node_kind() == Kind::ObjectLiteralExpression {
@@ -624,7 +690,7 @@ impl<'a> FileIndexer<'a> {
             for &next in declarations {
                 self.collect_ancestors(next, visited, ancestors);
             }
-        } else if is_class_or_interface {
+        } else if class_or_interface {
             for expression in tsrs::heritage_expressions(declaration) {
                 if let Some(symbol) = self.ts_symbol_at_location(expression) {
                     for &next in symbol.declaration_nodes() {
@@ -668,10 +734,8 @@ impl<'a> FileIndexer<'a> {
                         if !is_class_or_interface(node) {
                             continue;
                         }
-                        for &member in tsrs::members(node) {
-                            if member.name_node().map(text_of_node) == name {
-                                targets.push((member, true));
-                            }
+                        for member in same_name_members(node, &name) {
+                            targets.push((member, true));
                         }
                     }
                 }
@@ -1150,6 +1214,15 @@ fn first_declaration(symbol: P<Symbol>) -> Option<P<Node>> {
         .or_else(|| symbol.declaration_nodes().first().copied())
 }
 
+/// The members of a class or an interface with the name text `name`.
+fn same_name_members(owner: P<Node>, name: &Option<String>) -> Vec<P<Node>> {
+    tsrs::members(owner)
+        .iter()
+        .copied()
+        .filter(|member| member.name_node().map(text_of_node) == *name)
+        .collect()
+}
+
 fn is_class_or_interface(node: P<Node>) -> bool {
     tsrs::is_class_like(node) || node.node_kind() == Kind::InterfaceDeclaration
 }
@@ -1167,17 +1240,16 @@ enum ElementKind {
     ConstructorImplementation,
     Function,
     Parameter,
-    Const,
-    Let,
     Variable,
     MemberVariable,
     Unknown,
 }
 
-/// `scriptElementKind` of scip-typescript. As there, `node` is the name of
-/// the definition. A name has no `Const` or `Let` flag, so a variable is
-/// `var` in the hover text of scip-typescript 0.6.2.
-fn script_element_kind(node: P<Node>, symbol: P<Symbol>) -> ElementKind {
+/// `scriptElementKind` of scip-typescript. There, `node` is the name of the
+/// definition, and a name has no `Const` or `Let` flag. Thus each variable is
+/// `var` in the hover text of scip-typescript 0.6.2, and this port has no
+/// `const` and `let` kinds.
+fn script_element_kind(symbol: P<Symbol>) -> ElementKind {
     let flags = symbol.symbol_flags();
     let table = [
         (SymbolFlags::TypeAlias, ElementKind::Alias),
@@ -1202,10 +1274,6 @@ fn script_element_kind(node: P<Node>, symbol: P<Symbol>) -> ElementKind {
     if flags.intersects(SymbolFlags::Variable) {
         return if is_parameter(symbol) {
             ElementKind::Parameter
-        } else if node.node_flags().contains(NodeFlags::Const) {
-            ElementKind::Const
-        } else if node.node_flags().contains(NodeFlags::Let) {
-            ElementKind::Let
         } else {
             ElementKind::Variable
         };
