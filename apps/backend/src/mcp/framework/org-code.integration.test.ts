@@ -679,7 +679,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
       limit: 10,
     })
     expect(captured.map((request) => request.body.Q)).toEqual([
-      '"charge(\\"x\\")"',
+      '"charge\\\\(\\"x\\"\\\\)"',
     ])
 
     captured = []
