@@ -7,8 +7,8 @@
 
 mod indexer;
 mod packages;
-mod project;
 mod symbol;
+mod tsrs;
 
 use std::fs::File;
 use std::io::{BufWriter, Write};
@@ -20,6 +20,7 @@ use scip::types::{Document, Index, Metadata, PositionEncoding, TextEncoding, Too
 
 use crate::indexer::{FileIndexer, ProjectState};
 use crate::packages::Packages;
+use crate::tsrs::Project;
 
 struct Options {
     tsconfig: PathBuf,
@@ -94,9 +95,8 @@ fn main() -> Result<()> {
 }
 
 fn run(options: &Options) -> Result<()> {
-    let project = project::load(&options.tsconfig, options.lib.as_deref())?;
-    let ctx = tsrs_compiler::Context::background();
-    let mut checker = project.program.get_type_checker(&ctx);
+    let project = Project::load(&options.tsconfig, options.lib.as_deref())?;
+    let mut checker = project.checker();
     let project_root = options
         .tsconfig
         .parent()
@@ -126,7 +126,7 @@ fn run(options: &Options) -> Result<()> {
 
     let mut documents = 0;
     let mut occurrences = 0;
-    for &file in &project.files {
+    for &file in project.files() {
         let file_name = file.file_name();
         if file.text().len() > options.max_file_byte_size {
             eprintln!(

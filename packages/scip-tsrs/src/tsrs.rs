@@ -1,0 +1,200 @@
+//! The seam to the tsrs compiler crates (ADR-077, decision 1). All calls to a
+//! `tsrs_*` crate and all `unsafe` code are in this module. The other modules
+//! use only the types and the functions of this module. Thus a change of the
+//! crate API changes only this module.
+//!
+//! The AST types (`Node`, `Symbol`, `Kind` and the flags) are re-exports, so
+//! that the other modules can read a node without a copy.
+
+use std::collections::HashSet;
+use std::path::Path;
+use std::sync::Arc;
+
+use anyhow::{Context as _, Result};
+use tsrs_checker::{CheckMode, ContextFlags};
+use tsrs_compiler::{
+    CheckerHandle, Context, Program, ProgramOptions, new_cached_fs_compiler_host, new_program,
+};
+use tsrs_tsoptions::ParseConfigHost;
+use tsrs_tsoptions::tsconfigparsing::get_parsed_command_line_of_config_file;
+use tsrs_vfs::{FS, bundled, osvfs};
+
+pub use tsrs_ast::{Kind, Node, NodeFlags, SourceFile, Symbol, SymbolFlags};
+pub use tsrs_checker::Type;
+pub use tsrs_core::P;
+
+struct ConfigHost<'a> {
+    fs: &'a dyn FS,
+    current_directory: &'a str,
+}
+
+impl ParseConfigHost for ConfigHost<'_> {
+    fn fs(&self) -> &dyn FS {
+        self.fs
+    }
+    fn get_current_directory(&self) -> &str {
+        self.current_directory
+    }
+}
+
+/// One tsconfig project in a tsrs program.
+pub struct Project {
+    program: &'static Program,
+    /// The source files of the config (`fileNames`), in program order.
+    files: Vec<P<SourceFile>>,
+}
+
+impl Project {
+    /// Parses `tsconfig` and creates the program. `lib` replaces the bundled
+    /// TypeScript library directory.
+    pub fn load(tsconfig: &Path, lib: Option<&str>) -> Result<Project> {
+        let directory = tsconfig
+            .parent()
+            .and_then(Path::to_str)
+            .context("the tsconfig path has no UTF-8 parent directory")?;
+        let config_name = tsconfig
+            .to_str()
+            .context("the tsconfig path is not UTF-8")?;
+        let fs: Arc<dyn FS> = Arc::new(bundled::wrap_fs(osvfs::fs()));
+        let host = ConfigHost {
+            fs: &*fs,
+            current_directory: directory,
+        };
+        let (parsed, errors) =
+            get_parsed_command_line_of_config_file(config_name, None, None, &host, None);
+        let parsed = parsed.context("tsrs could not read the tsconfig")?;
+        // scip-typescript also continues when the config has errors.
+        let error_count = errors.len() + parsed.errors.len();
+        if error_count > 0 {
+            eprintln!("tsconfig: {error_count} diagnostics (ignored)");
+        }
+        let roots: HashSet<String> = parsed.file_names().iter().cloned().collect();
+        let library = lib.map_or_else(bundled::lib_path, str::to_owned);
+        let compiler_host = new_cached_fs_compiler_host(directory, fs, &library, None, None, None);
+        let program = new_program(ProgramOptions::new(P::new(parsed), compiler_host));
+        let files: Vec<_> = program
+            .source_files()
+            .iter()
+            .copied()
+            .filter(|file| roots.contains(file.file_name()))
+            .collect();
+        eprintln!(
+            "loaded {} of {} config files, {} program files",
+            files.len(),
+            roots.len(),
+            program.source_files().len()
+        );
+        Ok(Project { program, files })
+    }
+
+    pub fn files(&self) -> &[P<SourceFile>] {
+        &self.files
+    }
+
+    /// The one checker that answers all queries of the walk (ADR-077,
+    /// decision 5).
+    pub fn checker(&self) -> Checker {
+        Checker {
+            handle: self.program.get_type_checker(&Context::background()),
+        }
+    }
+}
+
+/// The checker queries of scip-typescript.
+pub struct Checker {
+    handle: CheckerHandle,
+}
+
+impl Checker {
+    pub fn symbol_at_location(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        self.handle.get_symbol_at_location_exported(node)
+    }
+
+    pub fn aliased_symbol(&mut self, symbol: P<Symbol>) -> P<Symbol> {
+        self.handle.get_aliased_symbol(symbol)
+    }
+
+    pub fn contextual_type(&mut self, node: P<Node>) -> Option<P<Type>> {
+        self.handle
+            .get_contextual_type_exported(node, ContextFlags::None)
+    }
+
+    pub fn non_nullable_type(&mut self, ty: P<Type>) -> P<Type> {
+        self.handle.get_non_nullable_type(ty)
+    }
+
+    pub fn property_of_type(&mut self, ty: P<Type>, name: &str) -> Option<P<Symbol>> {
+        self.handle.get_property_of_type_exported(ty, name)
+    }
+
+    pub fn type_at_location(&mut self, node: P<Node>) -> P<Type> {
+        self.handle.get_type_at_location(node)
+    }
+
+    pub fn shorthand_assignment_value_symbol(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        self.handle
+            .get_shorthand_assignment_value_symbol(Some(node))
+    }
+
+    /// The first parameter of the resolved signature of a call-like node.
+    pub fn first_parameter_of_resolved_signature(&mut self, node: P<Node>) -> Option<P<Symbol>> {
+        let signature = self
+            .handle
+            .get_resolved_signature(node, None, CheckMode::Normal);
+        signature.parameters().first().copied()
+    }
+
+    pub fn type_of_symbol_at_location(
+        &mut self,
+        symbol: P<Symbol>,
+        node: P<Node>,
+    ) -> Option<P<Type>> {
+        self.handle
+            .get_type_of_symbol_at_location(symbol, Some(node))
+    }
+}
+
+/// The source text of a node, without its leading trivia.
+pub fn text_of_node(node: P<Node>) -> String {
+    tsrs_scanner::get_text_of_node(node)
+}
+
+/// The start of the first token of a node, without JSDoc.
+pub fn token_start(node: P<Node>, file: P<SourceFile>) -> u32 {
+    tsrs_scanner::get_token_pos_of_node(node, file, false)
+}
+
+/// The line and the UTF-16 character of a position.
+pub fn line_and_utf16_character(file: P<SourceFile>, position: u32) -> (u32, u32) {
+    let (line, character) =
+        tsrs_scanner::get_ecma_line_and_utf16_character_of_position(&*file, position);
+    (line as u32, character)
+}
+
+pub fn source_file_of_node(node: P<Node>) -> Option<P<SourceFile>> {
+    tsrs_ast::get_source_file_of_node(node)
+}
+
+pub fn is_string_literal_like(node: P<Node>) -> bool {
+    tsrs_ast::is_string_literal_like(node)
+}
+
+pub fn try_get_text_of_property_name(node: P<Node>) -> Option<String> {
+    tsrs_ast::try_get_text_of_property_name(node)
+}
+
+pub fn is_function_like(node: P<Node>) -> bool {
+    tsrs_ast::is_function_like(node)
+}
+
+pub fn is_in_js_file(node: P<Node>) -> bool {
+    tsrs_ast::is_in_js_file(node)
+}
+
+pub fn is_variable_declaration_initialized_to_bare_or_accessed_require(node: P<Node>) -> bool {
+    tsrs_ast::is_variable_declaration_initialized_to_bare_or_accessed_require(node)
+}
+
+pub fn has_static_modifier(node: P<Node>) -> bool {
+    tsrs_ast::has_static_modifier(node)
+}
