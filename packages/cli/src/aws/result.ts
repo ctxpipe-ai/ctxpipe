@@ -8,9 +8,10 @@ export type CheckStatus = "pass" | "fail" | "needs_person" | "warn" | "skip"
 
 export interface CheckFix {
   /**
-   * The command of the fix. The agent can run it, except for a
-   * `needs_person` fix: the user runs that command in a terminal of their
-   * own, because it can ask for a key (for example `aws configure`).
+   * The command of the fix. The user runs a sign-in command (`aws sso
+   * login`, `aws configure`) and each command of a `needs_person` fix in a
+   * terminal of their own, at any status, because it can ask for a key.
+   * The agent can run each other command.
    */
   command?: string
   url?: string
