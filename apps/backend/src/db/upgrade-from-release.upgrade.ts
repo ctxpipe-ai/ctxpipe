@@ -19,7 +19,6 @@ import { WORKSPACE_FORMAT_PATH } from "../domain/workspaces/workspace-format.js"
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { readyKnowledgeHeads } from "../models/knowledge-state.js"
 import { getWorkspaceUpgradeRow } from "../models/workspace-upgrades.js"
-import { openWorkflowNamespaceId } from "../openworkflow/namespace.js"
 import { startClickHouse, userUrl } from "../test/clickhouse.js"
 import {
   contextStorage,
@@ -48,16 +47,14 @@ const urls = vi.hoisted(() => {
       database,
       appPassword,
       ownerUrl: "",
-      appUrl: "",
     }
   const url = new URL(serverUrl)
   url.pathname = `/${database}`
   const ownerUrl = url.toString()
   url.username = "ctxpipe_app"
   url.password = appPassword
-  const appUrl = url.toString()
-  process.env.DATABASE_URL = appUrl
-  return { serverUrl, suffix, database, appPassword, ownerUrl, appUrl }
+  process.env.DATABASE_URL = url.toString()
+  return { serverUrl, suffix, database, appPassword, ownerUrl }
 })
 
 /*
@@ -87,7 +84,7 @@ const urls = vi.hoisted(() => {
  */
 
 const backendDir = fileURLToPath(new URL("../..", import.meta.url))
-const { suffix, database, appPassword, ownerUrl, appUrl } = urls
+const { suffix, database, appPassword, ownerUrl } = urls
 
 const ORG = { id: "org_release_era", slug: "release-era", name: "Release era" }
 const ADMIN_TOKEN = "release-era-admin-session-token"
@@ -516,8 +513,6 @@ it("upgrades a database of the previous release and its Workspace with no manual
     },
     async (f) => {
       f.server.use(http.get(PULLS, () => HttpResponse.json(openPulls)))
-      const { BackendPostgres } = await import("openworkflow/postgres")
-      const { OpenWorkflow } = await import("openworkflow")
       const { workspaceUpgradeScan } =
         await import("../openworkflow/workflows/workspace-upgrade-scan.js")
       const { workspaceUpgrade } =
@@ -525,17 +520,18 @@ it("upgrades a database of the previous release and its Workspace with no manual
       const { workspaceHydrate } =
         await import("../openworkflow/workflows/workspace-hydrate.js")
       const { registerV1Routes } = await import("../routes/v1/index.js")
-      const backend = await BackendPostgres.connect(appUrl, {
-        namespaceId: openWorkflowNamespaceId(),
-        runMigrations: false,
-      })
-      const runner = new OpenWorkflow({ backend })
-      runner.implementWorkflow(
+      // One worker runs each workflow that this test waits for. The fixture
+      // worker has the namespace of the app (`knowledgePlane`), where the app
+      // queues the upgrade workflows. A worker that claims a run of a
+      // workflow that it does not know puts the run back for 5 s, then 10 s,
+      // and so on. Thus two workers that each know a part of the workflows
+      // delay the runs of each other past the timeouts below (CTX-1810).
+      f.runner.implementWorkflow(
         workspaceUpgradeScan.spec,
         workspaceUpgradeScan.fn,
       )
-      runner.implementWorkflow(workspaceUpgrade.spec, workspaceUpgrade.fn)
-      const worker = runner.newWorker({ concurrency: 1 })
+      f.runner.implementWorkflow(workspaceUpgrade.spec, workspaceUpgrade.fn)
+      const worker = f.runner.newWorker({ concurrency: 3 })
       const reingestKey = reingestUpgradeKey(
         (await readIngestSkillBundle()).version,
       )
@@ -550,18 +546,14 @@ it("upgrades a database of the previous release and its Workspace with no manual
           return await handle.result()
         } catch (error) {
           const lines: string[] = []
-          for (const b of [backend, f.backend])
-            for (const r of (await b.listWorkflowRuns({ limit: 200 })).data)
-              lines.push(
-                `${r.workflowName} ${r.status} attempts=${r.attempts} ${r.error?.message ?? ""}`,
-              )
-          const steps = await backend
-            .listStepAttempts({ workflowRunId: handle.workflowRun.id })
-            .catch(() =>
-              f.backend.listStepAttempts({
-                workflowRunId: handle.workflowRun.id,
-              }),
+          const runs = await f.backend.listWorkflowRuns({ limit: 200 })
+          for (const r of runs.data)
+            lines.push(
+              `${r.workflowName} ${r.status} attempts=${r.attempts} ${r.error?.message ?? ""}`,
             )
+          const steps = await f.backend.listStepAttempts({
+            workflowRunId: handle.workflowRun.id,
+          })
           for (const step of steps.data)
             lines.push(
               `  step ${step.stepName} ${step.status} ${JSON.stringify(step.error)}`,
@@ -572,7 +564,7 @@ it("upgrades a database of the previous release and its Workspace with no manual
         }
       }
       const scan = async (trigger: string) => {
-        const handle = await runner.runWorkflow(workspaceUpgradeScan.spec, {
+        const handle = await f.runner.runWorkflow(workspaceUpgradeScan.spec, {
           orgId: ORG.id,
           release: "test",
           trigger,
@@ -611,8 +603,7 @@ it("upgrades a database of the previous release and its Workspace with no manual
       const branchHead = () =>
         f.git("--git-dir", f.remote, "rev-parse", "refs/heads/main")
       try {
-        phase("start workers and the first hydrate")
-        await f.worker.start()
+        phase("start the worker and the first hydrate")
         await worker.start()
         // The first hydrate after the deploy reads the layout of the previous release: format 0.
         expect(
@@ -900,7 +891,6 @@ it("upgrades a database of the previous release and its Workspace with no manual
         ).toBe(3)
       } finally {
         await worker.stop()
-        await backend.stop()
       }
     },
   )
