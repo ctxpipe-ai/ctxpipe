@@ -217,6 +217,12 @@ export const listFilesTool = defineMcpReadTool({
           .describe("Knowledge units below a Workspace repository folder."),
       }),
     ),
+    hint: z
+      .string()
+      .optional()
+      .describe(
+        "How to search the text of the listed documents of a linked repository.",
+      ),
     truncated: z
       .boolean()
       .optional()
@@ -369,11 +375,24 @@ export const listFilesTool = defineMcpReadTool({
       }),
     })
     const truncated = listTruncated || page.cut
+    // A listing gives only file names. An agent then often answers from
+    // the names of guides and does not read one. Two or more documents
+    // make a folder of guides: name the search of their text, in the top
+    // folder, because related guides are often in a sibling folder.
+    const documents = entries.filter(
+      (entry) => entry.type === "file" && /\.(md|mdx|rst)$/i.test(entry.path),
+    ).length
+    const top = folder.split("/")[0]
+    const hint =
+      handle !== null && documents >= 2
+        ? `These are file names only. To find the documents that cover a topic, call search_code with the topic words, repositories ["${handle}"] and pathGlob "${top ? `${top}/` : ""}**/*.{md,mdx,rst}", then read the matching files.`
+        : undefined
     return {
       repository: handle,
       path: folder,
       served,
       entries: page.page,
+      ...(hint ? { hint } : {}),
       ...(truncated ? { truncated: true } : {}),
       ...(page.nextOffset === null
         ? {}
