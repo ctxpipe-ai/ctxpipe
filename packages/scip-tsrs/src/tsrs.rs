@@ -14,14 +14,22 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use tsrs_checker::{CheckMode, ContextFlags, LiteralValue, TypeFormatFlags};
+use tsrs_checker::{
+    CheckMode, ContextFlags, Flags, InternalFlags, LiteralValue, NodeBuilder, TypeFlags,
+    TypeFormatFlags, new_node_builder,
+};
 use tsrs_compiler::diagnosticwriter::{FormattingOptions, write_format_diagnostic};
 use tsrs_compiler::{
     CheckerHandle, Context, Program, ProgramOptions, ProgramRegions, free_unshared_program,
     new_cached_fs_compiler_host, new_program,
 };
+use tsrs_core::arena::{Region, escape_scratch_one_level};
 use tsrs_core::tspath::{self, ComparePathsOptions};
 use tsrs_core::{CompilerOptions, Tristate};
+use tsrs_printer::{
+    EmitContext, PrintHandlers, PrinterOptions, get_single_line_string_writer, new_printer,
+    new_scratch_emit_context, new_text_writer,
+};
 use tsrs_tsoptions::ParsedCommandLine;
 use tsrs_tsoptions::tsconfigparsing::{
     ParseConfigHost, get_parsed_command_line_of_config_file,
@@ -381,6 +389,8 @@ impl Project {
             .collect();
         let checker = Checker {
             handle: program.get_type_checker(&Context::background()),
+            no_error_truncation: program.options().no_error_truncation == Tristate::True,
+            printer: None,
         };
         Project {
             program,
@@ -398,9 +408,18 @@ impl Project {
     }
 }
 
+/// `to_node_builder_flags` of tsrs (`tsrs_checker/src/printer.rs`).
+fn node_builder_flags(flags: TypeFormatFlags) -> Flags {
+    Flags::from_bits_retain((flags & TypeFormatFlags::NodeBuilderFlagsMask).bits())
+}
+
 impl Drop for Project {
     fn drop(&mut self) {
-        // The checker handle holds the lock of a checker of the program.
+        // The hover text nodes go first, then the checker handle, which holds
+        // the lock of a checker of the program.
+        if let Some(checker) = &mut self.checker {
+            checker.end_file();
+        }
         self.checker = None;
         // SAFETY: `new_program` made the program, and no other program shares
         // its data. The checker is gone, and the contract of `Project::with`
@@ -414,6 +433,46 @@ impl Drop for Project {
 /// The checker queries of scip-typescript.
 pub struct Checker {
     handle: CheckerHandle,
+    /// `compilerOptions.noErrorTruncation`, for `type_to_string`.
+    no_error_truncation: bool,
+    /// The node builder of the hover text of the current file
+    /// (`type_to_string`, `signature_of_declaration`). `end_file` frees it.
+    printer: Option<ScratchPrinter>,
+}
+
+/// A node builder whose nodes live in a scratch region of their own. The
+/// node builder of `Checker::type_to_string_exported` keeps each node that it
+/// makes in the region of the checker until the program is freed, because
+/// tsrs has no garbage collector. On vscode `src`, that is more than 1 GB of
+/// hover text nodes. Declaration emit of tsrs has the same problem and frees
+/// its nodes with a scratch region for each file (`emit_each_file` in
+/// `tsrs_compiler/src/program_emit.rs`, notes/mem-emit-regions.md of tsrs).
+/// This is that pattern: the emit context and each node that the node builder
+/// makes go to the scratch region (`new_scratch_emit_context`, `P::new_scratch`),
+/// and the checker escapes to its own region (`escape_scratch_one_level`, as
+/// `CheckerSlot::with`), so that its types, symbols and caches outlive the
+/// scratch region.
+struct ScratchPrinter {
+    region: Region,
+    emit_context: P<EmitContext>,
+    node_builder: P<NodeBuilder>,
+}
+
+impl ScratchPrinter {
+    fn new(checker: &CheckerHandle) -> ScratchPrinter {
+        // 1 MiB: the first chunk of a file emit region of tsrs is of the same order.
+        let region = Region::new_scratch(1 << 20);
+        let (emit_context, node_builder) = {
+            let _scratch = region.enter_scratch();
+            let emit_context = new_scratch_emit_context();
+            (emit_context, new_node_builder(checker, emit_context))
+        };
+        ScratchPrinter {
+            region,
+            emit_context,
+            node_builder,
+        }
+    }
 }
 
 impl Checker {
@@ -465,21 +524,123 @@ impl Checker {
     }
 
     /// `checker.typeToString(type)`, with the default flags of TypeScript.
+    /// This is `Checker::type_to_string_ex_with` of tsrs
+    /// (`tsrs_checker/src/printer.rs`) with no enclosing declaration and no
+    /// verbosity context, on the scratch node builder of the file
+    /// (`ScratchPrinter`). The text is the same. The serialization level of
+    /// the checker is private: it limits only the nested calls of
+    /// diagnostics, whose text the indexer does not read.
     pub fn type_to_string(&mut self, ty: P<Type>) -> String {
-        self.handle.type_to_string_exported(ty)
+        // `DEFAULT_MAXIMUM_TRUNCATION_LENGTH` and
+        // `NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH` of tsrs.
+        const DEFAULT_MAXIMUM_TRUNCATION_LENGTH: usize = 160;
+        const NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH: usize = 1_000_000;
+        let flags = TypeFormatFlags::AllowUniqueESSymbolType
+            | TypeFormatFlags::UseAliasDefinedOutsideCurrentScope;
+        let mut node_builder_flags = node_builder_flags(flags) | Flags::IgnoreErrors;
+        if self.no_error_truncation {
+            node_builder_flags |= Flags::NoTruncation;
+        }
+        // The unresolved type keeps its synthesized comment (`any /* unresolved */`).
+        let remove_comments = !(ty.flags().intersects(TypeFlags::Any)
+            && ty.as_intrinsic_type().intrinsic_name() == "unresolved");
+        let options = PrinterOptions {
+            remove_comments,
+            ..PrinterOptions::default()
+        };
+        let printer = self
+            .printer
+            .get_or_insert_with(|| ScratchPrinter::new(&self.handle));
+        let (node_builder, emit_context) = (printer.node_builder, printer.emit_context);
+        let _scratch = printer.region.enter_scratch();
+        let result = {
+            let _checker = escape_scratch_one_level();
+            let type_node = node_builder
+                .type_to_type_node(
+                    &mut self.handle,
+                    ty,
+                    None,
+                    node_builder_flags,
+                    InternalFlags::None,
+                    None,
+                )
+                .expect("should always get typenode");
+            let mut writer = new_text_writer("", 0);
+            new_printer(options, PrintHandlers::default(), Some(emit_context)).write(
+                type_node,
+                None,
+                &mut *writer,
+                None,
+            );
+            writer.string()
+        };
+        let max_length = if self.no_error_truncation {
+            NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH * 2
+        } else {
+            DEFAULT_MAXIMUM_TRUNCATION_LENGTH * 2
+        };
+        if !result.is_empty() && result.len() >= max_length {
+            // As tsrs: a cut inside a UTF-8 character gives U+FFFD.
+            let cut = &result.as_bytes()[..max_length - "...".len()];
+            return String::from_utf8_lossy(cut).into_owned() + "...";
+        }
+        result
     }
 
     /// `checker.signatureToString(checker.getSignatureFromDeclaration(node))`.
     /// TypeScript 6 prints the signature of a constructor in the call style
-    /// (`(a: string): C`); tsrs needs `WriteCallStyleSignature` for that.
+    /// (`(a: string): C`); tsrs needs `WriteCallStyleSignature` for that. This
+    /// is `Checker::signature_to_string_ex` of tsrs
+    /// (`tsrs_checker/src/printer.rs`) with these flags, no enclosing
+    /// declaration and no verbosity context, on the scratch node builder of
+    /// the file (`ScratchPrinter`).
     pub fn signature_of_declaration(&mut self, node: P<Node>) -> String {
         let signature = self.handle.get_signature_from_declaration_exported(node);
-        self.handle.signature_to_string_ex(
-            signature,
+        let flags = node_builder_flags(TypeFormatFlags::WriteCallStyleSignature)
+            | Flags::IgnoreErrors
+            | Flags::WriteTypeParametersInQualifiedName;
+        let options = PrinterOptions {
+            remove_comments: true,
+            omit_trailing_semicolon: true,
+            never_ascii_escape: true,
+            ..PrinterOptions::default()
+        };
+        let printer = self
+            .printer
+            .get_or_insert_with(|| ScratchPrinter::new(&self.handle));
+        let (node_builder, emit_context) = (printer.node_builder, printer.emit_context);
+        let _scratch = printer.region.enter_scratch();
+        let _checker = escape_scratch_one_level();
+        // With `WriteCallStyleSignature`, a construct signature is a call signature too.
+        let declaration = node_builder
+            .signature_to_signature_declaration(
+                &mut self.handle,
+                signature,
+                Kind::CallSignature,
+                None,
+                flags,
+                InternalFlags::None,
+                None,
+            )
+            .expect("a signature declaration");
+        let (mut writer, _) = get_single_line_string_writer();
+        new_printer(options, PrintHandlers::default(), Some(emit_context)).write(
+            declaration,
             None,
-            TypeFormatFlags::WriteCallStyleSignature,
+            &mut *writer,
             None,
-        )
+        );
+        writer.string()
+    }
+
+    /// Frees the hover text nodes of the file (`ScratchPrinter`). As
+    /// `emit_each_file` of tsrs, the checker first forgets its cache entries
+    /// whose keys are in the scratch region.
+    pub fn end_file(&mut self) {
+        if let Some(printer) = self.printer.take() {
+            self.handle.forget_scratch_keyed_caches();
+            drop(printer);
+        }
     }
 
     /// The constant value of an enum member as JavaScript writes it. As in
@@ -633,12 +794,13 @@ pub fn computed_property_expression(node: P<Node>) -> Option<P<Node>> {
         .flatten()
 }
 
-/// True when a class has a constructor member.
-pub fn has_constructor(class: P<Node>) -> bool {
+/// The first constructor member of a class.
+pub fn constructor_member(class: P<Node>) -> Option<P<Node>> {
     class
         .members()
         .iter()
-        .any(|m| m.kind() == Kind::Constructor)
+        .copied()
+        .find(|m| m.kind() == Kind::Constructor)
 }
 
 pub fn try_get_text_of_property_name(node: P<Node>) -> Option<String> {

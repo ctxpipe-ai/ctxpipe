@@ -4,11 +4,99 @@
 #
 #   <output file> <definition symbol> | <field> <value>
 #
+# or one field of an external symbol of a fixture (ADR-077, decision 9),
+# with each documentation entry as a JSON string:
+#
+#   <fixture> external <symbol> | <field> <value>
+#
 # The snapshot shows the additions with the same format options as the
 # fields of 0.6.2: `display_name` and `enclosing_symbol` with `showKinds`.
 # `UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the
 # current list to `tests/snapshots/actual/additions.txt`.
 
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | kind Interface
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | display_name Promise
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | kind Variable
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | display_name Promise
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | documentation "```ts\ninterface Promise\n```"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | documentation "Represents the completion of an asynchronous operation"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | kind Interface
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | display_name Promise
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | kind Interface
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | display_name Promise
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | kind Interface
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | display_name Promise
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+enclosing-ranges-ts external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+prototype-members external prototype-members 1.0.0 src/`connection.mjs`/shadowObject().(Object)typeLiteral4:defineProperty. | kind Property
+prototype-members external prototype-members 1.0.0 src/`connection.mjs`/shadowObject().(Object)typeLiteral4:defineProperty. | display_name defineProperty
+prototype-members external prototype-members 1.0.0 src/`connection.mjs`/shadowObject().(Object)typeLiteral4:defineProperty. | documentation "```ts\n(property) defineProperty: Function\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#prototype. | kind Property
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#prototype. | display_name prototype
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#prototype. | documentation "```ts\n(property) prototype: any\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object# | kind Interface
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object# | display_name Object
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object# | documentation "```ts\ninterface Object\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object# | documentation "Provides functionality common to all JavaScript objects."
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object. | kind Variable
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object. | display_name Object
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object. | documentation "```ts\ninterface Object\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/Object. | documentation "Provides functionality common to all JavaScript objects."
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/ObjectConstructor#defineProperty(). | kind Method
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/ObjectConstructor#defineProperty(). | display_name defineProperty
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/ObjectConstructor#defineProperty(). | documentation "```ts\n(method) defineProperty<T>(o: T, p: PropertyKey, attributes: PropertyDescriptor & ThisType<any>): T\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/ObjectConstructor#defineProperty(). | documentation "Adds a property to an object, or modifies attributes of an existing property."
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#get(). | kind Method
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#get(). | display_name get
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#get(). | documentation "```ts\n(method) get(): any\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#set(). | kind Method
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#set(). | display_name set
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#set(). | documentation "```ts\n(method) set(v: any): void\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#value. | kind Property
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#value. | display_name value
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#value. | documentation "```ts\n(property) value: any\n```"
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#writable. | kind Property
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#writable. | display_name writable
+prototype-members external typescript 6.0.3 lib/`lib.es5.d.ts`/PropertyDescriptor#writable. | documentation "```ts\n(property) writable: boolean | undefined\n```"
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | kind Method
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | display_name log
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | documentation "```ts\n(method) log(...data: any[]): void\n```"
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | documentation "The **`console.log()`** static method outputs a message to the console.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/console/log_static)"
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | kind Variable
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | display_name console
+pure-js external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | documentation "```ts\nvar console: Console\n```"
+react external @types/react 19.3.0 `index.d.ts`/ | kind File
+react external @types/react 19.3.0 `index.d.ts`/ | display_name index.d.ts
+react external @types/react 19.3.0 `index.d.ts`/ | documentation "```ts\nmodule \"index.d.ts\"\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/ | kind Namespace
+react external @types/react 19.3.0 `index.d.ts`/React/ | display_name React
+react external @types/react 19.3.0 `index.d.ts`/React/ | documentation "```ts\nReact: typeof React\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/Attributes#key. | kind Property
+react external @types/react 19.3.0 `index.d.ts`/React/Attributes#key. | display_name key
+react external @types/react 19.3.0 `index.d.ts`/React/Attributes#key. | documentation "```ts\n(property) key: Key | null | undefined\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/FunctionComponent# | kind Interface
+react external @types/react 19.3.0 `index.d.ts`/React/FunctionComponent# | display_name FunctionComponent
+react external @types/react 19.3.0 `index.d.ts`/React/FunctionComponent# | documentation "```ts\ninterface FunctionComponent\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/FunctionComponent# | documentation "Represents the type of a function component. Can optionally\nreceive a type argument that represents the props the component\naccepts."
+react external @types/react 19.3.0 `index.d.ts`/React/HTMLAttributes#className. | kind Property
+react external @types/react 19.3.0 `index.d.ts`/React/HTMLAttributes#className. | display_name className
+react external @types/react 19.3.0 `index.d.ts`/React/HTMLAttributes#className. | documentation "```ts\n(property) className: string | undefined\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#div. | kind Property
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#div. | display_name div
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#div. | documentation "```ts\n(property) div: DetailedHTMLProps<HTMLAttributes<HTMLDivElement>, HTMLDivElement>\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#p. | kind Property
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#p. | display_name p
+react external @types/react 19.3.0 `index.d.ts`/React/JSX/IntrinsicElements#p. | documentation "```ts\n(property) p: DetailedHTMLProps<HTMLAttributes<HTMLParagraphElement>, HTMLParagraphElement>\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/ReactNode# | kind TypeAlias
+react external @types/react 19.3.0 `index.d.ts`/React/ReactNode# | display_name ReactNode
+react external @types/react 19.3.0 `index.d.ts`/React/ReactNode# | documentation "```ts\ntype ReactNode\n```"
+react external @types/react 19.3.0 `index.d.ts`/React/ReactNode# | documentation "Represents all of the things React can render.\n\nWhere ReactElement only represents JSX, `ReactNode` represents everything that can be rendered."
 syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/ | display_name symbol-kinds.ts
 syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/constant. | display_name constant
 syntax/src/symbol-kinds.ts syntax 1.0.0 src/`symbol-kinds.ts`/mutable. | display_name mutable
@@ -48,3 +136,154 @@ syntax/src/symbol-kinds.ts local 3 | display_name local
 syntax/src/symbol-kinds.ts local 3 | enclosing_symbol syntax 1.0.0 src/`symbol-kinds.ts`/identity().
 syntax/src/symbol-kinds.ts local 6 | display_name mutableLocal
 syntax/src/symbol-kinds.ts local 6 | enclosing_symbol syntax 1.0.0 src/`symbol-kinds.ts`/identity().
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/Console#log(). | kind Method
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/Console#log(). | display_name log
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/Console#log(). | documentation "```ts\n(method) log(message?: any, ...optionalParams: any[]): void\n```"
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/Console#log(). | documentation "The **`console.log()`** static method outputs a message to the console.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/console/log_static)\nPrints to `stdout` with newline. Multiple arguments can be passed, with the\nfirst used as the primary message and all additional used as substitution\nvalues similar to [`printf(3)`](http://man7.org/linux/man-pages/man3/printf.3.html)\n(the arguments are all passed to [`util.format()`](https://nodejs.org/docs/latest-v24.x/api/util.html#utilformatformat-args)).\n\n```js\nconst count = 5;\nconsole.log('count: %d', count);\n// Prints: count: 5, to stdout\nconsole.log('count:', count);\n// Prints: count: 5, to stdout\n```\n\nSee [`util.format()`](https://nodejs.org/docs/latest-v24.x/api/util.html#utilformatformat-args) for more information."
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console. | kind Variable
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console. | display_name console
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console. | documentation "```ts\nvar console: Console\n```"
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console. | documentation "The `console` module provides a simple debugging console that is similar to the\nJavaScript console mechanism provided by web browsers.\n\nThe module exports two specific components:\n\n* A `Console` class with methods such as `console.log()`, `console.error()` and `console.warn()` that can be used to write to any Node.js stream.\n* A global `console` instance configured to write to [`process.stdout`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstdout) and\n[`process.stderr`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstderr). The global `console` can be used without importing the `node:console` module.\n\n_**Warning**_: The global console object's methods are neither consistently\nsynchronous like the browser APIs they resemble, nor are they consistently\nasynchronous like all other Node.js streams. See the [`note on process I/O`](https://nodejs.org/docs/latest-v24.x/api/process.html#a-note-on-process-io) for\nmore information.\n\nExample using the global `console`:\n\n```js\nconsole.log('hello world');\n// Prints: hello world, to stdout\nconsole.log('hello %s', 'world');\n// Prints: hello world, to stdout\nconsole.error(new Error('Whoops, something bad happened'));\n// Prints error message and stack trace to stderr:\n//   Error: Whoops, something bad happened\n//     at [eval]:5:15\n//     at Script.runInThisContext (node:vm:132:18)\n//     at Object.runInThisContext (node:vm:309:38)\n//     at node:internal/process/execution:77:19\n//     at [eval]-wrapper:6:22\n//     at evalScript (node:internal/process/execution:76:60)\n//     at node:internal/main/eval_string:23:3\n\nconst name = 'Will Robinson';\nconsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to stderr\n```\n\nExample using the `Console` class:\n\n```js\nconst out = getStreamSomehow();\nconst err = getStreamSomehow();\nconst myConsole = new console.Console(out, err);\n\nmyConsole.log('hello world');\n// Prints: hello world, to out\nmyConsole.log('hello %s', 'world');\n// Prints: hello world, to out\nmyConsole.error(new Error('Whoops, something bad happened'));\n// Prints: [Error: Whoops, something bad happened], to err\n\nconst name = 'Will Robinson';\nmyConsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to err\n```"
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console/ | kind Namespace
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console/ | display_name console
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console/ | documentation "```ts\nvar console: Console\n```"
+syntax external @types/node 24.19.2 `console.d.ts`/`"node:console"`/global/console/ | documentation "The `console` module provides a simple debugging console that is similar to the\nJavaScript console mechanism provided by web browsers.\n\nThe module exports two specific components:\n\n* A `Console` class with methods such as `console.log()`, `console.error()` and `console.warn()` that can be used to write to any Node.js stream.\n* A global `console` instance configured to write to [`process.stdout`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstdout) and\n[`process.stderr`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstderr). The global `console` can be used without importing the `node:console` module.\n\n_**Warning**_: The global console object's methods are neither consistently\nsynchronous like the browser APIs they resemble, nor are they consistently\nasynchronous like all other Node.js streams. See the [`note on process I/O`](https://nodejs.org/docs/latest-v24.x/api/process.html#a-note-on-process-io) for\nmore information.\n\nExample using the global `console`:\n\n```js\nconsole.log('hello world');\n// Prints: hello world, to stdout\nconsole.log('hello %s', 'world');\n// Prints: hello world, to stdout\nconsole.error(new Error('Whoops, something bad happened'));\n// Prints error message and stack trace to stderr:\n//   Error: Whoops, something bad happened\n//     at [eval]:5:15\n//     at Script.runInThisContext (node:vm:132:18)\n//     at Object.runInThisContext (node:vm:309:38)\n//     at node:internal/process/execution:77:19\n//     at [eval]-wrapper:6:22\n//     at evalScript (node:internal/process/execution:76:60)\n//     at node:internal/main/eval_string:23:3\n\nconst name = 'Will Robinson';\nconsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to stderr\n```\n\nExample using the `Console` class:\n\n```js\nconst out = getStreamSomehow();\nconst err = getStreamSomehow();\nconst myConsole = new console.Console(out, err);\n\nmyConsole.log('hello world');\n// Prints: hello world, to out\nmyConsole.log('hello %s', 'world');\n// Prints: hello world, to out\nmyConsole.error(new Error('Whoops, something bad happened'));\n// Prints: [Error: Whoops, something bad happened], to err\n\nconst name = 'Will Robinson';\nmyConsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to err\n```"
+syntax external @types/node 24.19.2 `globals.d.ts`/console. | kind Variable
+syntax external @types/node 24.19.2 `globals.d.ts`/console. | display_name console
+syntax external @types/node 24.19.2 `globals.d.ts`/console. | documentation "```ts\nvar console: Console\n```"
+syntax external @types/node 24.19.2 `globals.d.ts`/console. | documentation "The `console` module provides a simple debugging console that is similar to the\nJavaScript console mechanism provided by web browsers.\n\nThe module exports two specific components:\n\n* A `Console` class with methods such as `console.log()`, `console.error()` and `console.warn()` that can be used to write to any Node.js stream.\n* A global `console` instance configured to write to [`process.stdout`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstdout) and\n[`process.stderr`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstderr). The global `console` can be used without importing the `node:console` module.\n\n_**Warning**_: The global console object's methods are neither consistently\nsynchronous like the browser APIs they resemble, nor are they consistently\nasynchronous like all other Node.js streams. See the [`note on process I/O`](https://nodejs.org/docs/latest-v24.x/api/process.html#a-note-on-process-io) for\nmore information.\n\nExample using the global `console`:\n\n```js\nconsole.log('hello world');\n// Prints: hello world, to stdout\nconsole.log('hello %s', 'world');\n// Prints: hello world, to stdout\nconsole.error(new Error('Whoops, something bad happened'));\n// Prints error message and stack trace to stderr:\n//   Error: Whoops, something bad happened\n//     at [eval]:5:15\n//     at Script.runInThisContext (node:vm:132:18)\n//     at Object.runInThisContext (node:vm:309:38)\n//     at node:internal/process/execution:77:19\n//     at [eval]-wrapper:6:22\n//     at evalScript (node:internal/process/execution:76:60)\n//     at node:internal/main/eval_string:23:3\n\nconst name = 'Will Robinson';\nconsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to stderr\n```\n\nExample using the `Console` class:\n\n```js\nconst out = getStreamSomehow();\nconst err = getStreamSomehow();\nconst myConsole = new console.Console(out, err);\n\nmyConsole.log('hello world');\n// Prints: hello world, to out\nmyConsole.log('hello %s', 'world');\n// Prints: hello world, to out\nmyConsole.error(new Error('Whoops, something bad happened'));\n// Prints: [Error: Whoops, something bad happened], to err\n\nconst name = 'Will Robinson';\nmyConsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to err\n```"
+syntax external @types/node 24.19.2 `globals.d.ts`/process. | kind Variable
+syntax external @types/node 24.19.2 `globals.d.ts`/process. | display_name process
+syntax external @types/node 24.19.2 `globals.d.ts`/process. | documentation "```ts\nvar process: Process\n```"
+syntax external @types/node 24.19.2 `process.d.ts`/`"process"`/global/process. | kind Variable
+syntax external @types/node 24.19.2 `process.d.ts`/`"process"`/global/process. | display_name process
+syntax external @types/node 24.19.2 `process.d.ts`/`"process"`/global/process. | documentation "```ts\nvar process: Process\n```"
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | display_name log
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | documentation "```ts\n(method) log(...data: any[]): void\n```"
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/Console#log(). | documentation "The **`console.log()`** static method outputs a message to the console.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/console/log_static)\nPrints to `stdout` with newline. Multiple arguments can be passed, with the\nfirst used as the primary message and all additional used as substitution\nvalues similar to [`printf(3)`](http://man7.org/linux/man-pages/man3/printf.3.html)\n(the arguments are all passed to [`util.format()`](https://nodejs.org/docs/latest-v24.x/api/util.html#utilformatformat-args)).\n\n```js\nconst count = 5;\nconsole.log('count: %d', count);\n// Prints: count: 5, to stdout\nconsole.log('count:', count);\n// Prints: count: 5, to stdout\n```\n\nSee [`util.format()`](https://nodejs.org/docs/latest-v24.x/api/util.html#utilformatformat-args) for more information."
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | display_name console
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | documentation "```ts\nvar console: Console\n```"
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/console. | documentation "The `console` module provides a simple debugging console that is similar to the\nJavaScript console mechanism provided by web browsers.\n\nThe module exports two specific components:\n\n* A `Console` class with methods such as `console.log()`, `console.error()` and `console.warn()` that can be used to write to any Node.js stream.\n* A global `console` instance configured to write to [`process.stdout`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstdout) and\n[`process.stderr`](https://nodejs.org/docs/latest-v24.x/api/process.html#processstderr). The global `console` can be used without importing the `node:console` module.\n\n_**Warning**_: The global console object's methods are neither consistently\nsynchronous like the browser APIs they resemble, nor are they consistently\nasynchronous like all other Node.js streams. See the [`note on process I/O`](https://nodejs.org/docs/latest-v24.x/api/process.html#a-note-on-process-io) for\nmore information.\n\nExample using the global `console`:\n\n```js\nconsole.log('hello world');\n// Prints: hello world, to stdout\nconsole.log('hello %s', 'world');\n// Prints: hello world, to stdout\nconsole.error(new Error('Whoops, something bad happened'));\n// Prints error message and stack trace to stderr:\n//   Error: Whoops, something bad happened\n//     at [eval]:5:15\n//     at Script.runInThisContext (node:vm:132:18)\n//     at Object.runInThisContext (node:vm:309:38)\n//     at node:internal/process/execution:77:19\n//     at [eval]-wrapper:6:22\n//     at evalScript (node:internal/process/execution:76:60)\n//     at node:internal/main/eval_string:23:3\n\nconst name = 'Will Robinson';\nconsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to stderr\n```\n\nExample using the `Console` class:\n\n```js\nconst out = getStreamSomehow();\nconst err = getStreamSomehow();\nconst myConsole = new console.Console(out, err);\n\nmyConsole.log('hello world');\n// Prints: hello world, to out\nmyConsole.log('hello %s', 'world');\n// Prints: hello world, to out\nmyConsole.error(new Error('Whoops, something bad happened'));\n// Prints: [Error: Whoops, something bad happened], to err\n\nconst name = 'Will Robinson';\nmyConsole.warn(`Danger ${name}! Danger!`);\n// Prints: Danger Will Robinson! Danger!, to err\n```"
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/window. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/window. | display_name window
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/window. | documentation "```ts\nvar window: Window & typeof globalThis\n```"
+syntax external typescript 6.0.3 lib/`lib.dom.d.ts`/window. | documentation "The **`window`** property of a Window object points to the window object itself.\n\n[MDN Reference](https://developer.mozilla.org/docs/Web/API/Window/window)"
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Function# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Function# | display_name Function
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Function# | documentation "```ts\ninterface Function\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Function# | documentation "Creates a new function."
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Math# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Math# | display_name Math
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Math# | documentation "```ts\ninterface Math\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/Math# | documentation "An intrinsic object that provides basic mathematics functionality and constants."
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/NumberConstructor#parseInt(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/NumberConstructor#parseInt(). | display_name parseInt
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/NumberConstructor#parseInt(). | documentation "```ts\n(method) parseInt(string: string, radix?: number | undefined): number\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.core.d.ts`/NumberConstructor#parseInt(). | documentation "Converts A string to an integer."
+syntax external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | display_name Promise
+syntax external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.iterable.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | display_name Promise
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | documentation "```ts\ninterface Promise\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/Promise. | documentation "Represents the completion of an asynchronous operation"
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/PromiseConstructor#resolve(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/PromiseConstructor#resolve(). | display_name resolve
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/PromiseConstructor#resolve(). | documentation "```ts\n(method) resolve(): Promise<void>\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.promise.d.ts`/PromiseConstructor#resolve(). | documentation "Creates a new resolved promise.\nCreates a new resolved promise for the provided value."
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Function# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Function# | display_name Function
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Function# | documentation "```ts\ninterface Function\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Function# | documentation "Creates a new function."
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Math# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Math# | display_name Math
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Math# | documentation "```ts\ninterface Math\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Math# | documentation "An intrinsic object that provides basic mathematics functionality and constants."
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | display_name Promise
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+syntax external typescript 6.0.3 lib/`lib.es2015.symbol.wellknown.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+syntax external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | display_name Promise
+syntax external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+syntax external typescript 6.0.3 lib/`lib.es2018.promise.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+syntax external typescript 6.0.3 lib/`lib.es2020.number.d.ts`/Number# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2020.number.d.ts`/Number# | display_name Number
+syntax external typescript 6.0.3 lib/`lib.es2020.number.d.ts`/Number# | documentation "```ts\ninterface Number\n```"
+syntax external typescript 6.0.3 lib/`lib.es2020.number.d.ts`/Number# | documentation "An object that represents a number of any kind. All JavaScript numbers are 64-bit floating-point numbers."
+syntax external typescript 6.0.3 lib/`lib.es2025.float16.d.ts`/Math# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es2025.float16.d.ts`/Math# | display_name Math
+syntax external typescript 6.0.3 lib/`lib.es2025.float16.d.ts`/Math# | documentation "```ts\ninterface Math\n```"
+syntax external typescript 6.0.3 lib/`lib.es2025.float16.d.ts`/Math# | documentation "An intrinsic object that provides basic mathematics functionality and constants."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#map(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#map(). | display_name map
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#map(). | documentation "```ts\n(method) map<U>(callbackfn: (value: T, index: number, array: T[]) => U, thisArg?: any): U[]\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#map(). | documentation "Calls a defined callback function on each element of an array, and returns an array that contains the results."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#reduce(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#reduce(). | display_name reduce
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#reduce(). | documentation "```ts\n(method) reduce(callbackfn: (previousValue: T, currentValue: T, currentIndex: number, array: T[]) => T): T\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Array#reduce(). | documentation "Calls the specified callback function for all the elements in an array. The return value of the callback function is the accumulated result, and is provided as an argument in the next call to the callback function."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error# | display_name Error
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error# | documentation "```ts\ninterface Error\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error. | display_name Error
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Error. | documentation "```ts\ninterface Error\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function# | display_name Function
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function# | documentation "```ts\ninterface Function\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function# | documentation "Creates a new function."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#length. | kind Property
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#length. | display_name length
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function#length. | documentation "```ts\n(property) length: number\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function. | display_name Function
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function. | documentation "```ts\ninterface Function\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Function. | documentation "Creates a new function."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math# | display_name Math
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math# | documentation "```ts\ninterface Math\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math# | documentation "An intrinsic object that provides basic mathematics functionality and constants."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math#random(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math#random(). | display_name random
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math#random(). | documentation "```ts\n(method) random(): number\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math#random(). | documentation "Returns a pseudorandom number between 0 and 1."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math. | display_name Math
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math. | documentation "```ts\ninterface Math\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Math. | documentation "An intrinsic object that provides basic mathematics functionality and constants."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number# | display_name Number
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number# | documentation "```ts\ninterface Number\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number# | documentation "An object that represents a number of any kind. All JavaScript numbers are 64-bit floating-point numbers."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number#toString(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number#toString(). | display_name toString
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number#toString(). | documentation "```ts\n(method) toString(radix?: number | undefined): string\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number#toString(). | documentation "Returns a string representation of an object."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number. | kind Variable
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number. | display_name Number
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number. | documentation "```ts\ninterface Number\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Number. | documentation "An object that represents a number of any kind. All JavaScript numbers are 64-bit floating-point numbers."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Omit# | kind TypeAlias
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Omit# | display_name Omit
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Omit# | documentation "```ts\ntype Omit\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Omit# | documentation "Construct a type with the properties of T except for those in type K."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Pick# | kind TypeAlias
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Pick# | display_name Pick
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Pick# | documentation "```ts\ntype Pick\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Pick# | documentation "From T, pick a set of properties whose keys are in the union K"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | kind Interface
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | display_name Promise
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | documentation "```ts\ninterface Promise\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise# | documentation "Represents the completion of an asynchronous operation"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise#then(). | kind Method
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise#then(). | display_name then
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise#then(). | documentation "```ts\n(method) then<TResult1 = T, TResult2 = never>(onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null | undefined, onrejected?: ((reason: any) => TResult2 | PromiseLike<...>) | null | undefined): Promise<...>\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/Promise#then(). | documentation "Attaches callbacks for the resolution and/or rejection of the Promise."
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/String#length. | kind Property
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/String#length. | display_name length
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/String#length. | documentation "```ts\n(property) length: number\n```"
+syntax external typescript 6.0.3 lib/`lib.es5.d.ts`/String#length. | documentation "Returns the length of a String object."

@@ -11,11 +11,15 @@
 //! - the documentation of the base member when a declaration has no JSDoc of
 //!   its own (`Checker::documentation_comment`, decision 9);
 //! - the relationships to the bases that only the checker resolves, for
-//!   example `class C extends mixin(Base)` (decision 9).
+//!   example `class C extends mixin(Base)` (decision 9);
+//! - `Index.external_symbols`: the information of each global symbol that a
+//!   document refers to and that no document defines (`ExternalSymbols`,
+//!   decision 9).
 //!
 //! Not ported: Svelte (ADR-077, decision 6).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::hash::{DefaultHasher, Hash as _, Hasher as _};
 
 use protobuf::EnumOrUnknown;
 use scip::types::symbol_information::Kind as SymbolKind;
@@ -37,8 +41,59 @@ const DEFINITION: i32 = SymbolRole::Definition as i32;
 /// `[start line, start, end line, end]`.
 type Range = Vec<i32>;
 
+/// The external symbols of a run (ADR-077, decision 9): the information of
+/// each global symbol that a document refers to and that no document
+/// defines, for example a symbol of a dependency or of a `lib.*.d.ts` file.
+/// The information comes from the checker, so the indexer collects it while
+/// the program of the project is in memory (`ProjectState::finish`). It keeps
+/// the information of each candidate until the last project ends, because a
+/// later project can define the symbol.
+#[derive(Default)]
+pub struct ExternalSymbols {
+    /// A 128-bit hash of each global symbol that a document of the run
+    /// defines. A hash takes 16 bytes, and a symbol string about 100 bytes on
+    /// vscode `src` (1.2 million definitions). Two symbols with the same hash
+    /// have a probability of about 10^-26 in such a run.
+    defined: HashSet<u128>,
+    /// The candidates: the information of each global symbol that a document
+    /// refers to and that no document defined at the end of the project of
+    /// the reference. In symbol order, so that the output does not depend on
+    /// the order of the references.
+    candidates: BTreeMap<String, SymbolInformation>,
+}
+
+impl ExternalSymbols {
+    fn define(&mut self, symbol: &str) {
+        if self.defined.insert(symbol_key(symbol)) {
+            self.candidates.remove(symbol);
+        }
+    }
+
+    /// True when a document defines `symbol`, or when it is a candidate.
+    fn is_known(&self, symbol: &str) -> bool {
+        self.defined.contains(&symbol_key(symbol)) || self.candidates.contains_key(symbol)
+    }
+
+    /// The information of the global symbols that the documents refer to and
+    /// do not define, in symbol order.
+    pub fn into_symbols(self) -> Vec<SymbolInformation> {
+        self.candidates.into_values().collect()
+    }
+}
+
+/// A 128-bit hash of a symbol: two SipHash values, the second of the symbol
+/// after one more byte.
+fn symbol_key(symbol: &str) -> u128 {
+    let mut first = DefaultHasher::new();
+    symbol.hash(&mut first);
+    let mut second = DefaultHasher::new();
+    1u8.hash(&mut second);
+    symbol.hash(&mut second);
+    (u128::from(first.finish()) << 64) | u128::from(second.finish())
+}
+
 /// The state that all files of one project share.
-pub struct ProjectState {
+pub struct ProjectState<'r> {
     pub packages: Packages,
     /// The working directory. scip-typescript removes it from the hover text,
     /// so that the text does not depend on the machine.
@@ -50,17 +105,40 @@ pub struct ProjectState {
     /// The global symbols of the JavaScript prototype members that only the
     /// syntax declares (`visit_undeclared_prototype_member`).
     prototype_members: HashSet<String>,
+    external: &'r mut ExternalSymbols,
+    /// The global symbols that a document of the project refers to and that
+    /// no document defined at the time of the reference, with a declaration
+    /// of each. A later file of the project can still define them.
+    references: HashMap<String, P<Node>>,
 }
 
-impl ProjectState {
-    pub fn new(packages: Packages, cwd: String) -> ProjectState {
+impl<'r> ProjectState<'r> {
+    pub fn new(packages: Packages, cwd: String, external: &'r mut ExternalSymbols) -> Self {
         ProjectState {
             packages,
             cwd,
             global_symbols: HashMap::new(),
             deprecations: HashMap::new(),
             prototype_members: HashSet::new(),
+            external,
+            references: HashMap::new(),
         }
+    }
+
+    /// Adds the information of each symbol that the documents of the project
+    /// refer to and that no document defines to the candidates of the
+    /// external symbols. Call this after the last file of the project, while
+    /// the program is in memory.
+    pub fn finish(self, checker: &mut Checker) {
+        for (symbol, declaration) in self.references {
+            if self.external.is_known(&symbol) {
+                continue;
+            }
+            if let Some(info) = external_information(checker, &self.cwd, declaration, symbol) {
+                self.external.candidates.insert(info.symbol.clone(), info);
+            }
+        }
+        checker.end_file();
     }
 }
 
@@ -72,9 +150,9 @@ struct PrototypeAssignment {
     member_name: Option<String>,
 }
 
-pub struct FileIndexer<'a> {
+pub struct FileIndexer<'a, 'r> {
     checker: &'a mut Checker,
-    state: &'a mut ProjectState,
+    state: &'a mut ProjectState<'r>,
     file: P<SourceFile>,
     document: Document,
     local_counter: u32,
@@ -85,13 +163,13 @@ pub struct FileIndexer<'a> {
     symbol_indexes: HashMap<String, usize>,
 }
 
-impl<'a> FileIndexer<'a> {
+impl<'a, 'r> FileIndexer<'a, 'r> {
     pub fn new(
         checker: &'a mut Checker,
-        state: &'a mut ProjectState,
+        state: &'a mut ProjectState<'r>,
         file: P<SourceFile>,
         document: Document,
-    ) -> FileIndexer<'a> {
+    ) -> FileIndexer<'a, 'r> {
         FileIndexer {
             checker,
             state,
@@ -139,16 +217,11 @@ impl<'a> FileIndexer<'a> {
                 DEFINITION,
                 Vec::new(),
             );
-            let display_name = file_basename(self.file.path()).to_owned();
-            self.push_symbol_information(SymbolInformation {
-                symbol,
-                kind: EnumOrUnknown::new(SymbolKind::File),
-                documentation: vec![hover_documentation(&format!("module \"{display_name}\""))],
-                display_name,
-                ..SymbolInformation::default()
-            });
+            self.push_symbol_information(file_information(self.file.path(), symbol));
         }
         self.visit(root);
+        // The hover text nodes of the file are not needed after the walk.
+        self.checker.end_file();
         self.document
     }
 
@@ -247,14 +320,20 @@ impl<'a> FileIndexer<'a> {
                 } else {
                     None
                 };
+            // The declaration of `scip_symbol`, for its external information.
+            let mut target = declaration;
             if is_new_target(node)
                 && declaration.node_kind() == Kind::ClassDeclaration
-                && tsrs::has_constructor(declaration)
+                && let Some(constructor) = tsrs::constructor_member(declaration)
             {
                 scip_symbol += &symbol::descriptor("<constructor>", Suffix::Method);
+                target = constructor;
             }
             if scip_symbol.is_empty() {
                 continue;
+            }
+            if !is_definition_node {
+                self.note_reference(target, &scip_symbol);
             }
             self.push_occurrence(
                 range.clone(),
@@ -308,7 +387,7 @@ impl<'a> FileIndexer<'a> {
             let hover = format!(
                 "(property) {}: {}",
                 text_of_node(node),
-                self.type_text(node)
+                type_text(self.checker, node)
             );
             self.push_symbol_information(SymbolInformation {
                 symbol,
@@ -405,9 +484,22 @@ impl<'a> FileIndexer<'a> {
         for &declaration in declarations {
             let symbol = self.scip_symbol(declaration);
             if !symbol.is_empty() {
+                self.note_reference(declaration, &symbol);
                 self.push_occurrence(range.clone(), None, symbol, 0, Vec::new());
             }
         }
+    }
+
+    /// Keeps the declaration of a global symbol that a document refers to,
+    /// when no document defined the symbol yet (`ExternalSymbols`).
+    fn note_reference(&mut self, declaration: P<Node>, symbol: &str) {
+        if symbol::is_local(symbol)
+            || self.state.references.contains_key(symbol)
+            || self.state.external.is_known(symbol)
+        {
+            return;
+        }
+        self.state.references.insert(symbol.to_owned(), declaration);
     }
 
     fn push_occurrence(
@@ -423,6 +515,10 @@ impl<'a> FileIndexer<'a> {
             .insert((range.clone(), role, symbol.clone()))
         {
             return;
+        }
+        if role == DEFINITION && !symbol::is_local(&symbol) {
+            self.state.external.define(&symbol);
+            self.state.references.remove(&symbol);
         }
         self.document.occurrences.push(Occurrence {
             range,
@@ -469,10 +565,7 @@ impl<'a> FileIndexer<'a> {
         declaration: P<Node>,
         scip_symbol: String,
     ) {
-        let mut signature = self.signature_for_documentation(node, symbol, declaration);
-        if !self.state.cwd.is_empty() {
-            signature = signature.replace(&self.state.cwd, "");
-        }
+        let signature = hover_text(self.checker, &self.state.cwd, node, symbol, declaration);
         let (relationships, base_members) = self.relationships(declaration, &scip_symbol);
         let mut documentation = vec![hover_documentation(&signature)];
         let mut comment = self.checker.documentation_comment(symbol);
@@ -491,11 +584,7 @@ impl<'a> FileIndexer<'a> {
         if !comment.is_empty() {
             documentation.push(comment);
         }
-        let display_name = if node.node_kind() == Kind::Constructor {
-            "constructor".to_owned()
-        } else {
-            tsrs::identifier_or_literal_value(node)
-        };
+        let display_name = display_name(node);
         let enclosing_symbol = if symbol::is_local(&scip_symbol) {
             self.enclosing_symbol(declaration)
         } else {
@@ -539,89 +628,6 @@ impl<'a> FileIndexer<'a> {
         }
     }
 
-    /// `signatureForDocumentation` of scip-typescript: the hover text.
-    fn signature_for_documentation(
-        &mut self,
-        node: P<Node>,
-        symbol: P<Symbol>,
-        declaration: P<Node>,
-    ) -> String {
-        let text = || text_of_node(node);
-        match script_element_kind(symbol) {
-            ElementKind::Variable => format!("var {}: {}", text(), self.type_text(node)),
-            ElementKind::MemberVariable => {
-                format!("(property) {}: {}", text(), self.type_text(node))
-            }
-            ElementKind::Parameter => format!("(parameter) {}: {}", text(), self.type_text(node)),
-            ElementKind::Alias => format!("type {}", text()),
-            ElementKind::Class if node.node_kind() == Kind::Constructor => {
-                format!(
-                    "constructor{}",
-                    self.signature_text(node, declaration).unwrap_or_default()
-                )
-            }
-            ElementKind::Class => format!("class {}", text()),
-            ElementKind::Interface => format!("interface {}", text()),
-            ElementKind::Enum => format!("enum {}", text()),
-            ElementKind::EnumMember => {
-                let value = symbol
-                    .declaration_nodes()
-                    .first()
-                    .filter(|first| first.node_kind() == Kind::EnumMember)
-                    .and_then(|&first| self.checker.constant_value(first));
-                match value {
-                    Some(value) => format!("(enum member) {} = {value}", text()),
-                    None => format!("(enum member) {}", text()),
-                }
-            }
-            ElementKind::Function => {
-                format!(
-                    "function {}{}",
-                    text(),
-                    self.signature_or_type(node, declaration)
-                )
-            }
-            ElementKind::MemberFunction => {
-                format!(
-                    "(method) {}{}",
-                    text(),
-                    self.signature_or_type(node, declaration)
-                )
-            }
-            ElementKind::Getter => format!("get {}: {}", text(), self.type_text(node)),
-            ElementKind::Setter => format!("set {}{}", text(), self.type_text(node)),
-            ElementKind::ConstructorImplementation => String::new(),
-            ElementKind::Unknown => format!("{}: {}", text(), self.type_text(node)),
-        }
-    }
-
-    fn type_text(&mut self, node: P<Node>) -> String {
-        let ty = self.checker.type_at_location(node);
-        self.checker.type_to_string(ty)
-    }
-
-    /// The signature of a constructor, a function or a method declaration.
-    fn signature_text(&mut self, node: P<Node>, declaration: P<Node>) -> Option<String> {
-        let signature_declaration = if node.node_kind() == Kind::Constructor {
-            node
-        } else if matches!(
-            declaration.node_kind(),
-            Kind::FunctionDeclaration | Kind::MethodDeclaration | Kind::MethodSignature
-        ) {
-            declaration
-        } else {
-            return None;
-        };
-        Some(self.checker.signature_of_declaration(signature_declaration))
-    }
-
-    fn signature_or_type(&mut self, node: P<Node>, declaration: P<Node>) -> String {
-        match self.signature_text(node, declaration) {
-            Some(signature) if !signature.is_empty() => signature,
-            _ => self.type_text(node),
-        }
-    }
-
     /// `relationships` of scip-typescript: a class implements its bases, and
     /// a member implements and references the members of the same name in
     /// the bases. After them come the bases that only the checker resolves
@@ -654,6 +660,8 @@ impl<'a> FileIndexer<'a> {
         let mut relationships = Vec::new();
         let mut base_members = Vec::new();
         let mut added = HashSet::new();
+        // A relationship refers to its target (`ExternalSymbols`).
+        let mut referenced = Vec::new();
         let mut push = |target: P<Node>, symbol: String, is_reference: bool| {
             if symbol.is_empty() || symbol == declaration_symbol || !added.insert(symbol.clone()) {
                 return;
@@ -661,6 +669,7 @@ impl<'a> FileIndexer<'a> {
             if is_reference {
                 base_members.push(target);
             }
+            referenced.push((target, symbol.clone()));
             relationships.push(Relationship {
                 symbol,
                 is_implementation: true,
@@ -677,6 +686,9 @@ impl<'a> FileIndexer<'a> {
             if let Some(symbol) = self.counter_free_symbol(target) {
                 push(target, symbol, is_reference);
             }
+        }
+        for (target, symbol) in referenced {
+            self.note_reference(target, &symbol);
         }
         (relationships, base_members)
     }
@@ -1227,7 +1239,7 @@ impl<'a> FileIndexer<'a> {
 /// file.
 pub fn collect_prototype_members(
     checker: &mut Checker,
-    state: &mut ProjectState,
+    state: &mut ProjectState<'_>,
     files: &[P<SourceFile>],
 ) {
     for &file in files {
@@ -1243,6 +1255,179 @@ pub fn collect_prototype_members(
 /// `documentation`, a TypeScript code block, also for JavaScript.
 fn hover_documentation(text: &str) -> String {
     format!("```ts\n{text}\n```")
+}
+
+/// The symbol information of a file symbol.
+fn file_information(file_name: &str, symbol: String) -> SymbolInformation {
+    let display_name = file_basename(file_name).to_owned();
+    SymbolInformation {
+        symbol,
+        kind: EnumOrUnknown::new(SymbolKind::File),
+        documentation: vec![hover_documentation(&format!("module \"{display_name}\""))],
+        display_name,
+        ..SymbolInformation::default()
+    }
+}
+
+/// The information of an external symbol (`ExternalSymbols`), as
+/// `add_symbol_information` makes it for a definition: the kind, the display
+/// name, the hover text and the JSDoc comment. An external symbol has no
+/// relationships, and it is global, so it has no enclosing symbol. `None` for
+/// a declaration with no name, which has no hover text.
+fn external_information(
+    checker: &mut Checker,
+    cwd: &str,
+    declaration: P<Node>,
+    scip_symbol: String,
+) -> Option<SymbolInformation> {
+    if declaration.node_kind() == Kind::SourceFile {
+        return Some(file_information(
+            &tsrs::source_file_name(declaration),
+            scip_symbol,
+        ));
+    }
+    // A definition has the symbol of its name, and a constructor the symbol
+    // of its class (`ts_symbol_at_location`).
+    let (node, symbol) = if declaration.node_kind() == Kind::Constructor {
+        (declaration, declaration.parent_node()?.declared_symbol()?)
+    } else {
+        let name = declaration.name_node()?;
+        let symbol = checker
+            .symbol_at_location(name)
+            .or_else(|| declaration.declared_symbol())?;
+        (name, symbol)
+    };
+    let mut documentation = vec![hover_documentation(&hover_text(
+        checker,
+        cwd,
+        node,
+        symbol,
+        declaration,
+    ))];
+    let comment = checker.documentation_comment(symbol);
+    if !comment.is_empty() {
+        documentation.push(comment);
+    }
+    Some(SymbolInformation {
+        symbol: scip_symbol,
+        documentation,
+        kind: EnumOrUnknown::new(symbol_kind(declaration, symbol)),
+        display_name: display_name(node),
+        ..SymbolInformation::default()
+    })
+}
+
+/// The display name of the name of a definition (ADR-077, decision 9).
+/// The name of a definition that the walk visits is an identifier or a
+/// literal. The name of an external declaration can also be a computed
+/// property name (`[Symbol.iterator]`), whose display name is its text.
+fn display_name(node: P<Node>) -> String {
+    match node.node_kind() {
+        Kind::Constructor => "constructor".to_owned(),
+        Kind::ComputedPropertyName => text_of_node(node),
+        _ => tsrs::identifier_or_literal_value(node),
+    }
+}
+
+/// The hover text of a definition, without the working directory.
+fn hover_text(
+    checker: &mut Checker,
+    cwd: &str,
+    node: P<Node>,
+    symbol: P<Symbol>,
+    declaration: P<Node>,
+) -> String {
+    let signature = signature_for_documentation(checker, node, symbol, declaration);
+    if cwd.is_empty() {
+        signature
+    } else {
+        signature.replace(cwd, "")
+    }
+}
+
+/// `signatureForDocumentation` of scip-typescript: the hover text.
+fn signature_for_documentation(
+    checker: &mut Checker,
+    node: P<Node>,
+    symbol: P<Symbol>,
+    declaration: P<Node>,
+) -> String {
+    let text = || text_of_node(node);
+    match script_element_kind(symbol) {
+        ElementKind::Variable => format!("var {}: {}", text(), type_text(checker, node)),
+        ElementKind::MemberVariable => {
+            format!("(property) {}: {}", text(), type_text(checker, node))
+        }
+        ElementKind::Parameter => {
+            format!("(parameter) {}: {}", text(), type_text(checker, node))
+        }
+        ElementKind::Alias => format!("type {}", text()),
+        ElementKind::Class if node.node_kind() == Kind::Constructor => {
+            format!(
+                "constructor{}",
+                signature_text(checker, node, declaration).unwrap_or_default()
+            )
+        }
+        ElementKind::Class => format!("class {}", text()),
+        ElementKind::Interface => format!("interface {}", text()),
+        ElementKind::Enum => format!("enum {}", text()),
+        ElementKind::EnumMember => {
+            let value = symbol
+                .declaration_nodes()
+                .first()
+                .filter(|first| first.node_kind() == Kind::EnumMember)
+                .and_then(|&first| checker.constant_value(first));
+            match value {
+                Some(value) => format!("(enum member) {} = {value}", text()),
+                None => format!("(enum member) {}", text()),
+            }
+        }
+        ElementKind::Function => {
+            format!(
+                "function {}{}",
+                text(),
+                signature_or_type(checker, node, declaration)
+            )
+        }
+        ElementKind::MemberFunction => {
+            format!(
+                "(method) {}{}",
+                text(),
+                signature_or_type(checker, node, declaration)
+            )
+        }
+        ElementKind::Getter => format!("get {}: {}", text(), type_text(checker, node)),
+        ElementKind::Setter => format!("set {}{}", text(), type_text(checker, node)),
+        ElementKind::ConstructorImplementation => String::new(),
+        ElementKind::Unknown => format!("{}: {}", text(), type_text(checker, node)),
+    }
+}
+
+fn type_text(checker: &mut Checker, node: P<Node>) -> String {
+    let ty = checker.type_at_location(node);
+    checker.type_to_string(ty)
+}
+
+/// The signature of a constructor, a function or a method declaration.
+fn signature_text(checker: &mut Checker, node: P<Node>, declaration: P<Node>) -> Option<String> {
+    let signature_declaration = if node.node_kind() == Kind::Constructor {
+        node
+    } else if matches!(
+        declaration.node_kind(),
+        Kind::FunctionDeclaration | Kind::MethodDeclaration | Kind::MethodSignature
+    ) {
+        declaration
+    } else {
+        return None;
+    };
+    Some(checker.signature_of_declaration(signature_declaration))
+}
+
+fn signature_or_type(checker: &mut Checker, node: P<Node>, declaration: P<Node>) -> String {
+    match signature_text(checker, node, declaration) {
+        Some(signature) if !signature.is_empty() => signature,
+        _ => type_text(checker, node),
+    }
 }
 
 /// `accessName` of scip-typescript: the name of `a.name` or `a['name']`.
