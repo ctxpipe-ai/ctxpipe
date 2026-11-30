@@ -424,9 +424,13 @@ export const AddRepositories = meta.story({
     await userEvent.keyboard("{Escape}")
     await waitFor(() => expect(body.queryByRole("dialog")).toBeNull())
 
-    await userEvent.click(
-      await canvas.findByRole("button", { name: /add repositories/i }),
-    )
+    // The focus of the click scrolls the pane to the button. The browser
+    // centers a button that is out of view, but only reveals the edge of a
+    // button that shows by one pixel, so the page behind the dialog would
+    // depend on single pixels. Center the button first.
+    const add = await canvas.findByRole("button", { name: /add repositories/i })
+    add.scrollIntoView({ block: "center" })
+    await userEvent.click(add)
     const dialog = await body.findByRole("dialog", {
       name: /add repositories/i,
     })
