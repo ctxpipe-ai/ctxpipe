@@ -159,7 +159,7 @@ export const listFilesTool = defineMcpReadTool({
       .max(512)
       .optional()
       .describe(
-        "Linked repository handle or git URL. Omit for the Workspace repository.",
+        "Linked repository handle (owner/name, or the name alone when one linked repository has it) or git URL. Omit for the Workspace repository.",
       ),
     path: z
       .string()
