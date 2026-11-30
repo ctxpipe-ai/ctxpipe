@@ -2,7 +2,6 @@
 // in a new folder, then runs `npm install` and `cdk synth`. Its only AWS
 // calls are reads: the region of the profile and the Route 53 hosted zones.
 
-import { spawn } from "node:child_process"
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
@@ -27,6 +26,7 @@ import {
   requireFlags,
   UsageError,
 } from "./result.js"
+import { runProcess } from "./run-process.js"
 
 export interface InitFlags {
   domain?: string
@@ -275,7 +275,7 @@ function awsErrorCheck(err: unknown, profile: string | undefined): CheckResult {
       detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${message}`,
       fix: {
         ...(profile ? { command: `aws sso login --profile ${profile}` } : {}),
-        say: "Sign in to AWS in this shell (aws sso login, or an access key), then run the command again.",
+        say: "Sign in to AWS in a terminal of your own (aws sso login, or aws configure for an access key), then tell me when you are done. Do not type a key in a command that I run.",
         wait: "Minutes",
       },
     }
@@ -343,32 +343,4 @@ async function newestConstruct(): Promise<{
     version,
     dependencies,
   }
-}
-
-// Runs a program in the app folder. Its output goes to stderr (progress);
-// the last lines come back for the check detail.
-function runProcess(
-  command: string,
-  args: string[],
-  cwd: string,
-): Promise<{ code: number; tail: string }> {
-  return new Promise((done) => {
-    const lines: string[] = []
-    const child = spawn(command, args, {
-      cwd,
-      stdio: ["ignore", "pipe", "pipe"],
-      shell: process.platform === "win32",
-    })
-    const keep = (chunk: Buffer) => {
-      process.stderr.write(chunk)
-      lines.push(...chunk.toString("utf8").split("\n").filter(Boolean))
-      lines.splice(0, Math.max(0, lines.length - 30))
-    }
-    child.stdout.on("data", keep)
-    child.stderr.on("data", keep)
-    child.on("error", (err) => done({ code: 127, tail: err.message }))
-    child.on("close", (code) =>
-      done({ code: code ?? 1, tail: lines.join("\n") }),
-    )
-  })
 }

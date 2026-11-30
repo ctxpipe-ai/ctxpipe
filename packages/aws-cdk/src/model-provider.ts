@@ -2,6 +2,7 @@ import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as iam from "aws-cdk-lib/aws-iam"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
+import type { Construct } from "constructs"
 
 import {
   bedrockPlaneEmbeddingModel,
@@ -82,23 +83,49 @@ function normalizeBedrockEmbeddingModelId(modelId: string): string {
 }
 
 /**
- * The default Bedrock models in `region`: models that a new AWS account can
- * call. The construct sets no vision model: the backend picks it
- * (`bedrockVisionModel`). An unresolved Region (a stack with no concrete
- * Region) gets the embedding model id with no profile.
+ * The default Bedrock embedding model of the model proxy in a concrete
+ * `region`. It is a model that a new AWS account can call. Where Bedrock has
+ * a geographic profile of it, it is the model of the knowledge plane, so
+ * that both paths call one model.
  */
-function defaultBedrockModels(region: string): {
-  fast: string
-  embedding: string
-} {
-  return {
-    fast: "openai.gpt-oss-120b-1:0",
-    // The model of the knowledge plane, so that both paths call one model.
-    embedding:
-      !cdk.Token.isUnresolved(region) && bedrockProfileGeography(region)
-        ? bedrockPlaneEmbeddingModel(region)
-        : DEFAULT_BEDROCK_EMBEDDING_MODEL,
-  }
+function defaultBedrockEmbeddingModel(region: string): string {
+  return bedrockProfileGeography(region)
+    ? bedrockPlaneEmbeddingModel(region)
+    : DEFAULT_BEDROCK_EMBEDDING_MODEL
+}
+
+/**
+ * Adds to `scope` the conditions that apply the rule of
+ * `defaultBedrockEmbeddingModel` to `region` at deploy time, and returns the
+ * model id. Use it for a stack with no concrete Region. The rule reads only
+ * the prefix of the Region, so it also works in a Region that is newer than
+ * this release.
+ */
+function addDeployTimeEmbeddingModel(scope: Construct, region: string): string {
+  const parts = cdk.Fn.split("-", region)
+  const prefixIs = (prefix: string) =>
+    cdk.Fn.conditionEquals(cdk.Fn.select(0, parts), prefix)
+  const inUs = new cdk.CfnCondition(scope, "BedrockEmbeddingInUs", {
+    // A GovCloud Region (us-gov-…) has no profile.
+    expression: cdk.Fn.conditionAnd(
+      prefixIs("us"),
+      cdk.Fn.conditionNot(
+        cdk.Fn.conditionEquals(cdk.Fn.select(1, parts), "gov"),
+      ),
+    ),
+  })
+  const inEu = new cdk.CfnCondition(scope, "BedrockEmbeddingInEu", {
+    expression: prefixIs("eu"),
+  })
+  return cdk.Fn.conditionIf(
+    inUs.logicalId,
+    "us.cohere.embed-v4:0",
+    cdk.Fn.conditionIf(
+      inEu.logicalId,
+      "eu.cohere.embed-v4:0",
+      DEFAULT_BEDROCK_EMBEDDING_MODEL,
+    ),
+  ).toString()
 }
 
 export function validateModelProvider(props: CtxPipeModelProviderProps): void {
@@ -129,18 +156,25 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
   }
 }
 
+/**
+ * The model settings of `props` in `target`: the construct that holds the
+ * settings, or the Region of the stack.
+ */
 export function resolveModelProvider(
   props: CtxPipeModelProviderProps,
-  stackRegion: string,
+  target: Construct | string,
 ): ResolvedModelProviderConfig {
   validateModelProvider(props)
 
   if (isBedrockProvider(props)) {
-    const region = props.region?.trim() || stackRegion
-    const defaults = defaultBedrockModels(region)
+    const region =
+      props.region?.trim() ||
+      (typeof target === "string" ? target : cdk.Stack.of(target).region)
     const tiers = resolveTierModels({
       ...props.models,
-      fast: props.models?.fast?.trim() || defaults.fast,
+      // A model that a new AWS account can call. The construct sets no
+      // vision model: the backend picks it (`bedrockVisionModel`).
+      fast: props.models?.fast?.trim() || "openai.gpt-oss-120b-1:0",
     })
 
     return {
@@ -150,7 +184,11 @@ export function resolveModelProvider(
       fastModel: tiers.fast,
       mediumModel: tiers.medium,
       highModel: tiers.high,
-      embeddingModel: props.models?.embedding?.trim() || defaults.embedding,
+      embeddingModel:
+        props.models?.embedding?.trim() ||
+        (cdk.Token.isUnresolved(region) && typeof target !== "string"
+          ? addDeployTimeEmbeddingModel(target, region)
+          : defaultBedrockEmbeddingModel(region)),
       visionModel: props.models?.vision?.trim() || undefined,
       taskRolePolicy: bedrockTaskRolePolicy(),
     }

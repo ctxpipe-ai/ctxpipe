@@ -264,7 +264,6 @@
   ],
   "apps/ui/src/routes/[.]notion.setup.tsx": ["NOTION_SETUP_RESULT_KEY"],
   "apps/ui/src/routes/onboarding.tsx": ["FINISH_ERROR"],
-  "packages/aws-cdk/src/model-provider.ts": ["DEFAULT_BEDROCK_EMBEDDING_MODEL"],
   "packages/cli/src/auth.ts": ["KEYRING_SERVICE"],
   "packages/cli/src/memory/capture.ts": ["SUMMARY_BATCH"],
   "packages/cli/src/memory/paths.ts": ["DEFAULT_MEMORY_ROOT"],

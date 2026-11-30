@@ -235,10 +235,9 @@ describe("buildModelContainerConfig", () => {
     }
   })
 
-  it("keeps the plain Cohere id outside the US and the EU, and with no Region", () => {
-    for (const region of ["ap-southeast-2", new cdk.Stack().region])
-      expect(resolveModelProvider(bedrock(), region).embeddingModel).toBe(
-        "cohere.embed-v4:0",
-      )
+  it("keeps the plain Cohere id outside the US and the EU", () => {
+    expect(
+      resolveModelProvider(bedrock(), "ap-southeast-2").embeddingModel,
+    ).toBe("cohere.embed-v4:0")
   })
 })

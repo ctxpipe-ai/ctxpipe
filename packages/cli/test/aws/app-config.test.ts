@@ -5,9 +5,11 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import {
+  decisionKeyAdvice,
   decisionKeySecretName,
   readAppConfig,
 } from "../../src/aws/app-config.js"
+import { allowedQuestions } from "../../src/aws/result.js"
 
 const config = {
   stackName: "Ctxpipe",
@@ -61,6 +63,14 @@ describe("decisionKeySecretName", () => {
   it("is the secret that bin/app.ts reads for the stack", () => {
     expect(decisionKeySecretName("Ctxpipe")).toBe(
       "ctxpipe/Ctxpipe/decision-model-api-key",
+    )
+  })
+})
+
+describe("decisionKeyAdvice", () => {
+  it("is the decisionKey question of questions.json, so that the agent says one text", () => {
+    expect(allowedQuestions.find((q) => q.id === "decisionKey")?.question).toBe(
+      decisionKeyAdvice(decisionKeySecretName("<stack name>")),
     )
   })
 })

@@ -334,9 +334,16 @@ export function adapterFailure(error: unknown): {
     )
       return { noAnswer: "timeout" }
     if (record.name === "APIConnectionError") return { noAnswer: "network" }
-    // The AWS SDK gives the Node.js system error of a failed connection,
-    // such as ECONNREFUSED or ENOTFOUND.
-    if (typeof record.code === "string" && /^E[A-Z]+$/.test(record.code))
+    // The AWS SDK gives the Node.js error of a failed connection: a system
+    // error such as ECONNREFUSED or ENOTFOUND, a TLS error such as
+    // CERT_HAS_EXPIRED or ERR_TLS_CERT_ALTNAME_INVALID, or an HTTP/2 error
+    // such as ERR_HTTP2_STREAM_ERROR.
+    if (
+      typeof record.code === "string" &&
+      /^(?:E[A-Z]+|CERT_[A-Z_]+|ERR_(?:TLS|HTTP2)_[A-Z0-9_]+)$/.test(
+        record.code,
+      )
+    )
       return { noAnswer: "network" }
     const status =
       typeof record.status === "number"
