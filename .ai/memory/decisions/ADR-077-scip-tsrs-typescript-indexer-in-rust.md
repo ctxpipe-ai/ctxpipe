@@ -1,10 +1,10 @@
 # ADR-077: scip-tsrs, a SCIP indexer for TypeScript and JavaScript in Rust on the tsrs compiler crates
 
-**Status:** Proposed | **Date:** 2026-11-30 | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
+**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
 
 Ticket: [CTX-1829](https://linear.app/ctxpipe/issue/CTX-1829). Epic: [CTX-1828](https://linear.app/ctxpipe/issue/CTX-1828). Evidence: the spike [CTX-1827](https://linear.app/ctxpipe/issue/CTX-1827).
 
-The spike recommends that the work continues. The status changes to Accepted when the CTO selects the package name (see "Open question").
+The spike recommends that the work continues. The CTO selected our own rewrite with the internal name `scip-tsrs` and no publication for now (see "The CTO's decision").
 
 ## Context
 
@@ -56,18 +56,18 @@ These are the facts about the crates that this design uses:
 - The default checker settings of tsrs follow the pinned TypeScript. With more than one checker, the result can depend on how the files are assigned to the checkers.
 - Content mappers (`.vue`, `.svelte`, `.astro`) run external JavaScript (`runExternalCode`).
 
-**Prior art.** [daikonic-org/scip-tsrs](https://github.com/daikonic-org/scip-tsrs) (Apache-2.0) is an alpha indexer on the same crates. It has one maintainer, and its first release was on 2026-11-11. It owns the crates.io name `scip-tsrs` (0.2.2, tsrs crates `=0.24.0`). It follows the conventions of scip-typescript but does not aim for the same symbol strings: it adds local symbol names and uses `key<N>:` object members. It compares its output with scip-typescript 0.4.0. It has no npm package, and it has no workspace flags. The CTO decides between a contribution to that project and our own package (see "Open question").
+**Prior art.** [daikonic-org/scip-tsrs](https://github.com/daikonic-org/scip-tsrs) (Apache-2.0) is an alpha indexer on the same crates. It has one maintainer, and its first release was on 2026-11-11. It owns the crates.io name `scip-tsrs` (0.2.2, tsrs crates `=0.24.0`). It follows the conventions of scip-typescript but does not aim for the same symbol strings: it adds local symbol names and uses `key<N>:` object members. It compares its output with scip-typescript 0.4.0. It has no npm package, and it has no workspace flags. It has few commits and few iterations. Our own rewrite gives us control of the fixes (see "The CTO's decision").
 
 ## Decision
 
 ### 1. One package, `packages/scip-tsrs`, in the public repository
 
-The indexer is the Rust crate in `packages/scip-tsrs/`. The working name in this ADR is `scip-tsrs`. The final name follows the CTO's answer to the open question.
+The indexer is the Rust crate in `packages/scip-tsrs/`. Its internal name is `scip-tsrs`. The crate has `publish = false`. Before a publication, the package gets a new name, because the prior art owns `scip-tsrs` on crates.io (decision 8).
 
 - **License.** The package is Apache-2.0, with a `LICENSE` and a `NOTICE` file in the package directory. The rest of the repository stays MIT. The package ports logic and snapshot fixtures from scip-typescript (Apache-2.0) and links the tsrs crates (Apache-2.0). The `NOTICE` file names both projects. Each ported fixture keeps its attribution.
 - **Cargo.** The crate has its own `Cargo.toml`, `Cargo.lock` and `rust-toolchain.toml` in the package directory, as the converter has ([`apps/backend/converter`](../../../apps/backend/converter/Cargo.toml)). There is no root Cargo workspace. The toolchain pin is a Rust version that the pinned tsrs crates accept (now 1.100), because the tsrs crates set that `rust-version`.
 - **Modules.** One module, `tsrs.rs`, holds all calls to the tsrs crates and all `unsafe` code. The other modules use only this module's types. Thus a change of the crate API changes one module.
-- **npm launcher.** The npm files are in `packages/scip-tsrs/npm/`: the launcher script and the templates of the `package.json` files. `packages/scip-tsrs/` has no `package.json`, so the package is not a pnpm workspace package. Thus Changesets, `pnpm release` and the canary snapshots of `deploy.yaml` do not see it, and the release workflow of decision 8 is its only publisher. The `cargo` check (decision 2) tests the launcher script.
+- **npm launcher (at publication).** The npm files are in `packages/scip-tsrs/npm/`: the launcher script and the templates of the `package.json` files. `packages/scip-tsrs/` has no `package.json`, so the package is not a pnpm workspace package. Thus Changesets, `pnpm release` and the canary snapshots of `deploy.yaml` do not see it, and the release workflow of decision 8 is its only publisher. The `cargo` check (decision 2) tests the launcher script.
 - **Agents.** `packages/scip-tsrs/AGENTS.md` gives the commands (build, test, update of the snapshots, parity harness) and the rules of the package. The root `AGENTS.md` links it, as it links the other packages. The agent harness check then checks its size, as for each `AGENTS.md`.
 
 ### 2. The checks
@@ -136,6 +136,15 @@ The parity harness names a local by the range of its definition, and it compares
 
 ### 8. The distribution and the versions
 
+**Not now.** The CTO deferred the publication (2026-11-30). Until a later decision:
+
+- The package is not published: no npm package, no crates.io crate, no GitHub release, no release workflow, and no environment `package-release`. The crate keeps `publish = false` and the version `0.0.0`.
+- codesearch builds the binary from the source of the same commit, in a cargo stage of its image, as the backend image builds the converter (`apps/backend/Dockerfile`). The stage builds with `--locked` and the pinned toolchain, and it copies only the binary into the image.
+- At publication, the package gets a new name (the prior art owns `scip-tsrs` on crates.io), and the rest of this decision applies. Then codesearch installs a released, pinned version.
+
+**At publication:**
+
+
 - **Version numbers.** The version follows the pinned tsrs version. It is `<major>.<minor>.<n>`:
   - `<major>.<minor>` is the TypeScript version that the pinned tsrs release targets. For example, tsrs `7.1.0-beta.tsrs6` targets TypeScript 7.1, so the versions are `7.1.0`, `7.1.1`, and so on.
   - `<n>` counts the releases of scip-tsrs on that TypeScript version. A new tsrs revision on the same TypeScript version (for example `tsrs7`) is a new `<n>`.
@@ -171,20 +180,34 @@ The parity harness names a local by the range of its definition, and it compares
 - **Documentation and promotion.** The package has a `README.md` (install, usage, the flags, the known differences of decision 3, the limits and the benchmarks), a `CONTRIBUTING.md` and a security policy. The listing in the SCIP indexer list and the contact with the tsrs maintainers are outward-facing steps: the CTO approves each one ([CTX-1836](https://linear.app/ctxpipe/issue/CTX-1836)).
 - **codesearch.** The codesearch image installs a released, pinned version, as it installs the other indexers. It does not build the indexer from the workspace. Thus a change of the indexer reaches codesearch only through a release and a pin change.
 
-## Open question for the CTO
+### 9. Features from the prior art
 
-Prior art uses the name `scip-tsrs`, and it owns that name on crates.io. The choice is one of these:
+The rewrite takes these features from [daikonic-org/scip-tsrs](https://github.com/daikonic-org/scip-tsrs). Each one adds information that scip-typescript 0.6.2 does not write. None of them changes a symbol string, a range or a role:
 
-- **A.** Our own package under another name.
-- **B.** A contribution to daikonic-org/scip-tsrs.
-- **C.** Contact with its maintainer first, then A if the maintainer does not agree.
+- **Display names and kinds of all symbols.** `SymbolInformation.display_name` for each definition, and the display name and the kind of each local symbol.
+- **External symbols.** `Index.external_symbols` holds the information (kind, display name, signature, documentation) of each global symbol that the index refers to and that no document of the index defines, for example a symbol of a dependency or of a `lib.*.d.ts` file.
+- **Inherited documentation.** When a declaration has no JSDoc of its own, `documentation` comes from the documentation helper of `tsrs_ls`, which finds the comment of the base member and the parameter descriptions. JSDoc of the declaration itself always wins.
+- **Relationships of inherited members.** A member that implements or overrides a member of a base type also gets the relationship when that member comes from a base of a base type. The checker resolves the bases.
+- **Atomic output.** The indexer writes the index to a temporary file in the folder of the output, and then renames it. A run that stops never leaves a partial index at the output path.
+- **Solution configs.** A `tsconfig.json` that has only project references and no files of its own indexes its references and is not an error (decision 7).
 
-Decisions 3 to 8 apply to A. For B, they are the changes that we propose upstream.
+The parity harness compares symbols, ranges and roles. These additions are not differences there. The snapshot tests show them in separate lines, so that a review sees each addition.
+
+The prior art is Apache-2.0. The rewrite can copy code from it. A copied function keeps a comment that names its source file and commit, and the `NOTICE` file names the project. The rewrite does not take its symbol changes (local symbol names in the symbol string, `key<N>:` members), because they break the symbol strings of scip-typescript (decision 3).
+
+## The CTO's decision (2026-11-30)
+
+The CTO selected our own rewrite. The prior art has few commits and few iterations, and our own package gives us control of the fixes.
+
+- The internal name is `scip-tsrs`. The package is not published for now (decision 8).
+- If a later decision publishes the package, it gets a new name first.
+- The rewrite takes the features of the prior art that suit this design (decision 9).
+- There is no contact with the maintainer of the prior art for now.
 
 ## Consequences
 
 - codesearch indexes large TypeScript projects without the Node heap limit. In the spike, vscode `src` needed a quarter of the memory and a sixth of the time of scip-typescript. The Node heap logic stays only for scip-python, and for TypeScript projects that contain Svelte.
-- The repository has its second Rust crate and its first published Rust crate. CI gets a `cargo` check family, a crate age check, a release workflow and the environment `package-release`.
+- The repository has its second Rust crate. CI gets a `cargo` check family and a crate age check. The codesearch image gets a cargo stage, so a change of the package rebuilds the codesearch image. The release workflow and the environment `package-release` come only with a publication.
 - The indexer depends on the internals of tsrs. Each upgrade can need changes in `tsrs.rs`, and the snapshot tests and the parity harness show the effect of each upgrade.
 - The output is not identical to scip-typescript. The parity report states each difference and its cause. Consumers that compare hover text between the two indexers see changes.
 - Svelte projects stay on scip-typescript until a later decision.
@@ -197,6 +220,7 @@ Decisions 3 to 8 apply to A. For B, they are the changes that we propose upstrea
 - **The full tsrs version as the version (for example `7.1.0-beta.tsrs6.1`).** Every tsrs version is a SemVer prerelease. Then `cargo install` and an npm range do not select a scip-tsrs release without an exact version. Also, `tsrsN` sorts as text, and that order is easy to get wrong. Decision 8 takes the TypeScript version of the pin and puts the full tsrs version into the metadata.
 - **An independent SemVer (for example `0.1.0`).** It shows breaking changes, but it does not follow the tsrs version, as the epic requires.
 - **Changesets and the release job of `deploy.yaml` as the publisher.** That job publishes each changed workspace package with `contents: write` and `id-token: write`, after it runs the build and test scripts of each package. It would publish the launcher before the platform packages exist, and a cargo build would run beside the publish credentials.
+- **A contribution to the prior art.** One project in the ecosystem is better than two. But the prior art has few commits and one maintainer, and its symbol strings differ from scip-typescript on purpose. Our own rewrite gives us control of the fixes and of the parity.
 - **A new scheme `scip-tsrs`.** Each consumer that maps the scheme `scip-typescript` would need a change, and cross-repository links between the two indexers would break.
 - **More than one checker for the walk.** The output would then depend on the checker count. A measurement must show the same output first (decision 5).
 - **A child process for each project, to free the memory.** `free_unshared_program` frees a program in the process, so a child process gives no memory benefit. codesearch can still start one process for each project, as it does now.
