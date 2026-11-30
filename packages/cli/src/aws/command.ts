@@ -4,6 +4,7 @@
 import { type Command, type CommanderError, Option } from "commander"
 
 import { sizes } from "./app-config.js"
+import { addDoctorCommand } from "./doctor/command.js"
 import type { InitFlags } from "./init.js"
 import {
   errorResult,
@@ -72,5 +73,6 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
       )
     })
 
+  addDoctorCommand(aws)
   return aws
 }
