@@ -1232,18 +1232,22 @@ describe("read_file and list_files (Postgres + msw codesearch + MCP SDK Client)"
       },
     )
 
-    it("gives unknown_ref for a folder that does not exist", async () => {
-      expect(
-        errorCode(await call("list_files", { path: "nothing-here" })),
-      ).toBe("unknown_ref")
-      expect(
-        errorCode(
-          await call("list_files", {
-            repository: handle("payments-api"),
-            path: "nothing-here",
-          }),
-        ),
-      ).toBe("unknown_ref")
+    it("gives unknown_ref for a folder that does not exist, and names the repository argument for a Workspace folder", async () => {
+      const text = (result: ToolResult) =>
+        (result._meta?.[TOOL_ERROR_META_KEY] as { message?: string })?.message
+      const unit = await call("list_files", { path: "nothing-here" })
+      expect(errorCode(unit)).toBe("unknown_ref")
+      expect(text(unit)).toContain(
+        'No folder "nothing-here" in the Workspace repository (knowledge units). For a folder of a linked repository, send repository.',
+      )
+      const linked = await call("list_files", {
+        repository: handle("payments-api"),
+        path: "nothing-here",
+      })
+      expect(errorCode(linked)).toBe("unknown_ref")
+      expect(text(linked)).toContain(
+        'No folder "nothing-here". Call list_files without path',
+      )
     })
 
     it("never lists a unit of another org", async () => {

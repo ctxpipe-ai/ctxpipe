@@ -59,10 +59,18 @@ function depthPattern(depth: number): string {
   return levels.length === 1 ? "*" : `{${levels.join(",")}}`
 }
 
-function folderNotFound(path: string): McpToolError {
+function folderNotFound(
+  path: string,
+  repository: string | undefined,
+): McpToolError {
+  // Without repository, the agent often names a folder of a linked repository.
+  const where =
+    repository === undefined
+      ? " in the Workspace repository (knowledge units). For a folder of a linked repository, send repository."
+      : "."
   return new McpToolError(
     "unknown_ref",
-    `No folder "${path}". Call list_files without path to see the top level.`,
+    `No folder "${path}"${where} Call list_files without path to see the top level.`,
   )
 }
 
@@ -296,7 +304,7 @@ export const listFilesTool = defineMcpReadTool({
         )
       } catch (error) {
         if (error instanceof CodesearchCheckoutError && error.status === 404) {
-          throw folderNotFound(folder)
+          throw folderNotFound(folder, input.repository)
         }
         log.warn({
           step: "mcp.list_files.codesearch_failed",
@@ -309,7 +317,7 @@ export const listFilesTool = defineMcpReadTool({
       }
     }
     if (entries.length === 0 && folder !== "")
-      throw withNotices(folderNotFound(folder), notices)
+      throw withNotices(folderNotFound(folder, input.repository), notices)
     if (input.glob) {
       const match = new RegExp(pathGlobRegex(input.glob))
       const prefix = folder ? `${folder}/` : ""
