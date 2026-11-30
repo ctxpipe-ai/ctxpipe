@@ -3,6 +3,7 @@ import { setupServer } from "msw/node"
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest"
 
 import { runTargetChecks } from "../src/checks/target.js"
+import { fakeOrigin } from "./fake-origin.js"
 
 /*
  * A fake ctxpipe origin in MSW. The backend test
@@ -22,75 +23,8 @@ const record = (request: Request) =>
     headers: Object.fromEntries(request.headers.entries()),
   })
 
-// The MCP server answers initialize as an event stream with a session, and
-// each later request as JSON, as a Streamable HTTP server can.
-const mcpHandler = http.post(`${origin}/mcp`, async ({ request }) => {
-  record(request)
-  if (request.headers.get("x-api-key") !== apiKey)
-    return new HttpResponse(null, {
-      status: 401,
-      headers: {
-        "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
-      },
-    })
-  const message = (await request.json()) as { id?: number; method: string }
-  if (message.method === "initialize")
-    return new HttpResponse(
-      `event: message\ndata: ${JSON.stringify({
-        jsonrpc: "2.0",
-        id: message.id,
-        result: {
-          protocolVersion: "2025-06-18",
-          capabilities: { tools: {} },
-          serverInfo: { name: "fake", version: "1" },
-        },
-      })}\n\n`,
-      {
-        headers: {
-          "content-type": "text/event-stream",
-          "mcp-session-id": "session-1",
-        },
-      },
-    )
-  if (request.headers.get("mcp-session-id") !== "session-1")
-    return HttpResponse.json({}, { status: 400 })
-  if (message.id === undefined) return new HttpResponse(null, { status: 202 })
-  const result = {
-    "tools/list": { tools: [{ name: "list_workspaces" }, { name: "query" }] },
-    "tools/call": { content: [{ type: "text", text: "[]" }] },
-  }[message.method]
-  return HttpResponse.json({ jsonrpc: "2.0", id: message.id, result })
-})
-
-const server = setupServer(
-  http.get(`${origin}/.status`, ({ request }) => {
-    record(request)
-    return HttpResponse.json({ status: "ok" })
-  }),
-  http.get(`${origin}/`, () =>
-    HttpResponse.html(
-      '<!doctype html><script type="module" crossorigin src="/assets/index-Ab12.js"></script>',
-    ),
-  ),
-  http.get(`${origin}/.well-known/oauth-protected-resource/mcp`, () =>
-    HttpResponse.json({
-      resource: `${origin}/mcp`,
-      authorization_servers: [authServer],
-    }),
-  ),
-  http.get(`${origin}/.well-known/oauth-authorization-server/api/auth`, () =>
-    HttpResponse.json({
-      issuer: authServer,
-      authorization_endpoint: `${authServer}/oauth2/authorize`,
-      token_endpoint: `${authServer}/oauth2/token`,
-      registration_endpoint: `${authServer}/oauth2/register`,
-    }),
-  ),
-  http.get(`${origin}/.docs/openapi`, () =>
-    HttpResponse.json({ openapi: "3.1.0" }),
-  ),
-  mcpHandler,
-)
+const { handlers, mcpHandler } = fakeOrigin(origin, { apiKey, record })
+const server = setupServer(...handlers)
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }))
 afterEach(() => {
@@ -238,6 +172,11 @@ describe("runTargetChecks", () => {
     [
       "tools/call",
       { content: [{ type: "text" }] },
+      "list_workspaces gave a content block that is not an MCP content block",
+    ],
+    [
+      "tools/call",
+      { content: [{ type: "resource", resource: { uri: "ctx://w" } }] },
       "list_workspaces gave a content block that is not an MCP content block",
     ],
     [

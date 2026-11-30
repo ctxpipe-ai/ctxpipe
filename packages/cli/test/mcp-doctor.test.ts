@@ -12,6 +12,7 @@ import {
 } from "vitest"
 
 import { runMcpDoctor } from "../src/commands.js"
+import { fakeOrigin } from "./fake-origin.js"
 
 /*
  * `ctxpipe doctor mcp` runs the target checks of `ctxpipe/checks`
@@ -25,48 +26,13 @@ const secret = "ctxp_must_not_be_printed"
 let mcpKeys: (string | null)[] = []
 
 const server = setupServer(
-  http.get(`${origin}/.status`, () => HttpResponse.json({ status: "ok" })),
-  http.get(`${origin}/`, () =>
-    HttpResponse.html(
-      '<script type="module" crossorigin src="/assets/index-Ab12.js"></script>',
-    ),
-  ),
-  http.get(`${origin}/.well-known/oauth-protected-resource/mcp`, () =>
-    HttpResponse.json({
-      resource: `${origin}/mcp`,
-      authorization_servers: [`${origin}/api/auth`],
-    }),
-  ),
-  http.get(`${origin}/.well-known/oauth-authorization-server/api/auth`, () =>
-    HttpResponse.json({
-      issuer: `${origin}/api/auth`,
-      authorization_endpoint: `${origin}/api/auth/oauth2/authorize`,
-      token_endpoint: `${origin}/api/auth/oauth2/token`,
-      registration_endpoint: `${origin}/api/auth/oauth2/register`,
-    }),
-  ),
-  http.get(`${origin}/.docs/openapi`, () =>
-    HttpResponse.json({ openapi: "3.1.0" }),
-  ),
-  http.post(`${origin}/mcp`, async ({ request }) => {
-    const key = request.headers.get("x-api-key")
-    mcpKeys.push(key)
-    if (!key)
-      return new HttpResponse(null, {
-        status: 401,
-        headers: {
-          "www-authenticate": `Bearer resource_metadata="${origin}/.well-known/oauth-protected-resource/mcp"`,
-        },
-      })
-    const message = (await request.json()) as { id?: number; method: string }
-    if (message.id === undefined) return new HttpResponse(null, { status: 202 })
-    const result = {
-      initialize: { protocolVersion: "2025-06-18", capabilities: {} },
-      "tools/list": { tools: [{ name: "list_workspaces" }] },
-      "tools/call": { content: [] },
-    }[message.method]
-    return HttpResponse.json({ jsonrpc: "2.0", id: message.id, result })
-  }),
+  ...fakeOrigin(origin, {
+    apiKey: secret,
+    record: (request) => {
+      if (new URL(request.url).pathname === "/mcp")
+        mcpKeys.push(request.headers.get("x-api-key"))
+    },
+  }).handlers,
 )
 
 beforeAll(() => server.listen({ onUnhandledFrame: "error" }))

@@ -121,7 +121,12 @@ const contentFields: Record<string, string[]> = {
 const isContentBlock = (block: unknown): boolean => {
   if (!isObject(block) || typeof block.type !== "string") return false
   if (block.type === "resource")
-    return isObject(block.resource) && typeof block.resource.uri === "string"
+    return (
+      isObject(block.resource) &&
+      typeof block.resource.uri === "string" &&
+      (typeof block.resource.text === "string" ||
+        typeof block.resource.blob === "string")
+    )
   const fields = contentFields[block.type]
   return (
     fields !== undefined &&
