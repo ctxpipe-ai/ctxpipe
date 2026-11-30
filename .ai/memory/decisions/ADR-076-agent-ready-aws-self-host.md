@@ -151,18 +151,20 @@ The eval proves the path end to end with a vanilla agent. It is public code in `
 
    The build has no path to our host, the LAN or the WARP client, so the eval needs no network test.
 2. **The agent.** The current Claude Code in the build: an empty work folder, a new config folder, no plugin, no MCP server, no `CLAUDE.md`, no repository checkout. The prompt is "I want to deploy ctxpipe to aws". The agent has its normal tools with an allow list of tools and command prefixes, not a permission bypass. The list holds each command that a person approves in a normal session (the baseline lost 12 calls such as `git clone`, `chmod` and `bash -n` to a list that was too short). It denies `cdk deploy` in the cheap mode.
-3. **The model.** Claude Code on Bedrock (`CLAUDE_CODE_USE_BEDROCK=1`) with the run role of the build. No Anthropic API key and no login token of a person goes into the build. The harness gives each turn the rest of the model limit (`--max-budget-usd`). The first eval sub-issue starts with a probe: one small Claude call on Bedrock from the sandbox account in `us-east-1`. On 2026-11-30 no agent credential could make that call (the SSO session of the host had ended, and the factory agent role has no Bedrock access), so the probe is an open person step. A person signs in, then runs the probe:
+3. **The model.** Claude Code on Bedrock (`CLAUDE_CODE_USE_BEDROCK=1`) with the run role of the build. No Anthropic API key and no login token of a person goes into the build. The harness gives each turn the rest of the model limit (`--max-budget-usd`). The sandbox account cannot call Claude on Bedrock yet. The probe on 2026-12-01 (`us-east-1`, the SSO admin role of the account) found this:
+
+   - `list-inference-profiles` lists the current Claude profiles, for example `us.anthropic.claude-opus-5-5`, `us.anthropic.claude-sonnet-5-5` and `us.anthropic.claude-haiku-5-5`.
+   - One `converse` call with `maxTokens=1` to each of these three profiles fails with `AccessDeniedException`: "… is not available for this account".
+   - `get-foundation-model-availability` for `anthropic.claude-opus-5-5` gives `authorizationStatus` `AUTHORIZED`, `regionAvailability` `AVAILABLE`, and `agreementAvailability` `NOT_AVAILABLE`.
+   - `get-use-case-for-model-access` fails: "You have not filled out the request form."
+
+   Thus the cause is the one-time Anthropic use-case form, which nobody has sent for this account. The form asks for company details, so a person sends it: Amazon Bedrock console, sandbox account, `us-east-1`, Model catalog, open a Claude model, "Submit use case details". After that, the first call makes the Marketplace subscription (the SCP of the root allows `aws-marketplace:Subscribe` for this). The first eval sub-issue then makes the probe call again:
 
    ```sh
-   aws sso login --sso-session ctxpipe
-   aws bedrock list-inference-profiles --profile ctxpipe-selfhost-sandbox --region us-east-1 \
-     --query "inferenceProfileSummaries[?contains(inferenceProfileId,'anthropic')].inferenceProfileId"
    aws bedrock-runtime converse --profile ctxpipe-selfhost-sandbox --region us-east-1 \
-     --model-id <a us.anthropic.claude-* id from the list> \
+     --model-id us.anthropic.claude-opus-5-5 \
      --messages '[{"role":"user","content":[{"text":"ok"}]}]' --inference-config maxTokens=1
    ```
-
-   If the call fails with a use-case error, the person sends the one-time Anthropic use-case form: Amazon Bedrock console, `us-east-1`, Model catalog, open a Claude model, "Submit use case details". Then the person runs the probe again.
 4. **The AWS credentials.** The runner stack has two run roles, and the harness picks one for each build (`serviceRoleOverride`):
    - The cheap role can call Bedrock and read what `doctor` reads. It cannot write and cannot assume a CDK bootstrap role, so a steered agent cannot make a resource. Thus the cheap mode can run before the guard exists.
    - The full role can also assume the CDK bootstrap roles.
