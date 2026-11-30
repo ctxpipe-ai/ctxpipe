@@ -1,0 +1,120 @@
+import { execFileSync } from "node:child_process"
+import { readFileSync } from "node:fs"
+import { join } from "node:path"
+import { pathToFileURL } from "node:url"
+
+// The age rule of the release pins of codesearch (ADR-078, decision 5), as
+// `minimumReleaseAge` in pnpm-workspace.yaml for npm and
+// check-cargo-lock-age.mjs for crates. For each URL that the change adds to
+// apps/codesearch/release-assets.txt (against the merge base with
+// origin/main), the check reads the GitHub release and the entry of the
+// pinned asset. It fails when the release (`published_at`) or the asset
+// (`updated_at`) is less than 7 days old, because a release asset can be
+// replaced after the release. It also fails when it cannot find the asset,
+// and for a URL that is not a GitHub release download: such a file has no
+// publish date. The releases of this repository (`codesearch-indexers-*`)
+// are exempt, because the reviewed code of main makes them. A pass stays
+// true: a release only gets older. Usage: check-release-assets-age.mjs
+
+const days = 7
+const manifest = "apps/codesearch/release-assets.txt"
+const ownReleases =
+  /^https:\/\/github\.com\/ctxpipe-ai\/ctxpipe\/releases\/download\/codesearch-indexers-[^/]+\/[^/]+$/
+const releaseDownload =
+  /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/
+
+// Git without its stderr: `git show` of a new file fails, and the check
+// catches that failure.
+const git = (root, ...args) =>
+  execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    stdio: ["ignore", "pipe", "ignore"],
+  })
+
+// The URLs of a release-assets.txt: the third column of each entry.
+const urls = (text) =>
+  text
+    .split("\n")
+    .filter((line) => line.trim() && !line.startsWith("#"))
+    .map((line) => line.split("\t")[2]?.trim())
+    .filter(Boolean)
+
+// Checks each URL that differs from `base`. Returns the problems.
+export async function check({ root, base, now = Date.now(), token }) {
+  let before = ""
+  try {
+    before = git(root, "show", `${base}:${manifest}`)
+  } catch {
+    // A new manifest: each URL is new.
+  }
+  const known = new Set(urls(before))
+  const added = urls(readFileSync(join(root, manifest), "utf8")).filter(
+    (url) => !known.has(url) && !ownReleases.test(url),
+  )
+  const headers = {
+    Accept: "application/vnd.github+json",
+    "User-Agent": "ctxpipe-ci (https://github.com/ctxpipe-ai/ctxpipe)",
+    ...(token && { Authorization: `Bearer ${token}` }),
+  }
+  const problems = []
+  const old = (label, date) => {
+    const age = (now - Date.parse(date)) / 86_400_000
+    if (Number.isNaN(age)) return [`${label} has no publish date`]
+    return age >= days
+      ? []
+      : [
+          `${label} was published on ${date}, ${age.toFixed(1)} days ago; it must be on GitHub for ${days} days`,
+        ]
+  }
+  for (const url of added) {
+    const match = releaseDownload.exec(url)
+    if (!match) {
+      problems.push(
+        `${manifest}: ${url} is not a GitHub release download, so it has no publish date`,
+      )
+      continue
+    }
+    const [, owner, repo, tag, asset] = match
+    const api = `https://api.github.com/repos/${owner}/${repo}/releases/tags/${tag}`
+    const response = await fetch(api, { headers })
+    if (!response.ok) {
+      problems.push(
+        `${manifest}: ${url}: the release ${owner}/${repo} ${tag} was not found (${api}: HTTP ${response.status})`,
+      )
+      continue
+    }
+    const release = await response.json()
+    const entry = (release.assets ?? []).find(
+      ({ name }) => name === decodeURIComponent(asset),
+    )
+    if (!entry) {
+      problems.push(
+        `${manifest}: ${url}: the release ${owner}/${repo} ${tag} has no asset ${asset}`,
+      )
+      continue
+    }
+    problems.push(
+      ...old(`${manifest}: the release ${owner}/${repo} ${tag}`, release.published_at),
+      ...old(`${manifest}: the asset ${url}`, entry.updated_at),
+    )
+  }
+  return problems
+}
+
+async function main() {
+  const root = git(process.cwd(), "rev-parse", "--show-toplevel").trim()
+  let base
+  try {
+    base = git(root, "merge-base", "HEAD", "origin/main").trim()
+  } catch {
+    console.log("No merge base with origin/main. Run: git fetch origin main")
+    return 1
+  }
+  const problems = await check({ root, base, token: process.env.GITHUB_TOKEN })
+  for (const line of problems) console.log(line)
+  return problems.length ? 1 : 0
+}
+
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
+  process.exitCode = await main()

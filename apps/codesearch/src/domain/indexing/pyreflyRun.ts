@@ -17,21 +17,6 @@ import { join } from "node:path"
  */
 export const PYREFLY_PYTHON_VERSION = "3.13"
 
-/**
- * The excludes that pyrefly applies by default: its required excludes, and
- * each hidden file or directory. pyrefly anchors the hidden-directory filter
- * at the folder of the config, which is outside the checkout. Then a hidden
- * folder above the checkout (for example `.data` in host development) would
- * exclude all files. Thus the run config turns that heuristic off, and gives
- * the same excludes with the checkout as their root.
- */
-const DEFAULT_EXCLUDES = [
-  "**/node_modules",
-  "**/__pycache__",
-  "**/venv/**",
-  "**/.[!/.]*",
-]
-
 /** Escape the glob characters of a path, as `glob::Pattern::escape` does. */
 function escapeGlob(path: string): string {
   return path.replace(/[?*[\]]/g, (character) => `[${character}]`)
@@ -62,9 +47,22 @@ export async function preparePyreflyRun(input: {
   // pyrefly matches the includes against real paths.
   const checkout = await realpath(input.checkoutPath)
   const root = escapeGlob(checkout)
+  // The excludes that pyrefly applies by default: its required excludes,
+  // and each hidden file or directory. pyrefly anchors the hidden-directory
+  // filter at the folder of the config, which is outside the checkout. Then
+  // a hidden folder above the checkout (for example `.data` in host
+  // development) would exclude all files. Thus the run config turns that
+  // heuristic off, and gives the same excludes with the checkout as their
+  // root.
+  const excludes = [
+    "**/node_modules",
+    "**/__pycache__",
+    "**/venv/**",
+    "**/.[!/.]*",
+  ]
   const config = {
     "project-includes": [root],
-    "project-excludes": DEFAULT_EXCLUDES.map((glob) => `${root}/${glob}`),
+    "project-excludes": excludes.map((glob) => `${root}/${glob}`),
     "disable-project-excludes-heuristics": true,
     "search-path": [checkout],
     "site-package-path": [],

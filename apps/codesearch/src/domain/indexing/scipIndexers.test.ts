@@ -8,7 +8,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { availableParallelism, tmpdir } from "node:os"
+import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -19,6 +19,7 @@ import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
+  slotCpuShare,
 } from "./scipIndexers.js"
 
 function fakeSubprocess(
@@ -57,7 +58,7 @@ afterEach(() => {
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
-  it.each<[ScipIndexerId, readonly string[]]>([
+  it.each<[Exclude<ScipIndexerId, "python">, readonly string[]]>([
     ["go", ["scip-go"]],
     ["typescript", ["scip-typescript", "index"]],
     ["java", ["scip-java", "index"]],
@@ -69,7 +70,6 @@ describe("SCIP_INDEXER_ARGV", () => {
     ["php", ["scip-php"]],
     ["debian", ["debian-lsp", "scip", "."]],
   ])("maps %s to its official CLI", (indexerId, expectedArgv) => {
-    if (indexerId === "python") throw new Error("python has its own argv")
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
@@ -102,6 +102,25 @@ describe("SCIP_INDEXER_ARGV", () => {
       debian: "-o",
     })
   })
+})
+
+describe("slotCpuShare", () => {
+  it.each([
+    // A container that sees the 32 CPUs of its host, with a limit of 2.
+    { cpuMax: "200000 100000", cpus: 32, slots: 2, threads: 1 },
+    { cpuMax: "400000 100000", cpus: 32, slots: 2, threads: 2 },
+    // No limit, or no cgroup v2 file: the CPUs that the process sees.
+    { cpuMax: "max 100000", cpus: 8, slots: 2, threads: 4 },
+    { cpuMax: undefined, cpus: 2, slots: 2, threads: 1 },
+    // A limit above the CPUs, and a share below one CPU.
+    { cpuMax: "1600000 100000", cpus: 4, slots: 1, threads: 4 },
+    { cpuMax: "50000 100000", cpus: 4, slots: 2, threads: 1 },
+  ])(
+    "gives $threads threads for cpu.max $cpuMax, $cpus CPUs and $slots slots",
+    ({ cpuMax, cpus, slots, threads }) => {
+      expect(slotCpuShare({ cpuMax, cpus, slots })).toBe(threads)
+    },
+  )
 })
 
 describe("runScipIndexer", () => {
@@ -227,7 +246,6 @@ describe("runScipIndexer", () => {
         string[],
         { cwd: string; env: Record<string, string> },
       ]
-      const threads = Math.max(1, Math.floor(availableParallelism() / 2))
       expect(argv).toEqual([
         "pyrefly",
         "check",
@@ -239,7 +257,7 @@ describe("runScipIndexer", () => {
         "--python-version",
         "3.13",
         "--threads",
-        String(threads),
+        expect.stringMatching(/^[1-9]\d*$/),
         "--output-format",
         "omit-errors",
         "--progress-bar",

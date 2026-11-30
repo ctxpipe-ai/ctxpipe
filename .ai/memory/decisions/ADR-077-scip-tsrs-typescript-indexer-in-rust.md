@@ -171,7 +171,7 @@ The CTO selected our own rewrite. The prior art has few commits and few iteratio
 
 ## Consequences
 
-- codesearch indexes large TypeScript projects without the Node heap limit. In the spike, vscode `src` needed a quarter of the memory and a sixth of the time of scip-typescript. The Node heap logic stays only for scip-python, and for TypeScript projects that contain Svelte.
+- codesearch indexes large TypeScript projects without the Node heap limit. In the spike, vscode `src` needed a quarter of the memory and a sixth of the time of scip-typescript. The Node heap logic stays only for scip-python, and for TypeScript projects that contain Svelte. (pyrefly replaced scip-python, [ADR-078](ADR-078-pyrefly-report-scip-for-python-in-codesearch.md). Then the Node heap logic stays only for TypeScript projects that contain Svelte.)
 - The repository has its second Rust crate. CI gets a `cargo` check family and a crate age check. `indexer-binaries.yaml` builds one more binary for codesearch.
 - The indexer depends on the internals of tsrs. Each upgrade can need changes in `tsrs.rs`, and the snapshot tests and the parity harness show the effect of each upgrade.
 - The output is not identical to scip-typescript. The parity report states each difference and its cause. Consumers that compare hover text between the two indexers see changes.

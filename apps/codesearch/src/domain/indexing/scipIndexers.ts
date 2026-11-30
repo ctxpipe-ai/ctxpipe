@@ -1,5 +1,13 @@
 import { randomUUID } from "node:crypto"
-import { copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { availableParallelism } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
@@ -395,12 +403,12 @@ async function runPythonIndexer(input: {
       indexerId: "python",
       checkoutPath: input.checkoutPath,
       env: input.env,
-      argv: (runDir) =>
+      argv: async (runDir) =>
         preparePyreflyRun({
           checkoutPath: input.checkoutPath,
           shardPath: input.shardPath,
           runDir,
-          threads: pyreflyThreads(),
+          threads: await pyreflyThreads(),
         }),
     })
     await verifyShard("python", input.shardPath)
@@ -415,11 +423,32 @@ async function runPythonIndexer(input: {
  * indexer runs at a time, and `zoekt-index` can use the other slots. In
  * production (two vCPUs, two slots) it is one thread.
  */
-function pyreflyThreads(): number {
-  return Math.max(
-    1,
-    Math.floor(availableParallelism() / getIndexerProcessConcurrency()),
+async function pyreflyThreads(): Promise<number> {
+  const cpuMax = await readFile("/sys/fs/cgroup/cpu.max", "utf8").catch(
+    () => undefined,
   )
+  return slotCpuShare({
+    cpuMax,
+    cpus: availableParallelism(),
+    slots: getIndexerProcessConcurrency(),
+  })
+}
+
+/**
+ * The whole CPUs of one process slot, at least one. A container can see the
+ * CPUs of its host, so the CPU limit of the cgroup (`cpu.max` of cgroup v2:
+ * `<quota> <period>`, or `max <period>` with no limit) counts when it is
+ * lower.
+ */
+export function slotCpuShare(input: {
+  cpuMax: string | undefined
+  cpus: number
+  slots: number
+}): number {
+  const [quota, period] = (input.cpuMax ?? "").trim().split(/\s+/).map(Number)
+  const limit =
+    quota && period && quota > 0 && period > 0 ? quota / period : Infinity
+  return Math.max(1, Math.floor(Math.min(input.cpus, limit) / input.slots))
 }
 
 /**

@@ -246,15 +246,33 @@ describe("pyrefly starts no program that the checkout names", () => {
 })
 
 describe("pyrefly reads no file outside the checkout", () => {
+  const ABSOLUTE_IMPORT =
+    "import outside_mod\n\nVALUE = outside_mod.outside_fn()\n"
   it.each<{ name: string; files: Record<string, string> }>([
     // pyrefly takes the parent folder as the import root.
-    { name: "an __init__.py at the root", files: { "__init__.py": "" } },
+    {
+      name: "an __init__.py at the root",
+      files: { "__init__.py": "", "app/uses.py": ABSOLUTE_IMPORT },
+    },
     {
       name: "a search path out of the checkout in pyrefly.toml",
-      files: { "pyrefly.toml": 'search-path = [".."]\n' },
+      files: {
+        "pyrefly.toml": 'search-path = [".."]\n',
+        "app/uses.py": ABSOLUTE_IMPORT,
+      },
+    },
+    {
+      // With these packages, `...` is the folder above the checkout.
+      name: "a relative import that climbs above the root",
+      files: {
+        "__init__.py": "",
+        "app/__init__.py": "",
+        "app/uses.py":
+          "from ... import outside_mod\n\nVALUE = outside_mod.outside_fn()\n",
+      },
     },
   ])(
-    "does not resolve an import to a module above the checkout: $name",
+    "does not index a module above the checkout: $name",
     { timeout: 60_000 },
     async ({ name, files }) => {
       const checkoutPath = await checkout(name.replaceAll(/\W+/g, "-"))
@@ -262,11 +280,7 @@ describe("pyrefly reads no file outside the checkout", () => {
         "outside_mod.py":
           '"""OUTSIDE_DOC of a module of another checkout."""\n\ndef outside_fn() -> int:\n    """OUTSIDE_FN_DOC"""\n    return 1\n',
       })
-      await writeFiles(checkoutPath, {
-        ...files,
-        "app/uses.py":
-          "import outside_mod\n\nVALUE = outside_mod.outside_fn()\n",
-      })
+      await writeFiles(checkoutPath, files)
 
       expect(await plainRun(checkoutPath)).toContain("OUTSIDE_FN_DOC")
 
