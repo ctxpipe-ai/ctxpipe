@@ -949,7 +949,7 @@ it("resolves search refs with the shared file resolver and refuses unknown scope
   })
 })
 
-it("takes a repository by its name alone when one repository that the Workspace links has that name", async () => {
+it("resolves a Workspace for each code search, and takes a repository by its name alone among the links of that Workspace", async () => {
   requests = []
   server.use(
     http.post("http://codesearch.test/search", async ({ request }) => {
@@ -978,10 +978,11 @@ it("takes a repository by its name alone when one repository that the Workspace 
     mode: "literal",
     excludeRepositories: [],
   }
+  // With no workspace and one Workspace in the org, the call uses it.
   for (const name of ["alpha", "Alpha"]) {
     const result = await callTool({
       name: "search_code",
-      arguments: { ...args, workspace: "payments", repositories: [name] },
+      arguments: { ...args, repositories: [name] },
     })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toMatchObject({
@@ -993,19 +994,7 @@ it("takes a repository by its name alone when one repository that the Workspace 
     expect(requests.at(-1)).toMatchObject({ RepoIDs: [zoektRepoId] })
   }
 
-  // With no Workspace, a name alone names no repository: there is no
-  // org-level resolution.
-  const orgLevel = await callTool({
-    name: "search_code",
-    arguments: { ...args, repositories: ["alpha"] },
-  })
-  expect(orgLevel._meta?.["ai.ctxpipe/error"]).toMatchObject({
-    code: "repository_not_found",
-  })
-
-  // Another Workspace links other/alpha: the name still resolves among the
-  // links of the payments Workspace. A Workspace that links both gives
-  // ambiguous_repository; the call does not guess.
+  // Another Workspace links other/alpha, and a third links both.
   const otherId = generateObjectId("ws")
   const bothId = generateObjectId("ws")
   await withOrgDbContext(seed.orgId, async (db) => {
@@ -1035,6 +1024,28 @@ it("takes a repository by its name alone when one repository that the Workspace 
     ])
   })
   try {
+    // With no workspace and more than one Workspace, the call fails and
+    // names the valid slugs: there is no org-level search.
+    for (const name of ["search_code", "find_symbol"]) {
+      const result = await callTool({
+        name,
+        arguments:
+          name === "search_code"
+            ? args
+            : {
+                org: seed.orgSlug,
+                symbol: "charge",
+                relation: "definition",
+                excludeRepositories: [],
+              },
+      })
+      expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
+        code: "invalid_argument",
+        message: expect.stringMatching(/both.*other.*payments/),
+      })
+    }
+    // A Workspace limits the search to its links: the name alone resolves
+    // to example/alpha in payments, and other searches only other/alpha.
     const inWorkspace = await callTool({
       name: "search_code",
       arguments: { ...args, workspace: "payments", repositories: ["alpha"] },
@@ -1045,6 +1056,18 @@ it("takes a repository by its name alone when one repository that the Workspace 
         { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
       ],
     })
+    requests = []
+    const other = await callTool({
+      name: "search_code",
+      arguments: { ...args, workspace: "other" },
+    })
+    expect(other.structuredContent).toMatchObject({
+      files: [],
+      skipped: [{ repository: "other/alpha", reason: "not_indexed" }],
+    })
+    expect(requests).toEqual([])
+    // A Workspace that links both gives ambiguous_repository; the call does
+    // not guess.
     for (const name of ["repositories", "excludeRepositories"]) {
       const result = await callTool({
         name: "search_code",

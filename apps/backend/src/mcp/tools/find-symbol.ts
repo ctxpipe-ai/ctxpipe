@@ -1,9 +1,8 @@
 import { z } from "zod"
 
 import {
-  loadOrgRepositoryHandles,
   loadWorkspaceHandles,
-  resolveCallWorkspace,
+  resolveCallWorkspaceOrOnly,
 } from "../framework/call-workspace.js"
 import { decodeCursor } from "../framework/cursor.js"
 import {
@@ -36,7 +35,7 @@ export const findSymbolTool = defineMcpReadTool({
     workspace: workspaceArgument
       .optional()
       .describe(
-        "Workspace slug from list_workspaces. Limits the lookup to the repositories this Workspace links. Omit it to use all linked repositories of the org.",
+        "Workspace slug from list_workspaces. The lookup covers only the repositories that this Workspace links. Omit it when the org has only one Workspace.",
       ),
     repositories: z
       .array(z.string().min(1).max(512))
@@ -120,18 +119,16 @@ export const findSymbolTool = defineMcpReadTool({
         `Unknown language "${input.language?.slice(0, 64)}". Use one of: ${LANGUAGE_KEYS.join(", ")}.`,
       )
     }
-    const workspace = input.workspace
-      ? await resolveCallWorkspace(org, input.workspace)
-      : undefined
+    // Each call has a Workspace. With no workspace, it is the only Workspace
+    // of the org.
+    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     // A ref from search_code names the file and, without `repositories`, the
     // repository too.
     let filePath = input.filePath
     let repositories = input.repositories
     if (filePath) {
       // A name alone resolves only among the links of the Workspace.
-      const { handles, linked } = workspace
-        ? await loadWorkspaceHandles(org, workspace.id)
-        : { handles: await loadOrgRepositoryHandles(org), linked: undefined }
+      const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
       const ref = parseRef(filePath, handles, linked)
       filePath = ref.path
       if (ref.kind === "file" && !repositories?.length) {
@@ -141,12 +138,12 @@ export const findSymbolTool = defineMcpReadTool({
     const scope = await resolveCodeScope(org, {
       repositories,
       excludeRepositories: input.excludeRepositories,
-      workspaceId: workspace?.id,
+      workspaceId: workspace.id,
     })
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
-      workspaceId: workspace?.id ?? null,
+      workspaceId: workspace.id,
       scope: JSON.stringify(["find_symbol", parameters]),
       sha: JSON.stringify(scope.repositories.map((r) => [r.handle, r.sha])),
     }

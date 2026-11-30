@@ -1,7 +1,7 @@
 import { z } from "zod"
 
 import { truncateText } from "../framework/budget.js"
-import { resolveCallWorkspace } from "../framework/call-workspace.js"
+import { resolveCallWorkspaceOrOnly } from "../framework/call-workspace.js"
 import { decodeCursor } from "../framework/cursor.js"
 import { languageOfPath } from "../framework/languages.js"
 import {
@@ -60,7 +60,7 @@ export const searchCodeTool = defineMcpReadTool({
     workspace: workspaceArgument
       .optional()
       .describe(
-        "Workspace slug from list_workspaces. Limits the search to the repositories this Workspace links. Omit it to search all linked repositories of the org.",
+        "Workspace slug from list_workspaces. The search covers only the repositories that this Workspace links. Omit it when the org has only one Workspace.",
       ),
     repositories: z
       .array(z.string().min(1).max(512))
@@ -150,17 +150,17 @@ export const searchCodeTool = defineMcpReadTool({
         "Structural search requires language.",
       )
     }
-    const workspace = input.workspace
-      ? await resolveCallWorkspace(org, input.workspace)
-      : undefined
+    // Each call has a Workspace. With no workspace, it is the only Workspace
+    // of the org.
+    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     const scope = await resolveCodeScope(org, {
       ...input,
-      workspaceId: workspace?.id,
+      workspaceId: workspace.id,
     })
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
-      workspaceId: workspace?.id ?? null,
+      workspaceId: workspace.id,
       scope: JSON.stringify(["search_code", parameters]),
       sha: JSON.stringify(scope.repositories.map((r) => [r.handle, r.sha])),
     }

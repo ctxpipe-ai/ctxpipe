@@ -102,38 +102,33 @@ function transportFor(budget: Budget): Required<CodesearchHttpOptions> {
 }
 
 /**
- * Org + optional Workspace + repository handles → the repositories to search
- * (ADR-051 §4, §7). Repositories resolve at org level, so a repository that
- * several Workspaces link occurs once. Exclusion runs before any request. A
+ * Org + Workspace + repository handles → the repositories to search
+ * (ADR-051 §4, §7). The scope is only the repositories that the Workspace
+ * links: there is no org-level read. Handles are unique in the org, so a ref
+ * is valid in each Workspace that links its repository. Exclusion runs
+ * before any request. A
  * linked repository with no published checkout, or with a checkout that has
  * no commit SHA, is `not_indexed`.
  */
 export async function resolveCodeScope(
   org: CallOrg,
   input: {
-    workspaceId?: string
+    workspaceId: string
     repositories?: readonly string[]
     excludeRepositories: readonly string[]
   },
 ): Promise<CodeScope> {
   const handles = RepositoryHandles.from(await listOrgRepositoryUrls(org))
-  const inWorkspace = input.workspaceId
-    ? new Set(
-        RepositoryHandles.from(
-          await listOrgRepositoryUrls(org, input.workspaceId),
-        )
-          .list()
-          .map((repository) => handles.resolve(repository.url).handle),
-      )
-    : null
-  const exclusion = handles.exclusion(
-    input.excludeRepositories,
-    inWorkspace ?? undefined,
+  const inWorkspace = new Set(
+    RepositoryHandles.from(await listOrgRepositoryUrls(org, input.workspaceId))
+      .list()
+      .map((repository) => handles.resolve(repository.url).handle),
   )
+  const exclusion = handles.exclusion(input.excludeRepositories, inWorkspace)
   const wanted = input.repositories?.length
     ? input.repositories.map((name) => {
-        const { handle } = handles.resolve(name, inWorkspace ?? undefined)
-        if (inWorkspace && !inWorkspace.has(handle)) {
+        const { handle } = handles.resolve(name, inWorkspace)
+        if (!inWorkspace.has(handle)) {
           throw new McpToolError(
             "repository_not_found",
             `The Workspace does not link "${name}". Call list_workspaces with the workspace to see its repositories.`,
@@ -144,7 +139,7 @@ export async function resolveCodeScope(
     : handles
         .list()
         .map((repository) => repository.handle)
-        .filter((handle) => !inWorkspace || inWorkspace.has(handle))
+        .filter((handle) => inWorkspace.has(handle))
   const excludedHandles = new Set(exclusion.excluded)
   const inScope = [...new Set(wanted)].sort()
 
@@ -258,8 +253,9 @@ type CodeFileMatches = {
  * and `limit` counts files. `literal` and `regex` send the text as one
  * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob`
  * adds a `file:` atom and `caseSensitive` a `case:` atom. A rejected query
- * is `invalid_argument`, with no literal retry. A failed request is a retryable `internal` error: Zoekt answers for
- * all repositories at once, so no single repository is at fault.
+ * is `invalid_argument`, with no literal retry. A failed request is a
+ * retryable `internal` error: Zoekt answers for all repositories at once,
+ * so no single repository is at fault.
  */
 export async function searchCodeText(
   org: CallOrg,

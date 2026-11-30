@@ -282,9 +282,12 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
     await closeDb()
   })
 
-  it("searches a repository that two Workspaces link once, and skips an unindexed repository", async () => {
+  it("searches the repositories of one Workspace once each, and skips an unindexed repository", async () => {
     server.use(...codesearch({}))
-    const scope = await resolveCodeScope(org, { excludeRepositories: [] })
+    const scope = await resolveCodeScope(org, {
+      workspaceId: paymentsId,
+      excludeRepositories: [],
+    })
     const handles = scope.repositories.map((repository) => repository.handle)
     expect(handles.filter((handle) => handle === name("alpha"))).toHaveLength(1)
     expect(scope.skipped).toEqual([
@@ -336,6 +339,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
     ]) {
       captured = []
       const scope = await resolveCodeScope(org, {
+        workspaceId: paymentsId,
         excludeRepositories: [exclude],
       })
       expect(scope.excluded).toEqual([name("beta")])
@@ -383,14 +387,18 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
       }),
     ).rejects.toMatchObject({ code: "repository_not_found" })
     const named = await resolveCodeScope(org, {
-      repositories: [name("beta"), name("gamma")],
+      workspaceId: paymentsId,
+      repositories: [name("alpha"), name("beta")],
       excludeRepositories: [name("beta")],
     })
     expect(named.repositories.map((repository) => repository.handle)).toEqual([
-      name("gamma"),
+      name("alpha"),
     ])
     await expect(
-      resolveCodeScope(org, { excludeRepositories: ["not a handle"] }),
+      resolveCodeScope(org, {
+        workspaceId: paymentsId,
+        excludeRepositories: ["not a handle"],
+      }),
     ).rejects.toBeInstanceOf(McpToolError)
   })
 
@@ -530,6 +538,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
 
   it("states the served branch and SHA of each repository", async () => {
     const scope = await resolveCodeScope(org, {
+      workspaceId: paymentsId,
       repositories: [name("alpha")],
       excludeRepositories: [],
     })
@@ -555,6 +564,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
     )
     try {
       const scope = await resolveCodeScope(org, {
+        workspaceId: paymentsId,
         repositories: [name("beta")],
         excludeRepositories: [],
       })
@@ -670,6 +680,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
       }),
     )
     const scope = await resolveCodeScope(org, {
+      workspaceId: paymentsId,
       repositories: [name("alpha")],
       excludeRepositories: [],
     })
@@ -696,6 +707,7 @@ describe("org-level code search (Postgres + msw codesearch)", () => {
   it("keeps nextOffset and gives truncated only when more matches exist", async () => {
     server.use(...codesearch({ results: 3 }))
     const scope = await resolveCodeScope(org, {
+      workspaceId: paymentsId,
       repositories: [name("alpha")],
       excludeRepositories: [],
     })
