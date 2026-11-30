@@ -14,22 +14,14 @@
  */
 
 /**
- * The shape of each check result of the `ctxpipe` CLI (ADR-076, decision 2).
- * The target checks give only `pass`, `fail` and `skip`, with `fix.say`. The
- * other statuses and fix fields are for the planned `ctxpipe aws` checks of
- * the deployment needs (CTX-1814), which use the same shape.
+ * The result of each target check, in the shape of the check results of the
+ * `ctxpipe` CLI (ADR-076, decision 2).
  */
 export type CheckResult = {
   id: string
-  status: "pass" | "fail" | "needs_person" | "warn" | "skip"
+  status: "pass" | "fail" | "skip"
   detail: string
-  fix?: {
-    command?: string
-    url?: string
-    say?: string
-    wait?: string
-    byDeploy?: boolean
-  }
+  fix?: { say: string }
 }
 
 export type TargetCheckOptions = {
