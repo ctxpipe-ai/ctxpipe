@@ -98,10 +98,10 @@ export const xml = (body: string, status = 200) =>
     headers: { "content-type": "text/xml" },
   })
 
-export const queryError = (code: string, message: string, status = 400) =>
+export const queryError = (code: string, message: string) =>
   xml(
     `<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>${message}</Message></Error><RequestId>1</RequestId></ErrorResponse>`,
-    status,
+    400,
   )
 
 export const jsonError = (error: AwsError, contentType: string) =>

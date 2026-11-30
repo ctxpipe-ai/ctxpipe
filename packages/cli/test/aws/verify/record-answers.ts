@@ -2,13 +2,14 @@
  * Records the AWS answers that `ctxpipe aws verify` reads from a live stack,
  * for the msw fake of the verify tests (`recorded.json` beside this file).
  * It runs verify itself: msw lets each request through to AWS and keeps the
- * answer of each regional AWS API (not the SSO portal, whose answer holds
- * credentials). It writes the answers in their wire format, with these
- * values replaced: each account id, each IPv4 address, the role and the
- * session name of the caller (the sign-in of a person), each hosted zone id, the domain of the stack, its zone and its
- * first label, the admin address and the stack name. It stops when an answer
- * holds a secret value or credentials. It makes read calls only (those of
- * verify).
+ * answer of each AWS service that verify calls (not the SSO portal or the
+ * SSO token service, whose answers hold credentials). It writes the answers
+ * in their wire format, with these values replaced: each account id, each
+ * access key id, each IPv4 address, the role and the session name or the
+ * user of the caller (the sign-in of a person), each hosted zone id, the
+ * domain of the stack, its zone and its first label, the admin address and
+ * the stack name. It stops when a request or an answer holds a secret value
+ * or credentials. It makes read calls only (those of verify).
  *
  * Usage (from the repository root, with a valid AWS session):
  *   pnpm --filter @ctxpipe/aws-cdk-self-host exec tsx \
@@ -27,20 +28,7 @@ import { fileURLToPath } from "node:url"
 import { setupServer } from "msw/node"
 
 import { runVerify } from "../../../src/aws/verify/index.js"
-import { awsCall } from "./fake-aws.js"
-
-/** One recorded AWS answer. */
-export interface RecordedAnswer {
-  /** The service and the operation, for example `ecs:DescribeServices`. */
-  call: string
-  /** The body of the request (query parameters or JSON), with the values replaced. */
-  request: string
-  status: number
-  contentType: string
-  /** The error type of a JSON or REST error answer. */
-  errorType?: string
-  body: string
-}
+import { type Recorded, awsCall } from "./fake-aws.js"
 
 /** The values that the tests use instead of the values of the live stack. */
 const FAKE = {
@@ -90,6 +78,9 @@ async function main(): Promise<void> {
         /assumed-role\/[^/<"\s]+\/[^<"\s]+/g,
         "assumed-role/Admin/person",
       )
+      .replaceAll(/:user\/[^<"\s]+/g, ":user/person")
+      // An access key id also holds the account id.
+      .replaceAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "AKIAIOSFODNN7EXAMPLE")
       // A Route 53 hosted zone id.
       .replaceAll(/\bZ[0-9A-Z]{12,31}\b/g, "Z0FAKEZONE")
       .replaceAll(
@@ -113,15 +104,16 @@ async function main(): Promise<void> {
       .replaceAll(label, "ctxpipe")
 
   const bodies = new Map<string, Promise<string>>()
-  const answers: Promise<RecordedAnswer | undefined>[] = []
+  const answers: Promise<Recorded>[] = []
   const server = setupServer()
   server.events.on("request:start", ({ request, requestId }) => {
     bodies.set(requestId, request.clone().text())
   })
   server.events.on("response:bypass", ({ request, requestId, response }) => {
-    // The regional API of a service, for example ecs.us-east-1.amazonaws.com.
+    // The regional API of a service that verify calls, for example
+    // ecs.us-east-1.amazonaws.com.
     if (
-      !/^[a-z0-9-]+\.[a-z0-9-]+\.amazonaws\.com$/.test(
+      !/^(?:sts|cloudformation|ecs|autoscaling|servicediscovery|ssm|email)\.[a-z0-9-]+\.amazonaws\.com$/.test(
         new URL(request.url).hostname,
       )
     )
@@ -130,14 +122,16 @@ async function main(): Promise<void> {
     answers.push(
       (async () => {
         const body = await copy.text()
+        const sent = (await bodies.get(requestId)) ?? ""
         if (
-          /SecretString|SecretBinary|SecretAccessKey|SessionToken/i.test(body)
+          /SecretString|SecretBinary|SecretAccessKey|SessionToken|accessToken|refreshToken|clientSecret|idToken/i.test(
+            `${sent}\n${body}`,
+          )
         )
           throw new Error(
-            `The answer of ${request.url} holds a secret value; nothing is written.`,
+            `The call ${request.url} holds a secret value; nothing is written.`,
           )
         const errorType = copy.headers.get("x-amzn-errortype") ?? undefined
-        const sent = (await bodies.get(requestId)) ?? ""
         return {
           call: sanitize(awsCall(request, sent)),
           request: sanitize(sent),
@@ -159,9 +153,7 @@ async function main(): Promise<void> {
   } finally {
     server.close()
   }
-  const recorded = (await Promise.all(answers)).filter(
-    (answer): answer is RecordedAnswer => answer !== undefined,
-  )
+  const recorded = await Promise.all(answers)
   const name = process.argv.includes("--out") ? flag("--out") : "recorded.json"
   if (!/^[\w.-]+\.json$/.test(name)) throw new Error("--out takes a file name")
   const out = join(dirname(fileURLToPath(import.meta.url)), name)

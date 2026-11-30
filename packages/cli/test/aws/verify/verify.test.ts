@@ -325,6 +325,22 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     expect(result.detail).toMatch(/has 2 deployments/)
   })
 
+  it("fails while the one deployment of a service is still rolling out", async () => {
+    // Hand-written: each live deployment was COMPLETED.
+    edit(world, "ecs:DescribeServices", (a) =>
+      editJson(a, (body) => {
+        const service = (
+          body.services as { deployments: { rolloutState: string }[] }[]
+        )[0]
+        if (service?.deployments[0])
+          service.deployments[0].rolloutState = "IN_PROGRESS"
+      }),
+    )
+    const result = await check("ecs.services")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toMatch(/BackendService\S* has a rollout IN_PROGRESS/)
+  })
+
   it("fails a denied read call, with no next steps", async () => {
     // Hand-written: the live session could read.
     edit(world, "ecs:DescribeServices", () =>

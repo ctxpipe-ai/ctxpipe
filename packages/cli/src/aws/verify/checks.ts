@@ -175,12 +175,18 @@ export async function checkServices(
       const name = service.serviceName ?? "?"
       const running = service.runningCount ?? 0
       const desired = service.desiredCount ?? 0
-      const rollouts = service.deployments?.length ?? 0
+      const deployments = service.deployments ?? []
+      // The rollout state of the one deployment, when it is not COMPLETED.
+      const rolling =
+        deployments.length === 1 && deployments[0]?.rolloutState !== "COMPLETED"
+          ? (deployments[0]?.rolloutState ?? "of no state")
+          : undefined
       counts.push(`${name} ${running}/${desired}`)
-      if (running !== desired || rollouts > 1)
-        notReady.push(
-          `${name} runs ${running} of ${desired} tasks${rollouts > 1 ? ` and has ${rollouts} deployments` : ""}`,
-        )
+      if (running !== desired)
+        notReady.push(`${name} runs ${running} of ${desired} tasks`)
+      if (deployments.length > 1)
+        notReady.push(`${name} has ${deployments.length} deployments`)
+      if (rolling) notReady.push(`${name} has a rollout ${rolling}`)
     }
   }
   if (notReady.length === 0)

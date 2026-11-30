@@ -36,8 +36,11 @@ export interface Answer {
   body: string
 }
 
-interface Recorded extends Answer {
+/** One recorded AWS answer (record-answers.ts). */
+export interface Recorded extends Answer {
+  /** The service and the operation, for example `ecs:DescribeServices`. */
   call: string
+  /** The body of the request (query parameters or JSON), with the values replaced. */
   request: string
 }
 
