@@ -30,7 +30,7 @@ These fixtures of 0.6.2 need features that the indexer does not have yet. The ti
 | `syntax/src/surrogates.ts` | documentation, prototype assignments | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 | `syntax/src/overload.d.ts` | documentation | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
 | `syntax/src/inheritance.ts`, `conflicting-const-interface.ts`, `symbol-kinds.ts` | relationships | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
-| `multi-project` without its `.svelte` files | documentation (`showDocs`), a `bin/yarn` for `--yarn-workspaces`, and the `node_modules/@example` links of `yarn install` | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) |
+| `multi-project` without its `.svelte` files | documentation (`showDocs`); a `bin/yarn` that writes what `yarn --json workspaces list` writes for `--yarn-workspaces`; the links `node_modules/@example/a` and `node_modules/@example/b` (to `packages/a` and `packages/b`) that `yarn install` makes | [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830) part 2 (after CTX-1830 part 1 and CTX-1831) |
 
 `svelte` is not here: the indexer does not index Svelte (ADR-077 decision 6, known difference 7).
 
