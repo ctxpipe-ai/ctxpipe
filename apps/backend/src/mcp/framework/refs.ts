@@ -46,14 +46,9 @@ export function checkRepositoryPath(path: string, ref: string): string {
  * The part before the first `:` names a repository only when `resolve`
  * finds it, so `owner/name`, `host/owner/name`, and another letter case all
  * work. A handle has no `:`. A prefix that names no linked repository makes
- * the whole ref a unit path. With `linked` (the handles that one Workspace
- * links), a prefix is a repository only when it is in that set (ADR-051 §4).
+ * the whole ref a unit path.
  */
-export function parseRef(
-  ref: string,
-  handles: RepositoryHandles,
-  linked?: ReadonlySet<string>,
-): ParsedRef {
+export function parseRef(ref: string, handles: RepositoryHandles): ParsedRef {
   const colon = ref.indexOf(":")
   if (colon > 0) {
     let repository: HandledRepository | null = null
@@ -63,7 +58,7 @@ export function parseRef(
       if (!(error instanceof McpToolError)) throw error
       if (error.code !== "repository_not_found") throw error
     }
-    if (repository && (!linked || linked.has(repository.handle))) {
+    if (repository) {
       return {
         kind: "file",
         handle: repository.handle,
