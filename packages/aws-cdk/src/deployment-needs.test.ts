@@ -1,0 +1,308 @@
+import * as cdk from "aws-cdk-lib"
+import { Template } from "aws-cdk-lib/assertions"
+import * as ec2 from "aws-cdk-lib/aws-ec2"
+import * as cxapi from "aws-cdk-lib/cx-api"
+import { describe, expect, it } from "vitest"
+
+import { CtxPipe } from "./ctxpipe"
+import { deploymentNeeds } from "./deployment-needs"
+import type { CtxPipeProps, CtxPipeSize } from "./types"
+
+// The vCPUs of the instance types that the sizes use, from the EC2 docs.
+const VCPUS: Record<string, number> = {
+  "t4g.medium": 2,
+  "t4g.large": 2,
+  "t4g.xlarge": 4,
+  "r7g.large": 2,
+  "r7g.xlarge": 4,
+}
+
+function synth(props: CtxPipeProps, region: string) {
+  const app = new cdk.App()
+  const stack = new cdk.Stack(app, "TestStack", {
+    env: { account: "123456789012", region },
+  })
+  new CtxPipe(stack, "CtxPipe", props)
+  const template = Template.fromStack(stack)
+  const assembly = app.synth()
+  const bootstrapVersions = assembly.artifacts.flatMap((artifact) =>
+    artifact instanceof cxapi.CloudFormationStackArtifact ||
+    artifact instanceof cxapi.AssetManifestArtifact
+      ? [artifact.requiresBootstrapStackVersion ?? 0]
+      : [],
+  )
+  return { template, bootstrapVersions }
+}
+
+function backendEnvironment(template: Template): Record<string, string> {
+  for (const resource of Object.values(
+    template.findResources("AWS::ECS::TaskDefinition"),
+  )) {
+    const containers = resource.Properties.ContainerDefinitions as Array<{
+      Name: string
+      Environment?: Array<{ Name: string; Value: string }>
+    }>
+    const backend = containers.find((container) => container.Name === "backend")
+    if (backend)
+      return Object.fromEntries(
+        (backend.Environment ?? []).map(({ Name, Value }) => [Name, Value]),
+      )
+  }
+  throw new Error("backend task definition not found")
+}
+
+/** The peak Fargate vCPUs of the template: each service at its maximum percent, and the migrate task. */
+function peakFargateVcpus(template: Template): number {
+  const tasks = template.findResources("AWS::ECS::TaskDefinition")
+  const taskVcpus = (logicalId: string) =>
+    Number(tasks[logicalId]?.Properties.Cpu) / 1024
+  let peak = 0
+  for (const service of Object.values(
+    template.findResources("AWS::ECS::Service"),
+  )) {
+    const properties = service.Properties as {
+      TaskDefinition: { Ref: string }
+      DesiredCount: number
+      DeploymentConfiguration?: { MaximumPercent?: number }
+    }
+    const maximumPercent =
+      properties.DeploymentConfiguration?.MaximumPercent ?? 200
+    peak +=
+      (taskVcpus(properties.TaskDefinition.Ref) *
+        properties.DesiredCount *
+        maximumPercent) /
+      100
+  }
+  const migrate = Object.entries(tasks).find(([, task]) =>
+    (task.Properties.ContainerDefinitions as Array<{ Name: string }>).some(
+      (container) => container.Name === "migrate",
+    ),
+  )
+  if (!migrate) throw new Error("migrate task definition not found")
+  return peak + taskVcpus(migrate[0])
+}
+
+function launchTemplateInstanceTypes(template: Template): string[] {
+  return Object.values(template.findResources("AWS::EC2::LaunchTemplate")).map(
+    (resource) => resource.Properties.LaunchTemplateData.InstanceType as string,
+  )
+}
+
+const domain = {
+  domainName: "app.example.com",
+  hostedZoneId: "Z0123456789ABCDEF",
+}
+
+describe("deploymentNeeds", () => {
+  it.each<CtxPipeSize>(["small", "medium", "large"])(
+    "matches the synthesized template of size %s",
+    (size) => {
+      const props: CtxPipeProps = {
+        size,
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+      }
+      const { template, bootstrapVersions } = synth(props, "us-east-1")
+      const needs = deploymentNeeds(props, {
+        region: "us-east-1",
+        hostedZoneName: "example.com.",
+      })
+
+      const environment = backendEnvironment(template)
+      expect(needs.models).toMatchObject({
+        provider: environment.MODEL_PROVIDER,
+        region: environment.MODEL_BEDROCK_AWS_REGION,
+        fast: environment.MODEL_FAST_NAME,
+        medium: environment.MODEL_MEDIUM_NAME,
+        high: environment.MODEL_HIGH_NAME,
+        embedding: environment.MODEL_EMBEDDING_NAME,
+      })
+      // The construct sets no image model: the backend default applies.
+      expect(environment.MODEL_VISION_NAME).toBeUndefined()
+      expect(needs.models.vision).toBe("us.amazon.nova-2-lite-v1:0")
+
+      const [cluster] = Object.values(
+        template.findResources("AWS::RDS::DBCluster"),
+      )
+      expect(needs.auroraPostgresVersion).toBe(
+        cluster?.Properties.EngineVersion,
+      )
+      expect(needs.cdkBootstrapVersion).toBe(Math.max(...bootstrapVersions))
+
+      const quota = (code: string) =>
+        needs.quotas.find((need) => need.quotaCode === code)?.need
+      expect(quota("L-3032A538")).toBe(peakFargateVcpus(template))
+      expect(quota("L-1216C47A")).toBe(
+        launchTemplateInstanceTypes(template).reduce(
+          (sum, type) => sum + (VCPUS[type] ?? Number.NaN),
+          0,
+        ),
+      )
+      expect(quota("L-F678F1CE")).toBe(
+        Object.keys(template.findResources("AWS::EC2::VPC")).length,
+      )
+      expect(quota("L-0263D0A3")).toBe(
+        Object.keys(template.findResources("AWS::EC2::EIP")).length,
+      )
+
+      // The template takes the zone name from a lookup at deploy time; the
+      // sender is the fixed local part on that name.
+      expect(JSON.stringify(template.toJSON())).toContain('"ctxpipe-noreply@",')
+      expect(needs.ses).toEqual({
+        senderDomain: "example.com",
+        senderAddress: "ctxpipe-noreply@example.com",
+      })
+
+      const { total, ...items } = needs.monthlyCostUsd
+      expect(total).toBe(Object.values(items).reduce((a, b) => a + b, 0))
+    },
+  )
+
+  const decisionModel = {
+    provider: "openrouter" as const,
+    apiKey: cdk.SecretValue.unsafePlainText("unused"),
+  }
+
+  it("gives the models that a new account can call when the props set none", () => {
+    const needs = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        decisionModel,
+      },
+      { region: "eu-central-1", hostedZoneName: "example.com" },
+    )
+
+    expect(needs.models.bedrockModelIds).toEqual([
+      "openai.gpt-oss-120b-1:0",
+      "eu.cohere.embed-v4:0",
+      "eu.amazon.nova-2-lite-v1:0",
+    ])
+  })
+
+  it("adds the Titan plane model outside the US and the EU", () => {
+    const needs = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        decisionModel,
+      },
+      { region: "ap-southeast-2", hostedZoneName: "example.com" },
+    )
+
+    expect(needs.models.bedrockModelIds).toEqual([
+      "openai.gpt-oss-120b-1:0",
+      "cohere.embed-v4:0",
+      "apac.openai.gpt-6.1-terra",
+      "amazon.titan-embed-text-v2:0",
+    ])
+  })
+
+  it("gives each model id once, without the options of a tier", () => {
+    const needs = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: {
+          kind: "bedrock",
+          models: {
+            fast: "openai.gpt-oss-120b-1:0?reasoning.effort=low",
+            medium: "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
+            high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
+          },
+        },
+      },
+      { region: "us-east-1", hostedZoneName: "example.com" },
+    )
+
+    // No decision model: the plane does not run, so its models are not called.
+    expect(needs.models.bedrockModelIds).toEqual([
+      "openai.gpt-oss-120b-1:0",
+      "us.cohere.embed-v4:0",
+    ])
+  })
+
+  it("counts no sandbox host when it is off", () => {
+    const props = (enabled: boolean): CtxPipeProps => ({
+      customDomain: domain,
+      modelProvider: { kind: "bedrock" },
+      sandboxHost: { enabled },
+    })
+    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const on = deploymentNeeds(props(true), target)
+    const off = deploymentNeeds(props(false), target)
+    const ec2 = (needs: typeof on) =>
+      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
+
+    expect(off.monthlyCostUsd.sandboxHost).toBe(0)
+    expect(off.monthlyCostUsd.total).toBe(
+      on.monthlyCostUsd.total - on.monthlyCostUsd.sandboxHost,
+    )
+    expect(ec2(off)).toBe((ec2(on) ?? 0) - 2)
+  })
+
+  it("prices the sandbox host that the props set", () => {
+    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const base = deploymentNeeds(
+      { customDomain: domain, modelProvider: { kind: "bedrock" } },
+      target,
+    )
+    const bigger = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        sandboxHost: {
+          instanceType: new ec2.InstanceType("t4g.xlarge"),
+          dockerVolumeSizeGiB: 500,
+        },
+      },
+      target,
+    )
+
+    // t4g.xlarge is $0.1344 an hour; the volumes are 500 + 16 GiB of gp3.
+    expect(bigger.monthlyCostUsd.sandboxHost).toBe(
+      Math.round(0.1344 * 730 + 516 * 0.08),
+    )
+    expect(bigger.monthlyCostUsd.sandboxHost).toBeGreaterThan(
+      base.monthlyCostUsd.sandboxHost,
+    )
+    // m7g.medium has 1 vCPU; the t4g.medium of `small` has 2.
+    const ec2Need = (needs: typeof base) =>
+      needs.quotas.find((quota) => quota.quotaCode === "L-1216C47A")?.need
+    const oneVcpu = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: { kind: "bedrock" },
+        sandboxHost: { instanceType: new ec2.InstanceType("m7g.medium") },
+      },
+      target,
+    )
+    expect(ec2Need(oneVcpu)).toBe((ec2Need(base) ?? 0) - 1)
+    expect(() =>
+      deploymentNeeds(
+        {
+          customDomain: domain,
+          modelProvider: { kind: "bedrock" },
+          sandboxHost: { instanceType: new ec2.InstanceType("x2gd.xlarge") },
+        },
+        target,
+      ),
+    ).toThrow(/no price for x2gd\.xlarge/)
+  })
+
+  it("calls no Bedrock model with an OpenAI-compatible provider", () => {
+    const needs = deploymentNeeds(
+      {
+        customDomain: domain,
+        modelProvider: {
+          baseUrl: "https://openrouter.ai/api/v1",
+          apiKey: cdk.SecretValue.unsafePlainText("unused"),
+          models: { fast: "openai/gpt-6-luna" },
+        },
+      },
+      { region: "us-east-1", hostedZoneName: "example.com" },
+    )
+
+    expect(needs.models.bedrockModelIds).toEqual([])
+    expect(needs.models.vision).toBeUndefined()
+  })
+})

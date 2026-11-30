@@ -28,12 +28,52 @@ export const JEV_PROVIDER = "typesafe"
  * for a Region outside these geographies. A geographic profile can process
  * a request in another Region of the same geography only.
  */
-export function bedrockGeography(region: string): string | undefined {
+function bedrockGeography(region: string): string | undefined {
   if (region.startsWith("us-gov-")) return "us-gov"
   if (region.startsWith("us-")) return "us"
   if (region.startsWith("eu-")) return "eu"
   if (region.startsWith("ap-")) return "apac"
   return undefined
+}
+
+/**
+ * The geography of `region` whose inference profiles serve Cohere Embed v4
+ * and Amazon Nova 2 Lite (`us`, `eu`), or undefined. A profile of a
+ * geography can process a request in another Region of the same geography.
+ */
+export function bedrockProfileGeography(
+  region: string,
+): "us" | "eu" | undefined {
+  const geography = bedrockGeography(region)
+  return geography === "us" || geography === "eu" ? geography : undefined
+}
+
+/**
+ * The Bedrock embedding model of the knowledge plane in `region`: Cohere
+ * Embed v4 through the profile of the geography, else Titan Text Embeddings
+ * V2 in the Region. Bedrock has no other geographic profile of Cohere Embed
+ * v4, and its global profile can process the text in any commercial Region.
+ */
+export function bedrockPlaneEmbeddingModel(region: string): string {
+  const geography = bedrockProfileGeography(region)
+  return geography
+    ? `${geography}.cohere.embed-v4:0`
+    : "amazon.titan-embed-text-v2:0"
+}
+
+/**
+ * The default Bedrock vision model of the knowledge plane in `region`, when
+ * `MODEL_VISION_NAME` is not set. It is Amazon Nova 2 Lite through the
+ * profile of the geography, because a new AWS account can call it (CTX-1746;
+ * GPT-6.1 Terra answers 403 there). In another geography, it is GPT-6.1 Terra
+ * through the geographic profile of the Region, and outside these
+ * geographies the model id of the Region. It is never a global profile.
+ */
+export function bedrockVisionModel(region: string): string {
+  const novaGeography = bedrockProfileGeography(region)
+  if (novaGeography) return `${novaGeography}.amazon.nova-2-lite-v1:0`
+  const geography = bedrockGeography(region)
+  return `${geography ? `${geography}.` : ""}openai.gpt-6.1-terra`
 }
 
 /**
