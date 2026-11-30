@@ -10,12 +10,13 @@ import { join } from "node:path"
 
 /**
  * The Python version of the analysis. It sets the version in the standard
- * library symbols (`python-stdlib 3.13`). The first value is the `python3`
- * of the codesearch image at the switch from scip-python, which scip-python
- * used. Change it only in a pull request that runs the accuracy harness, as
- * for a pin change. A change of the base image does not change it.
+ * library symbols (`python-stdlib 3.11`). It is the version that
+ * scip-python 0.6.8 wrote: its bundled pyright uses 3.11, also with the
+ * Python 3.13 of the codesearch image. Change it only in a pull request that
+ * runs the accuracy harness, as for a pin change. A change of the base image
+ * does not change it.
  */
-export const PYREFLY_PYTHON_VERSION = "3.13"
+export const PYREFLY_PYTHON_VERSION = "3.11"
 
 /** Escape the glob characters of a path, as `glob::Pattern::escape` does. */
 function escapeGlob(path: string): string {

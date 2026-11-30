@@ -255,7 +255,7 @@ describe("runScipIndexer", () => {
         resolve(shardPath),
         "--skip-interpreter-query",
         "--python-version",
-        "3.13",
+        "3.11",
         "--threads",
         expect.stringMatching(/^[1-9]\d*$/),
         "--output-format",
