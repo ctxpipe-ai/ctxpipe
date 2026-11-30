@@ -60,11 +60,13 @@ For each check:
 
 ### 1. `doctor` before `init`
 
+First, ask the user for the domain name and the admin email address (the two questions with no default). Then run:
+
 ```bash
-npx ctxpipe@latest aws doctor --json
+npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com --json
 ```
 
-It checks Node.js and the AWS sign-in before there is an app. When you know the domain and the admin address, give `--domain` and `--admin-email` too. Add `--profile` and `--region` only when the user gave them.
+It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Add `--profile` and `--region` only when the user gave them.
 
 ### 2. `init`
 
@@ -111,7 +113,7 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | --- | --- | --- | --- |
 | AWS sign-in | `aws.credentials` | "Sign in to AWS in this shell (`aws sso login --profile …`, or an access key), then tell me when you are done." The session must last the deploy. | Minutes |
 | Domain in Route 53 | `dns.zone`, `dns.delegation` | "Make a public Route 53 hosted zone for the domain, or set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
-| Decision-model key | `decision.key` | "Make an API key at openrouter.ai, and set it in your shell (`export OPENROUTER_API_KEY=…`) or in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key`. Do not paste it here." | Minutes |
+| Decision-model key | `decision.key` | "Make an API key at openrouter.ai. Put it in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key` (AWS console), or export `OPENROUTER_API_KEY` in your terminal before you start me. Do not paste the key here, and do not type it in a command that I run." | Minutes |
 | SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the domain of the hosted zone. | Link: minutes. Production access: about 24 hours |
 | Bedrock model access | `bedrock.models` | Normally none: the defaults are models that a new account can call. For an "explicit deny", the admin of the AWS Organization must allow the model. | Minutes to days |
 | Service quotas | `quotas.compute`, `bedrock.quotas` | "Ask AWS for a higher quota in Service Quotas" (the check gives the quota code and the value). | Hours to days |
