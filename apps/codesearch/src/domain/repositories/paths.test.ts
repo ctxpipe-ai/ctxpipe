@@ -12,6 +12,7 @@ import { join, relative } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  findSymlinksOutsideCheckout,
   readContainedDirectory,
   readContainedFile,
   resolveContainedRealPath,
@@ -236,6 +237,35 @@ describe("paths inside the checkout", () => {
       await expect(listing).rejects.toMatchObject({ code: "ENOENT" })
     } else {
       expect(await listing).toEqual([])
+    }
+  })
+})
+
+describe("findSymlinksOutsideCheckout", () => {
+  it("finds each symlink whose target is outside the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ctxpipe-symlinks-"))
+    const checkout = join(directory, "checkout")
+    try {
+      await mkdir(join(checkout, "src/nested"), { recursive: true })
+      await mkdir(join(checkout, ".git"))
+      await mkdir(join(directory, "other"))
+      await writeFile(join(directory, "secret.py"), "TOKEN = 1\n")
+      await writeFile(join(checkout, "src/main.py"), "x = 1\n")
+      await symlink(join(directory, "secret.py"), join(checkout, "file.py"))
+      await symlink("../../other", join(checkout, "src/dir"))
+      // The target does not exist yet: the literal target is checked.
+      await symlink("../../../later.py", join(checkout, "src/nested/gone.py"))
+      await symlink("../main.py", join(checkout, "src/nested/inside.py"))
+      await symlink("missing.py", join(checkout, "src/dangling.py"))
+      await symlink(join(directory, "secret.py"), join(checkout, ".git/hook"))
+
+      expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
+        "file.py",
+        "src/dir",
+        "src/nested/gone.py",
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
     }
   })
 })

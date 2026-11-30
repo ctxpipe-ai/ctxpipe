@@ -55,7 +55,7 @@ it(
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
         ["scip-go", "go"],
-        ["scip-python", "python"],
+        ["scip_dart", "dart"],
         ["scip-ruby", "ruby"],
       ] as const) {
         await f.command(
@@ -66,7 +66,7 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["go", "python", "ruby"] as const)
+      for (const indexerId of ["go", "dart", "ruby"] as const)
         runs.push(
           runScipIndexer({
             indexerId,
@@ -95,7 +95,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["go", "python", "ruby"])
+      for (const name of ["go", "dart", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()

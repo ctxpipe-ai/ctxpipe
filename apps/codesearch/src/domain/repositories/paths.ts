@@ -110,6 +110,37 @@ export async function resolveContainedRealPath(
   return resolved
 }
 
+/**
+ * Finds each symlink in the checkout whose target is outside the checkout,
+ * with the rule of `resolveContainedRealPath`. A symlink whose target does
+ * not exist is checked with its literal target. The walk does not follow
+ * symlinks and skips `.git`. The result holds repo-relative paths, sorted.
+ */
+export async function findSymlinksOutsideCheckout(
+  checkoutPath: string,
+): Promise<string[]> {
+  const base = await realpath(checkoutPath)
+  const contained = (path: string) =>
+    path === base || path.startsWith(`${base}${sep}`)
+  const outside: string[] = []
+  const pending = [base]
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      if (hasGitSegment(entry.name)) continue
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        pending.push(path)
+      } else if (entry.isSymbolicLink()) {
+        const target = await realpath(path).catch(async () =>
+          resolve(dir, await readlink(path)),
+        )
+        if (!contained(target)) outside.push(relative(base, path))
+      }
+    }
+  }
+  return outside.sort()
+}
+
 /** Resolves a repo-relative path to the real path of a regular file inside the checkout. */
 export async function resolveSafeReadableFilePath(
   basePath: string,

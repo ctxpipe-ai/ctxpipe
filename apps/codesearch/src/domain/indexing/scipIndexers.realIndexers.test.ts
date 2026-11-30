@@ -7,15 +7,20 @@ import { expect, it } from "vitest"
 
 import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
+import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang and scip-ruby of the codesearch image
-// (release-assets.txt pins them for amd64 and arm64). The image has the
+// These tests run the real scip-clang, scip-ruby and pyrefly of the codesearch
+// image (release-assets.txt pins them for amd64 and arm64). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
 
-type Document = { relativePath: string; symbols?: { symbol: string }[] }
+type Document = {
+  relativePath: string
+  symbols?: { symbol: string }[]
+  occurrences?: { symbol: string }[]
+}
 
 async function indexFixture(
   fixture: string,
@@ -41,6 +46,9 @@ async function indexFixture(
       paths: documents.map((document) => document.relativePath),
       symbols: documents.flatMap((document) =>
         (document.symbols ?? []).map(({ symbol }) => symbol),
+      ),
+      occurrences: documents.flatMap((document) =>
+        (document.occurrences ?? []).map(({ symbol }) => symbol),
       ),
     }
   } finally {
@@ -88,6 +96,26 @@ it(
     )
     expect(symbols).toContainEqual(
       expect.stringContaining("Fixture#Greeter#greet()."),
+    )
+  },
+)
+
+it(
+  "indexes a Python package with the real pyrefly",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols, occurrences } = await indexFixture(
+      "scip-python",
+      "python",
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining(["fixture/greeter.py", "fixture/main.py"]),
+    )
+    expect(symbols).toContain(
+      "scip-python python fixture 0.1.0 `fixture.greeter`/Greeter#greet().",
+    )
+    expect(occurrences).toContain(
+      `scip-python python python-stdlib ${PYREFLY_PYTHON_VERSION} builtins/str#`,
     )
   },
 )

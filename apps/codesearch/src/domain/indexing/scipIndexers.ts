@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto"
 import { copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import { availableParallelism } from "node:os"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
@@ -7,6 +8,7 @@ import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 import { INDEXER_CACHE_DIR } from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import { mergeScipShardFiles } from "../graph/scipProto.js"
+import { findSymlinksOutsideCheckout } from "../repositories/paths.js"
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
@@ -17,6 +19,7 @@ import {
 import { withIndexerGoLimits } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
+import { preparePyreflyRun } from "./pyreflyRun.js"
 import { INDEX_CHILD_LOG_TAIL_BYTES, readStreamTail } from "./streamTail.js"
 import {
   prepareTypeScriptWorkspace,
@@ -26,8 +29,10 @@ import {
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
  *
- * - Go, TypeScript, Python, Java, Clang, Ruby, and .NET are the scip-code /
+ * - Go, TypeScript, Java, Clang, Ruby, and .NET are the scip-code /
  *   Sourcegraph indexers.
+ * - Python uses `pyrefly check --report-scip`, with a run config that
+ *   codesearch writes for each run (`preparePyreflyRun`, ADR-078).
  * - Rust uses rust-analyzer's built-in `scip` command.
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
@@ -36,11 +41,10 @@ import {
  * rust-analyzer and debian-lsp require an explicit source-root argument.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
-  Record<ScipIndexerId, readonly string[]>
+  Record<Exclude<ScipIndexerId, "python">, readonly string[]>
 > = {
   go: ["scip-go"],
   typescript: ["scip-typescript", "index"],
-  python: ["scip-python", "index", "."],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip", "."],
   clang: ["scip-clang", "--compdb-path=compile_commands.json"],
@@ -52,11 +56,10 @@ export const SCIP_INDEXER_ARGV: Readonly<
 }
 
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
-  Record<ScipIndexerId, string | null>
+  Record<Exclude<ScipIndexerId, "python">, string | null>
 > = {
   go: "--output",
   typescript: "--output",
-  python: "--output",
   java: "--output",
   rust: "--output",
   clang: "--index-output-path",
@@ -123,7 +126,8 @@ async function withCheckoutMutex<Result>(
 async function runIndexerProcess(input: {
   indexerId: ScipIndexerId
   checkoutPath: string
-  argv: string[]
+  /** The argv, or a function that makes it in the temp directory of the run. */
+  argv: string[] | ((runDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
@@ -138,7 +142,11 @@ async function runIndexerProcess(input: {
           { attributes: { "scip.indexer": input.indexerId } },
           async (span) => {
             try {
-              await runIndexerSubprocess({ ...input, tempDir }, span)
+              const argv =
+                typeof input.argv === "function"
+                  ? await input.argv(tempDir)
+                  : input.argv
+              await runIndexerSubprocess({ ...input, argv, tempDir }, span)
             } catch (error) {
               const message = errorMessage(error)
               span.recordException(error instanceof Error ? error : message)
@@ -176,7 +184,10 @@ async function boundIndexerCacheBestEffort(): Promise<void> {
 }
 
 async function runIndexerSubprocess(
-  input: Parameters<typeof runIndexerProcess>[0] & { tempDir: string },
+  input: Parameters<typeof runIndexerProcess>[0] & {
+    argv: string[]
+    tempDir: string
+  },
   span: Span,
 ): Promise<void> {
   const subprocess = (() => {
@@ -291,7 +302,6 @@ export async function runScipIndexer(input: {
   env?: Record<string, string | undefined>
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
-  const outputFlag = SCIP_INDEXER_OUTPUT_FLAG[input.indexerId]
 
   // Join the checkout queue before any await, so runs on one checkout start
   // in the order they were requested.
@@ -302,18 +312,19 @@ export async function runScipIndexer(input: {
     })
   }
 
+  if (input.indexerId === "python") {
+    await runPythonIndexer({ ...input, shardPath })
+    return {}
+  }
+
+  const indexerId = input.indexerId
+  const outputFlag = SCIP_INDEXER_OUTPUT_FLAG[indexerId]
   if (outputFlag) {
     await mkdir(dirname(shardPath), { recursive: true })
-    const argv = [...SCIP_INDEXER_ARGV[input.indexerId], outputFlag, shardPath]
+    const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
     try {
-      await runIndexerProcess({
-        ...input,
-        argv,
-        ...(input.indexerId === "python"
-          ? { heapMb: nodeIndexerHeapMb() }
-          : {}),
-      })
+      await runIndexerProcess({ ...input, argv })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
@@ -335,7 +346,7 @@ export async function runScipIndexer(input: {
     try {
       await runIndexerProcess({
         ...input,
-        argv: [...SCIP_INDEXER_ARGV[input.indexerId]],
+        argv: [...SCIP_INDEXER_ARGV[indexerId]],
       })
       await moveIndexerOutput(generatedPath, temporaryPath)
       await rename(temporaryPath, shardPath)
@@ -359,7 +370,60 @@ export async function runScipIndexer(input: {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-typescript, scip-python). Only one
+ * Index the Python files with pyrefly (ADR-078). pyrefly follows symlinks,
+ * so a checkout with a symlink to a path outside it is not indexed: the
+ * Python run fails with an error that names the symlinks, and the other
+ * languages continue.
+ */
+async function runPythonIndexer(input: {
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+}): Promise<void> {
+  await mkdir(dirname(input.shardPath), { recursive: true })
+  await rm(input.shardPath, { force: true })
+  try {
+    const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
+    if (outside.length > 0) {
+      const names = outside.slice(0, 3).join(", ")
+      const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
+      throw new Error(
+        `Python code intelligence was not indexed: the repository has symlinks to paths outside it (${names}${more})`,
+      )
+    }
+    await runIndexerProcess({
+      indexerId: "python",
+      checkoutPath: input.checkoutPath,
+      env: input.env,
+      argv: (runDir) =>
+        preparePyreflyRun({
+          checkoutPath: input.checkoutPath,
+          shardPath: input.shardPath,
+          runDir,
+          threads: pyreflyThreads(),
+        }),
+    })
+    await verifyShard("python", input.shardPath)
+  } catch (error) {
+    await removeFileBestEffort(input.shardPath)
+    throw error
+  }
+}
+
+/**
+ * The pyrefly threads: the CPU share of one process slot. Only one SCIP
+ * indexer runs at a time, and `zoekt-index` can use the other slots. In
+ * production (two vCPUs, two slots) it is one thread.
+ */
+function pyreflyThreads(): number {
+  return Math.max(
+    1,
+    Math.floor(availableParallelism() / getIndexerProcessConcurrency()),
+  )
+}
+
+/**
+ * The V8 heap of scip-typescript. Only one
  * SCIP indexer runs at a time (`withScipIndexerSlot`), so its heap is the part
  * of 80% of the container that the other users leave (CTX-1837):
  *

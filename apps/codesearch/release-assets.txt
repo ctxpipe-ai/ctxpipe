@@ -2,11 +2,15 @@
 # A name with -amd64 or -arm64 is for that Docker TARGETARCH; scip-java is a script for both.
 # scip-clang v0.4.0 and scip-ruby v0.4.7 come from the release of .github/workflows/indexer-binaries.yaml
 # (built on Debian Bookworm for both platforms; see apps/codesearch/indexers/Dockerfile).
+# pyrefly is the Python SCIP indexer (ADR-078). Move its pin only with a pass of the accuracy
+# harness and the trap test, and only to a release that is at least 7 days old.
 # versitygw is only for the test image: `versitygw posix` is the S3-compatible server of the shard store tests.
 scip-go-amd64.tar.gz	5bfe39016ca04f5b3b1cce41d1b63ea120a7d7e93b55407bfb17a6b02d18135a	https://github.com/sourcegraph/scip-go/releases/download/v0.2.7/scip-go-linux-amd64.tar.gz
 scip-go-arm64.tar.gz	6b93476c7578c5aeb5acacb41f8234c20130168271adea0db8d8ae63d1355acb	https://github.com/sourcegraph/scip-go/releases/download/v0.2.7/scip-go-linux-arm64.tar.gz
 scip-amd64.tar.gz	fc2e7273e110be9f35924da1066000183791e8bfdb0391355de6eaaa070fec75	https://github.com/scip-code/scip/releases/download/v0.9.0/scip-linux-amd64.tar.gz
 scip-arm64.tar.gz	e97aaf597ab6a6b6fbb1bbc43993e6efb596284aaea9c3fa5b20d75186367c5e	https://github.com/scip-code/scip/releases/download/v0.9.0/scip-linux-arm64.tar.gz
+pyrefly-amd64.tar.gz	9ed9fe93a035c94aaf0934ec4246955b340d13031b01731b4d30091a19a5138c	https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-x86_64.tar.gz
+pyrefly-arm64.tar.gz	352e46f708963b23545a009a23c2f4e471e14f8d1bf08c0900e1e08b346893b5	https://github.com/pyrefly-org/pyrefly/releases/download/1.5.0/pyrefly-linux-arm64.tar.gz
 scip-java	a694cae143c32c5b6226362fb4bd268a8d13d3cd9b482819b3b0029a9a97b8fe	https://github.com/scip-code/scip-java/releases/download/v0.13.1/scip-java-v0.13.1
 scip-clang-amd64	4198d59f9e14839d182c04d89690725b61022fea222c869f2462636932fc869d	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-clang-linux-amd64
 scip-clang-arm64	bc8704c4401073a04bae0a980e592ff21f8d0f8ba761c26e62fc1a3a6353ce18	https://github.com/ctxpipe-ai/ctxpipe/releases/download/codesearch-indexers-d5b2121c7a9c/scip-clang-linux-arm64

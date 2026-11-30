@@ -1,0 +1,103 @@
+/**
+ * The command line and the run config of the Python SCIP indexer,
+ * `pyrefly check --report-scip` (ADR-078 decisions 2 and 3). codesearch and
+ * the accuracy harness both call `preparePyreflyRun`, so both run pyrefly
+ * the same way. This module uses only Node APIs, so that the harness can
+ * run it on a host.
+ */
+import { realpath, writeFile } from "node:fs/promises"
+import { join } from "node:path"
+
+/**
+ * The Python version of the analysis. It sets the version in the standard
+ * library symbols (`python-stdlib 3.13`). The first value is the `python3`
+ * of the codesearch image at the switch from scip-python, which scip-python
+ * used. Change it only in a pull request that runs the accuracy harness, as
+ * for a pin change. A change of the base image does not change it.
+ */
+export const PYREFLY_PYTHON_VERSION = "3.13"
+
+/**
+ * The excludes that pyrefly applies by default: its required excludes, and
+ * each hidden file or directory. pyrefly anchors the hidden-directory filter
+ * at the folder of the config, which is outside the checkout. Then a hidden
+ * folder above the checkout (for example `.data` in host development) would
+ * exclude all files. Thus the run config turns that heuristic off, and gives
+ * the same excludes with the checkout as their root.
+ */
+const DEFAULT_EXCLUDES = [
+  "**/node_modules",
+  "**/__pycache__",
+  "**/venv/**",
+  "**/.[!/.]*",
+]
+
+/** Escape the glob characters of a path, as `glob::Pattern::escape` does. */
+function escapeGlob(path: string): string {
+  return path.replace(/[?*[\]]/g, (character) => `[${character}]`)
+}
+
+/**
+ * Write the run config of one pyrefly run to `<runDir>/pyrefly.toml`, and
+ * return the argv of the run. Run it with the checkout as the working
+ * directory: pyrefly makes the document paths relative to it.
+ *
+ * - The config is the only config that pyrefly reads, so a config of the
+ *   checkout cannot name an interpreter, a discovery command, a build-system
+ *   command or a script command.
+ * - `--skip-interpreter-query` with `--python-version`: no interpreter runs.
+ * - The search path is the checkout only, with no site-packages path and no
+ *   search path heuristics, so no import resolves to a file outside the
+ *   checkout.
+ * - The preset `off` silences all type errors, so exit 0 means success.
+ */
+export async function preparePyreflyRun(input: {
+  checkoutPath: string
+  shardPath: string
+  runDir: string
+  threads: number
+  /** The pyrefly binary; default `pyrefly` from `PATH`. */
+  pyrefly?: string
+}): Promise<string[]> {
+  // pyrefly matches the includes against real paths.
+  const checkout = await realpath(input.checkoutPath)
+  const root = escapeGlob(checkout)
+  const config = {
+    "project-includes": [root],
+    "project-excludes": DEFAULT_EXCLUDES.map((glob) => `${root}/${glob}`),
+    "disable-project-excludes-heuristics": true,
+    "search-path": [checkout],
+    "site-package-path": [],
+    "disable-search-path-heuristics": true,
+    preset: "off",
+  }
+  const configPath = join(input.runDir, "pyrefly.toml")
+  await writeFile(configPath, toToml(config))
+  return [
+    input.pyrefly ?? "pyrefly",
+    "check",
+    "--config",
+    configPath,
+    "--report-scip",
+    input.shardPath,
+    "--skip-interpreter-query",
+    "--python-version",
+    PYREFLY_PYTHON_VERSION,
+    "--threads",
+    String(input.threads),
+    "--output-format",
+    "omit-errors",
+    "--progress-bar",
+    "no",
+  ]
+}
+
+/**
+ * A flat TOML table. A JSON string is a valid TOML basic string, and a JSON
+ * array of strings is a valid TOML array.
+ */
+function toToml(table: Record<string, string | boolean | string[]>): string {
+  return Object.entries(table)
+    .map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`)
+    .join("")
+}

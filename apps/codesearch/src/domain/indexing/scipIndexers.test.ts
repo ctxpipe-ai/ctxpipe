@@ -3,10 +3,12 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { availableParallelism, tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
@@ -34,9 +36,12 @@ function fakeSubprocess(
   } as unknown as ReturnType<typeof Bun.spawn>
 }
 
-/** Shard path an indexer writes: after `--output`, else the last argument. */
+/**
+ * Shard path an indexer writes: after `--output` or `--report-scip`, else the
+ * last argument.
+ */
 function outputOf(argv: string[]): string {
-  const flag = argv.indexOf("--output")
+  const flag = argv.findIndex((arg) => /^--(output|report-scip)$/.test(arg))
   return (flag >= 0 ? argv[flag + 1] : argv.at(-1)) as string
 }
 
@@ -55,7 +60,6 @@ describe("SCIP_INDEXER_ARGV", () => {
   it.each<[ScipIndexerId, readonly string[]]>([
     ["go", ["scip-go"]],
     ["typescript", ["scip-typescript", "index"]],
-    ["python", ["scip-python", "index", "."]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip", "."]],
     ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
@@ -65,14 +69,14 @@ describe("SCIP_INDEXER_ARGV", () => {
     ["php", ["scip-php"]],
     ["debian", ["debian-lsp", "scip", "."]],
   ])("maps %s to its official CLI", (indexerId, expectedArgv) => {
+    if (indexerId === "python") throw new Error("python has its own argv")
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
-  it("contains exactly every detected indexer family", () => {
+  it("contains every detected indexer family except Python", () => {
     expect(Object.keys(SCIP_INDEXER_ARGV)).toEqual([
       "go",
       "typescript",
-      "python",
       "java",
       "rust",
       "clang",
@@ -88,7 +92,6 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_OUTPUT_FLAG).toEqual({
       go: "--output",
       typescript: "--output",
-      python: "--output",
       java: "--output",
       rust: "--output",
       clang: "--index-output-path",
@@ -162,7 +165,7 @@ describe("runScipIndexer", () => {
     [32, 2, 8192],
     [2, 1, 512],
   ])(
-    "gives scip-python and scip-typescript the heap that a %s GiB container with %s slots leaves",
+    "gives scip-typescript the heap that a %s GiB container with %s slots leaves",
     async (containerGiB, slots, heapMb) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
@@ -179,22 +182,17 @@ describe("runScipIndexer", () => {
       vi.stubGlobal("Bun", { spawn })
 
       try {
-        for (const indexerId of ["python", "typescript"] as const) {
-          await runScipIndexer({
-            indexerId,
-            checkoutPath,
-            shardPath: join(directory, "shards", `${indexerId}.scip`),
-          })
-        }
+        await runScipIndexer({
+          indexerId: "typescript",
+          checkoutPath,
+          shardPath: join(directory, "shards", "typescript.scip"),
+        })
         expect(
           spawn.mock.calls.map(([argv, options]) => [
             argv[0],
             (options as { env: Record<string, string> }).env.NODE_OPTIONS,
           ]),
-        ).toEqual([
-          ["scip-python", `--max-old-space-size=${heapMb}`],
-          ["scip-typescript", `--max-old-space-size=${heapMb}`],
-        ])
+        ).toEqual([["scip-typescript", `--max-old-space-size=${heapMb}`]])
       } finally {
         vi.restoreAllMocks()
         vi.unstubAllEnvs()
@@ -202,6 +200,104 @@ describe("runScipIndexer", () => {
       }
     },
   )
+
+  it("runs pyrefly with the run config of codesearch, one thread per slot and no Node heap", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "python.scip")
+    await mkdir(checkoutPath)
+    vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
+    vi.spyOn(process, "constrainedMemory").mockReturnValue(6 * 1024 ** 3)
+    // The run config is in the temp directory of the run, which is removed
+    // when the run ends, so the fake reads it while it runs.
+    let config = ""
+    const spawn = vi.fn((argv: string[], _options?: object) => {
+      config = readFileSync(
+        argv[argv.indexOf("--config") + 1] as string,
+        "utf8",
+      )
+      writeFileSync(outputOf(argv), "index")
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await runScipIndexer({ indexerId: "python", checkoutPath, shardPath })
+      const [argv, options] = spawn.mock.calls[0] as [
+        string[],
+        { cwd: string; env: Record<string, string> },
+      ]
+      const threads = Math.max(1, Math.floor(availableParallelism() / 2))
+      expect(argv).toEqual([
+        "pyrefly",
+        "check",
+        "--config",
+        expect.stringMatching(/\/runs\/[^/]+\/pyrefly\.toml$/),
+        "--report-scip",
+        resolve(shardPath),
+        "--skip-interpreter-query",
+        "--python-version",
+        "3.13",
+        "--threads",
+        String(threads),
+        "--output-format",
+        "omit-errors",
+        "--progress-bar",
+        "no",
+      ])
+      expect(options.cwd).toBe(checkoutPath)
+      expect(options.env.NODE_OPTIONS).toBeUndefined()
+      const real = realpathSync(checkoutPath)
+      expect(config).toBe(
+        [
+          `project-includes = ["${real}"]`,
+          `project-excludes = ["${real}/**/node_modules","${real}/**/__pycache__","${real}/**/venv/**","${real}/**/.[!/.]*"]`,
+          "disable-project-excludes-heuristics = true",
+          `search-path = ["${real}"]`,
+          "site-package-path = []",
+          "disable-search-path-heuristics = true",
+          'preset = "off"',
+          "",
+        ].join("\n"),
+      )
+      expect(readFileSync(shardPath, "utf8")).toBe("index")
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the Python run, and starts no indexer, when a symlink leaves the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "python.scip")
+    writeFiles(directory, {
+      "outside.py": "SECRET = 1\n",
+      "checkout/app/main.py": "x = 1\n",
+      // The shard of an earlier run.
+      "shards/python.scip": "stale",
+    })
+    symlinkSync(
+      join(directory, "outside.py"),
+      join(checkoutPath, "app/link.py"),
+    )
+    symlinkSync("../main.py", join(checkoutPath, "app/inside.py"))
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "python", checkoutPath, shardPath }),
+      ).rejects.toThrow(
+        "Python code intelligence was not indexed: the repository has symlinks to paths outside it (app/link.py)",
+      )
+      expect(spawn).not.toHaveBeenCalled()
+      expect(existsSync(shardPath)).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it("serializes default-output indexers per checkout and publishes after exit", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
@@ -543,15 +639,12 @@ describe("runScipIndexer", () => {
 
     try {
       await runScipIndexer({
-        indexerId: "python",
+        indexerId: "go",
         checkoutPath,
-        shardPath: join(directory, "shards", "python.scip"),
+        shardPath: join(directory, "shards", "go.scip"),
         env: { NODE_OPTIONS: "--require ./preload.js" },
       })
-      expect(spawn.mock.calls[0]?.[1]).toHaveProperty(
-        "env.NODE_OPTIONS",
-        expect.not.stringContaining("--require"),
-      )
+      expect(spawn.mock.calls[0]?.[1]).not.toHaveProperty("env.NODE_OPTIONS")
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
