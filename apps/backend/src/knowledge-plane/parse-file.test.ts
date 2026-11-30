@@ -4,6 +4,7 @@ import { stringify } from "yaml"
 import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
 import { renderGithubPullRequest } from "../services/github/pull-request-mirror/converter.js"
 import { renderLinearIssue } from "../services/linear/converter.js"
+import { shopIssue } from "../test/github-issue.js"
 import { parseKnowledgeFile, workspaceBlobPath } from "./parse-file.js"
 import { knowledgeRows } from "./rows.js"
 
@@ -230,6 +231,86 @@ describe("parseKnowledgeFile", () => {
         "changed:https://github.com/acme/shop#apps/api/src",
       ].map((key) => [key, "2026-09-01T10:00:00Z"]),
     )
+  })
+
+  it("links a short #N reference of a GitHub issue or pull request body to issue or pull request N of the same repository, outside code", () => {
+    const issue = shopIssue({
+      number: 1,
+      title: "Checkout totals",
+      body: [
+        "Same as #7, and see #1 (this issue).",
+        "Not `#8` in a code span, not acme/other#5, and not &#35;.",
+        "The anchor of docs/a.md#12 is no reference either.",
+        "Also https://github.com/acme/shop/issues/3#issuecomment-4 by URL.",
+        "```",
+        "#9 in a fence",
+        "```",
+      ].join("\n"),
+    })
+    const parsedIssue = parse(issue.path, issue.content)
+    if (parsedIssue.kind !== "unit") throw new Error(parsedIssue.kind)
+    expect(parsedIssue.references.keys).toEqual(["ghn:acme/shop#1"])
+    expect(
+      parsedIssue.references.links
+        .filter((link) => link.predicate === "LINKS_TO")
+        .map(({ key, text }) => [key, text]),
+    ).toEqual([
+      [
+        "ghn:acme/shop#3",
+        "https://github.com/acme/shop/issues/3#issuecomment-4",
+      ],
+      ["ghn:acme/shop#7", "#7"],
+    ])
+
+    // The pull request #7 states the key that the issue names, and its own
+    // short reference names the issue.
+    const pull = renderGithubPullRequest({
+      id: 9007,
+      number: 7,
+      repository: "acme/shop",
+      url: "https://github.com/acme/shop/pull/7",
+      title: "Fix the totals",
+      body: "Fixes #1.",
+      state: "open",
+      merged: false,
+      mergedAt: null,
+      draft: false,
+      author: { login: "dev", type: "human" },
+      base: { ref: "main", sha: "a".repeat(40) },
+      head: { ref: "fix", sha: "b".repeat(40) },
+      reviewDecision: null,
+      labels: [],
+      requestedReviewers: [],
+      createdAt: "2026-09-02T10:00:00Z",
+      updatedAt: "2026-09-02T10:00:00Z",
+      files: [],
+      reviews: [],
+      comments: [],
+      requiredChecks: [],
+    })
+    const parsedPull = parse(pull.path, pull.content)
+    if (parsedPull.kind !== "unit") throw new Error(parsedPull.kind)
+    expect(parsedPull.references.keys).toEqual(["ghn:acme/shop#7"])
+    expect(
+      parsedPull.references.links.map(({ key, predicate }) => [key, predicate]),
+    ).toEqual([["ghn:acme/shop#1", "LINKS_TO"]])
+
+    // The relation records the chunk that states the reference.
+    const rows = knowledgeRows({
+      workspaceId: "ws_parse",
+      unit: parsedIssue.unit,
+      references: parsedIssue.references,
+      observedAt: new Date("2026-09-03T00:00:00Z"),
+    })
+    expect(
+      rows.relations.find(({ dstDoc }) => dstDoc === "ref:ghn:acme/shop#7"),
+    ).toMatchObject({ predicate: "LINKS_TO", confidence: 1, source: "git" })
+
+    // A file outside the GitHub mirror has no repository, so `#N` names
+    // nothing.
+    const note = parse("notes/a.md", "---\ntitle: A\n---\n# A\n\nSee #7.\n")
+    if (note.kind !== "unit") throw new Error(note.kind)
+    expect(note.references.links).toEqual([])
   })
 
   it("gives a failed document for a file that does not parse, and none for a file that is not knowledge", () => {

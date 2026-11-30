@@ -385,6 +385,7 @@ function mentionLinks(input: {
  *   Repository file, and the keys by which an issue can mention a knowledge
  *   unit (`name:`, `op:`, `oppath:`).
  * - `links`: the provider URLs and the Linear identifiers of the body, the
+ *   short references (`#12`) of a GitHub issue or pull request, the
  *   `PART_OF` and `HAS_LABEL` links of a Linear issue to the Linear ids of
  *   its parent, project, team and labels (CTX-1716), the page id of a
  *   relative Confluence link, the `CHANGED` claims of a merged pull
@@ -467,6 +468,20 @@ export function fileReferences(input: {
     const key = linearIssueKey(match[0])
     if (key) linkTo(key, match[0])
   }
+  // In a GitHub issue or pull request, a short reference (`#12`) names issue
+  // or pull request 12 of the same repository, as GitHub links it (the
+  // read drops a key that names no file). Text in code is not a reference,
+  // and neither is `#12` after a word, a slash or `&` (`owner/repo#12`,
+  // `a.md#12`, `&#35;`).
+  const own =
+    connectorMirrorRoot(path) === "github" && typeof attributes.url === "string"
+      ? githubIssueOrPullDedupKey(attributes.url)
+      : null
+  if (own)
+    for (const [reference, number = ""] of withoutFences(text)
+      .replace(/`[^`\n]+`/g, " ")
+      .matchAll(/(?<![\w&/#])#(\d+)\b/g))
+      linkTo(own.replace(/#\d+$/, `#${Number(number)}`), reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
