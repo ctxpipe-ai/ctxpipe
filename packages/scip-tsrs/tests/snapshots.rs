@@ -1,0 +1,420 @@
+//! The snapshot tests (ADR-077, decision 7). The test indexes each project of
+//! `tests/snapshots/input/` with the scip-tsrs binary, formats each document
+//! in the snapshot format of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`)
+//! and compares it with the 0.6.2 output in `tests/snapshots/output/`.
+//!
+//! A line that is different fails the test, unless
+//! `tests/snapshots/known-differences.txt` has it with its class from ADR-077,
+//! decision 3. An entry that no difference uses also fails the test.
+//!
+//! Each index also passes `scip lint` of the pinned scip command-line tool
+//! (`scip-cli.txt`, installed by `scripts/install-scip.sh`).
+//!
+//! `UPDATE_SNAPSHOTS=1` writes the actual outputs to
+//! `tests/snapshots/actual/`, with `unexplained.txt` (the differences that the
+//! list does not have, as entries of class `?`). It never changes the 0.6.2
+//! outputs.
+
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use protobuf::Message;
+use scip::types::{Document, Index, SymbolRole};
+use similar::{ChangeTag, TextDiff};
+
+const STRIP_INDEXER_PREFIX: &str = "scip-typescript npm ";
+const FORMAT_OPTIONS_PREFIX: &str = "// format-options:";
+/// The `scip lint` error of a reference to a symbol of another package or of
+/// a library file. The indexer writes no external symbols yet, and neither
+/// does scip-typescript 0.6.2. CTX-1830 adds them and removes this exception.
+const NO_EXTERNAL_SYMBOL: &str =
+    "but there is no matching SymbolInformation in external symbols or any document";
+
+/// One different line of a snapshot: the output file, `-` (only in the 0.6.2
+/// output) or `+` (only in the scip-tsrs output), and the line.
+type Difference = (String, char, String);
+
+fn snapshots() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/snapshots")
+}
+
+#[test]
+fn snapshots_match_scip_typescript() {
+    let root = snapshots();
+    let known = known_differences(&root.join("known-differences.txt"));
+    let update = std::env::var("UPDATE_SNAPSHOTS").as_deref() == Ok("1");
+    let actual_root = root.join("actual");
+    if update && actual_root.exists() {
+        fs::remove_dir_all(&actual_root).unwrap();
+    }
+
+    check_scip_version();
+    let mut differences = Vec::new();
+    for project in sorted_entries(&root.join("input")) {
+        let name = project.file_name().unwrap().to_str().unwrap().to_owned();
+        let index = index_project(&project, &name);
+        let expected_root = root.join("output").join(&name);
+        let mut expected_files: BTreeSet<String> = files_below(&expected_root)
+            .into_iter()
+            .map(|file| relative(&file, &expected_root))
+            .collect();
+        assert!(!index.documents.is_empty(), "{name}: empty SCIP index");
+        for document in &index.documents {
+            let source = fs::read_to_string(project.join(&document.relative_path)).unwrap();
+            let obtained = format_snapshot(&source, document);
+            let path = format!("{name}/{}", document.relative_path);
+            let expected =
+                fs::read_to_string(expected_root.join(&document.relative_path)).unwrap_or_default();
+            expected_files.remove(&document.relative_path);
+            differences.extend(line_differences(&path, &expected, &obtained));
+            if update {
+                let file = actual_root.join(&path);
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(file, &obtained).unwrap();
+            }
+        }
+        // A 0.6.2 output with no scip-tsrs document: each line is missing.
+        for file in expected_files {
+            let expected = fs::read_to_string(expected_root.join(&file)).unwrap();
+            differences.extend(line_differences(&format!("{name}/{file}"), &expected, ""));
+        }
+    }
+
+    let found: HashSet<&Difference> = differences.iter().collect();
+    let unexplained: Vec<&Difference> = differences
+        .iter()
+        .filter(|difference| !known.contains_key(*difference))
+        .collect();
+    let unused: Vec<String> = known
+        .iter()
+        .filter(|(difference, _)| !found.contains(difference))
+        .map(|((path, sign, line), class)| format!("{class} {path} {sign}{line}"))
+        .collect();
+    let unexplained_text: String = unexplained
+        .iter()
+        .map(|(path, sign, line)| format!("? {path} {sign}{line}\n"))
+        .collect();
+    if update {
+        fs::create_dir_all(&actual_root).unwrap();
+        fs::write(actual_root.join("unexplained.txt"), &unexplained_text).unwrap();
+    }
+    assert!(
+        unexplained.is_empty(),
+        "{} snapshot lines differ from scip-typescript 0.6.2 and are not in \
+         known-differences.txt. Fix the indexer, or add each line with its class \
+         from ADR-077, decision 3 (UPDATE_SNAPSHOTS=1 writes them to \
+         tests/snapshots/actual/unexplained.txt):\n{unexplained_text}",
+        unexplained.len()
+    );
+    assert!(
+        unused.is_empty(),
+        "known-differences.txt has entries that no snapshot line uses. Remove them:\n{}",
+        unused.join("\n")
+    );
+}
+
+/// Indexes one input project with the scip-tsrs binary and checks the index
+/// with `scip lint`.
+fn index_project(project: &Path, name: &str) -> Index {
+    let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.scip"));
+    let run = Command::new(env!("CARGO_BIN_EXE_scip-tsrs"))
+        .args(["index", "--tsconfig", "tsconfig.json", "--output"])
+        .arg(&output)
+        .arg("--cwd")
+        .arg(project)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "{name}: scip-tsrs failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    let lint = Command::new("scip")
+        .arg("lint")
+        .arg(&output)
+        .output()
+        .unwrap();
+    let problems: Vec<String> = [lint.stdout, lint.stderr]
+        .iter()
+        .flat_map(|bytes| {
+            String::from_utf8_lossy(bytes)
+                .lines()
+                .map(str::to_owned)
+                .collect::<Vec<_>>()
+        })
+        .filter(|line| !line.trim().is_empty() && !line.ends_with(NO_EXTERNAL_SYMBOL))
+        .collect();
+    assert!(
+        problems.is_empty(),
+        "{name}: scip lint found problems:\n{}",
+        problems.join("\n")
+    );
+    Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap()
+}
+
+/// Fails unless `scip` on PATH is the version of `scip-cli.txt`.
+fn check_scip_version() {
+    let pins =
+        fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("scip-cli.txt")).unwrap();
+    let pinned = pins
+        .split("/releases/download/")
+        .nth(1)
+        .and_then(|rest| rest.split('/').next())
+        .unwrap();
+    let install = "Install it with `scripts/install-scip.sh <a directory on PATH>`.";
+    let run = Command::new("scip")
+        .arg("--version")
+        .output()
+        .unwrap_or_else(|error| panic!("cannot run scip ({error}). {install}"));
+    let version = String::from_utf8_lossy(&run.stdout);
+    assert_eq!(
+        version.trim(),
+        format!("scip version {pinned}"),
+        "scip on PATH is not the pinned version. {install}"
+    );
+}
+
+/// The entries of the known differences: `<class> <output file> <-|+><line>`.
+/// The class is a number from 1 to 7 (ADR-077, decision 3). An empty line and
+/// a line that starts with `#` are not entries.
+fn known_differences(file: &Path) -> HashMap<Difference, u8> {
+    let mut known = HashMap::new();
+    for (number, line) in fs::read_to_string(file).unwrap().lines().enumerate() {
+        if line.trim().is_empty() || line.starts_with('#') {
+            continue;
+        }
+        let entry = (|| {
+            let (class, rest) = line.split_once(' ')?;
+            let class: u8 = class.parse().ok().filter(|class| (1..=7).contains(class))?;
+            let (path, rest) = rest.split_once(' ')?;
+            let mut chars = rest.chars();
+            let sign = chars.next().filter(|sign| matches!(sign, '-' | '+'))?;
+            Some(((path.to_owned(), sign, chars.as_str().to_owned()), class))
+        })();
+        let Some((difference, class)) = entry else {
+            panic!(
+                "known-differences.txt:{}: not `<class 1-7> <file> <-|+><line>`: {line}",
+                number + 1
+            );
+        };
+        known.insert(difference, class);
+    }
+    known
+}
+
+fn line_differences(path: &str, expected: &str, obtained: &str) -> Vec<Difference> {
+    TextDiff::from_lines(expected, obtained)
+        .iter_all_changes()
+        .filter_map(|change| {
+            let sign = match change.tag() {
+                ChangeTag::Delete => '-',
+                ChangeTag::Insert => '+',
+                ChangeTag::Equal => return None,
+            };
+            let line = change.value().trim_end_matches('\n').to_owned();
+            Some((path.to_owned(), sign, line))
+        })
+        .collect()
+}
+
+fn sorted_entries(directory: &Path) -> Vec<PathBuf> {
+    let mut entries: Vec<PathBuf> = fs::read_dir(directory)
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .collect();
+    entries.sort();
+    entries
+}
+
+fn files_below(directory: &Path) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    for entry in sorted_entries(directory) {
+        if entry.is_dir() {
+            files.extend(files_below(&entry));
+        } else {
+            files.push(entry);
+        }
+    }
+    files
+}
+
+fn relative(file: &Path, root: &Path) -> String {
+    file.strip_prefix(root)
+        .unwrap()
+        .to_str()
+        .unwrap()
+        .to_owned()
+}
+
+#[test]
+fn a_known_difference_needs_a_class() {
+    let file = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("no-class.txt");
+    fs::write(&file, "syntax/src/a.ts -// a line\n").unwrap();
+    let result = std::panic::catch_unwind(|| known_differences(&file));
+    assert!(result.is_err());
+    fs::write(&file, "# a comment\n3 syntax/src/a.ts -// a line\n").unwrap();
+    let known = known_differences(&file);
+    let line = ("syntax/src/a.ts".to_owned(), '-', "// a line".to_owned());
+    assert_eq!(known.get(&line), Some(&3));
+}
+
+/// A position or a range of the snapshot format, in UTF-16 code units.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Range {
+    start: (i32, i32),
+    end: (i32, i32),
+}
+
+impl Range {
+    fn from_scip(range: &[i32]) -> Option<Range> {
+        match *range {
+            [line, start, end] => Some(Range {
+                start: (line, start),
+                end: (line, end),
+            }),
+            [start_line, start, end_line, end] => Some(Range {
+                start: (start_line, start),
+                end: (end_line, end),
+            }),
+            _ => None,
+        }
+    }
+}
+
+/// `parseOptions` of `SnapshotTesting.ts`: true when the first
+/// `// format-options:` line has `showRanges`. The ported fixtures use no
+/// other option, so another option fails the test. CTX-1830 adds `showDocs`
+/// and `showKinds` with the fixtures that use them.
+fn show_ranges(lines: &[&str]) -> bool {
+    let Some(line) = lines
+        .iter()
+        .find(|line| line.starts_with(FORMAT_OPTIONS_PREFIX))
+    else {
+        return false;
+    };
+    for option in line[FORMAT_OPTIONS_PREFIX.len()..].trim().split(',') {
+        match option.trim() {
+            "showRanges" => {}
+            other => panic!("format option not supported yet: {other}"),
+        }
+    }
+    true
+}
+
+fn symbol_name(symbol: &str) -> &str {
+    symbol.strip_prefix(STRIP_INDEXER_PREFIX).unwrap_or(symbol)
+}
+
+fn is_definition(roles: i32) -> bool {
+    roles & SymbolRole::Definition as i32 > 0
+}
+
+fn spaces(count: i32) -> String {
+    " ".repeat(count.max(0) as usize)
+}
+
+/// `formatSnapshot` of scip-typescript 0.6.2 (`src/SnapshotTesting.ts`),
+/// without external symbols, as `main.test.ts` calls it. It writes the
+/// definition and reference lines and the enclosing ranges. The ported inputs
+/// have no documentation, kinds, relationships or diagnostics, so the port
+/// does not write them. CTX-1830 adds them with the fixtures that test them.
+fn format_snapshot(source: &str, document: &Document) -> String {
+    let lines: Vec<&str> = source.split('\n').collect();
+    let show_ranges = show_ranges(&lines);
+
+    let mut enclosing_ranges = Vec::new();
+    for occurrence in &document.occurrences {
+        if show_ranges && let Some(range) = Range::from_scip(&occurrence.enclosing_range) {
+            enclosing_ranges.push((range, occurrence.symbol.as_str()));
+        }
+    }
+    // The range that starts first; at the same range, the one that ends last.
+    enclosing_ranges.sort_by(|a, b| a.0.cmp(&b.0).then(b.0.end.0.cmp(&a.0.end.0)));
+    let mut starts: Vec<Vec<(Range, &str)>> = vec![Vec::new(); lines.len()];
+    let mut ends: Vec<Vec<(Range, &str)>> = vec![Vec::new(); lines.len()];
+    for &(range, symbol) in &enclosing_ranges {
+        starts[range.start.0 as usize].push((range, symbol));
+        ends[range.end.0 as usize].insert(0, (range, symbol));
+    }
+
+    let mut out = format!("// language {}\n", document.language);
+    let push_enclosing_range = |out: &mut String, range: Range, symbol: &str, end: bool| {
+        out.push_str("//");
+        out.push_str(&spaces((range.start.1 - 2).max(1)));
+        out.push(if range.start.1 < 2 {
+            '<'
+        } else if end {
+            '^'
+        } else {
+            '⌄'
+        });
+        out.push_str(if end { " end " } else { " start " });
+        out.push_str("enclosing_range ");
+        out.push_str(symbol_name(symbol));
+        out.push('\n');
+    };
+
+    let mut occurrences: Vec<_> = document.occurrences.iter().collect();
+    occurrences.sort_by_key(|occurrence| Range::from_scip(&occurrence.range).unwrap());
+    let mut next = 0;
+    for (line_number, line) in lines.iter().enumerate() {
+        // An occurrence at 0:0 to 0:0 (the file) goes above the first line.
+        if next == 0
+            && let Some(occurrence) = occurrences.first()
+        {
+            let range = Range::from_scip(&occurrence.range).unwrap();
+            if range.start.1 == 0 && range.end.1 == 0 {
+                let definition = is_definition(occurrence.symbol_roles);
+                out.push_str("// < ");
+                out.push_str(if definition {
+                    "definition"
+                } else {
+                    "reference"
+                });
+                out.push(' ');
+                out.push_str(symbol_name(&occurrence.symbol));
+                out.push_str("\n\n");
+                next += 1;
+            }
+        }
+        if show_ranges {
+            for &(range, symbol) in &starts[line_number] {
+                push_enclosing_range(&mut out, range, symbol, false);
+            }
+        }
+        out.push_str(line);
+        out.push('\n');
+        while let Some(occurrence) = occurrences.get(next) {
+            let range = Range::from_scip(&occurrence.range).unwrap();
+            if range.start.0 != line_number as i32 {
+                break;
+            }
+            next += 1;
+            assert_eq!(range.start.0, range.end.0, "a multi-line occurrence");
+            out.push_str("//");
+            let start_of_line = range.start.1 == 0;
+            if !start_of_line && range.start.1 > 2 {
+                out.push_str(&spaces(range.start.1 - 2));
+            }
+            let carets = range.end.1 - range.start.1 - i32::from(start_of_line);
+            assert!(carets >= 0, "negative length occurrence");
+            out.push_str(&"^".repeat(carets as usize));
+            let definition = is_definition(occurrence.symbol_roles);
+            out.push_str(if definition {
+                " definition "
+            } else {
+                " reference "
+            });
+            out.push_str(&symbol_name(&occurrence.symbol).replacen('\n', "|", 1));
+            out.push('\n');
+        }
+        if show_ranges {
+            for &(range, symbol) in &ends[line_number] {
+                push_enclosing_range(&mut out, range, symbol, true);
+            }
+        }
+    }
+    out
+}

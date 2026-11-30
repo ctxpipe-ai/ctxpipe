@@ -56,6 +56,9 @@ importers:
       portless:
         specifier: ^0.18.0
         version: 0.18.1
+      smol-toml:
+        specifier: ^1.9.1
+        version: 1.9.1
       turbo:
         specifier: ^2.10.9
         version: 2.11.11

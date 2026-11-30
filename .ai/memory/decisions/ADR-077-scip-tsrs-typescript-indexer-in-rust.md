@@ -1,6 +1,6 @@
 # ADR-077: scip-tsrs, a SCIP indexer for TypeScript and JavaScript in Rust on the tsrs compiler crates
 
-**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
+**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art; the tsrs pin is tsrs5, because tsrs6 is younger than the 7-day age rule) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
 
 Ticket: [CTX-1829](https://linear.app/ctxpipe/issue/CTX-1829). Epic: [CTX-1828](https://linear.app/ctxpipe/issue/CTX-1828). Evidence: the spike [CTX-1827](https://linear.app/ctxpipe/issue/CTX-1827).
 
@@ -103,7 +103,7 @@ The parity harness names a local by the range of its definition, and it compares
 
 ### 4. The tsrs dependency
 
-- **Pins.** Each tsrs crate has an exact pin (`=7.1.0-beta.tsrs6`), and all tsrs crates have the same version. `Cargo.lock` is committed.
+- **Pins.** Each tsrs crate has an exact pin (`=7.1.0-beta.tsrs5`), and all tsrs crates have the same version. `Cargo.lock` is committed.
 - **Upgrade.** An upgrade is one pull request that changes all the pins together. That pull request runs the snapshot tests and the parity harness. A change of a snapshot is part of the review. When the crate API changes, the same pull request changes `tsrs.rs`.
 - **APIs that are not public.** When the indexer needs a function that is `pub(crate)`, the first choice is the public `_exported` wrapper or the `tsrs_ls` function that does the same work. If neither exists, the package copies the smallest logic it needs into `tsrs.rs`, with a comment that names the upstream function. Each such gap goes to the tsrs maintainers as an issue (an outward-facing step, so the CTO approves it first).
 - **Age.** A tsrs upgrade follows the age rule of all crates (decision 2): the tsrs release must be on crates.io for at least 7 days.
