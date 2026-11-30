@@ -257,8 +257,8 @@ type CodeFileMatches = {
  * Zoekt search over the scope in one request. Files keep the Zoekt order,
  * and `limit` counts files. `literal` and `regex` send the text as one
  * quoted Zoekt term; `literal` first escapes the RE2 operators. `pathGlob`
- * adds a `file:` atom and `caseSensitive` a `case:` atom. A rejected query is `invalid_argument`, with no literal
- * retry. A failed request is a retryable `internal` error: Zoekt answers for
+ * adds a `file:` atom and `caseSensitive` a `case:` atom. A rejected query
+ * is `invalid_argument`, with no literal retry. A failed request is a retryable `internal` error: Zoekt answers for
  * all repositories at once, so no single repository is at fault.
  */
 export async function searchCodeText(
