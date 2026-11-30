@@ -18,4 +18,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     python3-pip \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=node-tools /usr/local/ /usr/local/
+# When pyproject.toml gives no project version, scip-python runs
+# `git rev-parse HEAD`. In codesearch, that gave the commit SHA (difference
+# class 5 of ADR-078 decision 7). The checkouts of the harness have no `.git`,
+# and without an answer scip-python stops with a TypeError. This stub answers
+# `.`, the version that pyrefly writes, so that class 5 does not hide the
+# other differences.
+RUN printf '#!/bin/sh\necho .\n' > /usr/local/bin/git \
+  && chmod 755 /usr/local/bin/git
 COPY measure.py /usr/local/bin/measure.py

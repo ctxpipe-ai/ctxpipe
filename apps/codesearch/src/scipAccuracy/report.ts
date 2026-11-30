@@ -250,7 +250,7 @@ export function renderReport(input: ReportInput): string {
     "- **Oracle:** scip-python 0.6.8 with a 16,000 MB heap (`NODE_OPTIONS=--max-old-space-size=16000 scip-python index . --output <shard>`), the command line of codesearch before the switch.",
     `- **pyrefly command line:** \`${input.argv.join(" ")}\`, from \`preparePyreflyRun\` (the same function as codesearch).`,
     `- **Environment:** ${input.environment}`,
-    "- **Checkouts:** GitHub tarballs at the commits below, without `.git`. Thus scip-python and pyrefly both write the project version `.`, and difference class 5 of decision 7 (project version) does not show here.",
+    "- **Checkouts:** GitHub tarballs at the commits below, without `.git`. When `pyproject.toml` gives no version, a `git` stub of the runner image gives scip-python the version `.`, which pyrefly also writes. Thus difference class 5 of decision 7 (project version) does not show here.",
     "",
     `## Result: ${input.failures.length === 0 ? "PASS" : "FAIL"}`,
     "",
