@@ -836,6 +836,9 @@ importers:
 
   packages/cli:
     dependencies:
+      '@aws-sdk/client-auto-scaling':
+        specifier: ^3.1175.0
+        version: 3.1175.0
       '@aws-sdk/client-bedrock-runtime':
         specifier: ^3.1175.0
         version: 3.1175.0
@@ -861,6 +864,9 @@ importers:
         specifier: ^3.1175.0
         version: 3.1175.0
       '@aws-sdk/client-service-quotas':
+        specifier: ^3.1175.0
+        version: 3.1175.0
+      '@aws-sdk/client-servicediscovery':
         specifier: ^3.1175.0
         version: 3.1175.0
       '@aws-sdk/client-sesv2':
@@ -1072,6 +1078,10 @@ packages:
     resolution: {integrity: sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A==}
     engines: {node: '>=20.0.0'}
 
+  '@aws-sdk/client-auto-scaling@3.1175.0':
+    resolution: {integrity: sha512-qsEbQmFXWNz67+2yx9a1j2v6Rea2hUaVxXPLmmRa9SXJL7ojDhz6J68dTmGCyDeG/XYEMYIHIbXRKQQbrG+Lzw==}
+    engines: {node: '>=20.0.0'}
+
   '@aws-sdk/client-bedrock-agentcore@3.1169.0':
     resolution: {integrity: sha512-2Dnz6YT/z5xCuionfQGYTGiRstaCLDyG/dCIiC3bT6RdBBfJGgHkt59zbE8cS0huBpgIOLA4UU1MEDGLiAhZJg==}
     engines: {node: '>=20.0.0'}
@@ -1158,6 +1168,10 @@ packages:
 
   '@aws-sdk/client-service-quotas@3.1175.0':
     resolution: {integrity: sha512-caG0Wvtls88RSmptlvvOjytW/yUCSeTrHZsCDrP5i+K/197313nv+tU1oKS2mFy2/bfjKEkzXmBacAMCjFsnFg==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-servicediscovery@3.1175.0':
+    resolution: {integrity: sha512-nUktr0PApnOe+WZkGs/vWl84JiGi2Qrd029UodBWBcvhFjcsHjyDes1zx7y9kBfXxOya/RpK6ONgMKFQyXS/Cw==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-sesv2@3.1169.0':
@@ -15058,6 +15072,17 @@ snapshots:
       '@smithy/types': 4.20.0
       tslib: 2.8.1
 
+  '@aws-sdk/client-auto-scaling@3.1175.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.40.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
   '@aws-sdk/client-bedrock-agentcore@3.1169.0':
     dependencies:
       '@aws-sdk/core': 3.981.0
@@ -15307,6 +15332,17 @@ snapshots:
       tslib: 2.9.1
 
   '@aws-sdk/client-service-quotas@3.1175.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.40.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
+
+  '@aws-sdk/client-servicediscovery@3.1175.0':
     dependencies:
       '@aws-sdk/core': 3.981.1
       '@aws-sdk/credential-provider-node': 3.972.98

@@ -3,7 +3,7 @@
  * status, the UI, the OAuth metadata, the authorization server, the MCP
  * challenge, the OpenAPI spec and, with an API key, an MCP read. One set for
  * `ctxpipe doctor mcp`, the backend script `validateTarget.ts` and the smoke
- * of the release test. The planned `ctxpipe aws verify` (ADR-076) uses it too.
+ * of the release test. `ctxpipe aws verify` uses it too.
  *
  * The checks change no row. The only database write is the request counter of
  * the API key (Better Auth), which the MCP read uses.
