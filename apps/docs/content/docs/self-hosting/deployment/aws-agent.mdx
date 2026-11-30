@@ -9,7 +9,7 @@ Rules:
 
 - Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
 - Ask only the questions in the table below.
-- Never ask the user to paste a secret (an AWS key, an OpenRouter key) into the chat. Tell the user where to put it.
+- Never ask the user to paste a secret (an AWS key, an OpenRouter key) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
 - Get the user's approval of the monthly cost before `aws deploy`.
 - When a check needs a person, tell the user all such steps at once, with the expected wait, and stop until they are done.
 
@@ -66,7 +66,7 @@ First, ask the user for the domain name and the admin email address (the two que
 npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com --json
 ```
 
-It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Add `--profile` and `--region` only when the user gave them.
+It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Add `--profile` and `--region` only when the user gave them. Then give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
 
 ### 2. `init`
 
