@@ -77,10 +77,7 @@ describe("memory init (end-to-end)", () => {
     const hooks = JSON.parse(
       readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8"),
     ) as {
-      hooks?: Record<
-        string,
-        Array<{ command: string; loop_limit?: number | null }>
-      >
+      hooks?: Record<string, Array<{ command: string }>>
     }
     expect(hooks.hooks?.beforeSubmitPrompt?.[0]?.command).toMatch(
       /memory capture observe --host cursor/,
@@ -88,7 +85,6 @@ describe("memory init (end-to-end)", () => {
     expect(hooks.hooks?.stop?.[0]?.command).toMatch(
       /memory capture finalize --host cursor --event stop/,
     )
-    expect(hooks.hooks?.stop?.[0]?.loop_limit).toBe(1)
     expect(hooks.hooks?.afterFileEdit).toBeUndefined()
     expect(hooks.hooks?.postToolUse).toBeUndefined()
 
@@ -283,7 +279,7 @@ describe("memory init (end-to-end)", () => {
         join(cwd, ".opencode", "plugins", "ctxpipe-memory.js"),
         "utf8",
       ),
-    ).toContain("session.idle")
+    ).toContain("memory capture observe --host opencode")
   })
 
   it("installs discoverable VS Code / OpenCode user-scope instruction paths", () => {

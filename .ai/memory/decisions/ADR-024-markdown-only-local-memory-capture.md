@@ -4,7 +4,7 @@
 
 **Supersedes:** [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)
 
-**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request.
+**Amended by:** [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) — memory is committed with its work, the pull request description is the work summary, and `sessions/` is only for work with no pull request. The 2026-12-01 amendment below (CTX-1853): the Stop hook does not continue a turn; the inbox is reviewed on request.
 
 ## Context
 
@@ -20,7 +20,7 @@ We need durable memory that stays reviewable in Git, works for Cursor and other 
 
 1. **Canonical store** is Markdown under `.ai/memory/` only (not public documentation trees).
 2. **Navigation** is `index.md` files (root + per subdirectory). Agents update indexes when they add or change durable entries. There is **no** local search daemon and **no** hosted embeddings path for memory recall.
-3. **Candidate-first capture:** host lifecycle hooks call `ctxpipe memory capture observe|summary`. Hooks redact, classify, and append to **gitignored** `.ai/memory/events/`. Hooks never write durable ADRs or lessons.
+3. **Candidate-first capture:** host lifecycle hooks call `ctxpipe memory capture observe|finalize`. Hooks redact, classify, and append to **gitignored** `.ai/memory/events/`. Hooks never write durable ADRs or lessons.
 4. **Promotion** is agent-driven via skills/rules into durable files (`lessons-learned.md`, `glossary.md`, `decisions/`, `PRDs/`, `sessions/`, `product-context.md`) plus index updates.
 5. **Hooks and capture logic live in the CLI** (TypeScript), invoked as `npx ctxpipe memory capture …`. Init installs thin host configs for the agents the user selects (`cursor`, `claude`, `codex`, `opencode`, `vscode` — same picker as today).
 6. **Full init** seeds the memory layout, always-apply memory rule, capture skills, gitignore for events, and selected-agent hooks.
@@ -42,25 +42,36 @@ We need durable memory that stays reviewable in Git, works for Cursor and other 
 
 ### Events schema (runtime, not committed)
 
-Observe appends JSON lines under `.ai/memory/events/` (`events/YYYY-MM-DD.jsonl`, `candidates.jsonl`, `lifecycle.json` for pending→surfaced→promoted|dismissed). Fields include host, event type, redacted excerpts, classification kind, and suggested destination. Fail-open: capture exits 0 on errors.
+Observe appends JSON lines under `.ai/memory/events/` (`events/YYYY-MM-DD.jsonl`, `candidates.jsonl`, `lifecycle.json` with the promoted and dismissed ids; every other candidate is open). Fields include host, event type, redacted excerpts, classification kind, and suggested destination. Fail-open: capture exits 0 on errors.
 
 ## Consequences
 
 - Remove AgentMemory supervisor/hydration/`ctxpipe-memory` MCP from default memory init.
 - Retire legacy memory-sync/search/handoff skills in favor of capture/promote skills and the always-apply rule.
 - Observe classifies **user prompt and assistant text only**. It must not mint candidates from tool dumps, Stop follow-up prompts, or promotion writes under durable `.ai/memory/` files.
-- Cursor project hooks observe **`beforeSubmitPrompt` only** (plus Stop finalize). `afterFileEdit` / `postToolUse` classified MCP schemas, grep output, and test edits as lessons; those events are not installed for Cursor and leftover tool-sourced pending ids are dismissed on summarize.
-- Claude Code hooks observe **`UserPromptSubmit` only** (plus Stop finalize). `PostToolUse` is not installed; leftover tool-sourced pending ids are dismissed on summarize. `npx ctxpipe memory init` strips a leftover Claude `PostToolUse` capture hook on re-init.
-- Claude Code Stop continuation is top-level **`decision: "block"` + `reason`**. `hookSpecificOutput.additionalContext` works on a fresh 2.1.163+ process (docs + 2.1.251 binary schema) but is **rejected by older CLIs and stale long-lived sessions**. A validation failure is non-blocking: the turn ends and the agent never sees the follow-up. Codex uses the same `decision: "block"` contract. See [stop-output-contract.md](../research/claude-hooks/stop-output-contract.md).
-- Claude/Codex Stop follow-ups are **one-shot** (never-shown candidates only). Re-emitting `decision: "block"` for already-surfaced ids would force a continuation on every later turn until promote/dismiss. Cursor already one-shot via `followup_message` + `loop_count`.
-- Cursor Stop `followup_message` is injected as a **new user turn**. Observe must ignore that payload (including nested/wrapped prompt shapes). Emitting another `followup_message` when Cursor `loop_count >= 1` would recapture the same text as a new lesson.
-- Cursor Stop `followup_message` is one-shot for never-shown **user-prompt** candidates so promotion turns cannot recapture themselves. Installed Cursor `stop` hooks set `loop_limit: 1` as a backstop (Cursor 3.11 defaults to 5).
-- This monorepo’s project hooks run `.agents/hooks/memory-capture.sh`: `bun packages/cli/src/cli.ts` directly (no Turbo). If bun is missing, Turbo `build --filter=ctxpipe` must succeed, then `node packages/cli/bin/ctxpipe.js`. Failed/missing Turbo fail-opens (`{}`) instead of executing unverified `dist`. Never `npx ctxpipe` for Cursor or Claude in this checkout. Published `npx -y ctxpipe` is the customer install path and only picks up Stop-contract fixes after a CLI release.
+- Cursor project hooks observe **`beforeSubmitPrompt` only** (plus Stop finalize). `afterFileEdit` / `postToolUse` classified MCP schemas, grep output, and test edits as lessons; those events are not installed for Cursor, and a leftover tool-sourced candidate is never open.
+- Claude Code hooks observe **`UserPromptSubmit` only** (plus Stop finalize). `PostToolUse` is not installed, and a leftover tool-sourced candidate is never open. `npx ctxpipe memory init` strips a leftover Claude `PostToolUse` capture hook on re-init.
+- The Stop hook observes the last assistant message and then prints `{}`. It never continues the turn, on any host (see the amendment below). OpenCode has no end-of-turn handler. The earlier contracts for a Stop continuation (Claude Code and Codex `decision: "block"`, VS Code `hookSpecificOutput`, Cursor `followup_message` with `loop_limit`, the OpenCode `session.idle` message) are retired. [stop-output-contract.md](../research/claude-hooks/stop-output-contract.md) keeps the research.
+- This monorepo’s project hooks run `.agents/hooks/memory-capture.sh`: `bun packages/cli/src/cli.ts` directly (no Turbo). If bun is missing, Turbo `build --filter=ctxpipe` must succeed, then `node packages/cli/bin/ctxpipe.js`. Failed/missing Turbo fail-opens (`{}`) instead of executing unverified `dist`. Never `npx ctxpipe` for Cursor or Claude in this checkout. Published `npx -y ctxpipe` is the customer install path and only picks up capture fixes after a CLI release.
 - ADR-021 remains historical; new work follows this ADR.
 - Backend OpenAI-compatible proxy may remain for other product features; it is not required for local memory recall.
+
+## Amendment 2026-12-01: the Stop hook does not continue a turn (CTX-1853)
+
+**Context.** The baseline of CTX-1852 (2026-10-27 to 2026-12-01, 887 Claude Code sessions) measured the Stop follow-up. That follow-up was the turn that a Stop hook added to show new candidates and uncommitted memory. It was 82% of all memory tokens: about 217k price-weighted tokens for each session, and 4% of all agent tokens. 1,661 follow-up turns ran. Only 5 of them edited a memory file.
+
+**Decision.**
+
+1. The Stop hook (`memory capture finalize`) observes the payload and then prints `{}`. It never blocks the end of a turn and never adds a message. This applies to each host.
+2. An agent or a person reviews the inbox only on request: `memory capture summary` prints the open candidates, then `memory capture promote|dismiss <id>` closes them. A summary changes no state. A candidate is open until it is promoted or dismissed. The `surfaced` state and the one-shot rules are removed.
+3. `memory status` and `memory doctor` report the number of open candidates and the uncommitted memory files. This replaces the Stop notice of ADR-037 §1.
+4. A candidate from a tool event (`PostToolUse`, `postToolUse`, `afterFileEdit`) is never open. Old hook sets wrote such candidates.
+
+**Consequences.** Memory capture adds no turn. The inbox can grow until someone reviews it. An agent that writes memory must remember to commit it: the AGENTS.md rule and the always-apply rule say so, and `memory doctor` shows it.
 
 ## Alternatives considered
 
 - Keep hybrid search runtime — rejected (split brain, ops cost, weaker Git review story).
 - Auto-write durable ADRs from hooks — rejected (noisy, skips human/agent review).
+- Keep the Stop follow-up and only cut false candidates — rejected (2026-12-01): each follow-up re-reads the whole session context, so even a precise follow-up is costly, and agents almost never promoted from it.
 - Python capture scripts in each repo — rejected (CLI-owned TypeScript, one install path).

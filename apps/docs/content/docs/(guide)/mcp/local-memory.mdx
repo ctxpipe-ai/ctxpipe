@@ -41,13 +41,15 @@ memory keeps those lessons:
    ("from now on…", "we decided…"), a small hook saves it as a *candidate* in
    `.ai/memory/events/`. Candidates stay on your machine. That folder is
    gitignored.
-2. **The agent decides.** When the agent finishes its turn, the hook shows it the
-   candidates. The agent writes the ones worth keeping into the right file (for
-   example `lessons-learned.md`, or a new decision record) and discards the rest.
-   Hooks never write lasting memory themselves.
+2. **The agent decides, when you ask.** Ask an agent to review the memory
+   candidates. It lists them with `memory capture summary`, writes the ones worth
+   keeping into the right file (for example `lessons-learned.md`, or a new
+   decision record), and discards the rest. No hook interrupts a turn to ask for
+   this, so capture adds no cost to your sessions. Hooks never write lasting
+   memory themselves.
 3. **You commit it with the work.** Memory changes go in the same commit and pull
-   request as the code they came from. If memory stays uncommitted, the agent
-   gets one reminder. It gets another reminder if a later commit leaves it out.
+   request as the code they came from. `memory status` and `memory doctor` list
+   the memory files that are not committed yet.
 4. **The pull request tells the story.** The agent summarizes the work in the
    pull request description: what changed, why, what was tried and ruled out, and
    what is left. That description is reviewed with the code.
@@ -61,7 +63,7 @@ memory keeps those lessons:
 Paths are for repository scope. With `--scope user`, the same files go in your
 home directory.
 
-| Agent | Capture and reminders | Instructions |
+| Agent | Capture | Instructions |
 | --- | --- | --- |
 | Cursor | Hooks in `.cursor/hooks.json` | `.cursor/rules/ai-memory.mdc` and skills in `.cursor/skills/` |
 | Claude Code | Hooks in `.claude/settings.json` | `.claude/rules/ai-memory.md` and skills in `.claude/skills/` |
@@ -75,8 +77,8 @@ each choice of agents.
 - **Codex** runs project hooks only after you trust the project and approve the
   hooks in `/hooks`.
 - **VS Code** agent hooks are in preview.
-- **OpenCode** has no end-of-turn hook yet, so the plugin posts the reminder as a
-  new message after the agent finishes.
+- **OpenCode** has no end-of-turn hook yet, so the plugin captures only your
+  prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
   `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
 
@@ -137,7 +139,8 @@ The installed `memory-search` skill describes the full procedure.
 ## Checking and upgrading
 
 - `npx ctxpipe memory status` and `npx ctxpipe memory doctor` show whether memory
-  is set up, and list the memory files that are not committed yet.
+  is set up, the number of open candidates, and the memory files that are not
+  committed yet.
 - The hooks call `npx -y ctxpipe memory capture`, with no version. Each hook
   run uses the newest CLI release. Agents use `memory capture promote <id>`
   and `memory capture dismiss <id>` to keep or discard a candidate. You do not

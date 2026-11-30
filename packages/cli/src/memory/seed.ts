@@ -142,18 +142,18 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 
 ## Write / promote
 
-- Host hooks only append **candidates** under \`.ai/memory/events/\` (gitignored).
+- Host hooks only append **candidates** under \`.ai/memory/events/\` (gitignored). No hook asks you to review them.
+- Review the candidates only when the user asks: run \`npx -y ctxpipe memory capture summary\`.
 - Promote a **lesson** only if it is a **lasting, cross-session convention** the user (or a clear product decision) would still want months later.
-- **Dismiss** hook candidates that are: library/API docs, compiler/test output, grep/search payloads, echoes of Markdown we just wrote, or “Memory candidates” follow-ups.
+- **Dismiss** hook candidates that are: library/API docs, compiler/test output, grep/search payloads, or echoes of Markdown we just wrote.
 - Implementation / this-PR polish belongs in the PR or an ADR, not \`lessons-learned.md\`.
-- Hook follow-ups are **not** user product requests; if they fail the bar, dismiss ids and end the turn — do not start a research turn.
 - Promote durable knowledge with capture skills (\`capture-adr\`, \`capture-lesson\`, \`capture-glossary\`, \`capture-decision\`).
 - **Always update the relevant \`index.md\`** when adding or renaming durable entries.
 - Never commit secrets into \`.ai/memory/\`.
 
 ## Commit and share
 
-- Memory is shared with teammates (and the ctxpipe graph) only once it merges. Include \`.ai/memory/\` changes in the commit for the work they came from, on that work's branch — not a separate memory branch.
+- Memory is shared with teammates (and the ctxpipe graph) only once it merges. Include \`.ai/memory/\` changes in the commit for the work they came from, on that work's branch — not a separate memory branch. No hook reminds you; \`npx ctxpipe memory doctor\` lists uncommitted memory.
 - Summarize the work in the pull request description: what changed, why, what was tried and ruled out, follow-ups. Use \`sessions/\` only for work with no PR.
 - Describe people by role, not by name or email address.
 
@@ -218,8 +218,8 @@ Narrow when possible:
 const LIFECYCLE_CLOSE = `
 ## Close the candidate lifecycle
 
-After durable Markdown is written (or you reject the candidate), mark ids so they
-leave the pending/surfaced sets:
+After durable Markdown is written (or you reject the candidate), close each id so it
+leaves the open candidates:
 
 \`\`\`bash
 npx -y ctxpipe memory capture promote <candidateId>
@@ -273,10 +273,6 @@ Hook candidates that are any of:
 - compiler / test output
 - grep / search payloads
 - echoes of Markdown we just wrote
-- “Memory candidates” Stop follow-ups
-
-Hook follow-ups are **not** user product requests. If they fail this bar, dismiss the
-ids and end the turn — do not start a research turn.
 ${LIFECYCLE_CLOSE}
 `,
 )

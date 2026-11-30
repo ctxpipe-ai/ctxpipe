@@ -9,7 +9,6 @@ import {
 import { join } from "node:path"
 
 import { resolveRepoRoot } from "./paths.js"
-import { uncommittedMemory } from "./uncommitted.js"
 
 export { resolveRepoRoot } from "./paths.js"
 
@@ -654,84 +653,13 @@ type SummaryCandidate = {
   excerpt: string
 }
 
-type SummaryResult = {
-  priority: "low" | "medium" | "high"
+type CaptureSummary = {
   message: string
+  /** The first SUMMARY_BATCH open candidates. */
   candidates: SummaryCandidate[]
-  /** IDs listed in this summary; call acknowledgeSurfaced after successful delivery. */
-  surfacedIds: string[]
-  /** Set when the message includes the uncommitted-memory notice; acknowledge it with the ids. */
-  uncommittedKey?: string
+  /** All open candidates: not promoted, not dismissed, not from a tool event. */
+  open: number
   parseErrors: number
-}
-
-function stopHookLoopCount(payload: Record<string, unknown>): number {
-  const raw = payload.loop_count ?? payload.loopCount
-  if (typeof raw === "number" && Number.isFinite(raw)) return raw
-  if (typeof raw === "string" && raw.trim()) {
-    const n = Number(raw)
-    if (Number.isFinite(n)) return n
-  }
-  return 0
-}
-
-/** True when this Stop is already a hook-injected continuation (do not emit again). */
-function isStopHookContinuation(payload: Record<string, unknown>): boolean {
-  if (payload.stop_hook_active === true || payload.stopHookActive === true) {
-    return true
-  }
-  // Cursor 3.11+ sends loop_count on stop (starts at 0; increments after each follow-up).
-  return stopHookLoopCount(payload) >= 1
-}
-
-/** Host-specific Stop/summary stdout. Empty object = allow stop / no follow-up. */
-export function formatStopHookOutput(
-  host: CaptureHost,
-  result: SummaryResult,
-  payload: Record<string, unknown> = {},
-): Record<string, unknown> {
-  const cursorStatus =
-    typeof payload.status === "string" ? payload.status.toLowerCase() : ""
-  // Cursor ignores follow-ups on aborted/error stops — do not emit or ack.
-  if (
-    host === "cursor" &&
-    (cursorStatus === "aborted" || cursorStatus === "error")
-  ) {
-    return {}
-  }
-  if (
-    isStopHookContinuation(payload) ||
-    result.priority === "low" ||
-    !result.message.trim()
-  ) {
-    return {}
-  }
-  if (host === "claude" || host === "codex") {
-    // Portable Stop continuation: decision:block + reason.
-    // additionalContext is in the 2.1.163+ docs and the 2.1.251 binary schema, but
-    // older CLIs and stale long-lived sessions reject the whole object (non-blocking
-    // → turn ends, no follow-up). Codex uses the same contract.
-    return {
-      decision: "block",
-      reason: result.message,
-    }
-  }
-  if (host === "vscode") {
-    return {
-      hookSpecificOutput: {
-        hookEventName: "Stop",
-        decision: "block",
-        reason: result.message,
-      },
-    }
-  }
-  // Cursor (+ hosts that understand Cursor followup_message)
-  return {
-    followup_message: result.message,
-    priority: result.priority,
-    message: result.message,
-    candidates: result.candidates,
-  }
 }
 
 function readCandidates(repoRoot: string): {
@@ -758,27 +686,16 @@ function readCandidates(repoRoot: string): {
 
 const SUMMARY_BATCH = 8
 
+/** Terminal states of a candidate. A candidate in neither list is open. */
 type CandidateLifecycleState = {
-  /** IDs printed in a summary at least once (pending → surfaced). */
-  surfaced: string[]
-  /** IDs agent marked promoted into durable Markdown. */
   promoted: string[]
-  /** IDs agent dismissed without promoting. */
   dismissed: string[]
-  /** Last uncommitted-memory notice delivered (branch + HEAD + files). */
-  uncommittedKey?: string
-  updatedAt?: string
 }
 
 function lifecyclePath(repoRoot: string): string {
   return join(eventsRoot(repoRoot), "lifecycle.json")
 }
 
-/**
- * Read pending→surfaced→promoted|dismissed lifecycle.
- * Legacy summarized.json marked *all* pending IDs (including never printed);
- * ignore it so those candidates can surface again under the new batching rules.
- */
 function readLifecycle(repoRoot: string): CandidateLifecycleState {
   const path = lifecyclePath(repoRoot)
   if (existsSync(path)) {
@@ -787,20 +704,14 @@ function readLifecycle(repoRoot: string): CandidateLifecycleState {
         readFileSync(path, "utf8"),
       ) as Partial<CandidateLifecycleState>
       return {
-        surfaced: Array.isArray(data.surfaced) ? data.surfaced : [],
         promoted: Array.isArray(data.promoted) ? data.promoted : [],
         dismissed: Array.isArray(data.dismissed) ? data.dismissed : [],
-        uncommittedKey:
-          typeof data.uncommittedKey === "string"
-            ? data.uncommittedKey
-            : undefined,
-        updatedAt: data.updatedAt,
       }
     } catch {
       // fall through
     }
   }
-  return { surfaced: [], promoted: [], dismissed: [] }
+  return { promoted: [], dismissed: [] }
 }
 
 function writeLifecycle(
@@ -815,44 +726,19 @@ function writeLifecycle(
   )
 }
 
-/** Terminal states only — surfaced stays visible until promote/dismiss. */
-function closedIds(state: CandidateLifecycleState): Set<string> {
-  return new Set([...state.promoted, ...state.dismissed])
-}
-
-/**
- * Persist pending→surfaced only after the host successfully received the summary.
- * Call this after stdout write succeeds — never before.
- */
-export function acknowledgeSurfaced(
-  ids: string[],
-  opts: { cwd?: string; uncommittedKey?: string } = {},
-): void {
-  if (ids.length === 0 && !opts.uncommittedKey) return
-  const repoRoot = resolveRepoRoot(opts.cwd)
-  const lifecycle = readLifecycle(repoRoot)
-  writeLifecycle(repoRoot, {
-    ...lifecycle,
-    surfaced: [...new Set([...lifecycle.surfaced, ...ids])],
-    uncommittedKey: opts.uncommittedKey ?? lifecycle.uncommittedKey,
-  })
-}
-
-/** Mark candidates promoted into durable Markdown (surfaced → promoted). */
+/** Mark candidates promoted into durable Markdown. */
 export function markPromoted(ids: string[], opts: { cwd?: string } = {}): void {
   if (ids.length === 0) return
   const repoRoot = resolveRepoRoot(opts.cwd)
   const lifecycle = readLifecycle(repoRoot)
   const promoted = new Set([...lifecycle.promoted, ...ids])
   writeLifecycle(repoRoot, {
-    ...lifecycle,
-    surfaced: lifecycle.surfaced.filter((id) => !promoted.has(id)),
     promoted: [...promoted],
     dismissed: lifecycle.dismissed.filter((id) => !promoted.has(id)),
   })
 }
 
-/** Mark candidates dismissed without promoting (surfaced → dismissed). */
+/** Mark candidates dismissed without promoting. */
 export function markDismissed(
   ids: string[],
   opts: { cwd?: string } = {},
@@ -862,172 +748,79 @@ export function markDismissed(
   const lifecycle = readLifecycle(repoRoot)
   const dismissed = new Set([...lifecycle.dismissed, ...ids])
   writeLifecycle(repoRoot, {
-    ...lifecycle,
-    surfaced: lifecycle.surfaced.filter((id) => !dismissed.has(id)),
     promoted: lifecycle.promoted.filter((id) => !dismissed.has(id)),
     dismissed: [...dismissed],
   })
 }
 
 /**
- * Build a summary of pending candidates (batch of SUMMARY_BATCH).
- * Does **not** advance lifecycle — caller must acknowledgeSurfaced after delivery.
- *
- * Stop follow-ups are one-shot: only never-shown candidates inject a turn.
- * Cursor additionally requires a user-prompt source. Tool/edit-sourced items
- * are dismissed (MCP/grep/test dumps, not conventions). Already-surfaced ids
- * stay pending for promote/dismiss but must not decision:block every later Stop.
- *
- * Uncommitted durable memory adds a notice, one-shot per branch + HEAD + file
- * set, so a commit that leaves memory out surfaces it again.
+ * Open candidates of the inbox. A candidate from a tool event (an older hook
+ * set installed PostToolUse and afterFileEdit) is a tool dump, not a rule, so
+ * it never counts as open.
  */
-export function summarizeCapture(
-  opts: { cwd?: string; host?: CaptureHost } = {},
-): SummaryResult {
-  const host = opts.host ?? "cursor"
-  const repoRoot = resolveRepoRoot(opts.cwd)
-  const { candidates: all, parseErrors } = readCandidates(repoRoot)
+export function openCandidates(repoRoot: string): {
+  candidates: Array<Record<string, unknown>>
+  parseErrors: number
+} {
+  const { candidates, parseErrors } = readCandidates(repoRoot)
   const lifecycle = readLifecycle(repoRoot)
-  const notice = uncommittedNotice(repoRoot, lifecycle)
-  const closed = closedIds(lifecycle)
-  const surfaced = new Set(lifecycle.surfaced)
-  let pending = all.filter((c) => {
-    const id = typeof c.candidateId === "string" ? c.candidateId : ""
-    return id && !closed.has(id)
-  })
-
-  if (host === "cursor" || host === "claude") {
-    const noiseIds = pending
-      .filter((c) =>
-        host === "cursor"
-          ? !isUserPromptEvent(String(c.sourceEventType ?? ""))
-          : isToolSourcedEvent(String(c.sourceEventType ?? "")),
+  const closed = new Set([...lifecycle.promoted, ...lifecycle.dismissed])
+  return {
+    candidates: candidates.filter((c) => {
+      const id = typeof c.candidateId === "string" ? c.candidateId : ""
+      return (
+        id &&
+        !closed.has(id) &&
+        !isToolSourcedEvent(String(c.sourceEventType ?? ""))
       )
-      .map((c) => String(c.candidateId ?? ""))
-      .filter(Boolean)
-    if (noiseIds.length > 0) {
-      markDismissed(noiseIds, { cwd: opts.cwd })
-      const nextClosed = closedIds(readLifecycle(repoRoot))
-      pending = all.filter((c) => {
-        const id = typeof c.candidateId === "string" ? c.candidateId : ""
-        return id && !nextClosed.has(id)
-      })
-    }
+    }),
+    parseErrors,
   }
+}
 
+/**
+ * The inbox review that `memory capture summary` prints on request. No hook
+ * shows it: a Stop hook that continued the turn with it cost 82% of the memory
+ * tokens and almost never produced memory (ADR-024).
+ */
+export function summarizeCapture(opts: { cwd?: string } = {}): CaptureSummary {
+  const { candidates: open, parseErrors } = openCandidates(
+    resolveRepoRoot(opts.cwd),
+  )
   const parseNote =
     parseErrors > 0
-      ? ` Warning: ${parseErrors} malformed candidate line(s) in candidates.jsonl were skipped.`
-      : ""
-
-  if (pending.length === 0) {
-    if (notice) return noticeSummary(notice, parseErrors)
+      ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
+      : []
+  if (open.length === 0) {
     return {
-      priority: "low",
-      message: `No new memory candidates. Continue; promote durable knowledge into .ai/memory when decisions land.${parseNote}`,
+      message: ["No open memory candidates.", ...parseNote].join("\n"),
       candidates: [],
-      surfacedIds: [],
+      open: 0,
       parseErrors,
     }
   }
-
-  const neverShown = pending.filter(
-    (c) => !surfaced.has(String(c.candidateId ?? "")),
-  )
-  const pool =
-    host === "cursor"
-      ? neverShown.filter((c) =>
-          isUserPromptEvent(String(c.sourceEventType ?? "")),
-        )
-      : neverShown
-
-  if (pool.length === 0) {
-    if (notice) return noticeSummary(notice, parseErrors)
-    return {
-      priority: "low",
-      message: `${pending.length} memory candidate(s) pending (already shown or not eligible). Not injecting a turn.${parseNote}`,
-      candidates: [],
-      surfacedIds: [],
-      parseErrors,
-    }
-  }
-  const batch = pool.slice(0, SUMMARY_BATCH)
-  const listed: SummaryCandidate[] = batch.map((c) => ({
+  const listed: SummaryCandidate[] = open.slice(0, SUMMARY_BATCH).map((c) => ({
     candidateId: String(c.candidateId ?? ""),
     kind: String(c.kind ?? ""),
     destination: String(c.destination ?? ""),
     action: String(c.action ?? ""),
     excerpt: String(c.excerpt ?? "").slice(0, 220),
   }))
-
-  const remaining = pool.length - batch.length
+  const showing =
+    listed.length < open.length ? `, showing ${listed.length}` : ""
   const lines = [
-    `Memory candidates (${pool.length} pending${remaining > 0 ? `, showing ${batch.length}` : ""}). Promote via skills/rules — do not auto-write ADRs from hooks.`,
+    `Memory candidates (${open.length} open${showing}).`,
     ...listed.map(
       (c, i) =>
         `${i + 1}. [${c.kind}] ${c.candidateId} → ${c.destination}: ${c.excerpt.replace(/\n/g, " ")}`,
     ),
-    ...(remaining > 0
-      ? [`${remaining} more pending — will surface on the next summary.`]
-      : []),
-    "Update the matching index.md when you add durable entries. Then mark ids promoted/dismissed. Reply to the user with one short sentence naming only what was learned; if nothing was promoted, say nothing about memory.",
-    ...(parseErrors > 0
-      ? [`Warning: skipped ${parseErrors} malformed candidates.jsonl line(s).`]
-      : []),
-    ...(notice ? ["", notice.message] : []),
+    "Promote only a lasting rule, with a capture skill, and update the matching index.md. Then run `memory capture promote <id>`, and `memory capture dismiss <id>` for the rest.",
+    ...parseNote,
   ]
-
-  const surfacedIds = listed
-    .map((c) => c.candidateId)
-    .filter((id) => id.length > 0)
-
   return {
-    priority: pool.length >= 3 ? "high" : "medium",
     message: lines.join("\n"),
     candidates: listed,
-    surfacedIds,
-    uncommittedKey: notice?.key,
-    parseErrors,
-  }
-}
-
-type UncommittedNotice = { message: string; key: string }
-
-function uncommittedNotice(
-  repoRoot: string,
-  lifecycle: CandidateLifecycleState,
-): UncommittedNotice | null {
-  const state = uncommittedMemory(repoRoot)
-  if (!state || state.files.length === 0) return null
-  const files = [...state.files].sort()
-  const key = createHash("sha256")
-    .update([state.branch, state.head, ...files].join("\n"))
-    .digest("hex")
-    .slice(0, 16)
-  if (lifecycle.uncommittedKey === key) return null
-  const count = `${files.length} file${files.length === 1 ? "" : "s"}`
-  const more = files.length > 5 ? ` and ${files.length - 5} more` : ""
-  return {
-    key,
-    message: [
-      `Uncommitted memory (${count} on \`${state.branch}\`): ${files.slice(0, 5).join(", ")}${more}.`,
-      "Memory is shared with teammates and the ctxpipe graph only once it merges: include these files in the commit for the work they came from, on that work's branch.",
-      "When you open or update that work's pull request, summarize the work in the pull request description: what changed, why, what was tried and ruled out, follow-ups.",
-      "If you are not committing now, tell the user in one sentence that memory is uncommitted.",
-    ].join("\n"),
-  }
-}
-
-function noticeSummary(
-  notice: UncommittedNotice,
-  parseErrors: number,
-): SummaryResult {
-  return {
-    priority: "medium",
-    message: notice.message,
-    candidates: [],
-    surfacedIds: [],
-    uncommittedKey: notice.key,
+    open: open.length,
     parseErrors,
   }
 }
