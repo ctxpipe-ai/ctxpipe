@@ -128,6 +128,11 @@ fn parse_byte_size(text: &str) -> f64 {
     number * factor
 }
 
+/// True when the file is larger than `--max-file-byte-size`. Zero means no limit.
+fn too_large(size: f64, options: &Options) -> bool {
+    options.max_file_byte_size > 0.0 && size > options.max_file_byte_size
+}
+
 /// A byte size in the form of `formatByteSizeAsHumanReadable` of 0.6.2.
 fn format_byte_size(size: f64) -> String {
     for (suffix, factor) in [("gb", 1e9), ("mb", 1e6), ("kb", 1e3)] {
@@ -248,13 +253,23 @@ fn index_project(
             // unique in the index.
             return Ok(false);
         }
-        let mut state = ProjectState::new(Packages::new(root.display().to_string()));
+        let mut state = ProjectState::new(
+            Packages::new(root.display().to_string()),
+            cwd.display().to_string(),
+        );
+        // The files of the loop below, so that each reference has its definition.
+        let indexed_files: Vec<_> = files
+            .iter()
+            .copied()
+            .filter(|file| !too_large(file.source_text().len() as f64, options))
+            .collect();
+        indexer::collect_prototype_members(project.checker(), &mut state, &indexed_files);
         let mut progress = Progress::new(&display_name, files.len(), options.progress_bar);
         for (index, file) in files.into_iter().enumerate() {
             let file_name = file.path();
             progress.tick(index, &relative_path(cwd, Path::new(file_name)));
             let size = file.source_text().len() as f64;
-            if options.max_file_byte_size > 0.0 && size > options.max_file_byte_size {
+            if too_large(size, options) {
                 println!(
                     "info: skipping file '{file_name}' because it has byte size {} that exceeds the \
                  maximum threshold {}. If you intended to index this file, use the flag \
