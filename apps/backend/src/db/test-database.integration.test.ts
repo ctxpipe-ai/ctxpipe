@@ -1,9 +1,14 @@
 import { spawnSync } from "node:child_process"
+import { fileURLToPath } from "node:url"
 
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { dropTestDatabase, resetTestDatabase } from "./test-database.js"
+import {
+  dropTestDatabase,
+  ensureTestDatabase,
+  resetTestDatabase,
+} from "./test-database.js"
 
 const base = `ctxpipe_shard_test_${Date.now()}x${Math.random().toString(36).slice(2, 8)}`
 // The pid of a process that has ended: a runner that a stop ended before
@@ -88,5 +93,42 @@ describe("the database of a test shard (Postgres)", () => {
     await expect(resetTestDatabase(owner.toString())).rejects.toThrow(
       /local Postgres/,
     )
+  })
+
+  it("the postgres and migrations prerequisites of the checks make and migrate a missing database", async () => {
+    const url = shardUrl(process.pid, 6)
+    const result = spawnSync(
+      process.execPath,
+      [
+        fileURLToPath(
+          new URL("../../../../scripts/checks/prerequisites.mjs", import.meta.url),
+        ),
+        "postgres",
+        "migrations",
+      ],
+      { encoding: "utf8", env: { ...process.env, DATABASE_URL: url } },
+    )
+    expect(result.stdout, result.stderr).toBe(
+      "ready postgres\nready migrations\n",
+    )
+    expect(
+      await asApp(url, "SELECT to_regclass('public.workspaces')::text AS t"),
+    ).toEqual([{ t: "workspaces" }])
+  })
+
+  it("keeps the data of a database that is there on ensure", async () => {
+    const url = shardUrl(process.pid, 7)
+    await ensureTestDatabase(url)
+    await asApp(
+      url,
+      `INSERT INTO organizations (id, name, slug, created_at) VALUES ('org_${base}', 'Kept', '${base}', now())`,
+    )
+    await ensureTestDatabase(url)
+    expect(
+      await asApp<{ n: number }>(
+        url,
+        "SELECT count(*)::int AS n FROM organizations",
+      ),
+    ).toEqual([{ n: 1 }])
   })
 })

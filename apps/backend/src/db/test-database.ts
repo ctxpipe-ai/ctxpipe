@@ -14,9 +14,14 @@ import { runMigrations } from "./run-migrations.js"
  * The name of a shard database is `<base>_<pid>_<shard>`: the pid of the
  * runner process keeps two runs on one checkout apart.
  *
- * CLI, with DATABASE_URL set to the app-role URL of the shard database:
+ * The `postgres` prerequisite of the checks (scripts/checks/prerequisites.mjs)
+ * uses `ensure` for the database of a checkout: it makes the database when it
+ * is missing, and applies the migrations.
+ *
+ * CLI, with DATABASE_URL set to the app-role URL of the database:
  *   tsx src/db/test-database.ts reset
  *   tsx src/db/test-database.ts drop
+ *   tsx src/db/test-database.ts ensure
  */
 
 const quote = (name: string) => `"${name.replaceAll('"', '""')}"`
@@ -96,6 +101,33 @@ export async function resetTestDatabase(appUrl: string): Promise<void> {
   })
 }
 
+/**
+ * Makes the database of `appUrl` when it is missing, from the default
+ * template, and applies the migrations of this checkout as the owner. It
+ * keeps the data of a database that is there. The migration gives the app
+ * role the password of `appUrl`, so it also works on a new Postgres that has
+ * no app role yet.
+ */
+export async function ensureTestDatabase(appUrl: string): Promise<void> {
+  await onServer(appUrl, async (client, name) => {
+    const { rows } = await client.query(
+      "SELECT 1 FROM pg_database WHERE datname = $1",
+      [name],
+    )
+    // A parallel run can make the same database first (42P04).
+    if (!rows.length)
+      await client
+        .query(`CREATE DATABASE ${quote(name)}`)
+        .catch((error: { code?: string }) => {
+          if (error.code !== "42P04") throw error
+        })
+  })
+  await runMigrations({
+    connectionString: ownerUrlForMigrate(appUrl),
+    appRolePassword: decodeURIComponent(new URL(appUrl).password) || undefined,
+  })
+}
+
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
   try {
     initEvlog()
@@ -110,7 +142,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     if (!url) throw new Error("DATABASE_URL is required")
     if (command === "reset") await resetTestDatabase(url)
     else if (command === "drop") await dropTestDatabase(url)
-    else throw new Error("Usage: test-database.ts reset|drop")
+    else if (command === "ensure") await ensureTestDatabase(url)
+    else throw new Error("Usage: test-database.ts reset|drop|ensure")
   } catch (error) {
     exitCode = 1
     log.error({

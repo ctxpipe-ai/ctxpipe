@@ -1,8 +1,18 @@
 import { execFileSync, spawnSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
+import { createHash } from "node:crypto"
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from "node:fs"
 import { createRequire } from "node:module"
-import { hostname } from "node:os"
-import { dirname, join } from "node:path"
+import { homedir, hostname } from "node:os"
+import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { prepareSmoke } from "./evals.mjs"
@@ -88,6 +98,170 @@ const pgQuery = async (sql) => {
   } finally {
     await pool.end()
   }
+}
+
+// The database of the checks when DATABASE_URL is not set: the DATABASE_URL
+// of apps/backend/.env.local, else the database of this checkout on the
+// shared Postgres of the host, with the name and the defaults of
+// scripts/worktree-db.sh (`ctxpipe_<branch>` in a linked worktree, `ctxpipe`
+// in the main checkout). The user is the app role ctxpipe_app: the shard
+// databases of a serial lane need it (lanes.mjs).
+export function databaseUrl(env = process.env, cwd = root) {
+  if (env.DATABASE_URL) return env.DATABASE_URL
+  try {
+    const local = readFileSync(join(cwd, "apps/backend/.env.local"), "utf8")
+    const value = local
+      .match(/^\s*DATABASE_URL\s*=\s*(.+?)\s*$/m)?.[1]
+      ?.replace(/^(["'])(.*)\1$/, "$2")
+    if (value) return value
+  } catch {
+    // No .env.local: a new worktree.
+  }
+  const git = (...args) =>
+    execFileSync("git", args, { cwd, encoding: "utf8" }).trim()
+  const [gitDir, commonDir] = git(
+    "rev-parse",
+    "--path-format=absolute",
+    "--git-dir",
+    "--git-common-dir",
+  ).split("\n")
+  let name = "ctxpipe"
+  if (gitDir !== commonDir) {
+    const branch = git("rev-parse", "--abbrev-ref", "HEAD")
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]/g, "_")
+      .slice(0, 48)
+    name = `ctxpipe_${branch && branch !== "_" ? branch : "worktree"}`
+  }
+  const url = new URL("postgresql://localhost")
+  url.username = "ctxpipe_app"
+  url.password = env.POSTGRES_PASSWORD || "ctxpipe"
+  url.hostname = env.PGHOST || "localhost"
+  url.port = env.PGPORT || env.CTXPIPE_POSTGRES_HOST_PORT || "5433"
+  url.pathname = `/${name}`
+  return url.toString()
+}
+
+// Makes the database of DATABASE_URL when it is missing, and applies the
+// migrations (`ensure` of apps/backend/src/db/test-database.ts). Only for a
+// local app-role URL: test-database.ts refuses any other URL.
+const ensureDatabase = () =>
+  step(
+    process.execPath,
+    [backend.resolve("tsx/cli"), "src/db/test-database.ts", "ensure"],
+    "Migrate it by hand: pnpm db:migrate.",
+    join(root, "apps/backend"),
+  )
+
+// Runs `query`. When the database is missing (3D000), makes and migrates it
+// first. When no Postgres answers, the error names the command that starts
+// the shared Postgres of the host.
+const pgQueryOrEnsure = async (sql) => {
+  try {
+    return await pgQuery(sql)
+  } catch (error) {
+    if (error.code === "3D000") {
+      ensureDatabase()
+      return pgQuery(sql)
+    }
+    if (error.code === "ECONNREFUSED" || error.errors?.[0]?.code === "ECONNREFUSED") {
+      const { host } = new URL(process.env.DATABASE_URL)
+      throw new Error(
+        `No Postgres answers at ${host}. Start the shared Postgres of the host: pnpm dev:infra.`,
+      )
+    }
+    throw error
+  }
+}
+
+// Whether each named program runs (`-h`) with the PATH of `env`.
+const runs = (binaries, env) =>
+  binaries.every((binary) => {
+    try {
+      execFileSync(binary, ["-h"], { stdio: "ignore", timeout: 10_000, env })
+      return true
+    } catch {
+      return false
+    }
+  })
+
+// The pinned zoekt (scripts/zoekt/go.mod and go.sum). When the PATH has no
+// zoekt, it builds it once for each host into the cache
+// `<cache>/zoekt/<hash of the pin>`, with a lock, so that parallel runs do
+// not build it twice. It copies the build into `bin` (the .tools/bin of the
+// checkout, which factory check puts first on PATH) and puts `bin` first on
+// the PATH of `env`, so that the checks of this run find it.
+export function ensureZoekt({
+  bin = join(root, ".tools/bin"),
+  cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ctxpipe"),
+  env = process.env,
+  wait = 1_000,
+} = {}) {
+  const binaries = ["zoekt-index", "zoekt-webserver"]
+  if (runs(binaries, env)) return
+  const withBin = { ...env, PATH: `${bin}${delimiter}${env.PATH ?? ""}` }
+  if (!runs(binaries, withBin)) {
+    const pin = createHash("sha256")
+    for (const file of ["go.mod", "go.sum"])
+      pin.update(readFileSync(join(root, "scripts/zoekt", file)))
+    const built = join(cache, "zoekt", pin.digest("hex").slice(0, 16))
+    const complete = () =>
+      binaries.every((binary) => existsSync(join(built, binary)))
+    const lock = `${built}.lock`
+    mkdirSync(dirname(built), { recursive: true })
+    while (!complete()) {
+      try {
+        mkdirSync(lock)
+      } catch (error) {
+        if (error.code !== "EEXIST") throw error
+        // A lock of a build that ended without its release: its process
+        // does not run, or it is older than a build can take.
+        let stale = false
+        try {
+          const pid = Number(readFileSync(join(lock, "pid"), "utf8"))
+          try {
+            process.kill(pid, 0)
+          } catch (signal) {
+            stale = signal.code === "ESRCH"
+          }
+        } catch {
+          stale = Date.now() - statSync(lock).mtimeMs > 60_000
+        }
+        if (stale) rmSync(lock, { recursive: true, force: true })
+        else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait)
+        continue
+      }
+      try {
+        writeFileSync(join(lock, "pid"), String(process.pid))
+        if (complete()) break
+        const temporary = `${built}.${process.pid}`
+        rmSync(temporary, { recursive: true, force: true })
+        step(
+          "sh",
+          [join(root, "scripts/zoekt/build.sh"), temporary],
+          "Install Go (go.dev/dl), then run scripts/zoekt/build.sh.",
+          root,
+          env,
+        )
+        renameSync(temporary, built)
+      } finally {
+        rmSync(lock, { recursive: true, force: true })
+      }
+    }
+    mkdirSync(bin, { recursive: true })
+    for (const binary of binaries) {
+      // A copy with a rename: a parallel run never sees half a file.
+      const temporary = join(bin, `.${binary}.${process.pid}`)
+      copyFileSync(join(built, binary), temporary)
+      renameSync(temporary, join(bin, binary))
+    }
+  }
+  env.PATH = withBin.PATH
+  for (const binary of binaries)
+    if (!runs([binary], env))
+      throw new Error(
+        `${binary} does not run after the build. Run scripts/zoekt/build.sh: it builds the pinned zoekt into .tools/bin, which factory check puts first on PATH.`,
+      )
 }
 // The pinned versions of the services, the digest of each image and the
 // previous release (scripts/ci/service-pins.json). A lane lists the file as
@@ -176,16 +350,7 @@ export const prerequisites = {
       ),
   },
   zoekt: {
-    prepare: () => {
-      for (const binary of ["zoekt-index", "zoekt-webserver"])
-        try {
-          execFileSync(binary, ["-h"], { stdio: "ignore", timeout: 10_000 })
-        } catch {
-          throw new Error(
-            `${binary} is missing. Run scripts/zoekt/build.sh: it builds the pinned zoekt into .tools/bin, which factory check puts first on PATH.`,
-          )
-        }
-    },
+    prepare: () => ensureZoekt(),
   },
   opencode: {
     prepare: () => {
@@ -206,9 +371,13 @@ export const prerequisites = {
   },
   // The key of a check holds the pins file, not the running server, so a
   // server of another version must fail here.
+  // When DATABASE_URL is not set, it sets it (databaseUrl), so that the
+  // checks of this run use the same database. A missing database is made
+  // and migrated.
   postgres: {
     prepare: async () => {
-      const [server] = await pgQuery("SHOW server_version")
+      process.env.DATABASE_URL = databaseUrl()
+      const [server] = await pgQueryOrEnsure("SHOW server_version")
       // The installed extension wins over the default of the image: an old
       // volume can hold an older one.
       const [vector] = await pgQuery(
@@ -241,10 +410,18 @@ export const prerequisites = {
       const [row] = await pgQuery(
         "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
       )
-      if (!row?.workspaces || !row.workflows)
-        throw new Error(
-          "The database at DATABASE_URL has no migrations. Run pnpm db:migrate.",
+      if (!row?.workspaces || !row.workflows) {
+        // A local database with no migrations: apply them. test-database.ts
+        // refuses a URL that is not the local app role.
+        ensureDatabase()
+        const [again] = await pgQuery(
+          "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
         )
+        if (!again?.workspaces || !again.workflows)
+          throw new Error(
+            "The database at DATABASE_URL has no migrations. Run pnpm db:migrate.",
+          )
+      }
     },
   },
   // Pulls a missing contract image by its pinned digest. The image is only
