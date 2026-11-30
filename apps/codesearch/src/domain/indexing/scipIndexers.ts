@@ -1,13 +1,25 @@
 import { randomUUID } from "node:crypto"
-import { copyFile, mkdir, rename, rm, stat, writeFile } from "node:fs/promises"
+import {
+  copyFile,
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { basename, dirname, join, relative, resolve } from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { INDEXER_CACHE_DIR } from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { mergeScipShardFiles } from "../graph/scipProto.js"
+import {
+  mergeScipShardFiles,
+  prefixScipDocumentPaths,
+} from "../graph/scipProto.js"
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
+import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
   boundIndexerCache,
@@ -16,7 +28,11 @@ import {
 } from "./indexerCache.js"
 import { withIndexerGoLimits } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
-import { errorFromIndexerExit } from "./memoryFitError.js"
+import {
+  CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
+  errorFromIndexerExit,
+} from "./memoryFitError.js"
+import { watchProcessRss } from "./processRss.js"
 import { INDEX_CHILD_LOG_TAIL_BYTES, readStreamTail } from "./streamTail.js"
 import {
   prepareTypeScriptWorkspace,
@@ -33,7 +49,8 @@ import {
  *   scip-php, and debian-lsp respectively.
  *
  * scip-clang has no `index` subcommand and requires a compilation database.
- * rust-analyzer and debian-lsp require an explicit source-root argument.
+ * rust-analyzer and debian-lsp require an explicit source-root argument:
+ * debian-lsp gets `.`, and rust-analyzer gets each Cargo workspace root.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
   Record<ScipIndexerId, readonly string[]>
@@ -42,7 +59,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
   typescript: ["scip-typescript", "index"],
   python: ["scip-python", "index", "."],
   java: ["scip-java", "index"],
-  rust: ["rust-analyzer", "scip", "."],
+  rust: ["rust-analyzer", "scip"],
   clang: ["scip-clang", "--compdb-path=compile_commands.json"],
   // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
   // ignores the Sorbet config of the repository (--no-config). Thus it also
@@ -133,6 +150,8 @@ async function runIndexerProcess(input: {
   env?: Record<string, string | undefined>
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
+  /** Stop the process as a memory-fit failure above this RSS. */
+  rssLimitMb?: number
 }): Promise<void> {
   await withScipIndexerSlot(async () => {
     await boundIndexerCacheBestEffort()
@@ -218,6 +237,14 @@ async function runIndexerSubprocess(
       pid,
     })
   }, 30_000)
+  let overLimit = false
+  const stopRssWatch =
+    input.rssLimitMb === undefined
+      ? undefined
+      : watchProcessRss(pid, input.rssLimitMb, () => {
+          overLimit = true
+          subprocess.kill("SIGKILL")
+        })
 
   try {
     const [stdout, stderr, exitCode] = await Promise.all([
@@ -236,6 +263,13 @@ async function runIndexerSubprocess(
         "scip.process.cpu_ms": Math.round(Number(usage.cpuTime.total) / 1000),
       })
 
+    if (overLimit) {
+      tryEmitIndexEvent("codesearch.index.memory_exceeded", {
+        indexerId: input.indexerId,
+        rssLimitMb: input.rssLimitMb,
+      })
+      throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+    }
     // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
     // errors in the code, for example a gemspec version that it cannot read.
     // It still writes the full index (the last argument). A critical error
@@ -263,6 +297,7 @@ async function runIndexerSubprocess(
     }
   } finally {
     clearInterval(heartbeatTimer)
+    stopRssWatch?.()
   }
 }
 
@@ -317,6 +352,10 @@ export async function runScipIndexer(input: {
       await mkdir(dirname(shardPath), { recursive: true })
       return runTypeScriptIndexer({ ...input, shardPath })
     })
+  }
+  if (input.indexerId === "rust") {
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runRustIndexer({ ...input, shardPath })
   }
 
   if (outputFlag) {
@@ -376,25 +415,35 @@ export async function runScipIndexer(input: {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-typescript, scip-python). Only one
- * SCIP indexer runs at a time (`withScipIndexerSlot`), so its heap is the part
- * of 80% of the container that the other users leave (CTX-1837):
+ * The memory of one SCIP indexer process. Only one SCIP indexer runs at a
+ * time (`withScipIndexerSlot`), so it gets the part of 80% of the container
+ * that the other users leave (CTX-1837):
  *
  * - the service: 1024 MB. In production, the service and Zoekt used about
  *   1.5 GB beside one indexer (#810).
  * - one `zoekt-index` in each other process slot: 640 MB each. Its peak on
  *   vscode was 577 MB.
- * - the indexer outside its heap: 256 MB. It was about 170 MB.
  *
- * In a 6 GiB container with two slots, the heap is 2995 MB. With no memory
- * limit, the heap is 4096 MB. The heap is never less than 512 MB.
+ * In a 6 GiB container with two slots, it is 3251 MB. With no memory limit,
+ * it is undefined.
+ */
+function indexerProcessMemoryMb(): number | undefined {
+  const memoryMb = process.constrainedMemory() / 1024 / 1024
+  if (!memoryMb) return undefined
+  const zoektMb = (getIndexerProcessConcurrency() - 1) * 640
+  return Math.floor(memoryMb * 0.8) - 1024 - zoektMb
+}
+
+/**
+ * The V8 heap of a Node-based indexer (scip-typescript, scip-python): the
+ * process memory less 256 MB outside the heap (it was about 170 MB). In a
+ * 6 GiB container with two slots, the heap is 2995 MB. With no memory limit,
+ * the heap is 4096 MB. The heap is never less than 512 MB.
  */
 function nodeIndexerHeapMb(): number {
-  const memoryMb = process.constrainedMemory() / 1024 / 1024
-  if (!memoryMb) return 4096
-  const zoektMb = (getIndexerProcessConcurrency() - 1) * 640
-  const heapMb = Math.floor(memoryMb * 0.8) - 1024 - zoektMb - 256
-  return Math.max(512, Math.min(8192, heapMb))
+  const memoryMb = indexerProcessMemoryMb()
+  if (memoryMb === undefined) return 4096
+  return Math.max(512, Math.min(8192, memoryMb - 256))
 }
 
 type ProjectOutcome =
@@ -569,6 +618,151 @@ async function indexTypeScriptProject(input: {
           span.setAttribute("scip.outcome", "failed")
           span.recordException(error instanceof Error ? error : message)
           span.setStatus({ code: SpanStatusCode.ERROR, message })
+          return { status: "failed", error }
+        } finally {
+          span.end()
+        }
+      },
+    )
+}
+
+/**
+ * Index each Cargo workspace root (`findCargoRoots`) in its own
+ * rust-analyzer process, then merge the shards. A root that fails (also a
+ * root that does not fit in memory) or a `Cargo.toml` that does not parse
+ * gives an `issue`, and the other roots continue. When all roots fail, the
+ * run fails.
+ *
+ * The config file turns off build scripts and proc-macro expansion: the
+ * `scip` command needs the override command for this, and the two `enable`
+ * settings are for a rust-analyzer that reads them (CTX-1861). The image env
+ * pins the Rust toolchain and the compiler. The real-indexer test proves both.
+ */
+async function runRustIndexer(input: {
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+}): Promise<{ issue?: string }> {
+  const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
+  const shards: string[] = []
+  const failed: Array<{ root: string; error: unknown }> = unreadable.map(
+    (root) => ({ root, error: new Error("Cargo.toml does not parse") }),
+  )
+  const configPath = join(
+    dirname(input.shardPath),
+    `.rust-analyzer.${randomUUID()}.json`,
+  )
+  await rm(input.shardPath, { force: true })
+  try {
+    await writeFile(
+      configPath,
+      JSON.stringify({
+        cargo: {
+          buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+        },
+        procMacro: { enable: false },
+      }),
+    )
+    for (const root of roots) {
+      const shard = join(
+        dirname(input.shardPath),
+        `.${basename(input.shardPath)}.${randomUUID()}.tmp`,
+      )
+      const outcome = await indexCargoRoot({
+        ...input,
+        root,
+        shard,
+        configPath,
+      })
+      if (outcome.status === "indexed") shards.push(shard)
+      else failed.push({ root, error: outcome.error })
+    }
+    for (const { root, error } of failed) {
+      tryEmitIndexEvent("codesearch.index.scip.rust_root_failed", {
+        root: root || ".",
+        error: errorMessage(error),
+      })
+    }
+    const total = roots.length + unreadable.length
+    tryEmitIndexEvent("codesearch.index.scip.rust_roots", {
+      roots: total,
+      indexed: shards.length,
+      failed: failed.length,
+      failedRoots: failed.map(({ root }) => root || "."),
+    })
+
+    if (shards.length === 0 && failed[0]) throw failed[0].error
+    if (shards.length === 0) {
+      // An Index holding only empty metadata: valid, and not a 0-byte file.
+      await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
+      return {}
+    }
+    await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
+    await verifyShard("rust", input.shardPath)
+    if (failed.length === 0) return {}
+    const names = failed.slice(0, 3).map(({ root }) => root || ".")
+    const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
+    return {
+      issue: `Rust code intelligence is incomplete: ${failed.length} of ${total} Cargo workspace roots could not be indexed (${names.join(", ")}${more})`,
+    }
+  } catch (error) {
+    await removeFileBestEffort(input.shardPath)
+    throw error
+  } finally {
+    await Promise.all([...shards, configPath].map(removeFileBestEffort))
+  }
+}
+
+type RootOutcome = { status: "indexed" } | { status: "failed"; error: unknown }
+
+/**
+ * Index one Cargo workspace root. rust-analyzer has no heap flag, so the
+ * process stops as a memory-fit failure above the memory of one SCIP indexer.
+ */
+async function indexCargoRoot(input: {
+  checkoutPath: string
+  env?: Record<string, string | undefined>
+  root: string
+  shard: string
+  configPath: string
+}): Promise<RootOutcome> {
+  return trace
+    .getTracer("codesearch")
+    .startActiveSpan(
+      "scip.rust.root",
+      { attributes: { "scip.project": input.root || "." } },
+      async (span): Promise<RootOutcome> => {
+        try {
+          await runIndexerProcess({
+            indexerId: "rust",
+            checkoutPath: input.checkoutPath,
+            env: input.env,
+            rssLimitMb: indexerProcessMemoryMb(),
+            argv: [
+              ...SCIP_INDEXER_ARGV.rust,
+              // `./` so that a folder name is never read as a flag.
+              `./${input.root}`,
+              "--output",
+              input.shard,
+              "--config-path",
+              input.configPath,
+            ],
+          })
+          await verifyShard("rust", input.shard)
+          if (input.root !== "") {
+            await writeFile(
+              input.shard,
+              prefixScipDocumentPaths(await readFile(input.shard), input.root),
+            )
+          }
+          span.setAttribute("scip.outcome", "indexed")
+          return { status: "indexed" }
+        } catch (error) {
+          const message = errorMessage(error)
+          span.setAttribute("scip.outcome", "failed")
+          span.recordException(error instanceof Error ? error : message)
+          span.setStatus({ code: SpanStatusCode.ERROR, message })
+          await removeFileBestEffort(input.shard)
           return { status: "failed", error }
         } finally {
           span.end()

@@ -57,7 +57,7 @@ describe("SCIP_INDEXER_ARGV", () => {
     ["typescript", ["scip-typescript", "index"]],
     ["python", ["scip-python", "index", "."]],
     ["java", ["scip-java", "index"]],
-    ["rust", ["rust-analyzer", "scip", "."]],
+    ["rust", ["rust-analyzer", "scip"]],
     ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
     ["ruby", ["scip-ruby", "--no-config", "."]],
     ["dotnet", ["scip-dotnet", "index"]],
@@ -554,6 +554,100 @@ describe("runScipIndexer", () => {
         documents: [],
         externalSymbols: [],
       })
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("indexes each Cargo workspace root with the lean config and reports the roots that failed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "rust.scip")
+    writeFiles(checkoutPath, {
+      "server/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+      "server/crates/core/Cargo.toml": '[package]\nname = "core"\n',
+      "tools/cli/Cargo.toml": '[package]\nname = "cli"\n',
+      "tools/huge/Cargo.toml": '[package]\nname = "huge"\n',
+    })
+
+    const documents: Record<string, string[]> = {
+      server: ["crates/core/src/lib.rs"],
+      "tools/cli": ["src/main.rs"],
+    }
+    const configs: unknown[] = []
+    const spawn = vi.fn((argv: string[], _options?: object) => {
+      const configPath = argv[argv.indexOf("--config-path") + 1] as string
+      expect(relative(checkoutPath, configPath)).toMatch(/^\.\.\//)
+      configs.push(JSON.parse(readFileSync(configPath, "utf8")))
+      const paths = documents[(argv[2] as string).slice(2)]
+      // The kernel stops a root that does not fit with SIGKILL.
+      if (!paths) return fakeSubprocess(Promise.resolve(137))
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({
+          documents: paths.map((relativePath) => ({ relativePath })),
+        }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const result = await runScipIndexer({
+        indexerId: "rust",
+        checkoutPath,
+        shardPath,
+      })
+
+      expect(spawn.mock.calls.map(([argv]) => argv)).toEqual(
+        ["./server", "./tools/cli", "./tools/huge"].map((root) => [
+          "rust-analyzer",
+          "scip",
+          root,
+          "--output",
+          expect.stringMatching(/\.rust\.scip\..+\.tmp$/),
+          "--config-path",
+          expect.any(String),
+        ]),
+      )
+      expect(configs).toEqual(
+        Array(3).fill({
+          cargo: {
+            buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+          },
+          procMacro: { enable: false },
+        }),
+      )
+      expect(result).toEqual({
+        issue:
+          "Rust code intelligence is incomplete: 1 of 3 Cargo workspace roots could not be indexed (tools/huge)",
+      })
+      expect(
+        decodeScipIndex(readFileSync(shardPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["server/crates/core/src/lib.rs", "tools/cli/src/main.rs"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the Rust shard when no Cargo workspace root indexed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "rust.scip")
+    writeFiles(checkoutPath, {
+      "Cargo.toml": '[package]\nname = "app"\n',
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(137))),
+    })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "rust", checkoutPath, shardPath }),
+      ).rejects.toThrow("Codebase didn't fit available memory")
+      expect(existsSync(shardPath)).toBe(false)
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

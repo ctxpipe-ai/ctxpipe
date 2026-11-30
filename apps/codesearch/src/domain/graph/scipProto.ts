@@ -1,7 +1,7 @@
 import { open, readFile, realpath } from "node:fs/promises"
 import { relative, resolve, sep } from "node:path"
 
-import { parse, Reader } from "protobufjs"
+import { parse, Reader, Writer } from "protobufjs"
 
 import { hasGitSegment } from "../repositories/paths.js"
 
@@ -99,6 +99,39 @@ export function* scipIndexFields(
     if (body === undefined) reader.skipType(tag & 7)
     yield { field: tag >>> 3, raw: bytes.subarray(start, reader.pos), body }
   }
+}
+
+/**
+ * Put `prefix/` before the relative path of each document, and keep all
+ * other bytes as they are. rust-analyzer writes the paths relative to the
+ * root that it indexes, not to the checkout.
+ */
+export function prefixScipDocumentPaths(
+  bytes: Uint8Array,
+  prefix: string,
+): Uint8Array {
+  const parts: Uint8Array[] = []
+  for (const { field, raw, body } of scipIndexFields(bytes)) {
+    if (field !== 2 || !body) {
+      parts.push(raw)
+      continue
+    }
+    const document = [...scipIndexFields(body)].map((part) =>
+      part.field === 1 && part.body
+        ? Writer.create()
+            .uint32((1 << 3) | 2)
+            .string(`${prefix}/${new TextDecoder().decode(part.body)}`)
+            .finish()
+        : part.raw,
+    )
+    parts.push(
+      Writer.create()
+        .uint32((2 << 3) | 2)
+        .bytes(Buffer.concat(document))
+        .finish(),
+    )
+  }
+  return Buffer.concat(parts)
 }
 
 /** Decode one `Document` (field 2) or external `SymbolInformation` (3). */
