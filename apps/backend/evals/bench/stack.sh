@@ -9,8 +9,10 @@
 #                                     SCIP index
 #   stack.sh status [TWIN]            exit 0 when the stack is up and serves TWIN; else 1, with the fix
 #   stack.sh backend start CHECKOUT [--name NAME --port PORT]
-#                                     start the backend of CHECKOUT on the stack (one for each name);
-#                                     print {"mcpUrl", "telemetryEnv"} for run.py
+#                                     start the backend of CHECKOUT on the stack (one for each name),
+#                                     on the knowledge plane of its projection (hydrate it when it is
+#                                     not there yet); print {"mcpUrl", "telemetryEnv", "plane"} for run.py
+#   stack.sh plane CHECKOUT [VERSION] print the knowledge plane of the projection of CHECKOUT
 #   stack.sh backend stop [--name NAME]
 #                                     stop that backend
 #   stack.sh checkout REF             print a checkout of the commit REF with its packages (a build
@@ -39,7 +41,8 @@ allowlist=azure,amazon-bedrock,google-vertex,typesafe
 hydrate_cap_usd=6
 db_owner=postgresql://ctxpipe:ctxpipe@127.0.0.1:5660
 db_app=postgresql://ctxpipe_app:ctxpipe@127.0.0.1:5660
-clickhouse=http://ctxpipe:ctxpipe@127.0.0.1:8660/ctxpipe
+clickhouse_server=http://ctxpipe:ctxpipe@127.0.0.1:8660
+clickhouse="$clickhouse_server/ctxpipe"
 
 fail() {
   echo "stack.sh: $*" >&2
@@ -154,31 +157,141 @@ hydrate_spent() {
   echo "$total"
 }
 
+# The target of a hydrate, as the state records it: the label $1 (the twin,
+# or `TWIN@PLANE` for the plane of a build), the context repo and SHA of the
+# twin $2, and the volumes.
+hydrate_target() {
+  echo "$1 $(twin_value "$2" t.context.repo) $(twin_value "$2" t.workspaceSha) $(hydrate_volumes)"
+}
+
+# Hydrate the twin $3 into the Postgres database $5 and the ClickHouse
+# database of the URL $6, with the code of the checkout $4, and record the
+# target (label $2) in the state key $1.
 hydrate() {
-  local twin="$1" target="$2" source="$3" sha="$4" org="$5" workspace="$6" name="$7"
-  local cap out
-  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$twin $source $sha")) * 100) / 100")"
+  local key="$1" label="$2" twin="$3" checkout="$4" database="$5" ch="$6"
+  local source sha org workspace name target cap out
+  source="$(twin_value "$twin" t.context.repo)"
+  sha="$(twin_value "$twin" t.workspaceSha)"
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  name="${source##*/}.git"
+  target="$(hydrate_target "$label" "$twin")"
+  # Each plane has its own cap: the label is in the target of each attempt.
+  cap="$(node -p "Math.floor(($hydrate_cap_usd - $(hydrate_spent "$label $source $sha")) * 100) / 100")"
   node -e "process.exit($cap > 0 ? 0 : 1)" ||
     fail "the earlier attempts of this hydrate spent the cap of \$$hydrate_cap_usd (attempts in $state/hydrate, with target \"$target\"; an attempt with no hydrate.json counts as its cap). Check the spend of the model key before you remove an attempt."
   # A new folder for each attempt (mktemp), so that no attempt writes over
   # the spend record of another.
   mkdir -p "$state/hydrate"
-  out="$(mktemp -d "$state/hydrate/$twin-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
+  out="$(mktemp -d "$state/hydrate/$label-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX")"
   printf '%s' "$target" >"$out/target"
   printf '%s' "$cap" >"$out/cap"
-  : >"$state/migrate.log"
-  migrate "$repo" ctxpipe CLICKHOUSE_URL="$clickhouse"
-  echo "stack.sh: hydrate $source at $sha into $org/$workspace (cap \$$cap); log $out/hydrate.log" >&2
+  local b_suffix=""
+  [ "$database" = ctxpipe ] || b_suffix="-$database"
+  : >"$state/migrate$b_suffix.log"
+  migrate "$checkout" "$database" CLICKHOUSE_URL="$ch"
+  # The hydrate runs the projection of the checkout. A build that is older
+  # than the bench stack has no script of its own: it gets the script of
+  # this checkout, which calls the hydrate of the code of the build.
+  local script="$checkout/apps/backend/evals/bench/hydrate-twin.ts"
+  [ -e "$script" ] || cp "$bench/hydrate-twin.ts" "$script"
+  echo "stack.sh: hydrate $source at $sha into $org/$workspace of $database (cap \$$cap); log $out/hydrate.log" >&2
   local started=$SECONDS status=0
-  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" CLICKHOUSE_URL="$clickhouse" \
+  backend_env "$state" DATABASE_URL="$db_app/$database" CLICKHOUSE_URL="$ch" \
     AUTH_SECRET="$(auth_secret)" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" -- \
-    bun --no-env-file "$bench/hydrate-twin.ts" --org "$org" --workspace "$workspace" \
+    bun --no-env-file "$script" --org "$org" --workspace "$workspace" \
     --url "http://127.0.0.1:9660/$name" --sha "$sha" --out "$out" --cap-usd "$cap" \
     >"$out/hydrate.log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the hydrate failed (exit $status): $out/hydrate.log"
-  state_set hydrated "$target"
+  state_set "$key" "$target"
   echo "stack.sh: hydrated in $((SECONDS - started)) s; $(tr -d ' \n' <"$out/hydrate.json")" >&2
+}
+
+# The projection version of the code of the checkout $1 at the commit $2.
+code_version() {
+  git -C "$1" show "$2:apps/backend/src/knowledge-plane/change-set.ts" 2>/dev/null |
+    sed -n 's/^export const KNOWLEDGE_PROJECTION_CODE_VERSION = \([0-9][0-9]*\).*/\1/p'
+}
+
+# The knowledge plane of the projection of the checkout $1, as
+# `VERSION_COMMIT`: the projection version of its code
+# (KNOWLEDGE_PROJECTION_CODE_VERSION) and the first 9 characters of the last
+# commit of its history that set that version. The number alone is not
+# enough: two branches can raise the version to the same number for two
+# different changes. With $2: the commit of the history of $1 that set the
+# version $2 (the plane of a stack hydrated before the record `plane`). When
+# no commit sets it (a merge did), the head commit of $1 stands for it.
+plane_id() {
+  local dir="$1" version="${2:-}" commit
+  [ -n "$version" ] || version="$(code_version "$dir" HEAD)"
+  [ -n "$version" ] || fail "$dir has no KNOWLEDGE_PROJECTION_CODE_VERSION"
+  for commit in $(git -C "$dir" log --format=%H -G '^export const KNOWLEDGE_PROJECTION_CODE_VERSION = ' HEAD -- apps/backend/src/knowledge-plane/change-set.ts); do
+    if [ "$(code_version "$dir" "$commit")" = "$version" ]; then
+      echo "${version}_$(echo "$commit" | cut -c1-9)"
+      return 0
+    fi
+  done
+  echo "${version}_$(git -C "$dir" rev-parse HEAD | cut -c1-9)"
+}
+
+# The plane of the hydrated database `ctxpipe`: the record of its hydrate,
+# else (a stack hydrated before the record) the projection version that its
+# Workspace has, with the commit of this checkout that set it.
+base_plane() {
+  local recorded twin org workspace version
+  recorded="$(state_get plane)"
+  if [ -n "$recorded" ]; then
+    echo "$recorded"
+    return 0
+  fi
+  twin="$(state_get hydrated | cut -d' ' -f1)"
+  [ -n "$twin" ] || fail "the bench stack holds no twin; run: apps/backend/evals/bench/stack.sh up"
+  org="$(twin_value "$twin" t.ctxOrg)"
+  workspace="$(twin_value "$twin" t.ctxWorkspace)"
+  version="$(psql_owner -d ctxpipe -c "select (projection_version::jsonb)->>0 from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
+  [ -n "$version" ] || fail "the hydrated database has no projection of $org/$workspace; run: apps/backend/evals/bench/stack.sh up $twin"
+  plane_id "$repo" "$version"
+}
+
+# A fresh copy $2 of the Postgres database $1. A copy needs a template with
+# no session: codesearch keeps its idle sessions to the hydrated database,
+# and opens them again at its next query.
+copy_database() {
+  psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = '$1' and pid <> pg_backend_pid()" \
+    -c "drop database if exists $2 with (force)" -c "create database $2 template $1" >/dev/null
+}
+
+# The knowledge plane of the backend of the checkout $1: b_plane (its id),
+# b_template (the Postgres database that the copy of the backend comes
+# from) and b_clickhouse (the URL of its ClickHouse database). A build whose
+# projection made the hydrated database reads it. Each other projection has
+# a plane of its own (`plane_<id>` in Postgres and in ClickHouse), which the
+# first build that needs it hydrates with its own code and its own spend cap.
+# The builds of later generations with the same projection read it again.
+plane_of() {
+  local checkout="$1" twin
+  b_plane="$(plane_id "$checkout")"
+  if [ "$b_plane" = "$(base_plane)" ]; then
+    b_template=ctxpipe b_clickhouse="$clickhouse"
+    return 0
+  fi
+  b_template="plane_$b_plane" b_clickhouse="$clickhouse_server/plane_$b_plane"
+  twin="$(state_get hydrated | cut -d' ' -f1)"
+  [ "$(state_get "plane_$b_plane")" != "$(hydrate_target "$twin@$b_plane" "$twin")" ] || return 0
+  if [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$b_template'")" ]; then
+    # A new plane starts from a copy of the hydrated database (the org, its
+    # key, the Workspace, and the repository rows of the code index) with no
+    # head of the knowledge plane, and from an empty ClickHouse database. So
+    # the hydrate projects each file with the code of the build, and a
+    # projection that did not run cannot look ready. A stopped hydrate
+    # continues on the same databases at the next start.
+    copy_database ctxpipe "$b_template"
+    psql_owner -d "$b_template" -c "delete from knowledge_branch_heads" -c "delete from knowledge_state" >/dev/null
+    curl -sSf "$clickhouse_server/" --data-binary "DROP DATABASE IF EXISTS $b_template" >/dev/null
+    curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE $b_template" >/dev/null
+  fi
+  hydrate "plane_$b_plane" "$twin@$b_plane" "$twin" "$checkout" "$b_template" "$b_clickhouse"
 }
 
 # The repositories of the Workspace of org $1 in codesearch: "SERVED TOTAL
@@ -249,10 +362,12 @@ up() {
   compose up --detach --wait codesearch >&2
 
   # Only a hydrate migrates the hydrated database, with the checkout of this
-  # script: a later `up` from a branch does not change it.
-  local target="$twin $source $sha $(hydrate_volumes)"
-  [ "$(state_get hydrated)" = "$target" ] ||
-    hydrate "$twin" "$target" "$source" "$sha" "$org" "$workspace" "$name"
+  # script: a later `up` from a branch does not change it. Its projection is
+  # the plane of this checkout: a build with the same projection reads it.
+  if [ "$(state_get hydrated)" != "$(hydrate_target "$twin" "$twin")" ]; then
+    hydrate hydrated "$twin" "$twin" "$repo" ctxpipe "$clickhouse"
+    state_set plane "$(plane_id "$repo")"
+  fi
 
   # A repository that serves its pin already is not indexed again, unless
   # codesearch or Postgres has a new volume since the last index. A gap in
@@ -305,7 +420,7 @@ status() {
     repos="$repos; an incomplete SCIP index in $(scip_gaps "$org" "$workspace") (CTX-1728: a SCIP indexer runs for a subproject that it cannot build, such as scip-java for an Android part); to index them again: apps/backend/evals/bench/stack.sh up $twin --reindex"
   { [ "$(state_get key)" = "$org $(volume_id)" ] && keychain orgbench-local-api-key "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item orgbench-local-api-key; $fix"
-  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane; $repos; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
+  echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane $(base_plane); $repos; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
 }
 
 # The slot of a backend: the options `--name NAME --port PORT` of a build of a
@@ -373,6 +488,8 @@ backend_start() {
       fail "the converter of $checkout did not build: $state/converter$b_suffix.log"
   fi
   mkdir -p "$state"
+  # Before the lock: the first build of a new projection hydrates its plane.
+  plane_of "$checkout"
   # One backend at a time: the lock is the pid file, made with noclobber.
   if ! (set -o noclobber && echo "$$" >"$b_pid_file") 2>/dev/null; then
     backend_pid >/dev/null && fail "the backend of $(state_get "backend$b_suffix") runs; stop it first (stack.sh backend stop${b_name:+ --name $b_name})"
@@ -398,24 +515,21 @@ backend_start() {
   # A server that this script did not start must not answer for the checkout.
   ! curl -s -o /dev/null "http://127.0.0.1:$b_port/.status" ||
     fail "a server that this script did not start listens on port $b_port; stop it first"
-  # Each backend reads a fresh copy of the hydrated database, with the
+  # Each backend reads a fresh copy of the database of its plane, with the
   # migrations of its checkout: a migration of a branch never reaches the
-  # copy of the next one. A copy needs a template with no session: codesearch
-  # keeps its idle sessions to the hydrated database, and opens them again
-  # at its next query.
-  psql_owner -d postgres -c "select count(pg_terminate_backend(pid)) from pg_stat_activity where datname = 'ctxpipe' and pid <> pg_backend_pid()" \
-    -c "drop database if exists $b_db with (force)" -c "create database $b_db template ctxpipe" >/dev/null
+  # copy of the next one.
+  copy_database "$b_template" "$b_db"
   : >"$state/migrate$b_suffix.log"
-  # The knowledge plane in ClickHouse is shared by each backend. The
+  # The ClickHouse database of a plane is shared by each backend on it. The
   # migrations of the checkout bring it up to the schema of that checkout. A
   # ClickHouse migration only adds a nullable column or a table, so an older
   # backend on the stack still reads it (CTX-1782).
-  migrate "$checkout" "$b_db" CLICKHOUSE_URL="$clickhouse"
+  migrate "$checkout" "$b_db" CLICKHOUSE_URL="$b_clickhouse"
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
   backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
-    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$b_clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
     AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
@@ -436,9 +550,9 @@ backend_start() {
   for _ in $(seq 1 90); do
     kill -0 "$pid" 2>/dev/null || break
     if curl -s -o /dev/null "http://127.0.0.1:$b_port/.status"; then
-      echo "stack.sh: the backend of $checkout serves $b_mcp (spans: $b_env); log $b_log" >&2
-      # For a caller (scripts/checks/evals.mjs, run.py): the MCP and the environment of its spans.
-      printf '{"mcpUrl":"%s","telemetryEnv":"%s"}\n' "$b_mcp" "$b_env"
+      echo "stack.sh: the backend of $checkout serves $b_mcp on the knowledge plane $b_plane (spans: $b_env); log $b_log" >&2
+      # For a caller (scripts/checks/evals.mjs, run.py): the MCP, the environment of its spans and its plane.
+      printf '{"mcpUrl":"%s","telemetryEnv":"%s","plane":"%s"}\n' "$b_mcp" "$b_env" "$b_plane"
       return 0
     fi
     sleep 1
@@ -485,6 +599,7 @@ case "${1:-}" in
     esac
     ;;
   checkout) checkout "${2:-}" ;;
+  plane) plane_id "${2:?stack.sh plane CHECKOUT [VERSION]}" "${3:-}" ;;
   down)
     # Each backend: the one of the smoke check and each build of a generation.
     for file in "$state"/backend*.pid; do
@@ -494,5 +609,5 @@ case "${1:-}" in
     done
     compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
 esac

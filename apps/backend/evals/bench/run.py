@@ -317,16 +317,17 @@ def start_builds(builds):
     """One backend of the bench stack for each build of a generation (`stack.sh backend start --name`).
 
     `builds` maps a name to a git ref. Each backend runs the checkout of its
-    ref on its own port and its own copy of the hydrated database, and its
-    spans have their own environment (`local-bench-<name>`).
+    ref on its own port and its own copy of the database of the knowledge
+    plane of its projection (`stack.sh plane`), and its spans have their own
+    environment (`local-bench-<name>`).
     """
     endpoints = {}
     for index, (name, ref) in enumerate(builds.items()):
         checkout = stack("checkout", ref)
         # The first build of a generation takes port 3670, each next one the next port.
         started = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
-        endpoints[name] = {"url": started["mcpUrl"], "telemetry": started["telemetryEnv"], "ref": ref, "sha": Path(checkout).name}
-        print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {started['mcpUrl']} (spans {started['telemetryEnv']})", flush=True)
+        endpoints[name] = {"url": started["mcpUrl"], "telemetry": started["telemetryEnv"], "ref": ref, "sha": Path(checkout).name, "plane": started["plane"]}
+        print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {started['mcpUrl']} on the plane {started['plane']} (spans {started['telemetryEnv']})", flush=True)
     return endpoints
 
 
@@ -603,14 +604,14 @@ def main():
             endpoints = start_builds(builds)
         invocation = args.out / "invocation.json"
         builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
-        new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"]} for name, e in endpoints.items()} if builds else None
+        new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"], "plane": e["plane"]} for name, e in endpoints.items()} if builds else None
         # A record names its build only by its arm: a folder keeps the builds of its first invocation.
         if runs and invocation.is_file() and builds_of(json.loads(invocation.read_text()).get("builds")) != builds_of(new_builds):
             raise SystemExit(f"{args.out} holds the runs of other builds (invocation.json): give the same --kept and --candidate commits, or start a new run folder")
         invocation.write_text(json.dumps({
             "twin": args.twin, "tasksDir": str(args.tasks_dir), "tier": args.tier, "aggregateOnly": aggregate_only,
             "repos": repos, "corpus": corpus.snapshot(twin, args.repos), "mcpUrl": endpoints["kept"]["url"], "telemetryEnv": endpoints["kept"]["telemetry"],
-            # The builds of a generation: each name with its ref, SHA, MCP and span environment.
+            # The builds of a generation: each name with its ref, SHA, MCP, span environment and knowledge plane.
             "builds": new_builds,
             "surface": smoke and smoke.surface["hash"],
         }, indent=2))

@@ -344,7 +344,11 @@ def markdown(report):
     if report["aggregateOnly"]:
         lines.append(f"Invalid runs (left out): {report['invalidRunCount']}. Infrastructure errors that did not run again (left out): {report['unresolvedInfraRunCount']}.")
     if report["builds"]:
-        lines.append("Builds of the generation (backends of the bench stack): " + "; ".join(f"`{name}` {b['ref']} at `{b['sha'][:12]}` ({b['mcpUrl']}, `{b['telemetryEnv']}`)" for name, b in report["builds"].items()) + ".")
+        # A run folder of an earlier runner has no plane for each build.
+        lines.append("Builds of the generation (backends of the bench stack): " + "; ".join(
+            f"`{name}` {b['ref']} at `{b['sha'][:12]}` ({b['mcpUrl']}, `{b['telemetryEnv']}`" + (f", knowledge plane `{b['plane']}`" if b.get("plane") else "") + ")"
+            for name, b in report["builds"].items()
+        ) + ".")
     lines.append("")
     if report["invalidRuns"]:
         lines += ["**Invalid runs (left out):**", ""] + [f"- `{r['runId']}`: {'; '.join(r['reasons'])}" for r in report["invalidRuns"]] + [""]
