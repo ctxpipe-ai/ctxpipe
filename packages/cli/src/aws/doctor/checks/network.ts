@@ -260,11 +260,10 @@ export async function checkNetwork(
           say: `Run \`ctxpipe aws init --vpc-id ${vpcId}\` again, so that it reads the subnets of the VPC as they are now.`,
         },
       }
-    const found = (list: typeof listed.public) =>
-      list.flatMap((s) => (s.found ? [s.found] : []))
+    // No subnet is missing here, so each one has its `found`.
     subnets = {
-      public: found(listed.public),
-      private: found(listed.private),
+      public: listed.public.flatMap((s) => s.found ?? []),
+      private: listed.private.flatMap((s) => s.found ?? []),
     }
   }
   const problems = problemsOf(subnets)
@@ -318,12 +317,16 @@ async function namespacesIn(
       (r) => r.ResourceType === "AWS::ServiceDiscovery::PrivateDnsNamespace",
     )?.PhysicalResourceId
     if (!own) return zones.length
+    // Only the zone that Cloud Map links to the namespace of this stack is
+    // its own. Its LinkedService names the namespace ARN, which ends in the
+    // namespace id. Each other ctxpipe.local zone in the VPC counts.
     let others = 0
     for (const zone of zones) {
       const { HostedZone } = await route53.send(
         new GetHostedZoneCommand({ Id: zone.HostedZoneId }),
       )
-      if (!HostedZone?.LinkedService?.Description?.includes(own)) others += 1
+      const linked = HostedZone?.LinkedService?.Description?.split("/").at(-1)
+      if (linked !== own) others += 1
     }
     return others
   } catch (error) {

@@ -315,6 +315,19 @@ function validationRecord(certificate: CertificateDetail): string | undefined {
  * the region covers the domain and is issued. With a Route 53 zone and no
  * certificate in ctxpipe.aws.json, the stack makes the certificate itself.
  */
+/** `dns.certificate` when no ACM certificate of the region covers the domain: `aws deploy` requests one. */
+export function noCertificate(domain: string, region: string): CheckResult {
+  return {
+    id: "dns.certificate",
+    status: "warn",
+    detail: `No ACM certificate of ${region} covers ${domain}.`,
+    fix: {
+      byDeploy: true,
+      say: `ctxpipe aws deploy requests the certificate for ${domain}. Then the DNS admin adds its validation record.`,
+    },
+  }
+}
+
 export async function checkCertificate(
   context: DoctorContext,
   domain: string,
@@ -324,16 +337,7 @@ export async function checkCertificate(
   const arn = app?.config.certificateArn
   if (!arn) {
     const found = await findCertificate(context.aws(), domain)
-    if (!found)
-      return {
-        id,
-        status: "warn",
-        detail: `No ACM certificate of ${context.settings.region} covers ${domain}.`,
-        fix: {
-          byDeploy: true,
-          say: `ctxpipe aws deploy requests the certificate for ${domain}. Then the DNS admin adds its validation record.`,
-        },
-      }
+    if (!found) return noCertificate(domain, context.settings.region)
     const certificate = await describe(context, found.arn)
     if (found.status === "PENDING_VALIDATION")
       return pending(id, domain, found.arn, certificate)

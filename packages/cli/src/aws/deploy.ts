@@ -328,7 +328,12 @@ async function certificate(
   }
 }
 
-/** ACM adds the validation record to a new certificate some seconds after the request. */
+/**
+ * ACM adds the validation record to a new certificate some seconds after the
+ * request. The wait is for the doctor run that follows the fixes in this
+ * deploy: it then gives the record to the person at once, and the agent does
+ * not have to run doctor again only to get it.
+ */
 async function waitForValidationRecord(
   acm: ACMClient,
   arn: string,

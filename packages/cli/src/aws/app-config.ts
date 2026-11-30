@@ -6,6 +6,8 @@ import { existsSync, readFileSync, writeFileSync } from "node:fs"
 import { isIPv4 } from "node:net"
 import { join } from "node:path"
 
+import { UsageError } from "./result.js"
+
 export const appConfigFile = "ctxpipe.aws.json"
 
 export const sizes = ["small", "medium", "large"] as const
@@ -166,6 +168,12 @@ function parseAppConfig(raw: unknown, source: string): AwsAppConfig {
     ...(network ? { network } : {}),
     ...(allowedCidrs ? { allowedCidrs: allowedCidrs as string[] } : {}),
   }
+}
+
+/** Throws the usage error of `--vpc-id` for a value that is not a VPC id. */
+export function checkVpcId(vpcId: string | undefined): void {
+  if (vpcId !== undefined && !/^vpc-[0-9a-f]+$/.test(vpcId))
+    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
 }
 
 /** The ARN of an ACM certificate. */

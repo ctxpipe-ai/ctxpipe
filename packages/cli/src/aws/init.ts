@@ -14,13 +14,18 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
+  checkVpcId,
   isIpv4Cidr,
   profileName,
   sizes,
   writeAppConfig,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
-import { findCertificate, findHostedZone } from "./doctor/checks/dns.js"
+import {
+  findCertificate,
+  findHostedZone,
+  noCertificate,
+} from "./doctor/checks/dns.js"
 import { networkOfVpc } from "./doctor/checks/network.js"
 import {
   type CheckResult,
@@ -89,8 +94,7 @@ export async function initApp(
     throw new UsageError(
       "--stack-name must start with a letter and hold only letters, digits and hyphens",
     )
-  if (flags.vpcId !== undefined && !/^vpc-[0-9a-f]+$/.test(flags.vpcId))
-    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
+  checkVpcId(flags.vpcId)
   const privateSubnetIds = flags.privateSubnetIds
     ?.split(",")
     .map((item) => item.trim())
@@ -196,15 +200,7 @@ export async function initApp(
             status: "pass",
             detail: `External DNS: the issued certificate ${certificateArn} covers ${domain}.`,
           }
-        : {
-            id: "dns.certificate",
-            status: "warn",
-            detail: `External DNS: no issued ACM certificate of ${region} covers ${domain}.`,
-            fix: {
-              byDeploy: true,
-              say: `ctxpipe aws deploy requests the certificate for ${domain}. Then the DNS admin adds its validation record.`,
-            },
-          },
+        : noCertificate(domain, region),
     )
   }
 

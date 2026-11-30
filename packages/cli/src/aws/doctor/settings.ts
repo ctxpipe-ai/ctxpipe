@@ -5,7 +5,12 @@ import { resolve } from "node:path"
 
 import { loadSharedConfigFiles } from "@smithy/shared-ini-file-loader"
 
-import { type AwsAppConfig, profileName, readAppConfig } from "../app-config.js"
+import {
+  type AwsAppConfig,
+  checkVpcId,
+  profileName,
+  readAppConfig,
+} from "../app-config.js"
 import { UsageError } from "../result.js"
 
 export interface DoctorFlags {
@@ -61,8 +66,7 @@ export async function resolveSettings(
   const app = findApp(flags.dir)
   const config = app?.config
   const vpcId = flags.vpcId ?? config?.network?.vpcId
-  if (vpcId !== undefined && !/^vpc-[0-9a-f]+$/.test(vpcId))
-    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
+  checkVpcId(vpcId)
   const profile = flags.profile ?? config?.profile ?? process.env.AWS_PROFILE
   const settings: DoctorSettings = {
     domain: normalizeName(flags.domain ?? config?.domain),
