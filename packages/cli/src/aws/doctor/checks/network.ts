@@ -78,7 +78,7 @@ function kindOf(table: RouteTable | undefined): "public" | "private" | "none" {
  * Reads the VPC, its subnets and their routes. Gives undefined when the
  * region has no VPC with the id.
  */
-export async function readNetwork(
+async function readNetwork(
   aws: AwsConfig,
   vpcId: string,
 ): Promise<ReadNetwork | undefined> {

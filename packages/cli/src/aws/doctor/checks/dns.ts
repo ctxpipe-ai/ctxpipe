@@ -6,7 +6,6 @@ import {
   ACMClient,
   type CertificateDetail,
   DescribeCertificateCommand,
-  paginateListCertificates,
 } from "@aws-sdk/client-acm"
 import {
   GetHostedZoneCommand,
@@ -14,7 +13,7 @@ import {
   Route53Client,
 } from "@aws-sdk/client-route-53"
 
-import { findHostedZone } from "../../init.js"
+import { covers, findCertificate, findHostedZone } from "../../init.js"
 import type { CheckResult } from "../../result.js"
 import {
   type DoctorContext,
@@ -214,48 +213,6 @@ function validationRecord(certificate: CertificateDetail): string | undefined {
   return records
     .map((record) => `${record.Type} ${record.Name} → ${record.Value}`)
     .join("; ")
-}
-
-/** True when a name of a certificate covers the domain: the same name, or a wildcard of its parent. */
-function covers(names: string[], domain: string): boolean {
-  const parent = domain.slice(domain.indexOf(".") + 1)
-  return names
-    .map((name) => normalizeName(name))
-    .some((name) => name === domain || name === `*.${parent}`)
-}
-
-/**
- * The ACM certificate of the region that covers the domain: an issued one
- * first, else one that waits for its validation record.
- */
-export async function findCertificate(
-  aws: ReturnType<DoctorContext["aws"]>,
-  domain: string,
-): Promise<{ arn: string; status: string } | undefined> {
-  const client = new ACMClient(aws)
-  const found: { arn: string; status: string }[] = []
-  for await (const page of paginateListCertificates(
-    { client },
-    { CertificateStatuses: ["ISSUED", "PENDING_VALIDATION"] },
-  ))
-    for (const summary of page.CertificateSummaryList ?? []) {
-      if (!summary.CertificateArn || !summary.Status) continue
-      let names = [
-        summary.DomainName ?? "",
-        ...(summary.SubjectAlternativeNameSummaries ?? []),
-      ]
-      if (summary.HasAdditionalSubjectAlternativeNames) {
-        const { Certificate } = await client.send(
-          new DescribeCertificateCommand({
-            CertificateArn: summary.CertificateArn,
-          }),
-        )
-        names = Certificate?.SubjectAlternativeNames ?? names
-      }
-      if (covers(names, domain))
-        found.push({ arn: summary.CertificateArn, status: summary.Status })
-    }
-  return found.find((c) => c.status === "ISSUED") ?? found[0]
 }
 
 const validationWait = "minutes after the record is in DNS"

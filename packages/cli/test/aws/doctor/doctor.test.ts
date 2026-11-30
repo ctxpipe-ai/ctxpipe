@@ -21,11 +21,14 @@ import type { DoctorFlags } from "../../../src/aws/doctor/settings.js"
 import type { CheckResult } from "../../../src/aws/result.js"
 import {
   awsHandlers,
+  CERT_ARN,
   DOMAIN,
   GOOD_KEY,
   healthyWorld,
   NAME_SERVERS,
   REGION,
+  userVpc,
+  VPC_ID,
   type World,
   writeApp,
   ZONE_ID,
@@ -84,9 +87,11 @@ describe("ctxpipe aws doctor", () => {
       "node",
       "aws.credentials",
       "aws.region",
+      "network.vpc",
       "dns.zone",
       "dns.delegation",
       "dns.record",
+      "dns.certificate",
       "cdk.bootstrap",
       "stack.state",
       "ses.identity",
@@ -97,7 +102,10 @@ describe("ctxpipe aws doctor", () => {
       "aurora.version",
       "decision.key",
     ])
-    expect(output.checks.filter((c) => c.status !== "pass")).toEqual([])
+    // A new VPC, and the stack makes the certificate in the zone.
+    expect(
+      output.checks.filter((c) => c.status !== "pass").map((c) => c.id),
+    ).toEqual(["network.vpc", "dns.certificate"])
     expect(output.monthlyCostUsd).toBe(286)
     // Doctor changes nothing: each AWS call is a read, or one small model call.
     const writes = world.calls.filter(
@@ -303,18 +311,23 @@ describe("ctxpipe aws doctor", () => {
   })
 
   describe("dns", () => {
-    it("before init, dns.zone needs a person when no public zone holds the domain", async () => {
+    it("before init, the DNS is external when no public zone holds the domain", async () => {
       world.zones = [
         { id: "ZPRIVATE", name: ZONE_NAME, private: true, nameServers: [] },
         { id: "ZOTHER", name: "other.test", nameServers: NAME_SERVERS },
       ]
       const output = await doctor({ dir: join(home, "none"), domain: DOMAIN })
-      const zone = output.checks.find((c) => c.id === "dns.zone")
-      expect(zone?.status).toBe("needs_person")
-      expect(zone?.fix?.say).toContain(DOMAIN)
-      expect(output.checks.find((c) => c.id === "dns.delegation")?.status).toBe(
-        "skip",
-      )
+      const status = Object.fromEntries(output.checks.map((c) => [c.id, c]))
+      expect(status["dns.zone"]?.status).toBe("skip")
+      expect(status["dns.zone"]?.detail).toContain("External DNS")
+      for (const id of ["dns.delegation", "dns.record"]) {
+        expect(status[id]?.status).toBe("skip")
+        expect(status[id]?.detail).toContain("External DNS")
+      }
+      expect(status["dns.certificate"]).toMatchObject({
+        status: "warn",
+        fix: { byDeploy: true },
+      })
     })
 
     it("before init, dns.zone takes the public zone with the longest matching name", async () => {
@@ -555,6 +568,221 @@ describe("ctxpipe aws doctor", () => {
         message: "Too many requests",
       }
       expect((await check("bedrock.models")).status).toBe("pass")
+    })
+  })
+
+  describe("external DNS (no zone in ctxpipe.aws.json)", () => {
+    const external = (config: Record<string, unknown> = {}) =>
+      writeApp(appDir, {
+        hostedZoneId: undefined,
+        hostedZoneName: undefined,
+        ...config,
+      })
+
+    it("skips the zone checks and warns, by deploy, when no certificate covers the domain", async () => {
+      external()
+      world.certificates = [
+        { arn: `${CERT_ARN}0`, domain: "other.example.com", status: "ISSUED" },
+      ]
+      const output = await doctor()
+      const status = Object.fromEntries(output.checks.map((c) => [c.id, c]))
+      expect(status["dns.zone"]?.status).toBe("skip")
+      expect(status["dns.delegation"]?.status).toBe("skip")
+      expect(status["dns.record"]?.status).toBe("skip")
+      expect(status["dns.certificate"]).toMatchObject({
+        status: "warn",
+        fix: { byDeploy: true },
+      })
+      // No Route 53 call: the config says that the DNS is external.
+      expect(world.calls.some((call) => call.startsWith("route53:"))).toBe(
+        false,
+      )
+    })
+
+    it("passes for the issued certificate of ctxpipe.aws.json", async () => {
+      external({ certificateArn: CERT_ARN })
+      world.certificates = [{ arn: CERT_ARN, domain: DOMAIN, status: "ISSUED" }]
+      expect((await check("dns.certificate")).status).toBe("pass")
+    })
+
+    it("passes for a wildcard certificate of the parent domain", async () => {
+      external({ certificateArn: CERT_ARN })
+      world.certificates = [
+        { arn: CERT_ARN, domain: `*.${ZONE_NAME}`, status: "ISSUED" },
+      ]
+      expect((await check("dns.certificate")).status).toBe("pass")
+    })
+
+    it("needs a person, with the validation record, while the certificate is pending", async () => {
+      external({ certificateArn: CERT_ARN })
+      world.certificates = [
+        { arn: CERT_ARN, domain: DOMAIN, status: "PENDING_VALIDATION" },
+      ]
+      const result = await check("dns.certificate")
+      expect(result.status).toBe("needs_person")
+      expect(result.fix?.say).toContain(
+        `CNAME _0a1b2c.${DOMAIN}. → _9f8e7d.abcdefgh.acm-validations.aws.`,
+      )
+    })
+
+    it("fails for a certificate that is expired or does not cover the domain", async () => {
+      external({ certificateArn: CERT_ARN })
+      world.certificates = [
+        { arn: CERT_ARN, domain: DOMAIN, status: "EXPIRED" },
+      ]
+      expect((await check("dns.certificate")).status).toBe("fail")
+      world.certificates = [
+        { arn: CERT_ARN, domain: "a.b.example.com", status: "ISSUED" },
+      ]
+      const result = await check("dns.certificate")
+      expect(result.status).toBe("fail")
+      expect(result.fix?.say).toContain("certificateArn")
+    })
+
+    it("warns, by deploy, when an issued certificate covers the domain and the config does not name it", async () => {
+      external()
+      world.certificates = [{ arn: CERT_ARN, domain: DOMAIN, status: "ISSUED" }]
+      const result = await check("dns.certificate")
+      expect(result).toMatchObject({ status: "warn", fix: { byDeploy: true } })
+      expect(result.fix?.say).toContain(CERT_ARN)
+    })
+
+    it("checks the certificate of ctxpipe.aws.json with a Route 53 zone too", async () => {
+      writeApp(appDir, { certificateArn: CERT_ARN })
+      world.certificates = [
+        { arn: CERT_ARN, domain: DOMAIN, status: "PENDING_VALIDATION" },
+      ]
+      expect((await check("dns.certificate")).status).toBe("needs_person")
+    })
+  })
+
+  describe("network.vpc", () => {
+    beforeEach(() => {
+      world.vpcs.push(userVpc())
+    })
+
+    it("before init with no --vpc-id, names the VPCs of the region other than the default VPC", async () => {
+      const result = await check("network.vpc", {
+        dir: join(home, "none"),
+        domain: DOMAIN,
+      })
+      expect(result.status).toBe("skip")
+      expect(result.detail).toContain(VPC_ID)
+      expect(result.detail).toContain("question 8")
+      expect(result.detail).not.toContain("vpc-0default")
+    })
+
+    it("before init, gives no question when the region has only the default VPC", async () => {
+      world.vpcs = world.vpcs.filter((vpc) => vpc.isDefault)
+      const result = await check("network.vpc", {
+        dir: join(home, "none"),
+        domain: DOMAIN,
+      })
+      expect(result.detail).not.toContain("question 8")
+    })
+
+    it("passes for a VPC with public and private subnets in two zones and no other namespace", async () => {
+      const result = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(result.status).toBe("pass")
+      expect(world.calls).toContain("route53:ListHostedZonesByVPC")
+    })
+
+    it("fails for a VPC that the region does not have", async () => {
+      const result = await check("network.vpc", {
+        dir: appDir,
+        vpcId: "vpc-0dead",
+      })
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("vpc-0dead")
+    })
+
+    it("fails when the private subnets have no egress route in two zones", async () => {
+      const vpc = world.vpcs.at(-1)
+      const nat = vpc?.routeTables.find((table) => table.id === "rtb-0c0c")
+      if (!nat) throw new Error("no private route table")
+      nat.blackhole = true
+      const result = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(result.status).toBe("fail")
+      expect(result.fix?.say).toContain("private subnets with an egress route")
+    })
+
+    it("fails when the public subnets are in one zone only", async () => {
+      const vpc = world.vpcs.at(-1)
+      const table = vpc?.routeTables.find((t) => t.id === "rtb-0b0b")
+      if (!table) throw new Error("no public route table")
+      table.subnets = ["subnet-0a1"]
+      const result = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(result.status).toBe("fail")
+      expect(result.fix?.say).toContain("public subnets")
+    })
+
+    it("fails when a public subnet has too few free addresses for the load balancer", async () => {
+      const subnet = world.vpcs
+        .at(-1)
+        ?.subnets.find((s) => s.id === "subnet-0b1")
+      if (!subnet) throw new Error("no subnet")
+      subnet.free = 3
+      const result = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("subnet-0b1")
+    })
+
+    it("fails when another stack has its ctxpipe.local namespace in the VPC, and passes for its own", async () => {
+      const vpc = world.vpcs.at(-1)
+      if (!vpc) throw new Error("no VPC")
+      vpc.privateZones = ["ctxpipe.local", "corp.internal"]
+      const other = await check("network.vpc", { dir: appDir, vpcId: VPC_ID })
+      expect(other.status).toBe("fail")
+      expect(other.fix?.say).toContain("Only one ctxpipe stack")
+      world.stack = {
+        status: "UPDATE_COMPLETE",
+        resources: [
+          {
+            type: "AWS::ServiceDiscovery::PrivateDnsNamespace",
+            physicalId: "ns-0abc",
+          },
+        ],
+      }
+      expect(
+        (await check("network.vpc", { dir: appDir, vpcId: VPC_ID })).status,
+      ).toBe("pass")
+    })
+
+    it("after init, fails when a subnet of ctxpipe.aws.json is gone from the VPC", async () => {
+      const subnet = (id: string, zone: string, table: string) => ({
+        id,
+        availabilityZone: zone,
+        routeTableId: table,
+      })
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          publicSubnets: [
+            subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
+            subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+          ],
+          privateSubnets: [
+            subnet("subnet-0a2", "us-east-1a", "rtb-0c0c"),
+            subnet("subnet-0dead", "us-east-1b", "rtb-0c0c"),
+          ],
+        },
+      })
+      const result = await check("network.vpc")
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("subnet-0dead")
+      expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
+    })
+
+    it("quotas.compute checks the VPC and Elastic IP quotas only for a new VPC", async () => {
+      world.quotas["L-F678F1CE"] = { value: 5, use: 5 }
+      expect((await check("quotas.compute")).status).toBe("needs_person")
+      const result = await check("quotas.compute", {
+        dir: appDir,
+        vpcId: VPC_ID,
+      })
+      expect(result.status).toBe("pass")
+      expect(result.detail).not.toContain("VPCs per Region")
     })
   })
 

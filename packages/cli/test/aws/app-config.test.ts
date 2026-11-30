@@ -51,10 +51,54 @@ describe("readAppConfig", () => {
     )
   })
 
+  it("reads a bring-your-own config: external DNS, a certificate, a VPC and CIDRs", () => {
+    const { hostedZoneId: _, hostedZoneName: __, ...external } = config
+    const byo = {
+      ...external,
+      certificateArn:
+        "arn:aws:acm:us-east-1:111122223333:certificate/0f0f0f0f-1111-2222-3333-444455556666",
+      network: {
+        vpcId: "vpc-0b1e",
+        vpcCidr: "10.20.0.0/16",
+        publicSubnets: [
+          {
+            id: "subnet-0a1",
+            availabilityZone: "us-east-1a",
+            routeTableId: "rtb-0b",
+          },
+        ],
+        privateSubnets: [
+          {
+            id: "subnet-0a2",
+            availabilityZone: "us-east-1a",
+            routeTableId: "rtb-0c",
+          },
+        ],
+      },
+      allowedCidrs: ["203.0.113.0/24", "2001:db8::/32"],
+    }
+    expect(readAppConfig(appDir(JSON.stringify(byo)))).toEqual(byo)
+  })
+
+  it.each([
+    [{ hostedZoneName: undefined }, /both "hostedZoneId" and "hostedZoneName"/],
+    [{ certificateArn: "arn:aws:iam::1:role/x" }, /"certificateArn"/],
+    [{ allowedCidrs: ["10.0.0.0/8", "10.0.0.1"] }, /"allowedCidrs"/],
+    [{ allowedCidrs: [] }, /"allowedCidrs"/],
+    [
+      { network: { vpcId: "vpc-0b1e", vpcCidr: "10.0.0.0/16" } },
+      /"publicSubnets"/,
+    ],
+  ])("throws for the setting %o", (change, message) => {
+    expect(() =>
+      readAppConfig(appDir(JSON.stringify({ ...config, ...change }))),
+    ).toThrow(message)
+  })
+
   it("throws for a missing setting", () => {
-    const { hostedZoneId: _, ...rest } = config
+    const { domain: _, ...rest } = config
     expect(() => readAppConfig(appDir(JSON.stringify(rest)))).toThrow(
-      /"hostedZoneId"/,
+      /"domain"/,
     )
   })
 })

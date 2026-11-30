@@ -19,6 +19,8 @@ export const NAME_SERVERS = [
   "ns-4.awsdns-04.net",
 ]
 export const GOOD_KEY = "sk-or-good"
+export const VPC_ID = "vpc-0b1e"
+export const CERT_ARN = `arn:aws:acm:us-east-1:111122223333:certificate/0f0f0f0f-1111-2222-3333-444455556666`
 
 interface AwsError {
   status: number
@@ -55,6 +57,62 @@ export interface World {
   calls: string[]
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]
+  vpcs: FakeVpc[]
+  certificates: FakeCertificate[]
+}
+
+export interface FakeVpc {
+  id: string
+  cidr: string
+  isDefault?: boolean
+  subnets: { id: string; zone: string; free: number }[]
+  /** Each route table: its default route (`igw-…`, `nat-…`, or none), and its subnets. */
+  routeTables: {
+    id: string
+    main?: boolean
+    defaultRoute?: string
+    blackhole?: boolean
+    subnets: string[]
+  }[]
+  /** The names of the private hosted zones of the VPC. */
+  privateZones: string[]
+}
+
+export interface FakeCertificate {
+  arn: string
+  domain: string
+  names?: string[]
+  status: "ISSUED" | "PENDING_VALIDATION" | "EXPIRED"
+  tags?: { Key: string; Value: string }[]
+}
+
+/** A VPC of the user that can hold the stack: public and private subnets in two zones. */
+export function userVpc(): FakeVpc {
+  return {
+    id: VPC_ID,
+    cidr: "10.20.0.0/16",
+    subnets: [
+      { id: "subnet-0a1", zone: "us-east-1a", free: 250 },
+      { id: "subnet-0b1", zone: "us-east-1b", free: 250 },
+      { id: "subnet-0a2", zone: "us-east-1a", free: 4000 },
+      { id: "subnet-0b2", zone: "us-east-1b", free: 4000 },
+      { id: "subnet-0c3", zone: "us-east-1c", free: 100 },
+    ],
+    routeTables: [
+      { id: "rtb-0a0a", main: true, subnets: [] },
+      {
+        id: "rtb-0b0b",
+        defaultRoute: "igw-0a",
+        subnets: ["subnet-0a1", "subnet-0b1"],
+      },
+      {
+        id: "rtb-0c0c",
+        defaultRoute: "nat-0a",
+        subnets: ["subnet-0a2", "subnet-0b2"],
+      },
+    ],
+    privateZones: [],
+  }
 }
 
 export function healthyWorld(): World {
@@ -89,6 +147,17 @@ export function healthyWorld(): World {
     openRouterKeys: { [GOOD_KEY]: 12.5 },
     calls: [],
     zoneListKeys: [],
+    vpcs: [
+      {
+        id: "vpc-0default",
+        cidr: "172.31.0.0/16",
+        isDefault: true,
+        subnets: [],
+        routeTables: [],
+        privateZones: [],
+      },
+    ],
+    certificates: [],
   }
 }
 
@@ -379,6 +448,118 @@ export function awsHandlers(world: World) {
       return json({ Name: SecretId, SecretString: world.secret.value })
     }),
 
+    http.get(
+      "https://route53.amazonaws.com/2013-04-01/hostedzonesbyvpc",
+      ({ request }) => {
+        world.calls.push("route53:ListHostedZonesByVPC")
+        const vpcId = new URL(request.url).searchParams.get("vpcid")
+        const vpc = world.vpcs.find((candidate) => candidate.id === vpcId)
+        return xml(
+          `<ListHostedZonesByVPCResponse xmlns="https://route53.amazonaws.com/doc/2013-04-01/"><HostedZoneSummaries>${(vpc?.privateZones ?? []).map((name, index) => `<HostedZoneSummary><HostedZoneId>ZPRIV${index}</HostedZoneId><Name>${name}.</Name><Owner><OwningService>servicediscovery.amazonaws.com</OwningService></Owner></HostedZoneSummary>`).join("")}</HostedZoneSummaries><MaxItems>100</MaxItems></ListHostedZonesByVPCResponse>`,
+        )
+      },
+    ),
+
+    http.post(`${host("ec2")}/`, async ({ request }) => {
+      const params = new URLSearchParams(await request.text())
+      const action = params.get("Action")
+      world.calls.push(`ec2:${action}`)
+      const ec2Xml = (body: string) =>
+        xml(
+          `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>1</requestId>${body}</${action}Response>`,
+        )
+      if (action === "DescribeVpcs") {
+        const wanted = params.get("VpcId.1")
+        const vpcs = wanted
+          ? world.vpcs.filter((vpc) => vpc.id === wanted)
+          : world.vpcs
+        if (wanted && vpcs.length === 0)
+          return xml(
+            `<Response><Errors><Error><Code>InvalidVpcID.NotFound</Code><Message>The vpc ID '${wanted}' does not exist</Message></Error></Errors><RequestID>1</RequestID></Response>`,
+            400,
+          )
+        return ec2Xml(
+          `<vpcSet>${vpcs.map((vpc) => `<item><vpcId>${vpc.id}</vpcId><cidrBlock>${vpc.cidr}</cidrBlock><isDefault>${!!vpc.isDefault}</isDefault></item>`).join("")}</vpcSet>`,
+        )
+      }
+      const vpc = world.vpcs.find(
+        (candidate) => candidate.id === params.get("Filter.1.Value.1"),
+      )
+      if (action === "DescribeSubnets")
+        return ec2Xml(
+          `<subnetSet>${(vpc?.subnets ?? []).map((subnet) => `<item><subnetId>${subnet.id}</subnetId><vpcId>${vpc?.id}</vpcId><availabilityZone>${subnet.zone}</availabilityZone><availableIpAddressCount>${subnet.free}</availableIpAddressCount></item>`).join("")}</subnetSet>`,
+        )
+      return ec2Xml(
+        `<routeTableSet>${(vpc?.routeTables ?? [])
+          .map(
+            (table) =>
+              `<item><routeTableId>${table.id}</routeTableId><vpcId>${vpc?.id}</vpcId><routeSet><item><destinationCidrBlock>${vpc?.cidr}</destinationCidrBlock><gatewayId>local</gatewayId><state>active</state></item>${
+                table.defaultRoute
+                  ? `<item><destinationCidrBlock>0.0.0.0/0</destinationCidrBlock><${table.defaultRoute.startsWith("igw-") ? "gatewayId" : "natGatewayId"}>${table.defaultRoute}</${table.defaultRoute.startsWith("igw-") ? "gatewayId" : "natGatewayId"}><state>${table.blackhole ? "blackhole" : "active"}</state></item>`
+                  : ""
+              }</routeSet><associationSet>${table.main ? `<item><routeTableAssociationId>rtbassoc-main</routeTableAssociationId><routeTableId>${table.id}</routeTableId><main>true</main></item>` : ""}${table.subnets.map((subnet) => `<item><routeTableAssociationId>rtbassoc-${subnet}</routeTableAssociationId><routeTableId>${table.id}</routeTableId><subnetId>${subnet}</subnetId><main>false</main></item>`).join("")}</associationSet></item>`,
+          )
+          .join("")}</routeTableSet>`,
+      )
+    }),
+
+    http.post(`${host("acm")}/`, async ({ request }) => {
+      const operation = target(request)
+      world.calls.push(`acm:${operation}`)
+      const body = (await request.json()) as {
+        CertificateArn?: string
+        CertificateStatuses?: string[]
+      }
+      const names = (certificate: FakeCertificate) =>
+        certificate.names ?? [certificate.domain]
+      if (operation === "ListCertificates")
+        return json({
+          CertificateSummaryList: world.certificates
+            .filter((c) => body.CertificateStatuses?.includes(c.status) ?? true)
+            .map((c) => ({
+              CertificateArn: c.arn,
+              DomainName: c.domain,
+              SubjectAlternativeNameSummaries: names(c),
+              HasAdditionalSubjectAlternativeNames: false,
+              Status: c.status,
+            })),
+        })
+      const certificate = world.certificates.find(
+        (c) => c.arn === body.CertificateArn,
+      )
+      if (!certificate)
+        return jsonError(
+          {
+            status: 400,
+            type: "ResourceNotFoundException",
+            message: `Could not find certificate ${body.CertificateArn}.`,
+          },
+          "application/x-amz-json-1.1",
+        )
+      return json({
+        Certificate: {
+          CertificateArn: certificate.arn,
+          DomainName: certificate.domain,
+          SubjectAlternativeNames: names(certificate),
+          Status: certificate.status,
+          DomainValidationOptions: [
+            {
+              DomainName: certificate.domain,
+              ValidationStatus:
+                certificate.status === "ISSUED"
+                  ? "SUCCESS"
+                  : "PENDING_VALIDATION",
+              ResourceRecord: {
+                Name: `_0a1b2c.${certificate.domain}.`,
+                Type: "CNAME",
+                Value: "_9f8e7d.abcdefgh.acm-validations.aws.",
+              },
+            },
+          ],
+        },
+      })
+    }),
+
     http.get("https://openrouter.ai/api/v1/key", ({ request }) => {
       world.calls.push("openrouter:key")
       const key =
@@ -420,13 +601,20 @@ exports.deploymentNeeds = (props, target) => ({
     { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
     { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
   ],
-  ses: { senderDomain: target.hostedZoneName, senderAddress: "ctxpipe-noreply@" + target.hostedZoneName },
+  ses: { senderDomain: sender(props), senderAddress: "ctxpipe-noreply@" + sender(props) },
   monthlyCostUsd: { total: 286 },
+  network: { createsVpc: !props.network },
+  dns: {
+    hostedZone: props.customDomain.hostedZone ? props.customDomain.hostedZone.zoneName : undefined,
+    createsCertificate: !props.customDomain.certificate,
+  },
 })
+const sender = (props) =>
+  props.email?.domain ?? props.customDomain.hostedZone?.zoneName ?? props.customDomain.domainName
 `
 
 /** Writes the app folder of `ctxpipe aws init`, with the fake construct installed. */
-export function writeApp(dir: string, config: Record<string, string> = {}) {
+export function writeApp(dir: string, config: Record<string, unknown> = {}) {
   mkdirSync(join(dir, "node_modules/@ctxpipe/aws-cdk"), { recursive: true })
   writeFileSync(
     join(dir, "ctxpipe.aws.json"),

@@ -7,6 +7,11 @@ import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
 import {
+  ACMClient,
+  DescribeCertificateCommand,
+  paginateListCertificates,
+} from "@aws-sdk/client-acm"
+import {
   paginateListHostedZones,
   Route53Client,
 } from "@aws-sdk/client-route-53"
@@ -23,8 +28,8 @@ import {
   writeAppConfig,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
-import { findCertificate } from "./doctor/checks/dns.js"
 import { networkOfVpc } from "./doctor/checks/network.js"
+import { normalizeName } from "./doctor/settings.js"
 import {
   type CheckResult,
   type CommandOutput,
@@ -364,6 +369,51 @@ export async function findHostedZone(
     },
     found: best,
   }
+}
+
+/** True when a name of a certificate covers the domain: the same name, or a wildcard of its parent. */
+export function covers(names: string[], domain: string): boolean {
+  const parent = domain.slice(domain.indexOf(".") + 1)
+  return names
+    .map((name) => normalizeName(name))
+    .some((name) => name === domain || name === `*.${parent}`)
+}
+
+/**
+ * The ACM certificate of the region that covers the domain: an issued one
+ * first, else one that waits for its validation record.
+ */
+export async function findCertificate(
+  aws: {
+    region: string
+    credentials: ReturnType<typeof fromNodeProviderChain>
+  },
+  domain: string,
+): Promise<{ arn: string; status: string } | undefined> {
+  const client = new ACMClient(aws)
+  const found: { arn: string; status: string }[] = []
+  for await (const page of paginateListCertificates(
+    { client },
+    { CertificateStatuses: ["ISSUED", "PENDING_VALIDATION"] },
+  ))
+    for (const summary of page.CertificateSummaryList ?? []) {
+      if (!summary.CertificateArn || !summary.Status) continue
+      let names = [
+        summary.DomainName ?? "",
+        ...(summary.SubjectAlternativeNameSummaries ?? []),
+      ]
+      if (summary.HasAdditionalSubjectAlternativeNames) {
+        const { Certificate } = await client.send(
+          new DescribeCertificateCommand({
+            CertificateArn: summary.CertificateArn,
+          }),
+        )
+        names = Certificate?.SubjectAlternativeNames ?? names
+      }
+      if (covers(names, domain))
+        found.push({ arn: summary.CertificateArn, status: summary.Status })
+    }
+  return found.find((c) => c.status === "ISSUED") ?? found[0]
 }
 
 const credentialErrors = new Set([

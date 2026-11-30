@@ -31,7 +31,6 @@ import {
   type KnownCause,
   knownCauses,
 } from "./deploy-failure.js"
-import { findCertificate } from "./doctor/checks/dns.js"
 import {
   createContext,
   type DoctorContext,
@@ -43,6 +42,7 @@ import {
 } from "./doctor/context.js"
 import { runDoctor } from "./doctor/index.js"
 import { resolveSettings } from "./doctor/settings.js"
+import { findCertificate } from "./init.js"
 import {
   type CheckResult,
   type CommandOutput,
