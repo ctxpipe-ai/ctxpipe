@@ -1357,6 +1357,89 @@ it("pages search_code and find_symbol with a cursor", async () => {
   })
 })
 
+it("names the matching files that a search_code page leaves out", async () => {
+  const line = (index: number) => `charge(${index}) ${"x".repeat(900)}`
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: Array.from({ length: 14 }, (_, index) => ({
+            FileName: `src/file-${index}.ts`,
+            RepositoryID: zoektRepoId,
+            LineMatches: [1, 2, 3].map((lineNumber) => ({
+              LineNumber: lineNumber,
+              Line: Buffer.from(line(index)).toString("base64"),
+            })),
+          })),
+        },
+      }),
+    ),
+  )
+  const search = async (limit: number) => {
+    const result = await callTool({
+      name: "search_code",
+      arguments: {
+        org: seed.orgSlug,
+        excludeRepositories: [],
+        query: "charge",
+        mode: "literal",
+        limit,
+      },
+    })
+    expect(result.isError).not.toBe(true)
+    const structured = result.structuredContent as {
+      files: Array<{ ref: string }>
+      moreFiles?: string[]
+      cursor?: string
+    }
+    return {
+      shown: structured.files.map((file) => file.ref),
+      more: structured.moreFiles,
+      cursor: structured.cursor,
+    }
+  }
+  const all = Array.from(
+    { length: 14 },
+    (_, index) => `example/alpha:src/file-${index}.ts`,
+  )
+
+  // The limit cuts the page: the other files come by name.
+  const limited = await search(2)
+  expect(limited.shown).toEqual(all.slice(0, 2))
+  expect(limited.more).toEqual(all.slice(2))
+  expect(limited.cursor).toBeDefined()
+
+  // The token budget cuts the page: the files that it leaves out come by
+  // name too.
+  const budgeted = await search(30)
+  expect(budgeted.shown.length).toBeGreaterThan(0)
+  expect(budgeted.shown.length).toBeLessThan(14)
+  expect(budgeted.more).toEqual(all.slice(budgeted.shown.length))
+
+  // A page that shows each file has no names.
+  server.use(
+    http.post("http://codesearch.test/search", () =>
+      HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: "src/only.ts",
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                {
+                  LineNumber: 1,
+                  Line: Buffer.from("charge").toString("base64"),
+                },
+              ],
+            },
+          ],
+        },
+      }),
+    ),
+  )
+  expect((await search(10)).more).toBeUndefined()
+})
+
 it("keeps only the symbols of the language that find_symbol names", async () => {
   requests = []
   server.use(

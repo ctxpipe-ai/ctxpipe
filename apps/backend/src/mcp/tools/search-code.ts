@@ -54,7 +54,7 @@ export const searchCodeTool = defineMcpReadTool({
   name: "search_code",
   title: "Search code",
   description:
-    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
+    "Exclude your current repository. Search the default branches of linked repositories. Results come per file, with the match count, the language, and the first matches. When the page does not show each matching file, moreFiles names the others. Send independent calls in parallel. Use returned refs with read_file. Send cursor for the next page.",
   org: "required",
   inputShape: {
     workspace: workspaceArgument
@@ -141,6 +141,12 @@ export const searchCodeTool = defineMcpReadTool({
     truncated: z.boolean(),
     cursor: z.string().optional(),
     hint: z.string().optional(),
+    moreFiles: z
+      .array(z.string())
+      .optional()
+      .describe(
+        "Refs of other matching files that the page does not show, in result order. Read one with read_file, or send cursor for their matches.",
+      ),
   }),
   describeResult: ({ files }) => ({ count: files.length }),
   async run(input, { org }) {
@@ -260,6 +266,34 @@ export const searchCodeTool = defineMcpReadTool({
     )
     mapped.indexes = mapped.indexes.map((at) => grouped.indexes[at] as number)
     mapped.failed.push(...grouped.failed)
+    // Each matching file in result order: the files of this answer, then the
+    // files after it. A page that leaves some out names them, as `grep -l`
+    // does.
+    const matching = [
+      ...new Set([
+        ...mapped.results.map((file) => file.ref),
+        ...mapCodeItems(answer.later ?? [], (item) => {
+          const source = scope.repositories.find(
+            (entry) => entry.handle === item.repository,
+          )
+          if (!source) throw new Error("Search returned an unknown repository")
+          return codeFileRef(source, textFileSchema.parse(item).path)
+        }).results,
+      ]),
+    ]
+    const moreFiles = (page: Array<{ ref: string }>) => {
+      const shown = new Set(page.map((file) => file.ref))
+      const names: string[] = []
+      let chars = 0
+      for (const ref of matching) {
+        if (shown.has(ref)) continue
+        // The names take at most 4,000 JSON characters, about 1,000 tokens.
+        chars += ref.length + 3
+        if (chars > 4_000) break
+        names.push(ref)
+      }
+      return names.length ? { moreFiles: names } : {}
+    }
     const { results, ...page } = pageCodeResults({
       answer,
       mapped,
@@ -269,6 +303,7 @@ export const searchCodeTool = defineMcpReadTool({
       // agent context smaller.
       maxTokens: 4_000,
       cutSnippet,
+      extra: moreFiles,
     })
     return { files: results, ...page }
   },

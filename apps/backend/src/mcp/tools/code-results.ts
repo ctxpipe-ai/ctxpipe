@@ -79,6 +79,8 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   binding: CursorBinding
   maxTokens: number
   cutSnippet?: boolean
+  /** More fields of the result for a page. The fit measures them too. */
+  extra?: (page: T[]) => Record<string, unknown>
 }) {
   const { answer, mapped } = input
   const skipped = [...answer.skipped]
@@ -101,7 +103,12 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   const fit = fitPage(mapped.results, {
     limit: mapped.results.length,
     maxTokens: input.maxTokens,
-    result: (page) => ({ results: page, ...fixed, truncated: true }),
+    result: (page) => ({
+      results: page,
+      ...fixed,
+      ...input.extra?.(page),
+      truncated: true,
+    }),
   })
   const lastKept = mapped.indexes[fit.page.length - 1]
   const nextOffset =
@@ -111,6 +118,7 @@ export function pageCodeResults<T extends Record<string, unknown>>(input: {
   return {
     results: fit.page,
     ...fixed,
+    ...input.extra?.(fit.page),
     truncated: answer.truncated || fit.truncated || input.cutSnippet === true,
     ...(nextOffset === null
       ? {}

@@ -83,6 +83,8 @@ export type CodeResults<T> = {
   nextOffset: number | null
   /** How to narrow the call when repositories are `over_limit`. */
   hint?: string
+  /** The items after the page, so that a tool can name them. Text search only. */
+  later?: T[]
 }
 
 type Budget = {
@@ -350,7 +352,11 @@ export async function searchCodeText(
       },
     ]
   })
-  return capped(matches, scope, scope.skipped, input)
+  const page = capped(matches, scope, scope.skipped, input)
+  return {
+    ...page,
+    later: matches.slice((input.offset ?? 0) + page.results.length),
+  }
 }
 
 /** The anchors that each graph primitive needs (the codesearch `/graph` rules). */
