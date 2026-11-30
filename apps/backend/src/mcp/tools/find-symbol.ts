@@ -42,7 +42,7 @@ export const findSymbolTool = defineMcpReadTool({
       .max(100)
       .optional()
       .describe(
-        "Repository handles or git URLs to search. Omit it to use every linked repository in scope.",
+        "Repository handles (owner/name, or the name alone when one linked repository has it) or git URLs to search. Omit it to use every linked repository in scope.",
       ),
     excludeRepositories: excludeRepositoriesSchema,
     symbol: z

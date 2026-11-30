@@ -587,6 +587,23 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       })
     })
 
+    it("reads and lists a repository by its name alone when one linked repository has that name", async () => {
+      const read = await call("read_file", { ref: "payments-api:README.md" })
+      expect(read.structuredContent).toMatchObject({
+        ref: `${handle("payments-api")}:README.md`,
+        content: "# payments-api",
+      })
+      const listed = await call("list_files", { repository: "payments-api" })
+      expect(listed.structuredContent).toMatchObject({
+        repository: handle("payments-api"),
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            ref: `${handle("payments-api")}:README.md`,
+          }),
+        ]),
+      })
+    })
+
     it("pages a long file with nextStartLine and gives each line once", async () => {
       const lines: string[] = []
       let startLine: number | null = 1
