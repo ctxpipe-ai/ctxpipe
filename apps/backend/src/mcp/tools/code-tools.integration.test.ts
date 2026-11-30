@@ -260,7 +260,9 @@ it("narrows a search to a path glob and sets the case rule", async () => {
   requests = []
   server.use(
     http.post("http://codesearch.test/search", async ({ request }) => {
-      requests.push((await request.json()) as Record<string, unknown>)
+      const body = (await request.json()) as Record<string, unknown>
+      // The path queries of the empty-result hint have their own test.
+      if (!String(body.Q).startsWith("file:")) requests.push(body)
       return HttpResponse.json({ Result: { Files: [] } })
     }),
     http.post(
@@ -331,6 +333,85 @@ it("narrows a search to a path glob and sets the case rule", async () => {
     })
   }
   expect(requests).toHaveLength(4)
+})
+
+it("says why a search with pathGlob found no file", async () => {
+  // The repository holds these paths. A `file:` query matches paths only;
+  // any other query matches no file.
+  const tree = [
+    "web/src/search_pill.ts",
+    "web/tests/search.test.cjs",
+    "web/tests/search_suggestion.test.cjs",
+    "web/tests/util.test.cjs",
+  ]
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      const body = (await request.json()) as { Q: string }
+      requests.push(body)
+      const file = /^file:"(.*)"$/.exec(body.Q)?.[1]
+      const regex = file ? new RegExp(file.replace(/\\\\/g, "\\")) : null
+      return HttpResponse.json({
+        Result: {
+          Files: tree
+            .filter((path) => regex?.test(path))
+            .map((path) => ({ FileName: path, RepositoryID: zoektRepoId })),
+        },
+      })
+    }),
+  )
+  const call = async (pathGlob: string) => {
+    const result = await callTool({
+      name: "search_code",
+      arguments: {
+        org: seed.orgSlug,
+        excludeRepositories: [],
+        query: "topic:",
+        mode: "literal",
+        pathGlob,
+      },
+    })
+    expect(result.isError).not.toBe(true)
+    return result.structuredContent as { files: unknown[]; hint?: string }
+  }
+
+  // A guessed test name: the hint names the files of the folder that start
+  // with the first word of the name.
+  expect(await call("web/tests/search_pill*")).toMatchObject({
+    files: [],
+    hint: 'No file path matches pathGlob "web/tests/search_pill*". Paths with a near name: example/alpha:web/tests/search.test.cjs, example/alpha:web/tests/search_suggestion.test.cjs.',
+  })
+  // The glob matches files, and the words are wrong.
+  expect((await call("web/tests/*.cjs")).hint).toBe(
+    'pathGlob "web/tests/*.cjs" matches files, such as example/alpha:web/tests/search.test.cjs and example/alpha:web/tests/search_suggestion.test.cjs, but no file holds the query. Search again without pathGlob, or with other words.',
+  )
+  // No near name: the hint names list_files.
+  expect((await call("docs/**")).hint).toBe(
+    'No file path matches pathGlob "docs/**". Call list_files with repository to see the folder.',
+  )
+
+  // A result with files, or a later page, gets no hint and no path query.
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: tree[1],
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                { LineNumber: 1, Line: Buffer.from("x").toString("base64") },
+              ],
+            },
+          ],
+        },
+      })
+    }),
+  )
+  expect((await call("web/tests/*.cjs")).hint).toBeUndefined()
+  expect(requests).toHaveLength(1)
 })
 
 it("requires a language for structural search and converts ast-grep matches to file refs", async () => {

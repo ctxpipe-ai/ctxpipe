@@ -6,6 +6,7 @@ import { decodeCursor } from "../framework/cursor.js"
 import { languageOfPath } from "../framework/languages.js"
 import {
   checkPathGlob,
+  pathGlobMissHint,
   resolveCodeScope,
   searchCodeText,
   structuralSearchAcrossRepositories,
@@ -270,6 +271,16 @@ export const searchCodeTool = defineMcpReadTool({
       maxTokens: 4_000,
       cutSnippet,
     })
-    return { files: results, ...page }
+    // An empty first page of a text search with pathGlob tells why: the glob
+    // matches no path, or the matched files do not hold the query.
+    const hint =
+      input.mode !== "structural" &&
+      input.pathGlob &&
+      offset === 0 &&
+      results.length === 0 &&
+      !page.hint
+        ? await pathGlobMissHint(org, scope, input.pathGlob)
+        : undefined
+    return { files: results, ...page, ...(hint ? { hint } : {}) }
   },
 })
