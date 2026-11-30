@@ -399,17 +399,19 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The only check with the path guard, and the only eval check.
+  // The checks with the path guard: the only eval check, and the release
+  // test on AWS, which only the changelog of a release selects.
   const guarded = checks.filter((check) => check.selectBy)
+  assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
+    "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
+  ])
+  const evals = checks.filter((check) => check.family === "eval")
   assert.deepEqual(
-    guarded.map(({ id }) => id),
-    ["eval:bench:apps/backend/evals/bench/tiers.json#smoke"],
+    evals,
+    guarded.filter((check) => check.family === "eval"),
   )
-  assert.deepEqual(
-    checks.filter((check) => check.family === "eval"),
-    guarded,
-  )
-  const [smoke] = guarded
+  const [smoke] = evals
   assert.equal(smoke.selectBy, "inputs")
   assert.equal(smoke.stochastic, true)
   // Its inputs are exactly the code files of the tool surface, with no test
@@ -1252,9 +1254,9 @@ test("the browser trace maps page coverage to source lines through the build's s
 
 test("the inputs of each project check hold its file", () => {
   // Else a change to the file selects no check.
-  for (const { id, file, inputs } of listProjects())
+  for (const { id, file, inputs, ownInputs = [] } of listProjects())
     assert.ok(
-      inputs.some((input) => matchesInput(input, file)),
+      [...inputs, ...ownInputs].some((input) => matchesInput(input, file)),
       id,
     )
 })
@@ -1452,9 +1454,10 @@ test("the manifest lists a check for each job of the other pull request workflow
     assert.ok(plugin.inputs.includes(input), input)
   assert.deepEqual(placeOf(plugin.id), { job: "lint" })
   // Each check that is not stochastic has a job that gives its result in a
-  // full run.
+  // full run. A host runs a `selectBy` check (the release test on AWS),
+  // never CI.
   for (const check of checks.values()) {
-    if (check.stochastic) continue
+    if (check.stochastic || check.selectBy) continue
     assert.ok(runsInOf(check.id), check.id)
   }
 })
@@ -1462,9 +1465,10 @@ test("the manifest lists a check for each job of the other pull request workflow
 test("the manifest lists a build check for each production image and package of CI", () => {
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
+  // A host runs the release test on AWS (`selectBy`), not CI.
   const builds = new Map(
     JSON.parse(result.stdout)
-      .checks.filter((check) => check.family === "build")
+      .checks.filter((check) => check.family === "build" && !check.selectBy)
       .map((check) => [check.id, check]),
   )
   const workflow = readFileSync(join(root, ".github/workflows/ci.yaml"), "utf8")

@@ -34,6 +34,18 @@ const stacks: {
   name: string
   status: string
   resources: Resource[]
+  /** The resources that only the events name: a rollback removed them. */
+  removed?: Resource[]
+  /**
+   * The resources that the stack failed to create, because another owner
+   * already had the name: only a CREATE_FAILED event names them.
+   */
+  failed?: Resource[]
+  /**
+   * The resources whose create a rollback canceled. The stack made them,
+   * and kept the retained ones (DELETE_SKIPPED).
+   */
+  canceled?: Resource[]
 }[] = [
   {
     id: stackId("E2E", 2),
@@ -49,6 +61,12 @@ const stacks: {
         id: "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
       },
     ],
+    removed: [
+      { type: "AWS::S3::Bucket", id: "e2e-coldbucket-rolled-back" },
+      { type: "AWS::EC2::Volume", id: "vol-rolled-back" },
+    ],
+    failed: [{ type: "AWS::Logs::LogGroup", id: "log-group-of-another-owner" }],
+    canceled: [{ type: "AWS::S3::Bucket", id: "e2e-coldbucket-canceled" }],
   },
   {
     id: stackId("E2E", 1),
@@ -110,6 +128,80 @@ const server = setupFetchMocks(
             )
             .join("")}</StackSummaries>`,
         )
+      if (action === "DescribeStackEvents") {
+        const stack = stacks.find(
+          (candidate) => candidate.id === form.get("StackName"),
+        )
+        // The first event of a create has no physical id yet.
+        return wrap(
+          `<StackEvents>${[
+            ...(stack?.resources ?? []),
+            ...(stack?.removed ?? []),
+          ]
+            .flatMap((resource) => [
+              member({
+                StackId: stack?.id ?? "",
+                EventId: `${resource.id}-1`,
+                StackName: stack?.name ?? "",
+                LogicalResourceId: resource.id,
+                ResourceType: resource.type,
+                ResourceStatus: "CREATE_IN_PROGRESS",
+                Timestamp: "2026-11-01T00:00:00Z",
+              }),
+              member({
+                StackId: stack?.id ?? "",
+                EventId: `${resource.id}-2`,
+                StackName: stack?.name ?? "",
+                LogicalResourceId: resource.id,
+                PhysicalResourceId: resource.id,
+                ResourceType: resource.type,
+                ResourceStatus: "CREATE_COMPLETE",
+                Timestamp: "2026-11-01T00:00:00Z",
+              }),
+            ])
+            .concat(
+              (stack?.failed ?? []).map((resource) =>
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-failed`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "CREATE_FAILED",
+                  ResourceStatusReason: `${resource.id} already exists`,
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+              ),
+            )
+            .concat(
+              (stack?.canceled ?? []).flatMap((resource) => [
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-canceled`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "CREATE_FAILED",
+                  ResourceStatusReason: "Resource creation cancelled",
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+                member({
+                  StackId: stack?.id ?? "",
+                  EventId: `${resource.id}-skipped`,
+                  StackName: stack?.name ?? "",
+                  LogicalResourceId: resource.id,
+                  PhysicalResourceId: resource.id,
+                  ResourceType: resource.type,
+                  ResourceStatus: "DELETE_SKIPPED",
+                  Timestamp: "2026-11-01T00:00:00Z",
+                }),
+              ]),
+            )
+            .join("")}</StackEvents>`,
+        )
+      }
       if (action === "ListStackResources") {
         const name = form.get("StackName") ?? ""
         listed.push(name)
@@ -244,10 +336,18 @@ describe("teardown of the knowledge store leftovers", () => {
     )
 
     expect(inventory.liveStackId).toBe(stackId("E2E", 2))
-    expect(inventory.volumeIds.sort()).toEqual(["vol-live", "vol-old"])
+    // The rollback of an update removed a bucket and a volume from the
+    // live stack: only its events still name them.
+    expect(inventory.volumeIds.sort()).toEqual([
+      "vol-live",
+      "vol-old",
+      "vol-rolled-back",
+    ])
     expect(inventory.bucketNames.sort()).toEqual([
+      "e2e-coldbucket-canceled",
       "e2e-coldbucket-live",
       "e2e-coldbucket-old",
+      "e2e-coldbucket-rolled-back",
     ])
     expect(inventory.logGroupNames).toEqual(["/aws/lambda/E2E-Handler"])
     expect(inventory.vpcIds).toEqual(["vpc-live"])
@@ -255,6 +355,42 @@ describe("teardown of the knowledge store leftovers", () => {
       "arn:aws:ecs:us-east-1:111111111111:cluster/E2E-Cluster",
     ])
     expect(listed.sort()).toEqual([stackId("E2E", 1), stackId("E2E", 2)])
+  })
+
+  test("a resource that the stack failed to create is not in the inventory", async () => {
+    // A CREATE_FAILED event ("already exists") names a resource of another
+    // owner. The teardown must not delete it.
+    const { logGroupNames } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
+
+    expect(logGroupNames).not.toContain("log-group-of-another-owner")
+  })
+
+  test("a resource whose create a rollback canceled is in the inventory", async () => {
+    // The stack made the bucket, and the rollback kept it (DELETE_SKIPPED).
+    // No event of it reaches CREATE_COMPLETE.
+    const { bucketNames } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
+
+    expect(bucketNames).toContain("e2e-coldbucket-canceled")
+  })
+
+  test("without the history, the inventory holds only the resources that the stacks list now", async () => {
+    const inventory = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+      { history: false },
+    )
+
+    expect(inventory.volumeIds.sort()).toEqual(["vol-live", "vol-old"])
+    expect(inventory.bucketNames.sort()).toEqual([
+      "e2e-coldbucket-live",
+      "e2e-coldbucket-old",
+    ])
   })
 
   test("deletes the snapshots of the stack's volumes after they complete, and no other snapshot", async () => {
@@ -267,6 +403,30 @@ describe("teardown of the knowledge store leftovers", () => {
     await deleteVolumeSnapshots(
       new EC2Client(clientConfig(region)),
       ["vol-live", "vol-old"],
+      quiet,
+    )
+
+    expect(snapshots.map((snapshot) => snapshot.id)).toEqual(["snap-other"])
+  })
+
+  test("deletes the snapshot that a rollback kept of a volume that the stack no longer lists", async () => {
+    snapshots = [
+      {
+        id: "snap-rolled-back",
+        volume: "vol-rolled-back",
+        states: ["completed"],
+      },
+      { id: "snap-other", volume: "vol-other", states: ["completed"] },
+    ]
+    // Only the events of the live stack name the volume of the rollback.
+    const { volumeIds } = await stackInventory(
+      new CloudFormationClient(clientConfig(region)),
+      "E2E",
+    )
+
+    await deleteVolumeSnapshots(
+      new EC2Client(clientConfig(region)),
+      volumeIds,
       quiet,
     )
 

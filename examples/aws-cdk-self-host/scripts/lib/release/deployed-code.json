@@ -1,0 +1,16 @@
+{
+  "paths": [
+    "packages/aws-cdk/src/",
+    "apps/",
+    "shared/",
+    "scripts/chat-sandbox/",
+    "patches/",
+    "pnpm-lock.yaml",
+    "package.json",
+    "pnpm-workspace.yaml",
+    "tsconfig.json",
+    ".dockerignore",
+    "scripts/checks/ui-bundled-imports.mjs",
+    "packages/visual-review/package.json"
+  ]
+}

@@ -143,9 +143,14 @@ cdk deploy -c modelApiKey="$OPENAI_API_KEY"
 
 For **Bedrock**, use the example app in
 [`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
-It always uses Bedrock. It reads `domainName`, `hostedZoneId`,
-`size`, `stackName`, `modelFast`, `modelMedium`, `modelHigh`, and
-`modelEmbedding` from the context:
+It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `size`,
+`stackName`, `modelFast`, `modelMedium`, `modelHigh`,
+`modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
+model for the knowledge plane, so give one with `decisionProvider`
+(`openrouter`, `openai`, or `gemini`) and `decisionApiKeySecretArn` (the ARN
+of the Secrets Manager secret that holds its API key). `auroraEngineVersion`
+is only for an older version whose pinned Aurora minor AWS no longer offers
+for a new cluster. The README of the example lists each value:
 
 ```bash
 cdk deploy \

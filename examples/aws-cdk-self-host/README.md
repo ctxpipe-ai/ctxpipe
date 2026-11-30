@@ -41,7 +41,12 @@ At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](
 | `modelMedium`    | `modelProvider.models.medium` → `MODEL_MEDIUM_NAME`       |
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
 | `modelEmbedding` | `modelProvider.models.embedding` → `MODEL_EMBEDDING_NAME` |
+| `modelVision`    | optional `modelProvider.models.vision` → `MODEL_VISION_NAME` |
 | `size`           | optional `size` (`small` default, or `medium`/`large`)    |
+| `orgSlug` | optional, only for a version before 4.0.0, which requires it (4.0.0 ignores it): the slug of the one organization |
+| `auroraEngineVersion` | optional, only for an older version whose pinned Aurora minor AWS no longer offers for a new cluster (3.2.0 pins `16.4`): the engine version of the cluster, for example `16.13` |
+| `decisionProvider` | optional `decisionModel.provider` (`openrouter`, `openai` or `gemini`): Bedrock has no decision model for the knowledge plane |
+| `decisionApiKeySecretArn` | with `decisionProvider`: the ARN of the Secrets Manager secret that holds the decision provider's API key |
 | `stackName`      | optional stack id/name (default `CtxpipeSelfHostE2E`)      |
 
 Bedrock model specs use **dot** ids with optional **`reasoning.effort`** query params (see [`cdk.json`](./cdk.json)), for example `openai.gpt-oss-120b-1:0?reasoning.effort=low`. The backend adapter maps that to Bedrock OpenAI-compatible Chat Completions (`reasoning_effort`) — not raw OpenRouter syntax. Enable each model id in the Bedrock console for your deploy region before smoke-testing chat/embeddings.
@@ -89,7 +94,7 @@ VALIDATE_API_KEY=... pnpm --filter @ctxpipe/aws-cdk-self-host smoke https://app.
 
 - the codesearch EFS file system (`RETAIN`)
 - the final Aurora snapshot (`SNAPSHOT`), and the final Neptune snapshot that a stack of a version before 4.0.0 left
-- the snapshot of the ClickHouse data volume (`SNAPSHOT`)
+- the snapshot of the ClickHouse data volume (`SNAPSHOT`), also when the rollback of a failed update deleted the volume: the events of the stack still name that volume
 - the cold-parts S3 bucket of ClickHouse (`RETAIN`), with its objects
 - the secrets in their recovery window, and the log groups of the stack
 
@@ -111,6 +116,52 @@ pnpm --filter @ctxpipe/aws-cdk-self-host teardown -- -c stackName=CtxpipeSelfHos
 `teardown` keeps the CDK bootstrap stack (`CDKToolkit`) and the imported Route53 hosted zone. CloudFormation deletes the SES identity with the stack. `destroy` (`cdk destroy`) deletes only the stack and leaves all of the leftovers above.
 
 The scripts read `-c stackName=…` and `-c domainName=…` first, then `CDK_STACK_NAME` and `DOMAIN_NAME`, then `cdk.json`.
+
+## Release test
+
+`release-test` tests the upgrade that a self-hoster does. It installs `@ctxpipe/aws-cdk` from npm, not from this workspace, in a temporary folder with `bin/app.ts` and `cdk.json` of this example. No npm install runs: the run unpacks the npm tarball of `@ctxpipe/aws-cdk`, and its dependencies (`aws-cdk-lib`, `constructs`) and the `cdk` and `tsx` programs are the copies of the workspace lockfile. The run does these steps:
+
+1. Before it spends money, it checks that the AWS credentials are of the account in `--account-id`. It installs the `--to` version in a second folder and records the commit of its images. With `--require-checkout-match`, it stops when that version is not the code of the checkout (see below).
+2. It deploys the `--from` version (default: npm `latest`) as a new stack `CtxpipeRelease-<run id>` on `r<run id>.<zone name>`.
+3. It seeds the stack: one user, the organization `release-test`, an API key, and one small public repository.
+4. It installs the `--to` version (default: npm `canary`) in the same folder, and deploys the same stack again. When a deploy fails, the run first records the evidence that the teardown deletes: the failed stack events, the newest events and stopped tasks (reason and exit code of each container) of each ECS service, and the health of each target.
+5. It checks that the upgrade kept the stateful resources (Aurora, Neptune, EFS, the ClickHouse volume, the cold-parts bucket) and the seed (the user, the organization, the repository, the API key on MCP). A release can declare the delete of a stateful resource, for example 4.0.0 removes Neptune. The list is [`packages/aws-cdk/src/upgrade-exceptions.json`](../../packages/aws-cdk/src/upgrade-exceptions.json), which the upgrade-safety test of the package reads too. Such a delete passes only when its final snapshot exists. A replacement, an undeclared delete, or a delete with no snapshot fails.
+6. It runs the smoke with a new API key. It makes a Workspace of the public `.ai/memory` folder of this repository, and waits for its hydrate and its knowledge projection.
+7. It asks four questions of `apps/backend/evals/knowledge/fixtures/ctxpipe-memory.dataset.json` with `search_knowledge` over MCP. A question passes when the answer is not partial and a file that answers it is in the first 10 hits. Then `get_related` from the first answer must give results and not be partial.
+8. It signs up and signs in a second user, and it runs one chat turn in the Workspace.
+9. It always runs the teardown. Then it deletes the DNS records under the run's domain (the stack delete keeps the validation record of its certificate), the decision key secret and the SES identities of the run. It sweeps the account again each minute until nothing of the run is left, for at most 20 minutes. The sweep fails the run when a resource of the run is left: a stack, an instance, a volume, a snapshot, an Elastic IP, a network interface, an EFS, a bucket, a secret, an SES identity, a log group, an automated backup of Aurora, or a DNS record in the zone. The teardown and the sweep take the resources of the stack from CloudFormation: the resources that it lists, and each resource that its events name. A rollback of a failed update removes the new resources from the stack and keeps the retained ones (a bucket, a log group, a volume snapshot), so only the events still name them.
+
+The run writes a JSON report (`--report`, default `release-test-report.json`): the versions, the models, the size, each step with its time and its error, the record of each failed deploy, the time from the process start to the listen of each backend task that the upgrade started (ECS registers a task in the target group before it listens, so a slow start fails the ALB health check), the start and end times, and the leftovers. It exits 1 when a step fails, when a step did not run, or with `--keep`. A failed check after the upgrade does not stop the run, so the report shows all failed checks. For the cost of a run, read the Cost Explorer cost of the account from the start to the end time of the report, one day later. The account runs only release tests, and Bedrock bills into it. The OpenRouter decision calls of one run cost cents.
+
+Give these values with a flag or an environment variable:
+
+| Flag | Variable | Value |
+| --- | --- | --- |
+| `--account-id` | `SELFHOST_ACCOUNT_ID` | The id of the AWS account of the runs. The run stops before any spend when the credentials are of another account |
+| `--zone-id` | `SELFHOST_ZONE_ID` | A public Route53 hosted zone of the account that the runs share. The run adds its records and the teardown removes them |
+| `--zone-name` | `SELFHOST_ZONE_NAME` | The domain of that zone |
+| `--inbox-command` | `SELFHOST_INBOX_COMMAND` | A command that gets `<address> --link <url prefix> --timeout <seconds>` and prints the first link of the newest mail to the address that starts with the prefix (for example `factory inbox wait`) |
+| `--email-domain` | `SELFHOST_EMAIL_DOMAIN` | The domain of that inbox. The test addresses are `agent+selfhost-<run id>-<role>@<domain>` |
+
+Other flags: `--from <version or tag>`, `--to <version or tag>`, `--size <small, medium or large>` (default `small`, the default of `CtxPipe`; the run that counts for a release uses the default), `--keep` (no teardown, for debugging), and `--require-checkout-match`. With `--require-checkout-match`, the run fails when the `--to` version is not the code of the checkout: the release build stamps the commit of its images (`PINNED_SERVICE_IMAGE_TAG`). At that commit, the construct source (`packages/aws-cdk/src`) and the source of the images (`apps/`, `shared/`, `scripts/chat-sandbox/`, `patches/`, and each other file that the image builds read; `scripts/lib/release/deployed-code.json` holds the full list, the key of the check reads the same list, and a test checks it against the Dockerfiles) must be the same as at HEAD. Tests, stories, screenshots and the docs site do not count, because the stack does not ship them. When the match fails because `main` changed after the newest canary, publish a canary of `main` (run the deploy workflow by hand), and run again.
+
+The install runs its models on Bedrock through the task role. `MODELS` in `scripts/release-test.ts` sets the chat tiers and the image model; the embedding model is the default of each version. Enable these models in the account and Region first. Bedrock has no decision model, so the decisions of the knowledge plane go to OpenRouter. The run reads that key from one macOS login keychain item, `DECISION_KEY_ITEM` in `scripts/lib/release/decision-key.ts`. It reads the key only to write a Secrets Manager secret of the run, and the teardown deletes that secret. Run it in `us-east-1`: 3.2.0 embeds with `cohere.embed-v4:0`, which other US Regions serve only through an inference profile.
+
+An account in the SES sandbox can send only to a verified address. Thus the run first makes each test address an SES identity, and opens the verification link of SES from the inbox.
+
+```bash
+AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
+  pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
+  --account-id 111111111111 \
+  --zone-id Z0123456789ABCDEF --zone-name selfhost-test.example.com \
+  --inbox-command "factory inbox wait" --email-domain agents.example.com
+```
+
+The proof runs of 2026-11-29 took 58 to 105 minutes; a failed upgrade with its rollback took the longest. Use an account that holds nothing else: the sweep reads the whole account.
+
+The AWS credentials must stay valid for the whole run. An SSO session that ends during the run stops the teardown. When the teardown fails, the run still deletes the decision key secret, so that the key does not stay in the account. A later stack delete then fails on `CtxPipeSecretsDecisionModelSecret…`, because its value refers to that secret. Delete the stack again and keep only that resource (`aws cloudformation delete-stack --stack-name <stack> --retain-resources <its logical id>`). Then run `pnpm teardown -- -c stackName=<stack>`, which deletes the kept secret.
+
+The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores the pass for the merge gate.
 
 ## Upgrading an existing stack
 

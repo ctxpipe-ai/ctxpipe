@@ -25,6 +25,8 @@ core
 dist/
 *.tgz
 examples/**/cdk.out
+# The report of a release test names resources of the sandbox account.
+examples/aws-cdk-self-host/release-test-report.json
 examples/**/.cdk.staging
 packages/aws-cdk/src/pinned-service-image-tag.ts
 
