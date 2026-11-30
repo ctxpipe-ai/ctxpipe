@@ -13,7 +13,7 @@ export function Dialog(props: DialogProps) {
     <RACDialog
       {...props}
       className={twMerge(
-        "outline outline-0 box-border p-6 [[data-placement]>&]:p-4 max-h-[inherit] overflow-auto relative",
+        "outline outline-0 box-border trim-cap-start p-6 [[data-placement]>&]:p-4 max-h-[inherit] overflow-auto relative",
         props.className,
       )}
     />
@@ -40,7 +40,7 @@ export function DialogTitle(props: React.ComponentProps<"h2">) {
     <h2
       {...props}
       className={twMerge(
-        "text-base font-semibold text-zinc-100",
+        "trim-cap-start text-base font-semibold text-zinc-100",
         props.className,
       )}
     />

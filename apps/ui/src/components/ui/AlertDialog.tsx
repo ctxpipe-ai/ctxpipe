@@ -42,7 +42,7 @@ export function AlertDialog({
             {title}
           </Heading>
           <div
-            className={`w-6 h-6 absolute right-6 top-6 stroke-2 ${variant === "destructive" ? "text-destructive" : "text-blue-500"}`}
+            className={`w-6 h-6 absolute right-6 top-4.75 stroke-2 ${variant === "destructive" ? "text-destructive" : "text-blue-500"}`}
           >
             {variant === "destructive" ? (
               <IconAlertCircle aria-hidden />

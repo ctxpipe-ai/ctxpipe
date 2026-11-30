@@ -101,7 +101,7 @@ function UpgradeToast(props: {
         stroke={1.25}
         aria-hidden
       />
-      <div className="min-w-0 grow basis-64">
+      <div className="min-w-0 grow basis-64 trim-cap">
         <p className="text-sm font-medium">{title}</p>
         <p className="text-xs text-muted-foreground">
           {saving
@@ -211,7 +211,7 @@ function FailedUpgradeToast(props: {
         stroke={1.25}
         aria-hidden
       />
-      <div className="min-w-0 grow basis-64">
+      <div className="min-w-0 grow basis-64 trim-cap">
         <p className="text-sm font-medium">
           {workspace.displayName} upgrade failed
         </p>
@@ -281,7 +281,7 @@ function HydrateProblemToast(props: {
         stroke={1.25}
         aria-hidden
       />
-      <div className="min-w-0 grow basis-64">
+      <div className="min-w-0 grow basis-64 trim-cap">
         <p className="text-sm font-medium">
           {workspace.displayName}: hydrate skipped {count}{" "}
           {count === 1 ? "file" : "files"}

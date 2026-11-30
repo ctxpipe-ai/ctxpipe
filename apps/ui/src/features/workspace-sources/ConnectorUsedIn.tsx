@@ -69,7 +69,7 @@ export function ConnectorUsedIn(props: {
           </InlineAlert>
         </div>
       ) : items.length === 0 ? (
-        <div className="mt-2 rounded-md bg-zinc-900/60 p-3">
+        <div className="mt-2 rounded-md bg-zinc-900/60 p-3 trim-cap-start">
           <p className="font-medium text-foreground">No Workspaces yet</p>
           <p className="mt-0.5 text-muted-foreground">
             Nothing syncs from {sourceProviderLabel(provider)} until you add it

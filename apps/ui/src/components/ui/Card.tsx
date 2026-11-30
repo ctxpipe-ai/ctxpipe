@@ -55,7 +55,7 @@ function CardTitle({ className, ...props }: ComponentProps<"div">) {
     <div
       data-slot="card-title"
       className={twMerge(
-        "text-base leading-normal font-medium group-data-[size=sm]/card:text-sm",
+        "trim-cap-start text-base leading-normal font-medium group-data-[size=sm]/card:text-sm",
         className,
       )}
       {...props}

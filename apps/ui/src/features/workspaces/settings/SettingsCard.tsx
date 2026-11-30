@@ -92,8 +92,8 @@ export function SettingsCard(props: {
         props.danger && "border-red-400/15",
       )}
     >
-      <div className="flex items-start justify-between gap-3 px-5 pt-4">
-        <div className="min-w-0">
+      <div className="flex items-baseline justify-between gap-3 px-5 pt-5">
+        <div className="min-w-0 trim-cap-start">
           <h2
             id={`${id}-title`}
             className="text-sm font-medium text-foreground"
@@ -107,7 +107,7 @@ export function SettingsCard(props: {
           ) : null}
         </div>
         {props.status ? (
-          <p className="shrink-0 pt-0.5 text-xs text-muted-foreground">
+          <p className="shrink-0 text-xs text-muted-foreground trim-cap">
             {props.status}
           </p>
         ) : null}

@@ -106,10 +106,13 @@ function overflowProblems(root: Element): LayoutProblem[] {
       bottom: Math.max(...rects.map((rect) => rect.bottom)),
     }
     // The line box of a font is taller than its glyphs: a small vertical
-    // overflow (`leading-none`) shows no cut.
+    // overflow (`leading-none`) shows no cut. A cap trim (`trim-cap` in
+    // styles.css) cuts the box at the cap height and the baseline, so the
+    // ascent and the descent go into the padding on purpose.
     const slack = Math.max(
       1,
-      Number.parseFloat(getComputedStyle(parent).fontSize) / 4,
+      Number.parseFloat(getComputedStyle(parent).fontSize) /
+        (capTrimmed(parent) ? 2 : 4),
     )
     const found = boxAroundText(parent, text, slack)
     if (!found || named.has(found.box)) continue
@@ -121,6 +124,22 @@ function overflowProblems(root: Element): LayoutProblem[] {
     })
   }
   return problems
+}
+
+/**
+ * True when a `text-box-trim` on the element or on a block around it can cut
+ * the first or the last line of the element.
+ */
+function capTrimmed(element: Element): boolean {
+  for (
+    let box: Element | null = element;
+    box && box !== document.body;
+    box = box.parentElement
+  ) {
+    const trim = getComputedStyle(box).getPropertyValue("text-box-trim")
+    if (trim && trim !== "none") return true
+  }
+  return false
 }
 
 type Edges = { left: number; right: number; top: number; bottom: number }

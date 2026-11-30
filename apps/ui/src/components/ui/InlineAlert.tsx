@@ -88,7 +88,8 @@ export function InlineAlert({
       }`}
     >
       <Icon
-        className={`mt-0.5 size-4 shrink-0 ${
+        // The trimmed text starts at the cap height: the icon centers on it.
+        className={`-mt-0.75 size-4 shrink-0 ${
           framed && variant !== "warning"
             ? "opacity-90"
             : plainIconClass[variant]
@@ -102,13 +103,15 @@ export function InlineAlert({
             framed ? "items-center" : "items-start"
           }`}
         >
-          <div className="min-w-0 flex-1 basis-64 space-y-2">{text}</div>
+          <div className="min-w-0 flex-1 basis-64 space-y-2 trim-cap">
+            {text}
+          </div>
           {actions ? (
             <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
           ) : null}
         </div>
       ) : (
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="min-w-0 flex-1 space-y-2 trim-cap">
           {text}
           {actions ? (
             <div className="flex flex-wrap gap-2 pt-0.5">{actions}</div>

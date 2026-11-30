@@ -60,7 +60,7 @@ export function OAuthConsent({
   const allowedScopes = allowWrite ? scopes : fixedScopes
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
-      <section className="space-y-6 rounded-md border border-border bg-card/80 p-6">
+      <section className="space-y-6 rounded-md border border-border bg-card/80 p-6 trim-cap-start">
         <div className="space-y-2">
           <h1 className="text-xl font-medium">Authorize client</h1>
           <p className="text-sm text-muted-foreground">

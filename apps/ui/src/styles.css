@@ -431,6 +431,36 @@
   margin-block: calc(-1 * (var(--control-border) + var(--control-py)));
 }
 
+/*
+ * Cap trim: the text box of a padded block (a card, a dialog, an alert, a
+ * tooltip) starts at the cap height of its first line and stops at the
+ * baseline of its last line. The half-leading and the descent then do not add
+ * to the padding, so the text has optically equal space on all four sides
+ * when the block and the inline padding are equal (`p-4`, not `px-4 py-3`).
+ *
+ * The trim goes down through block children to the first and the last line.
+ * A flex or a grid container stops it. Thus put the class on the block that
+ * holds the text next to the padded edge, not on a flex box around it.
+ * `trim-cap-start` trims only the top. Use it on a block that ends with
+ * actions (a dialog, a form card): a line that holds an inline button ends at
+ * the text baseline, so the button would go into the bottom padding.
+ * `trim-cap-end` trims only the bottom. Do not use the trim on an element that
+ * clips (`truncate`, `overflow-hidden`): the ink of the first and the last
+ * line goes out of the trimmed box. A `control` has its own optical padding.
+ * A browser without `text-box` shows the full line box.
+ */
+@utility trim-cap {
+  text-box: trim-both cap alphabetic;
+}
+
+@utility trim-cap-start {
+  text-box: trim-start cap alphabetic;
+}
+
+@utility trim-cap-end {
+  text-box: trim-end cap alphabetic;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
