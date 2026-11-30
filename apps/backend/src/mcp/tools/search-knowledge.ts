@@ -159,7 +159,7 @@ function noRelevantMatch(input: {
   incomplete: boolean
   skipped: readonly Skipped[]
   /** True when the call sends pathPrefix. */
-  pathPrefix: boolean
+  hasPathPrefix: boolean
 }): string | undefined {
   const cutoff = 0.35
   if (input.partial) return undefined
@@ -188,7 +188,7 @@ function noRelevantMatch(input: {
     : undefined
   const top = input.hits[0]?.score
   // An agent often sends a folder of a linked repository as pathPrefix.
-  const pathAdvice = input.pathPrefix
+  const pathAdvice = input.hasPathPrefix
     ? " pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository."
     : ""
   if (top === undefined)
@@ -378,7 +378,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ),
               incomplete: skipped.length > 0 || notices.length > 0,
               skipped,
-              pathPrefix: input.pathPrefix !== undefined,
+              hasPathPrefix: input.pathPrefix !== undefined,
             })
           : undefined,
       offset,

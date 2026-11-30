@@ -615,18 +615,17 @@ function capped<T>(
 
 /**
  * One linked repository, ready to read from its published checkout. Exclusion
- * is checked before any codesearch request. With a Workspace, the repository
- * must be one that this Workspace links; without one, any repository that a
- * Workspace of the org links.
+ * is checked before any codesearch request. The repository must be one that
+ * the Workspace links.
  */
 export async function requireLinkedRepository(
   org: CallOrg,
-  workspace: CallWorkspace | undefined,
+  workspace: CallWorkspace,
   repository: string,
   excludeRepositories: readonly string[],
 ): Promise<CodeRepository> {
   const scope = await resolveCodeScope(org, {
-    workspaceId: workspace?.id,
+    workspaceId: workspace.id,
     repositories: [repository],
     excludeRepositories,
   })
