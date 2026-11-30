@@ -7,7 +7,11 @@ import questionsFile from "./questions.json" with { type: "json" }
 export type CheckStatus = "pass" | "fail" | "needs_person" | "warn" | "skip"
 
 export interface CheckFix {
-  /** A command that the agent can run. */
+  /**
+   * The command of the fix. The agent can run it, except for a
+   * `needs_person` fix: the user runs that command in a terminal of their
+   * own, because it can ask for a key (for example `aws configure`).
+   */
   command?: string
   url?: string
   /** The text that the agent can give to the user. */
