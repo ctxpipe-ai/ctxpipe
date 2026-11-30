@@ -19,7 +19,7 @@ export class IngressConstruct extends Construct {
       port: 443,
       protocol: elbv2.ApplicationProtocol.HTTPS,
       sslPolicy: elbv2.SslPolicy.RECOMMENDED_TLS,
-      open: true,
+      open: props.networking.listenersOpen,
       certificates: [props.customDomain.certificate],
     })
     httpsListener.addTargets("BackendHttpsTarget", {
@@ -45,28 +45,27 @@ export class IngressConstruct extends Construct {
       }),
     })
 
+    this.resources = { appUrl: `https://${props.customDomain.domainName}` }
+    // External DNS: the output `DnsRecords` gives the domain record.
+    const zone = props.customDomain.hostedZone
+    if (!zone) return
+
     // Trailing dot makes the record name an FQDN so CDK does not append
-    // `zone.zoneName` to it. This lets callers import the hosted zone with
-    // only its ID (e.g. `HostedZone.fromHostedZoneId(...)`), where
-    // `zoneName` is an unresolved token.
+    // `zone.zoneName` to it.
     const fqdnRecordName = `${props.customDomain.domainName}.`
     new route53.ARecord(this, "AlbAliasA", {
-      zone: props.customDomain.hostedZone,
+      zone,
       recordName: fqdnRecordName,
       target: route53.RecordTarget.fromAlias(
         new route53Targets.LoadBalancerTarget(props.networking.alb),
       ),
     })
     new route53.AaaaRecord(this, "AlbAliasAaaa", {
-      zone: props.customDomain.hostedZone,
+      zone,
       recordName: fqdnRecordName,
       target: route53.RecordTarget.fromAlias(
         new route53Targets.LoadBalancerTarget(props.networking.alb),
       ),
     })
-
-    this.resources = {
-      appUrl: `https://${props.customDomain.domainName}`,
-    }
   }
 }

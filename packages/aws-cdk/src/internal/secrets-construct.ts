@@ -1,8 +1,7 @@
 import * as cdk from "aws-cdk-lib"
 import * as ecs from "aws-cdk-lib/aws-ecs"
-import * as iam from "aws-cdk-lib/aws-iam"
 import * as lambda from "aws-cdk-lib/aws-lambda"
-import type * as route53 from "aws-cdk-lib/aws-route53"
+import * as route53 from "aws-cdk-lib/aws-route53"
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import * as ses from "aws-cdk-lib/aws-ses"
 import * as cr from "aws-cdk-lib/custom-resources"
@@ -10,6 +9,7 @@ import { Construct } from "constructs"
 
 import type {
   ClickHouseUser,
+  CtxPipeDnsRecord,
   SecretsConstructProps,
   SecretsResources,
 } from "./contracts"
@@ -262,95 +262,31 @@ export class SecretsConstruct extends Construct {
         })
       : undefined
 
+    // The SES domain identity. With the zone apex, the identity writes its
+    // DKIM records in the zone (the logical ids of 3.x stay). In a subdomain
+    // of the zone, the stack writes them; else `DnsRecords` gives them.
+    const { domain, hostedZone } = props.email
     const sesIdentity = new ses.EmailIdentity(this, "SesIdentity", {
-      // The hosted zone passed to CtxPipe is expected to be public.
-      identity: ses.Identity.publicHostedZone(
-        props.hostedZone as route53.IPublicHostedZone,
-      ),
+      identity:
+        hostedZone && domain === hostedZone.zoneName
+          ? ses.Identity.publicHostedZone(
+              // The hosted zone passed to CtxPipe is expected to be public.
+              hostedZone as route53.IPublicHostedZone,
+            )
+          : ses.Identity.domain(domain),
     })
-
-    const sesSmtpUser = new iam.User(this, "SesSmtpUser")
-    sesIdentity.grantSendEmail(sesSmtpUser)
-    sesSmtpUser.addToPolicy(
-      new iam.PolicyStatement({
-        actions: ["ses:SendEmail", "ses:SendRawEmail"],
-        resources: ["*"],
-      }),
+    const dkimRecords = sesIdentity.dkimRecords.map(
+      ({ name, value }): CtxPipeDnsRecord => ({ name, type: "CNAME", value }),
     )
-
-    const sesSmtpAccessKey = new iam.CfnAccessKey(this, "SesSmtpAccessKey", {
-      userName: sesSmtpUser.userName,
-    })
-
-    const smtpPasswordFunction = new lambda.Function(
-      this,
-      "SesSmtpPasswordFunction",
-      {
-        runtime: lambda.Runtime.NODEJS_24_X,
-        handler: "index.handler",
-        timeout: cdk.Duration.seconds(15),
-        code: lambda.Code.fromInline(`
-          const crypto = require("crypto");
-          function sign(key, message) {
-            return crypto.createHmac("sha256", key).update(message, "utf8").digest();
-          }
-          function toSmtpPassword(secretAccessKey, region) {
-            const kDate = sign("AWS4" + secretAccessKey, "11111111");
-            const kRegion = sign(kDate, region);
-            const kService = sign(kRegion, "ses");
-            const kSigning = sign(kService, "aws4_request");
-            const kMessage = sign(kSigning, "SendRawEmail");
-            return Buffer.concat([Buffer.from([0x04]), kMessage]).toString("base64");
-          }
-          exports.handler = async (event) => {
-            if (event.RequestType === "Delete") {
-              return { PhysicalResourceId: event.PhysicalResourceId || "ses-smtp-config" };
-            }
-            const accessKeyId = event.ResourceProperties.AccessKeyId;
-            const secretAccessKey = event.ResourceProperties.SecretAccessKey;
-            const region = event.ResourceProperties.Region;
-            const fromAddress = event.ResourceProperties.FromAddress;
-            const normalizedFromAddress = String(fromAddress).replace(/\\.$/, "");
-            const smtpPassword = toSmtpPassword(secretAccessKey, region);
-            const encodedUser = encodeURIComponent(accessKeyId);
-            const encodedPass = encodeURIComponent(smtpPassword);
-            return {
-              PhysicalResourceId: "ses-smtp-config",
-              Data: {
-                SmtpConnectionUrl: "smtps://" + encodedUser + ":" + encodedPass + "@email-smtp." + region + ".amazonaws.com:465",
-                EmailFromAddress: normalizedFromAddress
-              }
-            };
-          };
-        `),
-      },
-    )
-
-    const smtpProvider = new cr.Provider(this, "SesSmtpProvider", {
-      onEventHandler: smtpPasswordFunction,
-    })
-
-    const smtpConfiguration = new cdk.CustomResource(this, "SesSmtpConfig", {
-      serviceToken: smtpProvider.serviceToken,
-      properties: {
-        AccessKeyId: sesSmtpAccessKey.ref,
-        SecretAccessKey: sesSmtpAccessKey.attrSecretAccessKey,
-        Region: cdk.Stack.of(this).region,
-        FromAddress: props.emailFromAddress,
-      },
-    })
-
-    const smtpSecret = new secretsmanager.Secret(this, "SmtpSecret", {
-      secretObjectValue: {
-        SMTP_CONNECTION_URL: cdk.SecretValue.unsafePlainText(
-          smtpConfiguration.getAttString("SmtpConnectionUrl"),
-        ),
-        EMAIL_FROM_ADDRESS: cdk.SecretValue.unsafePlainText(
-          smtpConfiguration.getAttString("EmailFromAddress"),
-        ),
-      },
-    })
-    smtpSecret.node.addDependency(sesIdentity)
+    if (hostedZone && domain !== hostedZone.zoneName)
+      dkimRecords.forEach(
+        ({ name, value }, index) =>
+          new route53.CnameRecord(this, `SesDkimRecord${index + 1}`, {
+            zone: hostedZone,
+            recordName: `${name}.`,
+            domainName: value,
+          }),
+      )
 
     const connectorSecret = props.connectorSecrets
       ? new secretsmanager.Secret(this, "ConnectorSecret", {
@@ -590,7 +526,8 @@ export class SecretsConstruct extends Construct {
       runtimeDatabaseUrlWriter,
       modelProviderSecret,
       decisionModelSecret,
-      smtpSecret,
+      sesIdentity,
+      externalDkimRecords: hostedZone ? [] : dkimRecords,
       connectorSecret,
       connectorEnv,
       clickhouseAdminUrlSecret: clickhouseAdminUrl.secret,

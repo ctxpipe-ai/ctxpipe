@@ -41,7 +41,7 @@ export class KnowledgeStoreConstruct extends Construct {
     props: KnowledgeStoreConstructProps,
   ) {
     super(scope, id)
-    const { vpc, cluster } = props.networking
+    const { vpc, cluster, privateSubnets } = props.networking
 
     const user = (logicalId: string, username: string): ClickHouseUser => ({
       username,
@@ -101,9 +101,7 @@ export class KnowledgeStoreConstruct extends Construct {
     })
 
     // The host and its volume must be in one zone: the first private subnet.
-    const subnet = vpc.selectSubnets({
-      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-    }).subnets[0]
+    const subnet = vpc.selectSubnets(privateSubnets).subnets[0]
     if (!subnet) throw new Error("The knowledge store needs a private subnet")
     // Not on the launch template: a replacement host attaches this volume
     // again, so the data outlives the host.

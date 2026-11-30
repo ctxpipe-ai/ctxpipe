@@ -183,9 +183,9 @@ exports.isComplete = async (event) => {
       properties: {
         ClusterArn: props.networking.cluster.clusterArn,
         TaskDefinitionArn: props.tasks.migrateTask.taskDefinitionArn,
-        SubnetIds: props.networking.vpc.selectSubnets({
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-        }).subnetIds,
+        SubnetIds: props.networking.vpc.selectSubnets(
+          props.networking.privateSubnets,
+        ).subnetIds,
         SecurityGroupIds: [
           props.networking.appSecurityGroup.securityGroupId,
           props.knowledgeStore.clientSecurityGroup.securityGroupId,

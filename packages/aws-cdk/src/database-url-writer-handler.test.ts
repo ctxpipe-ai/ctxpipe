@@ -1,5 +1,6 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
+import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
@@ -24,7 +25,10 @@ function loadWriterHandler(): (event: WriterEvent) => Promise<WriterResult> {
     size: "small",
     customDomain: {
       domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
+      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+        hostedZoneId: "Z0123456789ABCDEF",
+        zoneName: "example.com",
+      }),
     },
     modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
   })

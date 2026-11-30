@@ -1,6 +1,6 @@
 import {
   DEFAULT_SIZE,
-  emailFromAddress,
+  resolveEmail,
   resolveSandboxHost,
   SIZE_PROFILES,
 } from "./ctxpipe"
@@ -16,11 +16,6 @@ import type { CtxPipeProps, CtxPipeSize } from "./types"
 export interface CtxPipeDeploymentTarget {
   /** The AWS Region of the stack, for example `us-east-1`. */
   readonly region: string
-  /**
-   * The name of the public hosted zone of `customDomain.hostedZoneId`, for
-   * example `example.com`. The stack sends its mail from this domain.
-   */
-  readonly hostedZoneName: string
 }
 
 /** One Service Quota that the stack uses, and the amount it needs. */
@@ -78,7 +73,31 @@ export interface CtxPipeDeploymentNeeds {
   readonly cdkBootstrapVersion: number
   /** The Service Quotas that the stack uses. */
   readonly quotas: readonly CtxPipeQuotaNeed[]
-  /** The SES sender of the stack. The stack verifies the domain with DKIM. */
+  /** The network of the stack. */
+  readonly network: {
+    /**
+     * True when the stack makes its own VPC (no `network`): it then needs
+     * the VPC and Elastic IP quotas, and it pays for a NAT gateway.
+     */
+    readonly createsVpc: boolean
+  }
+  /** The DNS of the domain. */
+  readonly dns: {
+    /**
+     * True when the props give a Route 53 hosted zone. Else the DNS is
+     * external, and the stack output `DnsRecords` gives the records.
+     */
+    readonly hostedZone: boolean
+    /**
+     * True when the stack makes the certificate (no `customDomain.certificate`),
+     * validated in the hosted zone.
+     */
+    readonly createsCertificate: boolean
+  }
+  /**
+   * The SES sender of the stack (`email`, else the hosted zone, else the
+   * domain). The stack verifies the domain with DKIM.
+   */
   readonly ses: {
     readonly senderDomain: string
     readonly senderAddress: string
@@ -95,7 +114,10 @@ export interface CtxPipeDeploymentNeeds {
     readonly knowledgeStore: number
     /** 0 when `sandboxHost.enabled` is `false`. */
     readonly sandboxHost: number
-    /** The NAT gateway, the load balancer and the public IPv4 addresses. */
+    /**
+     * The load balancer, its public IPv4 addresses, and the NAT gateway of a
+     * new VPC.
+     */
     readonly network: number
     /** Secrets Manager, EFS and CloudWatch. */
     readonly other: number
@@ -146,6 +168,7 @@ export function deploymentNeeds(
   target: CtxPipeDeploymentTarget,
 ): CtxPipeDeploymentNeeds {
   const size = props.size ?? DEFAULT_SIZE
+  const createsVpc = !props.network
   const profile = SIZE_PROFILES[size]
   const resolved = resolveModelProvider(props.modelProvider, target.region)
   const bedrockRegion =
@@ -223,15 +246,17 @@ export function deploymentNeeds(
           sandboxHost.dockerVolumeSizeGiB,
         )
       : 0,
-    // One NAT gateway ($0.045), the load balancer ($0.0225 and about one
-    // LCU at $0.008), and three public IPv4 addresses ($0.005 each).
-    network: (0.045 + 0.0225 + 0.008 + 3 * 0.005) * 730,
+    // The load balancer ($0.0225 and about one LCU at $0.008) and its two
+    // public IPv4 addresses ($0.005 each). A new VPC adds one NAT gateway
+    // ($0.045) and its address.
+    network:
+      (0.0225 + 0.008 + 2 * 0.005 + (createsVpc ? 0.045 + 0.005 : 0)) * 730,
     other: 15,
   }
   const rounded = Object.fromEntries(
     Object.entries(cost).map(([key, usd]) => [key, Math.round(usd)]),
   ) as Record<keyof typeof cost, number>
-  const senderDomain = target.hostedZoneName.replace(/\.$/, "")
+  const email = resolveEmail(props)
 
   return {
     size,
@@ -254,20 +279,29 @@ export function deploymentNeeds(
         name: "Running On-Demand Standard (A, C, D, H, I, M, R, T, Z) instances",
         need: ec2Types.reduce((sum, type) => sum + instanceType(type).vcpus, 0),
       },
-      {
-        serviceCode: "vpc",
-        quotaCode: "L-F678F1CE",
-        name: "VPCs per Region",
-        need: 1,
-      },
-      {
-        serviceCode: "ec2",
-        quotaCode: "L-0263D0A3",
-        name: "EC2-VPC Elastic IPs",
-        need: profile.network.natGateways,
-      },
+      ...(createsVpc
+        ? [
+            {
+              serviceCode: "vpc",
+              quotaCode: "L-F678F1CE",
+              name: "VPCs per Region",
+              need: 1,
+            },
+            {
+              serviceCode: "ec2",
+              quotaCode: "L-0263D0A3",
+              name: "EC2-VPC Elastic IPs",
+              need: profile.network.natGateways,
+            },
+          ]
+        : []),
     ],
-    ses: { senderDomain, senderAddress: emailFromAddress(senderDomain) },
+    network: { createsVpc },
+    dns: {
+      hostedZone: Boolean(props.customDomain.hostedZone),
+      createsCertificate: !props.customDomain.certificate,
+    },
+    ses: { senderDomain: email.domain, senderAddress: email.fromAddress },
     monthlyCostUsd: {
       total: Object.values(rounded).reduce((sum, usd) => sum + usd, 0),
       ...rounded,

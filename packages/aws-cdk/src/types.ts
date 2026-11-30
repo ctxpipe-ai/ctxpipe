@@ -1,5 +1,7 @@
 import type * as cdk from "aws-cdk-lib"
+import type * as acm from "aws-cdk-lib/aws-certificatemanager"
 import type * as ec2 from "aws-cdk-lib/aws-ec2"
+import type * as route53 from "aws-cdk-lib/aws-route53"
 
 export type CtxPipeSize = "small" | "medium" | "large"
 
@@ -110,14 +112,80 @@ export interface CtxPipeCustomDomainProps {
    */
   readonly domainName: string
   /**
-   * Authoritative public hosted zone ID used for:
-   * - ACM DNS validation records.
-   * - ALB alias A/AAAA records.
-   * - SES domain identity + DKIM records.
+   * A public hosted zone that holds `domainName`. Import it with
+   * `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`: the
+   * construct reads its `zoneName`. With a zone, the stack writes these
+   * records in it:
+   * - the ACM DNS validation record, when you set no `certificate`;
+   * - the ALB alias A and AAAA records;
+   * - the SES DKIM records, when the email domain is in the zone.
    *
-   * This construct resolves hosted-zone details internally.
+   * Omit it when the DNS of the domain is not in Route 53 of the account.
+   * Then set `certificate`. The stack output `DnsRecords` gives the records
+   * for your DNS admin.
    */
-  readonly hostedZoneId: string
+  readonly hostedZone?: route53.IHostedZone
+  /**
+   * An issued ACM certificate in the Region of the stack that covers
+   * `domainName`. Default: a new certificate, validated in `hostedZone`.
+   * Required when you set no `hostedZone`.
+   */
+  readonly certificate?: acm.ICertificate
+}
+
+/** The network of the stack, when you have a VPC. Omit it for a new VPC. */
+export interface CtxPipeNetworkProps {
+  /**
+   * The VPC of the stack. One ctxpipe stack fits in a VPC: the stack makes
+   * the Cloud Map namespace `ctxpipe.local`, and a VPC can have only one
+   * namespace of that name.
+   */
+  readonly vpc: ec2.IVpc
+  /**
+   * The subnets of the load balancer. Default: the public subnets of `vpc`.
+   */
+  readonly publicSubnets?: ec2.SubnetSelection
+  /**
+   * The subnets of the services, the database, EFS, the knowledge store and
+   * the sandbox host. They need a route to the internet (for example a NAT
+   * gateway): the services pull images and call the model provider. Agent
+   * Vault on the sandbox host may dial each address in them. Thus give the
+   * stack subnets of its own, or make sure that the security groups of your
+   * other resources in them do not admit the sandbox host. Default: the
+   * private subnets with egress of `vpc`.
+   */
+  readonly privateSubnets?: ec2.SubnetSelection
+}
+
+/** The SES sender of the stack. */
+export interface CtxPipeEmailProps {
+  /**
+   * The SES domain identity. Default: the name of `customDomain.hostedZone`,
+   * else `customDomain.domainName`. The stack writes its DKIM records in the
+   * hosted zone when the domain is in it, else it gives them in the output
+   * `DnsRecords`.
+   */
+  readonly domain?: string
+  /**
+   * The sender address. It must be in `domain` or in a subdomain of it.
+   * Default: `ctxpipe-noreply@<domain>`.
+   */
+  readonly fromAddress?: string
+}
+
+/** Who can reach the public load balancer. */
+export interface CtxPipeLoadBalancerProps {
+  /**
+   * The IPv4 and IPv6 CIDRs that may connect on ports 80 and 443, for
+   * example the ranges of a proxy in front of the stack. Default: all
+   * (`0.0.0.0/0` and `::/0`).
+   */
+  readonly allowedCidrs?: readonly string[]
+  /**
+   * The security group of the load balancer. You own its ingress rules: the
+   * stack adds none. Do not set it together with `allowedCidrs`.
+   */
+  readonly securityGroup?: ec2.ISecurityGroup
 }
 
 export interface CtxPipeConnectorSecretsProps {
@@ -215,6 +283,12 @@ export interface CtxPipeProps {
   /** The decision model of the knowledge plane (`DECISION_MODEL_*`). */
   readonly decisionModel?: CtxPipeDecisionModelProps
   readonly customDomain: CtxPipeCustomDomainProps
+  /** A VPC that you have. Default: a new VPC. */
+  readonly network?: CtxPipeNetworkProps
+  /** The SES sender. */
+  readonly email?: CtxPipeEmailProps
+  /** Who can reach the load balancer. Default: all addresses. */
+  readonly loadBalancer?: CtxPipeLoadBalancerProps
   readonly connectorSecrets?: CtxPipeConnectorSecretsProps
   /**
    * Optional OpenTelemetry export to the operator's OTLP endpoint.

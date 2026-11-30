@@ -53,7 +53,7 @@ export class SandboxHostConstruct extends Construct {
     props: SandboxHostConstructProps,
   ) {
     super(scope, id)
-    const { vpc, cluster } = props.networking
+    const { vpc, cluster, privateSubnets } = props.networking
 
     const hostSecurityGroup = new ec2.SecurityGroup(this, "HostSecurityGroup", {
       vpc,
@@ -214,7 +214,7 @@ export class SandboxHostConstruct extends Construct {
       "AutoScalingGroup",
       {
         vpc,
-        vpcSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
+        vpcSubnets: privateSubnets,
         launchTemplate,
         minCapacity: 1,
         maxCapacity: 1,
@@ -248,14 +248,15 @@ export class SandboxHostConstruct extends Construct {
         discoveryServiceId: discovery.service.serviceId,
         dockerHostname: discovery.hostname,
         agentVaultMasterSecretArn: agentVaultMasterSecret.secretArn,
-        // The backend tasks' subnets. They are the stack's only private
-        // subnets, so they also hold RDS, the ClickHouse host, EFS,
-        // and the UI and codesearch tasks. Only security groups keep the
+        // The backend tasks' subnets. They are the stack's private subnets,
+        // so they also hold RDS, the ClickHouse host, EFS, the UI and
+        // codesearch tasks, and each other resource of an existing VPC in
+        // them (`network.privateSubnets`). Only security groups keep the
         // proxy out of them: the sandbox host's group must never be in the
         // app security group or in their ingress rules. The host's own ports
         // are rejected below.
         backendSubnetCidrs: vpc
-          .selectSubnets({ subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS })
+          .selectSubnets(privateSubnets)
           .subnets.map((subnet) => subnet.ipv4CidrBlock),
         operatorAllowlist: props.agentVaultNetworkAllowlist ?? [],
       }),

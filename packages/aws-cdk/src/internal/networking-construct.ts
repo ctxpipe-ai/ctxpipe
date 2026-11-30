@@ -1,3 +1,5 @@
+import { isIP } from "node:net"
+
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
@@ -15,27 +17,35 @@ export class NetworkingConstruct extends Construct {
   ) {
     super(scope, id)
 
-    const vpc = new ec2.Vpc(this, "Vpc", {
-      maxAzs: props.maxAzs,
-      natGateways: props.natGateways,
-      // Same-region S3 traffic (the cold parts of the knowledge store, image
-      // layers) skips the NAT gateway and its per-GB charge.
-      gatewayEndpoints: {
-        S3: { service: ec2.GatewayVpcEndpointAwsService.S3 },
-      },
-      subnetConfiguration: [
-        {
-          name: "public",
-          subnetType: ec2.SubnetType.PUBLIC,
-          cidrMask: 24,
+    const vpc =
+      props.network?.vpc ??
+      new ec2.Vpc(this, "Vpc", {
+        maxAzs: props.maxAzs,
+        natGateways: props.natGateways,
+        // Same-region S3 traffic (the cold parts of the knowledge store, image
+        // layers) skips the NAT gateway and its per-GB charge.
+        gatewayEndpoints: {
+          S3: { service: ec2.GatewayVpcEndpointAwsService.S3 },
         },
-        {
-          name: "private",
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-          cidrMask: 24,
-        },
-      ],
-    })
+        subnetConfiguration: [
+          {
+            name: "public",
+            subnetType: ec2.SubnetType.PUBLIC,
+            cidrMask: 24,
+          },
+          {
+            name: "private",
+            subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+            cidrMask: 24,
+          },
+        ],
+      })
+    const publicSubnets = props.network?.publicSubnets ?? {
+      subnetType: ec2.SubnetType.PUBLIC,
+    }
+    const privateSubnets = props.network?.privateSubnets ?? {
+      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+    }
 
     const appSecurityGroup = new ec2.SecurityGroup(this, "AppSecurityGroup", {
       vpc,
@@ -84,27 +94,70 @@ export class NetworkingConstruct extends Construct {
       },
     })
 
+    const { allowedCidrs, securityGroup } = props.loadBalancer ?? {}
+    if (allowedCidrs && securityGroup)
+      throw new Error(
+        "loadBalancer: set allowedCidrs or securityGroup, not both. With securityGroup, add the ingress rules to it yourself.",
+      )
+    const peers = allowedCidrs?.map(loadBalancerPeer)
+    if (peers && !peers.length)
+      throw new Error(
+        "loadBalancer.allowedCidrs is empty; omit it to admit all addresses",
+      )
+
     const alb = new elbv2.ApplicationLoadBalancer(this, "Alb", {
       vpc,
       internetFacing: true,
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PUBLIC,
-      },
+      vpcSubnets: publicSubnets,
+      securityGroup,
     })
+    // Without allowedCidrs and securityGroup, the listeners admit all
+    // addresses (`open`).
+    const listenersOpen = !peers && !securityGroup
+    for (const peer of peers ?? [])
+      for (const port of [80, 443])
+        alb.connections.allowFrom(
+          peer,
+          ec2.Port.tcp(port),
+          `Allow ${port} from ${peer.uniqueId}`,
+        )
 
     const httpListener = alb.addListener("HttpListener", {
       port: 80,
-      open: true,
+      open: listenersOpen,
     })
 
     this.resources = {
       vpc,
+      publicSubnets,
+      privateSubnets,
       appSecurityGroup,
       dbSecurityGroup,
       efsSecurityGroup,
       cluster,
       alb,
       httpListener,
+      listenersOpen,
     }
   }
+}
+
+/**
+ * The peer of one entry of `loadBalancer.allowedCidrs`: an IPv4 or IPv6
+ * CIDR. It throws for another value.
+ */
+function loadBalancerPeer(cidr: string): ec2.IPeer {
+  const [address = "", prefix, ...rest] = cidr.split("/")
+  const family = isIP(address)
+  if (
+    family &&
+    !rest.length &&
+    prefix !== undefined &&
+    /^\d{1,3}$/.test(prefix) &&
+    Number(prefix) <= (family === 4 ? 32 : 128)
+  )
+    return family === 4 ? ec2.Peer.ipv4(cidr) : ec2.Peer.ipv6(cidr)
+  throw new Error(
+    `loadBalancer.allowedCidrs must hold IPv4 or IPv6 CIDRs such as 203.0.113.0/24; got ${JSON.stringify(cidr)}`,
+  )
 }

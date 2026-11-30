@@ -4,16 +4,16 @@ import * as cdk from "aws-cdk-lib"
 import * as acm from "aws-cdk-lib/aws-certificatemanager"
 import type * as cloudwatch from "aws-cdk-lib/aws-cloudwatch"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
-import * as lambda from "aws-cdk-lib/aws-lambda"
-import * as route53 from "aws-cdk-lib/aws-route53"
+import type * as ecs from "aws-cdk-lib/aws-ecs"
+import type * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
 import type * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
-import * as cr from "aws-cdk-lib/custom-resources"
 import { Construct } from "constructs"
 
 import type {
   CtxPipeResolvedDefaults,
   CtxPipeSizeProfile,
   ResolvedCtxPipeCustomDomainProps,
+  ResolvedCtxPipeEmail,
 } from "./internal/contracts"
 import { DataPlaneConstruct } from "./internal/data-plane-construct"
 import { IngressConstruct } from "./internal/ingress-construct"
@@ -173,9 +173,17 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
 
 export class CtxPipe extends Construct {
   public readonly appUrl: string
+  /** The VPC of the stack: `network.vpc`, else the new VPC. */
+  public readonly vpc: ec2.IVpc
+  /**
+   * The public load balancer. Add a WAF web ACL, alarms or listener rules
+   * to it.
+   */
+  public readonly loadBalancer: elbv2.ApplicationLoadBalancer
+  /** The ECS cluster of the services. */
+  public readonly cluster: ecs.ICluster
   public readonly databaseUrlSecret: secretsmanager.ISecret
   public readonly modelProviderSecret?: secretsmanager.ISecret
-  public readonly smtpSecret: secretsmanager.ISecret
   public readonly connectorSecret?: secretsmanager.ISecret
   /**
    * Disk and memory alarms for the chat sandbox host. They have no actions;
@@ -198,14 +206,13 @@ export class CtxPipe extends Construct {
     const sizeProfile = this.resolveSizeProfile(props)
     const sandboxHostProfile = resolveSandboxHost(props, sizeProfile)
     const resolvedCustomDomain = this.resolveCustomDomain(props)
+    const email = resolveEmail(props)
 
-    const defaults = this.resolveDefaults(
-      props,
-      resolvedCustomDomain,
-      sizeProfile,
-    )
+    const defaults = this.resolveDefaults(sizeProfile)
 
     const networking = new NetworkingConstruct(this, "Networking", {
+      network: props.network,
+      loadBalancer: props.loadBalancer,
       maxAzs: sizeProfile.network.maxAzs,
       natGateways: sizeProfile.network.natGateways,
     })
@@ -226,9 +233,8 @@ export class CtxPipe extends Construct {
       databaseName: defaults.databaseName,
       modelProviderApiKey: resolvedModel.consumerApiKey,
       decisionModelApiKey: props.decisionModel?.apiKey,
-      hostedZone: resolvedCustomDomain.hostedZone,
+      email,
       connectorSecrets: props.connectorSecrets,
-      emailFromAddress: defaults.emailFromAddress,
       knowledgeStore: knowledgeStore.resources,
     })
 
@@ -247,6 +253,7 @@ export class CtxPipe extends Construct {
         dataPlane: dataPlane.resources,
         secrets: secrets.resources,
         customDomain: resolvedCustomDomain,
+        email,
         resolvedModel,
         resolvedDecisionModel,
         defaultImageTag: defaults.defaultImageTag,
@@ -284,7 +291,9 @@ export class CtxPipe extends Construct {
 
     this.databaseUrlSecret = secrets.resources.databaseUrlSecret
     this.modelProviderSecret = secrets.resources.modelProviderSecret
-    this.smtpSecret = secrets.resources.smtpSecret
+    this.vpc = networking.resources.vpc
+    this.loadBalancer = networking.resources.alb
+    this.cluster = networking.resources.cluster
     this.connectorSecret = secrets.resources.connectorSecret
     this.appUrl = ingress.resources.appUrl
     this.sandboxHostAlarms = sandboxHost?.resources.alarms ?? []
@@ -295,8 +304,20 @@ export class CtxPipe extends Construct {
       albDnsName: networking.resources.alb.loadBalancerDnsName,
       databaseUrlSecretArn: this.databaseUrlSecret.secretArn,
       modelProviderSecretArn: this.modelProviderSecret?.secretArn,
-      smtpSecretArn: this.smtpSecret.secretArn,
       connectorSecretArn: this.connectorSecret?.secretArn,
+      dnsRecords: [
+        // External DNS: the domain points at the load balancer.
+        ...(resolvedCustomDomain.hostedZone
+          ? []
+          : [
+              {
+                name: resolvedCustomDomain.domainName,
+                type: "CNAME" as const,
+                value: networking.resources.alb.loadBalancerDnsName,
+              },
+            ]),
+        ...secrets.resources.externalDkimRecords,
+      ],
       sandboxHostAutoScalingGroupName:
         sandboxHost?.resources.autoScalingGroup.autoScalingGroupName,
       knowledgeStoreAutoScalingGroupName:
@@ -305,15 +326,12 @@ export class CtxPipe extends Construct {
   }
 
   private resolveDefaults(
-    _props: CtxPipeProps,
-    customDomain: ResolvedCtxPipeCustomDomainProps,
     sizeProfile: CtxPipeSizeProfile,
   ): CtxPipeResolvedDefaults {
     return {
       databaseName: "ctxpipe",
       backupRetentionDays: sizeProfile.backupRetentionDays,
       defaultImageTag: PINNED_SERVICE_IMAGE_TAG,
-      emailFromAddress: emailFromAddress(customDomain.hostedZoneName),
     }
   }
 
@@ -325,118 +343,20 @@ export class CtxPipe extends Construct {
   private resolveCustomDomain(
     props: CtxPipeProps,
   ): ResolvedCtxPipeCustomDomainProps {
-    const hostedZoneName = this.resolveHostedZoneName(
-      props.customDomain.hostedZoneId,
-    )
-    const hostedZone = route53.HostedZone.fromHostedZoneAttributes(
-      this,
-      "CustomDomainHostedZone",
-      {
-        hostedZoneId: this.normalizeHostedZoneId(
-          props.customDomain.hostedZoneId,
-        ),
-        zoneName: hostedZoneName,
-      },
-    )
-
+    const { domainName, hostedZone, certificate } = props.customDomain
+    if (certificate) return { domainName, hostedZone, certificate }
+    if (!hostedZone)
+      throw new Error(
+        `customDomain: set certificate (an issued ACM certificate that covers ${domainName}) or hostedZone. Without a Route 53 zone, the stack cannot validate a new certificate.`,
+      )
     return {
-      ...props.customDomain,
+      domainName,
       hostedZone,
-      hostedZoneName,
       certificate: new acm.Certificate(this, "CustomDomainCertificate", {
-        domainName: props.customDomain.domainName,
+        domainName,
         validation: acm.CertificateValidation.fromDns(hostedZone),
       }),
     }
-  }
-
-  private resolveHostedZoneName(hostedZoneId: string): string {
-    const lookup = new cr.AwsCustomResource(this, "HostedZoneLookup", {
-      onCreate: {
-        service: "Route53",
-        action: "getHostedZone",
-        parameters: {
-          Id: this.toHostedZoneApiId(hostedZoneId),
-        },
-        physicalResourceId: cr.PhysicalResourceId.of(
-          `route53-hosted-zone-${this.normalizeHostedZoneId(hostedZoneId)}`,
-        ),
-      },
-      onUpdate: {
-        service: "Route53",
-        action: "getHostedZone",
-        parameters: {
-          Id: this.toHostedZoneApiId(hostedZoneId),
-        },
-        physicalResourceId: cr.PhysicalResourceId.of(
-          `route53-hosted-zone-${this.normalizeHostedZoneId(hostedZoneId)}`,
-        ),
-      },
-      policy: cr.AwsCustomResourcePolicy.fromSdkCalls({
-        resources: cr.AwsCustomResourcePolicy.ANY_RESOURCE,
-      }),
-      installLatestAwsSdk: false,
-    })
-
-    const normalizeFunction = new lambda.Function(
-      this,
-      "HostedZoneNameNormalizeFunction",
-      {
-        runtime: lambda.Runtime.NODEJS_24_X,
-        handler: "index.handler",
-        timeout: cdk.Duration.seconds(15),
-        code: lambda.Code.fromInline(`
-          exports.handler = async (event) => {
-            const physicalId = event.PhysicalResourceId || "hosted-zone-name-normalized";
-            if (event.RequestType === "Delete") {
-              return { PhysicalResourceId: physicalId };
-            }
-
-            const rawName = String(event.ResourceProperties.HostedZoneName || "");
-            const normalizedName = rawName.replace(/\\.$/, "");
-            return {
-              PhysicalResourceId: physicalId,
-              Data: {
-                HostedZoneName: normalizedName
-              }
-            };
-          };
-        `),
-      },
-    )
-
-    const normalizeProvider = new cr.Provider(
-      this,
-      "HostedZoneNameNormalizeProvider",
-      {
-        onEventHandler: normalizeFunction,
-      },
-    )
-
-    const normalizeResource = new cdk.CustomResource(
-      this,
-      "HostedZoneNameNormalize",
-      {
-        serviceToken: normalizeProvider.serviceToken,
-        properties: {
-          HostedZoneName: lookup.getResponseField("HostedZone.Name"),
-        },
-      },
-    )
-
-    return normalizeResource.getAttString("HostedZoneName")
-  }
-
-  private normalizeHostedZoneId(hostedZoneId: string): string {
-    return hostedZoneId.startsWith("/hostedzone/")
-      ? hostedZoneId.slice("/hostedzone/".length)
-      : hostedZoneId
-  }
-
-  private toHostedZoneApiId(hostedZoneId: string): string {
-    return hostedZoneId.startsWith("/hostedzone/")
-      ? hostedZoneId
-      : `/hostedzone/${hostedZoneId}`
   }
 }
 
@@ -476,9 +396,34 @@ export function resolveSandboxHost(
   return { instanceType, dockerVolumeSizeGiB, agentVaultNetworkAllowlist }
 }
 
-/** The SES sender of the stack: an address in its hosted zone. */
-export function emailFromAddress(hostedZoneName: string): string {
-  return `ctxpipe-noreply@${hostedZoneName.replace(/\.$/, "")}`
+/**
+ * The SES sender of `props`. It throws for a sender address outside the
+ * domain. The construct and `deploymentNeeds` both use it.
+ */
+export function resolveEmail(
+  props: Pick<CtxPipeProps, "customDomain" | "email">,
+): ResolvedCtxPipeEmail {
+  const zone = props.customDomain.hostedZone
+  const zoneName = zone?.zoneName.replace(/\.$/, "")
+  const domain = (
+    props.email?.domain ??
+    zoneName ??
+    props.customDomain.domainName
+  ).replace(/\.$/, "")
+  const fromAddress = props.email?.fromAddress ?? `ctxpipe-noreply@${domain}`
+  if (
+    !cdk.Token.isUnresolved(domain) &&
+    !cdk.Token.isUnresolved(fromAddress) &&
+    !fromAddress.endsWith(`@${domain}`) &&
+    !(fromAddress.includes("@") && fromAddress.endsWith(`.${domain}`))
+  )
+    throw new Error(
+      `email.fromAddress ${JSON.stringify(fromAddress)} is not in the SES domain ${domain}: set email.domain to its domain`,
+    )
+  const inZone =
+    zoneName !== undefined &&
+    (domain === zoneName || domain.endsWith(`.${zoneName}`))
+  return { domain, fromAddress, hostedZone: inZone ? zone : undefined }
 }
 
 /**
