@@ -194,7 +194,7 @@ interface HostedZone {
 }
 
 // The public hosted zone whose name is the longest suffix of the domain.
-async function findHostedZone(
+export async function findHostedZone(
   domain: string,
   profile: string | undefined,
 ): Promise<{ check: CheckResult; found?: HostedZone }> {
