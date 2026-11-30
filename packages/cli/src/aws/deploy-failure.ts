@@ -197,7 +197,7 @@ const causes: { check: string; pattern: RegExp; say: string }[] = [
   {
     check: "decision.key",
     pattern: /Secrets Manager can't find the specified secret/i,
-    say: `The secret of the decision-model key is not there. Set OPENROUTER_API_KEY in your shell. Do not paste the key into this chat. ${doctorFirst}`,
+    say: `The secret of the decision-model key is not there. Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ctxpipe/<stack name>/decision-model-api-key (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run. ${doctorFirst}`,
   },
   {
     check: "quotas.compute",

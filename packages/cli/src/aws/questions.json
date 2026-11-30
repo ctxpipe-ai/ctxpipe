@@ -38,7 +38,7 @@
     {
       "id": "decisionKey",
       "flag": null,
-      "question": "Set your OpenRouter API key in your shell (export OPENROUTER_API_KEY=...) or in AWS Secrets Manager at ctxpipe/<stack name>/decision-model-api-key. Do not paste the key into this chat.",
+      "question": "Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ctxpipe/<stack name>/decision-model-api-key (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.",
       "when": "When the check decision.key does not pass. Never ask for the key in the chat.",
       "default": null
     },

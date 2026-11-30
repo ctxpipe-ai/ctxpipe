@@ -110,8 +110,8 @@ export async function checkCredentials(
         fix: {
           command: signIn,
           say: sso
-            ? "Sign in to AWS with the command, then tell me when you are done."
-            : "Set AWS credentials for the account where ctxpipe goes, then tell me when you are done.",
+            ? "Sign in to AWS with the command in a terminal of your own, then tell me when you are done."
+            : "Set AWS credentials for the account where ctxpipe goes with the command in a terminal of your own, then tell me when you are done. Do not type a key in a command that I run.",
           wait: "minutes",
         },
       },
