@@ -10,6 +10,7 @@ import {
   paginateListHostedZones,
   Route53Client,
 } from "@aws-sdk/client-route-53"
+import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
 
 import {
   type AppSize,
@@ -194,14 +195,15 @@ interface HostedZone {
 }
 
 // The public hosted zone whose name is the longest suffix of the domain.
-async function findHostedZone(
+export async function findHostedZone(
   domain: string,
   profile: string | undefined,
 ): Promise<{ check: CheckResult; found?: HostedZone }> {
-  // Route 53 is a global service; its API is in us-east-1.
+  // Route 53 is a global service; its API is in us-east-1. The credentials
+  // of the profile, as doctor uses them.
   const client = new Route53Client({
     region: "us-east-1",
-    ...(profile ? { profile } : {}),
+    credentials: fromNodeProviderChain({ profile }),
   })
   const zones: HostedZone[] = []
   try {
