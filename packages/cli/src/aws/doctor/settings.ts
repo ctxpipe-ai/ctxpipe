@@ -15,6 +15,8 @@ export interface DoctorFlags {
   region?: string
   profile?: string
   stackName?: string
+  /** The VPC of the user, before init; after init, `network` of ctxpipe.aws.json. */
+  vpcId?: string
 }
 
 /** The app folder of `ctxpipe aws init` and its config. */
@@ -32,6 +34,8 @@ export interface DoctorSettings {
   region: string
   profile?: string
   stackName: string
+  /** The VPC of the user; absent for a new VPC. */
+  vpcId?: string
 }
 
 /**
@@ -56,6 +60,9 @@ export async function resolveSettings(
     )
   const app = findApp(flags.dir)
   const config = app?.config
+  const vpcId = flags.vpcId ?? config?.network?.vpcId
+  if (vpcId !== undefined && !/^vpc-[0-9a-f]+$/.test(vpcId))
+    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
   const profile = flags.profile ?? config?.profile ?? process.env.AWS_PROFILE
   const settings: DoctorSettings = {
     domain: normalizeName(flags.domain ?? config?.domain),
@@ -69,6 +76,7 @@ export async function resolveSettings(
       "us-east-1",
     profile,
     stackName: flags.stackName ?? config?.stackName ?? "Ctxpipe",
+    ...(vpcId ? { vpcId } : {}),
   }
   if (!app || !config) return settings
   // One effective config: the AWS clients and `deploymentNeeds` read the

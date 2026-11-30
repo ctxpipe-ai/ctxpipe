@@ -48,6 +48,13 @@
       "question": "Do you approve the deploy of ctxpipe, at about $<monthly cost> a month?",
       "when": "Always, before ctxpipe aws deploy.",
       "default": null
+    },
+    {
+      "id": "vpc",
+      "flag": "--vpc-id",
+      "question": "Do you want ctxpipe in a VPC that you have (which one), or in a new VPC?",
+      "when": "Only when the region has a VPC other than the default VPC (the check network.vpc names them).",
+      "default": "A new VPC."
     }
   ]
 }

@@ -6,7 +6,13 @@ import type { CheckResult, CommandOutput, Progress } from "../result.js"
 import { checkCredentials, checkNode, checkRegion } from "./checks/account.js"
 import { checkBedrockModels, checkBedrockQuotas } from "./checks/bedrock.js"
 import { checkDecisionKey } from "./checks/decision-key.js"
-import { checkDelegation, checkRecord, checkZone } from "./checks/dns.js"
+import {
+  checkCertificate,
+  checkDelegation,
+  checkRecord,
+  checkZone,
+} from "./checks/dns.js"
+import { checkNetwork, otherVpcs } from "./checks/network.js"
 import { checkComputeQuotas } from "./checks/quotas.js"
 import { checkSesIdentity, checkSesSandbox } from "./checks/ses.js"
 import {
@@ -73,6 +79,8 @@ export async function runDoctor(
           result: resultOfError("dns.zone", error),
         }))
   const { zone } = found
+  // No Route 53 zone of the account holds the domain (ADR-076 decision 7.2).
+  const external = found.result.status === "skip" && signedIn && !!domain
   const loaded = await loadNeeds(settings.app)
   const { needs } = loaded
   const withZone = (
@@ -81,7 +89,14 @@ export async function runDoctor(
   ) =>
     zone && domain
       ? run(id, () => check(zone, domain))
-      : Promise.resolve(skip(id, "Needs dns.zone."))
+      : Promise.resolve(
+          skip(
+            id,
+            external
+              ? "External DNS: no Route 53 zone of this account holds the domain."
+              : "Needs dns.zone.",
+          ),
+        )
   // The checks of the facts of a release need the construct of the app.
   const withNeeds = (
     id: string,
@@ -91,14 +106,42 @@ export async function runDoctor(
       ? run(id, () => check(needs))
       : Promise.resolve({ id, status: loaded.status, detail: loaded.reason })
 
+  const certificate =
+    domain && (external || settings.app?.config.certificateArn)
+      ? run("dns.certificate", () => checkCertificate(context, domain))
+      : Promise.resolve(
+          skip(
+            "dns.certificate",
+            zone
+              ? "The stack makes the certificate and validates it in the Route 53 zone."
+              : "Needs dns.zone.",
+          ),
+        )
+  const { vpcId } = settings
+  const network = vpcId
+    ? run("network.vpc", () => checkNetwork(context, vpcId))
+    : settings.app
+      ? Promise.resolve(skip("network.vpc", "The stack makes a new VPC."))
+      : run("network.vpc", async () => {
+          const others = await otherVpcs(context)
+          return skip(
+            "network.vpc",
+            others.length === 0
+              ? "A new VPC: the region has no VPC other than the default VPC."
+              : `A new VPC, unless the user wants one of the VPCs of the region: ${others.join(", ")}. Ask question 8 of the allowed questions, then give --vpc-id to init for a VPC of the user.`,
+          )
+        })
+
   progress(
-    "Checking the region, DNS, stack, SES, Bedrock, quotas and the decision key",
+    "Checking the region, network, DNS, stack, SES, Bedrock, quotas and the decision key",
   )
   const checks = await Promise.all([
     run("aws.region", () => checkRegion(context)),
+    network,
     found.result,
     withZone("dns.delegation", (z) => checkDelegation(context, z)),
     withZone("dns.record", (z, d) => checkRecord(context, z, d)),
+    certificate,
     withNeeds("cdk.bootstrap", (n) => checkBootstrap(context, n, account)),
     run("stack.state", () => checkStackState(context)),
     withNeeds("ses.identity", (n) =>
