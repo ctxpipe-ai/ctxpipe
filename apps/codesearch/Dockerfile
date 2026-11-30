@@ -96,12 +96,12 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
 FROM maven:3.9.16-eclipse-temurin-17@sha256:1a352420f7aba21f5ad08df31bab55f74c013fb491f1ae8ab1dd7ff9ed698584 AS java-tools
 
 # ── Stage 8: Install application dependencies ────────────────────────────────
-FROM oven/bun:1.4.4-slim@sha256:1846adf22496bd711036aae8be147e57bdebbaea2e5264e3e0b5af1db187d9a4 AS bun-runtime
+FROM oven/bun:1.4.5-slim@sha256:b780593f3e10918cbdaec3d5a08d52224b9198069a65eb47812085c2ec007643 AS bun-runtime
 
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS deps
 WORKDIR /app
 ENV CI=true
-RUN npm install -g pnpm@11.28.13
+RUN npm install -g pnpm@11.29.0
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches
 COPY apps/codesearch/package.json apps/codesearch/package.json
@@ -226,7 +226,7 @@ FROM runtime AS test
 ENV NODE_ENV=development
 # The S3-compatible server of the shard store tests (src/test/s3Server.ts).
 COPY --from=release-tools /test-out/versitygw /usr/local/bin/versitygw
-RUN npm install -g pnpm@11.28.13
+RUN npm install -g pnpm@11.29.0
 WORKDIR /app
 COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* tsconfig.json ./
 COPY patches patches

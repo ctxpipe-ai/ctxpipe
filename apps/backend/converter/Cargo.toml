@@ -12,7 +12,7 @@ description = "Converts one file (PDF, DOCX, PPTX, XLSX, HTML, SVG) to text for 
 # version (ADR-067): a change of any of them starts a full rebuild.
 [dependencies]
 anydoc = "=0.2.5"
-pdf-inspector = "=1.26.1"
+pdf-inspector = "=1.27.0"
 htmd = "=0.6.0"
 resvg = "=0.50.0"
 roxmltree = "=0.21.2"
@@ -21,8 +21,8 @@ serde_json = "=1.0.154"
 # The secret scrubber (`--scrub`). Its rules are in kingfisher-rules, so
 # these versions and Cargo.lock fix the rule set. kingfisher-rules also gives
 # the cache of the compiled rules.
-kingfisher-scanner = "=4.0.0"
-kingfisher-rules = "=3.2.1"
+kingfisher-scanner = "=4.1.0"
+kingfisher-rules = "=3.3.0"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

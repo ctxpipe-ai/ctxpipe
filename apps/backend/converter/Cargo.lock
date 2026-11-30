@@ -2144,9 +2144,9 @@ dependencies = [
 
 [[package]]
 name = "kingfisher-core"
-version = "2.0.0"
+version = "2.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "60bba9b14316b63629a25bd731291a734fb65874732eac5a88f9e9319fe6a07a"
+checksum = "ad047123e61f31a98eada4b37c5dfe062c8a25c2f8da761eaf32e8376bec78d3"
 dependencies = [
  "anyhow",
  "bstr",
@@ -2168,9 +2168,9 @@ dependencies = [
 
 [[package]]
 name = "kingfisher-rules"
-version = "3.2.1"
+version = "3.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4dbdc7f38f3e24d8a574273a9dbfd001f1516ba4a273e8d39f305ec1a85bcce6"
+checksum = "b398a95a42a0342fcf713449b3e858f53f735b0d2e2369811ea63124a4c7e3d9"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -2218,9 +2218,9 @@ dependencies = [
 
 [[package]]
 name = "kingfisher-scanner"
-version = "4.0.0"
+version = "4.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa99b7f754ef707752badb39b8a7924ff39ad398628fbc4096804c4ecc226856"
+checksum = "d2e4fd9d27db0f356f00010e7730c8c0cdf93c78e71a48c3a701076e869e52c9"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2594,9 +2594,9 @@ dependencies = [
 
 [[package]]
 name = "pdf-inspector"
-version = "1.26.1"
+version = "1.27.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "47989859882bb0d67606c4f35daa5de3298ca84a6cd7b00eb842f29d6bb8d2ac"
+checksum = "bcb35370c3afce30effbfa3bd31f498c499794a69694b930294709f20f9d0a34"
 dependencies = [
  "env_logger",
  "include_dir",
