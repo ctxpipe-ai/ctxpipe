@@ -1738,7 +1738,10 @@ async function buildStep(values: Values): Promise<number> {
  * sealed ones too (from their task.toml in the sealed folder).
  */
 async function readBase(file: string, sealed: string) {
-  const manifest = z
+  const raw: unknown = JSON.parse(await readFile(file, "utf8"))
+  // The check only: the manifest keeps the entries as they are, with the
+  // order of their keys.
+  const checked = z
     .object({
       tasks: z.array(
         z.looseObject({
@@ -1749,8 +1752,9 @@ async function readBase(file: string, sealed: string) {
       spentUsd: z.record(z.string(), z.number()),
       dropped: z.record(z.string(), z.number()),
     })
-    .parse(JSON.parse(await readFile(file, "utf8")))
-  const events = new Set(manifest.tasks.flatMap((entry) => entry.events ?? []))
+    .parse(raw)
+  const manifest = raw as typeof checked & { tasks: ManifestEntry[] }
+  const events = new Set(checked.tasks.flatMap((entry) => entry.events ?? []))
   for (const entry of await readdir(sealed, { withFileTypes: true })) {
     if (!entry.isDirectory()) continue
     const toml = await readFile(join(sealed, entry.name, "task.toml"), "utf8")
@@ -1761,11 +1765,7 @@ async function readBase(file: string, sealed: string) {
   const dropped = stepFileSchema.shape.dropped.parse(
     JSON.parse(await readFile(join(sealed, "dropped.json"), "utf8")),
   )
-  return {
-    manifest: manifest as typeof manifest & { tasks: ManifestEntry[] },
-    events,
-    dropped,
-  }
+  return { manifest, events, dropped }
 }
 
 /** Score one answer of a run: grade.py, then the panel for the claims. */

@@ -47,6 +47,25 @@
       "trials": 2,
       "capUsd": 100,
       "aggregateOnly": true
+    },
+    "t5-pilot": {
+      "splits": ["dev"],
+      "tasks": [
+        "zulip-t5-zulip-39865",
+        "zulip-t5-zulip-39961",
+        "zulip-t5-zulip-40108",
+        "zulip-t5-zulip-40400",
+        "zulip-t5-zulip-40697",
+        "zulip-t5-zulip-flutter-2424",
+        "zulip-t5-zulip-flutter-2518",
+        "zulip-t5-zulip-flutter-2527",
+        "zulip-t5-zulip-terminal-1663",
+        "zulip-t5-zulip-terminal-1688"
+      ],
+      "arms": ["b1plus", "ctx"],
+      "models": ["sonnet"],
+      "trials": 2,
+      "capUsd": 15
     }
   },
   "sentinel": { "size": 15, "maxDrift": 0.25 },

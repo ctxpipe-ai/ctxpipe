@@ -1,0 +1,46 @@
+{
+  "task": "zulip-t5-zulip-39865",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/24044",
+      "aliases": ["gh:zulip#24044"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/39847",
+      "aliases": ["gh:zulip#39847"]
+    },
+    {
+      "ref": "https://chat.zulip.org/#narrow/channel/9/near/2476396",
+      "aliases": [
+        "czo:9/2476396",
+        "czo-msg:2476396",
+        "czo-topic:9/📂 limiting code playground language name #24044"
+      ]
+    }
+  ],
+  "claims": [
+    "The original issue 24044 listed three action items: disallow spaces (done), enforce custom language names in all lower case (still unchecked), and disallow special keywords (done).",
+    "The special keywords come from the \"custom\" section of tools/setup/lang.json, which holds latex, math, quote and spoiler. These are reserved and cannot be used as custom playground language names.",
+    "In the chat topic on limiting code playground language names (June 2026), maintainers confirmed that the first and third checkboxes were done and the lowercase one was pending. They found the earlier discussion contradictory: one thread agreed on lowercase standardization, another said it was not required.",
+    "Contributors later said they found no clear decision on whether custom languages must be lowercase. A maintainer asked whether to implement lowercase enforcement or just resolve the topic, so the question was left open.",
+    "Issue 39847 (July 2026) gave a concrete reason to enforce lowercase: the backend Markdown renderer lowercases code fence language tags in data-code-language. A playground saved as Myownlanguage therefore never matches, and playgrounds differing only in case are both accepted."
+  ],
+  "reference": "Issue 24044 tracked three action items: disallowing spaces and disallowing special keywords were done, and enforcing lowercase remained unchecked. The special keywords are the \"custom\" entries in tools/setup/lang.json (latex, math, quote, spoiler). The chat topic (chat/zulip/9/2476396.md) shows that the lowercase decision was unclear: an earlier thread agreed on lowercase standardization while another said it was not required. In July 2026 contributors and a maintainer were still asking whether to implement it or close the topic. Issue 39847 supplied the practical motivation: the Markdown renderer lowercases fence tags, so an uppercase custom language name can never be matched, and case-variant duplicates are accepted. This is why enforcing lowercase (or alternatively normalizing in the backend) was still being weighed.",
+  "calibration": {
+    "gold": "Issue 24044 tracked three action items: disallowing spaces and disallowing special keywords were done, and enforcing lowercase remained unchecked. The special keywords are the \"custom\" entries in tools/setup/lang.json (latex, math, quote, spoiler). The chat topic (chat/zulip/9/2476396.md) shows that the lowercase decision was unclear: an earlier thread agreed on lowercase standardization while another said it was not required. In July 2026 contributors and a maintainer were still asking whether to implement it or close the topic. Issue 39847 supplied the practical motivation: the Markdown renderer lowercases fence tags, so an uppercase custom language name can never be matched, and case-variant duplicates are accepted. This is why enforcing lowercase (or alternatively normalizing in the backend) was still being weighed.\n\n- The original issue 24044 listed three action items: disallow spaces (done), enforce custom language names in all lower case (still unchecked), and disallow special keywords (done).\n- The special keywords come from the \"custom\" section of tools/setup/lang.json, which holds latex, math, quote and spoiler. These are reserved and cannot be used as custom playground language names.\n- In the chat topic on limiting code playground language names (June 2026), maintainers confirmed that the first and third checkboxes were done and the lowercase one was pending. They found the earlier discussion contradictory: one thread agreed on lowercase standardization, another said it was not required.\n- Contributors later said they found no clear decision on whether custom languages must be lowercase. A maintainer asked whether to implement lowercase enforcement or just resolve the topic, so the question was left open.\n- Issue 39847 (July 2026) gave a concrete reason to enforce lowercase: the backend Markdown renderer lowercases code fence language tags in data-code-language. A playground saved as Myownlanguage therefore never matches, and playgrounds differing only in case are both accepted.\n\nSources: https://github.com/zulip/zulip/issues/24044, https://github.com/zulip/zulip/issues/39847, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/tools/setup/lang.json, https://chat.zulip.org/#narrow/channel/9/near/2476396",
+    "dump": "accepted action agreed alternatively another asked asking backend being cannot case-variant checkboxes clear close concrete confirmed contradictory contributors custom data-code-language decision differing disallow disallowing discussion duplicates earlier enforce enforcement enforcing entries fence first found holds implement issue items keywords language languages later latex limiting listed lower lowercase lowercases maintainer maintainers markdown matched matches motivation myownlanguage names never normalizing original pending playground playgrounds practical question quote reason remained renderer required reserved resolve saved section setup shows spaces special spoiler standardization still supplied therefore these third thread three tools topic tracked unchecked unclear uppercase weighed whether which while zulip\n\nhttps://github.com/zulip/zulip/issues/24044\nhttps://github.com/zulip/zulip/issues/39847\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/tools/setup/lang.json\nhttps://chat.zulip.org/#narrow/channel/9/near/2476396\nhttps://github.com/zulip/zulip/issues/39847\nhttps://github.com/zulip/zulip/pull/38094\nhttps://github.com/zulip/zulip/pull/39728\nhttps://chat.zulip.org/#narrow/channel/9/near/2476396\nhttps://github.com/zulip/zulip/pull/37189"
+  }
+}
