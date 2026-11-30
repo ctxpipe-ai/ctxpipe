@@ -106,6 +106,7 @@ fn run(options: &Options) -> Result<()> {
     }
     .write_to_writer(&mut output)?;
 
+    indexer::collect_prototype_members(&mut checker, &mut state, project.files());
     let mut documents = 0;
     let mut occurrences = 0;
     for &file in project.files() {

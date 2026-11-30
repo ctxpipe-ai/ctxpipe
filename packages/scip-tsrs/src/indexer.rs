@@ -105,6 +105,28 @@ impl<'a> FileIndexer<'a> {
         }
     }
 
+    /// Adds the prototype members that the prototype writes of this file
+    /// declare to `ProjectState`, so that a read before its write also gets
+    /// its reference (`visit_undeclared_prototype_member`).
+    fn collect_prototype_members(&mut self, node: P<Node>) {
+        if node.node_flags().contains(NodeFlags::Reparsed) {
+            return;
+        }
+        let target = match tsrs::binary_expression(node) {
+            Some((left, Kind::EqualsToken, _)) => Some(left),
+            _ => tsrs::call_expression(node).map(|_| node),
+        };
+        if let Some(target) = target
+            && let Some(assignment) = self.prototype_assignment(target)
+            && let Some(name) = assignment.member_name
+            && let Some(owner) = self.counter_free_symbol(assignment.declaration)
+        {
+            let symbol = owner + &symbol::descriptor(&name, Suffix::Term);
+            self.state.prototype_members.insert(symbol);
+        }
+        node.visit_children(&mut |child| self.collect_prototype_members(child));
+    }
+
     pub fn index(mut self) -> Document {
         let root = self.file.root_node();
         let symbol = self.scip_symbol(root);
@@ -706,7 +728,9 @@ impl<'a> FileIndexer<'a> {
     /// The relationship targets through the base types of the checker
     /// (ADR-077, decision 9): the bases of a class at all depths, and the
     /// members of the same name in the bases of the class or the interface
-    /// of a member. Most of them are also targets of `ancestors`.
+    /// of a member. Most of them are also targets of `ancestors`. A member of
+    /// an object literal with a contextual type is a reference to the
+    /// property of that type, not a definition, so it has no relationships.
     fn checker_base_targets(&mut self, declaration: P<Node>) -> Vec<(P<Node>, bool)> {
         let mut targets = Vec::new();
         match declaration.node_kind() {
@@ -1193,6 +1217,24 @@ impl<'a> FileIndexer<'a> {
                 end_line as i32,
                 end_character as i32,
             ]
+        }
+    }
+}
+
+/// Collects the JavaScript prototype members of all files before the walk.
+/// TypeScript 6 declares them in the binder, so scip-typescript writes a
+/// reference also when the read comes before the write, or in an earlier
+/// file.
+pub fn collect_prototype_members(
+    checker: &mut Checker,
+    state: &mut ProjectState,
+    files: &[P<SourceFile>],
+) {
+    for &file in files {
+        let root = file.root_node();
+        if tsrs::is_in_js_file(root) {
+            FileIndexer::new(checker, state, file, Document::default())
+                .collect_prototype_members(root);
         }
     }
 }

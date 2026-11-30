@@ -1,8 +1,8 @@
-//! The additions of ADR-077, decision 9 that the fixtures of scip-typescript
-//! 0.6.2 do not show: the documentation of a base member, and the
-//! relationships to the bases that only the checker resolves. The test
-//! indexes a small project with the scip-tsrs binary and reads the symbol
-//! information.
+//! The cases that the fixtures of scip-typescript 0.6.2 do not show: the
+//! additions of ADR-077, decision 9 (the documentation of a base member, and
+//! the relationships to the bases that only the checker resolves), and a
+//! JavaScript prototype member that a read uses before its write. The test
+//! indexes a small project with the scip-tsrs binary and reads the index.
 
 use std::fs;
 use std::path::PathBuf;
@@ -49,6 +49,16 @@ export class Mixed extends mixin(Base) {
 }
 "#;
 
+/// A read of a prototype member before the write that declares it.
+const PROTOTYPE_SOURCE: &str = r#"export function Connection() {}
+
+export function read() {
+  return Connection.prototype.version
+}
+
+Connection.prototype.version = 1
+"#;
+
 /// The index of the project, made once for all tests.
 fn index() -> &'static Index {
     static INDEX: OnceLock<Index> = OnceLock::new();
@@ -59,6 +69,7 @@ fn make_index() -> Index {
     let project = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("additions-project");
     fs::create_dir_all(&project).unwrap();
     fs::write(project.join("index.ts"), SOURCE).unwrap();
+    fs::write(project.join("prototype.js"), PROTOTYPE_SOURCE).unwrap();
     fs::write(
         project.join("package.json"),
         r#"{"name": "additions", "version": "1.0.0"}"#,
@@ -66,7 +77,7 @@ fn make_index() -> Index {
     .unwrap();
     fs::write(
         project.join("tsconfig.json"),
-        r#"{"compilerOptions": {"strict": true}, "files": ["index.ts"]}"#,
+        r#"{"compilerOptions": {"strict": true, "allowJs": true}, "files": ["index.ts", "prototype.js"]}"#,
     )
     .unwrap();
     let output = project.join("index.scip");
@@ -157,4 +168,23 @@ fn every_definition_has_a_display_name() {
     let index = index();
     assert_eq!(info(index, "Mixed#run().").display_name, "run");
     assert_eq!(info(index, "").display_name, "index.ts");
+}
+
+#[test]
+fn a_read_before_the_prototype_write_references_the_member() {
+    let index = index();
+    let document = index
+        .documents
+        .iter()
+        .find(|document| document.relative_path == "prototype.js")
+        .unwrap();
+    let member = "scip-typescript npm additions 1.0.0 `prototype.js`/Connection().version.";
+    let roles: Vec<(i32, i32)> = document
+        .occurrences
+        .iter()
+        .filter(|occurrence| occurrence.symbol == member)
+        .map(|occurrence| (occurrence.range[0], occurrence.symbol_roles))
+        .collect();
+    // The read on line 3 and the definition on line 6 (0-based).
+    assert_eq!(roles, [(3, 0), (6, 1)]);
 }
