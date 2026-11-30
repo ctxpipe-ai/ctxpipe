@@ -208,7 +208,8 @@ export async function checkNetwork(
   const read = await readNetwork(aws, vpcId)
   if (!read) return noVpc(vpcId, aws.region)
   // After init, the subnets of the config, as they are now.
-  const configured = context.settings.app?.config.network
+  const fromConfig = context.settings.app?.config.network
+  const configured = fromConfig?.vpcId === vpcId ? fromConfig : undefined
   let subnets: Pick<ReadNetwork, "public" | "private"> = read
   if (configured) {
     const now = (kind: "public" | "private", list: AppSubnet[]) =>
