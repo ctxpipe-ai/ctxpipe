@@ -38,8 +38,9 @@ function Overflow({ fixed }: { fixed: boolean }) {
 
 // The shared alert, with a long URL that runs out of it when `breakUrl` is
 // false. The text of the alert has the cap trim, so its first and last lines
-// go past their boxes on purpose. A flex row stops the trim: with
-// `tightLine`, the line in the row is cut, and the check still finds it.
+// go past their boxes on purpose. The trim does not reach a line in the
+// middle or a line in a flex row: with `tightLine`, these lines are cut, and
+// the check still finds them.
 function Alert({
   breakUrl,
   tightLine,
@@ -55,6 +56,9 @@ function Alert({
           {/* The alert wraps long words (`wrap-anywhere`); `wrap-normal`
               turns that off, so the unbroken URL runs out. */}
           <p className={breakUrl ? "break-all" : "wrap-normal"}>{longUrl}</p>
+          <p className={tightLine ? "h-2.5 leading-2.5" : undefined}>
+            A line in the middle
+          </p>
           <p className="truncate">
             A long line that ends with an ellipsis, on purpose
           </p>
@@ -172,9 +176,10 @@ export const OverflowFound = meta.story({
   play: async ({ canvasElement }) => {
     const problems = await problemsIn(canvasElement)
     // The paragraph with the URL (the alert around it is not named again),
-    // the cut line in the flex row, and the card that its positioned label
-    // runs out of.
+    // the cut lines in the middle and in the flex row, and the card that its
+    // positioned label runs out of.
     await expect(problems.map((problem) => problem.rule)).toEqual([
+      "overflow",
       "overflow",
       "overflow",
       "overflow",
@@ -185,12 +190,14 @@ export const OverflowFound = meta.story({
     await expect(problems[0].detail).toMatch(
       /^text runs [\d.]+ px past the right edge of its [\d.]+ px wide box$/,
     )
-    await expect(problems[1].element).toMatch(/^p "A line in a flex row"/)
-    await expect(problems[1].detail).toMatch(
-      /^text runs [\d.]+ px past the (top|bottom) edge of its 10 px high box$/,
-    )
-    await expect(problems[2].element).toMatch(/^div\[data-slot=card\]/)
-    await expect(problems[2].detail).toMatch(
+    for (const [index, line] of ["in the middle", "in a flex row"].entries()) {
+      await expect(problems[index + 1].element).toMatch(`p "A line ${line}"`)
+      await expect(problems[index + 1].detail).toMatch(
+        /^text runs [\d.]+ px past the (top|bottom) edge of its 10 px high box$/,
+      )
+    }
+    await expect(problems[3].element).toMatch(/^div\[data-slot=card\]/)
+    await expect(problems[3].detail).toMatch(
       /^text of a positioned layer runs [\d.]+ px past the right edge of div/,
     )
   },

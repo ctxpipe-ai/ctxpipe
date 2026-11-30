@@ -107,13 +107,15 @@ function overflowProblems(root: Element): LayoutProblem[] {
     }
     // The line box of a font is taller than its glyphs: a small vertical
     // overflow (`leading-none`) shows no cut. A cap trim (`trim-cap` in
-    // styles.css) cuts the box at the cap height and the baseline, so the
-    // ascent and the descent go into the padding on purpose.
-    const slack = Math.max(
-      1,
-      Number.parseFloat(getComputedStyle(parent).fontSize) /
-        (capTrimmed(parent) ? 2 : 4),
-    )
+    // styles.css) cuts the first line at the cap height and the last line at
+    // the baseline, so there the ascent or the descent goes into the padding
+    // on purpose.
+    const fontSize = Number.parseFloat(getComputedStyle(parent).fontSize)
+    const trimmed = capTrimmedEdges(parent, text)
+    const slack = {
+      top: trimmed.top ? fontSize / 2 : Math.max(1, fontSize / 4),
+      bottom: trimmed.bottom ? fontSize / 2 : Math.max(1, fontSize / 4),
+    }
     const found = boxAroundText(parent, text, slack)
     if (!found || named.has(found.box)) continue
     named.add(found.box)
@@ -127,12 +129,18 @@ function overflowProblems(root: Element): LayoutProblem[] {
 }
 
 /**
- * True when a `text-box-trim` reaches the text: the trim is on the parent of
- * the text, or on a block above it with only block boxes in flow between
- * them. A flex, grid or inline-block box, a float and a positioned box stop
- * the trim, as in the browser.
+ * The edges of the text that a `text-box-trim` cuts: the text is on the
+ * first or the last line of the trimmed block, and the trim reaches it. The
+ * trim is on the parent of the text, or on a block above it with only block
+ * boxes in flow between them. A flex, grid or inline-block box, a float, a
+ * positioned box and a box that clips or scrolls stop the trim, as in the
+ * browser.
  */
-function capTrimmed(element: Element): boolean {
+function capTrimmedEdges(
+  element: Element,
+  text: Edges,
+): { top: boolean; bottom: boolean } {
+  const none = { top: false, bottom: false }
   for (
     let box: Element | null = element;
     box && box !== document.body;
@@ -140,33 +148,47 @@ function capTrimmed(element: Element): boolean {
   ) {
     const style = getComputedStyle(box)
     const trim = style.getPropertyValue("text-box-trim")
-    if (trim && trim !== "none") return true
+    if (trim && trim !== "none") {
+      const outer = box.getBoundingClientRect()
+      const top =
+        outer.top + box.clientTop + Number.parseFloat(style.paddingTop)
+      const bottom =
+        outer.top +
+        box.clientTop +
+        box.clientHeight -
+        Number.parseFloat(style.paddingBottom)
+      return {
+        top: trim !== "trim-end" && text.top < top,
+        bottom: trim !== "trim-start" && text.bottom > bottom,
+      }
+    }
     const inline = style.display === "inline" || style.display === "contents"
     const inFlowBlock =
       (style.display === "block" || style.display === "list-item") &&
       style.float === "none" &&
-      (style.position === "static" || style.position === "relative")
-    if (!inline && !inFlowBlock) return false
+      (style.position === "static" || style.position === "relative") &&
+      style.overflowX === "visible" &&
+      style.overflowY === "visible"
+    if (!inline && !inFlowBlock) return none
     const parent = box.parentElement
-    if (!parent) return false
+    if (!parent) return none
     const around = getComputedStyle(parent).display
-    if (
-      !["block", "list-item", "flow-root", "inline", "contents"].includes(
-        around,
-      )
-    )
-      return false
+    if (!["block", "list-item", "inline", "contents"].includes(around))
+      return none
   }
-  return false
+  return none
 }
 
 type Edges = { left: number; right: number; top: number; bottom: number }
+
+/** The vertical tolerance of each edge, in px. */
+type Slack = { top: number; bottom: number }
 
 /** The innermost box that does not hold the text, with the numbers. */
 function boxAroundText(
   parent: Element,
   text: Edges,
-  slack: number,
+  slack: Slack,
 ): { box: Element; detail: string } | undefined {
   for (
     let box: Element | null = parent;
@@ -281,13 +303,19 @@ function textRects(root: Element): { node: Text; rects: DOMRect[] }[] {
 }
 
 /** The edge of `box` that the text passes most, beyond the tolerance. */
-function outside(text: Edges, box: Edges, slack: number) {
+function outside(text: Edges, box: Edges, slack: Slack) {
   const edges = [
-    { edge: "left", by: box.left - text.left, horizontal: true },
-    { edge: "right", by: text.right - box.right, horizontal: true },
-    { edge: "top", by: box.top - text.top, horizontal: false },
-    { edge: "bottom", by: text.bottom - box.bottom, horizontal: false },
-  ].filter((item) => item.by > (item.horizontal ? 1 : slack))
+    { edge: "left", by: box.left - text.left, tolerance: 1 },
+    { edge: "right", by: text.right - box.right, tolerance: 1 },
+    { edge: "top", by: box.top - text.top, tolerance: slack.top },
+    { edge: "bottom", by: text.bottom - box.bottom, tolerance: slack.bottom },
+  ]
+    .filter((item) => item.by > item.tolerance)
+    .map(({ edge, by }) => ({
+      edge,
+      by,
+      horizontal: edge === "left" || edge === "right",
+    }))
   return edges.sort((a, b) => b.by - a.by)[0]
 }
 

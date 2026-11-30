@@ -89,8 +89,10 @@ export function InlineAlert({
     >
       <Icon
         // In a frame, the trimmed text starts at the cap height, and the icon
-        // centers on it. Without a frame, the line box is not trimmed.
-        className={`${framed ? "-mt-0.75" : "mt-0.5"} size-4 shrink-0 ${
+        // centers on it. Its margin box is then as high as the cap, so a
+        // one-line alert is as high as its text. Without a frame, the line box
+        // is not trimmed.
+        className={`${framed ? "-my-0.75" : "mt-0.5"} size-4 shrink-0 ${
           framed && variant !== "warning"
             ? "opacity-90"
             : plainIconClass[variant]
