@@ -335,21 +335,23 @@ export const SOURCE_TYPES = [
   "docs",
   "issue",
   "open-pr",
+  "closed-pr",
   "chat",
   "other",
 ] as const
 
 /**
  * The source type of a file (`source_type`). It comes from the file alone:
- * its path, its document kind, and the `merged` field of its front matter,
- * which the pull request mirror converter writes. The connector folder
+ * its path, its document kind, and the state of its front matter, which the
+ * pull request mirror converter writes. A pull request that was closed
+ * without a merge is `closed-pr`. The connector folder
  * stays in the path. `get_related` shows the type of each result, and Jev
  * reads it with each candidate. No code ranks by it (ADR-068 decision 4).
  */
 function sourceTypeOf(file: {
   path: string
   kind?: string | null
-  merged?: boolean
+  state?: string | null
 }): (typeof SOURCE_TYPES)[number] {
   const [, folder] = file.path.split("/")
   switch (connectorMirrorRoot(file.path)) {
@@ -363,7 +365,12 @@ function sourceTypeOf(file: {
     case "confluence":
       return "docs"
     case "github":
-      if (folder === "pulls") return file.merged ? "merged-pr" : "open-pr"
+      if (folder === "pulls")
+        return file.state === "merged"
+          ? "merged-pr"
+          : file.state === "closed"
+            ? "closed-pr"
+            : "open-pr"
       return folder === "issues" ? "issue" : "other"
     case "linear":
     case "plain":

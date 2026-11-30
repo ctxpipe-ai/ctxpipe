@@ -64,6 +64,12 @@ const frontMatterSchema = z
     kind: z.string().optional(),
     title: z.string().optional(),
     source: z.string(),
+    state: z
+      .string()
+      .optional()
+      .describe(
+        "The state of the unit in its source. A pull request is open, merged, or closed (closed without a merge).",
+      ),
     ...documentTimesShape,
     claims: z
       .array(
@@ -80,7 +86,7 @@ const frontMatterSchema = z
     moreClaims: z.number().int().optional(),
   })
   .describe(
-    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, times, and claims. Only on the page that starts at the body.",
+    "The front matter of a knowledge unit, as ctxpipe parsed it: kind, title, source, state, times, and claims. Only on the page that starts at the body.",
   )
 type FrontMatter = z.infer<typeof frontMatterSchema>
 
@@ -89,6 +95,7 @@ function frontMatterOf(unit: {
   kind: string | null
   title: string | null
   source: string | null
+  state?: string | null
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
@@ -112,6 +119,9 @@ function frontMatterOf(unit: {
       ? { title: truncateText(unit.title, MAX_FRONT_MATTER_TEXT) }
       : {}),
     source: truncateText(unit.source ?? "authored", MAX_FRONT_MATTER_TEXT),
+    ...(unit.state
+      ? { state: truncateText(unit.state, MAX_FRONT_MATTER_TEXT) }
+      : {}),
     ...documentTimesOutput(unit),
     ...(claims.length ? { claims } : {}),
     ...(unit.claims.length > claims.length
@@ -227,6 +237,7 @@ async function readPlaneUnitFile(
       kind: unit.kind ?? null,
       title: unit.title,
       source: unit.source,
+      state: unit.state,
       ...times,
       claims: unit.claims,
     }),
@@ -468,7 +479,7 @@ export const readFileTool = defineMcpReadTool({
     "Read a knowledge unit or a linked repository file by ref, with a line range.",
     "A unit ref is its path (knowledge/services/api.md) and needs workspace when the org has more than one Workspace. A repository file ref is <handle>:<path> (example/api:src/index.ts); workspace is optional for it.",
     "Use refs from search_knowledge, search_code, find_symbol, get_related, or list_files.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, claims) in frontMatter, not in content. A long file comes in pages: send nextStartLine as startLine for the next page.",
+    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). A long file comes in pages: send nextStartLine as startLine for the next page.",
     "Do not read the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
   org: "required",

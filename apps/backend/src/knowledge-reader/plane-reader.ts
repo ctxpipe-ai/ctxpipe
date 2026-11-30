@@ -187,6 +187,20 @@ function sourceOf({ path }: { path: string }): string {
   return connectorMirrorRoot(path) ?? AUTHORED
 }
 
+/** The state of a pull request from its source type, else undefined. */
+function pullRequestState(sourceType: string): string | undefined {
+  switch (sourceType) {
+    case "open-pr":
+      return "open"
+    case "merged-pr":
+      return "merged"
+    case "closed-pr":
+      return "closed"
+    default:
+      return undefined
+  }
+}
+
 /** The file name of a path without `.md`, as the old graph names a node. */
 function fileName(path: string): string {
   return (path.split("/").pop() ?? path).replace(/\.md$/i, "")
@@ -288,6 +302,7 @@ async function search(
       const chunk = hit.chunks[0]
       const sha = heads.get(hit.workspaceId)?.sha
       if (!chunk || !sha) return []
+      const state = pullRequestState(hit.document.sourceType)
       return [
         {
           order: index,
@@ -300,6 +315,7 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
+          ...(state ? { state } : {}),
           projectionSha: sha,
           startLine: chunk.startLine,
           endLine: chunk.endLine,

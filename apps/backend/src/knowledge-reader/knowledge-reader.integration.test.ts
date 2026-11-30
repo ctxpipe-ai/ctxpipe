@@ -1766,6 +1766,67 @@ describe("the knowledge reader seam", () => {
     ])
   })
 
+  it("on: search_knowledge gives the state of a pull request hit: open, merged, or closed without a merge", async () => {
+    const { workspaceId } = await seedRelatedWorkspace({
+      seed,
+      slug: "pulls",
+      sha: planeSha,
+      units: [],
+    })
+    const observedAt = new Date("2026-11-25T00:00:00Z")
+    const pull = (path: string, sourceType: string) => ({
+      document: {
+        docKey: servingIdForKnowledgePath(workspaceId, path),
+        kind: "PullRequest",
+        title: path,
+        path,
+        sourceType,
+        source: "",
+        summary: "",
+        mime: "",
+        createdAt: null,
+        updatedAt: null,
+        expiresAt: null,
+        observedAt,
+      },
+      chunks: [
+        {
+          ordinal: 0,
+          text: "Checkout owner.",
+          startLine: 1,
+          endLine: 1,
+          embedding: planeVector("Checkout owner."),
+        },
+      ],
+      relations: [],
+    })
+    const writer = createKnowledgeStore(knowledgeUrl)
+    try {
+      await writePlaneDocuments(writer, { orgId: seed.orgId, workspaceId }, [
+        pull("github/pulls/acme/app/1--1.md", "open-pr"),
+        pull("github/pulls/acme/app/2--2.md", "merged-pr"),
+        pull("github/pulls/acme/app/3--3.md", "closed-pr"),
+      ])
+    } finally {
+      await writer.close()
+    }
+    await markReady(workspaceId)
+
+    const content = structured(await searchCall({ workspaces: ["pulls"] }))
+    expect(
+      Object.fromEntries(
+        (content.hits as { ref: string; state?: string }[]).map((hit) => [
+          hit.ref,
+          hit.state,
+        ]),
+      ),
+    ).toEqual({
+      "github/pulls/acme/app/1--1.md": "open",
+      "github/pulls/acme/app/2--2.md": "merged",
+      "github/pulls/acme/app/3--3.md": "closed",
+    })
+  })
+
   it("on: when the time budget ends before the search ends, search_knowledge has no hits and says total_timeout", async () => {
     slowEmbedding = true
     // A text of its own: the plane keeps the vector of a text it embedded.

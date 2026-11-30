@@ -35,6 +35,12 @@ const hitSchema = z.object({
   title: z.string().nullable(),
   kind: z.string().nullable(),
   source: z.string(),
+  state: z
+    .string()
+    .optional()
+    .describe(
+      "The state of a pull request: open, merged, or closed (closed without a merge).",
+    ),
   ...documentTimesShape,
   snippet: z.string(),
   startLine: z.number().int(),
@@ -100,6 +106,7 @@ export function searchKnowledgePage(input: {
       title: hit.title,
       kind: hit.kind,
       source: hit.source,
+      ...(hit.state ? { state: hit.state } : {}),
       ...documentTimesOutput(hit),
       snippet: truncateText(hit.text, 600),
       startLine: hit.startLine,

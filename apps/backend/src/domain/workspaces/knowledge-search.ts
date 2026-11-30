@@ -57,6 +57,11 @@ export type KnowledgeHit = {
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
+  /**
+   * The state of a pull request: `open`, `merged`, or `closed` (closed
+   * without a merge). Only the knowledge plane gives it.
+   */
+  state?: string
   /** The SHA of the Workspace's active projection, which holds the unit. */
   projectionSha: string
   /** 1-based file lines of the chunk, inclusive. */

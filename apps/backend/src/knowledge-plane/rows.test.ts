@@ -614,7 +614,7 @@ describe("knowledgeRows", () => {
     [
       "github/pulls/acme/app/14.md",
       "---\nstate: closed\nmerged: false\n---\nBody.\n",
-      "open-pr",
+      "closed-pr",
     ],
     ["knowledge/payments/api.md", "The API.\n", "docs"],
     ["notion/pages/roadmap.md", "Roadmap.\n", "docs"],
