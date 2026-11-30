@@ -149,6 +149,9 @@ function capTrimmedEdges(
     const style = getComputedStyle(box)
     const trim = style.getPropertyValue("text-box-trim")
     if (trim && trim !== "none") {
+      // A flex or grid container does not trim its own lines.
+      if (!["block", "list-item", "flow-root"].includes(style.display))
+        return none
       const outer = box.getBoundingClientRect()
       const top =
         outer.top + box.clientTop + Number.parseFloat(style.paddingTop)
@@ -305,17 +308,26 @@ function textRects(root: Element): { node: Text; rects: DOMRect[] }[] {
 /** The edge of `box` that the text passes most, beyond the tolerance. */
 function outside(text: Edges, box: Edges, slack: Slack) {
   const edges = [
-    { edge: "left", by: box.left - text.left, tolerance: 1 },
-    { edge: "right", by: text.right - box.right, tolerance: 1 },
-    { edge: "top", by: box.top - text.top, tolerance: slack.top },
-    { edge: "bottom", by: text.bottom - box.bottom, tolerance: slack.bottom },
-  ]
-    .filter((item) => item.by > item.tolerance)
-    .map(({ edge, by }) => ({
-      edge,
-      by,
-      horizontal: edge === "left" || edge === "right",
-    }))
+    { edge: "left", by: box.left - text.left, horizontal: true, tolerance: 1 },
+    {
+      edge: "right",
+      by: text.right - box.right,
+      horizontal: true,
+      tolerance: 1,
+    },
+    {
+      edge: "top",
+      by: box.top - text.top,
+      horizontal: false,
+      tolerance: slack.top,
+    },
+    {
+      edge: "bottom",
+      by: text.bottom - box.bottom,
+      horizontal: false,
+      tolerance: slack.bottom,
+    },
+  ].filter((item) => item.by > item.tolerance)
   return edges.sort((a, b) => b.by - a.by)[0]
 }
 

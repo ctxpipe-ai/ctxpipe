@@ -23,7 +23,7 @@ const longUrl =
 function Overflow({ fixed }: { fixed: boolean }) {
   return (
     <div className="flex flex-col gap-4">
-      <Alert breakUrl={fixed} tightLine={!fixed} />
+      <Alert fixed={fixed} />
       <Card className="h-16 w-72 p-3">
         <p>Repository card</p>
         <span
@@ -36,18 +36,11 @@ function Overflow({ fixed }: { fixed: boolean }) {
   )
 }
 
-// The shared alert, with a long URL that runs out of it when `breakUrl` is
-// false. The text of the alert has the cap trim, so its first and last lines
-// go past their boxes on purpose. The trim does not reach a line in the
-// middle or a line in a flex row: with `tightLine`, these lines are cut, and
-// the check still finds them.
-function Alert({
-  breakUrl,
-  tightLine,
-}: {
-  breakUrl: boolean
-  tightLine: boolean
-}) {
+// The shared alert. The text of the alert has the cap trim, so its first and
+// last lines go past their boxes on purpose. When `fixed` is false, a long URL
+// runs out of the alert, and a line in the middle and a line in a flex row
+// (which the trim does not reach) are cut: the check still finds them.
+function Alert({ fixed }: { fixed: boolean }) {
   return (
     <div className="w-72">
       <InlineAlert variant="error">
@@ -55,8 +48,8 @@ function Alert({
           <p>Could not load the capabilities of</p>
           {/* The alert wraps long words (`wrap-anywhere`); `wrap-normal`
               turns that off, so the unbroken URL runs out. */}
-          <p className={breakUrl ? "break-all" : "wrap-normal"}>{longUrl}</p>
-          <p className={tightLine ? "h-2.5 leading-2.5" : undefined}>
+          <p className={fixed ? "break-all" : "wrap-normal"}>{longUrl}</p>
+          <p className={fixed ? undefined : "h-2.5 leading-2.5"}>
             A line in the middle
           </p>
           <p className="truncate">
@@ -69,7 +62,7 @@ function Alert({
             <p>Line four.</p>
           </div>
           <div className="flex">
-            <p className={tightLine ? "h-2.5 leading-2.5" : undefined}>
+            <p className={fixed ? undefined : "h-2.5 leading-2.5"}>
               A line in a flex row
             </p>
           </div>

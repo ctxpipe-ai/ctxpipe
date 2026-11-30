@@ -500,8 +500,12 @@ export const HydrateFailedWithReadyGraph = meta.story({
     const retry = canvas.getByRole("button", { name: "Try again" })
     await expect(retry).toBeVisible()
     // The card sits below the fold of the pane: show it in the screenshot.
-    // A cap trim takes its height from the font, so wait for the fonts
-    // before the scroll.
+    // The cards above it and the fonts set where it is, so wait until the
+    // cards have loaded and the fonts are ready before the scroll.
+    await canvas.findByRole("button", { name: /add repositories/i })
+    await waitFor(() =>
+      expect(canvasElement.querySelector("[aria-busy=true]")).toBeNull(),
+    )
     await canvasElement.ownerDocument.fonts.ready
     retry.scrollIntoView({ block: "center" })
   },
