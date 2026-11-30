@@ -116,20 +116,22 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 
 - A new static binary in a new Rust crate `packages/checkout-sandbox`. It uses the `landlock` crate (by the Landlock maintainers) and a seccomp BPF filter. Usage: `checkout-sandbox --job-uid <uid> --read <path> … --write <path> … -- <argv>`.
 - The wrapper starts as root. It forks. The child does these steps in this order, and stops with exit code 125 when one fails:
-  1. kill each left-behind process of the job uid (`kill(-1, SIGKILL)` as that uid);
+  1. close each file descriptor above stdin, stdout and stderr (`close_range(3, ~0U)`), so that the job gets no socket or file of the server;
   2. `setgroups([])`, `setgid` and `setuid` to the job uid, and drop all capabilities;
-  3. set `no_new_privs`;
-  4. apply the Landlock ruleset of decision 3;
-  5. load the seccomp filter of decision 5;
-  6. `exec` the command.
-- The parent waits for the child. Then it kills each process that the job uid left, and it returns the exit code of the child.
-- The job uid comes from a fixed pool, one uid for each process slot (`CODESEARCH_INDEXER_CONCURRENCY`). Before the job, the broker gives the checkout and the job folder to the job uid (`chown`).
-- The same wrapper on hosted EC2, on the Fargate self-host and in Compose. No privileged task and no new runtime. The CDK task runs as root (it drops `user: "1000:1000"`), so that the wrapper can change the uid.
+  3. kill each process of the job uid that an earlier crash left (`kill(-1, SIGKILL)`, now as the job uid, so it reaches no other uid);
+  4. set `no_new_privs`;
+  5. apply the Landlock ruleset of decision 3;
+  6. load the seccomp filter of decision 5;
+  7. `exec` the command.
+- The parent waits for the child. Then a helper process changes to the job uid and kills each process that the job left (`kill(-1, SIGKILL)` as the job uid). The parent returns the exit code of the child.
+- **The job uid is exclusive.** Each sandboxed process that runs at the same time has its own uid from a pool: each SCIP job, each `zoekt-index` run and each `ast-grep` request. A request waits when the pool has no free uid, so the pool size is also the cap of concurrent `ast-grep` requests. The broker gives a uid back to the pool only after the reaper ran. Thus the reaper and a signal of a job never reach a process of another scope.
+- **Ownership.** Before the job, the broker gives the checkout and the job folder to the job uid. After the job, it gives them back to root. Both walks use `lchown` and never follow a symlink. At start, codesearch gives each file that a pool uid owns under `/data` back to root (the recovery after a crash). Thus, while a job runs, no file of another scope has its uid, and the job cannot change the mode or the times of such a file.
+- The same wrapper on hosted EC2, on the Fargate self-host and in Compose. No privileged task and no new runtime. The CDK task runs as root (it drops `user: "1000:1000"`), so that the wrapper can change the uid. The EFS access point of the CDK keeps the uids of the client (no fixed POSIX user), so that the file owners stay distinct on EFS.
 
 ### 3. The file grants
 
 - Read and execute: `/usr`, `/lib`, `/bin`, `/opt`, `/etc`, the toolchain homes (`/usr/local/*`), `/proc`, `/sys`, `/dev/null`, `/dev/zero` and `/dev/urandom`.
-- Read and write: the checkout of the job, and its job folder. The job folder holds the temp folder of the job, the output file, and the indexer cache of the repository.
+- Read and write: the checkout of the job, its job folder (`indexer-cache/<orgId>/<repoId>/jobs/<job id>/`: the temp folder and the output file), and the indexer cache of its repository (`indexer-cache/<orgId>/<repoId>/cache/`, decision 6). The broker gives these three paths to the job uid before the job.
 - Nothing else. No `shared.git`, no other checkout, no other path under `/data`, no shard folder, no `/tmp`.
 - A worktree's `.git` file points to `shared.git`, so git fails inside the sandbox. No indexer needs git to index. This also hides a token that an old clone can hold in its remote URL.
 - `/proc` stays readable, because the indexers read `/proc/self` and the system files. The job uid and the Landlock ptrace rule keep the process data of other processes closed: their env, cwd and open files (probed). Their argv stays readable, so decision 7 keeps tenant data out of argv.
@@ -137,8 +139,8 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 ### 4. Which processes run in the sandbox, and the broker rules
 
 - In the sandbox: each SCIP indexer, each `zoekt-index` run, and each `ast-grep` request. One function starts them (`runInCheckoutSandbox`). A test fails when code in `apps/codesearch/src` starts one of them through another path.
-- Outside the sandbox: the Bun server and git. They are the trusted broker. They never run repository code. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
-  - **Git:** each git command gets explicit `GIT_DIR` and `GIT_WORK_TREE` (or `--git-dir` and `--work-tree`). It never finds the repository through the `.git` file of a checkout. It gets an env allow-list in place of the full service env, and a fixed git config that the broker owns.
+- Outside the sandbox: the Bun server and git. They are the trusted broker. This is the one exception to the CTO's rule, and it needs the CTO's acceptance (open question 6). The Bun server serves all organizations, and it holds the database access of all of them, so a sandbox around it per Workspace gives no boundary. The broker never runs repository code and never interprets a config of a repository. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
+  - **Git:** each git command gets explicit `GIT_DIR` and `GIT_WORK_TREE` in its env, never as options in argv (decision 7). It never finds the repository through the `.git` file of a checkout. It gets an env allow-list in place of the full service env, and a fixed git config that the broker owns.
   - **Reads:** each read of a checkout or a job folder uses the contained-path helpers of `paths.ts` (real path inside the scope, `O_NOFOLLOW`, a check of the opened descriptor). This includes the language scan, the TypeScript run setup and the shard reads. An output shard must be a regular file, not a symlink.
   - **Writes:** the TypeScript run setup writes into the checkout only through the same helpers.
 
@@ -152,6 +154,7 @@ The filter of each job refuses these calls:
 | `io_uring_setup`, `io_uring_enter`, `io_uring_register` | always | ENOSYS |
 | `ptrace`, `process_vm_readv`, `process_vm_writev` | always | EPERM |
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
+| System V IPC (`shmget`, `shmat`, `shmctl`, `msgget`, `msgsnd`, `msgrcv`, `msgctl`, `semget`, `semop`, `semtimedop`, `semctl`) and POSIX message queues (`mq_open`, `mq_unlink`) | always: these objects outlive the job, so a later job of another scope could read them | EPERM |
 | `truncate` | always (Landlock below ABI 3 does not control it; `ftruncate` stays allowed) | EPERM |
 | A call of a foreign architecture (i386 or x32 on x86_64) | always | the process is killed |
 
@@ -161,7 +164,7 @@ The filter of each job refuses these calls:
 
 ### 6. No shared state between repository scopes
 
-- The indexer cache moves to `indexer-cache/<orgId>/<repoId>/` (GOPATH, the Go caches, the npm cache, XDG, HOME, `CARGO_TARGET_DIR`). A job writes only the cache of its own repository. The 20 GB limit applies to the full tree; the cleanup removes the least recently used repository folders.
+- The indexer cache moves to `indexer-cache/<orgId>/<repoId>/cache/` (GOPATH, the Go caches, the npm cache, XDG, HOME, `CARGO_TARGET_DIR`). A job writes only the cache of its own repository. The 20 GB limit applies to the full tree; the cleanup removes the least recently used repository folders.
 - `TMPDIR`, `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=…` and the temp settings of the other indexers point to the temp folder of the job. `/tmp` is not granted, because a shared `/tmp` lets a job read the files of another job.
 - On Landlock below ABI 6, a job can connect to an abstract or a path AF_UNIX socket of another job (probed). Thus at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
 
@@ -188,13 +191,15 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
   - read the sibling checkout, a `shared.git`, and the cache of another repository;
   - write another checkout, a `shared.git`, the shards of another repository, the Zoekt shard folder, the cache of another repository, and `/tmp`;
   - read the env and the argv of the server and of a concurrent `git fetch` with a test token and a test URL;
-  - send a signal to the server and to another job;
+  - send a signal to the server, to another job and to a concurrent `ast-grep` of another scope (which must live);
+  - use a socket and a file that the server had open (the wrapper must have closed them);
+  - change the mode or the times of a file of an earlier job of another scope;
   - open a TCP, UDP, IPv6, VSOCK and netlink socket, an i386 `socketcall` on x86_64, and an `io_uring`;
-  - leave a process and an abstract AF_UNIX listener behind for the next job.
+  - leave a process, an abstract AF_UNIX listener, a System V shared memory segment and a message queue behind for the next job of another scope.
 
   A test fails when one of these works. A marker in the job folder is allowed.
 
-- **Broker:** the broker traps of the evidence document: a job writes links and git metadata that point to another scope. A test fails when the broker reads or checks out a file of another scope.
+- **Broker:** the broker traps of the evidence document: a job writes links and git metadata that point to another scope, also a symlink that the ownership walk must not follow. A test fails when the broker reads, checks out or changes the owner of a file of another scope.
 - **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give exit 125, a failed phase and no index. A start with a failed self-test must stop.
 - **Runtimes:** the self-test runs on each start: hosted, the AWS CDK release test (Fargate with EFS) and the Compose smoke.
 - A new indexer, a new indexer version or a new argv cannot merge without these tests.
@@ -208,19 +213,19 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 ### 11. The build plan (sub-issues of CTX-1864, after the CTO accepts)
 
 1. `packages/checkout-sandbox`: the wrapper crate, the reaper, its self-test, a release binary for linux x86_64 and arm64 in the codesearch image.
-2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the job uid pool and the `chown`; the start self-test; exit 125.
+2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the exclusive job uid pool; the `lchown` walks and the recovery at start; the start self-test; exit 125.
 3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv; no overlap of git network commands and SCIP jobs.
 4. codesearch: the indexer cache for each repository, the temp settings of each indexer, the job folder.
 5. The trap tests of decision 9 in the codesearch image lane.
 6. The quality check: the real-indexer tests and the accuracy harnesses of each language, with the sandbox on, on public repositories. The result goes into the PR of item 2.
-7. Runtimes: the CDK codesearch task as root, with a check of the write path on EFS through the access point; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
+7. Runtimes: the CDK codesearch task as root, and an EFS access point that keeps the client uids, with a check of the write path and the owners on EFS; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
 8. ADR-078 amendment: remove the pyrefly symlink check.
 
 ## Consequences
 
 - Cross-Workspace reads through symlinks and config paths stop by construction, for each indexer, also for a way that a new version adds.
 - Repository code in an indexer reaches only its own repository scope. It cannot read the process data of the server or of another job, cannot signal them, and cannot write another checkout, a `shared.git`, a cache or a shard of another repository. It has no network.
-- The cost is less than 1 ms and no memory per job, plus a `chown` of the checkout. The 6 GiB codesearch budget does not change.
+- The cost is less than 1 ms and no memory per job, plus two `lchown` walks of the checkout. The 6 GiB codesearch budget does not change.
 - Disk use grows: each repository has its own Go module and build caches.
 - Java (Gradle, Maven) and .NET lose dependency resolution, and a Gradle wrapper cannot download Gradle. Their index can become partial or empty. Rust and Go lose the symbols of dependencies that are not cached. Gradle can also need a loopback TCP socket, which the filter refuses; the quality check (item 6) measures it.
 - A git network command waits while a SCIP job runs in the same container, and the reverse. This slows two concurrent pipelines.
@@ -244,3 +249,4 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 3. Decision 7: git network commands and SCIP jobs do not overlap, so that no job sees the URL of another organization's clone. Accept the slower concurrent pipelines, or accept that a job can see the URL of a concurrent clone?
 4. A Compose self-host on a kernel without Landlock ABI 2: codesearch does not start (decision 8). Accept, or allow a start with the SCIP, Zoekt and structural search phases off?
 5. The stopgap until the sandbox is live, and a symlink check for all indexers now: the lead's open question.
+6. The broker exception (decision 4): the Bun server and git stay outside the sandbox, with explicit `GIT_DIR`, descriptor-checked reads, no tenant data in argv and no repository code. Accept, or ask for the broker's checkout reads in a sandboxed helper process for each scope (a process start for each file read of the read routes)?
