@@ -22,7 +22,16 @@
     "README.md"
   ],
   "type": "module",
+  "exports": {
+    "./checks": "./src/checks/target.ts"
+  },
   "publishConfig": {
+    "exports": {
+      "./checks": {
+        "types": "./dist/checks/target.d.ts",
+        "default": "./dist/checks/target.js"
+      }
+    },
     "access": "public"
   },
   "scripts": {

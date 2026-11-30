@@ -204,7 +204,7 @@ MCP auth:
   doctor
     .command("mcp")
     .description(
-      "Diagnose a ctxpipe Streamable HTTP endpoint, OAuth discovery, or API-key initialize.",
+      "Check a ctxpipe origin: status, UI, OAuth discovery, MCP challenge, OpenAPI, and an MCP read with CTXPIPE_API_KEY.",
     )
     .requiredOption("--url <url>", "ctxpipe MCP URL, including /mcp")
     .option("--timeout <ms>", "Per-request timeout in milliseconds", "10000")
@@ -212,12 +212,14 @@ MCP auth:
     .addHelpText(
       "after",
       `
-This command diagnoses ctxpipe HTTP routing, TLS/reachability, the unauthenticated
-Bearer challenge, and OAuth discovery. If CTXPIPE_API_KEY is set in this process,
-it sends x-api-key on initialize and expects HTTP 2xx instead of OAuth discovery.
-It does not run browser OAuth, list authenticated tools, call an MCP tool, or
-test STDIO servers. Without CTXPIPE_API_KEY, a successful result means the
-endpoint is ready for OAuth, not that authenticated tools work.
+This command runs the target checks of the origin of --url: /.status, the UI,
+the OAuth protected-resource and authorization-server metadata, the
+unauthenticated Bearer challenge of /mcp, and the OpenAPI spec. If
+CTXPIPE_API_KEY is set in this process, it also reads through MCP with
+x-api-key (tools/list and a list_workspaces call).
+It does not run browser OAuth or test STDIO servers. Without CTXPIPE_API_KEY,
+a successful result means the endpoint is ready for OAuth, not that
+authenticated tools work.
 `,
     )
     .action(async (rawOpts: Record<string, unknown>) => {

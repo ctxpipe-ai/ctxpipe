@@ -327,6 +327,9 @@ importers:
       '@vitest/coverage-v8':
         specifier: ^5.1.0
         version: 5.1.0(jsdom@27.4.0(@noble/hashes@2.4.0)(supports-color@10.2.2))(msw@3.0.7(@types/node@26.6.6)(graphql@17.1.0)(supports-color@10.2.2)(typescript@6.0.3)(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1)))(vite@8.3.8(@types/node@26.6.6)(esbuild@0.28.1)(jiti@2.7.0)(terser@5.46.0)(tsx@4.23.15)(yaml@2.9.1))(vitest@5.1.0)
+      ctxpipe:
+        specifier: workspace:*
+        version: link:../../packages/cli
       drizzle-kit:
         specifier: beta
         version: 1.0.0-beta.22
@@ -752,6 +755,9 @@ importers:
       constructs:
         specifier: ^10.6.0
         version: 10.8.1
+      ctxpipe:
+        specifier: workspace:*
+        version: link:../../packages/cli
     devDependencies:
       '@mswjs/interceptors':
         specifier: ^0.45.12

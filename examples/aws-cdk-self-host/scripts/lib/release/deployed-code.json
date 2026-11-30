@@ -11,6 +11,7 @@
     "tsconfig.json",
     ".dockerignore",
     "scripts/checks/ui-bundled-imports.mjs",
-    "packages/visual-review/package.json"
+    "packages/visual-review/package.json",
+    "packages/cli/package.json"
   ]
 }

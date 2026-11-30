@@ -67,12 +67,21 @@ const definitions = () => [
           // The directories that a typecheck reads, other than its own.
           // The backend and codesearch import the repo-root shared/ directory.
           // Backend contract tests import the codesearch source.
-          backend: ["shared/**", "apps/codesearch/src/**"],
+          backend: [
+            "shared/**",
+            "apps/codesearch/src/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
           codesearch: ["shared/**"],
           // apps/ui/tsconfig.json maps paths into the backend source (the RPC
           // types), and that source imports shared/.
           ui: ["apps/backend/src/**", "shared/**"],
-          "self-host": ["packages/aws-cdk/**"],
+          "self-host": [
+            "packages/aws-cdk/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",
@@ -321,11 +330,11 @@ const definitions = () => [
   // as a test of the CI scripts (plan.mjs).
   ...[
     ...opsPackages().map((directory) => [directory]),
-    // The smoke test of the example runs the backend's validateTarget CLI.
+    // The smoke test of the example runs the target checks of ctxpipe/checks.
     [
       "examples/aws-cdk-self-host",
-      ["apps/backend/src/**", "apps/backend/package.json", "shared/**"],
-      "the backend source that its smoke test runs (validateTarget)",
+      ["packages/cli/src/checks/**", "packages/cli/package.json"],
+      "the target checks that its smoke test runs (ctxpipe/checks)",
     ],
   ].flatMap(([directory, extraInputs = [], extraReason]) => {
     const { name, scripts = {} } = JSON.parse(
