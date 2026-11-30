@@ -38,9 +38,7 @@ function cursorHooks(script: string | null) {
     ],
     // afterFileEdit / postToolUse mint tool dumps (MCP schemas, grep, test edits).
     // Cursor capture is prompt + Stop only; those events are stripped on merge.
-    stop: [
-      { command: capture(script, "cursor", "finalize", "stop") },
-    ],
+    stop: [{ command: capture(script, "cursor", "finalize", "stop") }],
   }
 }
 
