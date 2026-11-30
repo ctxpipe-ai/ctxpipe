@@ -1,6 +1,8 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
+import * as acm from "aws-cdk-lib/aws-certificatemanager"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
+import * as route53 from "aws-cdk-lib/aws-route53"
 import * as cxapi from "aws-cdk-lib/cx-api"
 import { describe, expect, it } from "vitest"
 
@@ -126,9 +128,14 @@ function deployedValue(
   }
 }
 
+// An imported zone holds plain values, so the stacks of the tests can share it.
 const domain = {
   domainName: "app.example.com",
-  hostedZoneId: "Z0123456789ABCDEF",
+  hostedZone: route53.HostedZone.fromHostedZoneAttributes(
+    new cdk.Stack(),
+    "Zone",
+    { hostedZoneId: "Z0123456789ABCDEF", zoneName: "example.com." },
+  ),
 }
 
 describe("deploymentNeeds", () => {
@@ -143,7 +150,6 @@ describe("deploymentNeeds", () => {
       const { template, bootstrapVersions } = synth(props, "us-east-1")
       const needs = deploymentNeeds(props, {
         region: "us-east-1",
-        hostedZoneName: "example.com.",
       })
 
       const environment = backendEnvironment(template)
@@ -183,18 +189,77 @@ describe("deploymentNeeds", () => {
         Object.keys(template.findResources("AWS::EC2::EIP")).length,
       )
 
-      // The template takes the zone name from a lookup at deploy time; the
-      // sender is the fixed local part on that name.
-      expect(JSON.stringify(template.toJSON())).toContain('"ctxpipe-noreply@",')
       expect(needs.ses).toEqual({
         senderDomain: "example.com",
         senderAddress: "ctxpipe-noreply@example.com",
       })
+      expect(environment.EMAIL_FROM_ADDRESS).toBe(needs.ses.senderAddress)
+      expect(needs.network).toEqual({ createsVpc: true })
+      expect(needs.dns).toEqual({ hostedZone: true, createsCertificate: true })
 
       const { total, ...items } = needs.monthlyCostUsd
       expect(total).toBe(Object.values(items).reduce((a, b) => a + b, 0))
     },
   )
+
+  it("matches the synthesized template of a stack in an existing VPC with external DNS", () => {
+    const app = new cdk.App()
+    const stack = new cdk.Stack(app, "TestStack", {
+      env: { account: "123456789012", region: "us-east-1" },
+    })
+    const props: CtxPipeProps = {
+      customDomain: {
+        domainName: "app.example.com",
+        certificate: acm.Certificate.fromCertificateArn(
+          stack,
+          "Certificate",
+          "arn:aws:acm:us-east-1:123456789012:certificate/example",
+        ),
+      },
+      network: {
+        vpc: ec2.Vpc.fromVpcAttributes(stack, "Vpc", {
+          vpcId: "vpc-0123456789abcdef0",
+          availabilityZones: ["us-east-1a", "us-east-1b"],
+          publicSubnetIds: ["subnet-pub-a", "subnet-pub-b"],
+          privateSubnetIds: ["subnet-priv-a", "subnet-priv-b"],
+          privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
+        }),
+      },
+      modelProvider: { kind: "bedrock" },
+    }
+    new CtxPipe(stack, "CtxPipe", props)
+    const template = Template.fromStack(stack)
+    const needs = deploymentNeeds(props, { region: "us-east-1" })
+    const created = deploymentNeeds(
+      { customDomain: domain, modelProvider: { kind: "bedrock" } },
+      { region: "us-east-1" },
+    )
+
+    expect(needs.network).toEqual({ createsVpc: false })
+    expect(needs.dns).toEqual({ hostedZone: false, createsCertificate: false })
+    const codes = needs.quotas.map((quota) => quota.quotaCode)
+    expect(codes).not.toContain("L-F678F1CE")
+    expect(codes).not.toContain("L-0263D0A3")
+    template.resourceCountIs("AWS::EC2::VPC", 0)
+    template.resourceCountIs("AWS::EC2::EIP", 0)
+    template.resourceCountIs("AWS::EC2::NatGateway", 0)
+    // No NAT gateway ($0.045) and its address ($0.005) for 730 hours; each
+    // amount is rounded to a dollar.
+    expect(
+      Math.abs(
+        created.monthlyCostUsd.network -
+          needs.monthlyCostUsd.network -
+          0.05 * 730,
+      ),
+    ).toBeLessThanOrEqual(1)
+    expect(needs.ses).toEqual({
+      senderDomain: "app.example.com",
+      senderAddress: "ctxpipe-noreply@app.example.com",
+    })
+    expect(backendEnvironment(template).EMAIL_FROM_ADDRESS).toBe(
+      needs.ses.senderAddress,
+    )
+  })
 
   it("gives the embedding model of a stack with no Region, in each Region", () => {
     const props: CtxPipeProps = {
@@ -223,8 +288,7 @@ describe("deploymentNeeds", () => {
       "mx-west-9",
     ])
       expect(deployedValue(value, conditions, region)).toBe(
-        deploymentNeeds(props, { region, hostedZoneName: "example.com" }).models
-          .embedding,
+        deploymentNeeds(props, { region }).models.embedding,
       )
   })
 
@@ -240,7 +304,7 @@ describe("deploymentNeeds", () => {
         modelProvider: { kind: "bedrock" },
         decisionModel,
       },
-      { region: "eu-central-1", hostedZoneName: "example.com" },
+      { region: "eu-central-1" },
     )
 
     expect(needs.models.bedrockModelIds).toEqual([
@@ -257,7 +321,7 @@ describe("deploymentNeeds", () => {
         modelProvider: { kind: "bedrock" },
         decisionModel,
       },
-      { region: "ap-southeast-2", hostedZoneName: "example.com" },
+      { region: "ap-southeast-2" },
     )
 
     expect(needs.models.bedrockModelIds).toEqual([
@@ -281,7 +345,7 @@ describe("deploymentNeeds", () => {
           },
         },
       },
-      { region: "us-east-1", hostedZoneName: "example.com" },
+      { region: "us-east-1" },
     )
 
     // No decision model: the plane does not run, so its models are not called.
@@ -297,7 +361,7 @@ describe("deploymentNeeds", () => {
       modelProvider: { kind: "bedrock" },
       sandboxHost: { enabled },
     })
-    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const target = { region: "us-east-1" }
     const on = deploymentNeeds(props(true), target)
     const off = deploymentNeeds(props(false), target)
     const ec2 = (needs: typeof on) =>
@@ -311,7 +375,7 @@ describe("deploymentNeeds", () => {
   })
 
   it("prices the sandbox host that the props set", () => {
-    const target = { region: "us-east-1", hostedZoneName: "example.com" }
+    const target = { region: "us-east-1" }
     const base = deploymentNeeds(
       { customDomain: domain, modelProvider: { kind: "bedrock" } },
       target,
@@ -369,7 +433,7 @@ describe("deploymentNeeds", () => {
           models: { fast: "openai/gpt-6-luna" },
         },
       },
-      { region: "us-east-1", hostedZoneName: "example.com" },
+      { region: "us-east-1" },
     )
 
     expect(needs.models.bedrockModelIds).toEqual([])

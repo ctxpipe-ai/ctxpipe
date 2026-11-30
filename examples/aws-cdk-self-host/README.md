@@ -31,12 +31,13 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
 | `domainName`     | `customDomain.domainName`                                 |
-| `hostedZoneId`   | `customDomain.hostedZoneId`                               |
+| `hostedZoneId`   | the id of `customDomain.hostedZone` (and `customDomain.hostedZoneId` of a version before 4.0.0) |
+| `hostedZoneName` | the name of `customDomain.hostedZone`, for example `example.com` |
 | `modelFast`      | `modelProvider.models.fast` → `MODEL_FAST_NAME`           |
 | `modelMedium`    | `modelProvider.models.medium` → `MODEL_MEDIUM_NAME`       |
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
@@ -69,7 +70,8 @@ Do not commit secrets; pass any local overrides via `-c` only when needed.
 pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c size="small" \
   -c domainName="app.example.com" \
-  -c hostedZoneId="Z0123456789ABCDEF"
+  -c hostedZoneId="Z0123456789ABCDEF" \
+  -c hostedZoneName="example.com"
 ```
 
 To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.

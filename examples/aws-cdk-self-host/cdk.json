@@ -8,6 +8,7 @@
     "stackName": "CtxpipeSelfHostE2E",
     "domainName": "app.example.com",
     "hostedZoneId": "Z0123456789ABCDEF",
+    "hostedZoneName": "example.com",
     "size": "small",
     "modelFast": "openai.gpt-oss-120b-1:0?reasoning.effort=low",
     "modelMedium": "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
