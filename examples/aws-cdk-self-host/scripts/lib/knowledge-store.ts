@@ -22,7 +22,11 @@ import { errorName } from "./aws"
 
 type Options = { dryRun: boolean; log: (message: string) => void }
 
-/** The snapshots in this account of the given volumes. */
+/**
+ * The snapshots in this account of the given volumes. The inventory names
+ * also the volume that a rollback deleted, from the stack events, so its
+ * snapshot is here too.
+ */
 export async function volumeSnapshots(
   ec2: EC2Client,
   volumeIds: string[],

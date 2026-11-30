@@ -497,6 +497,55 @@ const definitions = () => [
         : pnpm("--filter", pkg, "build"),
     ],
   })),
+  // The release test of @ctxpipe/aws-cdk on AWS (CTX-1746): it deploys npm
+  // `latest`, upgrades it to npm `canary`, and proves the product. It costs
+  // AWS and model money, so only its own input selects it (`selectBy` with
+  // `ownInputs`): the changelog changes only in a version PR. Its `inputs`
+  // are only its key: the code that the canary deploys (the construct, the
+  // images, the lockfile) and the harness. So a pass counts only for that
+  // code, and each new canary needs a new run. A host runs it with the
+  // `SELFHOST_*` values and the AWS profile of the example's README, "Release
+  // test", and stores the pass; CI never runs it. The run checks that the
+  // canary is the code of the checkout (`--require-checkout-match`). Each wait
+  // of the run has its own limit, so the run reaches its teardown before the
+  // limit of the check (`timeoutMinutes`).
+  {
+    family: "build",
+    lane: "selfhost-release",
+    file: "packages/aws-cdk/CHANGELOG.md",
+    root: "",
+    timeoutMinutes: 240,
+    ownInputs: ["packages/aws-cdk/CHANGELOG.md"],
+    inputs: [
+      ...shared,
+      // The same list as the checkout match of the run; a folder ends in `/`.
+      ...JSON.parse(
+        readFileSync(
+          join(
+            root,
+            "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
+          ),
+          "utf8",
+        ),
+      ).paths.map((path) => (path.endsWith("/") ? `${path}**` : path)),
+      "examples/aws-cdk-self-host/**",
+    ],
+    selectBy: "inputs",
+    prerequisites: ["bun"],
+    intent:
+      "Catches a release of @ctxpipe/aws-cdk that breaks the upgrade from npm latest or the product after it, on a real AWS stack. Run it only for a version PR; never for any other change.",
+    commands: [
+      pnpm(
+        "--filter",
+        "@ctxpipe/aws-cdk-self-host",
+        "release-test",
+        "--",
+        "--require-checkout-match",
+        "--report",
+        "../../.ci-results/checks/selfhost-release-report.json",
+      ),
+    ],
+  },
 ]
 
 export function listProjects() {
@@ -507,13 +556,15 @@ export function listProjects() {
   // and Linux.
   const portable = ({ family, lane }) =>
     ["typecheck", "lint", "policy"].includes(family) ||
-    (family === "build" && lane.startsWith("package-"))
+    (family === "build" &&
+      (lane.startsWith("package-") || lane === "selfhost-release"))
   // A check has no cache only with its reason (`uncached`): a definition
   // cannot set `cacheable` itself.
   return definitions().map(
     ({
       commands: _commands,
       cacheable: _cacheable,
+      timeoutMinutes: _timeoutMinutes,
       uncached,
       prerequisites,
       runtime,
@@ -539,9 +590,15 @@ export const projectCommands = () =>
   )
 
 // Runs each check's commands in order; the check fails at the first command
-// that fails.
+// that fails, or at its limit (30 minutes, or its `timeoutMinutes`).
 export function runProjects(checks) {
   const commands = projectCommands()
+  const limits = new Map(
+    definitions().map((check) => [
+      `${check.family}:${check.lane}:${check.file}`,
+      (check.timeoutMinutes ?? 30) * 60_000,
+    ]),
+  )
   const records = checks.map(({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
@@ -549,7 +606,7 @@ export function runProjects(checks) {
     for (const [command, ...args] of commands.get(id)) {
       const run = logged(log.path, command, args, {
         cwd: root,
-        timeout: 1_800_000,
+        timeout: limits.get(id),
       })
       if (run.error || run.status !== 0) {
         failure = `${command === process.execPath ? "node" : command} ${args.join(" ")} failed (${run.error?.message ?? run.signal ?? `exit ${run.status}`}); see the log`

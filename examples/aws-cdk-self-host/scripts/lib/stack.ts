@@ -2,6 +2,7 @@ import {
   type CloudFormationClient,
   ListStackResourcesCommand,
   ListStacksCommand,
+  paginateDescribeStackEvents,
 } from "@aws-sdk/client-cloudformation"
 
 /**
@@ -10,7 +11,16 @@ import {
  * days). The teardown deletes only these resources, so it never touches a
  * resource of another stack in the account. A deleted stack keeps the ids of
  * its retained resources (the cold-parts bucket, EFS) and of the resources
- * that left a snapshot (the ClickHouse volume, Aurora, Neptune).
+ * that left a snapshot (the ClickHouse volume, Aurora, Neptune). The events
+ * of a stack also name each resource that a rollback removed from it: a
+ * rollback of an update keeps the retained resources of that update (the
+ * cold-parts bucket, a log group) and the snapshot of its volume, and the
+ * stack no longer lists them. The inventory reads only the events that show
+ * that the stack made or held a resource, and a create that a rollback
+ * canceled. Each delete of the teardown accepts a
+ * resource that is already gone. With `history: false`, the inventory holds
+ * only the resources that the stacks list now, for example to see that an
+ * update replaced or deleted a resource.
  */
 const resourceTypes = {
   efsIds: "AWS::EFS::FileSystem",
@@ -32,6 +42,7 @@ export type StackInventory = { [K in keyof typeof resourceTypes]: string[] } & {
 export async function stackInventory(
   cfn: CloudFormationClient,
   stackName: string,
+  { history = true }: { history?: boolean } = {},
 ): Promise<StackInventory> {
   const stacks: { id: string; live: boolean }[] = []
   let nextToken: string | undefined
@@ -47,10 +58,39 @@ export async function stackInventory(
     nextToken = page.NextToken
   } while (nextToken)
 
+  const heldStatuses = new Set([
+    "CREATE_COMPLETE",
+    "UPDATE_COMPLETE",
+    "IMPORT_COMPLETE",
+  ])
   const ids = new Map<string, Set<string>>()
   const add = (type: string, id: string) =>
     ids.set(type, (ids.get(type) ?? new Set()).add(id))
+  const addResource = (type: string, id: string) => {
+    // Lambda makes the log group of a function outside CloudFormation.
+    if (type === "AWS::Lambda::Function")
+      add(resourceTypes.logGroupNames, `/aws/lambda/${id}`)
+    else add(type, id)
+  }
   for (const stack of stacks) {
+    if (history)
+      for await (const page of paginateDescribeStackEvents(
+        { client: cfn },
+        { StackName: stack.id },
+      ))
+        for (const event of page.StackEvents ?? [])
+          // Only an event that shows that the stack made or held the
+          // resource. A CREATE_FAILED event ("already exists") can name a
+          // resource of another owner, but a create that a rollback
+          // canceled made the resource, and the rollback can keep it.
+          if (
+            event.PhysicalResourceId &&
+            event.ResourceType &&
+            (heldStatuses.has(event.ResourceStatus ?? "") ||
+              (event.ResourceStatus === "CREATE_FAILED" &&
+                event.ResourceStatusReason === "Resource creation cancelled"))
+          )
+            addResource(event.ResourceType, event.PhysicalResourceId)
     let token: string | undefined
     do {
       // A deleted stack is found only by its id, not by its name.
@@ -62,11 +102,7 @@ export async function stackInventory(
       )
       for (const resource of page.StackResourceSummaries ?? []) {
         const id = resource.PhysicalResourceId
-        if (!id || !resource.ResourceType) continue
-        // Lambda makes the log group of a function outside CloudFormation.
-        if (resource.ResourceType === "AWS::Lambda::Function")
-          add(resourceTypes.logGroupNames, `/aws/lambda/${id}`)
-        else add(resource.ResourceType, id)
+        if (id && resource.ResourceType) addResource(resource.ResourceType, id)
       }
       token = page.NextToken
     } while (token)
@@ -77,5 +113,8 @@ export async function stackInventory(
       [...(ids.get(type) ?? [])],
     ]),
   ) as { [K in keyof typeof resourceTypes]: string[] }
-  return { ...inventory, liveStackId: stacks.find((stack) => stack.live)?.id }
+  return {
+    ...inventory,
+    liveStackId: stacks.find((stack) => stack.live)?.id,
+  }
 }

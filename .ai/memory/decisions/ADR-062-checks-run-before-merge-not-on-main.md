@@ -1,6 +1,6 @@
 # ADR-062: Checks run before the merge, not on a push to main
 
-**Status:** Accepted (revised 2026-11-10: a thin nightly run; an incremental trace and a sampled audit) | **Date:** 2026-11-09 | **Tags:** ci, testing, factory
+**Status:** Accepted (revised 2026-11-10: a thin nightly run; an incremental trace and a sampled audit; revised 2026-11-29: a host-only keyed check has no audit) | **Date:** 2026-11-09 | **Tags:** ci, testing, factory
 
 ## Context
 
@@ -44,6 +44,14 @@ The product owner decided this on 2026-11-16. A workflow (PR #679) built the pre
 - Each CI script check has a cache key: no computed `import()` in its closure. A check without a cache, and a check that is not portable, states its reason.
 
 The owner chose plain rules and no cost projection: the critics and a person judge the cost of a stated reason.
+
+### Revision 2026-11-29: a host-only keyed check has no audit
+
+The CTO decided this on 2026-11-29 ([CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746)). The release test of `@ctxpipe/aws-cdk` (`build:selfhost-release:packages/aws-cdk/CHANGELOG.md`) deploys to an AWS account and costs AWS and model money. It has a key, but only an agent host with the values of the test account runs it ([`scripts/checks/README.md`](../../../scripts/checks/README.md)). Thus:
+
+- No job of PR CI and no nightly run runs it, and the sampled audit leaves it out. The merge gate trusts the stored agent pass of its key.
+- The [factory-check skill](../../../.agents/skills/factory-check/SKILL.md) tells the agent to verify the report of the run before the push. The CTO's words: "we can trust the agent that it doesnt store false pass". The factory risk register holds the risk (R-fd0e5672).
+- A new check of this kind (keyed, `selectBy` with `ownInputs`, run only on a host) follows the same rule, and names its host values in its README.
 
 ## Consequences
 

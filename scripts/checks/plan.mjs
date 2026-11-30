@@ -391,14 +391,18 @@ export function withStoreHits(selection, store) {
 // stage. A miss of the merge revision becomes a `carry` hit when:
 // - the head key of its check has a pass of a class that the gate accepts,
 //   also in the PR store, and neither key is quarantined;
-// - main's delta omits the check.
+// - main's delta omits the check;
+// - the check is not a `selectBy` check with `ownInputs` in `manifest` (the
+//   listing of the PR). Only its own inputs select such a check, so main's
+//   delta omits it also when main changed an input of its key (the release
+//   test on AWS: main changed the code that the canary deploys).
 // Without a valid delta whose model steps answered, no pass carries, and the
 // checks run. Returns the selection and the carry record of the plan (the
 // head, or why no pass carries), or no record when the select job made no
 // lookup (main did not move, or the merge revision has no miss).
 export function withCarry(
   selection,
-  { lookup, lookupCause, delta, deltaCause, store, config },
+  { lookup, lookupCause, delta, deltaCause, store, config, manifest },
 ) {
   if (!lookup && !lookupCause) return { selection }
   if (!lookup) return { selection, carry: { cause: lookupCause } }
@@ -423,6 +427,11 @@ export function withCarry(
       .map((check) => check.id)
       .filter((id) => !reached.has(id)),
   )
+  const keyOnly = new Set(
+    (manifest?.checks ?? [])
+      .filter((check) => check.selectBy && check.ownInputs?.length)
+      .map((check) => check.id),
+  )
   const hits = [...(selection.cache.hits ?? [])]
   const misses = []
   for (const miss of selection.cache.misses ?? []) {
@@ -430,6 +439,7 @@ export function withCarry(
     if (
       !cause &&
       pass &&
+      !keyOnly.has(miss.id) &&
       accepted(pass.source, config) &&
       omitted.has(miss.id) &&
       !blocked.has(miss.key) &&
@@ -723,6 +733,7 @@ export function plan({ config, inputs, needs, store }) {
     deltaCause: readText(join(inputs, "main-delta-cause.txt")),
     store,
     config,
+    manifest: readJson(join(inputs, "manifest.json")),
   }))
   if (mode.jobs?.length) selection = withJobChecks(selection, mode.jobs)
   if (changes) {

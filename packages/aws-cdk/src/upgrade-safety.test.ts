@@ -1,3 +1,4 @@
+import { readFileSync } from "node:fs"
 import { isDeepStrictEqual } from "node:util"
 
 import { CtxPipe as ReleasedCtxPipe } from "@ctxpipe/aws-cdk-baseline"
@@ -190,16 +191,13 @@ const CASES: UpgradeCase[] = [
 ]
 
 // Each replacement or deletion that an upgrade from the released construct
-// does in one of the cases, with its reason. The key is the finding, as
-// `replacements` writes it. A reviewer accepts each entry, and the release
-// notes of the next release tell operators about it. Remove the entries when
-// you move the baseline to a new release.
-const EXPECTED_REPLACEMENTS: Record<string, string> = {
-  "CtxPipeDataPlaneNeptuneC72C2089 (AWS::Neptune::DBCluster) is deleted":
-    "4.0.0 removes the old knowledge stack (CTX-1713). Neptune held only a derived graph, ClickHouse holds the knowledge, and the cluster keeps a final snapshot.",
-  "CtxPipeDataPlaneNeptuneInstance43D41827 (AWS::Neptune::DBInstance) is deleted":
-    "4.0.0 removes the old knowledge stack (CTX-1713): the instance of the Neptune cluster goes with it.",
-}
+// does in one of the cases, with its reason (`upgrade-exceptions.json`, which
+// the release test of examples/aws-cdk-self-host reads too).
+const EXPECTED_REPLACEMENTS: Readonly<Record<string, string>> = (
+  JSON.parse(
+    readFileSync(new URL("./upgrade-exceptions.json", import.meta.url), "utf8"),
+  ) as { findings: Record<string, string> }
+).findings
 
 /** The findings of an upgrade that `EXPECTED_REPLACEMENTS` does not hold. */
 const unreviewed = (found: readonly string[]) =>
