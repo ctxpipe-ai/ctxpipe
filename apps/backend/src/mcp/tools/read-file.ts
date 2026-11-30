@@ -14,7 +14,10 @@ import {
 } from "../../domain/workspaces/case-duplicates.js"
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { chunkKnowledgeBody } from "../../domain/workspaces/knowledge-chunks.js"
-import { selectKnowledgeReader } from "../../knowledge-reader/knowledge-reader.js"
+import {
+  type KnowledgeReader,
+  selectKnowledgeReader,
+} from "../../knowledge-reader/knowledge-reader.js"
 import { readPlaneUnit } from "../../knowledge-reader/plane-files.js"
 import type { KnowledgeHead } from "../../models/knowledge-state.js"
 import { activeProjectionSha } from "../../models/workspaces.js"
@@ -313,7 +316,69 @@ const readFileOutputSchema = z.object({
     .nullable()
     .describe("Send as startLine to read on. Null at the end of the range."),
   truncated: z.boolean().describe("A line was cut at the size limit."),
+  mentionedBy: z
+    .array(z.object({ ref: z.string(), title: z.string().nullable() }))
+    .optional()
+    .describe(
+      "Other units that name the id of this unit, such as the issues, pull requests and messages that link to it. Read them for follow-ups and later decisions.",
+    ),
 })
+
+/** Units that `mentionedBy` shows at most. */
+const MAX_MENTIONED_BY = 8
+
+/**
+ * The id of a unit in its file name, or undefined: the name before `--` and
+ * `.md`, when it has a digit (an issue number, or a ticket key such as
+ * ABC-12). A text that names a unit usually names it by this id.
+ */
+function unitIdOf(path: string): string | undefined {
+  const name = path.split("/").at(-1) ?? ""
+  const id = /^([A-Za-z0-9][A-Za-z0-9_-]*?)(?:--[^/]*)?\.md$/i.exec(name)?.[1]
+  return id && /\d/.test(id) ? id : undefined
+}
+
+/**
+ * The other units of the Workspace whose text names the id of the unit at
+ * `path`, in the order of the search. A text grep finds these links; the
+ * unit itself does not list them. Undefined when the file name has no id
+ * or when no other unit names it.
+ */
+async function mentionsOf(
+  reader: KnowledgeReader,
+  org: CallOrg,
+  workspace: CallWorkspace,
+  path: string,
+): Promise<{ ref: string; title: string | null }[] | undefined> {
+  const id = unitIdOf(path)
+  if (!id) return undefined
+  // The id as a whole word: 123 does not match 1234, 1.123 or 123.4.
+  const named = new RegExp(
+    `(^|[^A-Za-z0-9.])${id.replace(/[-_]/g, "[-_]")}($|[^A-Za-z0-9.]|\\.(?!\\d))`,
+    "i",
+  )
+  try {
+    const { hits } = await reader.search({
+      orgId: org.id,
+      workspaceIds: [workspace.id],
+      query: id,
+      limit: 50,
+    })
+    const found = hits
+      .filter((hit) => hit.path !== path && named.test(hit.text))
+      .slice(0, MAX_MENTIONED_BY)
+      .map((hit) => ({ ref: hit.path, title: hit.title }))
+    return found.length > 0 ? found : undefined
+  } catch (error) {
+    // The read gives the file also when this search fails.
+    log.warn({
+      step: "mcp.read_file.mentions_failed",
+      workspaceId: workspace.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return undefined
+  }
+}
 
 type ReadFileInput = z.infer<z.ZodObject<typeof readFileInputShape>>
 type ReadFileOutput = z.infer<typeof readFileOutputSchema>
@@ -357,10 +422,12 @@ export async function readFileByRef(
   let served: z.infer<typeof servedSchema>
   // The main-era knowledge that the plane does not serve (CTX-1715).
   let notices: KnowledgeNotice[] = []
+  let mentions: Promise<{ ref: string; title: string | null }[] | undefined> =
+    Promise.resolve(undefined)
   if (ref.kind === "unit") {
     if (!workspace) throw new Error("A unit ref has a Workspace")
     const workspaceServed = requireServed(workspace)
-    const { planeHeads } = await selectKnowledgeReader(
+    const { reader, planeHeads } = await selectKnowledgeReader(
       org.id,
       [workspace.id],
       input.branch,
@@ -372,6 +439,10 @@ export async function readFileByRef(
       : await readUnit(org, workspace, ref.path)
     text = unit?.text ?? null
     frontMatter = unit?.frontMatter
+    // The mentions come with the page that starts at the body.
+    if (unit && startLine <= unit.lineOffset + 1) {
+      mentions = mentionsOf(reader, org, workspace, ref.path)
+    }
     lineOffset = unit?.lineOffset ?? 0
     served = {
       branch: input.branch ?? workspaceServed.branch,
@@ -448,6 +519,7 @@ export async function readFileByRef(
   // cursor always moves forward.
   const nextLine =
     page.nextOffset === null ? null : page.nextOffset + lineOffset + 1
+  const mentionedBy = await mentions
   return {
     ref: formatRef(ref),
     served,
@@ -458,6 +530,7 @@ export async function readFileByRef(
     totalLines,
     nextStartLine: nextLine !== null && nextLine <= last ? nextLine : null,
     truncated: page.cut,
+    ...(mentionedBy ? { mentionedBy } : {}),
   }
 }
 
