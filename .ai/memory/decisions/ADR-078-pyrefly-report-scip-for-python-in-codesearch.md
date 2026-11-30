@@ -92,7 +92,7 @@ The checkout is untrusted. The checkouts of all organizations are in one cache d
 ### 5. The pin
 
 - `apps/codesearch/release-assets.txt` pins the pyrefly GitHub release archives for linux x86_64 and arm64 (glibc builds) by URL and SHA-256. The codesearch image extracts the binary, as for scip-go. The first pin is 1.5.0.
-- A pyrefly release must be on GitHub for at least 7 days before the pin moves to it. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`. A policy check in PR CI enforces it, as `check-cargo-lock-age.mjs` does for crates: for each release URL of an outside project that a pull request adds to `release-assets.txt`, it reads the `published_at` of the GitHub release and fails when the release is less than 7 days old. The releases of this repository (`codesearch-indexers-*`) are exempt, because the reviewed code of `main` makes them.
+- A pyrefly release must be on GitHub for at least 7 days before the pin moves to it. This is the rule of `minimumReleaseAge` in `pnpm-workspace.yaml`. A policy check in PR CI enforces it, as `check-cargo-lock-age.mjs` does for crates: for each release URL of an outside project that a pull request adds to `release-assets.txt`, it reads the GitHub release and the entry of the pinned asset. It fails when the release (`published_at`) or the asset (`updated_at`) is less than 7 days old, because a release asset can be replaced after the release. It also fails when it cannot find the asset. The releases of this repository (`codesearch-indexers-*`) are exempt, because the reviewed code of `main` makes them.
 - A pin change is one pull request. It must carry a pass of the accuracy harness (decision 6) for the new version.
 
 ### 6. The accuracy harness and the bar for a version bump
