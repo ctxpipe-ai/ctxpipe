@@ -25,9 +25,9 @@ import {
   ADMIN,
   awsHandlers,
   deployedWorld,
-  knowledgeGroup,
   ORIGIN,
   REGION,
+  SANDBOX_OUTPUT,
   type World,
 } from "./fake-aws.js"
 
@@ -171,7 +171,7 @@ describe("ctxpipe aws verify", () => {
     expect(output.nextSteps).toBeUndefined()
   })
 
-  it("gives the SSO sign-in command only for an SSO profile", async () => {
+  it("gives the sign-in command of the profile: SSO login, else aws configure", async () => {
     writeFileSync(
       join(home, ".aws/config"),
       [
@@ -206,15 +206,15 @@ describe("ctxpipe aws verify", () => {
       profile: "keys",
     })
     expect(keys.status).toBe("needs_person")
-    expect(keys.fix?.command).toBeUndefined()
+    expect(keys.fix?.command).toBe("aws configure --profile keys")
   })
 
-  it("fails when there is no stack, and gives the deploy command", async () => {
+  it("fails when there is no stack, and gives the deploy command of the app folder", async () => {
     world.stack = undefined
     const output = await verify()
     expect(output.checks.find((c) => c.id === "stack.status")).toMatchObject({
       status: "fail",
-      fix: { command: "npx ctxpipe@latest aws deploy --yes" },
+      fix: { command: `cd ${appDir} && npx ctxpipe@latest aws deploy --yes` },
     })
     expect(
       output.checks.filter((c) => c.status === "skip").map((c) => c.id),
@@ -239,13 +239,38 @@ describe("ctxpipe aws verify", () => {
     expect(result.fix?.say).toMatch(say)
   })
 
+  it("gives doctor the stack, the region and the profile of the run", async () => {
+    world.stack = {
+      status: "UPDATE_ROLLBACK_COMPLETE",
+      outputs: world.stack?.outputs ?? {},
+    }
+    writeFileSync(
+      join(home, ".aws/credentials"),
+      "[keys]\naws_access_key_id = AKIAKEYS\naws_secret_access_key = x\n",
+    )
+    const result = await check("stack.status", {
+      dir: join(home, "no-app"),
+      stackName: "Other",
+      region: REGION,
+      profile: "keys",
+    })
+    expect(result.fix?.command).toBe(
+      "npx ctxpipe@latest aws doctor --stack-name Other --region us-east-1 --profile keys",
+    )
+  })
+
   it("passes UPDATE_COMPLETE", async () => {
-    world.stack = { ...world.stack!, status: "UPDATE_COMPLETE" }
+    world.stack = {
+      status: "UPDATE_COMPLETE",
+      outputs: world.stack?.outputs ?? {},
+    }
     expect((await check("stack.status")).status).toBe("pass")
   })
 
   it("fails when an ECS service runs fewer tasks than its desired count", async () => {
-    world.services[1] = { ...world.services[1]!, running: 0 }
+    world.services = world.services.map((s, index) =>
+      index === 1 ? { ...s, running: 0 } : s,
+    )
     const result = await check("ecs.services")
     expect(result.status).toBe("fail")
     expect(result.detail).toMatch(/workerService\S* runs 0 of 1 tasks/)
@@ -254,29 +279,76 @@ describe("ctxpipe aws verify", () => {
   })
 
   it("fails while an ECS rollout runs", async () => {
-    world.services[0] = { ...world.services[0]!, deployments: 2 }
+    world.services = world.services.map((s, index) =>
+      index === 0 ? { ...s, deployments: 2 } : s,
+    )
     const result = await check("ecs.services")
     expect(result.status).toBe("fail")
     expect(result.detail).toMatch(/has 2 deployments/)
   })
 
+  it("fails a denied read call, with no next steps", async () => {
+    world.denied = ["ecs:DescribeServices"]
+    const output = await verify()
+    expect(output.checks.find((c) => c.id === "ecs.services")).toMatchObject({
+      status: "fail",
+      detail: expect.stringMatching(/could not run: AccessDeniedException/),
+    })
+    expect(exitCodeOf(output.checks)).toBe(1)
+    expect(output.nextSteps).toBeUndefined()
+  })
+
   it("fails when the knowledge store host is not in service and healthy", async () => {
-    knowledgeGroup(world).instances = [
-      { id: "i-0new", state: "Pending", health: "Healthy" },
+    world.knowledge.instances = [
+      { id: "i-0new", state: "Pending", health: "Healthy", ip: "10.0.2.30" },
     ]
     const result = await check("knowledge.store")
     expect(result.status).toBe("fail")
     expect(result.detail).toContain("i-0new Pending Healthy")
     expect(result.fix?.command).toMatch(/describe-scaling-activities/)
 
-    knowledgeGroup(world).instances = [
-      { id: "i-0new", state: "InService", health: "Unhealthy" },
+    world.knowledge.instances = [
+      {
+        id: "i-0new",
+        state: "InService",
+        health: "Unhealthy",
+        ip: "10.0.2.30",
+      },
     ]
     expect((await check("knowledge.store")).status).toBe("fail")
   })
 
+  it("fails a replacement host that is in service but has not passed its readiness probe", async () => {
+    // The Cloud Map name still has the address of the old host.
+    world.knowledge.instances = [
+      { id: "i-0new", state: "InService", health: "Healthy", ip: "10.0.2.30" },
+    ]
+    const result = await check("knowledge.store")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toMatch(
+      /i-0new is in service, but it has not reported ready: the Cloud Map name has 10\.0\.2\.20, and the instance has i-0new 10\.0\.2\.30/,
+    )
+    expect(result.fix?.wait).toBe("about 10 minutes")
+  })
+
+  it("fails a host that never registered its Cloud Map name", async () => {
+    world.sandbox.registered = undefined
+    const result = await check("sandbox.host")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toContain("the Cloud Map name has no address")
+  })
+
+  it("fails a host that Systems Manager does not know yet", async () => {
+    world.sandbox.instances = [
+      { id: "i-0sandbox", state: "InService", health: "Healthy" },
+    ]
+    const result = await check("sandbox.host")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toContain("no address in Systems Manager yet")
+  })
+
   it("skips the sandbox host when the stack has none", async () => {
-    delete world.stack!.outputs.SandboxHostAutoScalingGroupName
+    delete world.stack?.outputs[SANDBOX_OUTPUT]
     expect((await check("sandbox.host")).status).toBe("skip")
   })
 

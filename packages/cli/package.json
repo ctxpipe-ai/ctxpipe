@@ -53,6 +53,7 @@
     "@aws-sdk/client-route-53": "^3.1175.0",
     "@aws-sdk/client-secrets-manager": "^3.1175.0",
     "@aws-sdk/client-service-quotas": "^3.1175.0",
+    "@aws-sdk/client-servicediscovery": "^3.1175.0",
     "@aws-sdk/client-sesv2": "^3.1175.0",
     "@aws-sdk/client-ssm": "^3.1175.0",
     "@aws-sdk/client-sts": "^3.1175.0",

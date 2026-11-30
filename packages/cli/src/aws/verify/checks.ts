@@ -6,27 +6,30 @@ import {
   AutoScalingClient,
   DescribeAutoScalingGroupsCommand,
 } from "@aws-sdk/client-auto-scaling"
-import {
-  CloudFormationClient,
-  DescribeStacksCommand,
-  type Stack,
-} from "@aws-sdk/client-cloudformation"
+import type { Stack } from "@aws-sdk/client-cloudformation"
 import { DescribeServicesCommand, ECSClient } from "@aws-sdk/client-ecs"
+import {
+  ListInstancesCommand,
+  ServiceDiscoveryClient,
+} from "@aws-sdk/client-servicediscovery"
 import {
   GetAccountCommand,
   GetEmailIdentityCommand,
   SESv2Client,
 } from "@aws-sdk/client-sesv2"
+import {
+  DescribeInstanceInformationCommand,
+  SSMClient,
+} from "@aws-sdk/client-ssm"
 import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
-import { loadSharedConfigFiles } from "@smithy/shared-ini-file-loader"
 
+import { noCredentials } from "../doctor/checks/account.js"
 import {
   awsCommand,
+  describeStack,
   type DoctorContext,
-  errorMessage,
   errorName,
   shellCommand,
-  stackIsMissing,
 } from "../doctor/context.js"
 import type { CheckResult } from "../result.js"
 
@@ -34,7 +37,6 @@ import type { CheckResult } from "../result.js"
 export async function checkCaller(
   context: DoctorContext,
 ): Promise<CheckResult> {
-  const { profile } = context.settings
   try {
     const identity = await new STSClient(context.aws()).send(
       new GetCallerIdentityCommand({}),
@@ -45,63 +47,42 @@ export async function checkCaller(
       detail: `Account ${identity.Account}, as ${identity.Arn}.`,
     }
   } catch (error) {
-    const { configFile } = await loadSharedConfigFiles()
-    const section = configFile[profile ?? "default"]
-    const sso = !!(section?.sso_session ?? section?.sso_start_url)
-    return {
-      id: "aws.credentials",
-      status: "needs_person",
-      detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${errorMessage(error)}`,
-      fix: {
-        ...(sso
-          ? {
-              command: shellCommand(
-                "aws",
-                "sso",
-                "login",
-                "--profile",
-                profile ?? "default",
-              ),
-            }
-          : {}),
-        say: "Sign in to the AWS account of the deploy, then tell me when you are done.",
-        wait: "minutes",
-      },
-    }
+    return noCredentials(context.settings.profile, error)
   }
 }
 
-/** The outputs of the stack that verify reads. */
-export interface StackOutputs {
-  appUrl?: string
-  sandboxHostGroup?: string
-  knowledgeStoreGroup?: string
+/**
+ * The value of a stack output of the construct. CDK gives an output of a
+ * nested construct the path and a hash as its key, for example
+ * `CtxPipeOutputsAppUrlD312BE55` for the output `AppUrl`.
+ */
+export function stackOutput(stack: Stack, name: string): string | undefined {
+  const key = new RegExp(`^[A-Za-z0-9]*Outputs${name}[0-9A-F]{8}$`)
+  return stack.Outputs?.find(
+    (o) => o.OutputKey === name || key.test(o.OutputKey ?? ""),
+  )?.OutputValue
 }
 
-/** The stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`. Gives its outputs when it is. */
+/** The stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`. Gives the stack when it is. */
 export async function checkStack(
   context: DoctorContext,
-): Promise<{ result: CheckResult; outputs?: StackOutputs }> {
-  const { stackName, region } = context.settings
-  let stack: Stack | undefined
-  try {
-    const found = await new CloudFormationClient(context.aws()).send(
-      new DescribeStacksCommand({ StackName: stackName }),
-    )
-    stack = found.Stacks?.[0]
-  } catch (error) {
-    if (!stackIsMissing(error)) throw error
-  }
+): Promise<{ result: CheckResult; stack?: Stack }> {
+  const { stackName, region, profile, app } = context.settings
+  const stack = await describeStack(context)
   const status = stack?.StackStatus
   if (!stack || !status)
     return {
       result: {
         id: "stack.status",
         status: "fail",
-        detail: `No stack ${stackName} in ${region}.`,
+        detail: `No stack ${stackName} in ${region}${profile ? ` for the profile ${profile}` : ""}.`,
         fix: {
-          command: "npx ctxpipe@latest aws deploy --yes",
-          say: `There is no ctxpipe stack ${stackName} in ${region}. Deploy it, or give the --stack-name and --region of the deploy.`,
+          ...(app
+            ? {
+                command: `cd ${shellCommand(app.dir)} && npx ctxpipe@latest aws deploy --yes`,
+              }
+            : {}),
+          say: `There is no ctxpipe stack ${stackName} in ${region}. Give the --stack-name, --region and --profile of the deploy, or deploy it with \`npx ctxpipe@latest aws deploy --yes\` in the app folder.`,
         },
       },
     }
@@ -117,24 +98,30 @@ export async function checkStack(
               wait: "up to an hour",
             }
           : {
-              command: "npx ctxpipe@latest aws doctor",
+              // The flags of this run, so that doctor reads the same stack.
+              command: shellCommand(
+                "npx",
+                "ctxpipe@latest",
+                "aws",
+                "doctor",
+                ...(app ? ["--dir", app.dir] : []),
+                "--stack-name",
+                stackName,
+                "--region",
+                region,
+                ...(profile ? ["--profile", profile] : []),
+              ),
               say: "The last change of the stack did not complete. Run doctor for the fix of the stack state, then deploy again.",
             },
       },
     }
-  const output = (key: string) =>
-    stack.Outputs?.find((o) => o.OutputKey === key)?.OutputValue
   return {
     result: {
       id: "stack.status",
       status: "pass",
       detail: `The stack ${stackName} in ${region} is ${status}.`,
     },
-    outputs: {
-      appUrl: output("AppUrl"),
-      sandboxHostGroup: output("SandboxHostAutoScalingGroupName"),
-      knowledgeStoreGroup: output("KnowledgeStoreAutoScalingGroupName"),
-    },
+    stack,
   }
 }
 
@@ -156,8 +143,8 @@ export async function checkServices(
       detail: `The stack ${context.settings.stackName} has no ECS cluster or service.`,
     }
   const client = new ECSClient(context.aws())
-  const lines: string[] = []
-  const short: string[] = []
+  const counts: string[] = []
+  const notReady: string[] = []
   // DescribeServices takes at most 10 services at a time.
   for (let start = 0; start < arns.length; start += 10) {
     const found = await client.send(
@@ -167,29 +154,29 @@ export async function checkServices(
       }),
     )
     for (const failure of found.failures ?? [])
-      short.push(`${failure.arn}: ${failure.reason}`)
+      notReady.push(`${failure.arn}: ${failure.reason}`)
     for (const service of found.services ?? []) {
       const name = service.serviceName ?? "?"
       const running = service.runningCount ?? 0
       const desired = service.desiredCount ?? 0
       const rollouts = service.deployments?.length ?? 0
-      lines.push(`${name} ${running}/${desired}`)
+      counts.push(`${name} ${running}/${desired}`)
       if (running !== desired || rollouts > 1)
-        short.push(
+        notReady.push(
           `${name} runs ${running} of ${desired} tasks${rollouts > 1 ? ` and has ${rollouts} deployments` : ""}`,
         )
     }
   }
-  if (short.length === 0)
+  if (notReady.length === 0)
     return {
       id: "ecs.services",
       status: "pass",
-      detail: `Each ECS service runs its desired count: ${lines.join(", ")}.`,
+      detail: `Each ECS service runs its desired count: ${counts.join(", ")}.`,
     }
   return {
     id: "ecs.services",
     status: "fail",
-    detail: `Not each ECS service runs its desired count: ${short.join("; ")}.`,
+    detail: `Not each ECS service runs its desired count: ${notReady.join("; ")}.`,
     fix: {
       command: awsCommand(
         context.settings,
@@ -209,58 +196,119 @@ export async function checkServices(
 }
 
 /**
- * The EC2 host of an Auto Scaling group of the stack is ready. The host
- * signals CloudFormation only after its own readiness probe (Docker over TLS
- * for the sandbox host, the ClickHouse answer for the knowledge store), and
- * the stack cannot complete without that signal. Thus a complete stack and
- * an instance that is `InService` and `Healthy` now prove a ready host.
+ * The two EC2 hosts of the construct. Each host registers its private IP at
+ * its Cloud Map name only after its own readiness probe (Docker over TLS for
+ * the sandbox host, the ClickHouse answer for the knowledge store), with a
+ * fixed instance id (`DISCOVERY_INSTANCE_ID` in the construct).
+ */
+const hosts = {
+  "sandbox.host": {
+    label: "sandbox host",
+    output: "SandboxHostAutoScalingGroupName",
+    discovery: "SandboxHostDiscovery",
+    instanceId: "sandbox-host",
+  },
+  "knowledge.store": {
+    label: "knowledge store",
+    output: "KnowledgeStoreAutoScalingGroupName",
+    discovery: "KnowledgeStoreDiscovery",
+    instanceId: "clickhouse-node",
+  },
+}
+
+/**
+ * The host of the stack is ready now: its instance is `InService` and
+ * `Healthy`, and the Cloud Map name of the host has the IP of that
+ * instance. A replacement instance that has not passed its readiness probe
+ * yet does not pass, because the name still has the IP of the old host.
  */
 export async function checkHost(
   context: DoctorContext,
-  id: "sandbox.host" | "knowledge.store",
-  group: string | undefined,
+  id: keyof typeof hosts,
+  stack: Stack,
 ): Promise<CheckResult> {
-  const label = id === "sandbox.host" ? "sandbox host" : "knowledge store"
+  const host = hosts[id]
+  const group = stackOutput(stack, host.output)
   if (!group)
     return {
       id,
       status: id === "sandbox.host" ? "skip" : "fail",
-      detail: `The stack has no output with the Auto Scaling group of the ${label}.`,
+      detail: `The stack has no output ${host.output}: it has no ${host.label}.`,
     }
   const found = await new AutoScalingClient(context.aws()).send(
     new DescribeAutoScalingGroupsCommand({ AutoScalingGroupNames: [group] }),
   )
   const instances = found.AutoScalingGroups?.[0]?.Instances ?? []
-  const desired = found.AutoScalingGroups?.[0]?.DesiredCapacity ?? 1
-  const ready = instances.filter(
+  const inService = instances.filter(
     (i) => i.LifecycleState === "InService" && i.HealthStatus === "Healthy",
   )
-  if (ready.length > 0 && ready.length >= desired)
+  const fix = {
+    command: awsCommand(
+      context.settings,
+      "autoscaling",
+      "describe-scaling-activities",
+      "--auto-scaling-group-name",
+      group,
+      "--max-items",
+      "5",
+    ),
+    say: `A new ${host.label} is ready some minutes after its start. Wait, then run verify again. When it stays not ready, the command shows the starts of the group, and /var/log/cloud-init-output.log on the host (Session Manager) shows its boot.`,
+    wait: "about 10 minutes",
+  }
+  if (inService.length === 0)
+    return {
+      id,
+      status: "fail",
+      detail: `The ${host.label} is not in service: ${instances.map((i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`).join(", ") || "the group has no instance"}.`,
+      fix,
+    }
+
+  const service = (await context.stackResources()).find(
+    (r) =>
+      r.ResourceType === "AWS::ServiceDiscovery::Service" &&
+      new RegExp(`${host.discovery}[0-9A-F]{8}$`).test(
+        r.LogicalResourceId ?? "",
+      ),
+  )?.PhysicalResourceId
+  if (!service)
+    return {
+      id,
+      status: "fail",
+      detail: `The stack has no Cloud Map name of the ${host.label}.`,
+    }
+  const registered = (
+    await new ServiceDiscoveryClient(context.aws()).send(
+      new ListInstancesCommand({ ServiceId: service }),
+    )
+  ).Instances?.find((i) => i.Id === host.instanceId)?.Attributes
+    ?.AWS_INSTANCE_IPV4
+  // The private IP of each instance, from the SSM agent of the host: the
+  // EC2 client would add 27 MB to each `npx ctxpipe`.
+  const known =
+    (
+      await new SSMClient(context.aws()).send(
+        new DescribeInstanceInformationCommand({
+          Filters: [
+            {
+              Key: "InstanceIds",
+              Values: inService.flatMap((i) => i.InstanceId ?? []),
+            },
+          ],
+        }),
+      )
+    ).InstanceInformationList ?? []
+  const ready = known.find((i) => registered && i.IPAddress === registered)
+  if (ready)
     return {
       id,
       status: "pass",
-      detail: `The ${label} ${ready.map((i) => i.InstanceId).join(", ")} is in service and healthy; it signaled ready to CloudFormation.`,
+      detail: `The ${host.label} ${ready.InstanceId} is in service and healthy, and it registered its address ${registered} after its readiness probe.`,
     }
-  const states = instances.map(
-    (i) => `${i.InstanceId} ${i.LifecycleState} ${i.HealthStatus}`,
-  )
   return {
     id,
     status: "fail",
-    detail: `The ${label} is not ready: ${states.length > 0 ? states.join(", ") : "the group has no instance"}.`,
-    fix: {
-      command: awsCommand(
-        context.settings,
-        "autoscaling",
-        "describe-scaling-activities",
-        "--auto-scaling-group-name",
-        group,
-        "--max-items",
-        "5",
-      ),
-      say: `The Auto Scaling group starts a new ${label} after a failure. Wait some minutes, then run verify again. When it stays not ready, the command shows why.`,
-      wait: "about 10 minutes",
-    },
+    detail: `The ${host.label} ${inService.map((i) => i.InstanceId).join(", ")} is in service, but it has not reported ready: the Cloud Map name has ${registered ?? "no address"}, and the instance has ${known.map((i) => `${i.InstanceId} ${i.IPAddress}`).join(", ") || "no address in Systems Manager yet"}.`,
+    fix,
   }
 }
 

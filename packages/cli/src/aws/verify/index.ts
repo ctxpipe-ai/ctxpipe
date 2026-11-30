@@ -3,11 +3,14 @@
 // needs only the stack name and the region; it reads `ctxpipe.aws.json` of
 // the app folder when it is there.
 
+import type { Stack } from "@aws-sdk/client-cloudformation"
+
 import { runTargetChecks } from "../../checks/target.js"
 import {
   createContext,
   type DoctorContext,
-  resultOfError,
+  errorMessage,
+  errorName,
   skip,
 } from "../doctor/context.js"
 import { type DoctorFlags, resolveSettings } from "../doctor/settings.js"
@@ -23,6 +26,7 @@ import {
   checkHost,
   checkServices,
   checkStack,
+  stackOutput,
 } from "./checks.js"
 
 export type VerifyFlags = Omit<DoctorFlags, "domain"> & {
@@ -34,17 +38,6 @@ interface VerifyOutput extends CommandOutput {
   /** The origin of the deploy, from the output `AppUrl` of the stack. */
   origin?: string
 }
-
-/** The ids of the target checks of `ctxpipe/checks`, for a `skip` before them. */
-const targetCheckIds = [
-  "target.status",
-  "target.ui",
-  "target.oauth_metadata",
-  "target.oauth_server",
-  "target.mcp_challenge",
-  "target.openapi",
-  "target.mcp_read",
-]
 
 export async function runVerify(
   flags: VerifyFlags,
@@ -58,52 +51,74 @@ export async function runVerify(
   )
 
   const caller = await checkCaller(context)
-  const stack =
+  const { result: stackResult, stack } =
     caller.status === "pass"
       ? await checkStack(context).catch((error: unknown) => ({
-          result: resultOfError("stack.status", error),
-          outputs: undefined,
+          result: failed("stack.status", error),
+          stack: undefined,
         }))
-      : { result: skip("stack.status", "Needs aws.credentials.") }
-  const { outputs } = stack
-  const run = (id: string, check: () => Promise<CheckResult>) =>
-    outputs
-      ? check().catch((error: unknown) => resultOfError(id, error))
+      : {
+          result: skip("stack.status", "Needs aws.credentials."),
+          stack: undefined,
+        }
+  const run = (
+    id: string,
+    check: (stack: Stack) => Promise<CheckResult>,
+  ): Promise<CheckResult> =>
+    stack
+      ? check(stack).catch((error: unknown) => failed(id, error))
       : Promise.resolve(skip(id, "Needs stack.status."))
 
   progress("Checking the ECS services, the hosts and SES")
   const resources = await Promise.all([
     run("ecs.services", () => checkServices(context)),
-    run("sandbox.host", () =>
-      checkHost(context, "sandbox.host", outputs?.sandboxHostGroup),
-    ),
-    run("knowledge.store", () =>
-      checkHost(context, "knowledge.store", outputs?.knowledgeStoreGroup),
-    ),
+    run("sandbox.host", (s) => checkHost(context, "sandbox.host", s)),
+    run("knowledge.store", (s) => checkHost(context, "knowledge.store", s)),
     run("ses.admin", () => checkAdminIdentity(context)),
   ])
 
-  const origin = outputs?.appUrl
+  const origin = stack && stackOutput(stack, "AppUrl")
   let targets: CheckResult[]
   if (origin) {
     progress(`Running the target checks against ${origin}`)
     targets = await runTargetChecks({ baseUrl: origin, apiKey })
   } else {
-    targets = targetCheckIds.map((id) =>
+    // The ids of the target checks of `ctxpipe/checks`.
+    targets = [
+      "target.status",
+      "target.ui",
+      "target.oauth_metadata",
+      "target.oauth_server",
+      "target.mcp_challenge",
+      "target.openapi",
+      "target.mcp_read",
+    ].map((id) =>
       skip(
         id,
-        outputs ? "The stack has no output AppUrl." : "Needs stack.status.",
+        stack ? "The stack has no output AppUrl." : "Needs stack.status.",
       ),
     )
   }
 
-  const checks = [caller, stack.result, ...resources, ...targets]
+  const checks = [caller, stackResult, ...resources, ...targets]
   return {
     checks,
     ...(origin ? { origin } : {}),
     ...(origin && !checks.some((c) => c.status === "fail")
       ? { nextSteps: nextSteps(context, origin) }
       : {}),
+  }
+}
+
+/**
+ * A check that could not run fails: verify proves a working deploy, so a
+ * denied read call is no pass.
+ */
+function failed(id: string, error: unknown): CheckResult {
+  return {
+    id,
+    status: "fail",
+    detail: `The check could not run: ${errorName(error) || "Error"}: ${errorMessage(error)}`,
   }
 }
 

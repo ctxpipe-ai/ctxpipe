@@ -2,12 +2,11 @@ import { spawnSync } from "node:child_process"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { describe, expect, it, vi } from "vitest"
+import { describe, expect, it } from "vitest"
 
 import {
   allowedQuestions,
   exitCodeOf,
-  printResult,
   requireFlags,
   UsageError,
   type CheckResult,
@@ -24,10 +23,10 @@ const resultModule = join(
 
 // Runs a command body with runAwsCommand of the built CLI in a new process,
 // so that the test reads the real stdout, stderr and exit code.
-function runCommand(body: string) {
+function runCommand(body: string, json = true) {
   const script = `
     const { requireFlags, runAwsCommand } = await import(${JSON.stringify(resultModule)})
-    await runAwsCommand("init", { json: true }, async (progress) => { ${body} })
+    await runAwsCommand("init", { json: ${json} }, async (progress) => { ${body} })
   `
   const run = spawnSync(
     process.execPath,
@@ -123,27 +122,22 @@ describe("runAwsCommand", () => {
   })
 })
 
-describe("printResult", () => {
-  it("prints the next steps, in order, before the exit line of the text summary", () => {
-    const write = vi.spyOn(process.stdout, "write").mockReturnValue(true)
-    printResult(
-      {
-        command: "verify",
-        exitCode: 0,
-        checks: [check("pass")],
+describe("the text summary", () => {
+  it("prints the next steps, in order, before the exit line", () => {
+    const run = runCommand(
+      `return {
+        checks: [{ id: "x.pass", status: "pass", detail: "pass" }],
         nextSteps: ["Open the origin.", "Connect GitHub."],
-      },
+      }`,
       false,
     )
-    const text = String(write.mock.calls[0]?.[0])
-    write.mockRestore()
-    expect(text).toBe(
+    expect(run.stdout).toBe(
       [
         "ok   x.pass: pass",
         "Next steps:",
         "  1. Open the origin.",
         "  2. Connect GitHub.",
-        "ctxpipe aws verify: exit 0",
+        "ctxpipe aws init: exit 0",
         "",
       ].join("\n"),
     )

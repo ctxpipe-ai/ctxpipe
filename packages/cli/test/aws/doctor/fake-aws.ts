@@ -4,6 +4,8 @@
 
 import { HttpResponse, http } from "msw"
 
+import { queryError, target, xml } from "../fake-aws-protocol.js"
+
 export const REGION = "us-east-1"
 export const ACCOUNT = "111122223333"
 export const ZONE_ID = "Z0FAKEZONE"
@@ -89,18 +91,6 @@ export function healthyWorld(): World {
   }
 }
 
-const xml = (body: string, status = 200) =>
-  new HttpResponse(`<?xml version="1.0" encoding="UTF-8"?>${body}`, {
-    status,
-    headers: { "content-type": "text/xml" },
-  })
-
-const queryError = (code: string, message: string) =>
-  xml(
-    `<ErrorResponse><Error><Type>Sender</Type><Code>${code}</Code><Message>${message}</Message></Error><RequestId>1</RequestId></ErrorResponse>`,
-    400,
-  )
-
 const jsonError = (error: AwsError, contentType: string) =>
   HttpResponse.json(
     { __type: error.type, message: error.message },
@@ -131,10 +121,6 @@ const signingKey = (request: Request) =>
   /Credential=([^/]+)\//.exec(
     request.headers.get("authorization") ?? "",
   )?.[1] ?? ""
-
-/** The operation of a JSON protocol call, from its X-Amz-Target header. */
-const target = (request: Request) =>
-  request.headers.get("x-amz-target")?.split(".").pop() ?? ""
 
 export function awsHandlers(world: World) {
   const host = (service: string) => `https://${service}.${REGION}.amazonaws.com`

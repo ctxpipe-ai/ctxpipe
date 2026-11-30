@@ -1,20 +1,16 @@
 // The checks of the CloudFormation stack and its parts: `cdk.bootstrap`,
 // `stack.state` and `aurora.version`.
 
-import {
-  CloudFormationClient,
-  DescribeStacksCommand,
-} from "@aws-sdk/client-cloudformation"
 import { DescribeDBEngineVersionsCommand, RDSClient } from "@aws-sdk/client-rds"
 import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm"
 
 import type { CheckResult } from "../../result.js"
 import {
   awsCommand,
+  describeStack,
   type DoctorContext,
   errorName,
   shellCommand,
-  stackIsMissing,
 } from "../context.js"
 import type { DeploymentNeeds } from "../needs.js"
 
@@ -108,15 +104,7 @@ export async function checkStackState(
   context: DoctorContext,
 ): Promise<CheckResult> {
   const { stackName, region } = context.settings
-  let status: string | undefined
-  try {
-    const found = await new CloudFormationClient(context.aws()).send(
-      new DescribeStacksCommand({ StackName: stackName }),
-    )
-    status = found.Stacks?.[0]?.StackStatus
-  } catch (error) {
-    if (!stackIsMissing(error)) throw error
-  }
+  const status = (await describeStack(context))?.StackStatus
   if (!status)
     return {
       id: "stack.state",
