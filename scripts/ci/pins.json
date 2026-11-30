@@ -63,6 +63,15 @@
         "packages/aws-cdk/package.json"
       ],
       "reason": "The upgrade-safety test (packages/aws-cdk/src/upgrade-safety.test.ts) compares the construct with this exact release of @ctxpipe/aws-cdk, the one that operators run now. A range would let a lockfile update move the baseline to a later release without a review of its replacement list. Move it to each new release, as the test header says."
+    },
+    {
+      "package": "@example/a",
+      "files": [
+        "packages/scip-tsrs/tests/snapshots/input/invalid-package-json/packages/b/package.json",
+        "packages/scip-tsrs/tests/snapshots/input/npm-workspaces/packages/b/package.json",
+        "packages/scip-tsrs/tests/snapshots/input/pnpm-workspaces/packages/b/package.json"
+      ],
+      "reason": "These files are input fixtures of the scip-typescript 0.6.2 snapshot tests. They stay byte-identical to the upstream fixtures (packages/scip-tsrs/AGENTS.md, Fixtures), and no package manager installs them."
     }
   ]
 }

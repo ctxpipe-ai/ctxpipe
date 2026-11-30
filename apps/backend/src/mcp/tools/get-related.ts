@@ -12,7 +12,7 @@ import { READINGS } from "../../retrieval/jev/disagreement.js"
 import { fitPage } from "../framework/budget.js"
 import {
   requireServed,
-  resolveCallWorkspace,
+  resolveCallWorkspaceOrOnly,
 } from "../framework/call-workspace.js"
 import { decodeCursor, encodeCursor } from "../framework/cursor.js"
 import {
@@ -33,7 +33,11 @@ const name = z.string().min(1).max(64)
 
 /** The arguments of `get_related`, with their bounds (ADR-051 §6). */
 export const getRelatedInputShape = {
-  workspace: workspaceArgument,
+  workspace: workspaceArgument
+    .optional()
+    .describe(
+      "Workspace slug from list_workspaces. Omit it when the org has only one Workspace.",
+    ),
   branch: branchArgument,
   seeds: z
     .array(z.string().min(1).max(1_024))
@@ -242,7 +246,7 @@ export const getRelatedTool = defineMcpReadTool({
   }),
   describeResult: ({ results }) => scoredResult(results),
   async run(input, { org }) {
-    const workspace = await resolveCallWorkspace(org, input.workspace)
+    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     const published = requireServed(workspace)
     const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
     const reader = planeKnowledgeReader({

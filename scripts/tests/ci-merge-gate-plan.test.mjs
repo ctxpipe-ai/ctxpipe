@@ -572,6 +572,35 @@ test("a pass of the PR head carries when main's delta omits its check, and its c
   assert.equal(fromPr.hits.find((item) => item.id === ui)?.headSource, "pr")
 })
 
+test("a pass of a check that only its own inputs select never carries", () => {
+  // The release test on AWS: main's delta omits it also when main changed
+  // the code that its key holds.
+  const planned = plan({
+    config: config(),
+    inputs: inputs({
+      "mode.json": { mode: "select", reason: "gate" },
+      "selection.json": {
+        ...selectRecord(),
+        cache: { quarantined: [], ...selectRecord().cache },
+      },
+      "llm-selection.json": llmRecord(),
+      "head-lookup.json": headLookup([
+        hit(ui, "agent", 11),
+        hit(contract, "ci", 12),
+      ]),
+      "main-delta.json": mainDelta(),
+      "manifest.json": {
+        schemaVersion: 1,
+        checks: [{ id: ui, selectBy: "inputs", ownInputs: ["CHANGELOG.md"] }],
+      },
+    }),
+    needs,
+    store: store(),
+  })
+  assert.ok(!planned.hits.some((item) => item.id === ui))
+  assert.ok(planned.ran.includes(ui))
+})
+
 test("a pass of the PR head keeps the trust of its class and carries to no quarantined key", () => {
   const ran = (planned) => planned.ran.includes(ui)
   // An agent pass carries only with acceptAgentResults.
@@ -1050,6 +1079,7 @@ test("the runner jobs are the jobs of a pull_request run whose steps call the ru
     "test-shards": backend,
     "package-tests": ui,
     packages: "build:package-cli:packages/cli/package.json",
+    cargo: "cargo:test:packages/scip-tsrs/Cargo.toml",
     "storybook-plays": story,
     "storybook-visual": "storybook:visual:apps/ui/src/d.stories.tsx#d--one",
     "upgrade-from-previous-release":
@@ -1860,6 +1890,7 @@ test("each job of the plan needs the plan job, starts only with its output, and 
     "package-tests",
     "production-builds",
     "packages",
+    "cargo",
     "storybook-build",
     "storybook-plays",
     "storybook-visual",
@@ -1897,6 +1928,7 @@ test("each job of the plan needs the plan job, starts only with its output, and 
     "test-shards",
     "package-tests",
     "packages",
+    "cargo",
     "storybook-plays",
     "storybook-visual",
     "upgrade-from-previous-release",

@@ -121,6 +121,7 @@
     "@types/pg": "^8.16.0",
     "@types/react": "^19.3.0",
     "@vitest/coverage-v8": "^5.1.0",
+    "ctxpipe": "workspace:*",
     "drizzle-kit": "beta",
     "msw": "^3.0.7",
     "tsx": "^4.23.15",

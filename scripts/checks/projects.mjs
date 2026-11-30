@@ -11,7 +11,8 @@ import { uiBundledImports } from "./ui-bundled-imports.mjs"
 // The project-level checks: typecheck (one for each project of
 // scripts/ci/projects.json), lint (oxlint, oxfmt, knip), the policy
 // scripts of the CI lint job, the tests of the CI scripts, the builds (each
-// production image and each package of the CI build jobs). Each one runs a
+// production image and each package of the CI build jobs), and the cargo
+// check of each Rust package under packages/. Each one runs a
 // fixed command over a whole project, so it has no trace. Its inputs are the
 // files that it reads, approximated with whole directories: a change anywhere
 // in them selects it.
@@ -34,6 +35,27 @@ const opsPackages = () =>
   parseYaml(
     readFileSync(join(root, "pnpm-workspace.yaml"), "utf8"),
   ).packages.filter((directory) => directory.startsWith("ops/"))
+
+// The directory of each Cargo package under packages/ (the cargo checks and
+// the cargo prerequisite).
+export const cargoPackages = () =>
+  readdirSync(join(root, "packages"))
+    .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
+    .map((name) => `packages/${name}`)
+
+// The files above a package folder that Cargo reads: the `.cargo/`
+// configuration folder and a workspace `Cargo.toml` with its `Cargo.lock`, in
+// each folder up to the repo root. A change to one selects the checks of the
+// package. None of them exists now, and the crate age check fails when one is
+// tracked.
+const cargoAncestorInputs = (directory) =>
+  directory
+    .split("/")
+    .flatMap((_, index, parts) =>
+      [".cargo/**", "Cargo.toml", "Cargo.lock"].map((name) =>
+        [...parts.slice(0, index), name].join("/"),
+      ),
+    )
 
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
@@ -67,12 +89,21 @@ const definitions = () => [
           // The directories that a typecheck reads, other than its own.
           // The backend and codesearch import the repo-root shared/ directory.
           // Backend contract tests import the codesearch source.
-          backend: ["shared/**", "apps/codesearch/src/**"],
+          backend: [
+            "shared/**",
+            "apps/codesearch/src/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
           codesearch: ["shared/**"],
           // apps/ui/tsconfig.json maps paths into the backend source (the RPC
           // types), and that source imports shared/.
           ui: ["apps/backend/src/**", "shared/**"],
-          "self-host": ["packages/aws-cdk/**"],
+          "self-host": [
+            "packages/aws-cdk/**",
+            "packages/cli/src/checks/**",
+            "packages/cli/package.json",
+          ],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",
@@ -226,6 +257,28 @@ const definitions = () => [
       ["apps/**", "packages/**", "plugins/**", "examples/**", "README.md"],
     ],
     [
+      "cargo-lock-age",
+      // The check reads each tracked Cargo.lock, and the manifests of its
+      // package and of the path dependencies in the package folder. It asks
+      // crates.io for each crate that a change adds. A pass stays true: a
+      // crate only gets older. A test keeps this list equal to the folders
+      // of the tracked Cargo.lock files. A new Cargo.lock or Cargo.toml in
+      // any folder also selects the check before the merge.
+      [
+        ...new Set([
+          ...["apps/backend/converter", ...cargoPackages()].flatMap(
+            (directory) => [
+              `${directory}/**`,
+              ...cargoAncestorInputs(directory),
+            ],
+          ),
+          "**/Cargo.lock",
+          "**/Cargo.toml",
+        ]),
+      ],
+      "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
+    ],
+    [
       "pins",
       // The package.json files that the check reads, found by its own
       // walk (so the listing runs check-pins.mjs: gate.mjs), and the
@@ -321,11 +374,11 @@ const definitions = () => [
   // as a test of the CI scripts (plan.mjs).
   ...[
     ...opsPackages().map((directory) => [directory]),
-    // The smoke test of the example runs the backend's validateTarget CLI.
+    // The smoke test of the example runs the target checks of ctxpipe/checks.
     [
       "examples/aws-cdk-self-host",
-      ["apps/backend/src/**", "apps/backend/package.json", "shared/**"],
-      "the backend source that its smoke test runs (validateTarget)",
+      ["packages/cli/src/checks/**", "packages/cli/package.json"],
+      "the target checks that its smoke test runs (ctxpipe/checks)",
     ],
   ].flatMap(([directory, extraInputs = [], extraReason]) => {
     const { name, scripts = {} } = JSON.parse(
@@ -497,6 +550,82 @@ const definitions = () => [
         : pnpm("--filter", pkg, "build"),
     ],
   })),
+  // The release test of @ctxpipe/aws-cdk on AWS (CTX-1746): it deploys npm
+  // `latest`, upgrades it to npm `canary`, and proves the product. It costs
+  // AWS and model money, so only its own input selects it (`selectBy` with
+  // `ownInputs`): the changelog changes only in a version PR. Its `inputs`
+  // are only its key: the code that the canary deploys (the construct, the
+  // images, the lockfile) and the harness. So a pass counts only for that
+  // code, and each new canary needs a new run. A host runs it with the
+  // `SELFHOST_*` values and the AWS profile of the example's README, "Release
+  // test", and stores the pass; CI never runs it. The run checks that the
+  // canary is the code of the checkout (`--require-checkout-match`). Each wait
+  // of the run has its own limit, so the run reaches its teardown before the
+  // limit of the check (`timeoutMinutes`).
+  {
+    family: "build",
+    lane: "selfhost-release",
+    file: "packages/aws-cdk/CHANGELOG.md",
+    root: "",
+    timeoutMinutes: 240,
+    ownInputs: ["packages/aws-cdk/CHANGELOG.md"],
+    inputs: [
+      ...shared,
+      // The same list as the checkout match of the run; a folder ends in `/`.
+      ...JSON.parse(
+        readFileSync(
+          join(
+            root,
+            "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
+          ),
+          "utf8",
+        ),
+      ).paths.map((path) => (path.endsWith("/") ? `${path}**` : path)),
+      "examples/aws-cdk-self-host/**",
+    ],
+    selectBy: "inputs",
+    prerequisites: ["bun"],
+    intent:
+      "Catches a release of @ctxpipe/aws-cdk that breaks the upgrade from npm latest or the product after it, on a real AWS stack. Run it only for a version PR; never for any other change.",
+    commands: [
+      pnpm(
+        "--filter",
+        "@ctxpipe/aws-cdk-self-host",
+        "release-test",
+        "--",
+        "--require-checkout-match",
+        "--report",
+        "../../.ci-results/checks/selfhost-release-report.json",
+      ),
+    ],
+  },
+  // The Rust packages (ADR-077, decision 2): one check for each Cargo
+  // package under packages/. Cargo runs in the package folder, so rustup
+  // takes the pin of its rust-toolchain.toml. Build scripts and procedural
+  // macros run in this check, so Cargo gets only the environment that it
+  // needs (`environment`), as in the converter prerequisite.
+  ...cargoPackages().map((directory) => ({
+    family: "cargo",
+    lane: "test",
+    file: `${directory}/Cargo.toml`,
+    root: directory,
+    inputs: [
+      `${directory}/**`,
+      ...cargoAncestorInputs(directory),
+      "scripts/checks/projects.mjs",
+    ],
+    cwd: directory,
+    environment: ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"],
+    // The snapshot tests of scip-tsrs check the version of `scip` themselves,
+    // with the install command.
+    prerequisites: ["cargo"],
+    intent: `Catches Rust code of ${directory} that is not formatted, has a clippy warning, or fails a test. Run it when a file of the package changes; never for a change outside it.`,
+    commands: [
+      ["cargo", "fmt", "--check"],
+      ["cargo", "clippy", "--locked", "--", "-D", "warnings"],
+      ["cargo", "test", "--locked"],
+    ],
+  })),
 ]
 
 export function listProjects() {
@@ -507,13 +636,17 @@ export function listProjects() {
   // and Linux.
   const portable = ({ family, lane }) =>
     ["typecheck", "lint", "policy"].includes(family) ||
-    (family === "build" && lane.startsWith("package-"))
+    (family === "build" &&
+      (lane.startsWith("package-") || lane === "selfhost-release"))
   // A check has no cache only with its reason (`uncached`): a definition
   // cannot set `cacheable` itself.
   return definitions().map(
     ({
       commands: _commands,
       cacheable: _cacheable,
+      timeoutMinutes: _timeoutMinutes,
+      cwd: _cwd,
+      environment: _environment,
       uncached,
       prerequisites,
       runtime,
@@ -538,18 +671,34 @@ export const projectCommands = () =>
     ]),
   )
 
-// Runs each check's commands in order; the check fails at the first command
-// that fails.
+// Runs each check's commands in order, in the repo root or in its `cwd`, with
+// the environment of the runner or only the names of its `environment`; the
+// check fails at the first command that fails, or at its limit (30 minutes,
+// or its `timeoutMinutes`).
 export function runProjects(checks) {
   const commands = projectCommands()
+  const definitionOf = new Map(
+    definitions().map((check) => [
+      `${check.family}:${check.lane}:${check.file}`,
+      check,
+    ]),
+  )
   const records = checks.map(({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
     let failure
+    const { cwd = "", environment, timeoutMinutes = 30 } = definitionOf.get(id)
     for (const [command, ...args] of commands.get(id)) {
       const run = logged(log.path, command, args, {
-        cwd: root,
-        timeout: 1_800_000,
+        cwd: join(root, cwd),
+        ...(environment && {
+          env: Object.fromEntries(
+            environment
+              .filter((name) => process.env[name])
+              .map((name) => [name, process.env[name]]),
+          ),
+        }),
+        timeout: timeoutMinutes * 60_000,
       })
       if (run.error || run.status !== 0) {
         failure = `${command === process.execPath ? "node" : command} ${args.join(" ")} failed (${run.error?.message ?? run.signal ?? `exit ${run.status}`}); see the log`

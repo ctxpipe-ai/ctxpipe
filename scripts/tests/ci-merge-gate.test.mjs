@@ -99,6 +99,9 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
     "scripts/ci/check-test-report.mjs",
     // An input of each aws-cdk check that needs the image tag.
     "packages/aws-cdk/scripts/stamp-image-tag.mjs",
+    // The deployed code that the key of the release check holds; that key
+    // also holds the file itself (examples/aws-cdk-self-host/**).
+    "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
   ])
   // The walk finds the known files, so a broken walk cannot pass.
   for (const known of [

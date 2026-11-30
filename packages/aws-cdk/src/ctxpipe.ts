@@ -34,9 +34,9 @@ import { PINNED_SERVICE_IMAGE_TAG } from "./pinned-service-image-tag"
 import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 const DEFAULT_BACKUP_RETENTION_DAYS = 7
-const DEFAULT_SIZE: CtxPipeSize = "small"
+export const DEFAULT_SIZE: CtxPipeSize = "small"
 
-const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
+export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
   small: {
     size: "small",
     network: {
@@ -192,17 +192,11 @@ export class CtxPipe extends Construct {
     super(scope, id)
 
     validateModelProvider(props.modelProvider)
-    const resolvedModel = resolveModelProvider(
-      props.modelProvider,
-      cdk.Stack.of(this).region,
-    )
+    const resolvedModel = resolveModelProvider(props.modelProvider, this)
     const resolvedDecisionModel =
       props.decisionModel && resolveDecisionModel(props.decisionModel)
     const sizeProfile = this.resolveSizeProfile(props)
-    const sandboxHostProfile =
-      props.sandboxHost?.enabled === false
-        ? undefined
-        : this.resolveSandboxHost(props, sizeProfile)
+    const sandboxHostProfile = resolveSandboxHost(props, sizeProfile)
     const resolvedCustomDomain = this.resolveCustomDomain(props)
 
     const defaults = this.resolveDefaults(
@@ -315,48 +309,17 @@ export class CtxPipe extends Construct {
     customDomain: ResolvedCtxPipeCustomDomainProps,
     sizeProfile: CtxPipeSizeProfile,
   ): CtxPipeResolvedDefaults {
-    const normalizedZoneName = customDomain.hostedZoneName.replace(/\.$/, "")
     return {
       databaseName: "ctxpipe",
       backupRetentionDays: sizeProfile.backupRetentionDays,
       defaultImageTag: PINNED_SERVICE_IMAGE_TAG,
-      emailFromAddress: `ctxpipe-noreply@${normalizedZoneName}`,
+      emailFromAddress: emailFromAddress(customDomain.hostedZoneName),
     }
   }
 
   private resolveSizeProfile(props: CtxPipeProps): CtxPipeSizeProfile {
     const size = props.size ?? DEFAULT_SIZE
     return SIZE_PROFILES[size]
-  }
-
-  private resolveSandboxHost(
-    props: CtxPipeProps,
-    sizeProfile: CtxPipeSizeProfile,
-  ): CtxPipeSizeProfile["sandboxHost"] {
-    const dockerVolumeSizeGiB =
-      props.sandboxHost?.dockerVolumeSizeGiB ??
-      sizeProfile.sandboxHost.dockerVolumeSizeGiB
-    if (!Number.isInteger(dockerVolumeSizeGiB) || dockerVolumeSizeGiB < 20) {
-      throw new Error(
-        "sandboxHost.dockerVolumeSizeGiB must be a whole number of at least 20",
-      )
-    }
-    const instanceType =
-      props.sandboxHost?.instanceType ?? sizeProfile.sandboxHost.instanceType
-    if (instanceType.architecture !== ec2.InstanceArchitecture.ARM_64) {
-      throw new Error(
-        `sandboxHost.instanceType must be a Graviton (arm64) type such as t4g.xlarge or m7g.large; got ${instanceType}`,
-      )
-    }
-    const agentVaultNetworkAllowlist = [
-      ...(props.sandboxHost?.agentVaultNetworkAllowlist ?? []),
-    ]
-    for (const entry of agentVaultNetworkAllowlist)
-      if (!agentVaultAllowlistEntryOk(entry))
-        throw new Error(
-          `sandboxHost.agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
-        )
-    return { instanceType, dockerVolumeSizeGiB, agentVaultNetworkAllowlist }
   }
 
   private resolveCustomDomain(
@@ -475,6 +438,47 @@ export class CtxPipe extends Construct {
       ? hostedZoneId
       : `/hostedzone/${hostedZoneId}`
   }
+}
+
+/**
+ * The sandbox host of `props` on `sizeProfile`, or undefined when the props
+ * turn it off. It throws for settings that the construct refuses. The
+ * construct and `deploymentNeeds` both use it.
+ */
+export function resolveSandboxHost(
+  props: CtxPipeProps,
+  sizeProfile: CtxPipeSizeProfile,
+): CtxPipeSizeProfile["sandboxHost"] | undefined {
+  if (props.sandboxHost?.enabled === false) return undefined
+  const dockerVolumeSizeGiB =
+    props.sandboxHost?.dockerVolumeSizeGiB ??
+    sizeProfile.sandboxHost.dockerVolumeSizeGiB
+  if (!Number.isInteger(dockerVolumeSizeGiB) || dockerVolumeSizeGiB < 20) {
+    throw new Error(
+      "sandboxHost.dockerVolumeSizeGiB must be a whole number of at least 20",
+    )
+  }
+  const instanceType =
+    props.sandboxHost?.instanceType ?? sizeProfile.sandboxHost.instanceType
+  if (instanceType.architecture !== ec2.InstanceArchitecture.ARM_64) {
+    throw new Error(
+      `sandboxHost.instanceType must be a Graviton (arm64) type such as t4g.xlarge or m7g.large; got ${instanceType}`,
+    )
+  }
+  const agentVaultNetworkAllowlist = [
+    ...(props.sandboxHost?.agentVaultNetworkAllowlist ?? []),
+  ]
+  for (const entry of agentVaultNetworkAllowlist)
+    if (!agentVaultAllowlistEntryOk(entry))
+      throw new Error(
+        `sandboxHost.agentVaultNetworkAllowlist must hold IPv4 or IPv6 addresses or CIDRs with no cloud metadata, link-local, loopback, or unspecified address; got ${JSON.stringify(entry)}`,
+      )
+  return { instanceType, dockerVolumeSizeGiB, agentVaultNetworkAllowlist }
+}
+
+/** The SES sender of the stack: an address in its hosted zone. */
+export function emailFromAddress(hostedZoneName: string): string {
+  return `ctxpipe-noreply@${hostedZoneName.replace(/\.$/, "")}`
 }
 
 /**

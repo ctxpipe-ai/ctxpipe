@@ -1,5 +1,6 @@
 import { Command, Option } from "commander"
 
+import { addAwsCommands, HandledExit } from "./aws/command.js"
 import {
   runAuthLogin,
   runAuthLogout,
@@ -66,7 +67,9 @@ function addNonInteractiveOption(command: Command): Command {
 export async function runProgram(argv: string[]): Promise<void> {
   const program = new Command()
     .name("ctxpipe")
-    .description("Initialize repos and connect ctxpipe MCP to your agents.")
+    .description(
+      "Initialize repos and connect ctxpipe MCP to your agents.\nDeploy ctxpipe to your AWS account: npx ctxpipe@latest aws --help",
+    )
     .version(packageVersion, "-V, --version", "output the version number")
     .addHelpText(
       "after",
@@ -201,7 +204,7 @@ MCP auth:
   doctor
     .command("mcp")
     .description(
-      "Diagnose a ctxpipe Streamable HTTP endpoint, OAuth discovery, or API-key initialize.",
+      "Check a ctxpipe origin: status, UI, OAuth discovery, MCP challenge, OpenAPI, and an MCP read with CTXPIPE_API_KEY.",
     )
     .requiredOption("--url <url>", "ctxpipe MCP URL, including /mcp")
     .option("--timeout <ms>", "Per-request timeout in milliseconds", "10000")
@@ -209,12 +212,14 @@ MCP auth:
     .addHelpText(
       "after",
       `
-This command diagnoses ctxpipe HTTP routing, TLS/reachability, the unauthenticated
-Bearer challenge, and OAuth discovery. If CTXPIPE_API_KEY is set in this process,
-it sends x-api-key on initialize and expects HTTP 2xx instead of OAuth discovery.
-It does not run browser OAuth, list authenticated tools, call an MCP tool, or
-test STDIO servers. Without CTXPIPE_API_KEY, a successful result means the
-endpoint is ready for OAuth, not that authenticated tools work.
+This command runs the target checks of the origin of --url: /.status, the UI,
+the OAuth protected-resource and authorization-server metadata, the
+unauthenticated Bearer challenge of /mcp, and the OpenAPI spec. If
+CTXPIPE_API_KEY is set in this process, it also reads through MCP with
+x-api-key (tools/list and a list_workspaces call).
+It does not run browser OAuth or test STDIO servers. Without CTXPIPE_API_KEY,
+a successful result means the endpoint is ready for OAuth, not that
+authenticated tools work.
 `,
     )
     .action(async (rawOpts: Record<string, unknown>) => {
@@ -561,10 +566,17 @@ MCP auth:
       })
   }
 
+  addAwsCommands(program, argv)
+
   if (argv.length === 0) {
     program.outputHelp()
     return
   }
 
-  await program.parseAsync(argv, { from: "user" })
+  try {
+    await program.parseAsync(argv, { from: "user" })
+  } catch (err) {
+    if (err instanceof HandledExit) return
+    throw err
+  }
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env npx tsx
 /**
- * Smoke-test a deployed stack: wait for `/.status`, then run the backend's
- * `validateTarget` checks. Exit 1 when a check fails.
+ * Smoke-test a deployed stack: wait for `/.status`, then run the target
+ * checks of `ctxpipe/checks`. Exit 1 when a check fails.
  *
  * Usage:
  *   pnpm --filter @ctxpipe/aws-cdk-self-host smoke [https://<origin>]

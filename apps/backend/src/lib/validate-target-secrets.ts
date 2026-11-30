@@ -1,15 +1,16 @@
+import type { CheckResult } from "ctxpipe/checks"
 import { eq } from "drizzle-orm"
 import { App, Octokit } from "octokit"
 
 import type { Env } from "../config/env.js"
 import { getSystemDb, withOrgDbContext } from "../db/client.js"
 import { connectionDirectory, connections } from "../db/schema/connections.js"
+import { formatUnknownError } from "../db/transientDbRetry.js"
 import { normalisePrivateKey } from "../models/github-installation.js"
 import {
   decryptConnectionSecret,
   isConnectionSecretCiphertext,
 } from "./connection-secrets.js"
-import { type CheckResult, check } from "./validate-target.js"
 
 /*
  * The secret checks of a deployed ctxpipe (CTX-1217). They run inside the
@@ -25,11 +26,24 @@ import { type CheckResult, check } from "./validate-target.js"
 
 export async function validateTargetSecrets(env: Env): Promise<CheckResult[]> {
   return [
-    await check("connection secrets decrypt", () =>
+    await check("secrets.connection_decrypt", () =>
       checkConnectionSecrets(env),
     ),
-    await check("github installation token", () => checkGithubApp(env)),
+    await check("secrets.github_token", () => checkGithubApp(env)),
   ]
+}
+
+// Not the wrapper of ctxpipe/checks: the backend image runs these checks and
+// has no `ctxpipe` package, so this file imports only its type.
+async function check(
+  id: string,
+  fn: () => Promise<string>,
+): Promise<CheckResult> {
+  try {
+    return { id, status: "pass", detail: await fn() }
+  } catch (error) {
+    return { id, status: "fail", detail: formatUnknownError(error) }
+  }
 }
 
 /**
