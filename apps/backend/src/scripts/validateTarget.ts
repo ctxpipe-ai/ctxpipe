@@ -1,8 +1,9 @@
 /**
- * The smoke checks of a deployed ctxpipe (CTX-1217): the status, the UI, the
- * OAuth metadata of the origin, the MCP challenge, the OpenAPI spec and an
- * MCP read with an API key of a test organization. The checks change no
- * customer row. The only database write is the request counter of the test
+ * The smoke checks of a deployed ctxpipe (CTX-1217): the target checks of
+ * `ctxpipe/checks` (packages/cli/src/checks/target.ts): the status, the UI,
+ * the OAuth metadata of the origin, the authorization server, the MCP
+ * challenge, the OpenAPI spec and an MCP read with an API key of a test
+ * organization. The checks change no customer row. The only database write is the request counter of the test
  * API key (Better Auth). It prints the results as JSON and exits with 1 when
  * a check fails.
  *
@@ -14,7 +15,7 @@
  * loopback.
  *
  * Environment: VALIDATE_API_KEY (a personal API key of a test organization).
- * Without it, the `mcp read` check fails. Give --no-mcp-read to skip that
+ * Without it, the script stops before the first request. Give --no-mcp-read to skip that
  * check, for example on an empty database. Optional: CF_ACCESS_CLIENT_ID and
  * CF_ACCESS_CLIENT_SECRET (the Cloudflare Access service token of an
  * internal host name).
@@ -27,11 +28,12 @@
  * (then revokes) a GitHub installation token with the target's App ID and
  * key. The HTTP checks pass with a wrong value of either secret.
  */
+import type { CheckResult } from "ctxpipe/checks"
+
 import { parseEnv } from "../config/env.js"
 import { closeDb, initDb } from "../db/client.js"
 import { formatUnknownError } from "../db/transientDbRetry.js"
 import { validateTargetSecrets } from "../lib/validate-target-secrets.js"
-import { type CheckResult, validateTarget } from "../lib/validate-target.js"
 import { initEvlog } from "../observability/logger.js"
 
 async function main(argv: string[]): Promise<number> {
@@ -51,9 +53,18 @@ async function main(argv: string[]): Promise<number> {
     throw new Error(
       "Give the backend origin, for example https://app.ctxpipe.ai",
     )
+  const apiKey = process.env.VALIDATE_API_KEY?.trim()
+  const skipMcpRead = argv.includes("--no-mcp-read")
+  if (!apiKey && !skipMcpRead)
+    throw new Error(
+      "No API key. Set VALIDATE_API_KEY to a personal API key of a test organization, or give --no-mcp-read.",
+    )
   const id = process.env.CF_ACCESS_CLIENT_ID
   const secret = process.env.CF_ACCESS_CLIENT_SECRET
-  const results = await validateTarget({
+  // A dynamic import: the backend image runs only --secrets, and it has no
+  // `ctxpipe` package.
+  const { runTargetChecks } = await import("ctxpipe/checks")
+  const results = await runTargetChecks({
     baseUrl,
     ...(id && secret
       ? {
@@ -63,17 +74,14 @@ async function main(argv: string[]): Promise<number> {
           },
         }
       : {}),
-    ...(process.env.VALIDATE_API_KEY
-      ? { apiKey: process.env.VALIDATE_API_KEY }
-      : {}),
-    skipMcpRead: argv.includes("--no-mcp-read"),
+    ...(apiKey && !skipMcpRead ? { apiKey } : {}),
   })
   return report(results)
 }
 
 function report(results: CheckResult[]): number {
   process.stdout.write(`${JSON.stringify(results, null, 2)}\n`)
-  return results.every((result) => result.ok) ? 0 : 1
+  return results.some((result) => result.status === "fail") ? 1 : 0
 }
 
 main(process.argv.slice(2)).then(

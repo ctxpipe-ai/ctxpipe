@@ -22,7 +22,18 @@
     "README.md"
   ],
   "type": "module",
+  "exports": {
+    "./checks": "./src/checks/target.ts",
+    "./package.json": "./package.json"
+  },
   "publishConfig": {
+    "exports": {
+      "./checks": {
+        "types": "./dist/checks/target.d.ts",
+        "default": "./dist/checks/target.js"
+      },
+      "./package.json": "./package.json"
+    },
     "access": "public"
   },
   "scripts": {
@@ -42,6 +53,7 @@
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "msw": "^3.0.7",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"
   },

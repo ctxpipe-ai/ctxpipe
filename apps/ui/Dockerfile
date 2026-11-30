@@ -7,10 +7,11 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml* ./
 COPY patches patches
 COPY apps/ui/package.json apps/ui/package.json
 COPY apps/backend/package.json apps/backend/package.json
-# apps/backend links @ctxpipe/visual-review (workspace:*). pnpm 11.28.13 and
-# later stop a frozen install when the manifest of a linked workspace package
-# is missing.
+# apps/backend links @ctxpipe/visual-review and ctxpipe (workspace:*). pnpm
+# 11.28.13 and later stop a frozen install when the manifest of a linked
+# workspace package is missing.
 COPY packages/visual-review/package.json packages/visual-review/package.json
+COPY packages/cli/package.json packages/cli/package.json
 # The pnpm store is a BuildKit cache mount (scripts/checks/README.md, Builds).
 RUN --mount=type=cache,id=pnpm-store,target=/pnpm/store \
     pnpm install --store-dir /pnpm/store --frozen-lockfile

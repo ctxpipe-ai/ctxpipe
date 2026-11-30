@@ -677,7 +677,7 @@ async function main(): Promise<void> {
         pollMs: 15_000,
         log: console.log,
       })
-      if (!ok) throw new Error("validateTarget reported a failed check.")
+      if (!ok) throw new Error("A target check of the smoke failed.")
     })
 
     const workspace = await phase("workspace hydrate", async () => {

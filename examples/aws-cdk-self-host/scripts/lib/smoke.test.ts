@@ -11,8 +11,8 @@ import { runSmoke } from "./smoke"
 
 /*
  * A fake ctxpipe origin on a loopback port: a real HTTP server that answers
- * as a deployed stack does. The smoke runs the backend's validateTarget CLI
- * against it, in a child process.
+ * as a deployed stack does. The smoke runs the target checks of
+ * `ctxpipe/checks` against it.
  */
 
 const apiKey = "test-api-key"
@@ -43,7 +43,17 @@ beforeAll(() => {
           { headers: { "content-type": "text/html" } },
         )
       if (pathname === "/.well-known/oauth-protected-resource/mcp")
-        return json({ resource: `${origin}/mcp` })
+        return json({
+          resource: `${origin}/mcp`,
+          authorization_servers: [`${origin}/api/auth`],
+        })
+      if (pathname === "/.well-known/oauth-authorization-server/api/auth")
+        return json({
+          issuer: `${origin}/api/auth`,
+          authorization_endpoint: `${origin}/api/auth/oauth2/authorize`,
+          token_endpoint: `${origin}/api/auth/oauth2/token`,
+          registration_endpoint: `${origin}/api/auth/oauth2/register`,
+        })
       if (pathname === "/.docs/openapi")
         return json({ openapi: "3.1.0" }, openapiStatus)
       if (pathname === "/mcp") {
@@ -113,7 +123,7 @@ describe("smoke", () => {
 
     expect(await done).toBe(true)
     expect(lines.filter((line) => line.startsWith("Waiting"))).toHaveLength(2)
-    expect(lines).toContain("PASS mcp read: 1 tools; list_workspaces answered")
+    expect(lines).toContain("PASS target.mcp_read: 1 tools; list_workspaces answered")
     expect(mcpKeys.length).toBeGreaterThan(0)
     expect(new Set(mcpKeys)).toEqual(new Set([apiKey]))
   }, 30_000)
@@ -122,8 +132,7 @@ describe("smoke", () => {
     const { done, lines } = run()
 
     expect(await done).toBe(true)
-    expect(lines).toContain("No API key: the MCP read is skipped.")
-    expect(lines.some((line) => line.includes("mcp read"))).toBe(false)
+    expect(lines).toContain("SKIP target.mcp_read: no API key, so no MCP read")
     expect(mcpKeys).toEqual([])
   }, 30_000)
 
@@ -132,7 +141,7 @@ describe("smoke", () => {
     const { done, lines } = run({ apiKey })
 
     expect(await done).toBe(false)
-    expect(lines).toContain("FAIL openapi: the spec gave 500")
+    expect(lines).toContain("FAIL target.openapi: the spec gave 500")
   }, 30_000)
 
   test("fails when /.status does not answer in time", async () => {
