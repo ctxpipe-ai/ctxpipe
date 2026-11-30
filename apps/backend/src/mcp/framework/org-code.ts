@@ -379,6 +379,86 @@ export async function searchCodeText(
   return capped(matches, scope, scope.skipped, input)
 }
 
+/** Paths that one hint of `pathGlobMissHint` names at most. */
+const MISS_HINT_PATHS = 8
+
+/**
+ * Why a text search with `pathGlob` found no file. An empty result alone
+ * does not tell the agent if the glob is wrong or if the words are wrong.
+ *
+ * - When some file paths match the glob, the hint names two of them and
+ *   says that no file holds the query.
+ * - When no file path matches the glob, the hint names the paths in the same
+ *   folder whose name starts with the first word of the file name in the
+ *   glob, as `ls` would show them. An agent that guesses a file name, such as
+ *   the name of a test, then sees the real names.
+ *
+ * Returns undefined when codesearch fails, because the hint is optional.
+ */
+export async function pathGlobMissHint(
+  org: CallOrg,
+  scope: CodeScope,
+  pathGlob: string,
+): Promise<string | undefined> {
+  if (scope.repositories.length === 0) return undefined
+  const rooted = pathGlob.includes("/")
+  const paths = async (regex: string) => {
+    const found = await codeSearch(org.id, {
+      query: `file:${zoektLiteralQuery(regex)}`,
+      repositories: scope.repositories.map((repository) => ({
+        id: repository.repositoryId,
+        name: repository.handle,
+        zoektRepoId: repository.zoektRepoId,
+      })),
+      strict: true,
+      transport: transportFor({ limit: MISS_HINT_PATHS }),
+    })
+    const handles = new Map(
+      scope.repositories.map((r) => [r.zoektRepoId, r.handle]),
+    )
+    const files =
+      ((found[0]?.response as { Files?: unknown } | undefined)?.Files as
+        | Array<{ FileName?: string; RepositoryID?: number }>
+        | undefined) ?? []
+    return files
+      .flatMap((file) => {
+        const handle =
+          file.RepositoryID === undefined
+            ? undefined
+            : handles.get(file.RepositoryID)
+        return handle && file.FileName ? [`${handle}:${file.FileName}`] : []
+      })
+      .sort()
+      .slice(0, MISS_HINT_PATHS)
+  }
+  try {
+    const matching = await paths(
+      pathGlobRegex(rooted ? pathGlob : `**/${pathGlob}`),
+    )
+    if (matching.length > 0) {
+      return `pathGlob "${pathGlob}" matches files, such as ${matching.slice(0, 2).join(" and ")}, but no file holds the query. Search again without pathGlob, or with other words.`
+    }
+    // The literal start of the glob: the folder, and the first word of the
+    // file name.
+    const literal = pathGlob.split(/[*?[{]/, 1)[0] as string
+    const folder = rooted ? literal.slice(0, literal.lastIndexOf("/") + 1) : ""
+    const word = /^[^/_.-]*/.exec(literal.slice(folder.length))?.[0] ?? ""
+    const escape = (text: string) => text.replace(/[\\^$.|?*+()[\]{}]/g, "\\$&")
+    const near =
+      rooted || word
+        ? await paths(
+            `${rooted ? "^" : "(?:^|/)"}${escape(folder + word)}[^/]*$`,
+          )
+        : []
+    return near.length > 0
+      ? `No file path matches pathGlob "${pathGlob}". Paths with a near name: ${near.join(", ")}.`
+      : `No file path matches pathGlob "${pathGlob}". Call list_files with repository to see the folder.`
+  } catch {
+    log.warn({ step: "mcp.code_search.glob_hint_failed", orgId: org.id })
+    return undefined
+  }
+}
+
 /** The anchors that each graph primitive needs (the codesearch `/graph` rules). */
 function checkGraphAnchors(
   body: Omit<GraphRequestBody, "checkoutKey" | "limit">,
