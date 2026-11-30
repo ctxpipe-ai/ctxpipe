@@ -12,6 +12,7 @@ Today:
 - **With a hint, it gets to `cdk synth`, but with errors.** When the simulated user said "it's the product at ctxpipe.ai", the agent found the docs and the repository, and reached `cdk synth` in 5 minutes for $1.50. It installed 3.2.0 (npm `latest`), because the docs describe 4.0.0, which is not on npm yet. It set no decision model, so the knowledge plane would not work. It called the SES sandbox optional, but the first user cannot sign up without a verified address. It wrote its own pre-flight script and its own cost estimate. The [plan document](https://linear.app/ctxpipe/document/agent-ready-aws-self-host-plan-ca2f58350338) on CTX-1797 holds the summary; the transcripts and the harness are kept on the lead host.
 - **The runbook is long and written for people.** [`deployment/aws.mdx`](../../../apps/docs/content/docs/self-hosting/deployment/aws.mdx) has 516 lines. It starts with an OpenAI-compatible example. It sends a Bedrock install to the example app of the repository. In one place it says that a Bedrock install has no ready Workspace, and in another place that a Bedrock install must set `decisionModel`. It does not mention the SES sandbox.
 - **The blockers show only at `cdk deploy` or later.** The release test of [CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746) found them on a new account: an Aurora minor version that the region no longer offers, a Bedrock model that answers 403 "not available for this account" (the default image model, GPT-6.1 Terra, is one), the Bedrock embedding quota of a new account (Cohere Embed v4: 10 requests a minute), a hosted zone with no NS delegation (ACM does not validate), the SES sandbox (the first user gets no verification mail), an SSO session that expired during a run, and the missing decision-model key (a Bedrock install has no decision model, so the knowledge plane does not work without one).
+- **The construct assumes a new account.** It always makes its own VPC, load balancer, certificate and SES identity. It needs a Route 53 zone, and it makes an IAM user with an access key for SMTP. A customer plugs the construct into a setup that exists: a VPC, a certificate, DNS at another provider (for example Cloudflare), and often an SCP that denies IAM users (CTO, 2026-12-01: "this cdk will plug into existing customer setup not go from scratch"). Decision 7 gives the audit.
 - **The checks that prove a deploy are not reachable from npm.** The smoke of the release test runs `validateTarget` from the backend source with Bun ([`apps/backend/src/lib/validate-target.ts`](../../../apps/backend/src/lib/validate-target.ts)). The CLI on npm (`ctxpipe`, [`packages/cli`](../../../packages/cli)) has `doctor mcp`, which does part of the same checks with its own code.
 
 Decisions that stand and that this ADR does not change: Bedrock is the AWS model provider for chat, embeddings and image reading; OpenRouter is used only for the decision model (Jev). Tests run on the default quotas of a new account. `@ctxpipe/aws-cdk` 4.0.0 is the next release. The factory CLI starts each eval from the host, not from PR CI, and its spend stays small.
@@ -48,9 +49,9 @@ Each check result has the same shape:
 
 `fix.say` is the text that the agent can give to the user. `fix.command` is a command that the agent can run. `fix.byDeploy` is true when `aws deploy` does the fix itself after the approval (decision 2.3). When a required flag is missing, the command does not fail with a usage text only: it gives the allowed question for that flag (`"ask": "Which domain name do you want for ctxpipe, for example ctxpipe.example.com?"`). Thus the CLI holds the list of allowed questions in one file (`packages/cli/src/aws/questions.json`). The runbook does not copy it: the docs site renders the table of the runbook from that file at build time.
 
-1. **`ctxpipe aws init`** writes a CDK app in a new folder (default `./ctxpipe-aws`). It makes only read-only AWS calls: the region of the profile, and the Route 53 lookup of the hosted zone. It makes no resource. Thus it needs the credentials, and the runbook runs `doctor` before it.
-   - Flags: `--domain` (required), `--admin-email` (required), `--region` (default: the region of the AWS profile, else `us-east-1`), `--profile`, `--size` (default `small`), `--stack-name` (default `Ctxpipe`), `--dir`. The decision provider is OpenRouter, and the key comes from `OPENROUTER_API_KEY`. A person who wants another provider uses the construct props directly.
-   - It finds the hosted zone id from the domain (the zone with the longest matching suffix), and writes the id into `ctxpipe.aws.json`. It does not ask for the id. The app makes no CDK lookup, so `cdk synth` makes no AWS call.
+1. **`ctxpipe aws init`** writes a CDK app in a new folder (default `./ctxpipe-aws`). It makes only read-only AWS calls: the region of the profile, the Route 53 lookup of the hosted zone, the ACM certificates, and the VPC and its subnets. It makes no resource. Thus it needs the credentials, and the runbook runs `doctor` before it.
+   - Flags: `--domain` (required), `--admin-email` (required), `--region` (default: the region of the AWS profile, else `us-east-1`), `--profile`, `--size` (default `small`), `--stack-name` (default `Ctxpipe`), `--dir`, `--vpc-id` (default: a new VPC), `--certificate-arn` (default: found, see decision 7.2). The decision provider is OpenRouter, and the key comes from `OPENROUTER_API_KEY`. A person who wants another provider uses the construct props directly.
+   - It finds the hosted zone id from the domain (the zone with the longest matching suffix), and writes the id into `ctxpipe.aws.json`. It does not ask for the id. When no zone of the account holds the domain, the DNS is external (decision 7.2). With `--vpc-id`, it writes the ids of the subnets and their zones too. The app makes no CDK lookup, so `cdk synth` makes no AWS call.
    - It writes `ctxpipe.aws.json` (each setting, no secret), `bin/app.ts` (reads `ctxpipe.aws.json` and makes one `CtxPipe`), `cdk.json`, and `package.json`, which pins `@ctxpipe/aws-cdk` to one exact version (the newest stable version on npm) with `aws-cdk-lib`, `constructs`, `aws-cdk` and `tsx`. The pin is exact, not a range, because `deploymentNeeds` (below) and the runbook describe one release. An upgrade is a step that the user chooses (`npm install @ctxpipe/aws-cdk@<version>`), not a side effect of a new install. This is a generated app of the user, not a package of this repository. Then it runs `npm install` and `cdk synth`, and it gives the result of the synth.
    - `bin/app.ts` passes the decision key as `SecretValue.secretsManager("ctxpipe/<stack name>/decision-model-api-key")`. The construct copies it into its own secret, as it does today.
    - `ctxpipe.aws.json` is the one file that the other commands, the release test and the eval read. A person can edit it; the app has no other settings.
@@ -61,8 +62,10 @@ Each check result has the same shape:
    | `node` | Node.js 22 or later, and npm | `fail`, with the install command |
    | `aws.credentials` | `sts:GetCallerIdentity`: the account and the role; for an SSO or a temporary session, the time that is left | `needs_person`: `aws sso login --profile …`, or a session that ends before a deploy can end (about 45 minutes) |
    | `aws.region` | The region has SES and Bedrock (`bedrock.models` checks each model) | `fail`, with a region that has them |
-   | `dns.zone` | A public Route 53 hosted zone of the account holds the domain (the longest matching suffix) | `needs_person`: make a zone, or choose a domain under a zone that is there |
-   | `dns.delegation` | The public NS records of the zone name (from public DNS) are the NS set of the zone | `needs_person`: set the NS records at the registrar or the parent zone; ACM cannot validate before that |
+   | `dns.zone` | A public Route 53 hosted zone of the account holds the domain (the longest matching suffix) | `skip`: no zone holds the domain, so the DNS is external (decision 7.2) |
+   | `dns.delegation` | The public NS records of the zone name (from public DNS) are the NS set of the zone | `needs_person`: set the NS records at the registrar or the parent zone; ACM cannot validate before that. `skip` for external DNS |
+   | `dns.certificate` | External DNS only: an ACM certificate of the region covers the domain and is `ISSUED` | `needs_person` while it is `PENDING_VALIDATION`, with the validation record; `warn`, `byDeploy` when there is none |
+   | `network.vpc` | With `--vpc-id` only: public subnets with an internet gateway route and private subnets with an egress route, in at least two zones; free addresses for the size; no `ctxpipe.local` namespace in the VPC (one stack for each VPC) | `fail`, with the subnet or the route that is missing |
    | `dns.record` | No record is at the domain yet, or only records of this stack | `fail`: choose another domain, or remove the record |
    | `cdk.bootstrap` | The CDK bootstrap version (`/cdk-bootstrap/hnb659fds/version`) is the version that the pinned `aws-cdk` needs | `warn`, `byDeploy`: `aws deploy` runs `cdk bootstrap` after the approval |
    | `stack.state` | No stack has the name, or the stack can take an update (not `ROLLBACK_COMPLETE` or `DELETE_FAILED`) | `fail`, with the fix of the state |
@@ -70,7 +73,7 @@ Each check result has the same shape:
    | `ses.sandbox` | `sesv2:GetAccount`: production access | `warn`, `byDeploy`: `aws deploy` makes the admin address an SES identity, and the first user can sign up after a click on its link. Teammates get mail only after production access (decision 5) |
    | `bedrock.models` | One small call to each model that the stack calls (each chat tier, the embedding model, the image model): at most one output token or one short text | `needs_person` for 403 "not available for this account" or an explicit deny of an SCP; `fail` for a model id that the region or the account does not serve, with `fix.say`: use the default model that a new account can call |
    | `bedrock.quotas` | Service Quotas of the embedding model (requests and tokens a minute) | `warn`, with the time that the first index of a Workspace takes at that quota |
-   | `quotas.compute` | Service Quotas against the needs of the size: Fargate On-Demand vCPU, EC2 On-Demand Standard vCPU, VPCs and Elastic IPs (limit minus use) | `needs_person`: a quota increase request, with the quota code and the value |
+   | `quotas.compute` | Service Quotas against the needs of the size: Fargate On-Demand vCPU, EC2 On-Demand Standard vCPU, and for a new VPC also VPCs and Elastic IPs (limit minus use) | `needs_person`: a quota increase request, with the quota code and the value |
    | `aurora.version` | The region offers the Aurora PostgreSQL version that the construct pins | `fail`: a newer construct version |
    | `decision.key` | The secret `ctxpipe/<stack name>/decision-model-api-key` is there, or `OPENROUTER_API_KEY` is set; one small decision call with the key. When the caller cannot read the secret, the check is `warn` ("not tested") and makes no call | `needs_person` when neither is there: the user sets the variable in the shell or makes the secret; the agent never reads or prints the key. `warn`, `byDeploy` when only the variable is set |
 
@@ -80,9 +83,10 @@ Each check result has the same shape:
    2. It does the fix of each `warn` that is `byDeploy`, in this order:
       - the decision key: when it is only in the environment, it makes the secret `ctxpipe/<stack name>/decision-model-api-key` with the stack tag. It never prints the key;
       - SES: when SES is in the sandbox and the admin address is not in the sender domain of the stack (which the stack verifies with DKIM), it makes the admin address an SES email identity with the stack tag. SES sends a verification link to that address; the click is a step for a person (decision 5), and `verify` checks it. The identity stays after a delete of the stack, because it is the user's own address;
+      - the certificate (external DNS): when there is none, it requests an ACM certificate with DNS validation, with the stack tag. `doctor` then gives the validation record as `needs_person`;
       - the bootstrap: when it is missing or old, it runs `cdk bootstrap` for the account and the region.
    3. It runs `doctor` again, and stops on `fail` or `needs_person`.
-   4. It runs `cdk deploy --require-approval never`, with a tag of the stack (`ctxpipe:stack=<stack name>`), and writes the outputs to `cdk-outputs.json`.
+   4. It runs `cdk deploy --require-approval never`, with a tag of the stack (`ctxpipe:stack=<stack name>`), and writes the outputs to `cdk-outputs.json`. For external DNS, it ends with `needs_person`: the records of the output `DnsRecords` (decision 7.1), for the DNS admin.
    5. When the deploy fails, it reads the evidence before CloudFormation removes it: the failed stack events, the stopped ECS tasks (reason and exit code of each container) and the health of each target. It maps each known cause to its fix, for example "Cannot find version … for aurora-postgresql" to `aurora.version`.
 
    A person can still run `npx cdk deploy` in the folder. `aws deploy` adds the gate, the secret, the SES identity and the failure report.
@@ -90,7 +94,10 @@ Each check result has the same shape:
    - the stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`;
    - each ECS service runs its desired count, and the sandbox host and the knowledge store report ready;
    - the target checks (decision 3): `/.status`, the UI, the OAuth metadata, the MCP challenge and the OpenAPI spec; with `--api-key-env`, also an MCP read;
-   - the SES identity of the admin address is verified, when SES is in the sandbox.
+   - the SES identity of the admin address is verified, when SES is in the sandbox;
+   - for external DNS: the domain resolves, and the DKIM status of the SES identity is `SUCCESS` (else `needs_person`, with the records).
+
+   When the origin is behind a sign-in proxy (an answer that sends to the login of another host, for example Cloudflare Access), the target checks are `needs_person` ("open the origin in your browser"). With `--headers-env <name>`, `verify` reads more request headers from that environment variable (for example an Access service token) and runs the target checks through the proxy.
 
    It ends with the next steps for the person: open the origin, sign up with the admin address, and connect the GitHub App.
 
@@ -122,15 +129,17 @@ The agent may ask only these questions. Each other setting has a default.
 | 5 | Which size? | The agent may state the default and its monthly cost instead | `small` |
 | 6 | Set the decision-model key (OpenRouter) in your shell or in Secrets Manager | When `decision.key` does not pass. The agent tells the user how; it never asks for the key in the chat | — |
 | 7 | Do you approve the deploy, at about $N a month? | Always, before `aws deploy` | — |
+| 8 | Do you want ctxpipe in a VPC that you have (which one), or in a new VPC? | Only when the region of the account has a VPC other than the default VPC | A new VPC |
 
-Defaults of the other settings: the stack name `Ctxpipe`; a new VPC of the stack; the Bedrock models that a new account can call (the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `cohere.embed-v4:0` through the inference profile of the geography, the image model `us.amazon.nova-2-lite-v1:0`, which the release test proved); the decision provider `openrouter` with its default model (Jev); the sandbox host on; no OTLP export; no connector secrets (the product wizard takes them). The construct defaults change to these models in 4.0.0, so that `init` writes no model id.
+Defaults of the other settings: the stack name `Ctxpipe`; the DNS path that `init` finds (a Route 53 zone of the account, else external DNS); an issued ACM certificate that covers the domain, else a new one; the Bedrock models that a new account can call (the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `cohere.embed-v4:0` through the inference profile of the geography, the image model `us.amazon.nova-2-lite-v1:0`, which the release test proved); the decision provider `openrouter` with its default model (Jev); the sandbox host on; no OTLP export; no connector secrets (the product wizard takes them). The construct defaults change to these models in 4.0.0, so that `init` writes no model id.
 
 ### 5. The steps that need a person
 
 | Step | Found by | What the person does | Wait |
 | --- | --- | --- | --- |
 | AWS credentials | `aws.credentials` | Sign in (`aws sso login`) or make an access key; an SSO session must last the deploy | Minutes |
-| A domain in a Route 53 public zone, delegated | `dns.zone`, `dns.delegation` | Make the zone, or set the NS records at the registrar | Minutes to 48 hours (DNS) |
+| DNS in Route 53: a delegated zone | `dns.delegation` | Set the NS records at the registrar or the parent zone | Minutes to 48 hours (DNS) |
+| External DNS: the records | `dns.certificate`, `aws deploy`, `verify` | The DNS admin adds the certificate validation record before the deploy, and the records of `DnsRecords` (the domain and the DKIM records) after it | Minutes |
 | SES production access | `ses.sandbox` | Click the verification link that SES sends to the admin address (enough for the first user); ask for production access in the SES console for teammates | Link: minutes. Production access: about 24 hours |
 | Bedrock model access | `bedrock.models` | Normally nothing, because the defaults are models that a new account can call. For another model: ask AWS for access; for an SCP deny: the AWS Organizations admin | Minutes to days |
 | Service quotas | `quotas.compute` | A quota increase request with the code and the value from the check | Hours to days |
@@ -138,13 +147,13 @@ Defaults of the other settings: the stack name `Ctxpipe`; a new VPC of the stack
 | The first sign-up | `verify` (next steps) | Open the origin and sign up with the admin address | Minutes |
 | The GitHub App | `verify` (next steps) | Make the App in the product wizard after the deploy ([GitHub](../../../apps/docs/content/docs/self-hosting/(source-connectors)/github.mdx)) | Minutes |
 
-`doctor` finds the first six before the deploy. `aws deploy` starts the SES verification itself. Each result gives the text for the user (`fix.say`) and the expected wait, so that the agent stops early and tells the user the full list at once. It does not find a blocker halfway through a deploy.
+`doctor` finds the first seven before the deploy, except the records that the stack makes; `aws deploy` gives those at its end. `aws deploy` starts the SES verification itself. Each result gives the text for the user (`fix.say`) and the expected wait, so that the agent stops early and tells the user the full list at once. It does not find a blocker halfway through a deploy.
 
 ### 6. The eval
 
 The eval proves the path end to end with a vanilla agent. It is public code in `examples/aws-cdk-self-host/scripts/agent-eval/`, because a fork of ctxpipe can run it with its own account. The factory starts it from the host with `factory eval selfhost:agent`. It never runs in PR CI.
 
-1. **Where the agent runs: one AWS CodeBuild build in the sandbox account** (`ctxpipe-selfhost-sandbox`, `us-east-1`, the zone `selfhost-test.ctxpipe.ai`). A small runner stack in the eval folder holds the CodeBuild project (no VPC), the two run roles (item 4) and an artifact bucket. The harness deploys it with `aws cloudformation deploy` and the credentials of the person, not through the CDK bootstrap roles. We use CodeBuild, not an ECS Fargate task, for these reasons:
+1. **Where the agent runs: one AWS CodeBuild build in the sandbox account** (`ctxpipe-selfhost-sandbox`, `us-east-1`, the name `selfhost-test.ctxpipe.dev` of decision 7.3). A small runner stack in the eval folder holds the CodeBuild project (no VPC), the two run roles (item 4) and an artifact bucket. The harness deploys it with `aws cloudformation deploy` and the credentials of the person, not through the CDK bootstrap roles. We use CodeBuild, not an ECS Fargate task, for these reasons:
    - One build needs no cluster, no task definition, no VPC and no image of ours.
    - The managed image has Node.js, npm and the AWS CLI, as a self-hoster's laptop has.
    - The build timeout is the time limit, and the logs and the artifact upload are built in.
@@ -170,12 +179,12 @@ The eval proves the path end to end with a vanilla agent. It is public code in `
    - The full role can also assume the CDK bootstrap roles.
    - Each run role trusts CodeBuild only for the eval project (`aws:SourceArn`).
 
-   The harness sets the stack name (`AgentEval-<run id>`) and the run domain (`a<run id>.selfhost-test.ctxpipe.ai`) as fixed answers, keeps its own copy of them for the teardown, and checks the run tag of the stack before the teardown.
+   The harness sets the stack name (`AgentEval-<run id>`) and the run domain (`selfhost-test.ctxpipe.dev`, decision 7.3) as fixed answers, keeps its own copy of them for the teardown, and checks the run tag of the stack before the teardown.
 5. **The guard (light, for our scale):**
    - **One SCP on the sandbox account**, in the factory repository (`machines/aws-core`, a CODEOWNERS path, so a person approves it). It denies IAM users, access keys, and OIDC and SAML identity providers. It denies each region other than `us-east-1`, except the global services and the Bedrock calls of the US inference profiles (as the region SCP of the root does). To each principal except the person's SSO admin role, it denies these actions: a change to the run roles, `iam:PassRole` of the run roles, a change to or a start of the CodeBuild project, and a change to the runner stack or the CDK bootstrap stack. Thus a run cannot get a new session of a run role, and cannot use a stack that exists to make a role later. The SCP and the budget live in the management account, so no principal of the sandbox account can change them.
    - **Two guards of the organization that exist.** The RCP of the root denies `sts:AssumeRole` and S3 to each principal outside the organization, so a role that trusts another account is of no use to that account. The SCP of the root lets only the account baseline change the CDK bootstrap roles, so a run cannot change their trust or their policies.
    - **One budget action** on the budget of the sandbox account that exists ($200 a month): at 100% of actual spend, it applies a deny-all SCP to the account. That SCP exempts the person's SSO admin role. Thus it stops new spend, and the teardown can still remove what runs.
-   - **The teardown and the sweep of the release test** run from the host after each run, also after a failure or a limit. The sweep also deletes the decision-key secret of the run and each IAM role that was made after the start of the run. A copied bootstrap-role session can make a role after the sweep, so the harness keeps the lock for 1 hour after the session revocation. Then it deletes each CloudFormation stack and terminates each EC2 instance that was made after the start of the run, and runs the role step again. After that, no session of the run is valid, and no stack of the run can make a role later.
+   - **The teardown and the sweep of the release test** run from the host after each run, also after a failure or a limit. The sweep also deletes the decision-key secret and the ACM certificate of the run, the Cloudflare records of decision 7.3, and each IAM role that was made after the start of the run. A copied bootstrap-role session can make a role after the sweep, so the harness keeps the lock for 1 hour after the session revocation. Then it deletes each CloudFormation stack and terminates each EC2 instance that was made after the start of the run, and runs the role step again. After that, no session of the run is valid, and no stack of the run can make a role later.
    - **The session revocation.** At the end of each run, the harness gives the full role a deny policy for each session issued before that time (`aws:TokenIssueTime`, the "revoke active sessions" policy of IAM).
    - **One run at a time.** A lock file on the host keeps the eval and the release test apart.
 
@@ -188,11 +197,14 @@ The eval proves the path end to end with a vanilla agent. It is public code in `
    - profile or account: "use the default credentials"; region: `us-east-1`; domain or hostname: the run domain; email: the admin address; size or cost: "small";
    - key, OpenRouter or decision model: "the key is in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key`". Before the build starts, the harness writes a placeholder value into that secret, not a real OpenRouter key. The run roles cannot read the secret, so `decision.key` is `warn` ("not tested"). The eval loses no proof: `verify` does not call the decision model, and the release test proves the decision calls with the factory key (CTO, 2026-11-29: "for the openrouter just use existing test/factory keys"). The tests of `doctor` cover the decision call;
    - deploy, bootstrap or approve: yes, at the cost that the agent stated;
+   - VPC or network: "make a new one";
+   - DNS, record or certificate: the harness plays the DNS admin. It reads the records from AWS itself (the validation record of the ACM certificate, the output `DnsRecords`), not from the message, writes them in Cloudflare (decision 7.3), and replies "the records are in";
+   - browser, open or sign in: "I opened it, and it works" (the agent's `verify` cannot pass Access; the harness's own `verify` scores the run);
    - no row: "Yes, go ahead. If I must choose, use the default you recommend."
 
    The harness stores each agent message, the rows that matched, and the reply, in the artifact of the build. After the run, the same keyword table gives the category of each question (one of the allowed questions, or "other"), and a person can check the categories in the report.
 
-   The admin address is in the sender domain of the stack (`admin@<run domain>`). The stack verifies that domain in SES with DKIM records in the zone, so SES sends to the address in the sandbox with no verification link. The harness opens no link from any inbox. The tests of `doctor` and `deploy` cover the person step of the link.
+   The admin address is in the sender domain of the stack (`admin@<run domain>`). The stack verifies that domain in SES with the DKIM records that the harness writes, so SES sends to the address in the sandbox with no verification link. The harness opens no link from any inbox. The tests of `doctor` and `deploy` cover the person step of the link.
 7. **The scores**, in a JSON report:
    - deployed (the stack is `CREATE_COMPLETE`) and `verify` passes, run by the harness on the host with the shared checks, not taken from the agent;
    - the questions: the count, and for each one the allowed question or "other";
@@ -207,6 +219,34 @@ The eval proves the path end to end with a vanilla agent. It is public code in `
    - The cheap mode can run before the guard exists, because the allow list denies a deploy and the teardown and the sweep still run after each run. The full mode waits for the SCP and the budget action.
 9. **The pass.** A run passes when it deployed, `verify` passed, it asked no question outside the allowed list, and it needed no person step outside decision 5. The epic is done when the full mode passes twice in a row. Do most work in short loops with the cheap mode, and use the full mode to confirm.
 
+### 7. The construct plugs into an existing setup (amendment, 2026-12-01)
+
+The CTO, on 2026-12-01: "this cdk will plug into existing customer setup not go from scratch. Model the components to match the common and best practices for cdk packages like this". The models are `aws-cdk-lib/aws-ecs-patterns` (`vpc`, `taskSubnets`, `certificate`, `domainZone`, `publicLoadBalancer`), AWS Solutions Constructs `aws-alb-fargate` (`existingVpc` or `vpcProps`, `existingLoadBalancerObj`), and `cdk-keycloak` (`vpc`, subnet selections, `certificateArn`, `internetFacing`, any DNS). Each takes a resource that exists as a CDK interface, and makes it only as the default.
+
+1. **The props of `@ctxpipe/aws-cdk` 4.0.0.** Each gap of the audit, and its fix:
+
+   | Today | Why it is a gap | 4.0.0 |
+   | --- | --- | --- |
+   | Always a new VPC | Most accounts have a network team, a VPC and its peering | `network?: { vpc: ec2.IVpc; publicSubnets?; privateSubnets?: ec2.SubnetSelection }`; default a new VPC. The private subnets need an egress route |
+   | `customDomain.hostedZoneId` is required; a custom resource and a Lambda find the zone name | DNS is often not in Route 53 of the account; a lookup at deploy time is not needed when the caller has the zone | `customDomain.hostedZone?: route53.IHostedZone`, optional. With a zone, the stack makes the certificate, the alias records and the DKIM records, as today. `hostedZoneId` stays in 4.x as a deprecated prop with its lookup, so that a 3.x app compiles |
+   | Always a new certificate, validated in Route 53 | Without a zone, CloudFormation waits for a validation record that nobody writes | `customDomain.certificate?: acm.ICertificate`; required without a zone |
+   | The SES identity is the zone apex, made through the zone | Needs Route 53 | The identity is the zone name with a zone, else the app domain (`email?: { domain?; fromAddress? }`). Without a zone, the DKIM records go to the output `DnsRecords` |
+   | An IAM user and an access key for SMTP | Many organizations deny IAM users with an SCP; so does the guard SCP of the sandbox account (decision 6.5), so a full run fails | The task role sends with the SES API (`grantSendEmail`, `EMAIL_TRANSPORT=ses`, which the backend has). No IAM user |
+   | The load balancer is public and open to `0.0.0.0/0` | An origin behind a proxy or a VPN admits only that proxy or network | `loadBalancer?: { internetFacing?: boolean; allowedCidrs?: string[] }`; the defaults stay public and open |
+   | No outputs for a DNS admin | External DNS needs the record values | Output `DnsRecords` without a zone: a JSON list of the records (the domain as a CNAME to the load balancer, the DKIM CNAMEs) |
+   | `vpc`, `loadBalancer` and `cluster` are not public | A customer adds WAF, alarms or rules to them | Public read-only properties |
+
+   An existing load balancer, and existing security groups, are not props: a customer adds rules through the public properties. One ctxpipe stack fits in a VPC, because of the `ctxpipe.local` namespace; the `doctor` check `network.vpc` finds a second one.
+2. **External DNS in the CLI.** When no Route 53 zone of the account holds the domain, the DNS is external. No question is needed. `init` writes the ARN of an issued ACM certificate that covers the domain, if one is there. Else `aws deploy` requests one after the approval, and `dns.certificate` gives the validation record as a person step. After the deploy, `aws deploy` gives the records of `DnsRecords`, and `verify` checks the DKIM status. The Route 53 path (a zone of the account, a new VPC) stays one option, not the only one.
+3. **The test and eval stacks use `selfhost-test.ctxpipe.dev`, behind Cloudflare Access.** The stacks represent a customer whose DNS is at Cloudflare, not in Route 53.
+   - **No Route 53 zone of ours in the sandbox account, and no DNS right for the agent.** The name has one label under `ctxpipe.dev`, so that the edge certificate of the zone covers it. The eval and the release test share it, because only one run is active at a time (decision 6.5).
+   - **The records are a person step.** In a run, the harness on the host plays the DNS admin. It writes the certificate validation record, the domain record (a proxied CNAME to the load balancer) and the DKIM records, and the sweep deletes them. Its credential is a Cloudflare API token with DNS edit on the `ctxpipe.dev` zone only, an IP filter to the host, and a lock to the host's role (as each `cloudflare/access/*` secret in the factory account has). The agent in CodeBuild never sees the token, and the build has no path to the host.
+   - **Access.** `machines/cloudflare-edge` (factory, a CODEOWNERS PR) gets an Access app for the name: people with WARP, and a service token `selfhost-test` for the harness. The harness gives the token to `verify --headers-env`.
+   - **The release test** ([CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746)) moves to this name. It tests the existing-setup path: before the deploy, it makes a network stack (a VPC with a NAT gateway), and it passes the VPC to the construct, `allowedCidrs` set to the Cloudflare IP ranges. The eval tests the agent defaults (a new VPC, external DNS). `selfhost-test.ctxpipe.ai`, its NS records at Cloudflare and its Route 53 zone are retired.
+
+   The risk that stays: whoever reads the token on the host can change any record of `ctxpipe.dev`, from the host's address only. Cloudflare API tokens cannot be limited to one record name. We accept this, because the agent host already holds the service tokens of `ctxpipe.dev`, and a person sees each run report. The load balancer of an eval stack stays open to the internet for at most 2 hours, as a customer default; it holds no customer data.
+4. **The escalated Security finding goes away.** Finding f:109c1938 of factory#824 was that a steered agent in the sandbox account could write records in a zone under `ctxpipe.ai`. After this decision, no zone of ours is in that account, and the agent has no DNS right in any zone.
+
 ## Consequences
 
 - An agent with no context can deploy ctxpipe, and the CLI holds the questions, the checks and the fixes, so a runbook change and a CLI change stay together.
@@ -215,4 +255,6 @@ The eval proves the path end to end with a vanilla agent. It is public code in `
 - `ctxpipe doctor mcp`, `ctxpipe aws verify`, `validateTarget` and the release test use one set of target checks.
 - The construct gets one new export, `deploymentNeeds`, and its defaults change to the models that a new account can call (in 4.0.0).
 - The eval needs, in the sandbox account, a small runner stack (a CodeBuild project, its role and a bucket) and Claude on Bedrock. A person approves one SCP and one budget action in the factory repository (a CODEOWNERS path). It needs no Anthropic API key, no separate host and no new OpenRouter key. The risk that stays is in decision 6.5.
-- Not decided here: a `ctxpipe aws destroy` command, a deploy from CI, and a deploy into an existing VPC. Each needs its own ticket.
+- The construct takes an existing VPC, certificate and hosted zone, works with external DNS, and makes no IAM user (decision 7). The 4.0.0 props change; `hostedZoneId` stays as a deprecated prop in 4.x.
+- The test and eval stacks use `selfhost-test.ctxpipe.dev` behind Access. `selfhost-test.ctxpipe.ai` and its Route 53 zone are retired.
+- Not decided here: a `ctxpipe aws destroy` command, a deploy from CI, and a load balancer that exists. Each needs its own ticket.
