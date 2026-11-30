@@ -81,19 +81,6 @@ export interface CtxPipeDeploymentNeeds {
      */
     readonly createsVpc: boolean
   }
-  /** The DNS of the domain. */
-  readonly dns: {
-    /**
-     * True when the props give a Route 53 hosted zone. Else the DNS is
-     * external, and the stack output `DnsRecords` gives the records.
-     */
-    readonly hostedZone: boolean
-    /**
-     * True when the stack makes the certificate (no `customDomain.certificate`),
-     * validated in the hosted zone.
-     */
-    readonly createsCertificate: boolean
-  }
   /**
    * The SES sender of the stack (`email`, else the hosted zone, else the
    * domain). The stack verifies the domain with DKIM.
@@ -297,10 +284,6 @@ export function deploymentNeeds(
         : []),
     ],
     network: { createsVpc },
-    dns: {
-      hostedZone: Boolean(props.customDomain.hostedZone),
-      createsCertificate: !props.customDomain.certificate,
-    },
     ses: { senderDomain: email.domain, senderAddress: email.fromAddress },
     monthlyCostUsd: {
       total: Object.values(rounded).reduce((sum, usd) => sum + usd, 0),

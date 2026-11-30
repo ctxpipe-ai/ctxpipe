@@ -60,9 +60,10 @@ const SERVICE_SETTINGS: Record<
     ],
     // The construct sends mail through the SES API with the task role.
     construct: ["EMAIL_TRANSPORT"],
-    // The construct and its docs page offer GitHub sign-in only.
     compose: [
+      // The construct sends mail through the SES API, not SMTP.
       "SMTP_CONNECTION_URL",
+      // The construct and its docs page offer GitHub sign-in only.
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
       "MICROSOFT_CLIENT_ID",

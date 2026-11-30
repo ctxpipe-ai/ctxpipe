@@ -1,12 +1,12 @@
 import * as cdk from "aws-cdk-lib"
 import { Match, Template } from "aws-cdk-lib/assertions"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
 import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { AGENT_VAULT_IMAGE } from "./internal/sandbox-host-construct"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 function synth(overrides: Partial<CtxPipeProps> = {}): Template {
@@ -15,13 +15,7 @@ function synth(overrides: Partial<CtxPipeProps> = {}): Template {
     env: { account: "123456789012", region: "us-east-1" },
   })
   new CtxPipe(stack, "CtxPipe", {
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-        hostedZoneId: "Z0123456789ABCDEF",
-        zoneName: "example.com",
-      }),
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },

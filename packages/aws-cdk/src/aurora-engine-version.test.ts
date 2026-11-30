@@ -1,10 +1,10 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
 import type * as rds from "aws-cdk-lib/aws-rds"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 
 type CfnResource = {
   Type: string
@@ -22,13 +22,7 @@ function rdsResources(
     env: { account: "123456789012", region: "us-east-1" },
   })
   const ctxpipe = new CtxPipe(stack, "CtxPipe", {
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-        hostedZoneId: "Z0123456789ABCDEF",
-        zoneName: "example.com",
-      }),
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },

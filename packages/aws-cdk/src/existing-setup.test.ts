@@ -2,38 +2,24 @@ import * as cdk from "aws-cdk-lib"
 import { Match, Template } from "aws-cdk-lib/assertions"
 import * as acm from "aws-cdk-lib/aws-certificatemanager"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import {
+  backendEnvironment,
+  existingVpc,
+  PRIVATE_SUBNETS,
+  PUBLIC_SUBNETS,
+  testZone,
+} from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 // The two paths of the construct (ADR-076 decision 7.1): a new VPC with a
 // Route 53 zone, and a VPC, a certificate and a DNS that the customer has.
 
-const PUBLIC_SUBNETS = ["subnet-pub-a", "subnet-pub-b"]
-const PRIVATE_SUBNETS = ["subnet-priv-a", "subnet-priv-b"]
-
 function stackOf(): cdk.Stack {
   return new cdk.Stack(new cdk.App(), "TestStack", {
     env: { account: "123456789012", region: "us-east-1" },
-  })
-}
-
-function zone(stack: cdk.Stack): route53.IHostedZone {
-  return route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-    hostedZoneId: "Z0123456789ABCDEF",
-    zoneName: "example.com",
-  })
-}
-
-function existingVpc(stack: cdk.Stack, id = "ExistingVpc"): ec2.IVpc {
-  return ec2.Vpc.fromVpcAttributes(stack, id, {
-    vpcId: "vpc-0123456789abcdef0",
-    availabilityZones: ["us-east-1a", "us-east-1b"],
-    publicSubnetIds: PUBLIC_SUBNETS,
-    privateSubnetIds: PRIVATE_SUBNETS,
-    privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
   })
 }
 
@@ -50,7 +36,7 @@ function synth(props: (stack: cdk.Stack) => Partial<CtxPipeProps>): {
     ...own,
     customDomain: own.customDomain ?? {
       domainName: "app.example.com",
-      hostedZone: zone(stack),
+      hostedZone: testZone(stack),
     },
   })
   return { template: Template.fromStack(stack), ctxpipe }
@@ -82,9 +68,7 @@ function external(
  * The value of the output `DnsRecords`, with `<LogicalId.Attribute>` for
  * each value that CloudFormation knows only at deploy.
  */
-function dnsRecords(
-  template: Template,
-): Array<{ name: string; type: string; value: string }> | undefined {
+function dnsRecords(template: Template): DnsRecord[] | undefined {
   const outputs = template.toJSON().Outputs as Record<
     string,
     { Value: unknown }
@@ -95,42 +79,41 @@ function dnsRecords(
   if (!entry) return undefined
   const text = (node: unknown): string => {
     if (typeof node === "string") return node
-    const object = node as Record<string, unknown>
-    if ("Fn::Join" in object) {
-      const [separator, parts] = object["Fn::Join"] as [string, unknown[]]
-      return parts.map(text).join(separator)
-    }
-    if ("Fn::GetAtt" in object) {
-      const [id, attribute] = object["Fn::GetAtt"] as [string, string]
-      return `<${id}.${attribute}>`
-    }
+    const join = field(node, "Fn::Join")
+    if (
+      Array.isArray(join) &&
+      typeof join[0] === "string" &&
+      Array.isArray(join[1])
+    )
+      return join[1].map(text).join(join[0])
+    const attribute = field(node, "Fn::GetAtt")
+    if (
+      Array.isArray(attribute) &&
+      attribute.every((part) => typeof part === "string")
+    )
+      return `<${attribute.join(".")}>`
     throw new Error(`no text for ${JSON.stringify(node)}`)
   }
-  return JSON.parse(text(entry[1].Value)) as Array<{
-    name: string
-    type: string
-    value: string
-  }>
+  const records: unknown = JSON.parse(text(entry[1].Value))
+  if (!Array.isArray(records) || !records.every(isDnsRecord))
+    throw new Error(
+      `DnsRecords is not a list of records: ${JSON.stringify(records)}`,
+    )
+  return records
 }
 
-function backendEnvironment(template: Template): Record<string, unknown> {
-  for (const resource of Object.values(
-    template.findResources("AWS::ECS::TaskDefinition"),
-  )) {
-    const backend = (
-      resource.Properties.ContainerDefinitions as Array<{
-        Name: string
-        Environment?: Array<{ Name: string; Value: unknown }>
-        Secrets?: Array<{ Name: string }>
-      }>
-    ).find((container) => container.Name === "backend")
-    if (backend)
-      return Object.fromEntries([
-        ...(backend.Environment ?? []).map(({ Name, Value }) => [Name, Value]),
-        ...(backend.Secrets ?? []).map(({ Name }) => [Name, "<secret>"]),
-      ])
-  }
-  throw new Error("backend task definition not found")
+type DnsRecord = { name: string; type: string; value: string }
+
+function field(node: unknown, key: string): unknown {
+  return typeof node === "object" && node !== null
+    ? new Map(Object.entries(node)).get(key)
+    : undefined
+}
+
+function isDnsRecord(record: unknown): record is DnsRecord {
+  return ["name", "type", "value"].every(
+    (key) => typeof field(record, key) === "string",
+  )
 }
 
 describe("a new VPC with a hosted zone", () => {

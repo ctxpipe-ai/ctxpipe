@@ -1,6 +1,5 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import {
@@ -10,6 +9,7 @@ import {
   serviceFindings,
 } from "../../../apps/backend/src/config/deploy-env-contract"
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 const secret = (value: string) => cdk.SecretValue.unsafePlainText(value)
@@ -30,13 +30,7 @@ function taskEnvironments(
   new CtxPipe(stack, "CtxPipe", {
     orgSlug: "acme",
     size,
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-        hostedZoneId: "Z0123456789ABCDEF",
-        zoneName: "example.com",
-      }),
-    },
+    customDomain: testDomain(stack),
     // Bedrock has no decision model, so its install sets one.
     ...(modelKind === "bedrock" && {
       decisionModel: {

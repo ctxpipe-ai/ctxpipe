@@ -184,7 +184,9 @@ export interface CtxPipeLoadBalancerProps {
   readonly allowedCidrs?: readonly string[]
   /**
    * The security group of the load balancer. You own its ingress rules: the
-   * stack adds none. Do not set it together with `allowedCidrs`.
+   * stack adds none. Give a group that only this load balancer uses: each
+   * member of the group can connect to the task ports of the services. Do
+   * not set it together with `allowedCidrs`.
    */
   readonly securityGroup?: ec2.ISecurityGroup
 }

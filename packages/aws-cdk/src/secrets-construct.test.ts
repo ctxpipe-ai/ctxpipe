@@ -1,9 +1,9 @@
 import * as cdk from "aws-cdk-lib"
 import { Match, Template } from "aws-cdk-lib/assertions"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type {
   CtxPipeConnectorSecretsProps,
   CtxPipeDecisionModelProps,
@@ -19,13 +19,7 @@ function synthCtxPipe(
   })
   new CtxPipe(stack, "CtxPipe", {
     size: "small",
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-        hostedZoneId: "Z0123456789ABCDEF",
-        zoneName: "example.com",
-      }),
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },

@@ -1,9 +1,9 @@
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
-import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 const templates = new Map<CtxPipeSize, Template>()
@@ -16,13 +16,7 @@ function template(size: CtxPipeSize = "small"): Template {
     })
     new CtxPipe(stack, "CtxPipe", {
       size,
-      customDomain: {
-        domainName: "app.example.com",
-        hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
-          hostedZoneId: "Z0123456789ABCDEF",
-          zoneName: "example.com",
-        }),
-      },
+      customDomain: testDomain(stack),
       modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
     })
     found = Template.fromStack(stack)

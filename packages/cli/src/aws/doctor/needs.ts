@@ -38,7 +38,10 @@ export interface DeploymentNeeds {
  */
 interface AppProps {
   size: AppSize
-  customDomain: { domainName: string; hostedZoneId: string }
+  customDomain: {
+    domainName: string
+    hostedZone: { zoneName: string }
+  }
   modelProvider: { kind: "bedrock" }
   decisionModel: { provider: "openrouter" }
 }
@@ -48,7 +51,7 @@ function propsOf(config: AwsAppConfig): AppProps {
     size: config.size,
     customDomain: {
       domainName: config.domain,
-      hostedZoneId: config.hostedZoneId,
+      hostedZone: { zoneName: config.hostedZoneName },
     },
     modelProvider: { kind: "bedrock" },
     decisionModel: { provider: "openrouter" },
@@ -57,7 +60,7 @@ function propsOf(config: AwsAppConfig): AppProps {
 
 type DeploymentNeedsFunction = (
   props: AppProps,
-  target: { region: string; hostedZoneName: string },
+  target: { region: string },
 ) => DeploymentNeeds
 
 /**
@@ -101,10 +104,7 @@ export async function loadNeeds(
       )
     const { config } = app
     return {
-      needs: deploymentNeeds(propsOf(config), {
-        region: config.region,
-        hostedZoneName: config.hostedZoneName,
-      }),
+      needs: deploymentNeeds(propsOf(config), { region: config.region }),
     }
   } catch (error) {
     return fail(

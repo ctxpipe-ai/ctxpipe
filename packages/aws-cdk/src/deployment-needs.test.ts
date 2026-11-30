@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
 import { deploymentNeeds } from "./deployment-needs"
+import { backendEnvironment, existingVpc } from "./test-fixtures"
 import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 // The vCPUs of the instance types that the sizes use, from the EC2 docs.
@@ -34,23 +35,6 @@ function synth(props: CtxPipeProps, region: string) {
       : [],
   )
   return { template, bootstrapVersions }
-}
-
-function backendEnvironment(template: Template): Record<string, unknown> {
-  for (const resource of Object.values(
-    template.findResources("AWS::ECS::TaskDefinition"),
-  )) {
-    const containers = resource.Properties.ContainerDefinitions as Array<{
-      Name: string
-      Environment?: Array<{ Name: string; Value: unknown }>
-    }>
-    const backend = containers.find((container) => container.Name === "backend")
-    if (backend)
-      return Object.fromEntries(
-        (backend.Environment ?? []).map(({ Name, Value }) => [Name, Value]),
-      )
-  }
-  throw new Error("backend task definition not found")
 }
 
 /** The peak Fargate vCPUs of the template: each service at its maximum percent, and the migrate task. */
@@ -195,7 +179,6 @@ describe("deploymentNeeds", () => {
       })
       expect(environment.EMAIL_FROM_ADDRESS).toBe(needs.ses.senderAddress)
       expect(needs.network).toEqual({ createsVpc: true })
-      expect(needs.dns).toEqual({ hostedZone: true, createsCertificate: true })
 
       const { total, ...items } = needs.monthlyCostUsd
       expect(total).toBe(Object.values(items).reduce((a, b) => a + b, 0))
@@ -217,13 +200,7 @@ describe("deploymentNeeds", () => {
         ),
       },
       network: {
-        vpc: ec2.Vpc.fromVpcAttributes(stack, "Vpc", {
-          vpcId: "vpc-0123456789abcdef0",
-          availabilityZones: ["us-east-1a", "us-east-1b"],
-          publicSubnetIds: ["subnet-pub-a", "subnet-pub-b"],
-          privateSubnetIds: ["subnet-priv-a", "subnet-priv-b"],
-          privateSubnetIpv4CidrBlocks: ["10.1.2.0/24", "10.1.3.0/24"],
-        }),
+        vpc: existingVpc(stack),
         privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       },
       modelProvider: { kind: "bedrock" },
@@ -237,7 +214,6 @@ describe("deploymentNeeds", () => {
     )
 
     expect(needs.network).toEqual({ createsVpc: false })
-    expect(needs.dns).toEqual({ hostedZone: false, createsCertificate: false })
     const codes = needs.quotas.map((quota) => quota.quotaCode)
     expect(codes).not.toContain("L-F678F1CE")
     expect(codes).not.toContain("L-0263D0A3")

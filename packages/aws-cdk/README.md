@@ -31,7 +31,7 @@ Deploy with your CDK app as usual (`cdk synth`, then `cdk deploy`).
 
 ### An existing setup (VPC, certificate, external DNS)
 
-The construct plugs into an AWS setup that you have. Each of these props takes a resource that you have, and the stack makes the resource only when you omit it:
+The construct can use an AWS setup that you have. Each of these props takes a resource that you have, and the stack makes the resource only when you omit it:
 
 ```ts
 import * as acm from "aws-cdk-lib/aws-certificatemanager";
@@ -53,11 +53,11 @@ new CtxPipe(stack, "CtxPipe", {
 });
 ```
 
-- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`, which need a route to the internet (for example a NAT gateway) and an IPv4 CIDR each (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of `privateSubnets`, so give subnets that only ctxpipe uses: with `network.vpc`, `privateSubnets` is required while the sandbox host is on. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
+- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). Each one needs an IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of `privateSubnets`. Thus, give subnets that only ctxpipe uses. With `network.vpc`, `privateSubnets` is required while the sandbox host is on. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
 - `customDomain.hostedZone`: a public Route 53 zone that holds the domain, imported with `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`. With a zone, the stack writes the certificate validation record, the alias records and the DKIM records in it.
 - `customDomain.certificate`: an issued ACM certificate in the stack Region that covers the domain. Without it, the stack makes a certificate and validates it in the zone. Synth fails when you set neither `hostedZone` nor `certificate`.
 - `email`: `domain` is the SES domain identity (default: the zone name, else the app domain), and `fromAddress` is the sender (default `ctxpipe-noreply@<domain>`).
-- `loadBalancer`: `allowedCidrs` admits only these IPv4 CIDRs on ports 80 and 443 (default: all addresses). The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. With `securityGroup`, the load balancer uses your group, and you own its ingress rules.
+- `loadBalancer`: `allowedCidrs` admits only these IPv4 CIDRs on ports 80 and 443 (default: all addresses). The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. With `securityGroup`, the load balancer uses your group, and you own its ingress rules. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services.
 
 Without a zone, the stack output `DnsRecords` is a JSON list of the records that your DNS admin writes: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs of the SES identity (`[{ "name", "type": "CNAME", "value" }]`). The stack also gives the DKIM records there when the email domain is not in the zone.
 
@@ -130,7 +130,7 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 
 ## Deployment needs
 
-`deploymentNeeds(props, { region })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, whether the stack makes a VPC (`network.createsVpc`), whether it has a hosted zone and makes the certificate (`dns`), the SES sender, and the monthly cost of the size. It reads only the `zoneName` of `customDomain.hostedZone`, so a plain `{ zoneName: "example.com" }` works there too.
+`deploymentNeeds(props, { region })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, whether the stack makes a VPC (`network.createsVpc`), the SES sender, and the monthly cost of the size.
 
 ```ts
 import { deploymentNeeds } from "@ctxpipe/aws-cdk";

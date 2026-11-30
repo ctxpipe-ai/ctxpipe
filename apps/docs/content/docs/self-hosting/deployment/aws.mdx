@@ -236,7 +236,7 @@ pipeline.
 
 ## Use an existing VPC, certificate, and DNS
 
-The construct plugs into an AWS setup that you have. Each of these props takes
+The construct can use an AWS setup that you have. Each of these props takes
 a resource that you have. The stack makes the resource only when you omit the
 prop.
 
@@ -265,13 +265,13 @@ new CtxPipe(stack, "CtxPipe", {
 |---|---|
 | `network.vpc` | The VPC of the stack. Default: a new VPC with public and private subnets, one NAT gateway, and an S3 gateway endpoint. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. |
 | `network.publicSubnets` | The subnets of the load balancer. Default: the public subnets of the VPC. |
-| `network.privateSubnets` | The subnets of the services, the database, EFS, the knowledge store, and the sandbox host. They need a route to the internet, for example a NAT gateway, and each subnet needs its IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of these subnets, so give subnets that only ctxpipe uses. With `network.vpc`, this prop is required while the sandbox host is on. With `sandboxHost.enabled: false`, the default is the private subnets with egress of the VPC. |
+| `network.privateSubnets` | The subnets of the services, the database, EFS, the knowledge store, and the sandbox host. They need a route to the internet, for example a NAT gateway. Each subnet needs its IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of these subnets. Thus, give subnets that only ctxpipe uses. With `network.vpc`, this prop is required while the sandbox host is on. With `sandboxHost.enabled: false`, the default is the private subnets with egress of the VPC. |
 | `customDomain.hostedZone` | A public Route 53 zone that holds the domain. The construct reads its name, so import it with `fromHostedZoneAttributes` or `fromLookup`. |
 | `customDomain.certificate` | An issued ACM certificate in the stack Region that covers the domain. Default: a new certificate, validated in `hostedZone`. Synth fails when you give neither `hostedZone` nor `certificate`. |
 | `email.domain` | The SES domain identity. Default: the name of the zone, else the domain name. |
 | `email.fromAddress` | The sender, in `email.domain` or a subdomain of it. Default: `ctxpipe-noreply@<email.domain>`. |
 | `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. Default: all addresses. |
-| `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Do not set it together with `allowedCidrs`. |
+| `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services. Do not set it together with `allowedCidrs`. |
 
 Without a hosted zone, the stack output `DnsRecords` is a JSON list of the
 records that your DNS admin writes after the deploy:
