@@ -276,7 +276,9 @@ test("a change to one prerequisite selects and misses the keys of exactly the ch
     for (const path of references(file))
       assert.ok(!path.startsWith(`${folder}/`), `${file} reaches ${path}`)
   // Each module imports the shared helpers, so a change to them misses the
-  // key of each check that has a prerequisite.
+  // key of each check that has a prerequisite. A selector selects a project
+  // check only by an input that the change matches, so each such check also
+  // lists the shared helpers.
   for (const name of Object.keys(prerequisites))
     assert.ok(closureOf([module(name)]).includes(shared), name)
   // The key of a check holds the module of each prerequisite that it needs,
@@ -296,6 +298,7 @@ test("a change to one prerequisite selects and misses the keys of exactly the ch
       keyed.includes(check) || setup,
       check.id,
     )
+    assert.equal(check.inputs.includes(shared), keyed.includes(check), check.id)
     for (const name of Object.keys(prerequisites))
       assert.equal(
         check.inputs.includes(module(name)),

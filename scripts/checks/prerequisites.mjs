@@ -53,10 +53,13 @@ export function withNeeds(names) {
 }
 
 // The inputs of a check that has the named prerequisites (with their needs):
-// this file and the module of each one. The key of a check holds the static
-// import closure of each input, so it holds prerequisites/shared.mjs too.
+// this file, the shared helpers and the module of each one. The key of a
+// check holds the import closure of each input, but a selector selects a
+// project check only by an input that the change matches. Thus the shared
+// helpers are an input of their own.
 export const prerequisiteInputs = (names) => [
   "scripts/checks/prerequisites.mjs",
+  "scripts/checks/prerequisites/shared.mjs",
   ...names.map((name) => `scripts/checks/prerequisites/${name}.mjs`),
 ]
 
