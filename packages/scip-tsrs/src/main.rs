@@ -85,7 +85,8 @@ fn run(options: &Options) -> Result<()> {
         .to_str()
         .unwrap()
         .to_owned();
-    let mut state = ProjectState::new(Packages::new(project_root));
+    let cwd = options.cwd.to_str().unwrap().to_owned();
+    let mut state = ProjectState::new(Packages::new(project_root), cwd);
 
     let mut output = BufWriter::new(File::create(&options.output)?);
     let project_root_url = format!("file://{}/", options.cwd.display());
@@ -105,6 +106,14 @@ fn run(options: &Options) -> Result<()> {
     }
     .write_to_writer(&mut output)?;
 
+    // The same files as the loop below, so that each reference has its definition.
+    let indexed_files: Vec<_> = project
+        .files()
+        .iter()
+        .copied()
+        .filter(|file| file.source_text().len() <= options.max_file_byte_size)
+        .collect();
+    indexer::collect_prototype_members(&mut checker, &mut state, &indexed_files);
     let mut documents = 0;
     let mut occurrences = 0;
     for &file in project.files() {

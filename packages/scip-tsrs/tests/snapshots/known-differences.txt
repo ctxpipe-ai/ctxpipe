@@ -7,3 +7,102 @@
 # the scip-tsrs output has. The class is the number of the known difference
 # in ADR-077, decision 3 (1 to 7). A difference with no class is a bug, not
 # an entry. A comment above each group gives the cause.
+
+# TypeScript 7 writes the JSDoc text of `{@link bar}` without the space that
+# TypeScript 6 adds before the closing brace (class 5, checker answers).
+5 diagnostics/index.ts -//> sure to reference {@link bar } for some reason
+5 diagnostics/index.ts +//> sure to reference {@link bar} for some reason
+
+# TypeScript 7 prints a lone UTF-16 surrogate in a string literal type as an
+# escape (`"\uD800"`). TypeScript 6 prints the code unit, and scip-typescript
+# writes U+FFFD for it (class 5, checker answers).
+5 syntax/src/surrogates.ts -//                       > var high: "�"
+5 syntax/src/surrogates.ts +//                       > var high: "\uD800"
+5 syntax/src/surrogates.ts -//                       > var low: "�"
+5 syntax/src/surrogates.ts +//                       > var low: "\uDFFF"
+5 syntax/src/surrogates.ts -//                       > var mixed: "�😀�"
+5 syntax/src/surrogates.ts +//                       > var mixed: "\uD800😀\uDFFF"
+5 syntax/src/surrogates.ts -//                       > var adjacent: "�𐀀�"
+5 syntax/src/surrogates.ts +//                       > var adjacent: "\uD800𐀀\uDC00"
+
+# In a TypeScript file, TypeScript 7 binds `C.prototype = {...}` as a
+# declaration of the function `C`. TypeScript 6 binds prototype assignments
+# only in JavaScript files and answers `Function.prototype` (class 5).
+5 syntax/src/surrogates.ts -//                   ^^^^^^^^^ reference typescript 6.0.3 lib/`lib.es5.d.ts`/Function#prototype.
+5 syntax/src/surrogates.ts +//                   ^^^^^^^^^ reference syntax 1.0.0 src/`surrogates.ts`/C().
+
+# TypeScript 7 does not use a constructor function as a type: not as a JSDoc
+# type (`@param {Connection}`), and not as the type of `new C()`. Thus a read
+# of a prototype member through an instance has no symbol. The indexer writes
+# the definitions and the reads through `C.prototype` from the syntax
+# (`visit_undeclared_prototype_member`), but not these reads (class 4,
+# JavaScript semantics).
+4 prototype-members/src/connection.mjs -//                        ^^^^^^^ reference local 12
+4 prototype-members/src/connection.mjs -//                         ^^^^^^^ reference local 14
+4 prototype-members/src/connection.mjs -//                     ^^^^^^^ reference local 16
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/Connection().getSchemaVersion().
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/Connection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/Connection().version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/Connection().schema-version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/Connection().computed-version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().getSchemaVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().getSchemaVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().schema-version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/BracketConnection().getSchemaVersion().
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/BracketConnection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/BracketConnection().version.
+4 prototype-members/src/use.mjs -//                   ^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/MixedConnection().getVersion.
+4 prototype-members/src/use.mjs -//                                            ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/MixedConnection().version.
+4 prototype-members/src/use.mjs -//           ^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().currentVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().getVersion.
+4 prototype-members/src/use.mjs -//             ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().schema-version.
+4 prototype-members/src/use.mjs -//             ^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DefinedConnection().currentVersion.
+4 prototype-members/src/use.mjs -//           ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+4 prototype-members/src/use.mjs -//           ^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+4 prototype-members/src/use.mjs -//           ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+4 prototype-members/src/use.mjs -//                  ^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/DirectConnection().version.
+
+# TypeScript 7 re-parses the JSDoc type `{{ defineProperty: Function }}` of a
+# JavaScript parameter into the tree, so the property is a member of the
+# parameter type and not a local. With a shadowed `Object`, TypeScript 6
+# declares a local member for `'notAMember'`; TypeScript 7 declares nothing
+# (class 4, JavaScript semantics).
+4 prototype-members/src/connection.mjs -//       ^^^^^^^^^^^^^^ reference local 8
+4 prototype-members/src/connection.mjs +//       ^^^^^^^^^^^^^^ reference prototype-members 1.0.0 src/`connection.mjs`/shadowObject().(Object)typeLiteral4:defineProperty.
+4 prototype-members/src/connection.mjs -//                                                    ^^^^^^^^^^^^ reference local 10
+
+# The two locals of `shadowObject` above that TypeScript 7 does not declare
+# move the local counter of scip-typescript. The same declarations get other
+# numbers (class 3).
+3 prototype-members/src/connection.mjs -//         ^^^^^^^^^^^^^^^ definition local 11
+3 prototype-members/src/connection.mjs +//         ^^^^^^^^^^^^^^^ definition local 5
+3 prototype-members/src/connection.mjs -//^^^^^^^^^^^^^^^ reference local 11
+3 prototype-members/src/connection.mjs +//^^^^^^^^^^^^^^^ reference local 5
+3 prototype-members/src/connection.mjs -//                          ^^^^^^^^^ definition local 12
+3 prototype-members/src/connection.mjs +//                          ^^^^^^^^^ definition local 6
+3 prototype-members/src/connection.mjs -//         ^^^^^^^^^^^^^^^^ definition local 13
+3 prototype-members/src/connection.mjs +//         ^^^^^^^^^^^^^^^^ definition local 7
+3 prototype-members/src/connection.mjs -//^^^^^^^^^^^^^^^^ reference local 13
+3 prototype-members/src/connection.mjs -//                 ^^^^^^^^^^^ reference local 13
+3 prototype-members/src/connection.mjs -//                                  ^^^^^^^ definition local 14
+3 prototype-members/src/connection.mjs +//^^^^^^^^^^^^^^^^ reference local 7
+3 prototype-members/src/connection.mjs +//                 ^^^^^^^^^^^ reference local 7
+3 prototype-members/src/connection.mjs +//                                  ^^^^^^^ definition local 8
+3 prototype-members/src/connection.mjs -//         ^^^^^^^^^^^^ definition local 15
+3 prototype-members/src/connection.mjs +//         ^^^^^^^^^^^^ definition local 9
+3 prototype-members/src/connection.mjs -//                      ^^^^^^^^^^^^ reference local 15
+3 prototype-members/src/connection.mjs +//                      ^^^^^^^^^^^^ reference local 9
+3 prototype-members/src/connection.mjs -//                                              ^^^^^^^^^ definition local 16
+3 prototype-members/src/connection.mjs +//                                              ^^^^^^^^^ definition local 10
+3 prototype-members/src/connection.mjs -//      ^^^^^^^^^^^^^^^ reference local 11
+3 prototype-members/src/connection.mjs +//      ^^^^^^^^^^^^^^^ reference local 5
+3 prototype-members/src/connection.mjs -//      ^^^^^^^^^^^^^^^^ reference local 13
+3 prototype-members/src/connection.mjs +//      ^^^^^^^^^^^^^^^^ reference local 7
+3 prototype-members/src/connection.mjs -//      ^^^^^^^^^^^^ reference local 15
+3 prototype-members/src/connection.mjs +//      ^^^^^^^^^^^^ reference local 9

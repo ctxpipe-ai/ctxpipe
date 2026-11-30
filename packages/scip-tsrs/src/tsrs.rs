@@ -14,7 +14,7 @@ use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use tsrs_checker::{CheckMode, ContextFlags};
+use tsrs_checker::{CheckMode, ContextFlags, LiteralValue, TypeFormatFlags};
 use tsrs_compiler::{
     CheckerHandle, Context, Program, ProgramOptions, new_cached_fs_compiler_host, new_program,
 };
@@ -70,6 +70,7 @@ impl NodeApi for P<Node> {
 pub trait SymbolApi {
     fn symbol_flags(&self) -> SymbolFlags;
     fn declaration_nodes(&self) -> &'static [P<Node>];
+    fn value_declaration_node(&self) -> Option<P<Node>>;
 }
 
 impl SymbolApi for P<Symbol> {
@@ -78,6 +79,9 @@ impl SymbolApi for P<Symbol> {
     }
     fn declaration_nodes(&self) -> &'static [P<Node>] {
         self.declarations()
+    }
+    fn value_declaration_node(&self) -> Option<P<Node>> {
+        self.value_declaration()
     }
 }
 
@@ -103,11 +107,20 @@ impl SourceFileApi for P<SourceFile> {
 /// The type accessors that the other modules use.
 pub trait TypeApi {
     fn type_symbol(&self) -> Option<P<Symbol>>;
+    /// The types of an intersection, or no types for another type.
+    fn intersection_types(&self) -> &'static [P<Type>];
 }
 
 impl TypeApi for P<Type> {
     fn type_symbol(&self) -> Option<P<Symbol>> {
         self.symbol()
+    }
+    fn intersection_types(&self) -> &'static [P<Type>] {
+        if self.is_intersection() {
+            self.types()
+        } else {
+            &[]
+        }
     }
 }
 
@@ -240,6 +253,69 @@ impl Checker {
         self.handle
             .get_type_of_symbol_at_location(symbol, Some(node))
     }
+
+    /// `checker.typeToString(type)`, with the default flags of TypeScript.
+    pub fn type_to_string(&mut self, ty: P<Type>) -> String {
+        self.handle.type_to_string_exported(ty)
+    }
+
+    /// `checker.signatureToString(checker.getSignatureFromDeclaration(node))`.
+    /// TypeScript 6 prints the signature of a constructor in the call style
+    /// (`(a: string): C`); tsrs needs `WriteCallStyleSignature` for that.
+    pub fn signature_of_declaration(&mut self, node: P<Node>) -> String {
+        let signature = self.handle.get_signature_from_declaration_exported(node);
+        self.handle.signature_to_string_ex(
+            signature,
+            None,
+            TypeFormatFlags::WriteCallStyleSignature,
+            None,
+        )
+    }
+
+    /// The constant value of an enum member as JavaScript writes it. As in
+    /// scip-typescript, a value that is falsy in JavaScript (`0`, `''`) gives
+    /// `None`.
+    pub fn constant_value(&mut self, node: P<Node>) -> Option<String> {
+        match self.handle.get_constant_value(node)? {
+            LiteralValue::String(text) if !text.is_empty() => Some(text.to_owned()),
+            LiteralValue::Number(number) => {
+                let text = number.to_string();
+                (text != "0" && text != "NaN").then_some(text)
+            }
+            _ => None,
+        }
+    }
+
+    pub fn declared_type_of_symbol(&mut self, symbol: P<Symbol>) -> P<Type> {
+        self.handle.get_declared_type_of_symbol_exported(symbol)
+    }
+
+    /// The base types of a class or an interface type.
+    pub fn base_types(&mut self, ty: P<Type>) -> &'static [P<Type>] {
+        self.handle.get_base_types_exported(ty)
+    }
+
+    /// The global value `Object`: `checker.resolveName('Object', undefined,
+    /// SymbolFlags.Value, false)`.
+    pub fn global_object(&mut self) -> Option<P<Symbol>> {
+        self.handle
+            .resolve_name_exported("Object", None::<P<Node>>, SymbolFlags::Value, false)
+    }
+
+    /// The JSDoc comment of a symbol as plain text. When a declaration has no
+    /// comment of its own, the documentation helper of `tsrs_ls` takes the
+    /// comment of the base member or the `@param` tag (ADR-077, decision 9).
+    pub fn documentation_comment(&mut self, symbol: P<Symbol>) -> String {
+        tsrs_ls::get_symbol_documentation_comment(&mut self.handle, Some(symbol))
+    }
+
+    /// The text of the first `@deprecated` tag of a symbol.
+    pub fn deprecated_message(&mut self, symbol: P<Symbol>) -> Option<String> {
+        tsrs_ls::get_symbol_jsdoc_tags(Some(symbol))
+            .into_iter()
+            .find(|tag| tag.name == "deprecated")
+            .map(|tag| tag.text)
+    }
 }
 
 /// The source text of a node, without its leading trivia.
@@ -295,6 +371,58 @@ pub fn declaration_count(list: P<Node>) -> usize {
         .len()
 }
 
+/// The members of a class, an interface or a type literal.
+pub fn members(node: P<Node>) -> &'static [P<Node>] {
+    node.members()
+}
+
+/// The names of the `extends` and the `implements` clauses of a class or an
+/// interface, in source order. tsrs gives the clause element of an interface
+/// as a `TypeReference`; its name is the expression of TypeScript 6.
+pub fn heritage_expressions(node: P<Node>) -> Vec<P<Node>> {
+    [Kind::ExtendsKeyword, Kind::ImplementsKeyword]
+        .into_iter()
+        .flat_map(|kind| tsrs_ast::get_heritage_elements(node, kind))
+        .map(|&element| tsrs_ast::get_heritage_clause_element_name(element))
+        .collect()
+}
+
+/// The left side, the operator and the right side of a binary expression.
+pub fn binary_expression(node: P<Node>) -> Option<(P<Node>, Kind, P<Node>)> {
+    (node.kind() == Kind::BinaryExpression).then(|| {
+        let binary = node.as_binary_expression();
+        (binary.left, binary.operator_token.kind(), binary.right())
+    })
+}
+
+/// The object and the name of `a.b`, or the object and the argument of
+/// `a[b]`.
+pub fn access_expression(node: P<Node>) -> Option<(P<Node>, P<Node>)> {
+    match node.kind() {
+        Kind::PropertyAccessExpression => {
+            let access = node.as_property_access_expression();
+            Some((access.expression, access.name))
+        }
+        Kind::ElementAccessExpression => {
+            let access = node.as_element_access_expression();
+            Some((access.expression, access.argument_expression))
+        }
+        _ => None,
+    }
+}
+
+/// The callee and the arguments of a call expression.
+pub fn call_expression(node: P<Node>) -> Option<(P<Node>, &'static [P<Node>])> {
+    (node.kind() == Kind::CallExpression).then(|| (node.expression().unwrap(), node.arguments()))
+}
+
+/// The expression of a computed property name `[expression]`.
+pub fn computed_property_expression(node: P<Node>) -> Option<P<Node>> {
+    (node.kind() == Kind::ComputedPropertyName)
+        .then(|| node.expression())
+        .flatten()
+}
+
 /// True when a class has a constructor member.
 pub fn has_constructor(class: P<Node>) -> bool {
     class
@@ -330,6 +458,10 @@ fn utf8(bytes: &[u8]) -> String {
         }
     }
     String::from_utf8_lossy(&out).into_owned()
+}
+
+pub fn is_class_like(node: P<Node>) -> bool {
+    tsrs_ast::is_class_like(node)
 }
 
 pub fn is_function_like(node: P<Node>) -> bool {
