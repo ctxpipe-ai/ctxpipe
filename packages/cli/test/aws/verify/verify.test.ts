@@ -31,6 +31,7 @@ import {
   editXml,
   jsonError,
   KNOWLEDGE,
+  NO_IDENTITY,
   NO_STACK,
   ORIGIN,
   queryError,
@@ -325,6 +326,19 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     expect(result.detail).toMatch(/has 2 deployments/)
   })
 
+  it("fails when a service has no deployment", async () => {
+    // Hand-written: each live service had one deployment.
+    edit(world, "ecs:DescribeServices", (a) =>
+      editJson(a, (body) => {
+        const service = (body.services as { deployments: unknown[] }[])[0]
+        if (service) service.deployments = []
+      }),
+    )
+    const result = await check("ecs.services")
+    expect(result.status).toBe("fail")
+    expect(result.detail).toMatch(/BackendService\S* has 0 deployments/)
+  })
+
   it("fails while the one deployment of a service is still rolling out", async () => {
     // Hand-written: each live deployment was COMPLETED.
     edit(world, "ecs:DescribeServices", (a) =>
@@ -528,6 +542,26 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     const result = await check("ses.admin")
     expect(result.status).toBe("pass")
     expect(result.detail).toContain("person.test")
+  })
+
+  it("passes when a parent domain of the admin address is a verified identity", async () => {
+    // Hand-written: the live admin address had no subdomain. A verified
+    // domain identity also covers its subdomains in SES.
+    const admin = "admin@team.person.test"
+    edit(world, `email:GetEmailIdentity ${admin}`, () => NO_IDENTITY)
+    edit(world, "email:GetEmailIdentity team.person.test", () => NO_IDENTITY)
+    edit(world, "email:GetEmailIdentity person.test", () =>
+      editJson(VERIFIED_IDENTITY, (body) => {
+        body.IdentityType = "DOMAIN"
+      }),
+    )
+    const result = await check("ses.admin", {
+      dir: join(home, "no-app"),
+      region: REGION,
+      adminEmail: admin,
+    })
+    expect(result.status).toBe("pass")
+    expect(result.detail).toContain("identity person.test is verified")
   })
 
   it("skips the SES identity with production access", async () => {

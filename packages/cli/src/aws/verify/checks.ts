@@ -141,7 +141,7 @@ export async function checkStack(
   }
 }
 
-/** Each ECS service of the stack runs its desired count, with no rollout in progress. */
+/** Each ECS service of the stack runs its desired count, with one deployment whose rollout is COMPLETED. */
 export async function checkServices(
   context: DoctorContext,
 ): Promise<CheckResult> {
@@ -176,17 +176,16 @@ export async function checkServices(
       const running = service.runningCount ?? 0
       const desired = service.desiredCount ?? 0
       const deployments = service.deployments ?? []
-      // The rollout state of the one deployment, when it is not COMPLETED.
-      const rolling =
-        deployments.length === 1 && deployments[0]?.rolloutState !== "COMPLETED"
-          ? (deployments[0]?.rolloutState ?? "of no state")
-          : undefined
       counts.push(`${name} ${running}/${desired}`)
       if (running !== desired)
         notReady.push(`${name} runs ${running} of ${desired} tasks`)
-      if (deployments.length > 1)
+      // A ready service has exactly one deployment, and its rollout is COMPLETED.
+      if (deployments.length !== 1)
         notReady.push(`${name} has ${deployments.length} deployments`)
-      if (rolling) notReady.push(`${name} has a rollout ${rolling}`)
+      else if (deployments[0]?.rolloutState !== "COMPLETED")
+        notReady.push(
+          `${name} has a rollout ${deployments[0]?.rolloutState ?? "of no state"}`,
+        )
     }
   }
   if (notReady.length === 0)
@@ -198,7 +197,7 @@ export async function checkServices(
   return {
     id: "ecs.services",
     status: "fail",
-    detail: `Not each ECS service runs its desired count: ${notReady.join("; ")}.`,
+    detail: `Not each ECS service is ready: ${notReady.join("; ")}.`,
     fix: {
       command: awsCommand(
         context.settings,
@@ -371,14 +370,16 @@ export async function checkAdminIdentity(
     }
   }
   // A verified domain identity (for example the sender domain of the stack)
-  // also lets SES send to each address of the domain.
-  const domain = adminEmail.split("@").pop() ?? ""
+  // also lets SES send to each address of the domain and of its subdomains:
+  // test the domain of the address, then each parent domain.
+  const labels = (adminEmail.split("@").pop() ?? "").split(".")
+  const domains = labels.slice(0, -1).map((_, i) => labels.slice(i).join("."))
   const address = await identity(adminEmail)
-  const verified = address?.VerifiedForSendingStatus
-    ? adminEmail
-    : (await identity(domain))?.VerifiedForSendingStatus
-      ? domain
-      : undefined
+  let verified = address?.VerifiedForSendingStatus ? adminEmail : undefined
+  for (const domain of domains) {
+    if (verified) break
+    if ((await identity(domain))?.VerifiedForSendingStatus) verified = domain
+  }
   if (verified)
     return {
       id: "ses.admin",

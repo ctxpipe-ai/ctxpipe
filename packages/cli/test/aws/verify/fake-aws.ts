@@ -80,6 +80,12 @@ function answerOf(answers: Recorded[], call: string): Answer {
 /** The recorded answer of a stack name that no stack has (ValidationError). */
 export const NO_STACK = answerOf(noStack, "cloudformation:DescribeStacks")
 
+/** The recorded answer of an address that is no SES identity (NotFoundException). */
+export const NO_IDENTITY = answerOf(
+  noIdentity,
+  `email:GetEmailIdentity ${ADMIN}`,
+)
+
 /** The recorded answer of the verified SES identity of the admin address. */
 export const VERIFIED_IDENTITY = answerOf(
   working,
@@ -219,11 +225,15 @@ export function awsHandlers(world: World, identities: "verified" | "none") {
         const recorded =
           answers.find((a) => a.call === call && a.request === body) ??
           (edits.length > 0 ? answers.find((a) => a.call === call) : undefined)
-        if (!recorded)
+        if (!recorded && edits.length === 0)
           return HttpResponse.text(`No recorded answer of ${call}: ${body}`, {
             status: 599,
           })
-        const answer = edits.reduce<Answer>((a, e) => e.edit(a), recorded)
+        // An edit of a call that the stack did not get gives its own answer.
+        const answer = edits.reduce<Answer>(
+          (a, e) => e.edit(a),
+          recorded ?? { status: 599, contentType: "text/plain", body: "" },
+        )
         return new HttpResponse(answer.body, {
           status: answer.status,
           headers: {

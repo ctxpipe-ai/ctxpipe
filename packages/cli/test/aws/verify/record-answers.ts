@@ -30,14 +30,6 @@ import { setupServer } from "msw/node"
 import { runVerify } from "../../../src/aws/verify/index.js"
 import { type Recorded, awsCall } from "./fake-aws.js"
 
-/** The values that the tests use instead of the values of the live stack. */
-const FAKE = {
-  account: "111122223333",
-  domain: "ctxpipe.example.com",
-  admin: "admin@person.test",
-  stackName: "Ctxpipe",
-}
-
 function flag(name: string): string {
   const index = process.argv.indexOf(name)
   const value = index >= 0 ? process.argv[index + 1] : undefined
@@ -51,6 +43,13 @@ async function main(): Promise<void> {
   const profile = flag("--profile")
   const domain = flag("--domain")
   const adminEmail = flag("--admin-email")
+  // The values that the tests use instead of the values of the live stack.
+  const FAKE = {
+    account: "111122223333",
+    domain: "ctxpipe.example.com",
+    admin: "admin@person.test",
+    stackName: "Ctxpipe",
+  }
 
   // Each distinct IPv4 address gets its own fake address, in order.
   const addresses = new Map<string, string>()
