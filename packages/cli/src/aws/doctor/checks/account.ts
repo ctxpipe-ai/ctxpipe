@@ -116,8 +116,8 @@ export async function noCredentials(
     fix: {
       command: signInCommand(profile, sso),
       say: sso
-        ? "Sign in to AWS with the command, then tell me when you are done."
-        : "Set AWS credentials for the account where ctxpipe goes, then tell me when you are done.",
+        ? "Sign in to AWS with the command in a terminal of your own, then tell me when you are done."
+        : "Set AWS credentials for the account where ctxpipe goes with the command in a terminal of your own, then tell me when you are done. Do not type a key in a command that I run.",
       wait: "minutes",
     },
   }
@@ -151,7 +151,7 @@ function sessionResult(
     }
   const fix = {
     command: signIn,
-    say: `Your AWS sign-in ends in ${Math.max(minutes, 0)} minutes, and a deploy takes about ${DEPLOY_MINUTES}. Sign in again with the command, then tell me when you are done.`,
+    say: `Your AWS sign-in ends in ${Math.max(minutes, 0)} minutes, and a deploy takes about ${DEPLOY_MINUTES}. Sign in again with the command in a terminal of your own, then tell me when you are done.`,
     wait: "minutes",
   }
   // A refresh token lets the SDK renew the SSO token until the SSO session

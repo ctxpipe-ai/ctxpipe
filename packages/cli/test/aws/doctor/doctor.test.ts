@@ -647,6 +647,8 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(
         "ctxpipe/Ctxpipe/decision-model-api-key",
       )
+      // The user never gives the key to a shell of the agent.
+      expect(result.fix?.say).toContain("in a terminal of your own")
       expect(world.calls).not.toContain("openrouter:key")
     })
 

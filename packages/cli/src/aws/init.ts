@@ -275,7 +275,7 @@ function awsErrorCheck(err: unknown, profile: string | undefined): CheckResult {
       detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${message}`,
       fix: {
         ...(profile ? { command: `aws sso login --profile ${profile}` } : {}),
-        say: "Sign in to AWS in this shell (aws sso login, or an access key), then run the command again.",
+        say: "Sign in to AWS in a terminal of your own (aws sso login, or aws configure for an access key), then tell me when you are done. Do not type a key in a command that I run.",
         wait: "Minutes",
       },
     }

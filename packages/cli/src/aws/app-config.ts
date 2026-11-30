@@ -30,6 +30,16 @@ export function decisionKeySecretName(stackName: string): string {
   return `ctxpipe/${stackName}/decision-model-api-key`
 }
 
+/**
+ * What the user does to give the decision-model key. The user enters the
+ * key in a terminal of their own or in the AWS console, never in a command
+ * that the agent runs. The `decisionKey` question of questions.json is the
+ * same text.
+ */
+export function decisionKeyAdvice(secretName: string): string {
+  return `Make an API key at openrouter.ai. Put it in AWS Secrets Manager at ${secretName} (in the AWS console), or export OPENROUTER_API_KEY in a terminal of your own before you start me. Do not paste the key into this chat, and do not type it in a command that I run.`
+}
+
 /** Reads `ctxpipe.aws.json` of an app folder. Gives undefined when the file is not there; throws for a file that is not valid. */
 export function readAppConfig(dir: string): AwsAppConfig | undefined {
   const path = join(dir, appConfigFile)
