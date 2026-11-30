@@ -101,7 +101,10 @@ describe("the database of a test shard (Postgres)", () => {
       process.execPath,
       [
         fileURLToPath(
-          new URL("../../../../scripts/checks/prerequisites.mjs", import.meta.url),
+          new URL(
+            "../../../../scripts/checks/prerequisites.mjs",
+            import.meta.url,
+          ),
         ),
         "postgres",
         "migrations",

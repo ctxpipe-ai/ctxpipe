@@ -97,7 +97,7 @@ const codesearchInputs = [
 const backendTraceInputs = { "apps/backend/migrations/**": "tables" }
 // The named prerequisites (prerequisites.mjs) that the runner makes or
 // verifies before a lane runs. The CI jobs set up the same things.
-const databases = ["postgres", "migrations"]
+const databases = ["postgres", "migrations", "auth-secret"]
 const nativePrerequisites = [
   ...databases,
   "bun",

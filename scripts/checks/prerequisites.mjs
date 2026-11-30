@@ -371,6 +371,15 @@ export const prerequisites = {
   },
   // The key of a check holds the pins file, not the running server, so a
   // server of another version must fail here.
+  // The backend tests seed users, which needs an AUTH_SECRET of 32 or more
+  // characters. When it is not set, this sets the test value of the CI jobs
+  // (ci.yaml). It is not a secret: it signs only test data, and a result
+  // does not depend on it (lanes.mjs keys no AUTH_SECRET).
+  "auth-secret": {
+    prepare: () => {
+      process.env.AUTH_SECRET ||= "ci-auth-secret-must-be-at-least-32-chars"
+    },
+  },
   // When DATABASE_URL is not set, it sets it (databaseUrl), so that the
   // checks of this run use the same database. A missing database is made
   // and migrated.

@@ -332,3 +332,25 @@ test("postgres: without DATABASE_URL, the database is the one of this checkout o
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("auth-secret: sets the test AUTH_SECRET of CI when it is not set, and keeps a set one", async () => {
+  const { prerequisites } = await import("../checks/prerequisites.mjs")
+  const before = process.env.AUTH_SECRET
+  try {
+    delete process.env.AUTH_SECRET
+    prerequisites["auth-secret"].prepare()
+    assert.equal(
+      process.env.AUTH_SECRET,
+      "ci-auth-secret-must-be-at-least-32-chars",
+    )
+    process.env.AUTH_SECRET = "a-secret-of-this-host-of-32-characters"
+    prerequisites["auth-secret"].prepare()
+    assert.equal(
+      process.env.AUTH_SECRET,
+      "a-secret-of-this-host-of-32-characters",
+    )
+  } finally {
+    if (before === undefined) delete process.env.AUTH_SECRET
+    else process.env.AUTH_SECRET = before
+  }
+})
