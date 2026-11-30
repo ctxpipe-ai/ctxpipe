@@ -733,6 +733,8 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     notPortable,
     [
       "build:image",
+      // Cargo builds native code for the host.
+      "cargo:test",
       // The files of the denylist: one contracts file, and the backend
       // fetch test that stops real Git (CTX-1601).
       "vitest:backend",
@@ -1263,6 +1265,92 @@ test("the inputs of each project check hold its file", () => {
 
 // CTX-1465: a change to a file of an ops package must select the typecheck
 // and the tests of that package, as CI runs them.
+test("a cargo check runs the format check, clippy and the tests in its package directory with only the Cargo environment", () => {
+  const home = mkdtempSync(join(tmpdir(), "ctxpipe-cargo-"))
+  try {
+    const tools = join(home, "bin")
+    mkdirSync(tools)
+    const channel = readFileSync(
+      join(root, "packages/scip-tsrs/rust-toolchain.toml"),
+      "utf8",
+    ).match(/channel = "([^"]+)"/)[1]
+    const scip = readFileSync(
+      join(root, "packages/scip-tsrs/scip-cli.txt"),
+      "utf8",
+    ).match(/\/download\/(v[^/]+)\//)[1]
+    const tool = (name, body) =>
+      writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, {
+        mode: 0o755,
+      })
+    tool(
+      "rustup",
+      `case "$1" in
+  toolchain) echo "${channel}-aarch64-apple-darwin" ;;
+  *) printf 'rustfmt-aarch64-apple-darwin\\nclippy-aarch64-apple-darwin\\n' ;;
+esac`,
+    )
+    tool("scip", `echo "scip version ${scip}"`)
+    tool(
+      "cargo",
+      `echo "$PWD|$*|$(env | cut -d= -f1 | sort | tr '\\n' ' ')" >> "$HOME/cargo.log"`,
+    )
+    const id = "cargo:test:packages/scip-tsrs/Cargo.toml"
+    const result = spawnSync(
+      process.execPath,
+      [script("run.mjs"), "--logs", join(home, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${id}\n`,
+        env: {
+          ...process.env,
+          HOME: home,
+          PATH: `${tools}:${process.env.PATH}`,
+          // A value of the host that a build script must not read.
+          SECRET_OF_THE_HOST: "secret",
+        },
+      },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(records(result)[0].status, "passed", result.stdout)
+    const runs = readFileSync(join(home, "cargo.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("|"))
+    assert.deepEqual(
+      runs.map(([directory, args]) => [directory, args]),
+      ["fmt --check", "clippy --locked -- -D warnings", "test --locked"].map(
+        (args) => [join(root, "packages/scip-tsrs"), args],
+      ),
+    )
+    for (const [, , names] of runs) {
+      const environment = names.trim().split(" ")
+      assert.ok(environment.includes("PATH") && environment.includes("HOME"))
+      assert.ok(!environment.includes("SECRET_OF_THE_HOST"), names)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("the crate age check selects on each tracked Cargo.lock and its Cargo.toml", () => {
+  const result = node([script("list.mjs")])
+  assert.equal(result.status, 0, result.stderr)
+  const check = JSON.parse(result.stdout).checks.find(
+    ({ lane }) => lane === "cargo-lock-age",
+  )
+  const locks = spawnSync("git", ["ls-files", "--", "*Cargo.lock"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .stdout.trim()
+    .split("\n")
+  assert.ok(locks.length > 0)
+  for (const lock of locks)
+    for (const file of [lock, lock.replace(/Cargo\.lock$/, "Cargo.toml")])
+      assert.ok(check.inputs.includes(file), file)
+})
+
 test("a change to a file of an ops package selects the typecheck and the tests of that package", () => {
   const checks = listProjects()
   const commands = projectCommands()
@@ -1313,8 +1401,10 @@ test("every check has the root toolchain files among its inputs, and a Storybook
   assert.ok(checks.some(({ lane }) => lane === "plays"))
   // The smoke check is selected only by the files of the tool surface: a
   // toolchain file does not change its verdict.
+  // Cargo, not Node or pnpm, builds and tests a Rust package, and its
+  // toolchain pin is in the package directory.
   for (const { id, family, inputs } of checks.filter(
-    (check) => !check.selectBy,
+    (check) => !check.selectBy && check.family !== "cargo",
   )) {
     for (const file of [
       "pnpm-lock.yaml",

@@ -10,11 +10,11 @@ Run each command in `packages/scip-tsrs/`. `rust-toolchain.toml` pins the Rust v
 
 - Build: `cargo build --release --locked`.
 - Test: `cargo test --locked`. The snapshot tests run `scip lint`, so the pinned `scip` must be on `PATH`: `scripts/install-scip.sh ~/.local/bin` installs the version of `scip-cli.txt` and checks its SHA-256.
-- Format and lint: `cargo fmt` and `cargo clippy --locked --all-targets -- -D warnings`.
+- Format and lint: `cargo fmt` and `cargo clippy --locked -- -D warnings`.
 - Snapshot update: `UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the actual outputs and the unexplained differences to `tests/snapshots/actual/`. Read `tests/snapshots/README.md`.
 - Compare two indexes: `cargo run --release --locked --bin scip_diff -- <reference.scip> <candidate.scip> --source-root <dir>`. It compares the occurrences by document, range and role.
 
-The check `cargo:test:packages/scip-tsrs/Cargo.toml` runs `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and `cargo test --locked` (`scripts/checks/cargo.mjs`).
+The check `cargo:test:packages/scip-tsrs/Cargo.toml` runs `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and `cargo test --locked` (`scripts/checks/projects.mjs`).
 
 ## Rules
 

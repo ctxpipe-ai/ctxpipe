@@ -4,9 +4,14 @@ The fixtures of the snapshot tests (`../snapshots.rs`, ADR-077 decision 7) come 
 
 - `input/` has the input projects of `snapshots/input/`.
 - `output/` has the expected outputs of `snapshots/output/` that scip-typescript 0.6.2 wrote. Do not change them: they are the reference.
-- `node_modules/@types/` has the type packages that the inputs need, which `snapshots/package.json` of scip-typescript installs. Each one has only the files that the test needs, without a change, and its `LICENSE` (MIT):
-  - `@types/node` 24.19.2: `index.d.ts`, `globals.d.ts`, `console.d.ts`, `process.d.ts`. `syntax` reads it through `"types": ["node"]`. Its `index.d.ts` also adds library files (`/// <reference lib="es2020" />`).
-  - `@types/react` 19.3.0: `index.d.ts`, `global.d.ts`.
+- `node_modules/@types/` has the type packages that the inputs need. `snapshots/package.json` of scip-typescript installs them. Each folder has only the files that the test reads, byte-identical to the npm tarball, with the `package.json` and the `LICENSE` of the package. With them, the `react` and `syntax` outputs agree with 0.6.2.
+
+  | Package | Version | `dist.integrity` (`npm view`) | License | Files | Reason |
+  | --- | --- | --- | --- | --- | --- |
+  | `@types/node` | 24.19.2 | `sha512-93d49wCWJkCyN87MxLpNN6KXPCwFw7bVUg79mGUV1OS40JGWwVCr8n61DXCSqz7CV6/VfPkb7xec7uP2M+QHWQ==` | MIT | `index.d.ts`, `globals.d.ts`, `console.d.ts`, `process.d.ts` | `syntax` reads it through `"types": ["node"]`. Its `index.d.ts` also adds library files (`/// <reference lib="es2020" />`). |
+  | `@types/react` | 19.3.0 | `sha512-N0rFCuH9YoxG9/m61l9MfpJKfmLOVU0em7ipIz6TRgSSkvReLB9vL85GB+yr8Bs5leqpvg96JSwF4ZS1s4viQg==` | MIT | `index.d.ts`, `global.d.ts` | `react` imports `react`. |
+
+  The root `.gitignore` ignores `node_modules`, with a negation for only this folder. Oxfmt, Oxlint and knip do not read it. A change to a file in a `node_modules` folder makes the merge gate run every check (`scripts/checks/gate.mjs`).
 - `known-differences.txt` has the differences that the test accepts, each with its class from ADR-077 decision 3.
 
 ## Inputs that are not here yet

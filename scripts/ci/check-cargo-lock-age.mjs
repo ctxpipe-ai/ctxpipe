@@ -27,10 +27,19 @@ const cratesIo = new Set([
 ])
 // crates.io asks each client for a User-Agent, and at most one API request
 // each second (its data access policy).
-const headers = { "User-Agent": "ctxpipe-ci (https://github.com/ctxpipe-ai/ctxpipe)" }
+const headers = {
+  "User-Agent": "ctxpipe-ci (https://github.com/ctxpipe-ai/ctxpipe)",
+}
 
+// Git without its stderr: `git show` of a new file fails, and the check
+// catches that failure.
 const git = (root, ...args) =>
-  execFileSync("git", args, { cwd: root, encoding: "utf8", maxBuffer: 1 << 28 })
+  execFileSync("git", args, {
+    cwd: root,
+    encoding: "utf8",
+    maxBuffer: 1 << 28,
+    stdio: ["ignore", "pipe", "ignore"],
+  })
 
 // The [[package]] entries of a Cargo.lock.
 export function parseLock(text) {
@@ -38,7 +47,8 @@ export function parseLock(text) {
     .split(/^\[\[package\]\]$/m)
     .slice(1)
     .map((block) => {
-      const field = (name) => block.match(new RegExp(`^${name} = "([^"]*)"$`, "m"))?.[1]
+      const field = (name) =>
+        block.match(new RegExp(`^${name} = "([^"]*)"$`, "m"))?.[1]
       return {
         name: field("name"),
         version: field("version"),
@@ -54,7 +64,8 @@ function pathDependencies(manifest) {
   let inDependencies = false
   for (const line of manifest.split("\n")) {
     const header = line.match(/^\s*\[([^\]]+)\]/)
-    if (header) inDependencies = /(^|\.)(dev-|build-)?dependencies(\.|$)/.test(header[1])
+    if (header)
+      inDependencies = /(^|\.)(dev-|build-)?dependencies(\.|$)/.test(header[1])
     const path = line.match(/\bpath\s*=\s*"([^"]+)"/)
     if (inDependencies && path) paths.push(path[1])
   }
@@ -68,19 +79,25 @@ function crateFiles(bytes) {
   const files = []
   let manifest = ""
   let longName
-  for (let offset = 0; offset + 512 <= tar.length; ) {
+  for (let offset = 0; offset + 512 <= tar.length;) {
     const header = tar.subarray(offset, offset + 512)
     if (header.every((byte) => byte === 0)) break
     const text = (start, length) =>
-      header.subarray(start, start + length).toString("utf8").replace(/\0.*$/s, "")
+      header
+        .subarray(start, start + length)
+        .toString("utf8")
+        .replace(/\0.*$/s, "")
     const size = parseInt(text(124, 12).trim() || "0", 8)
     const type = text(156, 1)
     const body = tar.subarray(offset + 512, offset + 512 + size)
     const prefix = text(345, 155)
-    const name = longName ?? (prefix ? `${prefix}/${text(0, 100)}` : text(0, 100))
+    const name =
+      longName ?? (prefix ? `${prefix}/${text(0, 100)}` : text(0, 100))
     longName = undefined
-    if (type === "x") longName = body.toString("utf8").match(/\d+ path=([^\n]*)\n/)?.[1]
-    else if (type === "L") longName = body.toString("utf8").replace(/\0.*$/s, "")
+    if (type === "x")
+      longName = body.toString("utf8").match(/\d+ path=([^\n]*)\n/)?.[1]
+    else if (type === "L")
+      longName = body.toString("utf8").replace(/\0.*$/s, "")
     else if (type === "0" || type === "") {
       files.push(name)
       if (/^[^/]+\/Cargo\.toml$/.test(name)) manifest = body.toString("utf8")
@@ -94,9 +111,14 @@ function crateFiles(bytes) {
 function buildTimeCode({ files, manifest }) {
   const reasons = []
   const build = manifest.match(/^build\s*=\s*(\S+)/m)?.[1]
-  if (build ? build !== "false" : files.some((file) => /^[^/]+\/build\.rs$/.test(file)))
+  if (
+    build
+      ? build !== "false"
+      : files.some((file) => /^[^/]+\/build\.rs$/.test(file))
+  )
     reasons.push("build script")
-  if (/^proc[-_]macro\s*=\s*true/m.test(manifest)) reasons.push("procedural macro")
+  if (/^proc[-_]macro\s*=\s*true/m.test(manifest))
+    reasons.push("procedural macro")
   return reasons.length ? reasons.join(", ") : undefined
 }
 
@@ -126,16 +148,24 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
     }
     if (text === before) continue
     const folder = dirname(lock)
-    for (const path of pathDependencies(readFileSync(join(root, folder, "Cargo.toml"), "utf8"))) {
+    for (const path of pathDependencies(
+      readFileSync(join(root, folder, "Cargo.toml"), "utf8"),
+    )) {
       const target = relative(join(root, folder), resolve(root, folder, path))
       if (target.startsWith("..") || target === "")
-        problems.push(`${folder}/Cargo.toml: the path dependency "${path}" is outside ${folder}`)
+        problems.push(
+          `${folder}/Cargo.toml: the path dependency "${path}" is outside ${folder}`,
+        )
     }
-    const known = new Set(parseLock(before).map(({ name, version }) => `${name}@${version}`))
+    const known = new Set(
+      parseLock(before).map(({ name, version }) => `${name}@${version}`),
+    )
     for (const entry of parseLock(text)) {
       const id = `${entry.name}@${entry.version}`
       if (entry.source && !cratesIo.has(entry.source)) {
-        problems.push(`${lock}: ${id} comes from ${entry.source}, not from crates.io, so it has no publish date`)
+        problems.push(
+          `${lock}: ${id} comes from ${entry.source}, not from crates.io, so it has no publish date`,
+        )
         continue
       }
       if (!entry.source || known.has(id)) continue
@@ -147,10 +177,14 @@ export async function check({ root, base, now = Date.now(), delayMs = 1000 }) {
         problems.push(
           `${lock}: ${id} was published on ${version.created_at}, ${age.toFixed(1)} days ago; a new crate version must be on crates.io for ${days} days`,
         )
-      const bytes = Buffer.from(await (await fetchOk(`${api}/download`)).arrayBuffer())
+      const bytes = Buffer.from(
+        await (await fetchOk(`${api}/download`)).arrayBuffer(),
+      )
       const sha = createHash("sha256").update(bytes).digest("hex")
       if (sha !== entry.checksum) {
-        problems.push(`${lock}: the download of ${id} has the SHA-256 ${sha}, not the checksum of the lockfile`)
+        problems.push(
+          `${lock}: the download of ${id} has the SHA-256 ${sha}, not the checksum of the lockfile`,
+        )
         continue
       }
       const reason = buildTimeCode(crateFiles(bytes))
@@ -171,11 +205,14 @@ async function main() {
   }
   const { problems, buildTime } = await check({ root, base })
   if (buildTime.length) {
-    console.log("Added crates that run code at build time (read them in the review):")
+    console.log(
+      "Added crates that run code at build time (read them in the review):",
+    )
     for (const line of buildTime) console.log(`  ${line}`)
   }
   for (const line of problems) console.log(line)
   return problems.length ? 1 : 0
 }
 
-if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) process.exitCode = await main()
+if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href)
+  process.exitCode = await main()

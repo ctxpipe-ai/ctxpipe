@@ -39,6 +39,11 @@ const opsPackages = () =>
 // The Dockerfiles and the .dockerignore of the deploy and preview images:
 // the tests ci-deploy-images and ci-preview-images check them against their
 // inputs (scripts/ci/deploy-images.mjs).
+// The directory of each Cargo package under packages/ (the cargo checks).
+const cargoPackages = () =>
+  readdirSync(join(root, "packages"))
+    .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
+    .map((name) => `packages/${name}`)
 const imageBuildFiles = [
   ".dockerignore",
   "apps/backend/Dockerfile",
@@ -225,6 +230,18 @@ const definitions = () => [
     [
       "docs-links",
       ["apps/**", "packages/**", "plugins/**", "examples/**", "README.md"],
+    ],
+    [
+      "cargo-lock-age",
+      // The check reads each tracked Cargo.lock, with the path dependencies
+      // of its Cargo.toml, and asks crates.io for each crate that a change
+      // adds. A pass stays true: a crate only gets older. A test keeps this
+      // list equal to the tracked Cargo.lock files.
+      ["apps/backend/converter", ...cargoPackages()].flatMap((directory) => [
+        `${directory}/Cargo.lock`,
+        `${directory}/Cargo.toml`,
+      ]),
+      "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path dependency outside its package. Run it when a Cargo.lock or Cargo.toml changes; never for a change outside them.",
     ],
     [
       "pins",
@@ -552,33 +569,28 @@ const definitions = () => [
   // takes the pin of its rust-toolchain.toml. Build scripts and procedural
   // macros run in this check, so Cargo gets only the environment that it
   // needs (`environment`), as in the converter prerequisite.
-  ...readdirSync(join(root, "packages"))
-    .filter((name) => existsSync(join(root, "packages", name, "Cargo.toml")))
-    .map((name) => {
-      const directory = `packages/${name}`
-      return {
-        family: "cargo",
-        lane: "test",
-        file: `${directory}/Cargo.toml`,
-        root: directory,
-        inputs: [`${directory}/**`, "scripts/checks/projects.mjs"],
-        cwd: directory,
-        environment: ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"],
-        prerequisites: [
-          "cargo",
-          // The snapshot tests of the package run `scip lint`.
-          ...(existsSync(join(root, directory, "scip-cli.txt"))
-            ? ["scip-cli"]
-            : []),
-        ],
-        intent: `Catches Rust code of ${directory} that is not formatted, has a clippy warning, or fails a test. Run it when a file of the package changes; never for a change outside it.`,
-        commands: [
-          ["cargo", "fmt", "--check"],
-          ["cargo", "clippy", "--locked", "--", "-D", "warnings"],
-          ["cargo", "test", "--locked"],
-        ],
-      }
-    }),
+  ...cargoPackages().map((directory) => ({
+    family: "cargo",
+    lane: "test",
+    file: `${directory}/Cargo.toml`,
+    root: directory,
+    inputs: [`${directory}/**`, "scripts/checks/projects.mjs"],
+    cwd: directory,
+    environment: ["PATH", "HOME", "CARGO_HOME", "RUSTUP_HOME"],
+    prerequisites: [
+      "cargo",
+      // The snapshot tests of the package run `scip lint`.
+      ...(existsSync(join(root, directory, "scip-cli.txt"))
+        ? ["scip-cli"]
+        : []),
+    ],
+    intent: `Catches Rust code of ${directory} that is not formatted, has a clippy warning, or fails a test. Run it when a file of the package changes; never for a change outside it.`,
+    commands: [
+      ["cargo", "fmt", "--check"],
+      ["cargo", "clippy", "--locked", "--", "-D", "warnings"],
+      ["cargo", "test", "--locked"],
+    ],
+  })),
 ]
 
 export function listProjects() {

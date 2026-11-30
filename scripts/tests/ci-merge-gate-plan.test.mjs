@@ -1079,6 +1079,7 @@ test("the runner jobs are the jobs of a pull_request run whose steps call the ru
     "test-shards": backend,
     "package-tests": ui,
     packages: "build:package-cli:packages/cli/package.json",
+    cargo: "cargo:test:packages/scip-tsrs/Cargo.toml",
     "storybook-plays": story,
     "storybook-visual": "storybook:visual:apps/ui/src/d.stories.tsx#d--one",
     "upgrade-from-previous-release":
