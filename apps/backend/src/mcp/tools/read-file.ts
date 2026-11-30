@@ -519,8 +519,7 @@ export async function readFileByRef(
   // cursor always moves forward.
   const nextLine =
     page.nextOffset === null ? null : page.nextOffset + lineOffset + 1
-  const mentionedBy = await mentions
-  return {
+  const result: ReadFileOutput = {
     ref: formatRef(ref),
     served,
     ...header,
@@ -530,8 +529,16 @@ export async function readFileByRef(
     totalLines,
     nextStartLine: nextLine !== null && nextLine <= last ? nextLine : null,
     truncated: page.cut,
-    ...(mentionedBy ? { mentionedBy } : {}),
   }
+  // The page keeps its lines. The mentions take only the budget that the
+  // lines leave: as many as fit, or none.
+  const mentionedBy = fitPage((await mentions) ?? [], {
+    limit: MAX_MENTIONED_BY,
+    maxTokens: 6_000,
+    result: (fitted) => ({ ...result, mentionedBy: fitted }),
+    shrink: () => null,
+  }).page
+  return mentionedBy.length > 0 ? { ...result, mentionedBy } : result
 }
 
 export const readFileTool = defineMcpReadTool({

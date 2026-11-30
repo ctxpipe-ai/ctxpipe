@@ -299,6 +299,55 @@ describe("search_knowledge through the MCP client", () => {
     expect(runbook.structuredContent).not.toHaveProperty("mentionedBy")
   })
 
+  it("read_file fits mentionedBy in the budget that a full first page leaves", async () => {
+    // Two units with the same long body. Eight units name the first one.
+    const body = `# Long issue\n\n${Array.from(
+      { length: 600 },
+      (_, index) => `Line ${index}: the upload widget keeps the old picture.`,
+    ).join("\n")}`
+    await seedKnowledgeUnits(seed.orgId, sha, [
+      ...["7001", "7002"].map((id) => ({
+        id: `unit_long_${id}`,
+        workspaceId,
+        path: `github/issues/acme/app/${id}.md`,
+        title: "Long issue",
+        kind: "Issue",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body,
+      })),
+      ...Array.from({ length: 8 }, (_, index) => ({
+        id: `unit_mention_${index}`,
+        workspaceId,
+        path: `github/issues/acme/app/${7100 + index}.md`,
+        title: `A follow-up issue with a long title about the picture widget ${"x".repeat(120)} ${index}`,
+        kind: "Issue",
+        updatedAt: "2026-02-01T00:00:00Z",
+        body: `# Follow-up ${index}\n\nRelated issues:\n- #7001`,
+      })),
+    ])
+    const read = async (ref: string) =>
+      (await client.callTool({
+        name: "read_file",
+        arguments: { org: seed.orgSlug, workspace: "handbook", ref },
+      })) as CallToolResult
+    const mentioned = await read("github/issues/acme/app/7001.md")
+    const plain = await read("github/issues/acme/app/7002.md")
+    expect(mentioned.isError).toBeFalsy()
+    expect(plain.isError).toBeFalsy()
+    // The budget cut the page. The mentions do not take its lines.
+    expect(plain.structuredContent?.nextStartLine).not.toBeNull()
+    expect(mentioned.structuredContent?.content).toBe(
+      plain.structuredContent?.content,
+    )
+    expect(mentioned.structuredContent?.nextStartLine).toBe(
+      plain.structuredContent?.nextStartLine,
+    )
+    const mentionedBy = mentioned.structuredContent?.mentionedBy as
+      | unknown[]
+      | undefined
+    expect(mentionedBy?.length ?? 0).toBeLessThan(8)
+  })
+
   it("says plainly when no unit matches; the old stack has no p(answers), so a weak hit gets no line (CTX-1665)", async () => {
     const none = await call({
       workspaces: ["handbook"],
