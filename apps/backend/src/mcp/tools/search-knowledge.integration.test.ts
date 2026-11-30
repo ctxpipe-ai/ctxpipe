@@ -357,6 +357,24 @@ describe("search_knowledge through the MCP client", () => {
     })
   })
 
+  it("names the kinds and sources that the query matches when the kinds or sources filter removes each hit", async () => {
+    const guessed = await call({ kinds: ["Chat"], sources: ["slack"] })
+    expect(guessed.structuredContent).toMatchObject({
+      hits: [],
+      noRelevantMatch:
+        'No relevant match: no unit in Workspaces decisions, handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Decision","Runbook"] and sources ["authored","linear"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
+    })
+    // A filter that no unit of the query passes for another reason: the
+    // line stays as before.
+    const none = await call({ kinds: ["Runbook"], pathPrefix: "missing/" })
+    expect(none.structuredContent?.noRelevantMatch).toContain(
+      "If none matches, the knowledge has no answer.",
+    )
+    expect(none.structuredContent?.noRelevantMatch).not.toContain(
+      "Without the kinds and sources filters",
+    )
+  })
+
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {
     const first = await call({ limit: 1 })
     const cursor = first.structuredContent?.cursor
