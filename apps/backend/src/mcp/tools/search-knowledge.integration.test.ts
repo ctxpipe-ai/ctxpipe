@@ -223,6 +223,50 @@ describe("search_knowledge through the MCP client", () => {
     ).toEqual([])
   })
 
+  it("puts a hit that holds all the content terms of the query on the first page", async () => {
+    // Many units hold two of the three terms many times. One long unit holds
+    // all three terms one time each, so that the search ranks it low.
+    await seedKnowledgeUnits(seed.orgId, sha, [
+      ...Array.from({ length: 12 }, (_, index) => ({
+        id: `unit_terms_${index}`,
+        workspaceId,
+        path: `terms/partial-${index}.md`,
+        title: `Bot avatar ${index}`,
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `# Bot avatar ${index}\n\nThe bot avatar is wrong. Set the bot avatar again. The avatar of the bot.`,
+      })),
+      {
+        id: "unit_terms_all",
+        workspaceId,
+        path: "terms/all.md",
+        title: "Profile pictures",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `# Profile pictures\n\n${"The settings page shows a form for each user. ".repeat(20)}A bot can upload its avatar through the uppy widget.`,
+      },
+    ])
+    const terms = await call({
+      query: "bot avatar uppy",
+      pathPrefix: "terms/",
+      limit: 2,
+    })
+    const refs = (terms.structuredContent?.hits as Array<{ ref: string }>).map(
+      (hit) => hit.ref,
+    )
+    expect(refs).toHaveLength(2)
+    expect(refs).toContain("terms/all.md")
+    // A query with one content term changes no order.
+    const one = await call({
+      query: "the bot",
+      pathPrefix: "terms/",
+      limit: 2,
+    })
+    expect(
+      (one.structuredContent?.hits as Array<{ ref: string }>).map(
+        (hit) => hit.ref,
+      ),
+    ).not.toContain("terms/all.md")
+  })
+
   it("says plainly when no unit matches; the old stack has no p(answers), so a weak hit gets no line (CTX-1665)", async () => {
     const none = await call({
       workspaces: ["handbook"],

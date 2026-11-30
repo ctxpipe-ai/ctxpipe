@@ -190,6 +190,52 @@ function noRelevantMatch(input: {
   return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100 + 1e-9) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
 }
 
+/**
+ * Words that are frequent in English sentences. They are not content terms,
+ * so a question in sentences can still have all of its content terms in one
+ * hit.
+ */
+const FUNCTION_WORDS = new Set(
+  "about after all also and any are because been before but can could did does doing each for from had has have how into its more most not off once only other our out over same should some such than that the their them then there these they this those through too under until very was were what when where which while who whom why will with would you your".split(
+    " ",
+  ),
+)
+
+/**
+ * The hits in the order of the page. First come at most `places` hits whose
+ * title, ref and text hold each distinct content term of the query, in the
+ * order of the reader. The other hits follow in the order of the reader. A
+ * content term is a word of the query with three or more characters that is
+ * not a function word. A hit holds a term when the term is in its text, in
+ * any case, as a grep finds it. The order changes only when the query has
+ * two or more content terms. Thus a hit that holds all the terms comes on
+ * the first page also when the reader ranks it low, and the best hits of the
+ * reader keep the other places of the page.
+ */
+function allTermsFirst(
+  hits: readonly KnowledgeHit[],
+  query: string,
+  places: number,
+): readonly KnowledgeHit[] {
+  const terms = [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length >= 3 && !FUNCTION_WORDS.has(word)),
+    ),
+  ]
+  if (terms.length < 2) return hits
+  const first = hits
+    .filter((hit) => {
+      const text = `${hit.title ?? ""}\n${hit.path}\n${hit.text}`.toLowerCase()
+      return terms.every((term) => text.includes(term))
+    })
+    .slice(0, places)
+  if (first.length === 0) return hits
+  return [...first, ...hits.filter((hit) => !first.includes(hit))]
+}
+
 /** Register this tool at the seven-tool cutover (ADR-051). */
 export const searchKnowledgeTool = defineMcpReadTool({
   name: "search_knowledge",
@@ -339,7 +385,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices(workspaces, planeHeads)
     const { page, nextOffset } = searchKnowledgePage({
-      hits,
+      // At most half of a page goes to the hits with all the terms.
+      hits: allTermsFirst(hits, input.query, Math.ceil(input.limit / 2)),
       workspaces,
       skipped,
       partialReason,
