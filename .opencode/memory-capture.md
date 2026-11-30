@@ -11,7 +11,7 @@ JSON payload that includes `cwd` **and** fact-bearing text (`prompt`,
 
 ```bash
 printf '%s' '{"cwd":".","prompt":"We decided the billing service runs on port 4000"}' \
-  | npx -y ctxpipe memory capture observe --host opencode --event PostToolUse
+  | npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit
 printf '%s' '{"cwd":".","last_assistant_message":"Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth."}' \
   | npx -y ctxpipe memory capture finalize --host opencode --event Stop
 ```

@@ -236,6 +236,8 @@ describe("memory init (end-to-end)", () => {
 
     const codexToml = readFileSync(join(cwd, ".codex", "config.toml"), "utf8")
     expect(codexToml).toContain("[[hooks.Stop]]")
+    // A tool-sourced candidate is never open, so no tool hook writes one.
+    expect(codexToml).not.toContain("PostToolUse")
     expect(codexToml).toMatch(
       /memory capture finalize --host codex --event Stop/,
     )

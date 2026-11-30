@@ -108,7 +108,7 @@ JSON payload that includes \`cwd\` **and** fact-bearing text (\`prompt\`,
 
 \`\`\`bash
 printf '%s' '{"cwd":".","prompt":"We decided the billing service runs on port 4000"}' \\
-  | npx -y ctxpipe memory capture observe --host ${host} --event PostToolUse
+  | npx -y ctxpipe memory capture observe --host ${host} --event UserPromptSubmit
 printf '%s' '{"cwd":".","last_assistant_message":"Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth."}' \\
   | npx -y ctxpipe memory capture finalize --host ${host} --event Stop
 \`\`\`
@@ -137,11 +137,6 @@ function codexHooksToml(): string {
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "${OBSERVE("codex", "UserPromptSubmit")}"
-
-[[hooks.PostToolUse]]
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "${OBSERVE("codex", "PostToolUse")}"
 
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
