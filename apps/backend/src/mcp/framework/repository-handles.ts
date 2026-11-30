@@ -97,9 +97,11 @@ export class RepositoryHandles {
   /**
    * All linked repositories that an input (handle, URL, or the name alone)
    * names. A name with no `/` is the last segment of a handle, so
-   * `payments-api` names `example/payments-api`.
+   * `payments-api` names `example/payments-api`. When `within` is set, a name
+   * alone matches only the handles in it: the repositories that the
+   * Workspace of the call links.
    */
-  private match(input: string): Entry[] {
+  private match(input: string, within?: ReadonlySet<string>): Entry[] {
     const located = locate(input)
     if (located) {
       const key = keyOf(located)
@@ -107,8 +109,10 @@ export class RepositoryHandles {
     }
     const wanted = cleanPath(input.trim())
     if (wanted !== "" && !wanted.includes("/")) {
-      return this.entries.filter((entry) =>
-        entry.shortHandle.endsWith(`/${wanted}`),
+      return this.entries.filter(
+        (entry) =>
+          entry.shortHandle.endsWith(`/${wanted}`) &&
+          (!within || within.has(entry.handle)),
       )
     }
     return this.entries.filter(
@@ -116,9 +120,12 @@ export class RepositoryHandles {
     )
   }
 
-  /** Exactly one linked repository, or `repository_not_found` / `ambiguous_repository`. */
-  resolve(input: string): HandledRepository {
-    const matches = this.match(input)
+  /**
+   * Exactly one linked repository, or `repository_not_found` /
+   * `ambiguous_repository`. `within` limits a name alone, as in `match`.
+   */
+  resolve(input: string, within?: ReadonlySet<string>): HandledRepository {
+    const matches = this.match(input, within)
     const [only] = matches
     if (matches.length === 1 && only)
       return { handle: only.handle, url: only.url }

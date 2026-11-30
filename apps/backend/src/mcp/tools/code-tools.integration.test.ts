@@ -1019,6 +1019,18 @@ it("takes a repository by its name alone when one linked repository has that nam
       code: "ambiguous_repository",
       message: expect.stringMatching(/example\/alpha, other\/alpha/),
     })
+    // With a Workspace, the name alone resolves only among the
+    // repositories that this Workspace links.
+    const inWorkspace = await callTool({
+      name: "search_code",
+      arguments: { ...args, workspace: "payments", repositories: ["alpha"] },
+    })
+    expect(inWorkspace.isError).not.toBe(true)
+    expect(inWorkspace.structuredContent).toMatchObject({
+      files: [
+        { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
+      ],
+    })
   } finally {
     await withOrgDbContext(seed.orgId, async (db) => {
       await db.delete(workspaces).where(eq(workspaces.id, otherWorkspaceId))

@@ -129,7 +129,7 @@ export async function resolveCodeScope(
     : null
   const wanted = input.repositories?.length
     ? input.repositories.map((name) => {
-        const { handle } = handles.resolve(name)
+        const { handle } = handles.resolve(name, inWorkspace ?? undefined)
         if (inWorkspace && !inWorkspace.has(handle)) {
           throw new McpToolError(
             "repository_not_found",

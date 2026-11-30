@@ -615,6 +615,5 @@ describe("read_file and list_files on the knowledge plane", () => {
         "github/pulls/acme/app/3--3.md": "closed",
       })
     })
-
   })
 })

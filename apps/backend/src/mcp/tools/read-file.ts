@@ -261,7 +261,7 @@ export async function readFileByRef(
   // of the org.
   const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
   const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
-  const ref = parseRef(input.ref, handles)
+  const ref = parseRef(input.ref, handles, linked)
   // requireLinkedRepository checks the link too. This check comes first on
   // purpose: its error names the repositories that the Workspace links.
   if (ref.kind === "file" && !linked.has(ref.handle)) {
