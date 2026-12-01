@@ -3,6 +3,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
 
 import { AuthPanel } from "./AuthPanel"
@@ -63,14 +64,11 @@ export function OAuthConsent({
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel>
-        <div className="space-y-2">
-          <h1 className="text-xl font-medium">Authorize client</h1>
-          <p className="text-sm text-muted-foreground">
-            The client below asks for access to ctxpipe data. It can reach only
-            the organizations you select. You can change them later in Connected
-            apps.
-          </p>
-        </div>
+        <TitleBlock
+          size="page"
+          title="Authorize client"
+          description="The client below asks for access to ctxpipe data. It can reach only the organizations you select. You can change them later in Connected apps."
+        />
 
         {organizations.length > 0 ? (
           <OrganizationPicker
@@ -106,7 +104,12 @@ export function OAuthConsent({
               <p>No access requested.</p>
             )}
             {requestsWrite ? (
-              <Checkbox isSelected={allowWrite} onChange={setAllowWrite}>
+              // The write choice is apart from the list of fixed scopes.
+              <Checkbox
+                isSelected={allowWrite}
+                onChange={setAllowWrite}
+                className="mt-related"
+              >
                 Also allow changes: propose and record knowledge in the selected
                 organizations. Leave this off for read-only access.
               </Checkbox>

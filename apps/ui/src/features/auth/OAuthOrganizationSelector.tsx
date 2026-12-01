@@ -3,6 +3,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { AuthPanel } from "./AuthPanel"
 
@@ -33,14 +34,11 @@ export function OAuthOrganizationSelector({
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel>
-        <div className="space-y-2">
-          <h1 className="text-xl font-medium">Choose an organization</h1>
-          <p className="text-sm text-muted-foreground">
-            Claude will use ctxpipe data from this organization. The choice is
-            bound to this connection and will not change when you switch
-            organizations later.
-          </p>
-        </div>
+        <TitleBlock
+          size="page"
+          title="Choose an organization"
+          description="Claude will use ctxpipe data from this organization. The choice is bound to this connection and will not change when you switch organizations later."
+        />
 
         {organizations.length > 0 ? (
           <RadioGroup

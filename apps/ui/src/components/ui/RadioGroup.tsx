@@ -77,7 +77,9 @@ export function Radio(props: RadioProps) {
       {composeRenderProps(props.children, (children, renderProps) => (
         <>
           <div className={styles(renderProps)} />
-          {children}
+          {/* The label starts at its cap height, so the group label is
+              `pair` above the first option. */}
+          <div className="min-w-0 trim-cap">{children}</div>
         </>
       ))}
     </RACRadio>

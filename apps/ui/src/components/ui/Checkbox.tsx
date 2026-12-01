@@ -70,7 +70,9 @@ export function Checkbox(props: CheckboxProps) {
                 <IconCheck aria-hidden className={iconStyles} />
               ) : null}
             </div>
-            {children}
+            {/* The label starts at its cap height, so the group label is
+                `pair` above the first option. */}
+            <div className="min-w-0 trim-cap">{children}</div>
           </>
         ),
       )}
