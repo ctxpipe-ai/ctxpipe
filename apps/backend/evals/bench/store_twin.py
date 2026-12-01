@@ -407,11 +407,13 @@ def when_of(value):
 class Clauses:
     """Evaluates a clause tree over items, with the field accessors of one product."""
 
-    def __init__(self, fields, text_fields, now, functions=None):
+    def __init__(self, fields, text_fields, now, functions=None, empty_values=None):
         self.fields = fields  # name → (kind, accessor); kind: "names", "date", "number"
         self.text_fields = text_fields  # name → [the keys of item["text"]]
         self.now = now
         self.functions = functions or {}
+        # A value that names the empty field, for example Jira `resolution = Unresolved`.
+        self.empty_values = empty_values or {}
         self.words = []
 
     def compile(self, tree):
@@ -490,7 +492,8 @@ class Clauses:
                 return {">": got > limit, ">=": got >= limit, "<": got < limit, "<=": got <= limit, "=": got == limit, "!=": got != limit}.get(op, False)
 
             return check_date
-        wanted = {None if t is None else str(t).lower() for t in targets}
+        empty_value = self.empty_values.get(field)
+        wanted = {None if t is None or str(t).lower() == empty_value else str(t).lower() for t in targets}
 
         def check(item):
             got = {g.lower() for g in accessor(item) if g is not None}
@@ -607,7 +610,7 @@ class Jira:
             "id": ("names", lambda issue: [issue["id"]]),
             "status": ("names", names("status", "name")),
             "statuscategory": ("names", lambda issue: [self.dig(issue["fields"], ("status", "statusCategory", "name")), self.dig(issue["fields"], ("status", "statusCategory", "key"))]),
-            "resolution": ("names", lambda issue: [self.dig(issue["fields"], ("resolution", "name")) or "Unresolved"] if issue["fields"].get("resolution") else []),
+            "resolution": ("names", lambda issue: [self.dig(issue["fields"], ("resolution", "name"))] if issue["fields"].get("resolution") else []),
             "priority": ("names", names("priority", "name")),
             "type": ("names", names("issuetype", "name")),
             "issuetype": ("names", names("issuetype", "name")),
@@ -689,6 +692,7 @@ class Jira:
                 "watchedissues": lambda args: [],
                 "votedissues": lambda args: [],
             },
+            empty_values={"resolution": "unresolved"},
         )
         match = clauses.compile(tree)
         found = [issue for issue in self.issues.values() if match(issue)]

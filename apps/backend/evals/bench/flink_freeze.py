@@ -462,7 +462,8 @@ class Freeze:
         messages = {}
         for path in sorted((folder / "messages").glob("*.json")):
             message = json.loads(path.read_text())
-            if "id" not in message:
+            # The pull keeps only human mail; an automatic notice is left out here too.
+            if "id" not in message or (message.get("subject") or "").startswith("[jira]") or "(Jira)" in (message.get("from") or ""):
                 continue
             if int(message["epoch"]) > self.t.timestamp():
                 self.drops["mail: message after T"] += 1
