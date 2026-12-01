@@ -28,6 +28,7 @@ import {
 } from "react-aria-components"
 
 import { Button, buttonStyles } from "@/components/ui/Button"
+import { EmptyState } from "@/components/ui/EmptyState"
 import { Toolbar } from "@/components/ui/Toolbar"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
@@ -39,15 +40,15 @@ import type { ChangedFile, ConversationGitDiffItem } from "./types"
 /** The empty Diff pane. It needs no request, so it also shows before the sandbox is ready. */
 export function ConversationDiffEmpty(props: { base: string | null }) {
   return (
-    <div className="flex flex-1 flex-col items-center justify-center gap-1 p-6 text-center">
-      <p className="text-sm font-medium text-foreground">
-        No changes on this branch
-      </p>
-      <p className="text-sm text-muted-foreground">
-        {props.base
-          ? `This conversation has no changes against ${props.base}.`
-          : "This conversation has no changes."}
-      </p>
+    <div className="flex flex-1 flex-col items-center justify-center p-6">
+      <EmptyState
+        title="No changes on this branch"
+        description={
+          props.base
+            ? `This conversation has no changes against ${props.base}.`
+            : "This conversation has no changes."
+        }
+      />
     </div>
   )
 }

@@ -4,6 +4,7 @@ import { useState } from "react"
 import { Link } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
+import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { SkeletonLine } from "@/components/ui/Skeleton"
@@ -39,12 +40,15 @@ export function ConnectorUsedIn(props: {
 
   return (
     <section aria-labelledby={`used-in-${connectionId}`} className="text-sm">
-      <h3 id={`used-in-${connectionId}`} className="text-muted-foreground">
+      <h3
+        id={`used-in-${connectionId}`}
+        className="type-label text-muted-foreground"
+      >
         Used in
       </h3>
       {usageQuery.isPending ? (
         <ul
-          className="mt-1 flex flex-col"
+          className="mt-pair flex flex-col"
           aria-busy
           aria-label="Loading Workspaces"
         >
@@ -56,7 +60,7 @@ export function ConnectorUsedIn(props: {
           ))}
         </ul>
       ) : usageQuery.isError ? (
-        <div className="mt-2">
+        <div className="mt-pair">
           <InlineAlert
             variant="error"
             actions={
@@ -69,22 +73,19 @@ export function ConnectorUsedIn(props: {
           </InlineAlert>
         </div>
       ) : items.length === 0 ? (
-        <div className="mt-2 rounded-md bg-zinc-900/60 p-4 trim-cap-start">
-          <p className="font-medium text-foreground">No Workspaces yet</p>
-          <p className="mt-0.5 text-muted-foreground">
-            Nothing syncs from {sourceProviderLabel(provider)} until you add it
-            to a Workspace.
-          </p>
-          <Button
-            variant="primary"
-            className="mt-3"
-            onPress={() => setAddOpen(true)}
-          >
-            Add to a Workspace
-          </Button>
-        </div>
+        <EmptyState
+          align="start"
+          className="mt-pair rounded-md bg-zinc-900/60 p-4"
+          title="No Workspaces yet"
+          description={`Nothing syncs from ${sourceProviderLabel(provider)} until you add it to a Workspace.`}
+          actions={
+            <Button variant="primary" onPress={() => setAddOpen(true)}>
+              Add to a Workspace
+            </Button>
+          }
+        />
       ) : (
-        <ul className="mt-1 flex flex-col">
+        <ul className="mt-pair flex flex-col">
           {items.map((item) => (
             <li key={item.workspaceId}>
               <Link
