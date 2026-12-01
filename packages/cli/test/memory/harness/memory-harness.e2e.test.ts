@@ -280,10 +280,8 @@ describe("memory harness e2e (Layer A)", () => {
       expect(existsSync(join(cwd, ".cursor", "skills", "memory-sync"))).toBe(
         false,
       )
-      const mcp = JSON.parse(
-        readFileSync(join(cwd, ".cursor", "mcp.json"), "utf8"),
-      ) as { mcpServers: Record<string, unknown> }
-      expect(mcp.mcpServers["ctxpipe-memory"]).toBeUndefined()
+      // It held only the memory MCP.
+      expect(existsSync(join(cwd, ".cursor", "mcp.json"))).toBe(false)
       expect(readFileSync(lessonPath, "utf8")).toContain(planted)
     },
   )

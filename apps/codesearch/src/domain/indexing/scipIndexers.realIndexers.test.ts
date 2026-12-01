@@ -17,7 +17,7 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby and rust-analyzer of the codesearch image
+// These tests run the real scip-clang, scip-ruby, rust-analyzer and scip_dart of the codesearch image
 // (release-assets.txt pins them for amd64 and arm64). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
@@ -166,13 +166,28 @@ it(
 )
 
 it(
-  // The fixture's toolchain and Cargo config files name a toolchain and
-  // programs that the run must not use.
+  // The fixture's toolchain file and the Cargo config file of `prepare` name
+  // a toolchain and programs that the run must not use.
   "indexes each Cargo workspace root with the toolchain of the image and runs no repository program",
   { timeout: 120_000 },
   async () => {
     const { result, checkoutFiles, paths, symbols, references } =
-      await indexFixture("scip-rust", "rust")
+      await indexFixture("scip-rust", "rust", async (checkoutPath) => {
+        // The test writes the Cargo config file: the repository tracks no
+        // `.cargo/config.toml` (scripts/ci/check-cargo-lock-age.mjs).
+        await mkdir(join(checkoutPath, ".cargo"))
+        await writeFile(
+          join(checkoutPath, ".cargo/config.toml"),
+          [
+            "# The indexer must not use these programs: each one leaves a marker file.",
+            "[build]",
+            'rustc = "trap/ran.sh"',
+            'rustc-wrapper = "trap/ran.sh"',
+            'rustc-workspace-wrapper = "trap/ran.sh"',
+            "",
+          ].join("\n"),
+        )
+      })
     expect(result).toEqual({})
     expect(paths).toEqual(
       expect.arrayContaining([
@@ -192,6 +207,29 @@ it(
     // No marker file and no build output.
     expect(checkoutFiles).not.toContainEqual(
       expect.stringMatching(/BUILD_SCRIPT_RAN|TRAP_RAN|(^|\/)target(\/|$)/),
+    )
+  },
+)
+
+it(
+  "indexes each Dart package with the real scip_dart and a package config of the repository packages",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, references } = await indexFixture(
+      "scip-dart",
+      "dart",
+    )
+    expect(result).toEqual({})
+    expect(paths).toEqual([
+      "lib/main.dart",
+      "packages/greeter/lib/greeter.dart",
+    ])
+    // The app resolves the class of the other package with no download.
+    expect(references).toContainEqual(
+      "scip-dart pub fixture_core 1.2.0 lib/`greeter.dart`/Greeter#greet().",
+    )
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/(^|\/)\.dart_tool(\/|$)/),
     )
   },
 )

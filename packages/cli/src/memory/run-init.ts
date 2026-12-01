@@ -1,7 +1,7 @@
 import { confirmAndApply, isInteractive } from "../commands.js"
-import type { Client } from "../constants.js"
+import type { Client, Scope } from "../constants.js"
 import { CLIENT_LABELS } from "../constants.js"
-import type { Operation } from "../mcp/mcp-operations.js"
+import type { Operation, OperationContext } from "../mcp/mcp-operations.js"
 import {
   buildMemoryArtifactOperations,
   buildMemoryConfigOperation,
@@ -82,32 +82,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     baseUrl: answers.baseUrl,
     context,
   })
-  const upgradeOps = buildMemoryUpgradeOperations({ context })
-  const memoryOps = buildMemoryArtifactOperations({ context })
-  const hookOps = buildMemoryHookOperations({
-    clients: agents,
-    scope,
-    context,
-  })
-  const records = buildLegacyRecordMove(context)
-  const operations = [
-    configOp,
-    ...upgradeOps,
-    ...memoryOps,
-    ...records.operations,
-    // A 0.2.0 record that does not fit stays where it is; say so.
-    ...(records.kept.length > 0
-      ? [
-          {
-            type: "manual",
-            description: "keep the 0.2.0 records that do not fit",
-            detail: describeRecordMove(records).kept,
-          } satisfies Operation,
-        ]
-      : []),
-    ...hookOps,
-    ...codexHookApprovalOperations(hookOps),
-  ]
+  const operations = [configOp, ...planMemoryKit({ agents, scope, context })]
 
   const orgLine = answers.org
     ? `Organization ${answers.org}`
@@ -134,6 +109,41 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
       "Memory setup complete. Restart the agent host to pick up hooks and rules.",
     installsMcp: false,
   })
+}
+
+/**
+ * Each operation of `memory init` except the config file: the memory files,
+ * the upgrade of an older layout, and the hooks, rules and skills of each
+ * host. `memory doctor` plans the same to find an older setup.
+ */
+export function planMemoryKit({
+  agents,
+  scope,
+  context,
+}: {
+  agents: Client[]
+  scope: Scope
+  context: OperationContext
+}): Operation[] {
+  const hookOps = buildMemoryHookOperations({ clients: agents, scope, context })
+  const records = buildLegacyRecordMove(context)
+  return [
+    ...buildMemoryUpgradeOperations({ context }),
+    ...buildMemoryArtifactOperations({ context }),
+    ...records.operations,
+    // A 0.2.0 record that does not fit stays where it is; say so.
+    ...(records.kept.length > 0
+      ? [
+          {
+            type: "manual",
+            description: "keep the 0.2.0 records that do not fit",
+            detail: describeRecordMove(records).kept,
+          } satisfies Operation,
+        ]
+      : []),
+    ...hookOps,
+    ...codexHookApprovalOperations(hookOps),
+  ]
 }
 
 function scopeLabel(scope: string): string {
