@@ -520,6 +520,24 @@ print(json.dumps({query: [store_twin.text_query(query)[0](text) for text in text
     expect(result["java 21"]).toEqual([true, false, false])
     expect(result["checkpoint~2 timeout^3"]).toEqual([false, false, true])
   })
+
+  it("ranks a word of a short summary above many hits in a long log", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin
+log = " ".join(["at org.apache.flink.minicluster.run(minicluster.java:21)"] * 300)
+items = [
+  {"key": "log", "text": {"summary": "a test fails on ci", "description": log}},
+  {"key": "summary", "text": {"summary": "minicluster can deadlock at shut down", "description": "the minicluster waits for itself"}},
+  {"key": "other", "text": {"summary": "a scheduler bug", "description": "nothing to see"}},
+]
+words = [(store_twin.text_query("minicluster")[1], ["summary", "description"])]
+scores = store_twin.rank(items, words, {"summary": 3.0, "description": 1.0})
+print(json.dumps(sorted((i["key"] for i in items if scores.get(id(i))), key=lambda k: -scores[id(next(i for i in items if i["key"] == k))])))`,
+      ),
+    )
+    expect(result).toEqual(["summary", "log"])
+  })
 })
 
 describe("the runner, recorder and analyzer of the arm tools", () => {
