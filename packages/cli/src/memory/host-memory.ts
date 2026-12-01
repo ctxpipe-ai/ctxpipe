@@ -7,21 +7,26 @@ import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
 import { promptConfirm } from "../prompts.js"
 
+/** The state of a host's memory in a repository, with what to do: null when it is off. */
+type MemoryState = { unread: boolean; fix: string } | null
+
 type HostMemory = {
   label: string
   /** "is" or "are", to agree with the label. */
   verb: string
   /** The folder of the host's config in a repository: a repository with it uses the host. */
   folder: string
-  /** The operation that turns the memory off in the repository at `cwd`. */
-  offOperation: (cwd: string) => Operation
-  /** What to do when the memory is on in the repository, or null when it is off. */
-  fixWhenOn: (
+  /** The operation that turns the memory off in the repository at `cwd`, or null when it is off. */
+  offOperation: (cwd: string) => Operation | null
+  state: (
     repoRoot: string,
     homeDir: string,
     env: NodeJS.ProcessEnv,
-  ) => string | null
+  ) => MemoryState
 }
+
+const CODEX_STEP =
+  "set `memories = false` under `[features]` in .codex/config.toml"
 
 /**
  * The hosts that keep their own memory beside `.ai/memory`: Claude Code auto
@@ -43,25 +48,20 @@ export const HOST_MEMORY = {
         content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
       }
     },
-    fixWhenOn: (repoRoot, homeDir, env) =>
+    state: (repoRoot, homeDir, env) =>
       claudeMemoryIsOn(repoRoot, homeDir, env)
-        ? 'run `npx ctxpipe memory init`, or set "autoMemoryEnabled": false in .claude/settings.json'
+        ? {
+            unread: false,
+            fix: 'run `npx ctxpipe memory init`, or set "autoMemoryEnabled": false in .claude/settings.json',
+          }
         : null,
   },
   codex: {
     label: "Codex memories",
     verb: "are",
     folder: ".codex",
-    offOperation(cwd) {
-      const path = resolve(cwd, ".codex", "config.toml")
-      return {
-        type: "write-text",
-        path,
-        description: `turn off Codex memories at ${relativePath(path, cwd)}`,
-        content: withCodexMemoriesOff,
-      }
-    },
-    fixWhenOn: codexMemoryFix,
+    offOperation: codexOffOperation,
+    state: codexMemoryState,
   },
 } as const satisfies Partial<Record<Client, HostMemory>>
 
@@ -105,7 +105,7 @@ export async function planHostMemory({
   return {
     operations: keep
       ? []
-      : hosts.map((host) => HOST_MEMORY[host].offOperation(cwd)),
+      : hosts.flatMap((host) => HOST_MEMORY[host].offOperation(cwd) ?? []),
     summary: [`${labels} ${keep ? "kept on" : "off in this repo"}`],
   }
 }
@@ -157,169 +157,144 @@ function claudeMemoryIsOn(
 }
 
 /**
+ * The `features.memories` setting of a Codex config, read only in two simple
+ * forms (lead decision, CTX-1851): no `features` key or table at all, or one
+ * `[features]` table with at most one plain `memories = true|false` line. Any
+ * other form (an inline table, a dotted key, a comment on the key) is
+ * "unread": init does not change it, and the user does the step.
+ */
+type CodexFeatures =
+  | { form: "none" }
+  | { form: "table"; header: number; end: number; memories?: boolean }
+  | { form: "unread" }
+
+function codexFeatures(lines: string[]): CodexFeatures {
+  const mentions = lines.flatMap((line, i) =>
+    /^\s*\[?\s*features\b/.test(line) ? [i] : [],
+  )
+  if (mentions.length === 0) return { form: "none" }
+  const header = mentions[0] ?? -1
+  if (mentions.length > 1 || !/^\[features\]\s*$/.test(lines[header] ?? "")) {
+    return { form: "unread" }
+  }
+  const next = lines.findIndex((line, i) => i > header && /^\s*\[/.test(line))
+  const end = next < 0 ? lines.length : next
+  const keys = lines
+    .slice(header + 1, end)
+    .filter((line) => /^\s*memories\b/.test(line))
+  if (keys.length === 0) return { form: "table", header, end }
+  const value = /^memories = (true|false)\s*$/.exec(keys[0] ?? "")?.[1]
+  if (keys.length > 1 || !value) return { form: "unread" }
+  return { form: "table", header, end, memories: value === "true" }
+}
+
+function codexOffOperation(cwd: string): Operation | null {
+  const path = resolve(cwd, ".codex", "config.toml")
+  const features = codexFeatures((readText(path) ?? "").split("\n"))
+  if (features.form === "table" && features.memories === false) return null
+  if (
+    features.form === "unread" ||
+    (features.form === "table" && features.memories === true)
+  ) {
+    return {
+      type: "manual",
+      description: `turn off Codex memories by hand: ${CODEX_STEP}`,
+      detail: `memory init changes only a simple [features] table: ${CODEX_STEP}.`,
+    }
+  }
+  return {
+    type: "write-text",
+    path,
+    description: `turn off Codex memories at ${relativePath(path, cwd)}`,
+    content: withCodexMemoriesOff,
+  }
+}
+
+/** A Codex config text with `memories = false`, in one of the two simple forms; else the text as it is. */
+function withCodexMemoriesOff(existing: string | null | undefined): string {
+  const text = existing ?? ""
+  const lines = text.split("\n")
+  const features = codexFeatures(lines)
+  if (features.form === "none") {
+    const block = "[features]\nmemories = false\n"
+    return text.trim() ? `${text.trimEnd()}\n\n${block}` : block
+  }
+  if (features.form !== "table" || features.memories !== undefined) return text
+  // After the last line of the table, before the blank lines that end it.
+  let last = features.header
+  for (let i = features.header + 1; i < features.end; i++) {
+    if (lines[i]?.trim()) last = i
+  }
+  lines.splice(last + 1, 0, "memories = false")
+  return lines.join("\n")
+}
+
+function codexMemoriesSetting(
+  text: string | null,
+): boolean | undefined | "unread" {
+  if (text === null) return undefined
+  const features = codexFeatures(text.split("\n"))
+  if (features.form === "unread") return "unread"
+  return features.form === "table" ? features.memories : undefined
+}
+
+/**
  * Codex takes the project config before the user config, but it reads the
  * project config only in a project that the user trusts. Memories are off by
  * default.
  */
-function codexMemoryFix(
+function codexMemoryState(
   repoRoot: string,
   homeDir: string,
   env: NodeJS.ProcessEnv,
-): string | null {
-  const userText = readText(
-    join(env.CODEX_HOME || join(homeDir, ".codex"), "config.toml"),
+): MemoryState {
+  const userPath = join(
+    env.CODEX_HOME || join(homeDir, ".codex"),
+    "config.toml",
   )
-  const user = userText === null ? undefined : codexMemoriesSetting(userText)
-  const projectText = readText(join(repoRoot, ".codex", "config.toml"))
-  const project =
-    projectText === null ? undefined : codexMemoriesSetting(projectText)
+  const userText = readText(userPath)
+  const project = codexMemoriesSetting(
+    readText(join(repoRoot, ".codex", "config.toml")),
+  )
+  if (project === "unread") return { unread: true, fix: CODEX_STEP }
+  const fix = `run \`npx ctxpipe memory init\`, or ${CODEX_STEP}`
+  // The repository turns them on for each user who trusts it.
+  if (project === true) return { unread: false, fix }
   const trusted = userText !== null && codexTrusts(userText, repoRoot)
-  const fix =
-    "run `npx ctxpipe memory init`, or set memories = false under [features] in .codex/config.toml"
-  if (trusted && project !== undefined) return project ? fix : null
+  if (trusted && project === false) return null
+  const user = codexMemoriesSetting(userText)
+  if (user === "unread") {
+    return {
+      unread: true,
+      fix: `check memories under [features] in ${userPath}`,
+    }
+  }
   if (user !== true) return null
-  return project === false
-    ? "your Codex config turns them on, and Codex reads .codex/config.toml only after you trust this project in Codex"
-    : `your Codex config turns them on: ${fix}`
+  return {
+    unread: false,
+    fix:
+      project === false
+        ? "your Codex config turns them on, and Codex reads .codex/config.toml only after you trust this project in Codex"
+        : `your Codex config turns them on: ${fix}`,
+  }
 }
 
-/** A table of a TOML text: its name ("" for the root), its header line (-1 for the root), and its end. */
-type TomlTable = { name: string; start: number; end: number }
-
-function tomlTables(lines: string[]): TomlTable[] {
-  const tables: TomlTable[] = [{ name: "", start: -1, end: lines.length }]
-  lines.forEach((line, i) => {
-    const name = /^\s*\[\[?\s*([^\]]+?)\s*\]\]?\s*(?:#.*)?$/.exec(line)?.[1]
-    if (!name) return
-    const last = tables[tables.length - 1]
-    if (last) last.end = i
-    tables.push({ name, start: i, end: lines.length })
-  })
-  return tables
-}
-
-/** The line of a key in a table, or -1. `key` is a regular expression source. */
-function keyLine(lines: string[], table: TomlTable, key: string): number {
-  const pattern = new RegExp(`^\\s*${key}\\s*=`)
-  for (let i = table.start + 1; i < table.end; i++) {
-    if (pattern.test(lines[i] ?? "")) return i
-  }
-  return -1
-}
-
-/** A `memories` key of an inline table, after its `{` or a `,`. */
-const INLINE_MEMORIES = /([{,]\s*)memories\s*=\s*(true|false)\b/
-
-/**
- * A `features = { … }` line split after the end of its inline table, so that
- * a comment after the table stays out of the edit. Strings may hold braces.
- */
-function splitInlineTable(line: string): [string, string] {
-  let depth = 0
-  let quote: string | null = null
-  for (let i = line.indexOf("{"); i >= 0 && i < line.length; i++) {
-    const char = line[i]
-    if (quote) {
-      if (char === "\\" && quote === '"') i++
-      else if (char === quote) quote = null
-    } else if (char === '"' || char === "'") quote = char
-    else if (char === "{" || char === "[") depth++
-    else if ((char === "}" || char === "]") && --depth === 0) {
-      return [line.slice(0, i + 1), line.slice(i + 1)]
-    }
-  }
-  return [line, ""]
-}
-
-/**
- * The root `features.memories` of a Codex config text, in any of its TOML
- * forms (a dotted key, an inline table, or a `[features]` table), or
- * undefined when it is not set. A profile's own features do not count.
- */
-function codexMemoriesSetting(text: string): boolean | undefined {
-  const lines = text.split("\n")
-  const tables = tomlTables(lines)
-  const root = tables[0] as TomlTable
-  const value = (line: string | undefined, pattern: RegExp) => {
-    const match = line === undefined ? null : pattern.exec(line)
-    return match ? match[1] === "true" : undefined
-  }
-  const dotted = keyLine(lines, root, "features\\.memories")
-  if (dotted >= 0) return value(lines[dotted], /=\s*(true|false)\b/)
-  const inline = keyLine(lines, root, "features")
-  if (inline >= 0) {
-    const match = INLINE_MEMORIES.exec(splitInlineTable(lines[inline] ?? "")[0])
-    return match ? match[2] === "true" : undefined
-  }
-  const table = tables.find((t) => t.name === "features")
-  if (!table) return undefined
-  return value(lines[keyLine(lines, table, "memories")], /=\s*(true|false)\b/)
-}
-
-/** A Codex config text with the root `features.memories` set to false, in the form that the text already uses. */
-function withCodexMemoriesOff(existing: string | null | undefined): string {
-  const text = existing ?? ""
-  const lines = text.split("\n")
-  const tables = tomlTables(lines)
-  const root = tables[0] as TomlTable
-  const dotted = keyLine(lines, root, "features\\.memories")
-  if (dotted >= 0) {
-    lines[dotted] = "features.memories = false"
-    return lines.join("\n")
-  }
-  const inline = keyLine(lines, root, "features")
-  if (inline >= 0) {
-    const [table, rest] = splitInlineTable(lines[inline] ?? "")
-    lines[inline] = `${
-      INLINE_MEMORIES.test(table)
-        ? table.replace(INLINE_MEMORIES, "$1memories = false")
-        : /\{\s*\}/.test(table)
-          ? table.replace(/\{\s*\}/, "{ memories = false }")
-          : table.replace(/\{\s*/, "{ memories = false, ")
-    }${rest}`
-    return lines.join("\n")
-  }
-  const table = tables.find((t) => t.name === "features")
-  if (table) {
-    const key = keyLine(lines, table, "memories")
-    if (key >= 0) {
-      lines[key] = "memories = false"
-      return lines.join("\n")
-    }
-    // After the last key of the table, before the blank lines that end it.
-    let last = table.start
-    for (let i = table.start + 1; i < table.end; i++) {
-      if (lines[i]?.trim()) last = i
-    }
-    lines.splice(last + 1, 0, "memories = false")
-    return lines.join("\n")
-  }
-  // Other dotted `features.*` keys at the root: a `[features]` table would define the table again.
-  let lastDotted = -1
-  for (let i = 0; i < root.end; i++) {
-    if (/^\s*features\./.test(lines[i] ?? "")) lastDotted = i
-  }
-  if (lastDotted >= 0) {
-    lines.splice(lastDotted + 1, 0, "features.memories = false")
-    return lines.join("\n")
-  }
-  const block = "[features]\nmemories = false\n"
-  return text.trim() ? `${text.trimEnd()}\n\n${block}` : block
-}
-
-/** Whether a user Codex config trusts the project at `repoRoot` (`[projects."<path>"] trust_level = "trusted"`). */
+/** Whether a user Codex config trusts the project at `repoRoot` (`[projects."<path>"]` with `trust_level = "trusted"`). */
 function codexTrusts(text: string, repoRoot: string): boolean {
-  const lines = text.split("\n")
   const paths = new Set([repoRoot])
   try {
     paths.add(realpathSync(repoRoot))
   } catch {
     // A missing folder has no other path.
   }
-  return tomlTables(lines).some((table) => {
-    const quoted = /^projects\.("(?:[^"\\]|\\.)*")$/.exec(table.name)?.[1]
-    if (!quoted || !paths.has(JSON.parse(quoted) as string)) return false
-    const key = keyLine(lines, table, "trust_level")
-    return key >= 0 && /=\s*"trusted"/.test(lines[key] ?? "")
-  })
+  let inProject = false
+  for (const line of text.split("\n")) {
+    const header = /^\s*\[\s*projects\.("(?:[^"\\]|\\.)*")\s*\]\s*$/.exec(line)
+    if (header?.[1]) inProject = paths.has(JSON.parse(header[1]) as string)
+    else if (/^\s*\[/.test(line)) inProject = false
+    else if (inProject && /^\s*trust_level\s*=\s*"trusted"/.test(line)) {
+      return true
+    }
+  }
+  return false
 }

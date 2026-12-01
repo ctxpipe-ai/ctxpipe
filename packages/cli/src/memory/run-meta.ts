@@ -76,7 +76,13 @@ type StatusSnapshot = {
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The hosts of this repository that keep their own memory, and whether it is on. */
-  hostMemory: Array<{ host: MemoryHost; on: boolean; fix: string | null }>
+  hostMemory: Array<{
+    host: MemoryHost
+    on: boolean
+    /** True when the setting could not be read; then `on` is true too. */
+    unread: boolean
+    fix: string | null
+  }>
   mode: "markdown-only"
 }
 
@@ -108,8 +114,13 @@ function collectStatus(baseUrl: string): StatusSnapshot {
           existsSync(join(cwd, HOST_MEMORY[host].folder)),
       )
       .map((host) => {
-        const fix = HOST_MEMORY[host].fixWhenOn(cwd, homedir(), process.env)
-        return { host, on: fix !== null, fix }
+        const state = HOST_MEMORY[host].state(cwd, homedir(), process.env)
+        return {
+          host,
+          on: state !== null,
+          unread: state?.unread ?? false,
+          fix: state?.fix ?? null,
+        }
       }),
     mode: "markdown-only",
   }
@@ -188,9 +199,10 @@ function hostMemoryCheck(
       name: "host-memory",
       status: "warn",
       detail: on
-        .map(
-          ({ host, fix }) =>
-            `${HOST_MEMORY[host].label} ${HOST_MEMORY[host].verb} on, so .ai/memory is not the one agent memory: ${fix}`,
+        .map(({ host, unread, fix }) =>
+          unread
+            ? `could not read the ${HOST_MEMORY[host].label} setting: ${fix}`
+            : `${HOST_MEMORY[host].label} ${HOST_MEMORY[host].verb} on, so .ai/memory is not the one agent memory: ${fix}`,
         )
         .join("; "),
     }

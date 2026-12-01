@@ -109,7 +109,10 @@ each choice of agents.
   notes. So `memory init` turns them off in the repository:
   `"autoMemoryEnabled": false` in `.claude/settings.json`, and
   `memories = false` under `[features]` in `.codex/config.toml`. The wizard
-  asks first. To keep them on, use `--keep-host-memory`. `memory init` does
+  asks first. To keep them on, use `--keep-host-memory`. `memory init` changes
+  `.codex/config.toml` only when it has no `features` setting, or a plain
+  `[features]` table with no `memories` key. For each other form, it changes
+  nothing and tells you to set `memories = false` under `[features]` yourself. `memory init` does
   not delete the notes that the agent already has, and it does not change
   your home settings. Codex reads the project setting only in a trusted
   project.

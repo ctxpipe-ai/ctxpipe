@@ -136,74 +136,71 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     expect(toml).toContain("memory capture")
   })
 
-  it("sets the key in an existing [features] table, and keeps its other keys", () => {
+  it("adds the key to a [features] table that has no memories key, and keeps its other keys", () => {
     const { cwd, home } = freshRepo("features")
     mkdirSync(join(cwd, ".codex"), { recursive: true })
     const configPath = join(cwd, ".codex", "config.toml")
     writeFileSync(
       configPath,
-      'model = "gpt"\n\n[features]\nmulti_agent = true\nmemories = true\n\n[mcp_servers.x]\nurl = "https://example.com/mcp"\n',
+      'model = "gpt"\n\n[features]\nmulti_agent = true\n\n[mcp_servers.x]\nurl = "https://example.com/mcp"\n',
     )
 
     init(cwd, home, "codex")
 
-    const toml = readFileSync(configPath, "utf8")
-    expect(toml.match(/^\[features\]$/gm)).toHaveLength(1)
-    expect(toml).toMatch(
-      /^\[features\]\nmulti_agent = true\nmemories = false\n/m,
-    )
-    expect(toml).toContain('[mcp_servers.x]\nurl = "https://example.com/mcp"')
+    const config = parse(readFileSync(configPath, "utf8")) as {
+      features?: Record<string, unknown>
+      mcp_servers?: Record<string, unknown>
+    }
+    expect(config.features).toEqual({ multi_agent: true, memories: false })
+    expect(config.mcp_servers).toEqual({
+      x: { url: "https://example.com/mcp" },
+    })
   })
 
+  // Lead decision (CTX-1851): init edits only the two simple forms. Each
+  // other form stays as it is, and init and doctor name the manual step.
   it.each([
-    {
-      form: "an inline features table",
-      before: "features = { multi_agent = true, memories = true }\n",
-      other: { multi_agent: true },
-    },
-    {
-      form: "an inline features table with no memories key",
-      before: "features = { multi_agent = true }\n",
-      other: { multi_agent: true },
-    },
-    {
-      form: "an inline features table with a comment that names memories",
-      before:
-        'features = { multi_agent = true, note = "{memories}" } # memories = true\n',
-      other: { multi_agent: true, note: "{memories}" },
-    },
-    {
-      form: "a dotted features key at the root",
-      before:
-        'features.multi_agent = true\n\n[mcp_servers.x]\nurl = "https://example.com/mcp"\n',
-      other: { multi_agent: true },
-    },
-    {
-      form: "a features key in a profile only",
-      before: "[profiles.fast]\nfeatures.memories = true\n",
-      other: {},
-    },
-  ])(
-    "turns memories off at the root for $form, and the TOML stays valid",
-    ({ before, other }) => {
-      const { cwd, home } = freshRepo("toml-form")
-      mkdirSync(join(cwd, ".codex"), { recursive: true })
-      const configPath = join(cwd, ".codex", "config.toml")
-      writeFileSync(configPath, before)
+    [
+      "a memories value in the [features] table",
+      "[features]\nmemories = true\n",
+    ],
+    ["an inline features table", "features = { multi_agent = true }\n"],
+    [
+      "an inline table with a comment",
+      "features = { multi_agent = true } # memories = true\n",
+    ],
+    ["a dotted features key", "features.multi_agent = true\n"],
+    [
+      "a features key in a profile",
+      "[profiles.fast]\nfeatures.memories = true\n",
+    ],
+  ])("changes nothing for %s, and names the manual step", (_form, before) => {
+    const { cwd, home } = freshRepo("toml-manual")
+    mkdirSync(join(cwd, ".codex"), { recursive: true })
+    const configPath = join(cwd, ".codex", "config.toml")
+    writeFileSync(configPath, before)
 
-      init(cwd, home, "codex")
+    const planned = plannedChanges(cwd, home, "codex")
+    init(cwd, home, "codex")
 
-      const config = parse(readFileSync(configPath, "utf8")) as {
-        features?: Record<string, unknown>
-        profiles?: Record<string, { features?: Record<string, unknown> }>
-      }
-      expect(config.features).toEqual({ ...other, memories: false })
-      if (before.includes("[profiles.fast]")) {
-        // A profile keeps its own choice.
-        expect(config.profiles?.fast?.features).toEqual({ memories: true })
-      }
-    },
-  )
+    expect(planned).toContainEqual(
+      expect.stringContaining(
+        "set `memories = false` under `[features]` in .codex/config.toml",
+      ),
+    )
+    expect(
+      planned.filter((line) => line.startsWith("turn off Codex memories at")),
+    ).toEqual([])
+    expect(readFileSync(configPath, "utf8").startsWith(before.trimEnd())).toBe(
+      true,
+    )
+    expect(readFileSync(configPath, "utf8")).not.toContain("memories = false")
+    const check = hostMemoryCheck(cwd, home)
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain(
+      "set `memories = false` under `[features]` in .codex/config.toml",
+    )
+  })
 
   it("keeps the hosts' memory with --keep-host-memory", () => {
     const { cwd, home } = freshRepo("keep")
