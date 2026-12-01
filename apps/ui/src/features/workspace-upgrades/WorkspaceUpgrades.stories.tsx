@@ -1819,11 +1819,13 @@ export const MemberSeesAutomaticUpgrades = meta.story({
     const canvas = within(canvasElement)
     // The switch is also disabled while the role loads, so wait for the text
     // of the member state first.
-    expect(
-      await canvas.findByText(
-        "An owner or admin starts each upgrade, and can turn this on.",
-      ),
-    ).toBeVisible()
+    await waitFor(() =>
+      expect(
+        canvas.getByText(
+          "An owner or admin starts each upgrade, and can turn this on.",
+        ),
+      ).toBeVisible(),
+    )
     expect(
       canvas.getByRole("switch", { name: "Automatic upgrades" }),
     ).toBeDisabled()
