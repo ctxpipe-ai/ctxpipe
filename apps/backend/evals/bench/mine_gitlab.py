@@ -138,8 +138,8 @@ class Puller:
         self.client = Client(self.out / "raw" / "http", budget)
         self.errors = []
 
-    def query(self, text, **variables):
-        body = self.client.graphql(text, **variables)
+    def query(self, text, fresh=False, **variables):
+        body = self.client.graphql(text, fresh, **variables)
         if body.get("errors"):
             raise RuntimeError(json.dumps(body["errors"])[:500])
         return body["data"]
@@ -184,10 +184,11 @@ class Puller:
                 paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
                 self.complete_discussions(discussions, more)
                 if paged:
-                    # A later page can come from a later run than the listing, after the
-                    # item became confidential: read the flag again after the last page.
+                    # A later page can come from a later run than the listing (or another
+                    # listing of the item), after the item became confidential: read the
+                    # flag again after the last page, not from the cache.
                     # An anonymous reader gets no item (null) when it is confidential.
-                    again = (self.query(WORK_ITEM_CONFIDENTIAL, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
+                    again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
                     node["confidential"] = node["confidential"] or not again or again["confidential"]
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
@@ -399,6 +400,7 @@ def in_group(path, root):
 # The view at T. The pull holds the live item; the twin may hold only what a
 # reader saw at T. The system notes tell what changed after T.
 LABEL_IDS = re.compile(r"~(\d+)")
+# GitLab writes a reopen with the action `opened` (the note body is "reopened").
 STATE_ACTIONS = {"closed": "closed", "opened": "opened", "merged": "merged"}
 
 

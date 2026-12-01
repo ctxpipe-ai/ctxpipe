@@ -47,10 +47,11 @@ class Client:
         if os.environ.get("GITLAB_TOKEN") and not anonymous:
             self.headers["Authorization"] = f"Bearer {os.environ['GITLAB_TOKEN']}"
 
-    def _fetch(self, url, data=None):
+    def _fetch(self, url, data=None, fresh=False):
+        """`fresh`: ask the API even when the cache has the read (the answer replaces it)."""
         key = hashlib.sha256((url + (data or "")).encode()).hexdigest()
         path = self.cache / key[:2] / f"{key}.json"
-        if path.exists():
+        if path.exists() and not fresh:
             return json.loads(path.read_text())
         for attempt in range(8):
             with self.lock:
@@ -104,7 +105,7 @@ class Client:
         query = urllib.parse.urlencode(params, doseq=True)
         return self._fetch(f"{API}{path}" + (f"?{query}" if query else ""))
 
-    def graphql(self, query, **variables):
-        record = self._fetch(GRAPHQL, json.dumps({"query": query, "variables": variables}, sort_keys=True))
+    def graphql(self, query, fresh=False, **variables):
+        record = self._fetch(GRAPHQL, json.dumps({"query": query, "variables": variables}, sort_keys=True), fresh)
         return record["body"]
 
