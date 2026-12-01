@@ -1,4 +1,11 @@
-import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -103,7 +110,10 @@ describe("phaseZoekt with a shard store", () => {
 
     const shards = await shardsOf(ctx.zoektName)
     expect(shards.length).toBeGreaterThan(0)
+    // The job folder of zoekt-index was in the staging folder of the cold
+    // volume (root's, not listable), so the install was a rename there.
     expect(await readdir(join(zoektDir, ".build"))).toEqual([])
+    expect((await stat(join(zoektDir, ".build"))).mode & 0o777).toBe(0o711)
     const manifest = JSON.parse(
       await readFile(localCopy(ctx.zoektName), "utf8"),
     )
