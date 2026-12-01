@@ -37,7 +37,7 @@ export type Version = {
   run: Run
   /** The diff that the bar uses. */
   diff?: Diff
-  /** In a `src/` layout: the diff with the `src.` prefix of scip-python. */
+  /** With a search root below the checkout: the diff with the module prefixes of scip-python. */
   rawDiff?: Diff
 }
 
@@ -257,7 +257,7 @@ export function renderReport(input: ReportInput): string {
     "- **Oracle:** scip-python 0.6.8 with a 16,000 MB heap (`NODE_OPTIONS=--max-old-space-size=16000 scip-python index . --output <shard>`), the command line of codesearch before the switch.",
     `- **pyrefly command line:** \`${input.argv.join(" ")}\`, from \`preparePyreflyRun\` (the same function as codesearch).`,
     `- **Environment:** ${input.environment}`,
-    "- **Checkouts:** GitHub tarballs at the commits below, without `.git`. When `pyproject.toml` gives no version, a `git` stub of the runner image gives scip-python the version `.`, which pyrefly also writes. Thus difference class 5 of decision 7 (project version) does not show here.",
+    "- **Checkouts:** GitHub tarballs at the commits below, without `.git`. When `pyproject.toml` gives no version, a `git` stub of the runner image gives scip-python the version `.`: without an answer of `git`, scip-python stops with an error.",
     "",
     `## Result: ${input.failures.length === 0 ? "PASS" : "FAIL"}`,
     "",
@@ -268,7 +268,7 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Accuracy and memory",
     "",
-    'Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has. In a `src/` layout (the run config has `<checkout>/src` as a search root), scip-python names a module by its path (`src.pkg.mod`) and pyrefly by its import name (`pkg.mod`), difference class 7. For such a repository, the pyrefly row compares without the `src.` prefix of scip-python (`scip_diff --strip-module-prefix src.`), and the bar uses it. The row "raw" keeps the prefix.',
+    'Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has. The project package of each side is `. .` (`scip_diff --ignore-project-package`), because the two indexers can read another project name or version, difference class 5. When the run config has a search root below the checkout (for example `<checkout>/src`), scip-python names a module below it by its path (`src.pkg.mod`) and pyrefly by its import name (`pkg.mod`), difference class 7. For such a repository, the pyrefly row compares without those prefixes of scip-python (`scip_diff --strip-module-prefix`), and the bar uses it. The row "raw" keeps the prefixes.',
     "",
     "| Repository | Indexer | Exit | Documents | Wall s | Peak RSS MiB | Same, all | Same, named | Different, named | Missing, named | Extra, named | Definitions | References |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",

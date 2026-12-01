@@ -40,7 +40,7 @@ import {
   writeFileSync,
 } from "node:fs"
 import { arch, homedir, userInfo } from "node:os"
-import { join, resolve } from "node:path"
+import { join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 
 import { preparePyreflyRun } from "../domain/indexing/pyreflyRun.js"
@@ -270,7 +270,7 @@ function diff(
   candidate: string,
   checkout: string,
   output: string,
-  stripModulePrefix?: string,
+  options: string[] = [],
 ) {
   const text = run(diffBinary, [
     reference,
@@ -281,7 +281,7 @@ function diff(
     "--fallback-locals",
     "--causes",
     "python",
-    ...(stripModulePrefix ? ["--strip-module-prefix", stripModulePrefix] : []),
+    ...options,
   ])
   writeFileSync(output, text)
   return parseDiff(text)
@@ -429,31 +429,42 @@ async function main() {
         result.indexBytes === 0
       )
         return { label: pin.label, run: result, shard }
+      // scip-python takes the Git commit as the version when
+      // `pyproject.toml` has none, and it reads no name from a file that its
+      // TOML parser refuses: difference class 5. Both sides compare with the
+      // project package as `. .`.
       const raw = diff(
         diffBinary,
         reference.shard,
         shard,
         checkout,
         join(outDir, "diff.txt"),
+        ["--ignore-project-package"],
       )
-      // When the run config has `<checkout>/src` as a search root (a `src/`
-      // layout), pyrefly names a module by its import name (`pkg.mod`), and
-      // scip-python by its path (`src.pkg.mod`): difference class 7. The bar
-      // uses the share without that prefix; the report shows both.
+      // Each search root of the run config inside the checkout (for example
+      // `<checkout>/src`): pyrefly names a module below it by its import
+      // name (`pkg.mod`), and scip-python by its path from the checkout
+      // (`src.pkg.mod`), difference class 7. The bar uses the share without
+      // those prefixes; the report shows both.
       const searchPath = /^search-path = (.*)$/m.exec(
         readFileSync(join(outDir, "pyrefly.toml"), "utf8"),
       )?.[1]
-      const srcLayout = (JSON.parse(searchPath ?? "[]") as string[]).includes(
-        join(realpathSync(checkout), "src"),
-      )
-      if (!srcLayout) return { label: pin.label, run: result, diff: raw, shard }
+      const real = realpathSync(checkout)
+      const prefixes = (JSON.parse(searchPath ?? "[]") as string[])
+        .filter((path) => path.startsWith(`${real}/`))
+        .map((path) => `${relative(real, path).split(sep).join(".")}.`)
+      if (prefixes.length === 0)
+        return { label: pin.label, run: result, diff: raw, shard }
       const stripped = diff(
         diffBinary,
         reference.shard,
         shard,
         checkout,
-        join(outDir, "diff-without-src-prefix.txt"),
-        "src.",
+        join(outDir, "diff-without-root-prefixes.txt"),
+        [
+          "--ignore-project-package",
+          ...prefixes.flatMap((prefix) => ["--strip-module-prefix", prefix]),
+        ],
       )
       return {
         label: pin.label,
