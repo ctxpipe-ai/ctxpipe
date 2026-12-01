@@ -279,7 +279,7 @@ for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-
       grants(jobUid, folder),
       python(`
 import os
-for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("status pipe", lambda: os.fstat(4)), ("fd 5", lambda: os.read(5, 100))]:
+for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("grants pipe", lambda: os.readlink("/proc/self/fd/3")), ("status pipe", lambda: os.fstat(4)), ("fd 5", lambda: os.read(5, 100))]:
     try:
         action()
         print(name, "works")
@@ -289,7 +289,7 @@ for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ",
       { extraFd: extra },
     )
     expect(result.stdout).toBe(
-      "signal refused\nenviron refused\nstatus pipe refused\nfd 5 refused\n",
+      "signal refused\nenviron refused\ngrants pipe refused\nstatus pipe refused\nfd 5 refused\n",
     )
   })
 
