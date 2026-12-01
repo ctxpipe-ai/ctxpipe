@@ -9,7 +9,7 @@
 //! and `TypeApi` and the functions of this module, never through a method of
 //! a tsrs crate.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -380,6 +380,13 @@ impl Project {
         options.checker_regions = true;
         options.checker_diagnostic_regions = true;
         options.regions = Some(Arc::new(ProgramRegions::default()));
+        // The lazy member tables of tsrs (`--lazyMembers` of the tsrs command
+        // line, `tsrs_core/src/lazymembers.rs`): the checker makes the member
+        // symbol of an instantiated class, interface, tuple or mapped type
+        // only when a query needs it. The index stays the same, and the peak
+        // memory on vscode `src` is about 280 MB smaller (CTX-1881). A
+        // checker reads the setting when the program makes it.
+        tsrs_core::lazymembers::set_from_cli(true);
         let program = new_program(options);
         let files = program
             .source_files()
@@ -391,6 +398,8 @@ impl Project {
             handle: program.get_type_checker(&Context::background()),
             no_error_truncation: program.options().no_error_truncation == Tristate::True,
             printer: None,
+            type_texts: HashMap::new(),
+            node_types: HashMap::new(),
         };
         Project {
             program,
@@ -438,6 +447,15 @@ pub struct Checker {
     /// The node builder of the hover text of the current file
     /// (`type_to_string`, `signature_of_declaration`). `end_file` frees it.
     printer: Option<ScratchPrinter>,
+    /// The text of each type that `type_to_string` printed. The text of a
+    /// type does not change, but each print of it allocates in the checker
+    /// region again (vscode `src`: 1.4 million prints of types already
+    /// printed, about 90 MB of the checker region).
+    type_texts: HashMap<P<Type>, String>,
+    /// The type of each node that `type_at_location` gave. Each query of a
+    /// node allocates in the checker region again (vscode `src`: 164,000
+    /// queries of nodes already queried, about 50 MB of the checker region).
+    node_types: HashMap<P<Node>, P<Type>>,
 }
 
 /// A node builder whose nodes live in a scratch region of their own. The
@@ -498,7 +516,10 @@ impl Checker {
     }
 
     pub fn type_at_location(&mut self, node: P<Node>) -> P<Type> {
-        self.handle.get_type_at_location(node)
+        *self
+            .node_types
+            .entry(node)
+            .or_insert_with(|| self.handle.get_type_at_location(node))
     }
 
     pub fn shorthand_assignment_value_symbol(&mut self, node: P<Node>) -> Option<P<Symbol>> {
@@ -531,6 +552,16 @@ impl Checker {
     /// the checker is private: it limits only the nested calls of
     /// diagnostics, whose text the indexer does not read.
     pub fn type_to_string(&mut self, ty: P<Type>) -> String {
+        if let Some(text) = self.type_texts.get(&ty) {
+            return text.clone();
+        }
+        let text = self.print_type(ty);
+        self.type_texts.insert(ty, text.clone());
+        text
+    }
+
+    /// The text of `type_to_string`, made again.
+    fn print_type(&mut self, ty: P<Type>) -> String {
         // `DEFAULT_MAXIMUM_TRUNCATION_LENGTH` and
         // `NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH` of tsrs.
         const DEFAULT_MAXIMUM_TRUNCATION_LENGTH: usize = 160;
