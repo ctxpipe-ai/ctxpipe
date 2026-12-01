@@ -22,7 +22,6 @@ Rules:
 Each other setting has a default. Do not ask about these settings:
 
 - The stack name: `Ctxpipe`.
-- The network: a new VPC of the stack.
 - The chat models: `openai.gpt-oss-120b-1:0` on Bedrock. A new AWS account can call it.
 - The embedding model: `cohere.embed-v4:0` on Bedrock, through the inference profile of the geography.
 - The image model: `us.amazon.nova-2-lite-v1:0` on Bedrock.
@@ -54,7 +53,7 @@ For each check:
 - `fix.say`: the words to tell the user. Give them as they are.
 - `fix.url`: the page where the user does the step.
 - `fix.byDeploy: true`: `aws deploy` does this fix after the approval. Do nothing now.
-- `skip`: the check needs another check first (for example `aws.credentials`). Fix that one.
+- `skip`: read `detail`. The check needs another check first (for example `aws.credentials`): fix that one. Or the check does not apply (for example `dns.zone` with external DNS).
 
 ## The commands, in order
 
@@ -67,7 +66,9 @@ npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@e
   [--profile <name>] [--region <region>] --json
 ```
 
-It checks Node.js, the AWS sign-in, the region, the DNS of the domain, and SES before there is an app. Give `--profile` and `--region` (in brackets) only when the user gave them. Give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
+It checks Node.js, the AWS sign-in, the region, the network, the DNS of the domain, and SES before there is an app. Give `--profile` and `--region` (in brackets) only when the user gave them. Give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
+
+When the `detail` of `network.vpc` names VPCs of the region, ask the VPC question of the table. For a VPC of the user, give `--vpc-id <id> --private-subnet-ids <id>,<id>` to `init`.
 
 ### 2. `init`
 
@@ -76,7 +77,7 @@ npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@exa
   [--profile <name>] [--region <region>] --json
 ```
 
-It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
+It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. When no hosted zone of the account holds the domain, the domain has external DNS (for example Cloudflare): the DNS admin of the user writes its records, and `init` uses an issued ACM certificate of the domain if there is one. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
 
 ### 3. `doctor` again
 
@@ -95,11 +96,11 @@ npx ctxpipe@latest aws deploy --dir ctxpipe-aws --yes --json
 Give `--yes` only after the user approved the cost. The command does these steps:
 
 1. It runs `doctor`.
-2. It does each `byDeploy` fix: it copies `OPENROUTER_API_KEY` into Secrets Manager, makes the admin address an SES identity, and runs `cdk bootstrap`.
+2. It does each `byDeploy` fix: it copies `OPENROUTER_API_KEY` into Secrets Manager, makes the admin address an SES identity, requests the certificate of an external DNS domain, and runs `cdk bootstrap`.
 3. It runs `doctor` again.
 4. It runs `cdk deploy`.
 
-A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
+With external DNS, the exit code is `2` two times: `dns.certificate` before `cdk deploy` (the validation record) and `dns.records` after it (the records of the stack). Give each `fix.say` to the user. After `dns.certificate`, run `deploy` again; after `dns.records`, go to `verify`. A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
 
 ### 5. `verify`
 
@@ -114,9 +115,10 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | Step | Check id | Tell the user | Wait |
 | --- | --- | --- | --- |
 | AWS sign-in | `aws.credentials` | "Sign in to AWS in a terminal of your own (`aws sso login --profile …`, or `aws configure` for an access key), then tell me when you are done. Do not type a key in a command that I run." The session must last the deploy. | Minutes |
-| Domain in Route 53 | `dns.zone`, `dns.delegation` | "Make a public Route 53 hosted zone for the domain, or set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
+| Domain in Route 53 | `dns.zone`, `dns.delegation` | "Set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
+| External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names | Minutes |
 | Decision-model key | `decision.key` | "Make an API key at openrouter.ai. Put it in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key` (AWS console), or export `OPENROUTER_API_KEY` in your terminal before you start me. Do not paste the key here, and do not type it in a command that I run." | Minutes |
-| SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the domain of the hosted zone. | Link: minutes. Production access: about 24 hours |
+| SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the email domain of the stack. | Link: minutes. Production access: about 24 hours |
 | Bedrock model access | `bedrock.models` | Normally none: the defaults are models that a new account can call. For an "explicit deny", the admin of the AWS Organization must allow the model. | Minutes to days |
 | Service quotas | `quotas.compute`, `bedrock.quotas` | "Ask AWS for a higher quota in Service Quotas" (the check gives the quota code and the value). | Hours to days |
 | First sign-up | `verify` | "Open the origin, and sign up with the admin address." | Minutes |
@@ -129,8 +131,9 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | `aws.region` | The region has no SES or no Bedrock | Run `init` again with `--region us-east-1` |
 | `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
+| `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe | Give the user `fix.say`. Then run `init` again with the answer, or with no `--vpc-id` for a new VPC |
 | `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Run the `fix.command`, or give the user `fix.say` |
-| `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses a domain under another hosted zone |
+| `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
 | `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` in the app folder |
 | `aurora.version` | The region no longer offers the pinned Aurora version | Install a newer `@ctxpipe/aws-cdk` in the app folder (`npm install @ctxpipe/aws-cdk@<version>`) |
 | `construct.version` | `init` cannot read `@ctxpipe/aws-cdk` from npm, or npm `latest` is older than 4.0.0 | Check the network and run `init` again. For an old version, give the user `fix.say` |
