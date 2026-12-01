@@ -43,11 +43,11 @@ Run the command in the root of the repository. A project is a directory or the p
 | `--progress-bar` | off | Show a progress bar on stderr when stderr is a terminal. Without it, the indexer writes a `.` to stdout at most once a second. |
 | `--max-file-byte-size <size>` | `1mb` | Skip a file that is larger. The size is a number with an optional `kb`, `mb` or `gb` (factors of 1,000). `0` skips no file. |
 
-- When you give more than one workspace flag, Yarn wins, then pnpm, then npm, as in scip-typescript.
+- When you give more than one workspace flag, Yarn has priority over pnpm, and pnpm has priority over npm, as in scip-typescript.
 - A `--flag value` and a `--flag=value` are the same.
 - A project that fails does not stop the other projects. The exit code is 0 when the run wrote at least one document. It is 1 when no file was indexed, or when the arguments or the output are not valid.
 
-The flags are a subset of `scip-typescript index`, with the same defaults. Other flags of scip-typescript come only when a caller needs them.
+The flags are a subset of `scip-typescript index`, with the same defaults. The indexer does not have the other flags of scip-typescript. We add a flag only when a caller needs it.
 
 ## Differences from scip-typescript 0.6.2
 
