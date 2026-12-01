@@ -127,7 +127,7 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 - **The job uid is exclusive.** Each sandboxed process that runs at the same time has its own uid from a pool: each SCIP job, each `zoekt-index` run and each `ast-grep` request. A request waits when the pool has no free uid, so the pool size is also the cap of concurrent `ast-grep` requests. The broker gives a uid back to the pool only after the reaper ran. Thus the reaper and a signal of a job never reach a process of another scope.
 - **Writers and readers.** A SCIP job is a writer: it gets write access to the checkout, the repository cache and its job folder. A `zoekt-index` run and an `ast-grep` request are readers: they get read access to the checkout, and write access only to their own job folder. One writer at a time in a container: the broker holds the SCIP slot (`withScipIndexerSlot`) over both ownership walks and the job. Readers can run beside a writer.
 - **Ownership.** Before a SCIP job, the broker gives the checkout, the repository cache and the job folder to the job uid. A reader gets only its job folder. After the job, the broker gives each of these paths back to root, and only then does the uid go back to the pool. The walks use `lchown` and never follow a symlink. Thus, while a job runs, no file of another scope has its uid, and the job cannot change the mode or the times of such a file.
-- **The volume lock.** Two codesearch tasks can share one data volume during a rolling deploy, and each has its own uid pool. Thus a task holds an exclusive lock on the data volume (`flock` on `/data/.codesearch-lock`; EFS supports NFSv4.1 locks) while it has a sandboxed process (a SCIP job, a `zoekt-index` run or an `ast-grep` request) or runs the recovery. It frees the lock when none runs. The uid pools of two tasks are thus never in use at the same time. At its first lock, a task gives each file that a pool uid owns under `/data` back to root (the recovery after a crash).
+- **The volume lock.** Two codesearch tasks can share one data volume during a rolling deploy, and each has its own uid pool. Thus a task holds an exclusive lock on the data volume (`flock` on `/data/.codesearch-lock`; EFS supports NFSv4.1 locks) while it has a pool uid in use or runs the recovery. A uid is in use from the moment the broker takes it from the pool, before the first ownership walk, until it goes back to the pool after the last walk. The task frees the lock when no uid is in use. The uid pools of two tasks are thus never in use at the same time. At its first lock, a task gives each file that a pool uid owns under `/data` back to root (the recovery after a crash).
 - The same wrapper on hosted EC2, on the Fargate self-host and in Compose. No privileged task and no new runtime. The CDK task runs as root (it drops `user: "1000:1000"`), so that the wrapper can change the uid. In each runtime, the codesearch container keeps only the capabilities that the wrapper and the broker need (`SETUID`, `SETGID`, `CHOWN`, `FOWNER`, `KILL`, `SETPCAP`); `linuxParameters.capabilities.drop` and the Compose `cap_drop` remove the others. The EFS access point of the CDK keeps the uids of the client (no fixed POSIX user), so that the file owners stay distinct on EFS.
 
 ### 3. The file grants
@@ -160,6 +160,7 @@ The filter of each job refuses these calls:
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
 | System V IPC (`shmget`, `shmat`, `shmctl`, `msgget`, `msgsnd`, `msgrcv`, `msgctl`, `semget`, `semop`, `semtimedop`, `semctl`) and POSIX message queues (`mq_open`, `mq_unlink`) | always: these objects outlive the job, so a later job of another scope could read them | EPERM |
 | `truncate` | always (Landlock below ABI 3 does not control it; `ftruncate` stays allowed) | EPERM |
+| `inotify_init`, `inotify_init1`, `fanotify_init` | always: Landlock does not control a watch, so a watch on a folder outside the grants could show the names of the files of another scope | ENOSYS |
 | A call of a foreign architecture (i386 or x32 on x86_64) | always | the process is killed |
 
 - The Docker default profile stays in effect below this filter. It already refuses `unshare`, `mount`, `setns` and the other namespace calls.
@@ -199,12 +200,13 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
   - use a socket and a file that the server had open (the wrapper must have closed them);
   - change the mode or the times of a file in the checkout or the cache of an earlier job of another scope;
   - open a TCP, UDP, IPv6, VSOCK and netlink socket, an i386 `socketcall` on x86_64, and an `io_uring`;
+  - watch a folder of another scope with inotify;
   - leave a process, an abstract AF_UNIX listener, a System V shared memory segment and a message queue behind for the next job of another scope.
 
   A test fails when one of these works. A marker in the job folder is allowed.
 
 - **Broker:** the broker traps of the evidence document: a job writes links and git metadata that point to another scope, a symlink that the ownership walk must not follow, a FIFO where the broker reads, and a Zoekt shard with the repository id of another organization. The argv of the wrapper and of each child holds no org or repository id. A test fails when the broker reads, checks out or changes the owner of a file of another scope, or blocks.
-- **Two tasks:** two codesearch tasks on one data volume (a rolling deploy): the second task must not start a SCIP job, a `zoekt-index` run, an `ast-grep` request or the recovery before the first one ends.
+- **Two tasks:** two codesearch tasks on one data volume (a rolling deploy): while the first task has a pool uid in use (also during its ownership walks) or runs the recovery, the second task must not take a pool uid, start an ownership walk or run the recovery.
 - **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give exit 125, a failed phase and no index. A start with a failed self-test must stop.
 - **Runtimes:** the self-test runs on each start: hosted, the AWS CDK release test (Fargate with EFS) and the Compose smoke.
 - A new indexer, a new indexer version or a new argv cannot merge without these tests.
@@ -219,7 +221,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 
 1. `packages/checkout-sandbox`: the wrapper crate, the reaper, its self-test, a release binary for linux x86_64 and arm64 in the codesearch image.
 2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the grants through a pipe; the exclusive job uid pool; writers and readers; the `lchown` walks; the volume lock and the recovery at start; the start self-test; exit 125.
-3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv; no overlap of git network commands and SCIP jobs.
+3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv; no overlap of git network commands and SCIP jobs; the check of the repository id and the name of each Zoekt shard before install.
 4. codesearch: the indexer cache for each repository, the temp settings of each indexer, the job folder.
 5. The trap tests of decision 9 in the codesearch image lane.
 6. The quality check: the real-indexer tests and the accuracy harnesses of each language, with the sandbox on, on public repositories. The result goes into the PR of item 2.
