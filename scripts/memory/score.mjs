@@ -467,14 +467,18 @@ function captureQuality(args) {
   return result
 }
 
-// Tokens of the text that each session loads before any work: the AGENTS.md memory section and the memory skill
-// descriptions.
+// Tokens of the text that each session loads before any work: the AGENTS.md memory block that memory init writes
+// (or the hand-written "Local agent memory" section of an older setup) and the memory skill descriptions.
 function alwaysLoaded(repo) {
   const agents = existsSync(join(repo, "AGENTS.md"))
     ? readFileSync(join(repo, "AGENTS.md"), "utf8")
     : ""
   const section =
-    agents.match(/## Local agent memory[\s\S]*?(?=\n## )/)?.[0] ?? ""
+    agents.match(
+      /<!-- BEGIN ctxpipe-memory-capture -->[\s\S]*?<!-- END ctxpipe-memory-capture -->/,
+    )?.[0] ??
+    agents.match(/## Local agent memory[\s\S]*?(?=\n## |$)/)?.[0] ??
+    ""
   const skillsDir = join(repo, ".agents/skills")
   const skillDescriptions = safeReaddir(skillsDir)
     .filter((n) => MEMORY_SKILL.test(n))

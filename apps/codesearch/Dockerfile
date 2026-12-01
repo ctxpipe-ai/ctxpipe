@@ -5,8 +5,9 @@
 # separate from application dependencies. The image builds for linux/amd64 and
 # linux/arm64 with the complete indexer matrix. Upstream publishes scip-clang
 # and scip-ruby only for x86_64. Thus apps/codesearch/indexers/Dockerfile
-# builds both for each platform, and release-assets.txt pins the release of
-# that build. Railway pulls linux/amd64, and the AWS hosts pull linux/arm64.
+# builds both for each platform, with scip-tsrs (packages/scip-tsrs), and
+# release-assets.txt pins the release of that build. Railway pulls
+# linux/amd64, and the AWS hosts pull linux/arm64.
 #
 # The runtime is Debian 13 (Trixie, GLIBC 2.41). The toolchain stages stay on
 # Debian 12 images: a binary that links GLIBC 2.36 also runs on 2.41.
@@ -26,6 +27,8 @@ RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|d
     exit 1
 
 # ── Stage 2: Node toolchain and npm-distributed SCIP tools ───────────────────
+# scip-typescript indexes only the TypeScript projects that have .svelte
+# files. scip-tsrs (release-assets.txt) indexes the others (ADR-077).
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node-tools
 RUN npm install --global \
     @ast-grep/cli@0.51.3 \
@@ -96,6 +99,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
   && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
+  && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
   && chmod +x /out/* /test-out/*
 
@@ -208,7 +212,7 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \
     scip-go scip-typescript pyrefly scip-java \
     scip-dotnet scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-clang scip-ruby; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
   && scip-clang --version && scip-ruby --version && pyrefly --version \
   && rustc --version \

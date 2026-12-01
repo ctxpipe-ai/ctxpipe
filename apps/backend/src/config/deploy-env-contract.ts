@@ -108,34 +108,7 @@ const SERVICE_SETTINGS: Record<
 const KNOWN_GAPS: ReadonlyArray<{
   readonly issue: string
   readonly findings: readonly `${Deployment} ${string}`[]
-}> = [
-  {
-    issue: "CTX-1739",
-    findings: ["construct backend: missing GITHUB_APP_SLUG"],
-  },
-  {
-    // Compose does not pass the vision model, email, social sign-in and the
-    // GitHub App settings.
-    issue: "CTX-1740",
-    findings: [
-      "compose backend: missing EMAIL_FROM_ADDRESS",
-      "compose backend: missing GITHUB_APP_ID",
-      "compose backend: missing GITHUB_APP_SLUG",
-      "compose backend: missing GITHUB_CLIENT_ID",
-      "compose backend: missing GITHUB_CLIENT_SECRET",
-      "compose backend: missing GITHUB_PRIVATE_KEY",
-      "compose backend: missing GITHUB_WEBHOOK_SECRET",
-      "compose backend: missing GOOGLE_CLIENT_ID",
-      "compose backend: missing GOOGLE_CLIENT_SECRET",
-      "compose backend: missing MICROSOFT_CLIENT_ID",
-      "compose backend: missing MICROSOFT_CLIENT_SECRET",
-      "compose backend: missing SMTP_CONNECTION_URL",
-      "compose worker: missing GITHUB_APP_ID",
-      "compose worker: missing GITHUB_PRIVATE_KEY",
-      "compose worker: missing MODEL_VISION_NAME",
-    ],
-  },
-]
+}> = []
 
 /**
  * False for a setting that the model settings of `env` cannot take: the
