@@ -63,6 +63,7 @@ function AtlassianThreeLoSetupGuide({
           </p>
           <CopyableBlock
             value={oauthCallbackUrl}
+            wrap
             copyAriaLabel="Copy callback URL"
             copiedAriaLabel="Callback URL copied"
           />

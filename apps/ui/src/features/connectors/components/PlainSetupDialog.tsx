@@ -193,7 +193,7 @@ function ConnectStep(props: {
               with only these permissions. ctxpipe reads with the key, creates
               one webhook target for live updates, and keeps the key encrypted.
             </p>
-            <ul className="mt-pair flex flex-wrap gap-x-3 gap-y-1">
+            <ul className="mt-pair flex flex-wrap gap-x-3 gap-y-pair">
               {PLAIN_REQUIRED_PERMISSIONS.map((permission) => (
                 <li key={permission} className="type-meta">
                   <code className="font-mono text-xs text-foreground">

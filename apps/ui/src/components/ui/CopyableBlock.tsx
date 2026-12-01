@@ -10,6 +10,11 @@ type CopyableBlockProps = {
   value: string | undefined
   /** A label above the box, with the `pair` space, when no text names it. */
   label?: string
+  /**
+   * The value breaks onto more lines (a long URL that the user must check),
+   * and does not scroll in its box.
+   */
+  wrap?: boolean
   copiedAriaLabel: string
   copyAriaLabel: string
   copyErrorMessage?: string
@@ -32,6 +37,7 @@ type CopyableBlockProps = {
 export function CopyableBlock({
   value = "",
   label,
+  wrap = false,
   copiedAriaLabel,
   copyAriaLabel,
   copyErrorMessage = "Could not copy. Select the text and copy it.",
@@ -67,7 +73,9 @@ export function CopyableBlock({
                 ? "min-w-0 flex-1 px-2 py-2 font-mono text-xs text-foreground"
                 : variant === "secret"
                   ? "flex min-h-10 min-w-0 flex-1 items-center px-2 font-mono text-xs text-foreground"
-                  : "flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2"
+                  : wrap
+                    ? "flex min-h-10 min-w-0 flex-1 items-center px-2 py-2"
+                    : "flex min-h-10 min-w-0 flex-1 items-center overflow-x-auto px-2"
             }
           >
             {variant === "secret" ? (
@@ -88,7 +96,9 @@ export function CopyableBlock({
                 <span className="text-muted-foreground">…</span>
               )
             ) : (
-              <code className="whitespace-nowrap font-mono text-sm text-foreground">
+              <code
+                className={`font-mono text-sm text-foreground ${wrap ? "break-all" : "whitespace-nowrap"}`}
+              >
                 {value || <span className="text-muted-foreground">…</span>}
               </code>
             )}

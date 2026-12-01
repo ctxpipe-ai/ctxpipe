@@ -96,6 +96,7 @@ export function RegisterNotionOauthStep({
           </p>
           <CopyableBlock
             value={callbackUrl}
+            wrap
             copyAriaLabel="Copy callback URL"
             copiedAriaLabel="Callback URL copied"
           />

@@ -103,6 +103,7 @@ export function LinearOauthAppPanel({
               </p>
               <CopyableBlock
                 value={callbackUrl}
+                wrap
                 label="Redirect URIs"
                 copyAriaLabel="Copy redirect URIs"
                 copiedAriaLabel="Redirect URIs copied"
@@ -126,6 +127,7 @@ export function LinearOauthAppPanel({
               </p>
               <CopyableBlock
                 value={webhookUrl}
+                wrap
                 label="Webhook URL"
                 copyAriaLabel="Copy webhook URL"
                 copiedAriaLabel="Webhook URL copied"

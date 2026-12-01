@@ -308,6 +308,7 @@ function WebhookStep(props: {
           </p>
           <CopyableBlock
             value={props.status.webhookUrl}
+            wrap
             copyAriaLabel="Copy webhook URL"
             copiedAriaLabel="Webhook URL copied"
           />

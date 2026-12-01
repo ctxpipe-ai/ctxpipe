@@ -62,6 +62,7 @@ export function AddNotionWebhookStep({
         />
         <CopyableBlock
           value={webhookUrl}
+          wrap
           copyAriaLabel="Copy event URL"
           copiedAriaLabel="Event URL copied"
         />
@@ -85,6 +86,7 @@ export function AddNotionWebhookStep({
           </p>
           <CopyableBlock
             value={verificationToken}
+            wrap
             copyAriaLabel="Copy verification token"
             copiedAriaLabel="Verification token copied"
           />

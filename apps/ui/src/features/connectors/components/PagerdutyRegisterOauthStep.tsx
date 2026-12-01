@@ -92,6 +92,7 @@ export function PagerdutyRegisterOauthStep({
           </p>
           <CopyableBlock
             value={callbackUrl}
+            wrap
             label="Redirect URL"
             copyAriaLabel="Copy redirect URL"
             copiedAriaLabel="Redirect URL copied"
