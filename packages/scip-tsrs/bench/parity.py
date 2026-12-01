@@ -45,7 +45,9 @@ CLASSES = {
     "2": (
         "References to locals of another file",
         "scip-typescript writes a reference to a local of another file, which has no "
-        "definition in the document. TypeScript 7 does not add the expando declaration.",
+        "definition in the document, for example for an expando assignment "
+        "(`plugin.postcss = true`) or a CommonJS `exports`. TypeScript 7 does not add "
+        "that declaration, or it gives the declaration in the document.",
     ),
     "3": (
         "Counter shifts",
@@ -213,8 +215,6 @@ def classify(item, text, local_name):
         return "7", "a reference to a Svelte component or to the `svelte` package"
     if sa == "library" and sb == "library":
         return "1", "another library declaration"
-    if {sa, sb} == {"library", "none"}:
-        return "1", "a library declaration that only one library has"
     if sa == "dangling" and sb == "dangling":
         return "3", "another number of a local with no definition"
     if a is not None and b is not None and sa == sb and without_ordinals(a) == without_ordinals(b):
@@ -223,6 +223,8 @@ def classify(item, text, local_name):
         return "2", "a reference to a local of another file"
     if path.endswith(JS):
         return "4", "a JavaScript document"
+    if {sa, sb} == {"library", "none"}:
+        return "1", "a library declaration that only one library has"
     if sa == "none" and sb == "dangling":
         return "5", "a declaration that the walk does not visit"
     na, nb = name_of(a, local_name), name_of(b, local_name)
