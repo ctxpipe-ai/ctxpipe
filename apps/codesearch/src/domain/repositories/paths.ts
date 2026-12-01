@@ -228,7 +228,12 @@ export async function readContainedFile(
   const base = await realpath(basePath)
   const limit = join(base, relative(resolve(basePath), rootPath))
   if (!resolved.startsWith(`${limit}${sep}`)) throw notFound()
-  const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW)
+  // O_NONBLOCK: a FIFO that a job made never blocks the open (ADR-079,
+  // decision 4); the fstat below then refuses it.
+  const handle = await open(
+    resolved,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  )
   try {
     if (process.platform === "linux") {
       const opened = await readlink(`/proc/self/fd/${handle.fd}`)
@@ -283,7 +288,10 @@ export async function readContainedDirectory(
 ): Promise<Dirent<string>[]> {
   const handle = await open(
     dirPath,
-    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+    constants.O_RDONLY |
+      constants.O_DIRECTORY |
+      constants.O_NOFOLLOW |
+      constants.O_NONBLOCK,
   )
   try {
     let listPath = dirPath
@@ -304,14 +312,63 @@ export async function readContainedDirectory(
   }
 }
 
+/** The size limit of a manifest that the broker parses (ADR-079, decision 4). */
+const MAX_MANIFEST_BYTES = 1024 * 1024
+
 /**
- * Writes a file in a checkout directory without following a symlink at
- * `path`: writes a new file beside it, then renames the new file over the
- * old entry. The parent directory must be a real directory of the checkout.
+ * Reads a manifest of the checkout (a `package.json`, a `go.work`, a
+ * `pom.xml`) as hostile data: with the rules of {@link readContainedFile}
+ * (no symlink out, no FIFO, only a regular file) and a size limit. A file
+ * above the limit fails like a file that cannot be read.
+ */
+export async function readCheckoutText(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<string> {
+  const read = await readContainedFile(
+    checkoutPath,
+    relativePath,
+    "",
+    MAX_MANIFEST_BYTES,
+  )
+  if ("tooLarge" in read)
+    throw new Error(
+      `${relativePath} is larger than ${MAX_MANIFEST_BYTES} bytes, so it is not read`,
+    )
+  return read.toString("utf8")
+}
+
+/**
+ * Reads a file that a job wrote, such as an output shard. A job can put a
+ * symlink or a FIFO at that path, so the open never follows a symlink and
+ * never blocks, and only a regular file is read (ADR-079, decision 4). A
+ * symlink fails with ELOOP, and each other kind of file with ENOTREG.
+ */
+export async function readJobOutputFile(path: string): Promise<Buffer> {
+  const handle = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  )
+  try {
+    if (!(await handle.stat()).isFile())
+      throw Object.assign(new Error(`${path} is not a regular file`), {
+        code: "ENOTREG",
+      })
+    return await handle.readFile()
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Writes a file without following a symlink at `path`: writes a new file
+ * beside it, then renames the new file over the old entry. The parent
+ * directory must be a real directory that only the broker can change, or the
+ * checkout.
  */
 export async function replaceCheckoutFile(
   path: string,
-  content: string,
+  content: string | Uint8Array,
 ): Promise<void> {
   const temporaryPath = join(dirname(path), `.ctxpipe-${randomUUID()}.tmp`)
   await writeFile(temporaryPath, content, { flag: "wx" })

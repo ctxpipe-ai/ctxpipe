@@ -1,4 +1,4 @@
-import { type Dirent, readdirSync, statSync } from "node:fs"
+import { type Dirent, lstatSync, readdirSync } from "node:fs"
 import { join } from "node:path"
 
 export type ScipIndexerId =
@@ -111,9 +111,11 @@ function noteFile(found: Set<ScipIndexerId>, name: string): void {
  * Unexpected I/O errors propagate; missing checkout returns [].
  */
 export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
-  let rootStat: ReturnType<typeof statSync>
+  // lstat, and the entry types of readdir: the scan never follows a symlink
+  // that a job wrote (ADR-079, decision 4), and it reads no file content.
+  let rootStat: ReturnType<typeof lstatSync>
   try {
-    rootStat = statSync(checkoutPath)
+    rootStat = lstatSync(checkoutPath)
   } catch (error) {
     if (isEnoent(error)) return []
     throw error

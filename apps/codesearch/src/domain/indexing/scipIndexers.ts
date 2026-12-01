@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import {
   copyFile,
+  lstat,
   mkdir,
   readFile,
   rename,
@@ -26,6 +27,8 @@ import {
 import {
   findSymlinksOutsideCheckout,
   readContainedFile,
+  readJobOutputFile,
+  replaceCheckoutFile,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
@@ -139,6 +142,9 @@ async function moveIndexerOutput(
     await rename(generatedPath, shardPath)
   } catch (error) {
     if (!isErrorWithCode(error, "EXDEV")) throw error
+    // copyFile follows a symlink: copy only a regular file that the job wrote.
+    if (!(await lstat(generatedPath)).isFile())
+      throw new Error(`${generatedPath} is not a regular file`)
     await copyFile(generatedPath, shardPath)
     await rm(generatedPath)
   }
@@ -346,8 +352,8 @@ async function runIndexerSubprocess(
     const acceptedSorbetErrorExit =
       input.indexerId === "ruby" &&
       exitCode === 100 &&
-      (await stat(input.argv.at(-1) as string).then(
-        (shard) => shard.size > 0,
+      (await lstat(input.argv.at(-1) as string).then(
+        (shard) => shard.isFile() && shard.size > 0,
         () => false,
       ))
     if (exitCode !== 0 && !acceptedSorbetErrorExit) {
@@ -384,9 +390,10 @@ async function verifyShard(
   indexerId: ScipIndexerId,
   shardPath: string,
 ): Promise<void> {
-  let shardStat: Awaited<ReturnType<typeof stat>>
+  let shardStat: Awaited<ReturnType<typeof lstat>>
   try {
-    shardStat = await stat(shardPath)
+    // lstat: a job can put a symlink at its output (ADR-079, decision 4).
+    shardStat = await lstat(shardPath)
   } catch (error) {
     if (isErrorWithCode(error, "ENOENT")) {
       throw new Error(
@@ -1427,9 +1434,13 @@ async function indexRoot(
           }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
-            await writeFile(
+            // Never read or write through a symlink at the output.
+            await replaceCheckoutFile(
               input.shard,
-              prefixScipDocumentPaths(await readFile(input.shard), prefix),
+              prefixScipDocumentPaths(
+                await readJobOutputFile(input.shard),
+                prefix,
+              ),
             )
           }
           span.setAttribute("scip.outcome", "indexed")

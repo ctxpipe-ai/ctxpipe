@@ -1,13 +1,5 @@
 import { randomUUID } from "node:crypto"
-import {
-  mkdir,
-  readFile,
-  rename,
-  rm,
-  stat,
-  statfs,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
@@ -37,7 +29,7 @@ import {
 } from "../graph/scipProto.js"
 import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
-import { scipLangShardPath } from "../repositories/paths.js"
+import { readJobOutputFile, scipLangShardPath } from "../repositories/paths.js"
 import { resolveRepositoryRef } from "../repositories/resolveRef.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
@@ -620,30 +612,32 @@ export async function publishMergedScipIndex(input: {
   for (const shardPath of input.shardPaths) {
     let bytes: Buffer
     try {
-      const info = await stat(shardPath)
-      if (!info.isFile() || info.size === 0) {
-        tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
-          shardPath,
-          reason: "empty",
-        })
-        await rm(shardPath, { force: true })
-        continue
-      }
-      bytes = await readFile(shardPath)
+      // A job can put a symlink or a FIFO at its output: never follow one.
+      bytes = await readJobOutputFile(shardPath)
     } catch (error) {
-      if (
-        typeof error === "object" &&
-        error !== null &&
-        "code" in error &&
-        (error as { code?: string }).code === "ENOENT"
-      ) {
+      const code = (error as { code?: string }).code
+      if (code === "ENOENT") {
         tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
           shardPath,
           reason: "missing",
         })
         continue
       }
-      throw error
+      if (code !== "ELOOP" && code !== "ENOTREG") throw error
+      tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
+        shardPath,
+        reason: "not_a_file",
+      })
+      await rm(shardPath, { force: true })
+      continue
+    }
+    if (bytes.byteLength === 0) {
+      tryEmitIndexEvent("codesearch.index.scip.shard_skipped", {
+        shardPath,
+        reason: "empty",
+      })
+      await rm(shardPath, { force: true })
+      continue
     }
     try {
       assertScipIndex(bytes)

@@ -1,9 +1,9 @@
-import { readFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 
 import { parse } from "smol-toml"
 import { z } from "zod"
 
+import { readCheckoutText } from "../repositories/paths.js"
 import { findBuildFiles } from "./buildRoots.js"
 
 const manifestSchema = z.object({
@@ -41,7 +41,10 @@ export async function findCargoRoots(
     checkoutPath,
     new Set(["Cargo.toml"]),
   )) {
-    const manifest = await readManifest(join(checkoutPath, dir, "Cargo.toml"))
+    const manifest = await readManifest(
+      checkoutPath,
+      posix.join(dir, "Cargo.toml"),
+    )
     if (!manifest) {
       unreadable.push(dir)
     } else if (manifest.workspace) {
@@ -84,10 +87,13 @@ function excludes(workspace: Workspace, path: string): boolean {
 }
 
 async function readManifest(
-  path: string,
+  checkoutPath: string,
+  relativePath: string,
 ): Promise<z.infer<typeof manifestSchema> | null> {
   try {
-    const parsed = manifestSchema.safeParse(parse(await readFile(path, "utf8")))
+    const parsed = manifestSchema.safeParse(
+      parse(await readCheckoutText(checkoutPath, relativePath)),
+    )
     return parsed.success ? parsed.data : null
   } catch {
     return null

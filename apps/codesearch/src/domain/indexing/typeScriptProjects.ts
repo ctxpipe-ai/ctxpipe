@@ -1,20 +1,8 @@
 import { existsSync } from "node:fs"
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { lstat, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import { dirname, join, posix, relative, resolve, sep } from "node:path"
 
-import {
-  replaceCheckoutFile,
-  resolveContainedRealPath,
-} from "../repositories/paths.js"
+import { readCheckoutText, replaceCheckoutFile } from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
 type TypeScriptProject = {
@@ -46,10 +34,17 @@ const LINKED_MARKER = ".ctxpipe-scip-links"
 const DERIVED_CONFIG = "tsconfig.ctxpipe-scip.json"
 const STANDALONE_CONFIG = "tsconfig.ctxpipe-scip-standalone.json"
 
-async function readJson(path: string): Promise<Record<string, unknown> | null> {
+/**
+ * A JSON or JSONC manifest of the checkout, read as hostile data
+ * ({@link readCheckoutText}); null when it cannot be read or parsed.
+ */
+async function readJson(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<Record<string, unknown> | null> {
   try {
     const parsed: unknown = JSON.parse(
-      stripJsonComments(await readFile(path, "utf8")),
+      stripJsonComments(await readCheckoutText(checkoutPath, relativePath)),
     )
     return typeof parsed === "object" && parsed !== null
       ? (parsed as Record<string, unknown>)
@@ -121,7 +116,7 @@ export async function scanTypeScriptWorkspace(
         entry.name === "package.json" &&
         dir !== ""
       ) {
-        const manifest = await readJson(join(checkoutPath, path))
+        const manifest = await readJson(checkoutPath, path)
         if (typeof manifest?.name === "string" && manifest.name !== "") {
           packages.push({ name: manifest.name, dir })
         }
@@ -129,11 +124,7 @@ export async function scanTypeScriptWorkspace(
     }
   }
 
-  const realManifest = await resolveContainedRealPath(
-    checkoutPath,
-    "package.json",
-  ).catch(() => null)
-  const rootManifest = realManifest ? await readJson(realManifest) : null
+  const rootManifest = await readJson(checkoutPath, "package.json")
   const monorepo =
     existsSync(join(checkoutPath, "pnpm-workspace.yaml")) ||
     existsSync(join(checkoutPath, "lerna.json")) ||
@@ -226,14 +217,9 @@ export async function prepareTypeScriptWorkspace(
     // Keep a package.json only when it is a file inside the checkout.
     // Replace anything else, such as a symlink that ends outside.
     const rootManifest = join(checkoutPath, "package.json")
-    const realManifest = await resolveContainedRealPath(
-      checkoutPath,
-      "package.json",
-    ).catch(() => null)
-    const existing =
-      realManifest && (await stat(realManifest)).isFile()
-        ? await readFile(realManifest, "utf8")
-        : null
+    const existing = await readCheckoutText(checkoutPath, "package.json").catch(
+      () => null,
+    )
     if (existing === null || existing === ROOT_PACKAGE_MARKER) {
       created.push(rootManifest)
       await replaceCheckoutFile(rootManifest, ROOT_PACKAGE_MARKER)
@@ -313,7 +299,9 @@ async function derivedConfig(
   standalone: boolean,
 ): Promise<{ config: Record<string, unknown>; narrowed: boolean }> {
   const projectDir = join(checkoutPath, project.dir)
-  const own = (await readJson(join(projectDir, project.config))) ?? {}
+  const own =
+    (await readJson(checkoutPath, posix.join(project.dir, project.config))) ??
+    {}
   const { entries, narrowed } = entriesInsideCheckout(
     checkoutPath,
     projectDir,

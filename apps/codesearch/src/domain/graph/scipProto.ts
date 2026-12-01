@@ -1,9 +1,9 @@
-import { open, readFile, realpath } from "node:fs/promises"
+import { open, realpath } from "node:fs/promises"
 import { relative, resolve, sep } from "node:path"
 
 import { parse, Reader, Writer } from "protobufjs"
 
-import { hasGitSegment } from "../repositories/paths.js"
+import { hasGitSegment, readJobOutputFile } from "../repositories/paths.js"
 
 type ScipWireIndex = {
   documents?: object[]
@@ -209,7 +209,7 @@ export async function mergeScipShardFiles(
   const output = await open(outputPath, "w")
   try {
     for (const shardPath of shardPaths) {
-      const bytes = await readFile(shardPath)
+      const bytes = await readJobOutputFile(shardPath)
       if (bytes.byteLength === 0)
         throw new Error(`Empty SCIP shard: ${shardPath}`)
       const kept: Uint8Array[] = []
