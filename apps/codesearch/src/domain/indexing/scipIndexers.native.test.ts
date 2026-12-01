@@ -120,7 +120,7 @@ it(
       await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
       await writeFile(
         join(f.checkoutPath, "vendor/composer/installed.php"),
-        "<?php\n",
+        "<?php return array('root' => array('reference' => 'abc'));\n",
       )
       await f.command(
         "scip-php",

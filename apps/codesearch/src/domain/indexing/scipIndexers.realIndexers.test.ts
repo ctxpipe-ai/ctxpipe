@@ -800,3 +800,22 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
     )
   })
 })
+
+it(
+  "indexes a Composer project that commits its vendor folder with the real scip-php",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths, symbols, references } = await indexFixture(
+      "scip-php",
+      "php",
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual(["src/Greeter.php", "src/Main.php"])
+    expect(symbols).toContainEqual(
+      expect.stringContaining("Fixture/Greeter#greet()."),
+    )
+    expect(references).toContainEqual(
+      expect.stringContaining("Fixture/Greeter#greet()."),
+    )
+  },
+)

@@ -4,8 +4,11 @@ A candidate is a post-T event, in (T, END], whose text links pre-T records
 of the store: a Jira issue made after T, a dev@ thread started after T, or
 a pull request opened after T. Its trail is each pre-T record that the text
 links, and one more link hop from those records (as the T5 family of the
-Zulip twin). A candidate is kept when its trail holds two source kinds or
-more, or pull requests of two repositories or more. Each record of the
+Zulip twin). A candidate is kept when its trail holds two sources or more
+(GitHub pull requests and issues are one source), or GitHub records of two
+repositories or more. A pull request anchor also needs a wiki page or a
+mail thread in its trail, or two repositories: a pull request and the Jira
+issue that it fixes is a fix, not a decision trail. Each record of the
 trail is a path of the context repo, with its text, so that the drafter and
 the judge panel can pick the gold (3 to 4 records) from it.
 
@@ -17,6 +20,10 @@ The links that the miner follows:
   the Confluence page;
 - a lists.apache.org thread URL: the dev@ thread (Slack shape);
 - a github.com/apache/REPO/pull/N or issues/N URL: the pull request or issue.
+
+The gold comes only from the scope of the store (flink_freeze.py keeps a
+part of Jira FLINK): each record of a trail must be a record of the refs
+map and a file of the context repo, else the miner stops.
 
 The script reads only local files (raw/, store/ and the context repo), and it
 makes no request. Its output stays local: it holds the raw text of the
@@ -37,13 +44,15 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from flink_pull import is_automatic
+from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
 T = PLAN["cutoff"]
-# The end of the window of the post-T events: the day of the last pull.
-END = "2026-12-02T00:00:00Z"
+# The end of the window of the post-T events: the end of the day of the
+# last pull (2 Dec in Melbourne). The last pull ended at 2026-12-01T14:45Z,
+# so no pulled event is after it.
+END = "2026-12-03T00:00:00Z"
 LIST = "dev@flink.apache.org"
 # A release vote or its result: each release has one, and it links no decision.
 ROUTINE = re.compile(r"\b(release candidate|\[RESULT\]\s*\[VOTE\]\s*release|\[ANNOUNCE\])", re.I)
@@ -196,14 +205,14 @@ def mail_anchors(root: Path):
     for message in messages:
         # The root of a message: its first known ancestor of the references.
         refs = re.findall(r"<[^>]+>", (message.get("references") or "") + " " + (message.get("in-reply-to") or ""))
-        root = next((by_message_id[r] for r in refs if r in by_message_id), message)
+        top = next((by_message_id[r] for r in refs if r in by_message_id), message)
         while True:
-            parents = re.findall(r"<[^>]+>", (root.get("in-reply-to") or ""))
+            parents = re.findall(r"<[^>]+>", (top.get("in-reply-to") or ""))
             parent = by_message_id.get(parents[0]) if parents else None
-            if not parent or parent is root:
+            if not parent or parent is top:
                 break
-            root = parent
-        threads[root["id"]].append(message)
+            top = parent
+        threads[top["id"]].append(message)
     for root_id, items in threads.items():
         items.sort(key=lambda m: int(m["epoch"]))
         first = items[0]
@@ -222,22 +231,19 @@ def mail_anchors(root: Path):
 
 
 def github_anchors(root: Path):
-    for folder in sorted((root / "raw" / "github" / "apache").glob("*")):
-        for page in sorted((folder / "pulls").glob("[0-9]*.json")):
-            for node in json.loads(page.read_text())["nodes"]:
-                # A backport repeats the trail of its first pull request.
-                if not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
-                    continue
-                comments = [c.get("body") or "" for c in node.get("comments", {}).get("nodes", []) if in_window(c.get("createdAt"))]
-                yield {
-                    "key": f"{folder.name}-{node['number']}",
-                    "own": None,
-                    "repo": folder.name,
-                    "at": moment(node["createdAt"]),
-                    "url": node["url"],
-                    "title": node["title"],
-                    "text": "\n\n".join([f"Pull request {node['title']}", node.get("body") or "", *comments]),
-                }
+    for repo, section, node in github_nodes(root / "raw"):
+        # A backport repeats the trail of its first pull request.
+        if section != "pulls" or not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
+            continue
+        comments = [c.get("body") or "" for c in node.get("comments", {}).get("nodes", []) if in_window(c.get("createdAt"))]
+        yield {
+            "key": f"{repo}-{node['number']}",
+            "own": None,
+            "at": moment(node["createdAt"]),
+            "url": node["url"],
+            "title": node["title"],
+            "text": "\n\n".join([f"Pull request {node['title']}", node.get("body") or "", *comments]),
+        }
 
 
 def main():
@@ -269,7 +275,7 @@ def main():
             # decision trail: a pull request needs a wiki page or a thread.
             if source == "pulls" and not kinds & {"wiki", "mail"} and len(repos) < 2:
                 continue
-            stats[f"{source}: trail of two kinds or repos"] += 1
+            stats[f"{source}: trail of two sources or repos"] += 1
             evidence = []
             for ref in found:
                 text = context.text(ref)
@@ -280,12 +286,19 @@ def main():
                 "baseTime": anchor["at"],
                 "events": [anchor["url"]],
                 # The title of the event: the drafter must not copy it.
-                "titles": [anchor["title"]],
+                "titles": [EMAIL.sub("[email]", anchor["title"])],
                 "text": EMAIL.sub("[email]", anchor["text"]),
                 "evidence": evidence,
                 "gold": {"records": found, "direct": records, "kinds": sorted(kinds), "repos": sorted(repos)},
             })
-    args.out.write_text(json.dumps({"T": T, "end": END, "candidates": candidates}, indent=1))
+    # The gold of a task must be in the scope of the store, which the mocks
+    # and the context repo serve.
+    scoped = set(json.loads(args.refs.read_text()).values())
+    outside = sorted({ref for c in candidates for ref in c["gold"]["records"] if ref not in scoped or not (args.context / ref).is_file()})
+    if outside:
+        raise SystemExit(f"{len(outside)} gold records are outside the scope of the store, for example {outside[:3]}")
+    scope = json.loads((args.root / "store" / "manifest.json").read_text())["jira"].get("scope")
+    args.out.write_text(json.dumps({"T": T, "end": END, "jiraScope": scope, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))
     trail_sizes = collections.Counter(min(len(c["gold"]["records"]), 10) for c in candidates)
     print(json.dumps({"candidates": len(candidates), "trailSize": dict(sorted(trail_sizes.items()))}))
