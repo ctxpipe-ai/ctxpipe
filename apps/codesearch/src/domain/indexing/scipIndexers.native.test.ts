@@ -203,3 +203,72 @@ it.each([
     }
   },
 )
+
+// A fake TypeScript indexer: it writes an index with one document, `<name>`,
+// after `--output`. The bytes are the SCIP protobuf of that index.
+const typeScriptIndexer = (bytes: string) =>
+  `while [ "$1" != --output ]; do shift; done
+printf '${bytes}' > "$2"`
+
+it(
+  "runs scip-tsrs for each TypeScript project and scip-typescript for a project with .svelte files",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      // Index { documents: [{ relativePath: "tsrs.ts" | "svelte.ts" }] }
+      await f.command(
+        "scip-tsrs",
+        typeScriptIndexer("\\022\\011\\012\\007tsrs.ts"),
+      )
+      await f.command(
+        "scip-typescript",
+        typeScriptIndexer("\\022\\013\\012\\011svelte.ts"),
+      )
+      for (const [path, text] of [
+        ["api/tsconfig.json", "{}"],
+        ["web/tsconfig.json", "{}"],
+        ["web/App.svelte", "<h1>Hi</h1>"],
+      ] as const) {
+        await mkdir(join(f.checkoutPath, path, ".."), { recursive: true })
+        await writeFile(join(f.checkoutPath, path), text)
+      }
+      await expect(
+        runScipIndexer({
+          indexerId: "typescript",
+          checkoutPath: f.checkoutPath,
+          shardPath: f.shard("typescript"),
+          env: f.env,
+        }),
+      ).resolves.toEqual({})
+      const shard = await readFile(f.shard("typescript"), "latin1")
+      expect(shard).toContain("tsrs.ts")
+      expect(shard).toContain("svelte.ts")
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+it(
+  "gives the memory-fit error when the kernel stops scip-tsrs",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      await f.command("scip-tsrs", "kill -KILL $$")
+      await writeFile(join(f.checkoutPath, "tsconfig.json"), "{}")
+      await expect(
+        runScipIndexer({
+          indexerId: "typescript",
+          checkoutPath: f.checkoutPath,
+          shardPath: f.shard("typescript"),
+          env: f.env,
+        }),
+      ).rejects.toThrow("Codebase didn't fit available memory")
+      expect(await exists(f.shard("typescript"))).toBe(false)
+    } finally {
+      await f.cleanup()
+    }
+  },
+)

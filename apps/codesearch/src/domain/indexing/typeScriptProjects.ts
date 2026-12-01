@@ -23,6 +23,12 @@ type TypeScriptProject = {
   config: "tsconfig.json" | "jsconfig.json"
   /** Checkout-relative directories of projects nested under this one. */
   nested: string[]
+  /**
+   * True when a `.svelte` file is in the directory of the project and not in
+   * a nested project. scip-tsrs does not index Svelte, so such a project runs
+   * scip-typescript (ADR-077, decision 6).
+   */
+  svelte: boolean
 }
 
 type TypeScriptWorkspace = {
@@ -90,6 +96,7 @@ export async function scanTypeScriptWorkspace(
 ): Promise<TypeScriptWorkspace> {
   const configs = new Map<string, TypeScriptProject["config"]>()
   const packages: TypeScriptWorkspace["packages"] = []
+  const svelteDirs = new Set<string>()
   const queue = [""]
   while (queue.length > 0) {
     const dir = queue.shift() as string
@@ -107,6 +114,8 @@ export async function scanTypeScriptWorkspace(
         configs.set(dir, "tsconfig.json")
       } else if (entry.isFile() && entry.name === "jsconfig.json") {
         if (!configs.has(dir)) configs.set(dir, "jsconfig.json")
+      } else if (entry.isFile() && entry.name.endsWith(".svelte")) {
+        svelteDirs.add(dir)
       } else if (
         entry.isFile() &&
         entry.name === "package.json" &&
@@ -131,27 +140,36 @@ export async function scanTypeScriptWorkspace(
     rootManifest?.workspaces !== undefined
   const dirs = [...configs.keys()]
   const depth = (dir: string) => (dir === "" ? 0 : dir.split("/").length)
+  const within = (parent: string, dir: string) =>
+    parent === "" || dir === parent || dir.startsWith(`${parent}/`)
   const projects = dirs
-    .map((dir) => ({
-      dir,
-      config: configs.get(dir) as TypeScriptProject["config"],
-      nested: dirs.filter(
-        (other) => other !== dir && (dir === "" || other.startsWith(`${dir}/`)),
-      ),
-    }))
+    .map((dir) => {
+      const nested = dirs.filter((other) => other !== dir && within(dir, other))
+      return {
+        dir,
+        config: configs.get(dir) as TypeScriptProject["config"],
+        nested,
+        svelte: [...svelteDirs].some(
+          (svelteDir) =>
+            within(dir, svelteDir) &&
+            !nested.some((inner) => within(inner, svelteDir)),
+        ),
+      }
+    })
     .sort((a, b) => depth(b.dir) - depth(a.dir) || a.dir.localeCompare(b.dir))
   return { projects, packages: monorepo ? packages : [], monorepo }
 }
 
 /**
- * Put the checkout in shape for `scip-typescript` without installing
+ * Put the checkout in shape for the TypeScript indexers (scip-tsrs, and
+ * scip-typescript for a Svelte project) without installing
  * anything, and return each project's config path plus the cleanup:
  *
  * - Monorepo packages are symlinked into a root `node_modules`, so configs
  *   that `extends` a sibling package (`@scope/tsconfig/…`) and cross-package
  *   imports resolve. A pre-existing real `node_modules` is left alone.
- * - A root `package.json` is ensured: scip-typescript names a file's package
- *   after the nearest one and otherwise walks up to `/`, which would put the
+ * - A root `package.json` is ensured: both indexers name a file's package
+ *   after the nearest one and otherwise walk up to `/`, which would put the
  *   absolute checkout path into symbols.
  * - A project with nested projects gets a derived config that extends its
  *   own and also excludes those directories.
@@ -313,7 +331,7 @@ async function derivedConfig(
       relative(projectDir, join(checkoutPath, dir)),
     ),
   ]
-  // scip-typescript applies jsconfig defaults by file name only.
+  // Both indexers apply jsconfig defaults by file name only.
   const jsconfigOptions =
     project.config === "jsconfig.json"
       ? {

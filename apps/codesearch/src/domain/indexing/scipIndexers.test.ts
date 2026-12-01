@@ -13,11 +13,16 @@ import { afterEach, describe, expect, it, vi } from "vitest"
 
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
+import { watchProcessRss } from "./processRss.js"
 import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
 } from "./scipIndexers.js"
+
+// The fake processes have no /proc entry. The tests read the RSS limit that
+// an indexer gets from the calls.
+vi.mock("./processRss.js", () => ({ watchProcessRss: vi.fn(() => () => {}) }))
 
 function fakeSubprocess(
   exited: Promise<number>,
@@ -49,12 +54,13 @@ function writeFiles(root: string, files: Record<string, string>): void {
 
 afterEach(() => {
   vi.unstubAllGlobals()
+  vi.mocked(watchProcessRss).mockClear()
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
   it.each<[ScipIndexerId, readonly string[]]>([
     ["go", ["scip-go"]],
-    ["typescript", ["scip-typescript", "index"]],
+    ["typescript", ["scip-tsrs", "index"]],
     ["python", ["scip-python", "index", "."]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip"]],
@@ -136,7 +142,7 @@ describe("runScipIndexer", () => {
         resolve(goShard),
       ])
       expect(spawn.mock.calls[1]?.[0]).toEqual([
-        "scip-typescript",
+        "scip-tsrs",
         "index",
         "--output",
         expect.stringMatching(/\.typescript\.scip\..+\.tmp$/),
@@ -151,23 +157,28 @@ describe("runScipIndexer", () => {
   })
 
   it.each([
-    // [container GiB, process slots, heap MB]: 80% of the container, less
-    // the service (1024), the indexer outside its heap (256), and one
-    // zoekt-index (640) in each other slot.
-    [4, 1, 1996],
-    [6, 2, 2995],
-    [8, 2, 4633],
-    [8, 4, 3353],
-    [12, 2, 7910],
-    [32, 2, 8192],
-    [2, 1, 512],
+    // [container GiB, process slots, heap MB, RSS limit MB]: the memory of
+    // one SCIP indexer is 80% of the container, less the service (1024) and
+    // one zoekt-index (640) in each other slot. The heap is that memory less
+    // the indexer outside its heap (256), from 512 MB to 8192 MB.
+    [4, 1, 1996, 2252],
+    [6, 2, 2995, 3251],
+    [8, 2, 4633, 4889],
+    [8, 4, 3353, 3609],
+    [12, 2, 7910, 8166],
+    [32, 2, 8192, 24550],
+    [2, 1, 512, 614],
   ])(
-    "gives scip-python and scip-typescript the heap that a %s GiB container with %s slots leaves",
-    async (containerGiB, slots, heapMb) => {
+    "gives a %s GiB container with %s slots: Node heap %s MB, scip-tsrs RSS limit %s MB",
+    async (containerGiB, slots, heapMb, rssLimitMb) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
-      await mkdir(checkoutPath)
-      writeFileSync(join(checkoutPath, "tsconfig.json"), "{}")
+      const svelteCheckoutPath = join(directory, "svelte-checkout")
+      writeFiles(checkoutPath, { "tsconfig.json": "{}" })
+      writeFiles(svelteCheckoutPath, {
+        "tsconfig.json": "{}",
+        "src/App.svelte": "<h1>Hi</h1>",
+      })
       vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", String(slots))
       vi.spyOn(process, "constrainedMemory").mockReturnValue(
         containerGiB * 1024 ** 3,
@@ -179,10 +190,14 @@ describe("runScipIndexer", () => {
       vi.stubGlobal("Bun", { spawn })
 
       try {
-        for (const indexerId of ["python", "typescript"] as const) {
+        for (const [indexerId, path] of [
+          ["python", checkoutPath],
+          ["typescript", checkoutPath],
+          ["typescript", svelteCheckoutPath],
+        ] as const) {
           await runScipIndexer({
             indexerId,
-            checkoutPath,
+            checkoutPath: path,
             shardPath: join(directory, "shards", `${indexerId}.scip`),
           })
         }
@@ -193,7 +208,12 @@ describe("runScipIndexer", () => {
           ]),
         ).toEqual([
           ["scip-python", `--max-old-space-size=${heapMb}`],
+          ["scip-tsrs", undefined],
           ["scip-typescript", `--max-old-space-size=${heapMb}`],
+        ])
+        // Only scip-tsrs has an RSS limit: it has no heap flag.
+        expect(vi.mocked(watchProcessRss).mock.calls).toEqual([
+          [undefined, rssLimitMb, expect.any(Function)],
         ])
       } finally {
         vi.restoreAllMocks()
@@ -202,6 +222,54 @@ describe("runScipIndexer", () => {
       }
     },
   )
+
+  it("runs scip-typescript only for the projects that have .svelte files", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "typescript.scip")
+    writeFiles(checkoutPath, {
+      "pnpm-workspace.yaml": "packages: ['packages/*']",
+      "tsconfig.json": "{}",
+      "packages/api/tsconfig.json": "{}",
+      "packages/api/src/server.ts": "export const port = 1",
+      "packages/web/tsconfig.json": "{}",
+      "packages/web/src/routes/Page.svelte": "<h1>Hi</h1>",
+      // A Svelte file below node_modules is not a file of the project.
+      "packages/api/node_modules/ui/Button.svelte": "<button />",
+    })
+    const spawn = vi.fn((argv: string[], _options?: object) => {
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({
+          documents: [
+            { relativePath: relative(checkoutPath, argv.at(-1) as string) },
+          ],
+        }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "typescript", checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      // The root project runs scip-tsrs: its only Svelte file is in the
+      // nested project packages/web.
+      expect(
+        spawn.mock.calls.map(([argv]) => [
+          argv[0],
+          relative(checkoutPath, argv.at(-1) as string),
+        ]),
+      ).toEqual([
+        ["scip-tsrs", "packages/api/tsconfig.json"],
+        ["scip-typescript", "packages/web/tsconfig.json"],
+        ["scip-tsrs", "tsconfig.ctxpipe-scip.json"],
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it("serializes default-output indexers per checkout and publishes after exit", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
@@ -440,11 +508,9 @@ describe("runScipIndexer", () => {
           "packages/app/test",
         ],
       })
-      expect(spawn.mock.calls[0]?.[1]).toMatchObject({
-        env: {
-          NODE_OPTIONS: expect.stringMatching(/^--max-old-space-size=\d+$/),
-        },
-      })
+      // scip-tsrs is not a Node program: it gets no Node heap.
+      expect(spawn.mock.calls[0]?.[0]?.[0]).toBe("scip-tsrs")
+      expect(spawn.mock.calls[0]?.[1]).not.toHaveProperty("env.NODE_OPTIONS")
       expect(result).toEqual({
         issue:
           "TypeScript code intelligence is incomplete: 1 of 6 projects could not be indexed (packages/broken)",
