@@ -2,14 +2,16 @@
  * The outputs of a sandboxed job (ADR-079, decision 3). A job writes only its
  * checkout, its repository cache and its job folder. Thus each output path of
  * its argv outside these folders (an output shard beside the checkout) goes
- * to the job folder for the run. After the job, the broker moves each output
+ * to the job folder for the run. A path there that exists already is an
+ * input that the broker wrote (a config file beside the shard): the job gets
+ * it to read. After the job, the broker moves each output
  * to its real path. The job could replace an output with a symlink, a FIFO or
  * a hard link, so the move reads it only as a regular file with one link
  * (`openJobOutputFile`), and it writes a new file, which it renames into
  * place.
  */
 import { randomUUID } from "node:crypto"
-import { open, rename, rm } from "node:fs/promises"
+import { lstat, open, rename, rm } from "node:fs/promises"
 import { basename, dirname, join, sep } from "node:path"
 
 import { openJobOutputFile } from "../repositories/paths.js"
@@ -18,32 +20,49 @@ type JobOutput = { jobPath: string; realPath: string }
 
 /**
  * Replaces each argument that is (or ends in, after a `--flag=`) an absolute
- * path below `outputRoot` and not below a granted folder with a path in
- * `outputDir`. The job must not be able to replace `outputDir` (its parent
- * is not the job's), because the move opens the path through it.
+ * path below `outputRoot` and not below a granted folder, and that does not
+ * exist, with a path in `outputDir`. Each such path that exists is an input.
+ * The job must not be able to replace `outputDir` (its parent is not the
+ * job's), because the move opens the path through it.
  */
-export function redirectOutputs(
+export async function redirectOutputs(
   argv: readonly string[],
   {
     outputRoot,
     granted,
     outputDir,
   }: { outputRoot: string; granted: string[]; outputDir: string },
-): { argv: string[]; outputs: JobOutput[] } {
+): Promise<{ argv: string[]; outputs: JobOutput[]; inputs: string[] }> {
   const below = (path: string, folder: string) =>
     path === folder || path.startsWith(`${folder}${sep}`)
   const outputs: JobOutput[] = []
-  const redirected = argv.map((part) => {
+  const inputs: string[] = []
+  const redirected: string[] = []
+  for (const part of argv) {
     const at = part.indexOf(outputRoot)
-    if (at < 0) return part
-    const path = part.slice(at)
-    if (!below(path, outputRoot) || granted.some((dir) => below(path, dir)))
-      return part
+    const path = at < 0 ? "" : part.slice(at)
+    if (
+      at < 0 ||
+      !below(path, outputRoot) ||
+      granted.some((dir) => below(path, dir))
+    ) {
+      redirected.push(part)
+      continue
+    }
+    const exists = await lstat(path).then(
+      () => true,
+      () => false,
+    )
+    if (exists) {
+      inputs.push(path)
+      redirected.push(part)
+      continue
+    }
     const jobPath = join(outputDir, `${outputs.length}-${basename(path)}`)
     outputs.push({ jobPath, realPath: path })
-    return `${part.slice(0, at)}${jobPath}`
-  })
-  return { argv: redirected, outputs }
+    redirected.push(`${part.slice(0, at)}${jobPath}`)
+  }
+  return { argv: redirected, outputs, inputs }
 }
 
 /**

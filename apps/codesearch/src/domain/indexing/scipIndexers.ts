@@ -25,7 +25,6 @@ import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import {
   INDEXER_CACHE_DIR,
-  REPO_CACHE_DIR,
   repositoryIndexerCacheDir,
   repositoryJobsDir,
 } from "../../config/paths.js"
@@ -39,6 +38,7 @@ import {
   openJobOutputFile,
   readContainedFile,
   readJobOutputFile,
+  repoCheckoutsDir,
   replaceCheckoutFile,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
@@ -67,6 +67,7 @@ import {
 } from "./indexerCache.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
+import { withJobHeartbeat } from "./jobHeartbeat.js"
 import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
   errorFromIndexerExit,
@@ -312,41 +313,37 @@ async function runIndexerSubprocess(
     input.cacheDir,
     jobDir,
   ]
-  const { argv, outputs } = redirectOutputs(input.argv, {
-    outputRoot: join(REPO_CACHE_DIR, input.orgId, input.repoId),
+  const { argv, outputs, inputs } = await redirectOutputs(input.argv, {
+    // The folder of the repository: its checkouts, shards and job folders.
+    outputRoot: dirname(repoCheckoutsDir(input.orgId, input.repoId)),
     granted: write,
     // The job cannot replace the job folder itself: its parent is root's.
     outputDir: jobDir,
   })
 
-  const startMs = Date.now()
-  const heartbeatTimer = setInterval(() => {
-    tryEmitIndexEvent("codesearch.index.phase.heartbeat", {
-      indexerId: input.indexerId,
-      elapsedMs: Date.now() - startMs,
-    })
-  }, 30_000)
   let result: SandboxResult
   try {
-    result = await (input.sandbox ?? runInCheckoutSandbox)({
-      kind: "scip",
-      orgId: input.orgId,
-      scopeGid: input.scopeGid,
-      read: [],
-      write,
-      sockets: input.tempDir,
-      argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
-      cwd: input.checkoutPath,
-      env: {
-        ...indexerChildEnv(input.env),
-        ...indexerCacheEnv(input.cacheDir, input.tempDir),
-        ...(input.heapMb
-          ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
-          : {}),
-      },
-      rssLimitMb: input.rssLimitMb,
-      outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-    })
+    result = await withJobHeartbeat(input.indexerId, () =>
+      (input.sandbox ?? runInCheckoutSandbox)({
+        kind: "scip",
+        orgId: input.orgId,
+        scopeGid: input.scopeGid,
+        read: inputs,
+        write,
+        sockets: input.tempDir,
+        argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
+        cwd: input.checkoutPath,
+        env: {
+          ...indexerChildEnv(input.env),
+          ...indexerCacheEnv(input.cacheDir, input.tempDir),
+          ...(input.heapMb
+            ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
+            : {}),
+        },
+        rssLimitMb: input.rssLimitMb,
+        outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+      }),
+    )
   } catch (error) {
     throw new Error(
       `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${
@@ -354,8 +351,6 @@ async function runIndexerSubprocess(
       }`,
       { cause: error },
     )
-  } finally {
-    clearInterval(heartbeatTimer)
   }
   await moveOutputsBack(outputs)
 
@@ -408,7 +403,7 @@ function checkoutRoot(
   orgId: string,
   repoId: string,
 ): string {
-  const checkouts = join(REPO_CACHE_DIR, orgId, repoId, "checkouts")
+  const checkouts = repoCheckoutsDir(orgId, repoId)
   const inside = relative(checkouts, checkoutPath)
   if (inside === "" || inside.startsWith("..") || isAbsolute(inside))
     return checkoutPath
