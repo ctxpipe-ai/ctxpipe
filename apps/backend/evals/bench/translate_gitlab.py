@@ -32,6 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gitlab_refs
+from mine_gitlab import login
 
 JIRA = "https://jira.gitlab-twin.example"
 WIKI = "https://wiki.gitlab-twin.example"
@@ -86,6 +87,8 @@ class Store:
             if ref_kind == "epic":
                 home = self.epic_group
             self.items[(ref_kind, home, int(item["iid"]))] = item
+        names_file = self.base / "labels.json"
+        self.label_names = json.loads(names_file.read_text()) if names_file.exists() else {}
         self.pages = {}  # handbook page path (no suffix) -> file at T
         # After the items are written, the page set is fixed: a link from a
         # page to a page outside the set stays as written.
@@ -249,7 +252,6 @@ def write_json(path, data):
 # -- Jira ----------------------------------------------------------------
 def write_jira(store):
     work_items = [(key, item) for key, item in store.items.items() if key[0] in ("issue", "epic")]
-    work_items = [(k, i) for k, i in work_items if "description_unknown_at_T" not in i["twin"]["flags"]]
     # One pandoc pass for each body and each comment.
     bodies, slots = [], []
     for key, item in work_items:
@@ -334,7 +336,7 @@ def jira_issue(store, key, item, converted, by_key):
             comments.append(
                 {
                     "id": numeric_id(note["id"]),
-                    "author": jira_user(note["author"]["username"]),
+                    "author": jira_user(login(note)),
                     "body": converted[(key, note["id"])],
                     "created": jira_time(note["createdAt"]),
                     "updated": jira_time(note["createdAt"]),
@@ -352,8 +354,8 @@ def jira_issue(store, key, item, converted, by_key):
         "fixVersions": [{"name": milestone, "released": False, "releaseDate": None}] if milestone else [],
         "versions": [],
         "labels": [l.replace(" ", "_") for l in labels],
-        "reporter": jira_user(item["author"]["username"]),
-        "creator": jira_user(item["author"]["username"]),
+        "reporter": jira_user(login(item)),
+        "creator": jira_user(login(item)),
         "assignee": jira_user(assignees[0]) if assignees else None,
         "created": jira_time(item["createdAt"]),
         "updated": jira_time(item["updatedAt"]),
@@ -396,7 +398,7 @@ def jira_issue(store, key, item, converted, by_key):
         "key": jira_key,
         "self": f"{JIRA}/rest/api/2/issue/{numeric_id(item['id'])}",
         "fields": fields,
-        "changelog": {"histories": changelog(item)},
+        "changelog": {"histories": changelog(item, store.label_names)},
         "remotelinks": remotelinks(store, key, item),
     }
 
@@ -426,21 +428,47 @@ def link(store, name, inward, outward_text, other, by_key, outward=True):
     return entry
 
 
-def changelog(item):
-    """The status, title and label changes at or before T, as Jira history entries."""
+def changelog(item, names):
+    """The status and label changes at or before T, as Jira history entries.
+    A label entry holds the label set before and after the change, as Jira does."""
     histories = []
+    entries = []
     for discussion in notes(item):
         for note in discussion["notes"]["nodes"]:
-            kind = action(note)
-            if kind in ("closed", "opened"):
-                to = "Closed" if kind == "closed" else "Reopened"
-                entry = {"field": "status", "fieldtype": "jira", "fromString": None, "toString": to}
-            elif kind == "label":
-                entry = {"field": "labels", "fieldtype": "jira", "fromString": None, "toString": note["body"]}
-            else:
-                continue
-            histories.append({"id": numeric_id(note["id"]), "author": jira_user(note["author"]["username"]), "created": jira_time(note["createdAt"]), "items": [entry]})
-    return sorted(histories, key=lambda h: h["created"])
+            if action(note) in ("closed", "opened", "label"):
+                entries.append(note)
+    entries.sort(key=lambda n: n["createdAt"])
+    # The label set at T, undone change by change back to the first change.
+    labels = set(l["title"].replace(" ", "_") for l in (widget(item, "LABELS").get("labels") or {}).get("nodes", []))
+    sets = {}
+    for note in reversed(entries):
+        if action(note) != "label":
+            continue
+        added, removed = label_change(note["body"], names)
+        after = sorted(labels)
+        labels = (labels - added) | removed
+        sets[note["id"]] = (sorted(labels), after)
+    for note in entries:
+        if action(note) == "label":
+            before, after = sets[note["id"]]
+            entry = {"field": "labels", "fieldtype": "jira", "from": None, "fromString": " ".join(before), "to": None, "toString": " ".join(after)}
+        else:
+            to = "Closed" if action(note) == "closed" else "Reopened"
+            entry = {"field": "status", "fieldtype": "jira", "from": None, "fromString": None, "to": None, "toString": to}
+        histories.append({"id": numeric_id(note["id"]), "author": jira_user(login(note)), "created": jira_time(note["createdAt"]), "items": [entry]})
+    return histories
+
+
+def label_change(body, names):
+    """The labels that a label system note added and removed (names with `_` for spaces)."""
+    added, _, removed = body.partition(" and removed ")
+    if added.startswith("removed "):
+        added, removed = "", added
+
+    def of(text):
+        return {names.get(i, f"~{i}").replace(" ", "_") for i in re.findall(r"~(\d+)", text)}
+
+    return of(added), of(removed)
 
 
 def remotelinks(store, key, item):
@@ -462,7 +490,6 @@ def remotelinks(store, key, item):
 # -- GitHub --------------------------------------------------------------
 def write_github(store):
     mrs = [(key, item) for key, item in store.items.items() if key[0] == "mr"]
-    mrs = [(k, i) for k, i in mrs if "description_unknown_at_T" not in i["twin"]["flags"]]
     for key, item in mrs:
         path, number = key[1], key[2]
         repo = store.github_repo(path)
@@ -474,7 +501,7 @@ def write_github(store):
             first = None
             for note in discussion["notes"]["nodes"]:
                 kind = action(note)
-                author = user(note["author"]["username"])
+                author = user(login(note))
                 if note["system"]:
                     if kind in ("approved", "requested_changes"):
                         reviews.append({"id": int(numeric_id(note["id"])), "user": author, "state": "APPROVED" if kind == "approved" else "CHANGES_REQUESTED", "body": "", "submitted_at": note["createdAt"]})
@@ -512,7 +539,7 @@ def write_github(store):
                 "body": store.rewrite(item.get("description"), path, mr_home=path),
                 "state": "open" if item["state"] == "opened" else "closed",
                 "state_reason": None,
-                "user": user(item["author"]["username"]),
+                "user": user(login(item)),
                 "labels": [{"name": label["title"]} for label in item["labels"]["nodes"]],
                 "assignees": [{"login": a["username"]} for a in item["assignees"]["nodes"]],
                 "created_at": item["createdAt"],
@@ -686,7 +713,7 @@ def write_manifest(store, scope):
             "snapshotT": store.T,
             "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sites": {"github": GITHUB, "jira": JIRA, "confluence": WIKI},
-            "jira": {"projects": [EPIC_KEY] + [p["jira"] for p in store.projects.values()], "epicLinkField": EPIC_LINK, "epicNameField": EPIC_NAME},
+            "jira": {"projects": [EPIC_KEY] + [p["jira"] for p in store.projects.values()]},
             "confluence": {"spaces": [SPACE]},
             "counts": counts,
         },

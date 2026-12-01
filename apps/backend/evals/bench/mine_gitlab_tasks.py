@@ -26,6 +26,7 @@ import re
 from pathlib import Path
 
 import gitlab_refs
+from mine_gitlab import login
 from translate_gitlab import BOT, EPIC_KEY
 
 # The words of a text that points at an earlier decision.
@@ -112,7 +113,7 @@ def post_t_items(twin):
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
-        if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(item["author"]["username"]):
+        if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)):
             continue
         home = twin.scope["epic_group"] if kind == "epics" else path.parent.name.replace("__", "/")
         description = item.get("description")
@@ -120,7 +121,7 @@ def post_t_items(twin):
         for widget in item.get("widgets", []):
             description = widget.get("description", description)
             discussions = widget.get("discussions", {}).get("nodes", discussions)
-        notes = [n for d in discussions for n in d["notes"]["nodes"] if not n["system"] and not BOT.search(n["author"]["username"])]
+        notes = [n for d in discussions for n in d["notes"]["nodes"] if not n["system"] and not BOT.search(login(n))]
         text = "\n\n".join([description or ""] + [f"{n['author']['username']}: {n['body']}" for n in notes])
         yield kind, home, item, text
 

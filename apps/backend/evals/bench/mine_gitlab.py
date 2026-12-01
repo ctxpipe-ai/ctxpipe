@@ -305,6 +305,11 @@ LABEL_IDS = re.compile(r"~(\d+)")
 STATE_ACTIONS = {"closed": "closed", "opened": "opened", "merged": "merged"}
 
 
+def login(node):
+    """The login of the author of a node; GitLab shows a deleted user as `ghost`."""
+    return (node.get("author") or {}).get("username") or "ghost"
+
+
 def notes_of(item):
     """The discussions of an item (a merge request, or the notes widget of a work item)."""
     if "discussions" in item:
@@ -393,8 +398,19 @@ def freeze_item(item, kind, T, names, counts):
             widget_of(frozen, "DESCRIPTION")["description"] = text
     # Title, state and labels.
     frozen["title"] = title_at(item, after)
+    # The state at T. GitLab writes no system note for a merge, so a merge
+    # request is merged at T when its merge time is at or before T. A close or
+    # reopen note at or before T gives the rest; with no such note, the item
+    # was open at T unless it is closed now and its close time is at or before T.
     states = [n for n in before if n.get("systemNoteMetadata") and n["systemNoteMetadata"]["action"] in STATE_ACTIONS]
-    state = STATE_ACTIONS[states[-1]["systemNoteMetadata"]["action"]] if states else "opened"
+    if item.get("mergedAt") and item["mergedAt"] <= T:
+        state = "merged"
+    elif states:
+        state = STATE_ACTIONS[states[-1]["systemNoteMetadata"]["action"]]
+    elif item.get("closedAt") and item["closedAt"] <= T and item["state"] in ("closed", "CLOSED"):
+        state = "closed"
+    else:
+        state = "opened"
     if kind == "merge_requests":
         frozen["state"] = state
         if (item.get("mergedAt") or "") > T:
@@ -404,10 +420,10 @@ def freeze_item(item, kind, T, names, counts):
         approvers = []
         for note in before:
             action = (note.get("systemNoteMetadata") or {}).get("action")
-            if action == "approved" and note["author"]["username"] not in approvers:
-                approvers.append(note["author"]["username"])
+            if action == "approved" and login(note) not in approvers:
+                approvers.append(login(note))
             elif action in ("unapproved", "approvals_reset"):
-                approvers = [] if action == "approvals_reset" else [a for a in approvers if a != note["author"]["username"]]
+                approvers = [] if action == "approvals_reset" else [a for a in approvers if a != login(note)]
         frozen["approvedBy"] = {"nodes": [{"username": a} for a in approvers]}
         if any(n["systemNoteMetadata"]["action"] == "commit" for n in after):
             frozen["diffStats"] = None
