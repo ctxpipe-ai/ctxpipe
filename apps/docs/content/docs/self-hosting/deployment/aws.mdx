@@ -511,9 +511,9 @@ because EC2 publishes the status checks by Auto Scaling group only with it.
 | `large` | `r7g.xlarge` | 4 / 32 GiB | 200 GB | ~$174 |
 
 Costs are us-east-1 on-demand prices for the instance, the data volume, and a
-16 GB root volume. The S3 storage of the old parts and the detailed monitoring
-of the host (a few dollars a month, for the status check alarm) and the
-mutation metric (less than $1 a month) add to this. A move to a
+16 GB root volume. The S3 storage of the old parts adds to this. The detailed
+monitoring of the host costs a few dollars a month, for the status check
+alarm. The mutation metric costs less than $1 a month. A move to a
 larger `size` replaces the host and makes the volume larger. Do not move to a
 smaller `size`: EBS cannot make a volume smaller, and the deploy fails.
 
