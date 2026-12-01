@@ -26,6 +26,7 @@ import { dirname, join } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
+import { assertBrokerArgv } from "../../utils/brokerSpawn.js"
 import {
   createJobUidPool,
   type JobUidPool,
@@ -96,6 +97,7 @@ export function createCheckoutSandbox({ pool, binary }: Dependencies) {
         "the repository has no scope gid: codesearch must run as root",
       )
     refuseControlCharacters(job)
+    assertBrokerArgv(job.argv)
     const uid = await pool.take(job.kind, job.orgId)
     const result = await runJob(binary, job, uid).catch(
       (error: unknown) => error as Error,
