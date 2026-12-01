@@ -6,9 +6,9 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
-import { operationChanges } from "../fs-operations.js"
+import { entryExists, operationChanges } from "../fs-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
-import { commandExists } from "../system.js"
+import { commandExists, realTarget } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
@@ -16,7 +16,7 @@ import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
-import { legacyMemoryMcpHosts } from "./upgrade.js"
+import { findLegacyMemoryEntries } from "./upgrade.js"
 
 export async function runMemoryStatus(opts: {
   baseUrl: string
@@ -180,14 +180,31 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const context = createOperationContext({ cwd, commandExists })
   const kit = installedHosts(cwd, context.homeDir)
-  const legacy = legacyMemoryMcpHosts(context)
+  // A 0.2.0 memory MCP entry or hook marks its host too. A file that is also
+  // a home file counts as a home file.
+  const legacy = findLegacyMemoryEntries(context)
+  const homeFiles = new Set(
+    legacy
+      .filter(({ scope }) => scope === "user")
+      .map(({ path }) => realTarget(path)),
+  )
+  const legacyHosts = (scope: "repo" | "user") =>
+    legacy.flatMap((entry) =>
+      entry.host &&
+      entry.scope === scope &&
+      (scope === "user" || !homeFiles.has(realTarget(entry.path)))
+        ? [entry.host]
+        : [],
+    )
   const commands = (["repo", "user"] as const).flatMap((scope) => {
     const agents = CLIENTS.filter(
-      (host) => kit[scope].includes(host) || legacy[scope].includes(host),
+      (host) => kit[scope].includes(host) || legacyHosts(scope).includes(host),
     )
     if (agents.length === 0) return []
+    // Only a change to a path that exists: a missing memory file is for the
+    // memory-root and events checks, not a sign of an older setup.
     const changes = planMemoryKit({ agents, scope, context }).filter(
-      (op) => op.type !== "manual" && op.type !== "run" && operationChanges(op),
+      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
     )
     return changes.length === 0
       ? []

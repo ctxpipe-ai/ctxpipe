@@ -1,39 +1,85 @@
 import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, sep } from "node:path"
+import { join } from "node:path"
 
 import { type Client, CLIENTS } from "../constants.js"
 import { isObject } from "../mcp/json.js"
+import { realTarget } from "../system.js"
 import type { CaptureHost } from "./capture.js"
+
+/** The hosts of each scope (`repo` or `user`). */
+export type ScopeHosts = Record<"repo" | "user", Client[]>
+
+/**
+ * The files of the memory kit of each host, as paths in the repository
+ * (`repo`) and in the home directory (`user`): the files in which the host
+ * reads the capture hooks, and the memory instructions file of init (CLI 0.3
+ * wrote no hook file for VS Code and OpenCode).
+ */
+const KIT_FILES: Record<
+  Client,
+  {
+    hooks: Record<"repo" | "user", string[][]>
+    instructions?: Record<"repo" | "user", string[]>
+  }
+> = {
+  claude: {
+    hooks: {
+      repo: [
+        [".claude", "settings.json"],
+        [".claude", "settings.local.json"],
+      ],
+      user: [[".claude", "settings.json"]],
+    },
+  },
+  codex: {
+    hooks: {
+      repo: [[".codex", "config.toml"]],
+      user: [[".codex", "config.toml"]],
+    },
+  },
+  cursor: {
+    hooks: {
+      repo: [[".cursor", "hooks.json"]],
+      user: [[".cursor", "hooks.json"]],
+    },
+  },
+  vscode: {
+    hooks: {
+      repo: [[".github", "hooks", "ctxpipe-memory.json"]],
+      user: [[".copilot", "hooks", "ctxpipe-memory.json"]],
+    },
+    instructions: {
+      repo: [".github", "instructions", "ctxpipe-memory.instructions.md"],
+      user: [".copilot", "instructions", "ctxpipe-memory.instructions.md"],
+    },
+  },
+  opencode: {
+    hooks: {
+      repo: [[".opencode", "plugins", "ctxpipe-memory.js"]],
+      user: [[".config", "opencode", "plugins", "ctxpipe-memory.js"]],
+    },
+    instructions: {
+      repo: [".opencode", "memory-capture.md"],
+      user: [".config", "opencode", "memory-capture.md"],
+    },
+  },
+}
 
 /** The files in which a host reads the capture hooks of `memory init`, in the repository and the home directory. */
 export function captureHookFiles(
   repoRoot: string,
   homeDir: string,
 ): Record<Client, string[]> {
-  return {
-    claude: [
-      join(repoRoot, ".claude", "settings.json"),
-      join(repoRoot, ".claude", "settings.local.json"),
-      join(homeDir, ".claude", "settings.json"),
-    ],
-    codex: [
-      join(repoRoot, ".codex", "config.toml"),
-      join(homeDir, ".codex", "config.toml"),
-    ],
-    cursor: [
-      join(repoRoot, ".cursor", "hooks.json"),
-      join(homeDir, ".cursor", "hooks.json"),
-    ],
-    vscode: [
-      join(repoRoot, ".github", "hooks", "ctxpipe-memory.json"),
-      join(homeDir, ".copilot", "hooks", "ctxpipe-memory.json"),
-    ],
-    opencode: [
-      join(repoRoot, ".opencode", "plugins", "ctxpipe-memory.js"),
-      join(homeDir, ".config", "opencode", "plugins", "ctxpipe-memory.js"),
-    ],
-  }
+  return Object.fromEntries(
+    CLIENTS.map((host) => [
+      host,
+      [
+        ...KIT_FILES[host].hooks.repo.map((parts) => join(repoRoot, ...parts)),
+        ...KIT_FILES[host].hooks.user.map((parts) => join(homeDir, ...parts)),
+      ],
+    ]),
+  ) as Record<Client, string[]>
 }
 
 /** The `command` values in a JSON hooks value, at any depth. */
@@ -121,46 +167,23 @@ export function resolveCaptureHost(
 
 /**
  * The hosts that have the memory kit, in the repository and in the home
- * directory: a host with an active capture hook, or with the memory
- * instructions file of init (CLI 0.3 wrote no hook file for VS Code and
- * OpenCode).
+ * directory: a host with an active capture hook or with the memory
+ * instructions file. When the repository is the home directory, a file
+ * counts as a home file, as in the 0.2.0 repair.
  */
-export function installedHosts(
-  repoRoot: string,
-  homeDir: string,
-): { repo: Client[]; user: Client[] } {
-  const instructions: Partial<Record<Client, { repo: string; user: string }>> =
-    {
-      vscode: {
-        repo: join(
-          repoRoot,
-          ".github",
-          "instructions",
-          "ctxpipe-memory.instructions.md",
-        ),
-        user: join(
-          homeDir,
-          ".copilot",
-          "instructions",
-          "ctxpipe-memory.instructions.md",
-        ),
-      },
-      opencode: {
-        repo: join(repoRoot, ".opencode", "memory-capture.md"),
-        user: join(homeDir, ".config", "opencode", "memory-capture.md"),
-      },
-    }
-  const hooks = captureHookFiles(repoRoot, homeDir)
-  // The repository is often in the home directory: a home file is one that
-  // is not in the repository.
-  const inRepo = (path: string) => path.startsWith(repoRoot + sep)
+export function installedHosts(repoRoot: string, homeDir: string): ScopeHosts {
+  const roots = { repo: repoRoot, user: homeDir }
   const has = (host: Client, scope: "repo" | "user") => {
-    const instruction = instructions[host]?.[scope]
+    if (scope === "repo" && realTarget(repoRoot) === realTarget(homeDir)) {
+      return false
+    }
+    const { hooks, instructions } = KIT_FILES[host]
     return (
-      hooks[host].some(
-        (path) => inRepo(path) === (scope === "repo") && hasCaptureHook(path),
+      hooks[scope].some((parts) =>
+        hasCaptureHook(join(roots[scope], ...parts)),
       ) ||
-      (instruction !== undefined && existsSync(instruction))
+      (instructions !== undefined &&
+        existsSync(join(roots[scope], ...instructions[scope])))
     )
   }
   return {

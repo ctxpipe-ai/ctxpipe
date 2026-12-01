@@ -120,10 +120,10 @@ function layoutOf(name: string): Layout {
 
 const layouts = readdirSync(LAYOUTS)
   .filter((name) => name.endsWith(".json"))
-  .map((name) => ({
-    name: name.replace(/\.json$/, ""),
-    layout: JSON.parse(readFileSync(join(LAYOUTS, name), "utf8")) as Layout,
-  }))
+  .map((file) => {
+    const name = file.replace(/\.json$/, "")
+    return { name, layout: layoutOf(name) }
+  })
 
 describe("memory init upgrades the layout of an older CLI", () => {
   it.each(layouts)(
@@ -197,5 +197,32 @@ describe("the upgrade keeps what a person changed", () => {
     expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
       mcpServers: { other: { command: "other-server" } },
     })
+  })
+})
+
+describe("memory doctor finds no older setup in a current one", () => {
+  it("a current user-scope install, from a repository with no memory yet", () => {
+    const setUpRepo = freshRoots("user-current")
+    init(setUpRepo.cwd, setUpRepo.home, "user")
+    const other = join(setUpRepo.root, "other")
+    mkdirSync(other)
+    git(other, "init", "-q")
+
+    const setup = doctorChecks(other, setUpRepo.home).find(
+      (check) => check.name === "setup",
+    )
+    expect(setup?.status).toBe("ok")
+  })
+
+  it("a current user-scope install when the repository is the home directory", () => {
+    const { home } = freshRoots("home-repo")
+    git(home, "init", "-q")
+    init(home, home, "user")
+    commitAll(home, "memory")
+
+    const setup = doctorChecks(home, home).find(
+      (check) => check.name === "setup",
+    )
+    expect(setup?.status).toBe("ok")
   })
 })

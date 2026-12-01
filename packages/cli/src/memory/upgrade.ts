@@ -296,32 +296,6 @@ function legacyMemoryFiles({ cwd, homeDir }: OperationContext) {
   }
 }
 
-/** The hosts with a 0.2.0 memory MCP entry, in the repository and in the home directory. */
-export function legacyMemoryMcpHosts(context: OperationContext): {
-  repo: Client[]
-  user: Client[]
-} {
-  const { mcpFiles, codexConfigs } = legacyMemoryFiles(context)
-  const found = [
-    ...mcpFiles.filter(({ path }) => {
-      if (!existsSync(path)) return false
-      const existing = readJsonObject(path)
-      return (
-        JSON.stringify(stripLegacyMemoryMcp(existing)) !==
-        JSON.stringify(existing)
-      )
-    }),
-    ...codexConfigs.filter(
-      ({ path }) =>
-        existsSync(path) &&
-        readFileSync(path, "utf8").search(LEGACY_CODEX_MEMORY_TABLE) !== -1,
-    ),
-  ]
-  const hosts = (scope: "repo" | "user") =>
-    found.flatMap(({ host, scope: s }) => (host && s === scope ? [host] : []))
-  return { repo: hosts("repo"), user: hosts("user") }
-}
-
 /** Each file in which CLI 0.2.0 can have written a memory MCP entry or hook. */
 export function legacyMemoryFilePaths(context: OperationContext): Set<string> {
   const { mcpFiles, claudeSettings, codexConfigs, claudeUserConfig } =

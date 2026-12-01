@@ -332,7 +332,7 @@ const GITIGNORE_EVENTS_BLOCK = `
  */
 export function mergeGitignoreForMemory(
   existing: string | null,
-  keptLogs: string[] = [],
+  keptLogs: string[],
 ): string {
   const base = (existing ?? "").replace(
     `# ctxpipe local memory candidate inbox (ADR-024)
