@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto"
 import { readFileSync } from "node:fs"
 
 import {
   type ClickHouseClient,
   ClickHouseError,
+  type ClickHouseSettings,
   ClickHouseLogLevel,
   createClient,
   TupleParam,
@@ -282,6 +284,11 @@ export type SearchQuery = {
    * the search gives its hits without neighbors.
    */
   neighbors?: { from: number; places: number; signal?: AbortSignal }
+  /**
+   * When `signal` aborts, the search stops: each of its ClickHouse queries
+   * ends, and the search rejects with the reason of the signal.
+   */
+  signal?: AbortSignal
 }
 
 /** A chunk of a read, with its text and its file lines. */
@@ -1494,12 +1501,13 @@ async function selectIn<T>(
   statement: string,
   query: string,
   params: Record<string, unknown>,
+  limits?: QueryLimits,
 ): Promise<T[]> {
   assertReadScope(scope)
   // A span only inside a request or a job (CTX-1688). The span has no SQL
   // text and no parameter: a parameter can be customer content.
   if (!trace.getActiveSpan())
-    return runSelectIn<T>(client, scope, query, params)
+    return runSelectIn<T>(client, scope, query, params, limits)
   return trace.getTracer("ctxpipe-knowledge-store").startActiveSpan(
     `clickhouse ${statement}`,
     {
@@ -1512,7 +1520,7 @@ async function selectIn<T>(
     },
     async (span) => {
       try {
-        const rows = await runSelectIn<T>(client, scope, query, params)
+        const rows = await runSelectIn<T>(client, scope, query, params, limits)
         span.setAttribute("db.response.returned_rows", rows.length)
         return rows
       } catch (error) {
@@ -1533,15 +1541,39 @@ async function selectIn<T>(
   )
 }
 
+/**
+ * The limits of a read: the server settings `settings`, and `signal`. When
+ * `signal` aborts, the read rejects with its reason, and the server stops
+ * the query.
+ */
+type QueryLimits = { settings: ClickHouseSettings; signal?: AbortSignal }
+
 async function runSelectIn<T>(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
   query: string,
   params: Record<string, unknown>,
+  limits?: QueryLimits,
 ): Promise<T[]> {
+  const signal = limits?.signal
+  signal?.throwIfAborted()
+  // The end of the HTTP request does not stop the query on the server
+  // (CTX-1909), so the abort also kills it by its id.
+  const queryId = randomUUID()
+  const kill = () => {
+    client
+      .command({
+        query: "KILL QUERY WHERE query_id = {queryId:String} ASYNC",
+        query_params: { queryId },
+      })
+      .catch(() => {})
+  }
+  signal?.addEventListener("abort", kill, { once: true })
   try {
     const result = await client.query({
       query,
+      query_id: queryId,
+      abort_signal: signal,
       query_params: {
         // No hidden copies, unless the read gives them (`copyParams`).
         hiddenKeys: [],
@@ -1577,11 +1609,15 @@ async function runSelectIn<T>(
         date_time_output_format: "iso",
         // tuple(x AS name, …) gives a JSON object with these names.
         enable_named_columns_in_function_tuple: 1,
+        ...limits?.settings,
       },
     })
     return await result.json<T>()
   } catch (error) {
+    if (signal?.aborted) throw signal.reason
     throw asClickHouseError(error)
+  } finally {
+    signal?.removeEventListener("abort", kill)
   }
 }
 
@@ -1716,6 +1752,7 @@ type HiddenCopies = ReadonlyMap<string, string>
 async function readHiddenCopies(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
+  limits?: QueryLimits,
 ): Promise<HiddenCopies> {
   if (!foldsCase(scope)) return new Map()
   const rows = await selectIn<{ hidden: string; shown: string }>(
@@ -1729,6 +1766,7 @@ async function readHiddenCopies(
        FROM (${treePaths})
      ) WHERE doc_key != shown`,
     {},
+    limits,
   )
   return new Map(rows.map((row) => [row.hidden, row.shown]))
 }
@@ -1865,6 +1903,79 @@ const refTuples = (refs: DocumentRef[]) =>
   refs.map((ref) => new TupleParam([ref.workspaceId, ref.docKey]))
 
 /**
+ * The server limits of each query of a search (CTX-1909). The time budget
+ * of a search is 10 s (`ORCHESTRATOR_DEFAULTS.timeBudgetMs`), so a query
+ * that runs longer gives nothing. The memory limit is 2 GiB, against the
+ * 5.5 GiB of the server of the smallest hosted node: on 411k chunks of
+ * public text, the lexical query of the 32 rarest terms of a long question
+ * took at most 1.1 GiB.
+ */
+const SEARCH_SETTINGS: ClickHouseSettings = {
+  max_execution_time: 10,
+  max_memory_usage: String(2 * 1024 ** 3),
+}
+
+/**
+ * The most query terms that the lexical query uses (CTX-1909). Each matched
+ * chunk of each term holds the weights of all terms, so the work of the
+ * lexical query grows faster than its count of terms. On 411k chunks of
+ * public text (the files of this repository), the 16, 32, 48 and 64 rarest
+ * terms of the 15 longest questions of the OrgBench checks (94 to 310
+ * words) took up to 0.4, 1.1, 3.0 and 5.7 s, and up to 0.2, 1.1, 3.6 and
+ * 6.4 GiB. All the terms of a 98-word question took 8 s. 32 keeps a query
+ * of up to about 25 words as before (each word also goes in lower case).
+ */
+const SEARCH_TERMS = 32
+
+/** One branch for each of `count` terms: the chunks of the Workspaces with it. */
+const termCounts = (count: number) =>
+  Array.from(
+    { length: count },
+    (_, i) => `SELECT {term${i}:String} AS word, count() AS found
+      FROM chunks
+      WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
+  ).join(" UNION ALL ")
+
+/**
+ * The `SEARCH_TERMS` terms of `queryTerms` that the fewest chunks of the
+ * Workspaces have, in the order of `queryTerms`. A term that no chunk has comes
+ * last. A common term weighs almost nothing (BM25 IDF), so the rarest terms
+ * decide the lexical order. The counts read only the text index, and they
+ * do not use the tree view: they only choose the terms.
+ *
+ * Each counted term adds a branch to the count query, so only the first 256
+ * terms count (about 400 words of a question), and the query uses one
+ * thread. On 411k chunks, 320 terms took 0.3 s and 68 MiB with one thread,
+ * and 0.9 s and 200 MiB with the default threads.
+ */
+async function rarestTerms(
+  client: ClickHouseClient,
+  scope: KnowledgeReadScope,
+  queryTerms: string[],
+  limits: QueryLimits,
+): Promise<string[]> {
+  const terms = queryTerms.slice(0, 256)
+  const rows = await selectIn<{ word: string; found: string }>(
+    client,
+    scope,
+    "search.terms",
+    termCounts(terms.length),
+    Object.fromEntries(terms.map((term, i) => [`term${i}`, term])),
+    { ...limits, settings: { ...limits.settings, max_threads: 1 } },
+  )
+  const found = new Map(rows.map((row) => [row.word, Number(row.found)]))
+  const rank = (term: string) => found.get(term) || Number.POSITIVE_INFINITY
+  const kept = new Set(
+    terms
+      .map((term, index) => ({ term, index }))
+      .sort((a, b) => rank(a.term) - rank(b.term) || a.index - b.index)
+      .slice(0, SEARCH_TERMS)
+      .map(({ term }) => term),
+  )
+  return terms.filter((term) => kept.has(term))
+}
+
+/**
  * The hybrid search of ADR-068 decision 1, on the active file versions of
  * the view:
  * 1. Vector: a Hamming scan of `embedding_bits` keeps the top 500, then the
@@ -1872,7 +1983,8 @@ const refTuples = (refs: DocumentRef[]) =>
  *    so ClickHouse reads `embedding` for the 500 rows only (lazy
  *    materialization; `chunks` has `index_granularity = 64`).
  * 2. Lexical: one `hasToken` filter for each term selects at most 1000
- *    chunks through the text index. The score of a chunk is the sum of the
+ *    chunks through the text index. A query with more than `SEARCH_TERMS`
+ *    terms uses only its rarest terms (`rarestTerms`). The score of a chunk is the sum of the
  *    IDF weights of its matched terms, plus 4 times the weights of the
  *    terms in the title of its document. The IDF of a term is the BM25
  *    IDF from the count of the chunks of the active file versions of the
@@ -1907,18 +2019,24 @@ async function search(
     updatedAfter = null,
     chunksPerDocument,
     neighbors,
+    signal,
   }: SearchQuery,
 ): Promise<SearchHit[]> {
+  const limits = { settings: SEARCH_SETTINGS, signal }
   // hasToken refuses a term with a separator in it. Split each term as the
   // splitByNonAlpha tokenizer of the text index does: at each ASCII character
   // that is not a letter or a digit.
-  const uniqueTerms = [
+  const queryTokens = [
     ...new Set(
       terms
         .flatMap((term) => term.split(/[^A-Za-z0-9\P{ASCII}]+/u))
         .filter(Boolean),
     ),
   ]
+  const uniqueTerms =
+    queryTokens.length > SEARCH_TERMS
+      ? await rarestTerms(client, scope, queryTokens, limits)
+      : queryTokens
   // The parameters of `searchable`.
   const filters = {
     kinds,
@@ -2013,13 +2131,7 @@ async function search(
   const workspaceCounts = `(SELECT count() FROM chunks WHERE ${inWorkspaces})
       AS workspaceChunks,
     (SELECT mapFromArrays(groupArray(word), groupArray(found))
-      FROM (${uniqueTerms
-        .map(
-          (_, i) => `SELECT {term${i}:String} AS word, count() AS found
-          FROM chunks
-          WHERE ${inWorkspaces} AND hasToken(text, {term${i}:String})`,
-        )
-        .join(" UNION ALL ")})) AS workspaceFound`
+      FROM (${termCounts(uniqueTerms.length)})) AS workspaceFound`
   const vectorOrder = async () => {
     const queryVector = await vector
     return selectIn<ChunkKey>(
@@ -2045,6 +2157,7 @@ async function search(
          workspaceId, docKey, ordinal
        SETTINGS use_index_for_in_with_subqueries = 0`,
       { ...params, queryVector, queryBits: vectorBits(queryVector) },
+      limits,
     )
   }
   const [vectorRows, lexicalRows] = await Promise.all([
@@ -2100,6 +2213,7 @@ async function search(
                {queryTerms:Array(String)}), 9) DESC,
              workspaceId, docKey, ordinal`,
           params,
+          limits,
         ),
   ])
 
@@ -2153,6 +2267,7 @@ async function search(
        FROM ${viewDocumentsFrom(`kind = 'file' AND status = 'active'
          AND (workspace_id, doc_key) IN {refs:Array(Tuple(String, String))}`)}`,
       { refs: refTuples(top) },
+      limits,
     ),
     selectIn<ChunkKey & ChunkLines>(
       client,
@@ -2173,6 +2288,7 @@ async function search(
             ]),
         ),
       },
+      limits,
     ),
     neighbors && neighbors.places > 0
       ? untilAborted(
@@ -2191,6 +2307,13 @@ async function search(
             vector: await vector,
             chunksPerDocument,
             places: neighbors.places,
+            limits: {
+              ...limits,
+              // The end of the read of the neighbors also stops its queries.
+              signal: AbortSignal.any(
+                [signal, neighbors.signal].filter((s) => s !== undefined),
+              ),
+            },
           }),
         )
       : [],
@@ -2298,6 +2421,7 @@ async function searchNeighbors(
     vector: number[]
     chunksPerDocument: number
     places: number
+    limits: QueryLimits
   },
 ): Promise<Evidence[]> {
   const versions = (keys: Omit<ChunkKey, "ordinal">[]) =>
@@ -2308,7 +2432,7 @@ async function searchNeighbors(
     "(workspace_id, doc_key, version) IN {seeds:Array(Tuple(String, String, String))}"
   // A relation to a hidden copy of a seed or of a neighbor counts as a
   // relation to the copy that the view shows (CTX-1697).
-  const copies = await readHiddenCopies(client, scope)
+  const copies = await readHiddenCopies(client, scope, input.limits)
   // `exact`: the neighbor must be in the view at `version`. A relation to a
   // document key names no version.
   const neighbors = await selectIn<
@@ -2375,6 +2499,7 @@ async function searchNeighbors(
       prefix: REFERENCE_TARGET_PREFIX,
       fromSource: "FROM_SOURCE",
     },
+    input.limits,
   )
   if (neighbors.length === 0) return []
   const inNeighbors =
@@ -2396,6 +2521,7 @@ async function searchNeighbors(
        ORDER BY distance, ordinal
        LIMIT {chunksPerDocument:UInt32} BY workspace_id, doc_key`,
       params,
+      input.limits,
     ),
     selectIn<
       DocumentRef &
@@ -2411,6 +2537,7 @@ async function searchNeighbors(
          source_type AS sourceType, source, summary, mime
        FROM documents WHERE ${inWorkspaces} AND ${inNeighbors}`,
       params,
+      input.limits,
     ),
   ])
   const fieldsOf = new Map(

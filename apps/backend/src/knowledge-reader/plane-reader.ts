@@ -236,9 +236,11 @@ async function search(
   // while the embedding call is on its way (CTX-1576). The neighbors of the
   // best hits take the last places of the hits (CTX-1605). When the time
   // budget ends during the read of the neighbors only, the hits stay
-  // without them.
+  // without them. When it ends before the search ends, the search stops its
+  // ClickHouse queries (CTX-1909).
   let found: SearchHits
   const neighborsEnd = new AbortController()
+  const searchEnd = new AbortController()
   try {
     found = await beforeDeadline(
       deadline,
@@ -256,10 +258,12 @@ async function search(
             places: ORCHESTRATOR_DEFAULTS.searchNeighbors,
             signal: neighborsEnd.signal,
           },
+          signal: searchEnd.signal,
         }),
       () => neighborsEnd.abort(),
     )
   } catch (error) {
+    searchEnd.abort()
     if (!isBudgetSpent(error, deadline)) throw error
     return { hits: [], partialReason: "total_timeout" }
   }

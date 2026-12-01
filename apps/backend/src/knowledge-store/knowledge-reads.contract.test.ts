@@ -320,10 +320,14 @@ async function seededDatabase(
 /**
  * Writes `count` active documents straight to the tables of the database
  * `url` (key `<prefix><number>.md`), each with `chunks` chunks of `text` and
- * `vector`. The writes are fast, so a test can make many documents.
+ * `vector`, at tree version 1 of `scope` (else of `ws_main` of org A). The
+ * writes are fast, so a test can make many documents.
  */
 const filler =
-  (url: string) =>
+  (
+    url: string,
+    scope: KnowledgeScope = { orgId: orgA.orgId, workspaceId: workspace },
+  ) =>
   async (
     kind: string,
     prefix: string,
@@ -333,10 +337,10 @@ const filler =
     { chunks = 1 }: { chunks?: number } = {},
   ) => {
     const client = rawClient(url)
-    const settings = { [ORG_SETTING]: orgA.orgId }
+    const settings = { [ORG_SETTING]: scope.orgId }
     const params = {
-      orgId: orgA.orgId,
-      workspace,
+      orgId: scope.orgId,
+      workspace: scope.workspaceId,
       kind,
       prefix,
       count,
@@ -570,6 +574,105 @@ describe("search", () => {
     await fill("guide", "a-rare-", 1, "zebracorn", queryVector)
     const hits = await searchIn(url, { terms: ["the", "of", "zebracorn"] })
     expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
+  })
+
+  it("lexical: a query with more than 32 terms uses its 32 rarest terms, so its work stays small (CTX-1909)", async () => {
+    // 500 chunks have each of 300 common terms, and one chunk also has 20
+    // rare terms. With all 320 terms, each matched chunk of each term holds
+    // the weights of all terms: the lexical query needed about 60 GiB, and
+    // the server stopped it. The 32 rarest terms are the 20 rare terms and
+    // 12 common ones. The rare terms are not the first terms of the query.
+    const url = await clickHouse.freshDatabase()
+    const fill = filler(url)
+    const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
+    const rare = Array.from({ length: 20 }, (_, i) => `rare${i}`)
+    await fill("guide", "m-common-", 500, common.join(" "), queryVector)
+    await fill(
+      "guide",
+      "a-rare-",
+      1,
+      [...common, ...rare].join(" "),
+      queryVector,
+    )
+    const started = performance.now()
+    const hits = await searchIn(url, {
+      terms: [...common.slice(0, 100), ...rare, ...common.slice(100)],
+    })
+    // Inside the time budget of a search (ORCHESTRATOR_DEFAULTS).
+    expect(performance.now() - started).toBeLessThan(10_000)
+    expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
+    const admin = rawClient(url)
+    await admin.command({ query: "SYSTEM FLUSH LOGS" })
+    const [row] = await (
+      await admin.query({
+        query: `SELECT max(memory_usage) AS peak FROM system.query_log
+          WHERE type = 'QueryFinish' AND has(databases, currentDatabase())
+            AND position(query, 'hasToken') > 0`,
+        format: "JSONEachRow",
+      })
+    ).json<{ peak: string }>()
+    // A lexical query of 32 terms takes about 230 MiB even on a small
+    // corpus: each term branch has its own buffers.
+    expect(Number(row?.peak)).toBeLessThan(512 * 1024 * 1024)
+  })
+
+  it("stops each ClickHouse query of the search when its signal aborts, and each query has a time limit and a memory limit (CTX-1909)", async () => {
+    // 60000 chunks of another org have each of 32 terms, so the lexical
+    // query of the reader runs for some time.
+    const slow = { orgId: "org_read_slow", workspaceId: "ws_slow" }
+    const terms = Array.from({ length: 32 }, (_, i) => `slow${i}`)
+    await filler(storeUrl, slow)(
+      "guide",
+      "s-",
+      60_000,
+      terms.join(" "),
+      queryVector,
+    )
+    const admin = rawClient(storeUrl)
+    const running = async () => {
+      const result = await admin.query({
+        query: `SELECT count() AS count FROM system.processes
+          WHERE position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+        query_params: slow,
+        format: "JSONEachRow",
+      })
+      const [row] = await result.json<{ count: string }>()
+      return Number(row?.count)
+    }
+    const end = new AbortController()
+    const pending = store.search(
+      {
+        orgId: slow.orgId,
+        heads: [
+          { workspaceId: slow.workspaceId, branch: "main", treeVersion: 1 },
+        ],
+      },
+      { vector: queryVector, terms, chunksPerDocument: 2, signal: end.signal },
+    )
+    pending.catch(() => {})
+    await expect
+      .poll(running, { interval: 5, timeout: 10_000 })
+      .toBeGreaterThan(0)
+    end.abort()
+    await expect(pending).rejects.toThrow()
+    await expect.poll(running, { interval: 20, timeout: 3_000 }).toBe(0)
+    await admin.command({ query: "SYSTEM FLUSH LOGS" })
+    const queries = await (
+      await admin.query({
+        query: `SELECT exception_code AS code,
+            Settings['max_execution_time'] AS maxTime,
+            Settings['max_memory_usage'] AS maxMemory
+          FROM system.query_log
+          WHERE type != 'QueryStart' AND user = 'ctxpipe_reader'
+            AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+        query_params: slow,
+        format: "JSONEachRow",
+      })
+    ).json<{ code: number; maxTime: string; maxMemory: string }>()
+    // QUERY_WAS_CANCELLED
+    expect(queries.map((query) => query.code)).toContain(394)
+    for (const query of queries)
+      expect(query).toMatchObject({ maxTime: "10", maxMemory: "2147483648" })
   })
 
   describe("term weights over the tree view (CTX-1773)", () => {
