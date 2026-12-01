@@ -9,6 +9,7 @@ import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import {
   resolveStructuralSearchPaths,
   runStructuralSearch,
+  StructuralSearchInputError,
 } from "../domain/search/structuralSearch.js"
 import {
   repositoryNotFoundBody,
@@ -129,6 +130,8 @@ export function registerStructuralSearchRoutes(app: OpenAPIHono<AppEnv>) {
       })
       return c.json({ matches }, 200)
     } catch (error) {
+      if (error instanceof StructuralSearchInputError)
+        return c.json({ error: error.message }, 400)
       if (error instanceof JobUidPoolFullError)
         return c.json(
           { error: "Too many structural searches run at once. Try again." },

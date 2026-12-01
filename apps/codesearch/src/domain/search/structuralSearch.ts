@@ -44,24 +44,53 @@ export async function resolveStructuralSearchPaths(
   return { checkoutPath: resolvedCheckoutPath as string, paths: resolvedPaths }
 }
 
+/** The files that a search reads, as the `files` and `ignores` of its rule. */
+type RuleScope = { files?: string[]; ignores: string[] }
+
 /**
- * The ast-grep rule of one language, as one line. It is JSON, which YAML
- * reads as it is, so no character of the pattern needs quoting.
+ * The scope of the rule of a search. The user globs go to `files` (a glob)
+ * and `ignores` (a `!glob`). Without a user glob, the requested paths go to
+ * `files`; with one, the broker keeps only the matches in the paths
+ * (`inPaths`). The `.git` folders are always left out.
  */
-function astGrepRule(pattern: string, language: string): string {
-  const rule = { id: "structural-search", language, rule: { pattern } }
-  return `${JSON.stringify(rule)}\n`
+function ruleScope(
+  globs: readonly string[],
+  paths: readonly string[],
+): RuleScope {
+  const files = globs.filter((glob) => !glob.startsWith("!"))
+  const ignores = [
+    ...globs
+      .filter((glob) => glob.startsWith("!"))
+      .map((glob) => glob.slice(1)),
+    ".git/**",
+    "**/.git/**",
+  ]
+  if (files.length > 0) return { files, ignores }
+  if (paths.includes(".")) return { ignores }
+  // A path names one file or a folder; its glob characters are literal.
+  const literal = (path: string) => path.replaceAll(/[*?[\]{}\\]/g, "\\$&")
+  return {
+    files: paths.flatMap((path) => [literal(path), `${literal(path)}/**`]),
+    ignores,
+  }
 }
 
 /**
- * The argv of `ast-grep scan` with the rules in the file `rules`. The rules
- * hold the pattern, so it is never in argv (ADR-079, decision 7: each
- * process can read the argv of each other process).
+ * The ast-grep rule of one language, as one line. It is JSON, which YAML
+ * reads as it is, so no character of the pattern or of a glob needs quoting.
  */
-function astGrepScan(rules: string, args: readonly string[]): string[] {
-  // Use an empty config. Without --config, ast-grep reads an sgconfig.yml
-  // from the checkout, and codesearch uses only its own config.
-  return ["ast-grep", "scan", "--config", "/dev/null", "--rule", rules, ...args]
+function astGrepRule(
+  pattern: string,
+  language: string,
+  scope: RuleScope,
+): string {
+  const rule = {
+    id: "structural-search",
+    language,
+    rule: { pattern },
+    ...scope,
+  }
+  return `${JSON.stringify(rule)}\n`
 }
 
 /**
@@ -72,37 +101,35 @@ function astGrepScan(rules: string, args: readonly string[]): string[] {
  * fixed name (ADR-079, decision 7), and each match gets its capture back
  * under the requested name. Undefined for each other pattern.
  */
-function metavariable(
-  pattern: string,
-): { fixed: string; name: string | undefined } | undefined {
-  if (pattern === "$$$") return { fixed: "$$$", name: undefined }
-  const match = /^(\$(?:\$\$)?)([A-Z_][A-Z0-9_]*)$/.exec(pattern)
-  if (!match) return undefined
-  const [, prefix = "", name = ""] = match
-  // A name that starts with `_` captures nothing.
-  return { fixed: `${prefix}${name.startsWith("_") ? "_A" : "A"}`, name }
+export function isMetavariable(pattern: string): boolean {
+  return /^(\$\$\$|\$(\$\$)?[A-Z_][A-Z0-9_]*)$/.test(pattern)
 }
 
 /**
- * The argv of ast-grep for one search. `paths` are relative to the
- * checkout, which is the cwd. The pattern is in argv only when it is one
- * metavariable; else it is in the rules file `rules`.
+ * The argv of ast-grep for one search, in the checkout (the cwd). Each
+ * process can read the argv of each other process (ADR-079, decision 7), so
+ * it holds no text of the request: the pattern, the globs and the paths are
+ * in the rules file `rules`. Only a pattern of one metavariable, which holds
+ * no text of a tenant, goes to `run` in argv.
  */
 export function buildAstGrepArgv(input: {
   pattern: string
   lang?: string
-  globs?: readonly string[]
-  paths: readonly string[]
   rules: string
 }): string[] {
-  const args = ["--json=stream"]
-  for (const glob of input.globs ?? []) {
-    args.push("--globs", glob)
-  }
-  // A user glob skips the hidden file check. The last matching glob wins, so
-  // this exclusion must come after every user glob.
-  args.push("--globs", "!.git", "--", ...input.paths)
-  if (!isMetavariable(input.pattern)) return astGrepScan(input.rules, args)
+  // Use an empty config. Without --config, ast-grep reads an sgconfig.yml
+  // from the checkout, and codesearch uses only its own config.
+  if (!isMetavariable(input.pattern))
+    return [
+      "ast-grep",
+      "scan",
+      "--config",
+      "/dev/null",
+      "--rule",
+      input.rules,
+      "--json=stream",
+      ".",
+    ]
   return [
     "ast-grep",
     "run",
@@ -111,9 +138,13 @@ export function buildAstGrepArgv(input: {
     "--pattern",
     single.fixed,
     ...(input.lang ? ["--lang", input.lang] : []),
-    ...args,
+    "--json=stream",
+    ".",
   ]
 }
+
+/** A search of one metavariable takes no globs: they would be in argv. */
+export class StructuralSearchInputError extends Error {}
 
 async function parseMatch(
   line: string,
@@ -205,8 +236,14 @@ async function readMatches(
   path: string,
   limit: number,
   checkoutPath: string,
-  rename: { from: string; to: string } | undefined,
+  paths: readonly string[],
 ): Promise<StructuralSearchMatch[]> {
+  const inPaths = (file: string) =>
+    paths.includes(".") ||
+    paths.some((dir) => {
+      const inside = relative(join(checkoutPath, dir), file)
+      return inside === "" || !(inside.startsWith("..") || isAbsolute(inside))
+    })
   const text = (
     await readJobOutputFile(path, MAX_MATCH_FILE_BYTES).catch(
       (error: NodeJS.ErrnoException) => {
@@ -222,7 +259,7 @@ async function readMatches(
     if (matches.length >= limit) break
     if (!line.trim()) continue
     const match = await parseMatch(line, checkoutPath)
-    if (match) matches.push(match)
+    if (match && inPaths(String(match.file))) matches.push(match)
   }
   return matches
 }
@@ -248,6 +285,10 @@ export async function runStructuralSearch(input: {
     input.checkoutPath,
     input.paths,
   )
+  if (isMetavariable(input.pattern) && input.globs?.length)
+    throw new StructuralSearchInputError(
+      "A pattern of one metavariable takes no globs",
+    )
   const scopeGid = await prepareRepositoryScope(input.orgId, input.repoId)
   // The job cannot replace the job folder: its parent is root's.
   const jobDir = join(
@@ -256,27 +297,29 @@ export async function runStructuralSearch(input: {
   )
   await mkdir(jobDir)
   try {
+    const paths = resolved.paths.map(
+      (path) => relative(resolved.checkoutPath, path) || ".",
+    )
+    const scope = ruleScope(input.globs ?? [], paths)
     const metavariable = isMetavariable(input.pattern)
     if (metavariable) {
-      // No rules file: `run` takes the pattern in argv.
+      // No rules file: `run` takes the pattern in argv, and the broker keeps
+      // only the matches in the paths.
     } else if (input.lang) {
       await writeFile(
         join(jobDir, "rules.yml"),
-        astGrepRule(input.pattern, input.lang),
+        astGrepRule(input.pattern, input.lang, scope),
       )
     } else {
       await mkdir(join(jobDir, "check"))
       for (const language of AST_GREP_LANGUAGES)
         await writeFile(
           join(jobDir, "check", `${language}.yml`),
-          astGrepRule(input.pattern, language),
+          astGrepRule(input.pattern, language, scope),
         )
     }
     const argv = buildAstGrepArgv({
       ...input,
-      paths: resolved.paths.map(
-        (path) => relative(resolved.checkoutPath, path) || ".",
-      ),
       rules: join(jobDir, "rules.yml"),
     })
     // ast-grep reads repository files: a job (ADR-079, decision 7).
@@ -312,6 +355,7 @@ export async function runStructuralSearch(input: {
       join(jobDir, "matches.json"),
       input.limit,
       resolved.checkoutPath,
+      paths,
     )
   } finally {
     await removeTree(jobDir)
