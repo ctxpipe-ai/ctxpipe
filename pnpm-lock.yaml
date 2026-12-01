@@ -707,6 +707,9 @@ importers:
 
   examples/aws-cdk-self-host:
     dependencies:
+      '@aws-sdk/client-acm':
+        specifier: ^3.1176.0
+        version: 3.1176.0
       '@aws-sdk/client-cloudformation':
         specifier: ^3.700.0
         version: 3.1169.0
@@ -1082,6 +1085,10 @@ packages:
 
   '@aws-sdk/checksums@3.1002.5':
     resolution: {integrity: sha512-OHlfkNzDFjYnwNPABhwAkDTUi0HPjfsKUHJDR0bSMORpCXNzRpInPCNCIT08xKDhjaPlcLJ+2Av+Sk7hHnuC8A==}
+    engines: {node: '>=20.0.0'}
+
+  '@aws-sdk/client-acm@3.1176.0':
+    resolution: {integrity: sha512-g7bwyBjaEnyq/AfVLXUM5/2ZdmJMkQTxyHniDWDMTu1NlZuHlRCDzjASqEtRmvs2xZDYL9EwIU5lRE6hCHtEkQ==}
     engines: {node: '>=20.0.0'}
 
   '@aws-sdk/client-auto-scaling@3.1175.0':
@@ -15077,6 +15084,17 @@ snapshots:
       '@smithy/core': 3.40.0
       '@smithy/types': 4.20.0
       tslib: 2.8.1
+
+  '@aws-sdk/client-acm@3.1176.0':
+    dependencies:
+      '@aws-sdk/core': 3.981.1
+      '@aws-sdk/credential-provider-node': 3.972.98
+      '@aws-sdk/types': 3.975.1
+      '@smithy/core': 3.40.0
+      '@smithy/fetch-http-handler': 5.8.1
+      '@smithy/node-http-handler': 4.14.2
+      '@smithy/types': 4.20.0
+      tslib: 2.9.1
 
   '@aws-sdk/client-auto-scaling@3.1175.0':
     dependencies:
