@@ -1,4 +1,5 @@
 import {
+  chmod,
   lstat,
   mkdir,
   readdir,
@@ -79,9 +80,20 @@ describe("purgeRepositoryFromDisk", () => {
 
   it("removes the indexer cache and the job folders of the repository, and keeps those of other repositories", async () => {
     const indexerCacheDir = join(root, "indexer-cache")
-    await mkdir(join(indexerCacheDir, "org_1", "repo_abc", "cache", "go"), {
-      recursive: true,
-    })
+    // A Go module cache is read-only; the test runs as a user that is not
+    // root on the host, as the CDK task does.
+    const module = join(
+      indexerCacheDir,
+      "org_1",
+      "repo_abc",
+      "cache",
+      "go",
+      "m@v1",
+    )
+    await mkdir(module, { recursive: true })
+    await writeFile(join(module, "a.go"), "package m\n")
+    await chmod(join(module, "a.go"), 0o444)
+    await chmod(module, 0o555)
     await mkdir(join(indexerCacheDir, "org_1", "repo_abc", "jobs", "j"), {
       recursive: true,
     })

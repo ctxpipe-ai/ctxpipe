@@ -14,9 +14,11 @@
  */
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, rm, stat, utimes } from "node:fs/promises"
+import { mkdir, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
+
+import { repositoryScopes } from "../repositories/scopeLayout.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -24,7 +26,7 @@ const execFileAsync = promisify(execFile)
  * Remove a tree. A Go module cache keeps its files and directories
  * read-only, so a process that is not root must make them writable first.
  */
-async function removeTree(path: string): Promise<void> {
+export async function removeTree(path: string): Promise<void> {
   try {
     await rm(path, { recursive: true, force: true })
   } catch (error) {
@@ -85,21 +87,6 @@ export async function withIndexerJobDir<T>(
   }
 }
 
-/** The folders `<orgId>/<repoId>` of the repositories in the cache root. */
-async function scopeDirs(cacheRoot: string): Promise<string[]> {
-  const scopes: string[] = []
-  for (const org of await readdir(cacheRoot, { withFileTypes: true })) {
-    // `.scope-gids` holds the markers of the scope gids (scopeLayout.ts).
-    if (!org.isDirectory() || org.name.startsWith(".")) continue
-    for (const repo of await readdir(join(cacheRoot, org.name), {
-      withFileTypes: true,
-    })) {
-      if (repo.isDirectory()) scopes.push(join(cacheRoot, org.name, repo.name))
-    }
-  }
-  return scopes
-}
-
 /**
  * At startup: remove the job folders that a crash left behind, and the
  * folders of the layout before the cache of each repository (one cache that
@@ -113,8 +100,8 @@ export async function removeIndexerJobDirs(cacheRoot: string): Promise<void> {
   for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
     await removeTree(join(cacheRoot, shared))
   }
-  for (const scopeDir of await scopeDirs(cacheRoot)) {
-    await removeTree(join(scopeDir, "jobs"))
+  for (const scope of await repositoryScopes(cacheRoot)) {
+    await removeTree(join(cacheRoot, scope, "jobs"))
   }
 }
 
@@ -129,8 +116,8 @@ export async function boundIndexerCache(
 ): Promise<{ bytes: number; removed: number }> {
   await mkdir(cacheRoot, { recursive: true })
   const caches: { path: string; bytes: number; usedMs: number }[] = []
-  for (const scopeDir of await scopeDirs(cacheRoot)) {
-    const path = join(scopeDir, "cache")
+  for (const scope of await repositoryScopes(cacheRoot)) {
+    const path = join(cacheRoot, scope, "cache")
     const usedMs = await stat(path).then(
       (stats) => stats.mtimeMs,
       () => undefined,

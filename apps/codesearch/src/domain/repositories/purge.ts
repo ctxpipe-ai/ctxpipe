@@ -2,6 +2,7 @@ import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
+import { removeTree } from "../indexing/indexerCache.js"
 import {
   deleteRepositoryArtifacts,
   writableShardStore,
@@ -31,12 +32,18 @@ export async function purgeRepositoryFromDisk(params: {
 
   const repoRoot = join(REPO_CACHE_DIR, orgId, repoId)
   await rm(repoRoot, { recursive: true, force: true })
-  // The caches and job folders of its indexers. The marker of its scope gid
-  // stays, so no other repository gets that gid (scopeLayout.ts).
-  await rm(indexerScopeDir(orgId, repoId), { recursive: true, force: true })
 
-  await purgeZoektShardsForRepo({
-    zoektRepoId,
-    zoektName: zoektRepositoryName({ orgId, repoId }),
-  })
+  try {
+    // The caches and job folders of its indexers. A Go module cache is
+    // read-only, so `removeTree` makes it writable when codesearch is not
+    // root. The marker of its scope gid stays, so no other repository gets
+    // that gid (scopeLayout.ts).
+    await removeTree(indexerScopeDir(orgId, repoId))
+  } finally {
+    // A failed cache removal does not keep the shards of the repository.
+    await purgeZoektShardsForRepo({
+      zoektRepoId,
+      zoektName: zoektRepositoryName({ orgId, repoId }),
+    })
+  }
 }
