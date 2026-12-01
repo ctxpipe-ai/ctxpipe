@@ -1,5 +1,6 @@
 "use client"
 
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
@@ -54,12 +55,11 @@ export function OnboardingHowItWorksSlide({
   return (
     <>
       <div className={rowFadeClassName}>
-        <h1 className="trim-cap text-3xl font-semibold text-balance text-zinc-100 sm:text-4xl">
-          Welcome to ctxpipe
-        </h1>
-        <p className="mt-related trim-cap text-lg text-zinc-400">
-          Context management for your software factory.
-        </p>
+        <TitleBlock
+          size="onboarding"
+          title="Welcome to ctxpipe"
+          description="Context management for your software factory."
+        />
       </div>
       <ol className="mt-section grid divide-y divide-border rounded-md border border-border bg-zinc-950/90 text-left sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {steps.map((step) => (

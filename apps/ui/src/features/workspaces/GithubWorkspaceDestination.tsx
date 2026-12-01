@@ -61,24 +61,11 @@ export function GithubWorkspaceDestination({
   const loading = useSkeletonHold(status === "loading")
   return (
     <div className={cn("w-full", onboarding && "mx-auto max-w-2xl text-left")}>
-      {onboarding ? (
-        // TitleBlock has no onboarding size: the onboarding title is 30 to
-        // 36 px, as on the other onboarding slides.
-        <div className="flex flex-col gap-pair">
-          <h1 className="trim-cap text-3xl font-semibold text-zinc-100 sm:text-4xl">
-            GitHub is connected
-          </h1>
-          <p className="max-w-prose type-body text-muted-foreground">
-            {description}
-          </p>
-        </div>
-      ) : (
-        <TitleBlock
-          size="page"
-          title="GitHub is connected"
-          description={description}
-        />
-      )}
+      <TitleBlock
+        size={onboarding ? "onboarding" : "page"}
+        title="GitHub is connected"
+        description={description}
+      />
 
       {loading ? (
         <div className="mt-group space-y-group">
