@@ -87,7 +87,7 @@ def github_record(owner, repo, record):
         "title": issue["title"],
         "body": issue.get("body") or "",
         "comments": [{"at": c["created_at"], **person(c), "body": c.get("body") or ""} for c in record.get("comments", [])],
-        "reviewComments": [{"at": c["created_at"], **person(c), "path": c.get("path"), "line": c.get("line") or c.get("original_line"), "body": c.get("body") or ""} for c in record.get("review_comments", [])],
+        "reviewComments": [{"at": c["created_at"], **person(c), "id": c.get("id"), "inReplyTo": c.get("in_reply_to_id"), "path": c.get("path"), "line": c.get("line") or c.get("original_line"), "body": c.get("body") or ""} for c in record.get("review_comments", [])],
         "reviews": [{"at": r.get("submitted_at"), **person(r), "state": r["state"], "body": r.get("body") or ""} for r in record.get("reviews", [])],
     }
 
@@ -598,8 +598,11 @@ class Jira:
                 "environment": normal(fields.get("environment") or ""),
             }
             self.issues[issue["key"]] = issue
-        self.epic_link = (manifest.get("jira") or {}).get("epicLinkField")
-        self.epic_name = (manifest.get("jira") or {}).get("epicNameField")
+        # The epic fields have an id of their own in each Jira site: the
+        # reader finds them by name in fields.json (store spec v2).
+        ids = {f["name"]: f["id"] for f in self.fields_list}
+        self.epic_link = ids.get("Epic Link")
+        self.epic_name = ids.get("Epic Name")
         self.users = {}
         for issue in self.issues.values():
             fields = issue["fields"]

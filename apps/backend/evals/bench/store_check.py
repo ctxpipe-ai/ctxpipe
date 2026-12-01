@@ -99,7 +99,9 @@ class Check:
     def jira(self):
         ids = {}
         files = sorted((self.store / "jira" / "issues").glob("*/*.json"))
-        epic_field = (self.manifest.get("jira") or {}).get("epicLinkField")
+        fields_file = self.store / "jira" / "fields.json"
+        names = {f["name"]: f["id"] for f in json.loads(fields_file.read_text())} if fields_file.exists() else {}
+        epic_field = names.get("Epic Link")
         for path in files:
             rel = path.relative_to(self.store)
             issue = json.loads(path.read_text())

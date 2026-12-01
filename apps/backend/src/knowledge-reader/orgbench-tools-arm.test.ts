@@ -521,6 +521,36 @@ print(json.dumps({query: [store_twin.text_query(query)[0](text) for text in text
     expect(result["checkpoint~2 timeout^3"]).toEqual([false, false, true])
   })
 
+  it("puts a review reply in the thread of the comment that it answers", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin, source_twin
+user = {"login": "alice", "type": "User"}
+record = {
+  "issue": {"id": 11, "number": 5, "title": "t", "body": "b", "state": "closed", "state_reason": None, "user": user, "labels": [], "assignees": [], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "closed_at": "2026-01-02T00:00:00Z", "html_url": "https://github.com/acme/server/pull/5"},
+  "pull": {"id": 99, "state": "closed", "merged": True, "merged_at": "2026-01-02T00:00:00Z", "draft": False, "base": {"ref": "main", "sha": None}, "head": {"ref": "x", "sha": None}, "requested_reviewers": []},
+  "comments": [], "reviews": [], "files": [],
+  "review_comments": [
+    {"id": 101, "user": user, "body": "why?", "created_at": "2026-01-01T01:00:00Z", "path": "a.py", "line": 3},
+    {"id": 102, "user": {"login": "bob", "type": "User"}, "body": "because", "created_at": "2026-01-01T02:00:00Z", "path": "a.py", "line": 3, "in_reply_to_id": 101},
+    {"id": 103, "user": user, "body": "other", "created_at": "2026-01-01T03:00:00Z", "path": "b.py", "line": 1},
+  ],
+}
+snapshot = store_twin.StoreSnapshot.__new__(store_twin.StoreSnapshot)
+snapshot.items, snapshot.topics, snapshot.messages, snapshot.channels, snapshot.message_by_id = {}, [], [], {}, {}
+item = store_twin.github_record("acme", "server", record)
+item["text"] = {"title": "t", "body": "b", "comments": ""}
+snapshot.items[("acme", "server", 5)] = item
+github = source_twin.GitHub(snapshot)
+threads = github.graphql({"query": "query { reviewThreads }", "variables": {"owner": "acme", "repo": "server", "prNum": 5}})["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+rest = [github.review_comment(item, c, i) for i, c in enumerate(item["reviewComments"])]
+print(json.dumps({"threads": [[c["body"] for c in t["comments"]["nodes"]] for t in threads], "replyTo": [c.get("in_reply_to_id") for c in rest]}))`,
+      ),
+    )
+    expect(result.threads).toEqual([["why?", "because"], ["other"]])
+    expect(result.replyTo).toEqual([null, 101, null])
+  })
+
   it("ranks a word of a short summary above many hits in a long log", () => {
     const result = JSON.parse(
       python(

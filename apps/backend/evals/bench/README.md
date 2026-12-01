@@ -30,6 +30,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
 | `mine_zulip.py` | The miner of the candidate tasks of the Zulip twin. |
+| `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. |
 | `taskset.ts` | The steps from the candidates to the task folders: draft, label, probe, build, and the judge of the claims rubric. |
 | `grade.py` | The verifier of a twin task. The build copies it into each task. |
 
@@ -173,7 +174,7 @@ The CTO (2026-12-01): "the ideal baseline we would want to compare would be repo
 
 ## The vendor-JSON store
 
-The twins after Zulip (Apache Flink, GitLab; [ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-02) keep one store for each org. The store holds what the vendor APIs return, frozen at T. Only two kinds of readers read it: the mocks of the arm `tools`, and the converters into the ctxpipe mirror shapes. The raw pulls stay beside it, and only the freeze step and the task miner read them. Thus a leak after T can come only from the freeze step, and `store_check.py` checks its output.
+This is version 2 of the store spec (2026-12-02). The twins after Zulip (Apache Flink, GitLab; [ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-02) keep one store for each org. The store holds what the vendor APIs return, frozen at T. Only two kinds of readers read it: the mocks of the arm `tools`, and the converters into the ctxpipe mirror shapes. The raw pulls stay beside it, and only the freeze step and the task miner read them. Thus a leak after T can come only from the freeze step, and `store_check.py` checks its output.
 
 ### The layout
 
@@ -182,7 +183,7 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | Path | What it holds |
 | --- | --- |
 | `raw/` | The pulls from the origin system, in its own shape, as they are now. Only the freeze step and the miner read it. |
-| `store/manifest.json` | `org`, `about`, `snapshotT`, `sites` (the web bases of `github`, `jira`, `confluence` and `mail` that the bodies use), `jira.projects`, `jira.epicLinkField`, `jira.epicNameField`, `confluence.spaces`, `mail.lists` and `counts`. |
+| `store/manifest.json` | `org`, `about`, `snapshotT`, `sites` (the web bases of `github`, `jira`, `confluence` and `mail` that the bodies use), `jira.projects`, `confluence.spaces`, `mail.lists` and `counts`. |
 | `store/repos.json` | `[{fullName, url, commit, defaultBranch}]`: the last commit at or before T. |
 | `store/github/<owner>/<repo>/<number>.json` | One issue or pull request: `{issue, pull, comments, reviews, review_comments, files, ctxpipe: {closedBy}}`, as GitHub REST returns each part. `pull` is null for an issue. |
 | `store/jira/fields.json`, `store/jira/projects/<KEY>.json` | `GET /rest/api/2/field` and `GET /rest/api/2/project/<KEY>`. |
@@ -199,7 +200,7 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | GitHub `issue` | `id`, `number`, `title`, `body`, `state`, `state_reason`, `user {login, type}`, `labels [{name}]`, `assignees [{login}]`, `created_at`, `updated_at`, `closed_at`, `html_url`, and `pull_request {html_url}` on a pull request |
 | GitHub `pull` | `id`, `number`, `state`, `merged`, `merged_at`, `draft`, `base {ref, sha}`, `head {ref, sha}`, `requested_reviewers`, `html_url` |
 | GitHub comment, review, review comment, file | `id`, `user`, `body`, `created_at`; review `state`, `submitted_at`; review comment `pull_request_review_id`, `in_reply_to_id`, `path`, `line`, `original_line`; file `filename`, `status`, `previous_filename`, `additions`, `deletions` |
-| Jira `fields` | `summary`, `description` (wiki markup), `issuetype`, `status {name, statusCategory}`, `resolution`, `priority`, `project`, `components`, `fixVersions`, `versions`, `labels`, `reporter`, `assignee`, `created`, `updated`, `resolutiondate`, `parent` (a sub-task), `subtasks`, `issuelinks`, `comment {comments}`, and the epic link field when `manifest.jira.epicLinkField` is set |
+| Jira `fields` | `summary`, `description` (wiki markup), `issuetype`, `status {name, statusCategory}`, `resolution`, `priority`, `project`, `components`, `fixVersions`, `versions`, `labels`, `reporter`, `assignee`, `created`, `updated`, `resolutiondate`, `parent` (a sub-task), `subtasks`, `issuelinks`, `comment {comments}`, and the fields `Epic Link` and `Epic Name` (a reader finds their ids by name in `jira/fields.json`) |
 | Confluence page | `id` (digits), `type`, `status`, `title` (unique in its space), `space {key, name}`, `version {number, when, by}`, `history {createdDate, createdBy}`, `ancestors [{id, title}]`, `body.storage.value`, `_links.webui` |
 | Pony Mail message | `id`, `message-id`, `in-reply-to`, `references`, `subject`, `from`, `epoch`, `body` |
 
@@ -224,13 +225,26 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | Store | Mirror | Path |
 | --- | --- | --- |
 | GitHub | GitHub issue and pull request mirrors, with the `sources` stamp of the repository. Open pull requests are left out, as in the product mirror. | `github/issues/…`, `github/pulls/…` |
-| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task or an epic child gets its `parent`. An outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
+| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task, an epic child (`Epic Link`) or an epic under an epic (the inward side of a `Hierarchy` link) gets its `parent`. Each other outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
 | Confluence | The Confluence mirror. | `confluence/<SPACE>/…` |
 | Mail | The Slack mirror: one channel for each list, one thread for each mail thread. The subject starts the first message, and the quoted text of a reply is left out. | `slack/channels/<name>--<id>/threads/…` |
 
 The converters rewrite each link between sources into the form that the ctxpipe link resolver reads: a Jira browse URL to the Linear issue URL, a Confluence page URL (by id, title or path) to a `pageId` URL, and a list thread URL to the Slack permalink of the thread. A link to an item that is not in the store stays as it is.
 
 The mocks of the arm `tools` read the store directly, so the baseline gets the vendor forms and the open pull requests.
+
+`--refs FILE` also writes the context path of each record, keyed by its store ref: `jira:<KEY>`, `confluence:<pageId>`, `github:<owner>/<repo>#<number>`, and `mail:<list>/<id>` (each message of a thread gives the path of the thread file). The miners of both orgs write the gold as context paths through this map. Thus a gold written as a store ref and a gold written as a path name the same record. An open pull request has no path, because the mirror leaves it out.
+
+### The mappings of a translated org (spec v2)
+
+A translated org (GitLab) writes its records in the shapes above. The readers (the mocks, the converters and `store_check.py`) need no code for each org:
+
+1. **Epics.** An epic is an issue of the Jira project `EPIC` with the issue type `Epic`: `gitlab-org&25165` becomes `EPIC-25165`. A child issue holds the key of its epic in the field `Epic Link`, and the epic holds its name in the field `Epic Name`. Each Jira site has its own ids for these fields (Apache Jira: `customfield_12311120` and `customfield_12311121`; the GitLab store: `customfield_10100` and `customfield_10101`). Each reader finds the ids by the field name in `store/jira/fields.json`, so `fields.json` must list both fields. An epic under an epic is an issue link of the type `Hierarchy`, with `inward: "is child of"` and `outward: "is parent of"`: the child holds the parent as `inwardIssue`. The converter gives the child its Linear `parent`, and it makes no relation from a `Hierarchy` link.
+2. **Sub-tasks and scoped labels.** A sub-task has `parent {key}`. A scoped label becomes a Jira field: `group::x` a component, `type::x` the issue type, `priority::x` the priority, `workflow::x` the status. Each label also stays in `labels`.
+3. **Merge request reviews.** An approval is a GitHub review with the state `APPROVED`, and a request for changes one with `CHANGES_REQUESTED`. A diff thread is a `COMMENTED` review with its review comments: each reply has `in_reply_to_id`, the `id` of the first comment of its thread. The GitHub mock serves the thread of each reply (REST `in_reply_to_id`, GraphQL `reviewThreads`).
+4. **A merge request that names an issue.** The issue gets a Jira remote link to the URL of the GitHub pull request, as the GitHub development panel of Jira shows it. The converter writes it as a GitHub reference of the Linear issue (its front matter), as the product Linear mirror does. The knowledge plane makes link edges from the body of a file only. Thus the edge between the two comes from the text of the pull request, which names the issue: the translation rewrites `#123` of an issue to its Jira key, and the converter rewrites the key to the Linear form.
+5. **Nested repository paths** become one name: `gitlab-org/charts/gitlab` becomes `gitlab-org/charts-gitlab`, in `repos.json`, in the store paths and in each rewritten link.
+6. **Extra fields.** A reader ignores a field that it does not know, for example `ctxpipe.source` of a Confluence page and `gitlab` of `repos.json`.
 
 ### The store twin
 

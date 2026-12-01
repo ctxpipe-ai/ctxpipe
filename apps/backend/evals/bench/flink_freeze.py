@@ -509,7 +509,7 @@ class Freeze:
             "snapshotT": self.t_text,
             "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sites": SITES,
-            "jira": {"projects": ["FLINK"], "epicLinkField": EPIC_LINK, "epicNameField": EPIC_NAME},
+            "jira": {"projects": ["FLINK"]},
             "confluence": {"spaces": ["FLINK"]},
             "mail": {"lists": ["dev@flink.apache.org"]},
             "counts": counts,

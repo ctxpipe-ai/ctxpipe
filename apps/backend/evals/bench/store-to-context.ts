@@ -47,7 +47,11 @@ import { jiraToMarkdown } from "./jira-markup.js"
  * reads: a Linear URL for a Jira issue, a Confluence `pageId` URL, and a
  * Slack permalink for a mail thread. The store keeps the vendor forms.
  *
- *   bun evals/bench/store-to-context.ts --store DIR --out DIR
+ * `--refs FILE` also writes the context path of each store record, keyed
+ * by its store ref (`jira:KEY`, `confluence:PAGEID`, `github:OWNER/REPO#N`,
+ * `mail:LIST/MID`): the gold of a task names records by these paths.
+ *
+ *   bun evals/bench/store-to-context.ts --store DIR --out DIR [--refs FILE]
  */
 
 // The store shapes (README.md, "The required fields"): only the fields
@@ -58,7 +62,6 @@ type Manifest = {
   about: string
   snapshotT: string
   sites: { github?: string; jira?: string; confluence?: string; mail?: string }
-  jira?: { epicLinkField?: string | null }
 }
 type RepoPin = { fullName: string; url: string; commit: string }
 type StoreUser = { login: string; type: "User" | "Bot" } | null
@@ -178,10 +181,16 @@ type PonyMessage = {
 type ThreadNode = { tid: string; children?: ThreadNode[] }
 
 const { values } = parseArgs({
-  options: { store: { type: "string" }, out: { type: "string" } },
+  options: {
+    store: { type: "string" },
+    out: { type: "string" },
+    refs: { type: "string" },
+  },
 })
 if (!values.store || !values.out) {
-  process.stderr.write("Usage: store-to-context.ts --store DIR --out DIR\n")
+  process.stderr.write(
+    "Usage: store-to-context.ts --store DIR --out DIR [--refs FILE]\n",
+  )
   process.exit(2)
 }
 const store: string = values.store
@@ -200,6 +209,8 @@ const counts: Record<string, number> = {}
 const count = (name: string) => {
   counts[name] = (counts[name] ?? 0) + 1
 }
+/** The store ref of each converted record → its path in the context repo. */
+const refs: Record<string, string> = {}
 
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
@@ -441,7 +452,11 @@ for (const owner of list(join(store, "github")))
         })
         count("github: issues")
       }
-      files.push(...stampMirrorFiles([file], source, []))
+      const [stamped] = stampMirrorFiles([file], source, [])
+      if (!stamped)
+        throw new Error(`no mirror file for ${repository}#${issue.number}`)
+      files.push(stamped)
+      refs[`github:${repository}#${issue.number}`] = stamped.path
     }
   }
 
@@ -458,7 +473,19 @@ const CANCELED = new Set([
   "Abandoned",
   "Not A Bug",
 ])
-const epicField = manifest.jira?.epicLinkField ?? null
+// The epic fields have an id of their own in each Jira site: the store spec
+// (v2) names them by name in jira/fields.json.
+const fieldIds = new Map(
+  (existsSync(join(store, "jira", "fields.json"))
+    ? readJson<Array<{ id: string; name: string }>>(
+        join(store, "jira", "fields.json"),
+      )
+    : []
+  ).map((field) => [field.name, field.id]),
+)
+const epicField = fieldIds.get("Epic Link") ?? null
+/** An epic under an epic: the inward side of a `Hierarchy` link ("is child of"). */
+const HIERARCHY = "Hierarchy"
 const relationType = (name: string) =>
   /block/i.test(name)
     ? "blocks"
@@ -477,7 +504,13 @@ for (const issue of jiraIssues) {
   const assignee = person(fields.assignee)
   const creator = person(fields.reporter ?? fields.creator)
   const epic = epicField ? fields[epicField] : null
-  const parent = fields.parent?.key ?? (typeof epic === "string" ? epic : null)
+  const parent =
+    fields.parent?.key ??
+    (typeof epic === "string" ? epic : null) ??
+    fields.issuelinks.find(
+      (link) => link.type?.name === HIERARCHY && link.inwardIssue,
+    )?.inwardIssue?.key ??
+    null
   const labels = [
     ...fields.labels,
     ...(fields.issuetype ? [`Type: ${fields.issuetype.name}`] : []),
@@ -505,7 +538,7 @@ for (const issue of jiraIssues) {
     // A Linear relation belongs to one side, as a Jira outward link: the
     // other issue holds the inward side.
     relations: fields.issuelinks.flatMap((link) =>
-      link.outwardIssue
+      link.outwardIssue && link.type?.name !== HIERARCHY
         ? [
             {
               type: relationType(link.type?.name ?? ""),
@@ -545,10 +578,9 @@ for (const issue of jiraIssues) {
     ),
   }
   const file = renderLinearIssue(mirror, [], { preserveSourceUrls: true })
-  files.push({
-    path: file.path.replace(/^linear\//, `linear/teams/${team}/`),
-    content: file.content,
-  })
+  const path = file.path.replace(/^linear\//, `linear/teams/${team}/`)
+  files.push({ path, content: file.content })
+  refs[`jira:${key}`] = path
   count("jira: issues")
 }
 
@@ -576,17 +608,17 @@ for (const page of pages) {
     (_m, open: string, url: string, close: string) =>
       `${open}${rewrite(url.replaceAll("&amp;", "&")).replaceAll("&", "&amp;")}${close}`,
   )
-  files.push(
-    toConfluenceMarkdownFile({
-      spaceKey: page.space.key,
-      pageId: page.id,
-      title: page.title,
-      bodyStorage: body,
-      pages: tree,
-      selectedIds: pageIds,
-      pathRootSkipPageIds: homepages,
-    }),
-  )
+  const file = toConfluenceMarkdownFile({
+    spaceKey: page.space.key,
+    pageId: page.id,
+    title: page.title,
+    bodyStorage: body,
+    pages: tree,
+    selectedIds: pageIds,
+    pathRootSkipPageIds: homepages,
+  })
+  files.push(file)
+  refs[`confluence:${page.id}`] = file.path
   count("confluence: pages")
 }
 
@@ -631,19 +663,20 @@ for (const listName of mailLists) {
       .flatMap((mid) => mails.get(mid) ?? [])
       .sort((a, b) => a.ts.localeCompare(b.ts))
     if (!root || messages.length === 0) continue
-    files.push(
-      toSlackThreadMarkdownFile({
-        ...channel,
-        threadTs: root.ts,
-        permalink: permalinkOf(thread.root),
-        messages: messages.map((mail) => ({
-          ts: mail.ts,
-          userId: hashId("U", senderName(mail.from).toLowerCase()),
-          userDisplay: senderName(mail.from),
-          text: `${mail.id === thread.root ? `*${slackText(mail.subject)}*\n\n` : ""}${slackText(rewrite(mail.body))}`,
-        })),
-      }),
-    )
+    const file = toSlackThreadMarkdownFile({
+      ...channel,
+      threadTs: root.ts,
+      permalink: permalinkOf(thread.root),
+      messages: messages.map((mail) => ({
+        ts: mail.ts,
+        userId: hashId("U", senderName(mail.from).toLowerCase()),
+        userDisplay: senderName(mail.from),
+        text: `${mail.id === thread.root ? `*${slackText(mail.subject)}*\n\n` : ""}${slackText(rewrite(mail.body))}`,
+      })),
+    })
+    files.push(file)
+    // Each message of a thread is a ref of the thread file.
+    for (const mid of thread.mids) refs[`mail:${listName}/${mid}`] = file.path
     count("mail: threads")
   }
 }
@@ -690,4 +723,6 @@ for (const file of files) {
   mkdirSync(dirname(target), { recursive: true })
   writeFileSync(target, file.content)
 }
+if (values.refs)
+  writeFileSync(values.refs, `${JSON.stringify(refs, null, 1)}\n`)
 process.stdout.write(`${JSON.stringify({ files: files.length, counts })}\n`)
