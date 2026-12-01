@@ -31,25 +31,21 @@ import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
-  runInCheckoutSandbox,
   type SandboxJob,
+  type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
-  runScipIndexer,
+  runScipIndexer as runScipIndexerIn,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
   slotCpuShare,
 } from "./scipIndexers.js"
 
-// The default sandbox takes the volume lock of the data volume and needs
-// root: the indexers of these tests run directly.
-vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  runInCheckoutSandbox: vi.fn(
-    (await import("../../test/directSandbox.js")).runDirect,
-  ),
-}))
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
+  runScipIndexerIn({ sandbox: runDirect, ...input })
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the checkouts, job
 // folders and caches of these tests are in a temp root.
@@ -1873,7 +1869,7 @@ describe("runScipIndexer", () => {
     const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
     await mkdir(checkoutPath, { recursive: true })
     let job: SandboxJob | undefined
-    vi.mocked(runInCheckoutSandbox).mockImplementationOnce(async (given) => {
+    const sandbox: SandboxRunner = async (given) => {
       job = given
       writeFileSync(resolve(given.cwd, given.argv.at(-1) as string), "index")
       return {
@@ -1883,7 +1879,7 @@ describe("runScipIndexer", () => {
         overMemoryLimit: false,
         peakRssMb: 1,
       }
-    })
+    }
 
     await runScipIndexer({
       orgId,
@@ -1891,6 +1887,7 @@ describe("runScipIndexer", () => {
       indexerId: "debian",
       checkoutPath,
       shardPath,
+      sandbox,
     })
 
     const jobDir = dirname(job?.sockets as string)
@@ -1926,7 +1923,7 @@ describe("runScipIndexer", () => {
       "svc/main.go": "package main\n",
     })
     const jobs: SandboxJob[] = []
-    vi.mocked(runInCheckoutSandbox).mockImplementation(async (given) => {
+    const sandbox: SandboxRunner = async (given) => {
       jobs.push(given)
       writeFileSync(
         resolve(given.cwd, outputOf(given.argv)),
@@ -1939,19 +1936,15 @@ describe("runScipIndexer", () => {
         overMemoryLimit: false,
         peakRssMb: 1,
       }
-    })
-    try {
-      await runScipIndexer({
-        orgId,
-        repoId,
-        indexerId: "go",
-        checkoutPath,
-        shardPath: `${dirname(checkoutPath)}/main.go.scip`,
-      })
-    } finally {
-      vi.mocked(runInCheckoutSandbox).mockReset()
-      vi.mocked(runInCheckoutSandbox).mockImplementation(runDirect)
     }
+    await runScipIndexer({
+      orgId,
+      repoId,
+      indexerId: "go",
+      checkoutPath,
+      shardPath: `${dirname(checkoutPath)}/main.go.scip`,
+      sandbox,
+    })
     expect(jobs.map((given) => [given.cwd, given.write[0]])).toEqual([
       [join(checkoutPath, "svc"), checkoutPath],
     ])

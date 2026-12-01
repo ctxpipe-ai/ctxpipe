@@ -15,6 +15,7 @@ import { Readable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { runDirect } from "../../test/directSandbox.js"
 import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
@@ -35,16 +36,9 @@ await vi.hoisted(async () => {
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 })
 
-// The default sandbox takes the volume lock of the data volume and needs
-// root: the search jobs of these tests run directly.
-vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  runInCheckoutSandbox: vi.fn(
-    (await import("../../test/directSandbox.js")).runDirect,
-  ),
-}))
-
-const repo = { orgId: "org_search", repoId: "repo_search" }
+// The search jobs of these tests run directly, not in the checkout sandbox,
+// which needs root in the codesearch image.
+const repo = { orgId: "org_search", repoId: "repo_search", sandbox: runDirect }
 
 /**
  * A new checkout path of `owner` in the repository cache (not made): the
@@ -176,7 +170,11 @@ describe("runStructuralSearch", () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "structural-search-")),
     )
-    const trap = { orgId: "org_argvtrap", repoId: "repo_argvtrap" }
+    const trap = {
+      orgId: "org_argvtrap",
+      repoId: "repo_argvtrap",
+      sandbox: runDirect,
+    }
     const checkoutPath = newCheckout(trap)
     await mkdir(join(checkoutPath, "src"), { recursive: true })
     await writeFile(join(checkoutPath, "src", "a.py"), "secret_call(1)\n")
