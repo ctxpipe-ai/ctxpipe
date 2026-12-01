@@ -22,6 +22,8 @@ export type Diff = {
   named: Counts
   namedByRole: { definition: Counts; reference: Counts }
   causes: { outcome: string; language: string; cause: string; count: number }[]
+  /** With `--ignore-project-package`: the project package of each side. */
+  projectPackages?: { reference: string; candidate: string }
 }
 
 /** One indexer run in the runner container. */
@@ -35,9 +37,11 @@ export type Run = {
 export type Version = {
   label: string
   run: Run
-  /** The diff that the bar uses. */
+  /** The diff that the bar uses, after the adjustments. */
   diff?: Diff
-  /** With a search root below the checkout: the diff with the module prefixes of scip-python. */
+  /** The adjustments of `diff`, each with its class and cause. */
+  adjustments?: string[]
+  /** With adjustments: the diff without them. */
   rawDiff?: Diff
 }
 
@@ -85,6 +89,9 @@ export function parseDiff(text: string): Diff {
     throw new Error(
       "scip_diff output: no header or no fallback locals; run it with --fallback-locals",
     )
+  const packages = /^project packages: reference (.*), candidate (.*)$/.exec(
+    find("project packages:") ?? "",
+  )
   const causes: Diff["causes"] = []
   const start = lines.findIndex((l) => l.startsWith("causes "))
   for (const line of lines.slice(start + 1)) {
@@ -120,6 +127,12 @@ export function parseDiff(text: string): Diff {
         : empty,
     },
     causes,
+    ...(packages && {
+      projectPackages: {
+        reference: packages[1] ?? "",
+        candidate: packages[2] ?? "",
+      },
+    }),
   }
 }
 
@@ -268,7 +281,7 @@ export function renderReport(input: ReportInput): string {
     "",
     "## Accuracy and memory",
     "",
-    'Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has. The project package of each side is `. .` (`scip_diff --ignore-project-package`), because the two indexers can read another project name or version, difference class 5. When the run config has a search root below the checkout (for example `<checkout>/src`), scip-python names a module below it by its path (`src.pkg.mod`) and pyrefly by its import name (`pkg.mod`), difference class 7. For such a repository, the pyrefly row compares without those prefixes of scip-python (`scip_diff --strip-module-prefix`), and the bar uses it. The row "raw" keeps the prefixes.',
+    'Each share is against scip-python, as a share of the occurrences of scip-python. **Named** leaves out the fallback locals of scip-python (a `local N` with no definition in its document). The definition and reference columns are named same shares. Extra is a count of occurrences that only pyrefly has. A repository with a row "raw" has adjustments (see Adjustments): the bar uses the row above it.',
     "",
     "| Repository | Indexer | Exit | Documents | Wall s | Peak RSS MiB | Same, all | Same, named | Different, named | Missing, named | Extra, named | Definitions | References |",
     "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
@@ -311,6 +324,25 @@ export function renderReport(input: ReportInput): string {
           result.candidate.rawDiff,
         ),
       )
+  }
+  const adjusted = results.filter(({ candidate }) => candidate.adjustments)
+  if (adjusted.length > 0) {
+    out.push(
+      "",
+      "## Adjustments",
+      "",
+      'For these repositories, the row of the bar compares after the adjustments below. The row "raw" in the table compares without them.',
+      "",
+      "| Repository | Adjustment | Named same, raw | Named same, adjusted |",
+      "| --- | --- | ---: | ---: |",
+    )
+    for (const { name, candidate } of adjusted) {
+      const raw = candidate.rawDiff?.named
+      const bar = candidate.diff?.named
+      out.push(
+        `| ${name} | ${(candidate.adjustments ?? []).join("<br>")} | ${raw ? percent(share(raw.same, raw)) : "—"} | ${bar ? percent(share(bar.same, bar)) : "—"} |`,
+      )
+    }
   }
   if (!firstSwitch) {
     out.push(

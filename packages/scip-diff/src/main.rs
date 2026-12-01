@@ -360,10 +360,12 @@ fn main() -> Result<()> {
         }
     }
     let mut candidate = load(&read_index(&args[1])?, characters)?;
-    if options.ignore_project_package {
-        ignore_project_package(&mut reference);
-        ignore_project_package(&mut candidate);
-    }
+    let project_packages = options.ignore_project_package.then(|| {
+        (
+            ignore_project_package(&mut reference),
+            ignore_project_package(&mut candidate),
+        )
+    });
     let Comparison {
         all: counts,
         by_role,
@@ -388,6 +390,20 @@ fn main() -> Result<()> {
         percent(counts.missing, reference_total),
         counts.extra
     );
+    if let Some((a, b)) = &project_packages {
+        let list = |packages: &BTreeSet<String>| {
+            packages
+                .iter()
+                .map(|p| p.trim_end())
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        println!(
+            "project packages: reference {}, candidate {}",
+            list(a),
+            list(b)
+        );
+    }
     for (role, c) in &by_role {
         println!(
             "  {}: same {}, different {}, missing {}, extra {}",
@@ -528,8 +544,9 @@ fn strip_module_prefix(symbol: &str, prefix: &str) -> String {
 }
 
 /// Writes `. .` as the name and the version of the project package: the
-/// package of each global symbol that the index defines.
-fn ignore_project_package(loaded: &mut Loaded) {
+/// package of each global symbol that the index defines. Returns those
+/// packages.
+fn ignore_project_package(loaded: &mut Loaded) -> BTreeSet<String> {
     let package = |symbol: &str| -> Option<String> {
         let parts: Vec<&str> = symbol.splitn(5, ' ').collect();
         (parts.len() == 5 && !symbol.starts_with("local"))
@@ -553,6 +570,7 @@ fn ignore_project_package(loaded: &mut Loaded) {
             })
             .collect();
     }
+    projects
 }
 
 /// The language class of a document.
@@ -880,7 +898,12 @@ mod tests {
         let mut a = load(&reference, None).unwrap();
         let mut b = load(&candidate, None).unwrap();
         assert_eq!(compare(&a, &b).all.same, 0);
-        ignore_project_package(&mut a);
+        assert_eq!(
+            ignore_project_package(&mut a)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["scip-python python . . "]
+        );
         ignore_project_package(&mut b);
         let comparison = compare(&a, &b);
         // The project symbols match; the standard library keeps its version.

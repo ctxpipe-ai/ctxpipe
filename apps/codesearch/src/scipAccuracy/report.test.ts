@@ -14,6 +14,7 @@ import {
 // python` output: zulip, scip-python 0.6.8 against pyrefly 1.5.0.
 const zulipDiff = `reference: 2017 documents, 601770 occurrences; candidate: 2017 documents, 574141 occurrences
 same 508573 (84.51%), different 62206 (10.34%), missing 30991 (5.15%), extra 3362
+project packages: reference scip-python python . ., candidate scip-python python zulip-server 0.1.0
   reference: same 414205, different 60454, missing 30990, extra 3058
   definition: same 94368, different 1752, missing 1, extra 304
 fallback locals: reference 75991, candidate 34252
@@ -77,6 +78,10 @@ describe("parseDiff", () => {
     })
     expect(diff.allByRole.definition.same).toBe(94368)
     expect(diff.fallbackLocals).toEqual({ reference: 75991, candidate: 34252 })
+    expect(diff.projectPackages).toEqual({
+      reference: "scip-python python . .",
+      candidate: "scip-python python zulip-server 0.1.0",
+    })
     expect(diff.named.same).toBe(508330)
     expect(diff.namedByRole.reference.missing).toBe(2142)
     expect(share(diff.named.same, diff.named).toFixed(2)).toBe("96.68")
@@ -221,6 +226,7 @@ describe("renderReport", () => {
             label: "pyrefly 1.5.0",
             run: run(),
             diff: diffWith(97),
+            adjustments: ["class 7: the prefix `src.` is removed"],
             rawDiff: diffWith(42),
           },
         }),
@@ -232,6 +238,9 @@ describe("renderReport", () => {
       .filter((line) => line.startsWith("| zulip | pyrefly 1.5.0"))
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain("| 97.00% |")
+    expect(text).toContain(
+      "| zulip | class 7: the prefix `src.` is removed | 42.00% | 97.00% |",
+    )
     expect(rows[1]).toMatch(
       /^\| zulip \| pyrefly 1\.5\.0, raw \|.*\| 42\.00% \|/,
     )

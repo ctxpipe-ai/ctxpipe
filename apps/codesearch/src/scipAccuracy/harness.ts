@@ -429,23 +429,14 @@ async function main() {
         result.indexBytes === 0
       )
         return { label: pin.label, run: result, shard }
-      // scip-python takes the Git commit as the version when
-      // `pyproject.toml` has none, and it reads no name from a file that its
-      // TOML parser refuses: difference class 5. Both sides compare with the
-      // project package as `. .`.
-      const raw = diff(
-        diffBinary,
-        reference.shard,
-        shard,
-        checkout,
-        join(outDir, "diff.txt"),
-        ["--ignore-project-package"],
-      )
-      // Each search root of the run config inside the checkout (for example
-      // `<checkout>/src`): pyrefly names a module below it by its import
-      // name (`pkg.mod`), and scip-python by its path from the checkout
-      // (`src.pkg.mod`), difference class 7. The bar uses the share without
-      // those prefixes; the report shows both.
+      // The adjustments of ADR-078 decision 7. The two indexers can read
+      // another project name or version (class 5): scip-python takes the
+      // Git commit when `pyproject.toml` gives no version, and it reads no
+      // name from a file that its TOML parser refuses. Each search root of
+      // the run config below the checkout (for example `<checkout>/src`)
+      // gives a module prefix (class 7): pyrefly names a module below it by
+      // its import name (`pkg.mod`), scip-python by its path from the
+      // checkout (`src.pkg.mod`).
       const searchPath = /^search-path = (.*)$/m.exec(
         readFileSync(join(outDir, "pyrefly.toml"), "utf8"),
       )?.[1]
@@ -453,23 +444,44 @@ async function main() {
       const prefixes = (JSON.parse(searchPath ?? "[]") as string[])
         .filter((path) => path.startsWith(`${real}/`))
         .map((path) => `${relative(real, path).split(sep).join(".")}.`)
-      if (prefixes.length === 0)
-        return { label: pin.label, run: result, diff: raw, shard }
-      const stripped = diff(
+      const adjusted = diff(
         diffBinary,
         reference.shard,
         shard,
         checkout,
-        join(outDir, "diff-without-root-prefixes.txt"),
+        join(outDir, "diff.txt"),
         [
           "--ignore-project-package",
           ...prefixes.flatMap((prefix) => ["--strip-module-prefix", prefix]),
         ],
       )
+      const packages = adjusted.projectPackages
+      const adjustments = [
+        ...(packages && packages.reference !== packages.candidate
+          ? [
+              `class 5, project package: scip-python \`${packages.reference}\`, pyrefly \`${packages.candidate}\`; both compare as \`. .\``,
+            ]
+          : []),
+        ...(prefixes.length > 0
+          ? [
+              `class 7, search roots below the checkout: the scip-python module prefixes ${prefixes.map((p) => `\`${p}\``).join(", ")} are removed`,
+            ]
+          : []),
+      ]
+      if (adjustments.length === 0)
+        return { label: pin.label, run: result, diff: adjusted, shard }
+      const raw = diff(
+        diffBinary,
+        reference.shard,
+        shard,
+        checkout,
+        join(outDir, "diff-raw.txt"),
+      )
       return {
         label: pin.label,
         run: result,
-        diff: stripped,
+        diff: adjusted,
+        adjustments,
         rawDiff: raw,
         shard,
       }
