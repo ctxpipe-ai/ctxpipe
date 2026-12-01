@@ -182,6 +182,7 @@ class Puller:
 
     def work_item(self, node):
         path = node["namespace"]["fullPath"]
+        paged = False
         for widget in node["widgets"]:
             if widget["type"] == "NOTES" and "discussions" in widget:
 
@@ -192,17 +193,18 @@ class Puller:
                 discussions = widget["discussions"]
                 paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
                 self.complete_discussions(discussions, more)
-                if paged:
-                    # A later page can come from a later run than the listing (or another
-                    # listing of the item), after the item became confidential: read the
-                    # flag again after the last page, not from the cache.
-                    # An anonymous reader gets no item (null) when it is confidential.
-                    again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
-                    node["confidential"] = node["confidential"] or not again or again["confidential"]
         for field, (widget_type, fields) in RELATION_FIELDS.items():
             widget = next((w for w in node["widgets"] if field in w), None)
             if widget and len(widget[field]["nodes"]) >= 100:
+                paged = True
                 widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field)
+        if paged:
+            # A later page can come from a later run than the listing (or another
+            # listing of the item), after the item became confidential: read the
+            # flag again after the last page, not from the cache. An anonymous
+            # reader gets no item (null) when it is confidential.
+            again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
+            node["confidential"] = node["confidential"] or not again or again["confidential"]
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
 
@@ -544,21 +546,17 @@ def relations_at(frozen, home, in_group_text, after):
     hierarchy = widget_of(frozen, "HIERARCHY")
     linked = widget_of(frozen, "LINKED_ITEMS")
 
-    def key_of(url):
-        found = refs(url, home, in_group_text)
+    def key_of(text):
+        found = refs(text, home, in_group_text)
         return found[0][1] if found else None
 
     def url_of(key):
         kind, path, number = key
         return f"https://gitlab.com/groups/{path}/-/epics/{number}" if kind == "epic" else f"https://gitlab.com/{path}/-/work_items/{number}"
 
-    def named(note):
-        found = refs(note["body"], home, in_group_text)
-        return found[0][1] if found else None
-
     for note in reversed(after):
         action = note["systemNoteMetadata"]["action"]
-        key = named(note)
+        key = key_of(note["body"])
         if key is None or action not in ("relate_to_parent", "unrelate_from_parent", "relate_to_child", "unrelate_from_child", "relate", "unrelate"):
             continue
         type_name = "Epic" if (" epic" in note["body"] or key[0] == "epic") else ("Task" if " task" in note["body"] else "Issue")

@@ -39,7 +39,6 @@ BOILERPLATE = re.compile(r"merge_requests|issue-triage|community-contributors|te
 class Twin:
     def __init__(self, scope, base):
         self.base = Path(base)
-        self.scope = scope
         self.T = scope["T"]
         self.end = scope["until"]
         self.projects = {p["path"]: p for p in scope["projects"]}
