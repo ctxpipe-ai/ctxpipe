@@ -94,7 +94,8 @@ each choice of agents.
   each command in the instructions and the skills then run
   `bash <path> memory …`. The advice of `memory doctor` names the script too.
   The path goes into `.ctxpipe/config.json`, so a later `memory init` keeps
-  it.
+  it. The capture script applies only to the files in the repository. The
+  files in your home directory (`--scope user`) still run `npx -y ctxpipe`.
 - **Your own capture hook.** If a host already has a capture hook that runs the
   CLI in a different way, `memory init` keeps the hooks of that host as they
   are.
