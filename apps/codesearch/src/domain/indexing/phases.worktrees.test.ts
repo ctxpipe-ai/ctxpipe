@@ -1,6 +1,7 @@
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   stat,
@@ -10,7 +11,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import type { Db } from "../../db/client.js"
 import {
@@ -174,6 +183,41 @@ describe("checkouts as worktrees of one shared clone", () => {
     // Another key can have a git command that runs now: its lock stays.
     expect((await stat(lockB)).isFile()).toBe(true)
     await rm(lockB, { force: true })
+  })
+
+  it("runs no git hook of the shared clone", async () => {
+    const a = context("repo_hooks", rev(shas[5] as string))
+    await phaseCloneCheckout(a, { targetHash: shas[5] })
+    const shared = repoSharedClonePath(ORG, "repo_hooks")
+    const markers = await mkdtemp(join(tmpdir(), "hook-markers-"))
+    onTestFinished(() => rm(markers, { recursive: true, force: true }))
+    for (const hook of [
+      "post-checkout",
+      "post-index-change",
+      "reference-transaction",
+      "pre-auto-gc",
+      "post-merge",
+    ]) {
+      const path = join(shared, "hooks", hook)
+      await mkdir(join(shared, "hooks"), { recursive: true })
+      await writeFile(path, `#!/bin/sh\ntouch "${markers}/${hook}"\n`, {
+        mode: 0o755,
+      })
+    }
+
+    // A new key adds a worktree; a diff deepens the clone and runs
+    // merge-base; an old key checks out another commit.
+    const b = context("repo_hooks", rev(shas[4] as string))
+    await phaseCloneCheckout(b, { targetHash: shas[4] })
+    const moved = await phaseCloneCheckout(a, {
+      targetHash: shas[5],
+      fromHash: shas[1],
+    })
+    expect(moved.ingestMode).toBe("partial")
+    await phaseCloneCheckout(a, { targetHash: shas[3] })
+    expect(await git(["rev-parse", "HEAD"], a.clonePath)).toBe(shas[3])
+    expect(await git(["rev-parse", "HEAD"], b.clonePath)).toBe(shas[4])
+    expect(await readdir(markers)).toEqual([])
   })
 
   it("removes the worktree and its registration when a key is deleted", async () => {

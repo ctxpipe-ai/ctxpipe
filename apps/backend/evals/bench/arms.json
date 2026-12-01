@@ -24,23 +24,144 @@
       "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
-      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68"
+      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+      "taskset": {
+        "org": "Zulip",
+        "product": "zulip",
+        "sources": "repositories, issues, pull requests and chat",
+        "records": "chat topic, issue, pull request, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?chat/zulip/(\\d+)/(\\d+)\\.md",
+            "https://chat.zulip.org/#narrow/channel/$1/near/$2"
+          ],
+          ["https?://zulip-snapshot\\b", "https://chat.zulip.org"]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|chat\\.zulip\\.org",
+        "rulePages": [
+          "docs/contributing/asking-great-questions.md",
+          "docs/contributing/code-reviewing.md",
+          "docs/contributing/code-style.md",
+          "docs/contributing/commit-discipline.md",
+          "docs/contributing/continuing-unfinished-work.md",
+          "docs/contributing/contributing.md",
+          "docs/contributing/design-discussions.md",
+          "docs/contributing/how-we-communicate.md",
+          "docs/contributing/presenting-visual-changes.md",
+          "docs/contributing/reporting-bugs.md",
+          "docs/contributing/review-process.md",
+          "docs/contributing/reviewable-prs.md",
+          "docs/contributing/suggesting-features.md"
+        ],
+        "holdoutMoves": [
+          "zulip-t1-zulip-39905",
+          "zulip-t1-zulip-40327",
+          "zulip-t1-zulip-40519",
+          "zulip-t11-docker-zulip-708",
+          "zulip-t11-docker-zulip-721",
+          "zulip-t11-docker-zulip-724",
+          "zulip-t3-zulip-40573",
+          "zulip-t3-zulip-40822",
+          "zulip-t4-chat-6-2555075",
+          "zulip-t1-zulip-40509",
+          "zulip-t1-zulip-40735",
+          "zulip-t11-zulip-flutter-2497"
+        ]
+      }
     },
     "flink-v1": {
       "about": "the Apache Flink open-source project (a stream processing framework)",
       "plan": "../knowledge/fixtures/orgbench-flink-v1.plan.json",
       "context": {
         "repo": "ctxpipe-ai/orgbench-flink-context",
-        "sha": "40e140128d3c710f8986c17aa0edff29c1b8c0fc",
+        "sha": "5aaf0d86d81d6350e25b98e11bc4ef0516bb57e5",
         "paths": ["github", "linear", "confluence", "slack"]
       },
       "store": "~/.cache/ctxpipe-bench/flink/store",
       "ctxOrg": "orgbench-flink",
       "ctxWorkspace": "flink",
-      "workspaceSha": "40e140128d3c710f8986c17aa0edff29c1b8c0fc",
+      "codesearchPort": 7690,
+      "workspaceSha": "5aaf0d86d81d6350e25b98e11bc4ef0516bb57e5",
       "where": {
         "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
         "ctx": "{checkout} The pull requests, the issues (in the Linear shape), the wiki pages, the mailing list threads (in the Slack shape) and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "Apache Flink",
+        "product": "flink",
+        "sources": "repositories, GitHub issues and pull requests, Jira issues, wiki pages and mailing list threads",
+        "records": "Jira issue, wiki page, mail thread, pull request, GitHub issue, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "https://issues.apache.org/jira/browse/FLINK-$1"
+          ],
+          [
+            "(?:[\\w./-]*/)?confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=$1"
+          ],
+          [
+            "https?://atlassian-snapshot/jira\\b",
+            "https://issues.apache.org/jira"
+          ],
+          [
+            "https?://atlassian-snapshot/confluence\\b",
+            "https://cwiki.apache.org/confluence"
+          ],
+          ["https?://lists-snapshot\\b", "https://lists.apache.org"],
+          [
+            "https?://linear\\.app/[\\w-]+/issue/(FLINK-\\d+)(?:/[\\w-]*)?",
+            "https://issues.apache.org/jira/browse/$1"
+          ]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|(?:issues|cwiki|lists)\\.apache\\.org|\\b(?:FLINK-|FLIP[- ]?)\\d+",
+        "citations": [
+          ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+          [
+            "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "jira:FLINK-$1"
+          ],
+          ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+          [
+            "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+            "wiki-title:$1"
+          ],
+          [
+            "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "wiki:$1"
+          ],
+          [
+            "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
+            "mail:$1"
+          ],
+          [
+            "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+            "mail-ts:$1$2"
+          ],
+          ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+        ],
+        "tools": [
+          "jira_search",
+          "jira_get_issue",
+          "jira_get_project_issues",
+          "jira_get_all_projects",
+          "jira_get_project_versions",
+          "jira_get_project_components",
+          "jira_get_link_types",
+          "jira_search_fields",
+          "jira_get_user_profile",
+          "jira_get_issue_dates",
+          "confluence_search",
+          "confluence_get_page",
+          "confluence_get_page_children",
+          "confluence_get_space_page_tree",
+          "confluence_get_labels"
+        ],
+        "publicLogins": true,
+        "refs": {
+          "file": "~/.cache/ctxpipe-bench/flink/refs.json",
+          "threadUrl": "https://lists.apache.org/thread/$1"
+        }
       }
     }
   },

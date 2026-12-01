@@ -24,7 +24,11 @@ import {
 } from "../../db/client.js"
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { type GitRemote, repositoryGitRemote } from "../../utils/git.js"
+import {
+  type GitRemote,
+  gitEnvWithoutHooks,
+  repositoryGitRemote,
+} from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
 import {
   assertScipIndex,
@@ -159,7 +163,7 @@ async function runCommand(
       : cmd,
     {
       cwd: options?.cwd,
-      env: options?.env,
+      env: gitEnvWithoutHooks(options?.env),
       stdout: "pipe",
       stderr: "pipe",
       // With a time limit, git and its helpers get their own process group,
@@ -228,6 +232,16 @@ async function runCommand(
   }
 }
 
+/** Starts git in `cwd` with hooks off, for a call that reads the exit code. */
+function spawnGit(args: string[], cwd: string) {
+  return Bun.spawn(["git", ...args], {
+    cwd,
+    env: gitEnvWithoutHooks(),
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+}
+
 async function runCommandOutput(
   cmd: string[],
   options?: {
@@ -237,7 +251,7 @@ async function runCommandOutput(
 ): Promise<string> {
   const subprocess = Bun.spawn(cmd, {
     cwd: options?.cwd,
-    env: options?.env,
+    env: gitEnvWithoutHooks(options?.env),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -363,12 +377,8 @@ async function ensureMergeBaseAvailable(
 ): Promise<void> {
   const maxIterations = 24
   for (let i = 0; i < maxIterations; i++) {
-    const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
-      cwd: clonePath,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const exitCode = await subprocess.exited
+    const exitCode = await spawnGit(["merge-base", fromSha, toSha], clonePath)
+      .exited
     if (exitCode === 0) return
     try {
       await runCommand(["git", "fetch", "origin", "--deepen", "256"], {
@@ -396,13 +406,9 @@ async function isAncestor(
   fromSha: string,
   toSha: string,
 ): Promise<boolean> {
-  const subprocess = Bun.spawn(
-    ["git", "merge-base", "--is-ancestor", fromSha, toSha],
-    {
-      cwd: clonePath,
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+  const subprocess = spawnGit(
+    ["merge-base", "--is-ancestor", fromSha, toSha],
+    clonePath,
   )
   const exitCode = await subprocess.exited
   if (exitCode === 0) return true
@@ -564,11 +570,7 @@ async function uploadShards(
 }
 
 async function readGitHead(clonePath: string): Promise<string | null> {
-  const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
-    cwd: clonePath,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
+  const subprocess = spawnGit(["rev-parse", "HEAD"], clonePath)
   const stdout = await new Response(subprocess.stdout).text()
   const exitCode = await subprocess.exited
   if (exitCode !== 0) return null

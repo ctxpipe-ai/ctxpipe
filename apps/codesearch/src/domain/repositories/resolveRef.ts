@@ -1,10 +1,10 @@
 import { log } from "../../observability/logger.js"
-import type { GitRemote } from "../../utils/git.js"
+import { type GitRemote, gitEnvWithoutHooks } from "../../utils/git.js"
 
 async function runCommand(cmd: string[], remote: GitRemote): Promise<string> {
   // A plain git remote has a time limit; Bun kills git after it.
   const subprocess = Bun.spawn(cmd, {
-    env: remote.env,
+    env: gitEnvWithoutHooks(remote.env),
     stdout: "pipe",
     stderr: "pipe",
     timeout: remote.limits?.timeoutMs,
