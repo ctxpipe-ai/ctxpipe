@@ -30,7 +30,7 @@ export function CheckboxGroup(props: CheckboxGroupProps) {
         "flex flex-col gap-pair font-sans",
       )}
     >
-      <Label>{props.label}</Label>
+      {props.label && <Label>{props.label}</Label>}
       {props.children}
       {props.description && <Description>{props.description}</Description>}
       <FieldError>{props.errorMessage}</FieldError>
