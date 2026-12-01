@@ -104,9 +104,11 @@ each choice of agents.
   When `memory init` writes or changes the Codex hooks, it shows this step at
   the end. Codex keeps each approval for one folder path, in
   `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`). So each clone
-  and each worktree of the repository needs its own approval: open Codex in
-  that folder, run `/hooks`, and trust the `UserPromptSubmit` and `Stop`
-  hooks. When a hook changes, approve it again.
+  and each worktree of the repository needs its own approval. When a hook
+  changes, approve it again. To approve the memory hook:
+  1. Open Codex in the folder of the clone or worktree.
+  2. Run `/hooks`.
+  3. Trust the `UserPromptSubmit` hook.
 - **VS Code** agent hooks are in preview.
 - **OpenCode** captures through a plugin that reads your prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
@@ -194,8 +196,8 @@ The installed `memory-search` skill describes the full procedure.
   or an environment variable on a machine can still change the setting.
 - `memory doctor` also tells you when the setup is older than the CLI. For each
   scope (repository or home directory) that has a host with the memory kit, it
-  runs the plan of `memory init`. When that plan would change a file, it warns
-  and names the one command that upgrades the setup, for example
+  runs the plan of `memory init`. When that plan changes a file, it warns and
+  names the command that upgrades the setup of that scope, for example
   `npx -y ctxpipe memory init --agents codex,claude --scope repo`. In a
   repository that is your home directory, it skips this check.
 - `memory init` lists only the changes that it makes. When the setup is
