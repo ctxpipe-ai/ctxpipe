@@ -59,7 +59,7 @@ export const HOST_MEMORY = {
     },
     committed(repoRoot) {
       const text = readText(join(repoRoot, ".claude", "settings.json"))
-      if (text === null) return undefined
+      if (text === null || text === "unread") return text ?? undefined
       try {
         const parsed: unknown = JSON.parse(text)
         if (!isObject(parsed)) return "unread"
@@ -78,11 +78,7 @@ export const HOST_MEMORY = {
     file: ".codex/config.toml",
     step: CODEX_STEP,
     offOperation: codexOffOperation,
-    committed(repoRoot) {
-      const config = readToml(join(repoRoot, ".codex", "config.toml"))
-      if (config === "unread") return "unread"
-      return config ? codexMemories(config) : undefined
-    },
+    committed: (repoRoot) => codexSetting(readCodexConfig(repoRoot)),
   },
 } as const satisfies Partial<Record<Client, HostMemory>>
 
@@ -133,31 +129,40 @@ export async function planHostMemory({
     // A manual step is not done yet: the plan lists it, and the summary does not claim it.
     summary: planned.map(({ host, operation }) =>
       operation?.type === "manual"
-        ? `${HOST_MEMORY[host].label} still on: change it by hand`
+        ? `${HOST_MEMORY[host].label} not changed: turn them off by hand`
         : `${HOST_MEMORY[host].label} off in this repo`,
     ),
   }
 }
 
-function readText(path: string): string | null {
+/** The text of a file: null when it is missing, "unread" when it is there but cannot be read. */
+function readText(path: string): string | null | "unread" {
   try {
     return readFileSync(path, "utf8")
-  } catch {
-    return null
+  } catch (error) {
+    return isObject(error) && error.code === "ENOENT" ? null : "unread"
   }
 }
 
-/** A parsed TOML config; null when the file is missing; "unread" when it is not valid TOML. */
-type TomlConfig = Record<string, unknown> | null | "unread"
+/** The Codex config of a repository: its text and parsed value, null when it is missing, "unread" when it cannot be read or parsed. */
+type CodexConfig =
+  | { text: string; config: Record<string, unknown> }
+  | null
+  | "unread"
 
-function readToml(path: string): TomlConfig {
-  const text = readText(path)
-  if (text === null) return null
+function readCodexConfig(repoRoot: string): CodexConfig {
+  const text = readText(join(repoRoot, ".codex", "config.toml"))
+  if (text === null || text === "unread") return text
   try {
-    return parse(text)
+    return { text, config: parse(text) }
   } catch {
     return "unread"
   }
+}
+
+function codexSetting(toml: CodexConfig): CommittedSetting {
+  if (toml === "unread") return "unread"
+  return toml ? codexMemories(toml.config) : undefined
 }
 
 /** The root `features.memories` of a parsed Codex config: "unread" when it is not a boolean. */
@@ -182,8 +187,12 @@ function codexMemories(
  */
 function codexOffOperation(cwd: string): Operation | null {
   const path = resolve(cwd, ".codex", "config.toml")
-  if (withCodexMemoriesOff(readText(path)) === null) {
-    if (HOST_MEMORY.codex.committed(cwd) === false) return null
+  const toml = readCodexConfig(cwd)
+  if (codexSetting(toml) === false) return null
+  if (
+    toml === "unread" ||
+    withCodexMemoriesOff(toml?.text ?? "", toml?.config ?? {}) === null
+  ) {
     return {
       type: "manual",
       description: `turn off Codex memories by hand: ${CODEX_STEP}`,
@@ -194,21 +203,23 @@ function codexOffOperation(cwd: string): Operation | null {
     type: "write-text",
     path,
     description: `turn off Codex memories at ${relativePath(path, cwd)}`,
-    content: (existing) => withCodexMemoriesOff(existing) ?? existing ?? "",
+    // The hooks step can change the file before this step: parse it again.
+    content: (existing) => {
+      const text = existing ?? ""
+      try {
+        return withCodexMemoriesOff(text, parse(text)) ?? text
+      } catch {
+        return text
+      }
+    },
   }
 }
 
 /** A Codex config text with `memories = false` in one of the two simple forms, or null for any other form. */
 function withCodexMemoriesOff(
-  existing: string | null | undefined,
+  text: string,
+  config: Record<string, unknown>,
 ): string | null {
-  const text = existing ?? ""
-  let config: Record<string, unknown>
-  try {
-    config = parse(text)
-  } catch {
-    return null
-  }
   if (config.features === undefined) {
     const block = "[features]\nmemories = false\n"
     return text.trim() ? `${text.trimEnd()}\n\n${block}` : block

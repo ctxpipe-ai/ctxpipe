@@ -137,7 +137,9 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       expect(after.startsWith(before.trimEnd())).toBe(true)
       expect(after).not.toContain("memories = false")
       // The summary does not claim a change that init did not make.
-      expect(output).toContain("Codex memories still on: change it by hand")
+      expect(output).toContain(
+        "Codex memories not changed: turn them off by hand",
+      )
       expect(output).not.toContain("Codex memories off in this repo")
       const check = hostMemoryCheck(cwd, home)
       expect(check?.status).toBe("warn")
@@ -255,6 +257,16 @@ describe("memory doctor reports the committed host memory setting", () => {
     const { cwd, home } = freshRepo("doctor-claude-unread")
     mkdirSync(join(cwd, ".claude"), { recursive: true })
     writeFileSync(join(cwd, ".claude", "settings.json"), "{ not json")
+
+    const check = hostMemoryCheck(cwd, home)
+
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("could not read .claude/settings.json")
+  })
+
+  it("warns that it cannot read a settings path that exists but is not a readable file", () => {
+    const { cwd, home } = freshRepo("doctor-claude-dir")
+    mkdirSync(join(cwd, ".claude", "settings.json"), { recursive: true })
 
     const check = hostMemoryCheck(cwd, home)
 
