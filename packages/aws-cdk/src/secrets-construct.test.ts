@@ -399,6 +399,31 @@ describe("SecretsConstruct connector secrets", () => {
     }
   })
 
+  it("gives the backend the slug of the operator's GitHub App, so that install links name that app", () => {
+    const backendEnvironment = (template: Template) =>
+      Object.values(template.findResources("AWS::ECS::TaskDefinition"))
+        .flatMap(
+          (resource) =>
+            (
+              resource.Properties as {
+                ContainerDefinitions: Array<{
+                  Name: string
+                  Environment?: Array<{ Name: string; Value: unknown }>
+                }>
+              }
+            ).ContainerDefinitions,
+        )
+        .find((container) => container.Name === "backend")?.Environment ?? []
+
+    expect(
+      backendEnvironment(synthCtxPipe({ githubAppSlug: "example-ctxpipe" })),
+    ).toContainEqual({ Name: "GITHUB_APP_SLUG", Value: "example-ctxpipe" })
+    // Without it, the backend uses the slug of the hosted app.
+    expect(
+      backendEnvironment(synthCtxPipe()).map((variable) => variable.Name),
+    ).not.toContain("GITHUB_APP_SLUG")
+  })
+
   it("injects PagerDuty OAuth secrets into service tasks", () => {
     const template = synthCtxPipe({
       pagerdutyClientId: cdk.SecretValue.unsafePlainText("pagerduty-client-id"),

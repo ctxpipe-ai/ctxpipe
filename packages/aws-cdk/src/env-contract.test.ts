@@ -63,6 +63,7 @@ function taskEnvironments(
       githubWebhookSecret: secret("github-webhook-secret"),
       githubClientId: secret("github-client-id"),
       githubClientSecret: secret("github-client-secret"),
+      githubAppSlug: "example-ctxpipe",
       atlassianClientId: secret("atlassian-client-id"),
       atlassianClientSecret: secret("atlassian-client-secret"),
       slackClientId: secret("slack-client-id"),

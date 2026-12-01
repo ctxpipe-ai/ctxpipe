@@ -47,9 +47,12 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       auroraInstanceClass: ec2.InstanceClass.T4G,
       auroraInstanceSize: ec2.InstanceSize.MEDIUM,
     },
+    // Backend and worker memory: measured on hosted with the knowledge plane
+    // (CTX-1739). The backend reached about 1.2 GiB in a peak of chat model
+    // calls, and the worker about 1.8 GiB with two workflows.
     tasks: {
-      backend: { cpu: 256, memoryLimitMiB: 512 },
-      worker: { cpu: 512, memoryLimitMiB: 1024 },
+      backend: { cpu: 256, memoryLimitMiB: 2048 },
+      worker: { cpu: 512, memoryLimitMiB: 2048 },
       ui: { cpu: 256, memoryLimitMiB: 512 },
       codesearch: { cpu: 512, memoryLimitMiB: 4096 },
       migrate: { cpu: 256, memoryLimitMiB: 512 },
@@ -92,8 +95,8 @@ export const SIZE_PROFILES: Record<CtxPipeSize, CtxPipeSizeProfile> = {
       auroraInstanceSize: ec2.InstanceSize.LARGE,
     },
     tasks: {
-      backend: { cpu: 512, memoryLimitMiB: 1024 },
-      worker: { cpu: 1024, memoryLimitMiB: 2048 },
+      backend: { cpu: 512, memoryLimitMiB: 2048 },
+      worker: { cpu: 1024, memoryLimitMiB: 4096 },
       ui: { cpu: 256, memoryLimitMiB: 512 },
       codesearch: { cpu: 1024, memoryLimitMiB: 8192 },
       migrate: { cpu: 512, memoryLimitMiB: 1024 },
@@ -191,8 +194,9 @@ export class CtxPipe extends Construct {
    */
   public readonly sandboxHostAlarms: readonly cloudwatch.IAlarm[]
   /**
-   * The status check alarm of the ClickHouse knowledge store host. It has no
-   * actions; add your own with `addAlarmAction`.
+   * The alarms of the ClickHouse knowledge store: its host failed the EC2
+   * status checks, and a mutation has been pending for an hour or more. They
+   * have no actions; add your own with `addAlarmAction`.
    */
   public readonly knowledgeStoreAlarms: readonly cloudwatch.IAlarm[]
 
@@ -259,6 +263,7 @@ export class CtxPipe extends Construct {
         defaultImageTag: defaults.defaultImageTag,
         sizeProfile,
         otel: props.otel,
+        githubAppSlug: props.connectorSecrets?.githubAppSlug,
         sandboxHost: sandboxHost?.resources,
         knowledgeStore: knowledgeStore.resources,
       },

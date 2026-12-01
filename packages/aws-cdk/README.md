@@ -252,7 +252,7 @@ modelProvider: {
 
 ## Optional props
 
-- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, and PagerDuty. Omit for first boot if connectors are not configured yet. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret).
+- `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, and PagerDuty. Omit for first boot if connectors are not configured yet. With your own GitHub App, set `githubAppSlug` (the last part of `https://github.com/apps/<slug>`, a plain string): else the install links open the app of hosted ctxpipe. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret).
 - `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
@@ -318,11 +318,15 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 - One Graviton EC2 host in an Auto Scaling group of one, in the first private subnet. ClickHouse runs in Docker on the host network, from the same pinned image as Docker Compose.
 - An encrypted gp3 EBS volume for the new parts and the cache of the old parts. The host attaches it when it boots, so a replacement host keeps the data. A stack delete keeps a snapshot.
 - The volume `cold` is an S3 bucket of the stack (private, encrypted, retained) behind a cache disk on the volume, with `boundary_alignment` 131072. The instance role reaches only the bucket prefix `clickhouse/`.
+- The memory limits of the hosted node: the server may use at most 70% of the host's memory, and the caches are smaller than the ClickHouse defaults, so that ClickHouse refuses a query before the kernel stops the server.
+- A new, empty data volume (for example after a change of the private subnets) makes migrate run again, so that it makes the tables and the users on the new volume.
 - Only the backend, the worker, and the migrate task reach port 8123, at `clickhouse.ctxpipe.local` (Cloud Map, registered by the host). No public listener, no SSH key.
 - Three generated passwords in Secrets Manager. Migrate gets the admin `CLICKHOUSE_URL`, `CLICKHOUSE_READER_PASSWORD`, and `CLICKHOUSE_WRITER_PASSWORD`, and makes the users. The backend gets the `ctxpipe_reader` URL, and the worker the `ctxpipe_writer` URL.
 - Logs go to CloudWatch Logs (14 days). The stack output `KnowledgeStoreAutoScalingGroupName` names the group for a Session Manager shell.
 - The VPC has an S3 gateway endpoint, so the cold parts do not go through the NAT gateway.
-- One CloudWatch alarm: the host failed its EC2 status checks. The host has detailed monitoring, so that EC2 publishes the status checks by Auto Scaling group. The alarm has no actions; subscribe it with `ctxPipe.knowledgeStoreAlarms`.
+- Two CloudWatch alarms. They have no actions; subscribe them with `ctxPipe.knowledgeStoreAlarms`.
+  - The host failed its EC2 status checks. The host has detailed monitoring, so that EC2 publishes the status checks by Auto Scaling group.
+  - A ClickHouse mutation has been pending for an hour or more (ADR-066). Each minute, the host publishes the age of the oldest pending mutation as `ctxpipe/KnowledgeStore` `MutationsPendingOldestSeconds`, by `VolumeId`. The alarm description gives the steps.
 
 | `size` | Instance | Data volume (gp3) | Cold cache |
 | --- | --- | --- | --- |
@@ -364,8 +368,8 @@ new CtxPipe(stack, "CtxPipe", {
 
 | Size              | ECS task sizes (cpu/memory MiB)                                                                     | ECS desired count                               | Aurora writer   | Backup retention |
 | ----------------- | --------------------------------------------------------------------------------------------------- | ----------------------------------------------- | --------------- | ---------------- |
-| `small` (default) | backend `256/512`, worker `512/1024`, ui `256/512`, codesearch `512/4096`, migrate `256/512`        | backend `1`, worker `1`, ui `1`, codesearch `1` | `db.t4g.medium` | 7 days           |
-| `medium`          | backend `512/1024`, worker `1024/2048`, ui `256/512`, codesearch `1024/8192`, migrate `512/1024`    | backend `1`, worker `1`, ui `1`, codesearch `1` | `db.t4g.large`  | 7 days           |
+| `small` (default) | backend `256/2048`, worker `512/2048`, ui `256/512`, codesearch `512/4096`, migrate `256/512`       | backend `1`, worker `1`, ui `1`, codesearch `1` | `db.t4g.medium` | 7 days           |
+| `medium`          | backend `512/2048`, worker `1024/4096`, ui `256/512`, codesearch `1024/8192`, migrate `512/1024`    | backend `1`, worker `1`, ui `1`, codesearch `1` | `db.t4g.large`  | 7 days           |
 | `large`           | backend `1024/2048`, worker `2048/4096`, ui `512/1024`, codesearch `2048/12288`, migrate `1024/2048` | backend `2`, worker `2`, ui `1`, codesearch `1` | `db.r6g.xlarge` | 14 days          |
 
 
@@ -376,6 +380,7 @@ Sizing guidance:
 - Use `large` for high-ingestion repositories with stricter latency requirements. Aurora uses memory-optimized `db.r6g.xlarge`.
 - Keep codesearch at **one replica** on every size. Zoekt shards, git clone cache, and SCIP artifacts live on one process and one EFS volume; a second replica splits that state.
 - Extra worker replicas on `large` help extract and connector jobs only. They do **not** raise ingest throughput unless codesearch memory (and the injected `OPENWORKFLOW_CONCURRENCY` / indexer caps) also grow. Each size injects per-worker concurrency so the cluster cannot stampede the single codesearch task (`small` 6, `medium` 10, `large` 8×2 workers with index pipelines capped at 2).
+- Backend and worker memory come from the hosted service with the knowledge plane: the backend reached about 1.2 GiB in a peak of Workspace chat model calls, and a worker task with two workflows about 1.8 GiB.
 - Codesearch memory is sized for **ingest peaks** (Zoekt/SCIP), not idle RSS. Fargate cannot grow a running task; `small` is 4 GiB, `medium` 8 GiB, `large` 12 GiB.
 
 Networking note:

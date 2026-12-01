@@ -110,10 +110,6 @@ const KNOWN_GAPS: ReadonlyArray<{
   readonly findings: readonly `${Deployment} ${string}`[]
 }> = [
   {
-    issue: "CTX-1739",
-    findings: ["construct backend: missing GITHUB_APP_SLUG"],
-  },
-  {
     // Compose does not pass the vision model, email, social sign-in and the
     // GitHub App settings.
     issue: "CTX-1740",

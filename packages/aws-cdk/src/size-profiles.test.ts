@@ -23,7 +23,10 @@ function synthForSize(size: CtxPipeSize): Template {
   return Template.fromStack(stack)
 }
 
-function codesearchTaskCpuMemory(template: Template): {
+function taskCpuMemory(
+  template: Template,
+  containerName: string,
+): {
   cpu: string
   memory: string
 } {
@@ -34,17 +37,17 @@ function codesearchTaskCpuMemory(template: Template): {
       Memory?: string
       ContainerDefinitions?: Array<{ Name?: string }>
     }
-    const hasCodesearch = properties.ContainerDefinitions?.some(
-      (container) => container.Name === "codesearch",
+    const hasContainer = properties.ContainerDefinitions?.some(
+      (container) => container.Name === containerName,
     )
-    if (hasCodesearch) {
+    if (hasContainer) {
       return {
         cpu: properties.Cpu ?? "",
         memory: properties.Memory ?? "",
       }
     }
   }
-  throw new Error("codesearch task definition not found")
+  throw new Error(`${containerName} task definition not found`)
 }
 
 function containerEnvironment(
@@ -148,9 +151,32 @@ describe("SIZE_PROFILES codesearch task size", () => {
   ] as const)(
     "size %s uses codesearch cpu %s memory %s",
     (size, cpu, memory) => {
-      expect(codesearchTaskCpuMemory(synthForSize(size))).toEqual({
+      expect(taskCpuMemory(synthForSize(size), "codesearch")).toEqual({
         cpu,
         memory,
+      })
+    },
+  )
+})
+
+// CTX-1739: on hosted, with the knowledge plane, the backend task reached
+// about 1.2 GiB and the worker task (two workflows) about 1.8 GiB.
+describe("SIZE_PROFILES backend and worker task size", () => {
+  it.each([
+    ["small", "256", "2048", "512", "2048"],
+    ["medium", "512", "2048", "1024", "4096"],
+    ["large", "1024", "2048", "2048", "4096"],
+  ] as const)(
+    "size %s uses backend cpu %s memory %s, worker cpu %s memory %s",
+    (size, backendCpu, backendMemory, workerCpu, workerMemory) => {
+      const template = synthForSize(size)
+      expect(taskCpuMemory(template, "backend")).toEqual({
+        cpu: backendCpu,
+        memory: backendMemory,
+      })
+      expect(taskCpuMemory(template, "worker")).toEqual({
+        cpu: workerCpu,
+        memory: workerMemory,
       })
     },
   )
