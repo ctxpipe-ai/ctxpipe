@@ -816,11 +816,11 @@ function HistoryRow(props: {
             </div>
             <AriaDisclosurePanel>
               <div className="pb-3 pl-6.5">
-                <p className="max-w-prose type-body text-muted-foreground">
+                <p className="max-w-prose type-meta text-muted-foreground">
                   {upgradeDescription(item)}
                 </p>
                 {meta.length ? (
-                  <p className="mt-pair max-w-prose type-body text-muted-foreground">
+                  <p className="mt-pair max-w-prose type-meta text-muted-foreground">
                     <FactLine facts={meta} />
                   </p>
                 ) : null}

@@ -89,7 +89,7 @@ export function GithubWorkspaceDestination({
                   <Skeleton className="size-9 shrink-0" />
                   <div className="flex min-w-0 flex-1 flex-col gap-pair">
                     <SkeletonCapLine
-                      className="type-label"
+                      className="type-heading"
                       boneClassName="w-40"
                     />
                     <SkeletonText
@@ -174,7 +174,7 @@ export function GithubWorkspaceDestination({
                     />
                   </span>
                   <span className="flex min-w-0 flex-1 flex-col gap-pair">
-                    <span className="type-label text-foreground">
+                    <span className="type-heading text-foreground">
                       {workspace.displayName}
                     </span>
                     <span className="truncate font-mono type-meta trim-none text-muted-foreground">
