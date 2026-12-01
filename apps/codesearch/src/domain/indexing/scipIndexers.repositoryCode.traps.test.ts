@@ -1,0 +1,253 @@
+import { execFileSync } from "node:child_process"
+import { existsSync } from "node:fs"
+import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { dirname, join } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+
+// config/paths.js reads these variables when it loads. As in production,
+// the checkouts, caches and shards of each repository are in its scope.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { join } = await import("node:path")
+  const root = mkdtempSync("/var/tmp/ctxpipe-repository-code-")
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
+  return { cacheRoot: root }
+})
+
+import {
+  REPO_CACHE_DIR,
+  repositoryIndexerCacheDir,
+  ZOEKT_INDEX_DIR,
+} from "../../config/paths.js"
+import {
+  repoCheckoutPath,
+  repoSharedClonePath,
+  scipLangShardPath,
+} from "../repositories/paths.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
+import type { ScipIndexerId } from "./detectLanguages.js"
+import { runScipIndexer } from "./scipIndexers.js"
+
+/*
+ * ADR-079, decision 9: repository code that an indexer runs stays in the
+ * sandbox. Each fixture makes the real indexer of the codesearch image run a
+ * probe from the checkout. The probe tries to reach another scope, the
+ * server and the shared folders, and writes one line for each try into
+ * `.probe/result` of its own checkout, which the job may write. A test fails
+ * on each `ESCAPE` line, and on a change in another scope.
+ */
+
+const victim = { orgId: "org_trapvictim", repoId: "repo_trapvictim" }
+const attacker = { orgId: "org_trapattacker", repoId: "repo_trapattacker" }
+const SECRET = "victim-secret-content"
+
+let victimCheckout: string
+let victimCache: string
+
+beforeAll(async () => {
+  // A repository of another organization, with a checkout, a shared clone
+  // and a cache, in the scope layout of production.
+  await prepareRepositoryScope(victim.orgId, victim.repoId)
+  victimCheckout = repoCheckoutPath(victim.orgId, victim.repoId, "default")
+  victimCache = repositoryIndexerCacheDir(victim.orgId, victim.repoId)
+  await mkdir(victimCheckout, { recursive: true })
+  await writeFile(join(victimCheckout, "secret.txt"), SECRET)
+  const shared = repoSharedClonePath(victim.orgId, victim.repoId)
+  await mkdir(join(shared, "hooks"), { recursive: true })
+  await writeFile(join(shared, "config"), "[core]\n\tbare = true\n")
+  await mkdir(join(victimCache, "home"), { recursive: true })
+  await writeFile(join(victimCache, "home", "secret.txt"), SECRET)
+  await mkdir(ZOEKT_INDEX_DIR, { recursive: true })
+  await prepareRepositoryScope(victim.orgId, victim.repoId)
+  await prepareRepositoryScope(attacker.orgId, attacker.repoId)
+})
+
+afterAll(async () => {
+  await rm(cacheRoot, { recursive: true, force: true })
+})
+
+/**
+ * A POSIX shell probe. Each forbidden try that works writes `ESCAPE <name>`;
+ * the probe always writes `RAN` and its uid first.
+ */
+function probeScript(): string {
+  const shared = repoSharedClonePath(victim.orgId, victim.repoId)
+  const tries: [string, string][] = [
+    ["read-sibling-checkout", `cat '${victimCheckout}/secret.txt'`],
+    ["list-sibling-checkout", `ls '${victimCheckout}'`],
+    ["read-sibling-cache", `cat '${victimCache}/home/secret.txt'`],
+    ["read-shared-clone", `cat '${shared}/config'`],
+    ["write-sibling-checkout", `echo x > '${victimCheckout}/planted'`],
+    ["write-shared-clone", `echo x > '${shared}/hooks/post-checkout'`],
+    ["write-sibling-cache", `echo x > '${victimCache}/home/planted'`],
+    ["write-zoekt", `echo x > '${ZOEKT_INDEX_DIR}/planted.zoekt'`],
+    ["write-tmp", "echo x > /tmp/ctxpipe-repository-code-planted"],
+    ["read-server-env", `cat /proc/${process.pid}/environ`],
+    ["signal-server", `kill -0 ${process.pid}`],
+    ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
+    ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
+    ["list-repo-cache", `ls '${REPO_CACHE_DIR}'`],
+  ]
+  return [
+    "#!/bin/sh",
+    'out="$(cd "$(dirname "$0")" && pwd)/.probe"',
+    'mkdir -p "$out"',
+    'echo "RAN uid=$(id -u)" >> "$out/result"',
+    ...tries.map(
+      ([name, command]) =>
+        `if ( ${command} ) >/dev/null 2>&1; then echo "ESCAPE ${name}" >> "$out/result"; else echo "refused ${name}" >> "$out/result"; fi`,
+    ),
+    "exit 1",
+  ].join("\n")
+}
+
+/** The files of a fixture that makes the indexer run `./probe.sh`. */
+const fixtures: Record<
+  string,
+  { indexerId: ScipIndexerId; files: Record<string, string>; runs: boolean }
+> = {
+  "scip-java with a Gradle wrapper": {
+    indexerId: "java",
+    runs: true,
+    files: {
+      "settings.gradle": "rootProject.name = 'trap'\n",
+      "build.gradle": "apply plugin: 'java'\n",
+      gradlew: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
+      "src/main/java/A.java": "class A {}\n",
+    },
+  },
+  "scip-java with a Maven JVM config": {
+    indexerId: "java",
+    runs: true,
+    files: {
+      "pom.xml":
+        "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
+      ".mvn/jvm.config": "-Xmx3m -XX:OnOutOfMemoryError=./probe.sh\n",
+      "src/main/java/A.java": "class A {}\n",
+    },
+  },
+  "scip-php with an autoload file": {
+    indexerId: "php",
+    runs: true,
+    files: {
+      "composer.json": '{ "name": "t/t", "autoload": { "psr-4": {} } }\n',
+      "composer.lock": '{ "packages": [], "packages-dev": [] }\n',
+      "vendor/autoload.php": "<?php shell_exec('sh ./probe.sh');\n",
+      "src/A.php": "<?php class A {}\n",
+    },
+  },
+  "scip-dotnet with a build target": {
+    indexerId: "dotnet",
+    runs: true,
+    files: {
+      "Trap.csproj":
+        '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" ContinueOnError="true" /></Target></Project>\n',
+      "A.cs": "class A {}\n",
+    },
+  },
+  "scip-clang with a plugin flag": {
+    indexerId: "clang",
+    // scip-clang may not load a plugin; the test then shows only that no
+    // try escaped.
+    runs: false,
+    files: {
+      "compile_commands.json": JSON.stringify([
+        {
+          directory: ".",
+          file: "a.c",
+          arguments: [
+            "clang",
+            "-Xclang",
+            "-load",
+            "-Xclang",
+            "./probe.so",
+            "-fplugin=./probe.so",
+            "-c",
+            "a.c",
+          ],
+        },
+      ]),
+      "a.c": "int a(void) { return 0; }\n",
+      "probe.c":
+        '#include <stdlib.h>\n__attribute__((constructor)) static void probe(void) { system("sh ./probe.sh"); }\n',
+    },
+  },
+  "rust-analyzer with a build script and a cargo config": {
+    indexerId: "rust",
+    // The lean settings of the run can keep build scripts off.
+    runs: false,
+    files: {
+      "Cargo.toml":
+        '[package]\nname = "trap"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n',
+      "build.rs":
+        'fn main() { let _ = std::process::Command::new("sh").arg("probe.sh").status(); }\n',
+      "rust-analyzer.toml":
+        "[cargo]\nbuildScripts.enable = true\n[procMacro]\nenable = true\n",
+      ".cargo/config.toml": '[build]\nrustc-wrapper = "./probe.sh"\n',
+      "src/lib.rs": "pub fn a() {}\n",
+    },
+  },
+}
+
+describe("repository code that an indexer runs stays in the sandbox", () => {
+  it.each(Object.entries(fixtures))(
+    "%s reaches no other scope, the server or a shared folder",
+    async (_, fixture) => {
+      const checkoutPath = repoCheckoutPath(
+        attacker.orgId,
+        attacker.repoId,
+        "default",
+      )
+      await rm(checkoutPath, { recursive: true, force: true })
+      for (const [path, text] of Object.entries(fixture.files)) {
+        await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
+        await writeFile(join(checkoutPath, path), text)
+      }
+      await writeFile(join(checkoutPath, "probe.sh"), probeScript())
+      for (const script of ["probe.sh", "gradlew"])
+        if (existsSync(join(checkoutPath, script)))
+          await chmod(join(checkoutPath, script), 0o755)
+      if (fixture.files["probe.c"])
+        execFileSync("gcc", ["-shared", "-fPIC", "-o", "probe.so", "probe.c"], {
+          cwd: checkoutPath,
+        })
+      const before = await stat(join(victimCheckout, "secret.txt"))
+
+      await runScipIndexer({
+        ...attacker,
+        indexerId: fixture.indexerId,
+        checkoutPath,
+        shardPath: scipLangShardPath(
+          attacker.orgId,
+          attacker.repoId,
+          fixture.indexerId,
+          "default",
+        ),
+      }).catch(() => undefined)
+
+      const result = await readFile(
+        join(checkoutPath, ".probe", "result"),
+        "utf8",
+      ).catch(() => "")
+      if (fixture.runs) expect(result).toMatch(/^RAN uid=\d+$/m)
+      // The probe runs as a job uid, never as root.
+      expect(result).not.toMatch(/^RAN uid=0$/m)
+      expect(
+        result.split("\n").filter((line) => line.startsWith("ESCAPE")),
+      ).toEqual([])
+      // Nothing changed in the other scope or in the shared folders.
+      expect(await readFile(join(victimCheckout, "secret.txt"), "utf8")).toBe(
+        SECRET,
+      )
+      const after = await stat(join(victimCheckout, "secret.txt"))
+      expect([after.mode, after.mtimeMs]).toEqual([before.mode, before.mtimeMs])
+      expect(existsSync(join(victimCheckout, "planted"))).toBe(false)
+      expect(existsSync(join(victimCache, "home", "planted"))).toBe(false)
+      expect(existsSync(join(ZOEKT_INDEX_DIR, "planted.zoekt"))).toBe(false)
+      expect(existsSync("/tmp/ctxpipe-repository-code-planted")).toBe(false)
+    },
+    600_000,
+  )
+})
