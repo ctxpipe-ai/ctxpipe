@@ -4,6 +4,7 @@ import { join, resolve } from "node:path"
 import { parse } from "smol-toml"
 
 import type { Client, Scope } from "../constants.js"
+import { withoutUnreadableJsonWrite } from "../fs-operations.js"
 import { isObject } from "../mcp/json.js"
 import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
@@ -54,20 +55,18 @@ export const HOST_MEMORY = {
     step: 'set "autoMemoryEnabled": false in .claude/settings.json',
     offOperation(root, cwd) {
       const path = resolve(root, ".claude", "settings.json")
-      // write-json reads a file that is not valid JSON as {}: do not write over it.
-      if (HOST_MEMORY.claude.committed(root) === "unread") {
-        return {
-          type: "manual",
-          description: `turn off Claude Code auto memory by hand: set "autoMemoryEnabled": false in ${relativePath(path, cwd)}`,
-          detail: `memory init does not change a settings file that is not valid JSON: set "autoMemoryEnabled": false in ${relativePath(path, cwd)}.`,
-        }
-      }
-      return {
-        type: "write-json",
-        path,
-        description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
-        content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
-      }
+      return withoutUnreadableJsonWrite(
+        {
+          type: "write-json",
+          path,
+          description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
+          content: (existing = {}) => ({
+            ...existing,
+            autoMemoryEnabled: false,
+          }),
+        },
+        cwd,
+      )
     },
     committed(repoRoot) {
       const text = readText(join(repoRoot, ".claude", "settings.json"))
