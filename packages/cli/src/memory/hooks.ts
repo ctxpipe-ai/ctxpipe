@@ -95,8 +95,10 @@ export const CtxpipeMemory = async ({ $, directory, worktree }) => {
 }
 `
 
-const MEMORY_INSTRUCTION_MARKER_START = "<!-- BEGIN ctxpipe-memory-capture -->"
-const MEMORY_INSTRUCTION_MARKER_END = "<!-- END ctxpipe-memory-capture -->"
+export const MEMORY_INSTRUCTION_MARKER_START =
+  "<!-- BEGIN ctxpipe-memory-capture -->"
+export const MEMORY_INSTRUCTION_MARKER_END =
+  "<!-- END ctxpipe-memory-capture -->"
 
 /**
  * The AGENTS.md block (and the other instruction files): in a repository a
