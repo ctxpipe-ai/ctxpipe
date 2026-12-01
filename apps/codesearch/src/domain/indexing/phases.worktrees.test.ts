@@ -11,7 +11,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
+import {
+  afterAll,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  onTestFinished,
+  vi,
+} from "vitest"
 
 import type { Db } from "../../db/client.js"
 import {
@@ -182,6 +190,7 @@ describe("checkouts as worktrees of one shared clone", () => {
     await phaseCloneCheckout(a, { targetHash: shas[5] })
     const shared = repoSharedClonePath(ORG, "repo_hooks")
     const markers = await mkdtemp(join(tmpdir(), "hook-markers-"))
+    onTestFinished(() => rm(markers, { recursive: true, force: true }))
     for (const hook of [
       "post-checkout",
       "post-index-change",
@@ -196,14 +205,19 @@ describe("checkouts as worktrees of one shared clone", () => {
       })
     }
 
-    // A new key adds a worktree; an old key checks out another commit.
+    // A new key adds a worktree; a diff deepens the clone and runs
+    // merge-base; an old key checks out another commit.
     const b = context("repo_hooks", rev(shas[4] as string))
     await phaseCloneCheckout(b, { targetHash: shas[4] })
-    await phaseCloneCheckout(a, { targetHash: shas[3], fromHash: shas[5] })
+    const moved = await phaseCloneCheckout(a, {
+      targetHash: shas[5],
+      fromHash: shas[1],
+    })
+    expect(moved.ingestMode).toBe("partial")
+    await phaseCloneCheckout(a, { targetHash: shas[3] })
     expect(await git(["rev-parse", "HEAD"], a.clonePath)).toBe(shas[3])
     expect(await git(["rev-parse", "HEAD"], b.clonePath)).toBe(shas[4])
     expect(await readdir(markers)).toEqual([])
-    await rm(markers, { recursive: true, force: true })
   })
 
   it("removes the worktree and its registration when a key is deleted", async () => {
