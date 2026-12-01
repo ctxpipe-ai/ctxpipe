@@ -43,9 +43,7 @@ import {
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
-  exitOnSandboxFatal,
   runInCheckoutSandbox,
-  SandboxFatalError,
   type SandboxResult,
 } from "../sandbox/checkoutSandbox.js"
 import { moveOutputsBack, redirectOutputs } from "../sandbox/jobOutputs.js"
@@ -347,7 +345,6 @@ async function runIndexerSubprocess(
       outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
     })
   } catch (error) {
-    if (error instanceof SandboxFatalError) void exitOnSandboxFatal(error)
     throw new Error(
       `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${
         error instanceof Error ? error.message : String(error)

@@ -7,7 +7,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import type { AppEnv } from "../app/env.js"
 
-vi.mock("../config/paths.js", () => ({
+vi.mock("../config/paths.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
   REPO_CACHE_DIR: "",
   ZOEKT_INDEX_DIR: "",
 }))
@@ -105,6 +106,8 @@ describe("POST /{repoId}/structural-search", () => {
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual({ matches: [{ text: "foo()" }] })
     expect(runStructuralSearchMock).toHaveBeenCalledWith({
+      orgId: "org_mock123",
+      repoId: "repo_abcdef27",
       checkoutPath: checkoutDir,
       pattern: "$F($A)",
       lang: "typescript",
