@@ -26,8 +26,9 @@ The links that the miner follows:
 - a github.com/apache/REPO/pull/N or issues/N URL: the pull request or issue.
 
 The gold comes only from the scope of the store (flink_freeze.py keeps a
-part of Jira FLINK): each record of a trail must be a record of the refs
-map and a file of the context repo, else the miner stops.
+part of Jira FLINK): each record of a trail is a path of the refs map. The
+miner stops when the Jira keys of the refs map are not the Jira keys of the
+store, for example a refs map of an earlier freeze.
 
 The script reads only local files (raw/, store/ and the context repo), and it
 makes no request. Its output stays local: it holds the raw text of the
@@ -48,6 +49,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
+from flink_freeze import JIRA_KEY
 from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
@@ -56,9 +58,8 @@ PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.
 # pattern and its vendor URL, and the thread URL of a mail message id.
 TASKSET = json.loads((BENCH / "arms.json").read_text())["twins"]["flink-v1"]["taskset"]
 T = PLAN["cutoff"]
-# The end of the window of the post-T events: the end of the day of the
-# last pull (2 Dec in Melbourne). The last pull ended at 2026-12-01T14:45Z,
-# so no pulled event is after it.
+# The end of the window of the post-T events: the end of 2 Dec in UTC. The
+# last pull ended at 2026-12-01T14:45Z, so no pulled event is after it.
 END = "2026-12-03T00:00:00Z"
 LIST = "dev@flink.apache.org"
 # A release vote or its result: each release has one, and it links no decision.
@@ -102,6 +103,9 @@ class Context:
             self.urls.setdefault(path, vendor_url(ref, path))
         store = root / "store"
         self.jira = {ref[5:]: path for ref, path in refs.items() if ref.startswith("jira:")}
+        stored = {path.stem for path in (store / "jira" / "issues").glob("*/*.json")}
+        if set(self.jira) != stored:
+            raise SystemExit(f"the refs map names {len(self.jira)} Jira issues, the store {len(stored)}: run store-to-context.ts --refs on this store again")
         self.pages = {ref[11:]: path for ref, path in refs.items() if ref.startswith("confluence:")}
         self.threads = {ref.split("/", 1)[1]: path for ref, path in refs.items() if ref.startswith(f"mail:{LIST}/")}
         self.github = {}
@@ -129,7 +133,7 @@ class Context:
     def links(self, text: str, own: str | None = None) -> list[str]:
         """The context paths of the pre-T records that `text` links."""
         found = set()
-        for key in re.findall(r"\bFLINK-\d+\b", text):
+        for key in JIRA_KEY.findall(text):
             if key != own and key in self.jira:
                 found.add(self.jira[key])
         for flip in re.findall(r"\bFLIP[- ](\d+)\b", text, re.I):
@@ -313,12 +317,7 @@ def main():
                 "evidence": evidence,
                 "gold": {"records": found, "direct": records, "kinds": sorted(kinds), "repos": sorted(repos)},
             })
-    # The gold of a task must be in the scope of the store, which the mocks
-    # and the context repo serve.
-    scoped = set(json.loads(args.refs.read_text()).values())
-    outside = sorted({ref for c in candidates for ref in c["gold"]["records"] if ref not in scoped or not (args.context / ref).is_file()})
-    if outside:
-        raise SystemExit(f"{len(outside)} gold records are outside the scope of the store, for example {outside[:3]}")
+    # The output names the Jira scope of the store that it mined.
     scope = json.loads((args.root / "store" / "manifest.json").read_text())["jira"].get("scope")
     args.out.write_text(json.dumps({"T": T, "end": END, "jiraScope": scope, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))

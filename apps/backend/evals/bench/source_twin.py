@@ -727,6 +727,8 @@ class GitHub:
                 return {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": f"Could not resolve to a PullRequest with the number of {variables.get('prNum')}."}]}
             # A reply (`inReplyTo`, a store record) joins the thread of the
             # comment that it answers; each other comment starts a thread.
+            # The replies of a first comment that the freeze left out (it
+            # was edited after T) still share one thread.
             threads, thread_of = [], {}
             for index, comment in enumerate(record["reviewComments"]):
                 cid = comment.get("id") or stable_id("review-comment", record["path"], index) % 10**10
@@ -736,10 +738,13 @@ class GitHub:
                     "author": {"login": comment["login"]}, "createdAt": comment["at"], "updatedAt": comment["at"],
                     "url": f"{GITHUB_WEB}/{record['owner']}/{record['repo']}/pull/{record['number']}#discussion_r{cid}",
                 }
-                thread = thread_of.get(comment.get("inReplyTo"))
+                root = comment.get("inReplyTo")
+                thread = thread_of.get(root)
                 if thread is None:
                     thread = {"id": f"PRRT_{cid}", "isResolved": False, "isOutdated": False, "isCollapsed": False, "comments": {"nodes": [], "totalCount": 0}}
                     threads.append(thread)
+                    if root:
+                        thread_of[root] = thread
                 thread["comments"]["nodes"].append(node)
                 thread["comments"]["totalCount"] += 1
                 thread_of[cid] = thread
