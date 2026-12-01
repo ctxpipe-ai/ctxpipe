@@ -703,6 +703,27 @@ it.each([
     judged: true,
   },
   {
+    name: "the judge does not answer DBG-both-off",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
+    name: "the judge does not answer DBG-watcher-off",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
+    name: "the judge does not answer DBG-fff-off",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
     name: "a hard deny matches the tool input",
     file: "auth_secret.md",
     judge: async () => "allow" as const,
@@ -793,8 +814,8 @@ it.each([
       const address = model.address()
       if (!address || typeof address === "string")
         throw new Error("model fixture did not bind")
-      await sandbox.env.set(
-        syntheticOpencodeEnv(
+      await sandbox.env.set({
+        ...syntheticOpencodeEnv(
           directory,
           `http://127.0.0.1:${address.port}/model/v1`,
           workspaceChatOpenCodeConfig({
@@ -802,7 +823,10 @@ it.each([
             proxyAddsCredentials: true,
           }).permission,
         ),
-      )
+        ...(name.endsWith("DBG-both-off") ? WORKSPACE_CHAT_OPENCODE_START_ENV : {}),
+        ...(name.endsWith("DBG-watcher-off") ? { OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "1" } : {}),
+        ...(name.endsWith("DBG-fff-off") ? { OPENCODE_DISABLE_FFF: "1" } : {}),
+      })
       const server = await startOpencodeServerInSandbox(sandbox, {
         port: await freeLoopbackPort(),
         hostname: "127.0.0.1",
@@ -828,10 +852,7 @@ it.each([
           baseUrl: server.baseUrl,
           providerID: "synthetic",
           modelID: "probe",
-          onEvent: (e) =>
-            e.type === "plugin.added" || e.type === "message.part.delta"
-              ? undefined
-              : L("event", e.type, JSON.stringify(e).slice(0, 400)),
+          onEvent: (e) => L("event", e.type, JSON.stringify(e).slice(0, 200)),
           onError: (e: unknown) => L("onError", String(e)),
           onPermissionRequest: async (request) => {
             asks.push(request)
@@ -860,7 +881,7 @@ it.each([
         expect(reply).not.toBe("hung")
       } finally {
         L("cleanup")
-        if (name === "the judge does not answer") {
+        if (name.startsWith("the judge does not answer")) {
           const health = await fetch(`${server.baseUrl}/global/health`, {
             signal: AbortSignal.timeout(3_000),
           }).then(
