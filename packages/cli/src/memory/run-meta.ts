@@ -12,6 +12,11 @@ import { commandExists, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
+import {
+  type CommittedSetting,
+  HOST_MEMORY,
+  type MemoryHost,
+} from "./host-memory.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
@@ -80,6 +85,13 @@ type StatusSnapshot = {
   openCandidates: number
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
+  /** The hosts of this repository that keep their own memory, and what its committed config sets. */
+  hostMemory: Array<{
+    host: MemoryHost
+    setting: CommittedSetting
+    /** True when `memory init` can turn the memory off; else only the manual step can. */
+    initFixes: boolean
+  }>
   mode: "markdown-only"
 }
 
@@ -91,6 +103,7 @@ function captureHosts(cwd: string): Client[] {
 function collectStatus(baseUrl: string): StatusSnapshot {
   const cwd = resolveRepoRoot()
   const memoryRoot = resolveMemoryRoot(cwd)
+  const hosts = captureHosts(cwd)
   return {
     baseUrl,
     cwd,
@@ -101,7 +114,19 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     legacyRecords: legacyRecordCounts(cwd),
     uncommitted: uncommittedMemory(cwd),
     openCandidates: openCandidates(cwd).candidates.length,
-    captureHosts: captureHosts(cwd),
+    captureHosts: hosts,
+    // A host counts when it has a capture hook or its config folder is in the repository.
+    hostMemory: (Object.keys(HOST_MEMORY) as MemoryHost[])
+      .filter(
+        (host) =>
+          hosts.includes(host) ||
+          existsSync(join(cwd, HOST_MEMORY[host].folder)),
+      )
+      .map((host) => ({
+        host,
+        setting: HOST_MEMORY[host].committed(cwd),
+        initFixes: HOST_MEMORY[host].offOperation(cwd)?.type !== "manual",
+      })),
     mode: "markdown-only",
   }
 }
@@ -138,6 +163,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         : "events/ missing — re-run memory init",
     },
     captureHooksCheck(status.captureHosts, runner),
+    hostMemoryCheck(status.hostMemory, runner),
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
@@ -168,6 +194,50 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
         ? " (Codex runs its hooks only after you approve them in /hooks)"
         : ""
     }`,
+  }
+}
+
+/**
+ * The doctor reads only the committed config of the repository (lead
+ * decision, CTX-1851): it does not copy the rules by which each host merges
+ * user settings and environment variables, so it says that they can still
+ * change the result.
+ */
+function hostMemoryCheck(
+  hostMemory: StatusSnapshot["hostMemory"],
+  runner: string,
+): DoctorCheck {
+  if (hostMemory.length === 0) {
+    return {
+      name: "host-memory",
+      status: "ok",
+      detail: "no host in this repo keeps its own memory",
+    }
+  }
+  const override =
+    "A user setting or an environment variable on a machine can still change this."
+  const notOff = hostMemory.filter(({ setting }) => setting !== false)
+  if (notOff.length > 0) {
+    return {
+      name: "host-memory",
+      status: "warn",
+      detail: `${notOff
+        .map(({ host, setting, initFixes }) => {
+          const { label, verb, file, step } = HOST_MEMORY[host]
+          if (setting === "unread") return `could not read ${file}: ${step}`
+          const state = setting === true ? "on" : "not set"
+          const fix = initFixes
+            ? `run \`${runner} memory init\`, or ${step}`
+            : step
+          return `${label} ${verb} ${state} in ${file}: ${fix}`
+        })
+        .join("; ")}. ${override}`,
+    }
+  }
+  return {
+    name: "host-memory",
+    status: "ok",
+    detail: `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in the committed config. ${override}`,
   }
 }
 

@@ -29,6 +29,8 @@ Connection **ctxpipe ClickHouse**. The dashboards, the saved searches and the de
 
 Sessions charts stay empty while browser replay is off.
 
+A false alert is a defect. When an alert fires on a normal event (a scale-up, a Spot replacement, a deploy restart, a preview clone), do not call it expected. Fix the alert at once (its threshold, its scope, or its filter), and prove the fix on recent data: it must not fire on the normal events and must still fire on a real failure. A watch also checks that production deploys land: the newest result of the factory `hosted` workflow, the migrate errors, and a running backend image from a recent `main`. Feature telemetry alone stays green while production runs old code.
+
 ### Codesearch SCIP indexers
 
 The alert **SCIP indexer failing** (ctxpipe Services, factory `machines/observability/hyperdx`) is one alert for all SCIP indexers. Its series is the indexer, from the phase `scip:<indexer>` of `codesearch.index.phase.end`. It pages when a repository had 2 or more runs of an indexer in 24 hours and every run failed. The page names the error classes, not the error text. A new indexer needs no change. The page goes to the HyperDX webhook `slack-alerts`, the Slack alerts channel of all HyperDX alerts.
