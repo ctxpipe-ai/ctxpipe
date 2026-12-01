@@ -876,7 +876,7 @@ describe("each real indexer with no network and a dependency that is not on disk
     fixture: string
     indexerId: ScipIndexerId
     expected: { symbol: RegExp } | "empty"
-    lookups?: RegExp
+    allowedLookups?: RegExp
   }>([
     { fixture: "go", indexerId: "go", expected: { symbol: /Greet\(\)/ } },
     { fixture: "rust", indexerId: "rust", expected: { symbol: /greet\(\)/ } },
@@ -890,12 +890,12 @@ describe("each real indexer with no network and a dependency that is not on disk
     { fixture: "java-maven", indexerId: "java", expected: "empty" },
     // scip-dotnet runs a restore, which looks up the NuGet feed, and the
     // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
-    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1896).
+    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
     {
       fixture: "dotnet",
       indexerId: "dotnet",
       expected: { symbol: /Greet/ },
-      lookups: /nuget|applicationinsights/,
+      allowedLookups: /nuget|applicationinsights/,
     },
     { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
@@ -906,7 +906,7 @@ describe("each real indexer with no network and a dependency that is not on disk
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
-    async ({ fixture, indexerId, expected, lookups: allowed }) => {
+    async ({ fixture, indexerId, expected, allowedLookups }) => {
       lookups.length = 0
       const { result, paths, symbols } = await indexFixture(
         `offline/${fixture}`,
@@ -930,7 +930,7 @@ describe("each real indexer with no network and a dependency that is not on disk
       if (expected === "empty") expect(paths).toEqual([])
       else
         expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))
-      for (const name of lookups) expect(name).toMatch(allowed ?? /^$/)
+      for (const name of lookups) expect(name).toMatch(allowedLookups ?? /^$/)
     },
   )
 })
