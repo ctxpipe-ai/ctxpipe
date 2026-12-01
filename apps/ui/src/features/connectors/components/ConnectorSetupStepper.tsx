@@ -119,18 +119,23 @@ export function ConnectorSetupStepper({
           (i < currentIndex || (focusOverride != null && i === currentIndex))
 
         const labelClasses =
-          state === "upcoming"
-            ? "text-muted-foreground"
-            : state === "current"
-              ? "font-medium text-foreground"
-              : state === "done_after"
-                ? "text-muted-foreground"
-                : "text-muted-foreground"
+          state === "current"
+            ? "type-label text-foreground"
+            : "type-body text-muted-foreground"
 
-        const icon = <StepMarker state={state} number={i + 1} />
+        // The marker is as high as the first line of the label and centers
+        // on it, so a label that wraps keeps its marker on its first line.
+        // The label keeps its line box (trim-none): the marker centers on it.
+        const icon = (
+          <span className="flex h-lh shrink-0 items-center">
+            <StepMarker state={state} number={i + 1} />
+          </span>
+        )
 
         const label = (
-          <div className={`min-w-0 pt-0.5 ${labelClasses}`}>{step.label}</div>
+          <div className={`min-w-0 trim-none ${labelClasses}`}>
+            {step.label}
+          </div>
         )
 
         return (
@@ -143,15 +148,15 @@ export function ConnectorSetupStepper({
             {isInteractive ? (
               <button
                 type="button"
-                className={`flex w-full min-w-0 gap-3 rounded-md text-left outline-none transition hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-primary/50 ${state === "done_after" ? "opacity-90" : ""}`}
+                className={`flex w-full min-w-0 items-start gap-3 rounded-md text-left outline-none transition hover:bg-foreground/[0.06] focus-visible:ring-2 focus-visible:ring-primary/50 ${state === "done_after" ? "opacity-90" : ""}`}
                 onClick={() => onStepSelect(i)}
               >
-                <span className="mt-0.75 shrink-0">{icon}</span>
+                {icon}
                 {label}
               </button>
             ) : (
-              <div className="flex gap-3">
-                <span className="mt-0.75 shrink-0">{icon}</span>
+              <div className="flex items-start gap-3">
+                {icon}
                 {label}
               </div>
             )}
