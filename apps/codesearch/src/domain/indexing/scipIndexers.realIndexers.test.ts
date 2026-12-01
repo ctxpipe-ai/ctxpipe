@@ -17,8 +17,8 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip_dart and scip-go of the codesearch image
-// (release-assets.txt pins them for amd64 and arm64). The image has the
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go, scip_dart and scip-dotnet of the codesearch
+// image (release-assets.txt pins the first four for amd64 and arm64, the Dockerfile ARGs the others). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
@@ -325,5 +325,23 @@ it(
       "Go code intelligence is incomplete: 1 of 2 Go modules could not be indexed (tools)",
     )
     expect(paths).toEqual(["lib/greet/greet.go"])
+  },
+)
+
+it(
+  // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
+  // which the SDK of the image does not satisfy.
+  "indexes a net11.0 project with the real scip-dotnet, also when global.json pins an older SDK",
+  { timeout: 300_000 },
+  async () => {
+    const { result, paths, symbols } = await indexFixture(
+      "scip-dotnet",
+      "dotnet",
+    )
+    expect(result).toEqual({})
+    expect(paths).toContain("src/Greeter/Greeter.cs")
+    expect(symbols).toContainEqual(
+      expect.stringContaining("Fixture/Greeter#Greet()."),
+    )
   },
 )
