@@ -11,7 +11,7 @@ import { userInfo } from "node:os"
  */
 
 /** The keychain item of the Cloudflare API token (account: the host user). */
-export const CLOUDFLARE_TOKEN_ITEM = "ctxpipe-selfhost-test-cloudflare-dns"
+const CLOUDFLARE_TOKEN_ITEM = "ctxpipe-selfhost-test-cloudflare-dns"
 
 const API = "https://api.cloudflare.com/client/v4"
 
@@ -39,9 +39,12 @@ export function cloudflareToken(item = CLOUDFLARE_TOKEN_ITEM): string {
   return token
 }
 
+/** A DNS name without its final dot, in lower case. */
+export const hostName = (value: string) =>
+  value.replace(/\.$/, "").toLowerCase()
+
 /** The records that the stack output `DnsRecords` asks for (a JSON list). */
 export function stackRecords(output: string, domain: string): RunRecord[] {
-  const name = (value: string) => value.replace(/\.$/, "").toLowerCase()
   return (
     JSON.parse(output) as { name: string; type: string; value: string }[]
   ).map((record) => {
@@ -50,12 +53,12 @@ export function stackRecords(output: string, domain: string): RunRecord[] {
         `DnsRecords has a ${record.type} record (${record.name}); the harness writes CNAME records only.`,
       )
     return {
-      name: name(record.name),
+      name: hostName(record.name),
       type: "CNAME",
-      value: name(record.value),
+      value: hostName(record.value),
       // Only the domain goes through Cloudflare (and its Access app); the
       // DKIM records must answer with their own value.
-      proxied: name(record.name) === name(domain),
+      proxied: hostName(record.name) === hostName(domain),
     }
   })
 }
@@ -77,8 +80,16 @@ type CloudflareRecord = {
 
 export type CloudflareDns = ReturnType<typeof cloudflareDns>
 
-/** The records of the Cloudflare zone `zoneName`, through the API with `token`. */
-export function cloudflareDns(token: string, zoneName: string) {
+/**
+ * The records at `domain` and below it, in its Cloudflare zone (the last two
+ * labels, `ctxpipe.dev`), through the API with `token`. The token can edit
+ * each record of the zone, so the client writes and deletes only names at
+ * `domain` or below it.
+ */
+export function cloudflareDns(token: string, domain: string) {
+  const name = hostName(domain)
+  const zoneName = name.split(".").slice(-2).join(".")
+  const inScope = (host: string) => host === name || host.endsWith(`.${name}`)
   const call = async <T>(
     method: string,
     path: string,
@@ -113,32 +124,36 @@ export function cloudflareDns(token: string, zoneName: string) {
       return id
     }))
 
-  /** Each record at `domain` or below it. */
-  const recordsUnder = async (domain: string): Promise<CloudflareRecord[]> => {
+  /** Each record at the name or below it. */
+  const records = async (): Promise<CloudflareRecord[]> => {
     const id = await zone()
-    const name = domain.replace(/\.$/, "").toLowerCase()
     const out: CloudflareRecord[] = []
     for (let page = 1; ; page++) {
       const { result, result_info } = await call<CloudflareRecord[]>(
         "GET",
         `/zones/${id}/dns_records?name.endswith=${encodeURIComponent(name)}&per_page=100&page=${page}`,
       )
-      out.push(
-        ...result.filter(
-          (record) => record.name === name || record.name.endsWith(`.${name}`),
-        ),
-      )
+      out.push(...result.filter((record) => inScope(record.name)))
       if (!result_info || page >= result_info.total_pages) return out
     }
   }
 
   return {
-    recordsUnder,
+    records,
 
-    /** Writes each record; a record of that name and type is replaced. */
-    async write(records: RunRecord[], comment: string): Promise<void> {
+    /**
+     * Writes each record; a record of that name and type is replaced. It
+     * writes none when a name is not at the name or below it.
+     */
+    async write(wanted: RunRecord[], comment: string): Promise<void> {
+      const outside = wanted.filter((record) => !inScope(record.name))
+      if (outside.length > 0)
+        throw new Error(
+          `The harness writes records at ${name} or below it only, not: ${outside.map((r) => r.name).join(", ")}`,
+        )
       const id = await zone()
-      for (const record of records) {
+      const there = await records()
+      for (const record of wanted) {
         const body = {
           name: record.name,
           type: record.type,
@@ -147,7 +162,7 @@ export function cloudflareDns(token: string, zoneName: string) {
           ttl: 1,
           comment,
         }
-        const existing = (await recordsUnder(record.name)).find(
+        const existing = there.find(
           (r) => r.name === record.name && r.type === record.type,
         )
         if (existing)
@@ -156,13 +171,13 @@ export function cloudflareDns(token: string, zoneName: string) {
       }
     },
 
-    /** Deletes each record at `domain` or below it; returns their names. */
-    async deleteUnder(domain: string): Promise<string[]> {
+    /** Deletes each record at the name or below it; returns their names. */
+    async deleteAll(): Promise<string[]> {
       const id = await zone()
-      const records = await recordsUnder(domain)
-      for (const record of records)
+      const there = await records()
+      for (const record of there)
         await call("DELETE", `/zones/${id}/dns_records/${record.id}`)
-      return records.map((record) => `${record.name} ${record.type}`)
+      return there.map((record) => `${record.name} ${record.type}`)
     },
 
     /** The published IPv4 ranges of Cloudflare: the only sources of a proxied name. */

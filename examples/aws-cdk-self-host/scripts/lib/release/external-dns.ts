@@ -35,8 +35,8 @@ export async function stackDnsRecords(
 export async function waitForDkim(
   ses: SESv2Client,
   domain: string,
-  minutes = 30,
 ): Promise<void> {
+  const minutes = 30
   const deadline = Date.now() + minutes * 60_000
   for (;;) {
     const identity = await ses.send(

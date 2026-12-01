@@ -172,8 +172,9 @@ function parseOptions(argv: string[]): Options {
   const domain = argv.includes("--domain") ? value("--domain") : undefined
   return {
     accountId: value("--account-id", "SELFHOST_ACCOUNT_ID"),
-    from: value("--from", undefined, "latest"),
-    to: value("--to", undefined, "canary"),
+    // With `--domain`, both versions need the props of 4.0.0: no default.
+    from: value("--from", undefined, domain ? undefined : "latest"),
+    to: value("--to", undefined, domain ? undefined : "canary"),
     domain,
     zone: domain
       ? undefined
@@ -237,9 +238,6 @@ const npmVersion = (spec: string): string => {
     throw new Error(`npm has no @ctxpipe/aws-cdk@${spec}.`)
   return version
 }
-
-/** The Cloudflare zone of a name: its last two labels (`ctxpipe.dev`). */
-const parentZone = (domain: string) => domain.split(".").slice(-2).join(".")
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
@@ -385,6 +383,8 @@ async function main(): Promise<void> {
   let secretArn: string | undefined
   // External DNS: the Cloudflare records and the certificate of the run.
   let cloudflare: CloudflareDns | undefined
+  // True once the run finds no record at the name: then each record there is of this run.
+  let ownsName = false
   let certificateArn: string | undefined
   let verifyRecorded = false
   // The answers of `ctxpipe aws verify` on this stack, for its tests.
@@ -409,29 +409,29 @@ async function main(): Promise<void> {
   // the stack asks for, as the DNS admin of a customer does, and waits for
   // SES to find the DKIM records (the stack sends mail from the domain).
   const writeStackRecords = async () => {
-    if (!cloudflare) return
-    const record = options.recordVerify && !verifyRecorded
-    if (record) await recordVerify("recorded-external-dns-pending.json")
+    if (!cloudflare) return false
+    const recordsAnswers = options.recordVerify && !verifyRecorded
+    if (recordsAnswers) await recordVerify("recorded-external-dns-pending.json")
     const records = await stackDnsRecords(cfn, stackName, domainName)
     if (!records.some((r) => r.name === domainName))
       throw new Error(`The output DnsRecords has no record of ${domainName}.`)
     await cloudflare.write(records, `ctxpipe release test ${runId}`)
     await waitForDkim(ses, domainName)
-    return record
+    return recordsAnswers
   }
   // True only when the last step after the upgrade ran.
   let completed = false
   const deployAndWait = async (context: Record<string, string>) => {
     try {
       deploy(appDir, context, { [tag.key]: tag.value })
-      const record = await writeStackRecords()
+      const recordsAnswers = await writeStackRecords()
       await waitForStatus({
         baseUrl: origin,
         timeoutMs: 20 * 60_000,
         pollMs: 15_000,
         log: console.log,
       })
-      if (record) {
+      if (recordsAnswers) {
         verifyRecorded = true
         await recordVerify("recorded-external-dns.json")
       }
@@ -458,15 +458,16 @@ async function main(): Promise<void> {
           `\nKeeping the stack (--keep): teardown -c stackName=${stackName}`,
         )
       else {
-        await cleanUp("teardown", async () => {
+        const teardownStack = async (name: string) => {
           const result = spawnSync(
             "npx",
-            ["tsx", "scripts/teardown.ts", "-c", `stackName=${stackName}`],
+            ["tsx", "scripts/teardown.ts", "-c", `stackName=${name}`],
             { cwd: join(__dirname, ".."), stdio: "inherit" },
           )
           if (result.status !== 0)
             throw new Error(`teardown exit ${result.status}`)
-        })
+        }
+        await cleanUp("teardown", () => teardownStack(stackName))
         if (zone)
           // The stack delete keeps the DNS validation records of its
           // certificate. Each record under the run's domain is of the run.
@@ -475,28 +476,17 @@ async function main(): Promise<void> {
           )
         else {
           // After the app stack: it uses the exports of the network stack.
-          await cleanUp("teardown network stack", async () => {
-            const result = spawnSync(
-              "npx",
-              [
-                "tsx",
-                "scripts/teardown.ts",
-                "-c",
-                `stackName=${networkStackName}`,
-              ],
-              { cwd: join(__dirname, ".."), stdio: "inherit" },
-            )
-            if (result.status !== 0)
-              throw new Error(`teardown exit ${result.status}`)
-          })
+          await cleanUp("teardown network stack", () =>
+            teardownStack(networkStackName),
+          )
           await cleanUp("delete run certificate", async () => {
             if (certificateArn) await deleteCertificate(acm, certificateArn)
           })
           // Each record at the domain or below it is of the run.
           await cleanUp("delete run Cloudflare records", async () => {
-            if (cloudflare)
+            if (cloudflare && ownsName)
               console.log(
-                `Deleted: ${(await cloudflare.deleteUnder(domainName)).join(", ") || "(none)"}`,
+                `Deleted: ${(await cloudflare.deleteAll()).join(", ") || "(none)"}`,
               )
           })
         }
@@ -525,15 +515,19 @@ async function main(): Promise<void> {
             otherStacks: zone ? [] : [networkStackName],
             // The stack makes the SES identity of its hosted zone
             // (`ses.Identity.publicHostedZone` in the secrets construct),
-            // else of its domain.
-            identities: [owner.email, newcomer.email, zone?.name ?? domainName],
+            // else of its domain. A run that did not get the name has
+            // nothing there: the records, the certificate and the identity
+            // of the name are of another run.
+            identities: [
+              owner.email,
+              newcomer.email,
+              ...(zone ? [zone.name] : ownsName ? [domainName] : []),
+            ],
             dns: zone
               ? { zoneId: zone.id }
-              : {
-                  cloudflare:
-                    cloudflare ??
-                    cloudflareDns(cloudflareToken(), parentZone(domainName)),
-                },
+              : cloudflare && ownsName
+                ? { cloudflare }
+                : undefined,
             domain: domainName,
           }
           // A delete can still be in progress (a final snapshot, an ENI):
@@ -597,16 +591,14 @@ async function main(): Promise<void> {
     })
     if (!zone) {
       await phase("cloudflare records", async () => {
-        cloudflare = cloudflareDns(cloudflareToken(), parentZone(domainName))
+        cloudflare = cloudflareDns(cloudflareToken(), domainName)
         // One run at a time on the name: a record there is of another run.
-        const there = await cloudflare.recordsUnder(domainName)
-        if (there.length > 0) {
-          const names = there.map((r) => `${r.name} ${r.type}`).join(", ")
-          cloudflare = undefined
+        const there = await cloudflare.records()
+        if (there.length > 0)
           throw new Error(
-            `Records of another run are at ${domainName}: ${names}. Wait for that run, or tear it down.`,
+            `Records of another run are at ${domainName}: ${there.map((r) => `${r.name} ${r.type}`).join(", ")}. Wait for that run, or tear it down.`,
           )
-        }
+        ownsName = true
       })
     }
     // Before any spend: the candidate must be the code of the checkout.

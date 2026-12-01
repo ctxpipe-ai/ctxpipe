@@ -23,7 +23,7 @@ import { HttpResponse, http } from "msw"
 import { clientConfig } from "../aws"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
-import type { CloudflareDns } from "./cloudflare-dns"
+import { cloudflareDns } from "./cloudflare-dns"
 import { deleteRecordsUnder, sweep } from "./sweep"
 
 /*
@@ -40,6 +40,8 @@ type Account = {
   /** The status of the network stack of an external-DNS run, when it is there. */
   networkStack?: string
   certificates: { arn: string; domain: string }[]
+  /** The records of the Cloudflare zone `ctxpipe.dev`. */
+  cloudflareRecords: { name: string; type: string }[]
   /** EC2 resources with their tag value (the run id). */
   volumes: { id: string; run: string }[]
   snapshots: { id: string; volume: string; run: string }[]
@@ -63,6 +65,7 @@ type Account = {
 }
 const empty = (): Account => ({
   certificates: [],
+  cloudflareRecords: [{ name: "app.ctxpipe.dev", type: "CNAME" }],
   volumes: [],
   snapshots: [],
   addresses: [],
@@ -131,6 +134,23 @@ const server = setupFetchMocks(
       return xml(
         `<DescribeStacksResponse><DescribeStacksResult><Stacks>${members}</Stacks></DescribeStacksResult></DescribeStacksResponse>`,
       )
+    },
+  ),
+  http.get("https://api.cloudflare.com/client/v4/zones", () =>
+    HttpResponse.json({ success: true, result: [{ id: "zone-1" }] }),
+  ),
+  http.get(
+    "https://api.cloudflare.com/client/v4/zones/zone-1/dns_records",
+    ({ request }) => {
+      const suffix =
+        new URL(request.url).searchParams.get("name.endswith") ?? ""
+      return HttpResponse.json({
+        success: true,
+        result: account.cloudflareRecords
+          .filter((r) => r.name.endsWith(suffix))
+          .map((r, i) => ({ id: String(i), content: "x", ...r })),
+        result_info: { page: 1, total_pages: 1 },
+      })
     },
   ),
   http.post(`https://acm.${region}.amazonaws.com/`, ({ request }) => {
@@ -490,37 +510,26 @@ describe("the leftover sweep", () => {
   })
 
   test("with external DNS, names the network stack, the Cloudflare records and the certificate of the name", async () => {
-    // The records under the name; the sweep asks the Cloudflare module for them.
-    const cloudflare = {
-      recordsUnder: async (domain: string) =>
-        domain === "selfhost-test.ctxpipe.dev"
-          ? [
-              {
-                id: "1",
-                name: "selfhost-test.ctxpipe.dev",
-                type: "CNAME",
-                content: "alb",
-              },
-              {
-                id: "2",
-                name: "x._domainkey.selfhost-test.ctxpipe.dev",
-                type: "CNAME",
-                content: "dkim",
-              },
-            ]
-          : [],
-    } as unknown as CloudflareDns
     const external = {
       ...target,
       identities: ["selfhost-test.ctxpipe.dev"],
       otherStacks: ["CtxpipeRelease-r1-Network"],
-      dns: { cloudflare },
+      dns: {
+        cloudflare: cloudflareDns("cf-test-token", "selfhost-test.ctxpipe.dev"),
+      },
       domain: "selfhost-test.ctxpipe.dev",
     }
     account = {
       ...empty(),
       networkStack: "DELETE_IN_PROGRESS",
       identities: ["selfhost-test.ctxpipe.dev"],
+      cloudflareRecords: [
+        ...empty().cloudflareRecords,
+        { name: "selfhost-test.ctxpipe.dev", type: "CNAME" },
+        { name: "x._domainkey.selfhost-test.ctxpipe.dev", type: "CNAME" },
+        // Its name ends with the name, but it is not below it.
+        { name: "oldselfhost-test.ctxpipe.dev", type: "CNAME" },
+      ],
       certificates: [
         { arn: "arn:cert-run", domain: "selfhost-test.ctxpipe.dev" },
         { arn: "arn:cert-other", domain: "app.ctxpipe.dev" },
@@ -539,15 +548,19 @@ describe("the leftover sweep", () => {
 
     // After the teardown: the network stack is gone.
     account = empty()
+    expect(await sweep(clients, external)).toEqual([])
+
+    // A run that did not get the name: the records, the certificate and the
+    // identity of the name are of another run.
+    account = {
+      ...empty(),
+      cloudflareRecords: [{ name: "selfhost-test.ctxpipe.dev", type: "CNAME" }],
+      certificates: [
+        { arn: "arn:cert-other-run", domain: "selfhost-test.ctxpipe.dev" },
+      ],
+    }
     expect(
-      await sweep(clients, {
-        ...external,
-        dns: {
-          cloudflare: {
-            recordsUnder: async () => [],
-          } as unknown as CloudflareDns,
-        },
-      }),
+      await sweep(clients, { ...external, identities: [], dns: undefined }),
     ).toEqual([])
   })
 

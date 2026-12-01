@@ -7,7 +7,7 @@ import {
 } from "@aws-sdk/client-acm"
 
 import { errorName } from "../aws"
-import type { RunRecord } from "./cloudflare-dns"
+import { type RunRecord, hostName } from "./cloudflare-dns"
 
 /*
  * The certificate of a run on a name whose DNS is not in Route 53: a
@@ -46,9 +46,9 @@ export async function validationRecord(
     ).Certificate?.DomainValidationOptions?.[0]?.ResourceRecord
     if (record?.Name && record.Value)
       return {
-        name: record.Name.replace(/\.$/, "").toLowerCase(),
+        name: hostName(record.Name),
         type: "CNAME",
-        value: record.Value.replace(/\.$/, "").toLowerCase(),
+        value: hostName(record.Value),
         proxied: false,
       }
     await sleep(2_000)
@@ -60,8 +60,8 @@ export async function validationRecord(
 export async function waitForIssued(
   acm: ACMClient,
   arn: string,
-  minutes = 30,
 ): Promise<void> {
+  const minutes = 30
   const deadline = Date.now() + minutes * 60_000
   for (;;) {
     const status = (

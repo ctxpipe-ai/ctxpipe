@@ -161,11 +161,11 @@ AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
 
 ### With an existing network and DNS at Cloudflare (`--domain`)
 
-With `--domain selfhost-test.ctxpipe.dev`, the run deploys as a customer with a VPC and DNS at Cloudflare does (ADR-076 decision 7.3), and takes no zone flags. Both versions must have the props of 4.0.0 (`network`, `customDomain.certificate`, `loadBalancer.allowedCidrs`). One run at a time uses the name: the run stops before any spend when a record is at the name or below it.
+With `--domain selfhost-test.ctxpipe.dev`, the run deploys as a customer with a VPC and DNS at Cloudflare does (ADR-076 decision 7.3), and takes no zone flags. Both versions must have the props of 4.0.0 (`network`, `customDomain.certificate`, `loadBalancer.allowedCidrs`), so give `--from` and `--to`: they have no default with `--domain`. One run at a time uses the name: the run stops before any spend when a record is at the name or below it.
 
 - Before the deploy, it requests an ACM certificate of the name and writes its validation CNAME at Cloudflare. It passes the issued certificate to the construct (`-c certificateArn=…`).
 - `-c newNetwork=1` makes a second stack, `CtxpipeRelease-<run id>-Network`: a VPC with public and private subnets and one NAT gateway. The ctxpipe stack goes into its private subnets. `-c allowedCidrs=…` sets the published Cloudflare IPv4 ranges, so that only Cloudflare reaches the load balancer.
-- After each deploy, it reads the stack output `DnsRecords`, and writes those records at Cloudflare: the name as a proxied CNAME to the load balancer, and the DKIM CNAMEs (not proxied). It waits until SES finds the DKIM records, because the stack sends mail from the name.
+- After each deploy, it reads the stack output `DnsRecords`, and writes those records at Cloudflare. The token can edit each record of the zone, so the harness writes and deletes only records at the name or below it, and writes none when the output names another host: the name as a proxied CNAME to the load balancer, and the DKIM CNAMEs (not proxied). It waits until SES finds the DKIM records, because the stack sends mail from the name.
 - The name is behind Cloudflare Access. The smoke and the product checks run on the agent host and pass Access through its WARP client; the run has no service token.
 - The teardown deletes the ctxpipe stack, then the network stack, the certificate and each Cloudflare record at the name or below it. The sweep also fails the run on the network stack, a certificate of the name, or a Cloudflare record at the name.
 

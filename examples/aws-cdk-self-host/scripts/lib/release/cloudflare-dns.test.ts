@@ -154,7 +154,7 @@ describe("stackRecords", () => {
 })
 
 describe("cloudflareDns", () => {
-  const dns = () => cloudflareDns(TOKEN, "ctxpipe.dev")
+  const dns = () => cloudflareDns(TOKEN, domain)
 
   test("writes the records of a run, and replaces a record of the same name and type", async () => {
     // A record of an earlier deploy of the same run (the upgrade deploys again).
@@ -193,7 +193,7 @@ describe("cloudflareDns", () => {
       row(`old${domain}`),
     ]
 
-    const deleted = await dns().deleteUnder(domain)
+    const deleted = await dns().deleteAll()
 
     expect(deleted.sort()).toEqual(
       [
@@ -208,6 +208,28 @@ describe("cloudflareDns", () => {
     expect(rows.map((r) => r.name)).toEqual(["app.ctxpipe.dev", `old${domain}`])
   })
 
+  test("writes no record when a name is not at the name or below it", async () => {
+    // A stack output (or a bug) that names another host of the zone.
+    const wanted = [
+      ...stackRecords(output, domain),
+      {
+        name: "hub.ctxpipe.dev",
+        type: "CNAME" as const,
+        value: "other.example.com",
+        proxied: true,
+      },
+    ]
+    rows = [row("hub.ctxpipe.dev")]
+
+    await expect(
+      dns().write(wanted, "ctxpipe release test r1"),
+    ).rejects.toThrow(
+      /at selfhost-test.ctxpipe.dev or below it only, not: hub.ctxpipe.dev/,
+    )
+    expect(calls).toEqual([])
+    expect(rows.map((r) => r.name)).toEqual(["hub.ctxpipe.dev"])
+  })
+
   test("gives the Cloudflare IPv4 ranges", async () => {
     expect(await dns().ipv4Ranges()).toEqual([
       "173.245.48.0/20",
@@ -216,11 +238,11 @@ describe("cloudflareDns", () => {
   })
 
   test("fails with the answer of Cloudflare, and for a zone that the token does not see", async () => {
+    await expect(cloudflareDns("wrong", domain).records()).rejects.toThrow(
+      /403 10000 Authentication error/,
+    )
     await expect(
-      cloudflareDns("wrong", "ctxpipe.dev").recordsUnder(domain),
-    ).rejects.toThrow(/403 10000 Authentication error/)
-    await expect(
-      cloudflareDns(TOKEN, "example.com").recordsUnder(domain),
+      cloudflareDns(TOKEN, "selfhost-test.example.com").records(),
     ).rejects.toThrow(/no zone example.com/)
   })
 })

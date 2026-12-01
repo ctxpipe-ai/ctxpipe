@@ -49,9 +49,9 @@ const env = {
 }
 const stack = new cdk.Stack(app, stackName, { stackName, env })
 
-// External DNS (4.0.0 and later): with `certificateArn` and no
-// `hostedZoneId`, the stack takes that issued certificate, and its output
-// `DnsRecords` gives the records for the DNS admin of the domain.
+// External DNS (4.0.0 and later): with `certificateArn`, the stack takes
+// that issued certificate, and its output `DnsRecords` gives the records
+// for the DNS admin of the domain.
 const hostedZoneId = String(ctx("hostedZoneId") ?? "")
 const certificateArn = String(ctx("certificateArn") ?? "")
 const domainName = String(ctx("domainName") ?? "")
@@ -59,7 +59,8 @@ const domainName = String(ctx("domainName") ?? "")
 // 4.0.0 ignores both, and takes `customDomain.hostedZone`. The release test
 // deploys such a version (npm `latest`) with this app.
 const orgSlug = ctx("orgSlug")
-const customDomain: CtxPipeProps["customDomain"] = hostedZoneId
+// `certificateArn` wins over the zone of `cdk.json`.
+const customDomain: CtxPipeProps["customDomain"] = !certificateArn
   ? {
       domainName,
       hostedZone: cdk.aws_route53.HostedZone.fromHostedZoneAttributes(

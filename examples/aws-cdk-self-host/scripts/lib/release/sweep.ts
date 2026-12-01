@@ -88,8 +88,9 @@ type SweepTarget = {
   /**
    * Where the records of the domain are: the hosted zone that the runs
    * share (it stays), or the Cloudflare zone of an external-DNS run.
+   * Absent: the run did not get the name, so nothing at it is of the run.
    */
-  dns: { zoneId: string } | { cloudflare: CloudflareDns }
+  dns?: { zoneId: string } | { cloudflare: CloudflareDns }
   /**
    * The domain of the run: `<run id>.<zone>`, or the name of an
    * external-DNS run. No record at it or below it may stay, and no
@@ -340,6 +341,7 @@ export async function sweep(
       (page) => page.logGroups,
     ))
       if (group.logGroupName === name) left.push(`Log group: ${name}`)
+  if (!target.dns) return left
   if ("zoneId" in target.dns)
     for (const record of await runRecords(
       clients.route53,
@@ -348,9 +350,7 @@ export async function sweep(
     ))
       left.push(`DNS record: ${record.Name} ${record.Type}`)
   else
-    for (const record of await target.dns.cloudflare.recordsUnder(
-      target.domain,
-    ))
+    for (const record of await target.dns.cloudflare.records())
       left.push(`Cloudflare record: ${record.name} ${record.type}`)
   for (const arn of await certificatesOf(clients.acm, target.domain))
     left.push(`ACM certificate: ${arn}`)
