@@ -19,7 +19,10 @@ import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
 } from "../graph/scipProto.js"
-import { findSymlinksOutsideCheckout } from "../repositories/paths.js"
+import {
+  findSymlinksOutsideCheckout,
+  readContainedFile,
+} from "../repositories/paths.js"
 import {
   findDartPackages,
   findDotnetRoots,
@@ -405,35 +408,15 @@ export async function runScipIndexer(input: {
       return runDartIndexer({ ...input, shardPath })
     })
   }
-  const fileExists = (path: string) =>
-    stat(join(input.checkoutPath, path)).then(
-      () => true,
-      () => false,
-    )
   if (
     input.indexerId === "clang" &&
-    !(await fileExists("compile_commands.json"))
+    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
+      () => true,
+      () => false,
+    ))
   ) {
     await mkdir(dirname(shardPath), { recursive: true })
     skipIndexer({ indexerId: "clang" }, "no_compilation_database")
-    await writeEmptyShard(shardPath)
-    return {}
-  }
-
-  // scip-php reads the dependencies from the vendor folder of the checkout,
-  // and gives no index without it. The indexers download no dependency
-  // (ADR-079), so a checkout without the folder is a clean skip. A checkout
-  // that has the folder still starts scip-php, and the scip-php install of
-  // the image has no vendor folder of its own, so that run fails (CTX-1875).
-  if (
-    input.indexerId === "php" &&
-    !(
-      (await fileExists("vendor/autoload.php")) &&
-      (await fileExists("vendor/composer/installed.php"))
-    )
-  ) {
-    await mkdir(dirname(shardPath), { recursive: true })
-    skipIndexer({ indexerId: "php" }, "no_vendor_directory")
     await writeEmptyShard(shardPath)
     return {}
   }
@@ -463,8 +446,19 @@ export async function runScipIndexer(input: {
     return {}
   }
 
+  // In the checkout queue, so runs on one checkout start in the order they
+  // were requested.
   await withCheckoutMutex(input.checkoutPath, async () => {
     await mkdir(dirname(shardPath), { recursive: true })
+    const skipReason =
+      input.indexerId === "php"
+        ? await phpSkipReason(input.checkoutPath)
+        : undefined
+    if (skipReason) {
+      skipIndexer({ indexerId: input.indexerId }, skipReason)
+      await writeEmptyShard(shardPath)
+      return
+    }
     const generatedPath = join(resolve(input.checkoutPath), "index.scip")
     const temporaryPath = join(
       dirname(shardPath),
@@ -815,6 +809,8 @@ async function indexTypeScriptProject(input: {
 type SkipReason =
   | "no_compilation_database"
   | "no_vendor_directory"
+  | "vendor_without_reference"
+  | "php_parser_conflict"
   | "no_build_root"
   | "build_failed"
   | "no_semanticdb"
@@ -839,6 +835,83 @@ function skipIndexer(
     ...(input.root === undefined ? {} : { root: input.root || "." }),
     ...(error === undefined ? {} : { error: errorMessage(error) }),
   })
+}
+
+/**
+ * Why scip-php 0.0.2 cannot index the checkout, from its vendor folder, or
+ * undefined. This check reads `installed.php` as text. scip-php itself runs
+ * the autoloader of the repository, as other indexers run build scripts.
+ *
+ * - scip-php reads the dependencies from the vendor folder of the checkout,
+ *   and the indexers download no dependency (ADR-079).
+ * - scip-php stops when the root package has no reference (a vendor folder
+ *   installed outside git).
+ * - The autoloader of the repository comes before the one of scip-php, so
+ *   nikic/php-parser 5 replaces the version 4 of scip-php, and it stops.
+ *
+ * An `installed.php` that is too large or that cannot be read is skipped as
+ * `no_vendor_directory`.
+ */
+async function phpSkipReason(
+  checkoutPath: string,
+): Promise<SkipReason | undefined> {
+  const hasAutoload = await stat(join(checkoutPath, "vendor/autoload.php"))
+    .then((stats) => stats.isFile())
+    .catch(() => false)
+  const installed = hasAutoload
+    ? await readContainedFile(
+        checkoutPath,
+        "vendor/composer/installed.php",
+        "",
+        4 * 1024 * 1024,
+      ).catch(() => undefined)
+    : undefined
+  if (installed === undefined || !Buffer.isBuffer(installed))
+    return "no_vendor_directory"
+  const text = installed.toString("utf8")
+  const root = phpArrayBody(text, "root")
+  if (root === undefined || /'reference'\s*=>\s*null\b/i.test(root))
+    return "vendor_without_reference"
+  const phpParser = phpArrayBody(text, "nikic/php-parser") ?? ""
+  // `version` is 5.0.0.0 for a release, and 9999999-dev for a branch, which
+  // has its version in an alias such as 5.x-dev.
+  const versions = [
+    ...phpParser.matchAll(/'version'\s*=>\s*'(\d+)\./g),
+    ...(phpArrayBody(phpParser, "aliases") ?? "").matchAll(/'(\d+)\./g),
+  ]
+  if (versions.some(([, major]) => Number(major) >= 5))
+    return "php_parser_conflict"
+  return undefined
+}
+
+/**
+ * The body of the first `'key' => array(…)` of PHP source, up to its own
+ * closing parenthesis, or undefined. One pass over the text, which skips
+ * quoted strings, so the time is linear in the size of the text.
+ */
+function phpArrayBody(source: string, key: string): string | undefined {
+  const head = new RegExp(`'${key}'\\s*=>\\s*array\\s*\\(`, "y")
+  for (
+    let at = source.indexOf(`'${key}'`);
+    at !== -1;
+    at = source.indexOf(`'${key}'`, at + 1)
+  ) {
+    head.lastIndex = at
+    if (!head.test(source)) continue
+    let depth = 1
+    for (let i = head.lastIndex; i < source.length; i++) {
+      const char = source[i]
+      if (char === "'" || char === '"') {
+        for (i++; i < source.length && source[i] !== char; i++) {
+          if (source[i] === "\\") i++
+        }
+      } else if (char === "(") depth++
+      else if (char === ")" && --depth === 0)
+        return source.slice(head.lastIndex, i)
+    }
+    return undefined
+  }
+  return undefined
 }
 
 /** An Index holding only empty metadata: valid, and not a 0-byte file. */
