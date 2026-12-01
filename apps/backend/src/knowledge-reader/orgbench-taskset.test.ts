@@ -434,13 +434,13 @@ describe("a twin with no mail, whose store keeps the original page URLs", async 
   const acme = await loadTwin("acme-v1", arms)
   const page = {
     ref: "confluence/HB/release-rotation--987654321.md",
-    kind: "wiki",
+    kind: "wiki" as const,
     url: "https://wiki.acme.example/pages/viewpage.action?pageId=987654321",
     text: "# Release rotation\n\nThe rotation is weekly.",
   }
   const issue = {
     ref: "linear/teams/ACME/issues/acme-42--1234567.md",
-    kind: "jira",
+    kind: "jira" as const,
     url: "https://jira.acme.example/browse/ACME-42",
     text: "The rotation is late.",
   }
