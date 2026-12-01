@@ -1,10 +1,4 @@
-import {
-  chmod,
-  mkdir,
-  readFile,
-  rm,
-  writeFile,
-} from "node:fs/promises"
+import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"

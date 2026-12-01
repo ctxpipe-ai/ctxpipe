@@ -138,7 +138,7 @@ async function runJob(
   if (status === undefined) {
     // The wrapper is gone: its reaper may not have run, and a process of the
     // job can hold the output pipes. Reap before the pipes are drained.
-    const reaped = await runCommand(binary, ["reap", String(uid)]).catch(
+    const reaped = await runToEnd(binary, ["reap", String(uid)]).catch(
       (error: unknown) => ({
         code: null,
         stderr: error instanceof Error ? error.message : String(error),
@@ -286,7 +286,7 @@ async function rssOfUid(uid: number): Promise<number> {
 }
 
 /** Runs a command to its end, with no env, and returns its output. */
-export function runCommand(
+export function runToEnd(
   binary: string,
   args: string[],
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {

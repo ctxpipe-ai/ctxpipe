@@ -4,30 +4,34 @@
  * Before a job, the broker gives the paths that the job writes to the job
  * uid. After the job, it gives them back to root, and only then does the uid
  * go back to the pool. The walks use `lchown` and never follow a symlink.
- * The container has no `DAC_OVERRIDE`, so before a walk descends into a
- * folder that root cannot read, it gives root full access to that folder
- * (`FOWNER`). Thus a job cannot block the walk back with a folder of mode
- * 000.
+ * The container has no `DAC_OVERRIDE` or `DAC_READ_SEARCH`, so root reads
+ * a folder of another owner only through its permission bits. Before a walk
+ * descends into a folder that root cannot read, it makes root the owner
+ * (`CHOWN`) and gives root full access (`FOWNER`). Thus a job cannot block
+ * the walk back with a folder of mode 000.
  */
 import { chmod, lchown, lstat, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
-/** The job uids and gids of the wrapper (`grants.rs`): 100000 to 999999. */
-export function isJobId(id: number): boolean {
-  return id >= 100_000 && id < 1_000_000
+/** The job uids and gids of the wrapper (`grants.rs`). */
+export const JOB_IDS = { first: 100_000, last: 999_999 }
+
+function isJobId(id: number): boolean {
+  return id >= JOB_IDS.first && id <= JOB_IDS.last
 }
+
+type Stats = Awaited<ReturnType<typeof lstat>>
 
 /**
  * Visits each entry below `root` and `root` itself, children first, with no
- * symlink followed. When root cannot list a folder, the walk gives root full
- * access to it first. A missing `root` is no error.
+ * symlink followed. When root cannot list a folder that `mayTake` accepts,
+ * the walk makes root its owner with full access first; another such folder
+ * is not entered. A missing `root` is no error.
  */
 async function walk(
   root: string,
-  visit: (
-    path: string,
-    stats: Awaited<ReturnType<typeof lstat>>,
-  ) => Promise<void>,
+  visit: (path: string, stats: Stats) => Promise<void>,
+  mayTake: (stats: Stats) => boolean = () => true,
 ): Promise<void> {
   const stats = await lstat(root).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined
@@ -38,11 +42,13 @@ async function walk(
     const names = await readdir(root).catch(
       async (error: NodeJS.ErrnoException) => {
         if (error.code !== "EACCES") throw error
-        await chmod(root, (stats.mode & 0o7777) | 0o700)
+        if (!mayTake(stats)) return []
+        await lchown(root, 0, 0)
+        await chmod(root, (Number(stats.mode) & 0o7777) | 0o700)
         return readdir(root)
       },
     )
-    for (const name of names) await walk(join(root, name), visit)
+    for (const name of names) await walk(join(root, name), visit, mayTake)
   }
   await visit(root, stats)
 }
@@ -64,11 +70,18 @@ export async function giveBackToRoot(paths: string[]): Promise<void> {
  * group is a job id back to root. Each other entry keeps its owner.
  */
 export async function recoverJobFiles(root: string): Promise<number> {
+  const ofJob = (stats: Stats) =>
+    isJobId(Number(stats.uid)) || isJobId(Number(stats.gid))
   let recovered = 0
-  await walk(root, async (entry, stats) => {
-    if (!isJobId(Number(stats.uid)) && !isJobId(Number(stats.gid))) return
-    await lchown(entry, 0, 0)
-    recovered += 1
-  })
+  await walk(
+    root,
+    async (entry, stats) => {
+      if (!ofJob(stats)) return
+      await lchown(entry, 0, 0)
+      recovered += 1
+    },
+    // A folder of another owner keeps its owner.
+    ofJob,
+  )
   return recovered
 }

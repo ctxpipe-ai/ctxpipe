@@ -12,11 +12,9 @@
  */
 import { readFile } from "node:fs/promises"
 
-import {
-  CHECKOUT_SANDBOX_BINARY,
-  runCommand as run,
-} from "./checkoutSandbox.js"
+import { CHECKOUT_SANDBOX_BINARY, runToEnd } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
+import { JOB_IDS } from "./ownership.js"
 
 export class SandboxSelfTestError extends Error {
   constructor(reason: string) {
@@ -26,14 +24,16 @@ export class SandboxSelfTestError extends Error {
 
 /**
  * The files below `root`, on its file system only, whose owner or group is a
- * job id (100000 to 999999). `/tmp` is left out: no job may write it, and the
+ * job id (`JOB_IDS`). `/tmp` is left out: no job may write it, and the
  * self-test of the wrapper makes its own files there.
  */
 export async function filesOwnedByJobIds(
   root: string,
   limit = 10,
 ): Promise<string[]> {
-  const { code, stdout, stderr } = await run("/usr/bin/find", [
+  const above = `+${JOB_IDS.first - 1}`
+  const below = `-${JOB_IDS.last + 1}`
+  const { code, stdout, stderr } = await runToEnd("/usr/bin/find", [
     root,
     "-xdev",
     "(",
@@ -44,17 +44,17 @@ export async function filesOwnedByJobIds(
     "-o",
     "(",
     "-uid",
-    "+99999",
+    above,
     "-uid",
-    "-1000000",
+    below,
     ")",
     "-print",
     "-o",
     "(",
     "-gid",
-    "+99999",
+    above,
     "-gid",
-    "-1000000",
+    below,
     ")",
     "-print",
   ])
@@ -82,12 +82,12 @@ export async function abstractUnixSockets(
 }
 
 /** Throws `SandboxSelfTestError` when the sandbox cannot run jobs safely. */
-export async function runSandboxStartSelfTest(
+export async function runSandboxStartSelfTest({
   binary = CHECKOUT_SANDBOX_BINARY,
   imageRoot = "/",
   unixTable = "/proc/net/unix",
-): Promise<string> {
-  const test = await run(binary, [
+} = {}): Promise<string> {
+  const test = await runToEnd(binary, [
     "self-test",
     "--uid",
     String(JOB_UID_PARTS.scip.first),
@@ -109,7 +109,7 @@ export async function runSandboxStartSelfTest(
   const owned = await filesOwnedByJobIds(imageRoot)
   if (owned.length > 0)
     throw new SandboxSelfTestError(
-      `files of the image have an owner or a group in the job range (100000 to 999999): ${owned.join(", ")}`,
+      `files of the image have an owner or a group in the job range (${JOB_IDS.first} to ${JOB_IDS.last}): ${owned.join(", ")}`,
     )
   return test.stdout.trim()
 }

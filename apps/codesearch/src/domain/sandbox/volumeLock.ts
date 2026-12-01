@@ -15,7 +15,7 @@ import { createInterface } from "node:readline"
 
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 
-export type VolumeLock = { lock(): Promise<void>; unlock(): Promise<void> }
+type VolumeLock = { lock(): Promise<void>; unlock(): Promise<void> }
 
 /**
  * A lock on `path`. At its first lock, it runs `recover` (the recovery after

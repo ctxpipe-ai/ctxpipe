@@ -26,13 +26,6 @@ export const JOB_UID_PARTS: Record<SandboxJobKind, Part> = {
   astgrep: { first: 100_100, size: 16, perOrg: 8 },
 }
 
-/** Each uid of the pool, for the recovery and the start checks. */
-export function jobUids(parts = JOB_UID_PARTS): number[] {
-  return Object.values(parts).flatMap(({ first, size }) =>
-    Array.from({ length: size }, (_, index) => first + index),
-  )
-}
-
 /** A structural search found no free uid: the route answers HTTP 429. */
 export class JobUidPoolFullError extends Error {
   constructor(kind: SandboxJobKind) {
