@@ -14,7 +14,14 @@ On 2026-12-01, the CTO decided these points:
 - **No dependency download, for each language.** The CTO chose one rule for all languages: either each indexer gets its dependencies, or none does. The CTO chose "none" after the dependency table and the risk of a download step: "none, it's not worth it, the time, the volume, the surface, it's just not worth it". No language gets a special case. The loss of each language is the accepted cost (decision 5).
 - **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and SCIP jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
 
-On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/issue/CTX-1890)) added detail to decisions 2, 3, 5 and 8. The detail is the command line of the wrapper, the status pipe for its result, the env of the job, the job uid range, the system paths (also the write grant on `/dev/null`, which the wrapper gives because each shell redirects to it), and two rows of the seccomp table. No decision of the CTO changed.
+On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/issue/CTX-1890)) added detail to decisions 2, 3, 5 and 8:
+
+- the command line of the wrapper, and the status pipe for its result;
+- the env of the job, and the job uid range;
+- the system paths, also the write grant on `/dev/null` (each shell redirects to it);
+- two rows of the seccomp table.
+
+No decision of the CTO changed.
 
 ## Context
 
@@ -155,7 +162,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 ### 2. The mechanism: one exec wrapper, `checkout-sandbox`
 
 - A new static binary in a new Rust crate `packages/checkout-sandbox`. It uses the `landlock` crate (by the Landlock maintainers) and a seccomp BPF filter. The broker gives the job uid and the grants to the wrapper through an inherited pipe, not in argv, because the paths hold the org and repository ids (decision 7). The broker calls `checkout-sandbox run -- <argv of the command>`, with the grants on file descriptor 3 and a status pipe on file descriptor 4. The binary also has `checkout-sandbox reap <job uid>` (below) and `checkout-sandbox self-test --uid <job uid>` (decision 8).
-- The wrapper starts as root. It reads the grants from the pipe. It marks the status pipe close-on-exec, and closes each other file descriptor above stderr (`close_range(5, ~0U)`), so that the job gets no socket or file of the server. It makes a close-on-exec failure pipe and forks. The child never writes the status pipe, and the status pipe closes at `exec`. The child does these steps in this order. When a step fails, the child writes the reason on the failure pipe and stops. Data on the failure pipe gives the `unavailable` result. End of file without data means that `exec` worked:
+- The wrapper starts as root. It reads the grants from the pipe (fd 3), then closes that pipe. It marks the status pipe (fd 4) close-on-exec. It closes each file descriptor above the status pipe (`close_range(5, ~0U)`). Thus the job gets no socket or file of the server. It makes a close-on-exec failure pipe and forks. The child never writes the status pipe, and the status pipe closes at `exec`. The child does these steps in this order. When a step fails, the child writes the reason on the failure pipe and stops. Data on the failure pipe gives the `unavailable` result. End of file without data means that `exec` worked:
   1. `setsid`, so that the job is in a new session;
   2. `setgroups([])`, `setgid` and `setuid` to the job uid, and drop all capabilities. The job gid is the job uid;
   3. set `RLIMIT_NPROC` for the job uid, so that a job cannot start processes without limit;
@@ -167,9 +174,9 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
   - `exit <code>`: the job ran, and the reaper ended each process of the job uid. A signal that ended the job gives 128 + the signal.
   - `unavailable: <reason>`: a step before `exec` failed, and the job did not run.
   - `reaper: <reason>`: processes of the job uid can be left, because the reaper did not end within its time limit or could not start.
-  - The broker reads only this line. No line (the wrapper is gone) counts as `reaper:`. The exit code of the wrapper is only for a person, and the broker ignores it: the wrapper writes the reason to stderr and exits with 125 (`unavailable`) or 124 (`reaper`), or with the code of the `exit` line.
+  - The broker reads only this line. No line (the wrapper is gone) counts as `reaper:`. The exit code of the wrapper is only for a person, and the broker ignores it. The wrapper writes the reason to stderr. It exits with 125 (`unavailable`), 124 (`reaper`), or the code of the `exit` line.
 - **The reaper.** The parent waits for the child. Then a reaper process ends each process of the job uid:
-  1. Each job uid has its own reaper uid, which no other process uses. A job uid is between 100000 and 999999, and its reaper uid is the job uid plus 1000000. Thus no job uid is the reaper uid of another job, and no entry of `/etc/passwd` or `/etc/group` of the image uses a job uid or gid. The wrapper refuses a uid out of this range. The reaper sets its real and saved uid to the reaper uid and its effective uid to the job uid (`setresuid(reaper uid, job uid, reaper uid)`), with no capability. The kernel lets a signal through when the real or effective uid of the sender is the real or saved uid of the target. Thus the reaper can signal only the processes of the job uid, and a job process cannot signal the reaper. Root processes keep their uid, so the reaper cannot signal them.
+  1. Each job uid has its own reaper uid, which no other process uses. A job uid is between 100000 and 999999, and its reaper uid is the job uid plus 1000000. Thus no job uid is the reaper uid of another job. No entry of `/etc/passwd` or `/etc/group` of the image uses a job uid or gid. The wrapper refuses a uid out of this range. The reaper sets its real and saved uid to the reaper uid and its effective uid to the job uid (`setresuid(reaper uid, job uid, reaper uid)`), with no capability. The kernel lets a signal through when the real or effective uid of the sender is the real or saved uid of the target. Thus the reaper can signal only the processes of the job uid, and a job process cannot signal the reaper. Root processes keep their uid, so the reaper cannot signal them.
   2. It sends `kill(-1, SIGKILL)`.
   3. It reads `/proc` and repeats step 2 until no process of the job uid is left, apart from zombies. The repeated sweeps and the time limit below end a job that forks during a sweep.
   - Probed in the codesearch image: a job with a fork chain (each process forks and exits) and a `SIGCONT` loop ended after 8 sweeps. A root process lived, and the job could not signal root.
