@@ -39,7 +39,7 @@ export function FormatUpgradeWorkspacesNotice(props: {
     : null
   const askAdmin =
     isAdmin === false ? (
-      <span className="self-center text-xs">{MEMBER_ASK_ADMIN}</span>
+      <span className="self-center text-xs trim-cap">{MEMBER_ASK_ADMIN}</span>
     ) : null
   return (
     <InlineAlert

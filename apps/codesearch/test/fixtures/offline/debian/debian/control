@@ -1,0 +1,12 @@
+Source: fx
+Section: misc
+Priority: optional
+Maintainer: Fixture <fixture@example.invalid>
+Build-Depends: debhelper-compat (= 13)
+Standards-Version: 4.6.2
+
+Package: fx
+Architecture: all
+Depends: ${misc:Depends}, libc6
+Description: a fixture
+ A fixture package.

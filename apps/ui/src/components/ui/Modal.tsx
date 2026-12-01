@@ -6,7 +6,8 @@ import {
   ModalOverlay,
   Modal as RACModal,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
+
+import { tv } from "@/lib/utils"
 
 /*
  * `duration-100` also sets `transition-duration`, and the initial

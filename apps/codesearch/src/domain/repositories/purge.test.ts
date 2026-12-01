@@ -1,4 +1,5 @@
 import {
+  chmod,
   lstat,
   mkdir,
   readdir,
@@ -75,6 +76,44 @@ describe("purgeRepositoryFromDisk", () => {
 
     const entries = await readdir(join(repoCacheDir, "org_1"))
     expect(entries).not.toContain("repo_abc")
+  })
+
+  it("removes the indexer cache and the job folders of the repository, also read-only ones, and keeps those of other repositories", async () => {
+    const indexerCacheDir = join(root, "indexer-cache")
+    // A Go module cache is read-only; the test runs as a user that is not
+    // root on the host, as the CDK task does.
+    const module = join(
+      indexerCacheDir,
+      "org_1",
+      "repo_abc",
+      "cache",
+      "go",
+      "m@v1",
+    )
+    await mkdir(module, { recursive: true })
+    await writeFile(join(module, "a.go"), "package m\n")
+    await chmod(join(module, "a.go"), 0o444)
+    await chmod(module, 0o555)
+    // A job folder beside the checkouts, with read-only content.
+    const job = join(repoCacheDir, "org_1", "repo_abc", "jobs", "j", "tmp")
+    await mkdir(job, { recursive: true })
+    await writeFile(join(job, "f"), "x")
+    await chmod(job, 0o555)
+    await mkdir(join(indexerCacheDir, "org_1", "repo_other", "cache"), {
+      recursive: true,
+    })
+
+    await purgeRepositoryFromDisk({
+      orgId: "org_1",
+      repoId: "repo_abc",
+      repoName: "owner/repo",
+      zoektRepoId: 42,
+    })
+
+    expect(await readdir(join(indexerCacheDir, "org_1"))).toEqual([
+      "repo_other",
+    ])
+    expect(await readdir(join(repoCacheDir, "org_1"))).toEqual([])
   })
 
   it("deletes shards matching the stable Zoekt identity", async () => {

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { parse } from "yaml"
 
 import {
   frontmatterOf,
@@ -623,7 +624,11 @@ print(json.dumps({
       job.environment.extra_docker_compose.map((f: string) =>
         f.split("/").at(-1),
       ),
-    ).toEqual(["model-gateway.yaml", "source-tools.yaml"])
+    ).toEqual([
+      "model-gateway.yaml",
+      "egress-sidecar.yaml",
+      "source-tools.yaml",
+    ])
     expect(job.agents[0].extra_allowed_hosts).toEqual([
       "ctxpipe-model-gateway",
       "github-snapshot",
@@ -796,5 +801,73 @@ print(json.dumps({arm: {
     expect(markdown).toContain(
       "**b1plus − tools:** mean delta 0.3 over 3 tasks",
     )
+  })
+})
+
+describe("the egress sidecar of each trial", () => {
+  it("gives each arm Harbor's gost config of the pinned Harbor with a read timeout of 300 s", () => {
+    const file = readFileSync(join(BENCH, "egress-sidecar.yaml"), "utf8")
+    // The copy names the Harbor of requirements.in: a bump needs a new copy.
+    const pin = /^harbor==(\S+)$/m.exec(
+      readFileSync(join(BENCH, "requirements.in"), "utf8"),
+    )?.[1]
+    expect(file).toContain(`the gost.yaml of Harbor ${pin} (requirements.in)`)
+    const compose = parse(file)
+    expect(
+      compose.services["harbor-docker-egress-control-sidecar"].configs,
+    ).toEqual([
+      { source: "egress-gost", target: "/opt/egress-sidecar/gost.yaml" },
+    ])
+    const gost = parse(compose.configs["egress-gost"].content)
+    expect(gost.services[0]).toMatchObject({
+      bypass: "allowlist",
+      handler: {
+        type: "red",
+        metadata: { sniffing: true, readTimeout: "300s" },
+      },
+    })
+    expect(gost.bypasses[0]).toMatchObject({
+      name: "allowlist",
+      whitelist: true,
+      file: { path: "/opt/egress-sidecar/allowlist.txt" },
+    })
+    // run.py adds the file to the trial of each arm (an arm with gold
+    // context reads files of a real corpus, so this test leaves it out).
+    const files = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+model = config["models"]["haiku"]
+print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out=Path("/runs/x")), config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["extra_docker_compose"]] for arm in config["arms"] if not config["arms"][arm]["goldContext"]}))`,
+      ),
+    ) as Record<string, string[]>
+    expect(Object.keys(files).length).toBeGreaterThan(0)
+    for (const list of Object.values(files))
+      expect(list).toContain("egress-sidecar.yaml")
+  })
+
+  it("gives a baseline a new cache key when the egress sidecar config changes", () => {
+    // A cached baseline ran with one sidecar config: another config is a new key.
+    const keys = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+model = config["models"]["haiku"]
+run.version = lambda name: "1.0"
+key = lambda: run.cache_key(config, twin, "checkout", model, task, 1, None)
+before = key()
+read = Path.read_bytes
+Path.read_bytes = lambda path: read(path) + (b"# other" if path.name == "egress-sidecar.yaml" else b"")
+print(json.dumps([before, key()]))`,
+      ),
+    ) as string[]
+    expect(keys[0]).not.toBe(keys[1])
   })
 })

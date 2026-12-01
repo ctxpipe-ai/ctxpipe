@@ -62,18 +62,18 @@ keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
 # `orgbench-`) has its own Postgres and ClickHouse database (`twin_<org>`),
 # planes (`plane_<org>_<id>`), codesearch (the Compose project
 # `ctxpipe-bench-<org>` on the port `codesearchPort` of its twin), state keys
-# with the suffix `_<ctxOrg>` and keychain item
-# (`orgbench-local-api-key-<ctxOrg>`), so that it does not touch the default
-# twin. t_own is 1 for a twin of another org.
+# with the suffix `_<ctxOrg>` and keychain items
+# (`orgbench-local-api-key-<ctxOrg>`, `orgbench-local-user-key-<ctxOrg>-N`),
+# so that it does not touch the default twin. t_own is 1 for a twin of another org.
 twin_place() {
   local org slug
   org="$(twin_value "$1" t.ctxOrg)"
   if [ "$org" = "$(twin_value "$default_twin" t.ctxOrg)" ]; then
-    t_own="" t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key t_plane=plane_
+    t_own="" t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key t_userkey=orgbench-local-user-key- t_plane=plane_
     t_project=ctxpipe-bench t_codesearch="$codesearch"
   else
     slug="$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)"
-    t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_plane="plane_${slug}_"
+    t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_userkey="orgbench-local-user-key-$org-" t_plane="plane_${slug}_"
     t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
     t_codesearch="http://127.0.0.1:$t_cs_port"
   fi
@@ -289,6 +289,29 @@ base_plane() {
   plane_id "$repo" "$version"
 }
 
+# The bench users of the personal agent keys (`up`), their memberships and
+# their keys, from the hydrated database of the twin (t_db) to the database $1. A plane
+# database that was copied before `up` made those keys, or before `up` made
+# them again, does not have the current rows. Each row is added, or replaces
+# the row of $1 with its id. The copy takes the columns of the hydrated
+# database.
+copy_agent_keys() {
+  local keyed="select reference_id from apikeys where config_id = 'default' and name like 'bench-%'"
+  local table where columns excluded
+  for table in users members apikeys; do
+    case "$table" in
+      users) where="id in ($keyed)" ;;
+      members) where="user_id in ($keyed)" ;;
+      apikeys) where="config_id = 'default' and name like 'bench-%'" ;;
+    esac
+    columns="$(psql_owner -d "$t_db" -c "select string_agg(quote_ident(column_name), ',' order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = '$table'")"
+    excluded="excluded.${columns//,/,excluded.}"
+    psql_owner -d "$t_db" -c "copy (select $columns from $table where $where) to stdout" |
+      psql_owner -d "$1" -c "create temp table agent_rows (like $table)" -c "copy agent_rows ($columns) from stdin" \
+        -c "insert into $table ($columns) select $columns from agent_rows on conflict (id) do update set ($columns) = row($excluded)" >/dev/null
+  done
+}
+
 # A fresh copy $2 of the Postgres database $1. A copy needs a template with
 # no session: codesearch keeps its idle sessions to the hydrated database,
 # and opens them again at its next query.
@@ -443,6 +466,29 @@ up() {
     rm -f "$file"
     state_set "key$t_sfx" "$org $(volume_id)"
   fi
+  # One personal key for each agent slot of run.py (its MAX_AGENTS), in the
+  # keychain items orgbench-local-user-key-1 to -N of the default twin
+  # (orgbench-local-user-key-<ctxOrg>-1 to -N of another org): with one key for each agent, each agent is its own principal of the
+  # MCP server, as each person who connects is. Its in-flight limit then
+  # applies to one agent, not to all agents of a build together.
+  local agent_slots
+  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$bench/run.py")"
+  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $bench/run.py"
+  local i ready=1
+  for i in $(seq 1 "$agent_slots"); do
+    keychain "$t_userkey$i" "$USER" >/dev/null || ready=
+  done
+  if [ "$(state_get "userkeys$t_sfx")" != "$org $(volume_id) $agent_slots" ] || [ -z "$ready" ]; then
+    for i in $(seq 1 "$agent_slots"); do
+      local file="$state/user-key-$org-$i"
+      rm -f "$file"
+      backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
+        bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" --personal >&2
+      printf 'add-generic-password -U -s %s%s -a %s -w %s\n' "$t_userkey" "$i" "$USER" "$(cat "$file")" | security -i
+      rm -f "$file"
+    done
+    state_set "userkeys$t_sfx" "$org $(volume_id) $agent_slots"
+  fi
   status "$twin"
 }
 
@@ -575,6 +621,7 @@ backend_start() {
   # migrations of its checkout: a migration of a branch never reaches the
   # copy of the next one.
   copy_database "$b_template" "$b_db"
+  copy_agent_keys "$b_db"
   : >"$state/migrate$b_suffix.log"
   # The ClickHouse database of a plane is shared by each backend on it. The
   # migrations of the checkout bring it up to the schema of that checkout. A

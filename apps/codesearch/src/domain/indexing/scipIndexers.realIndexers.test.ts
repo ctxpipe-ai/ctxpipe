@@ -1,4 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { createSocket, type Socket } from "node:dgram"
+import { readdirSync } from "node:fs"
 import {
   chmod,
   cp,
@@ -56,7 +58,15 @@ async function indexFixture(
     )
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
-    const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
+    const result = await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId,
+      checkoutPath,
+      shardPath,
+      // This lane has no network, as the checkout sandbox (ADR-079).
+      offline: true,
+    })
     const documents = documentsOf(await readFile(shardPath))
     return {
       result,
@@ -587,6 +597,8 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
   async function codesearchRun(checkoutPath: string): Promise<string> {
     const shard = join(dirname(checkoutPath), "codesearch.scip")
     await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
       indexerId: "python",
       checkoutPath,
       shardPath: shard,
@@ -819,3 +831,108 @@ it(
     )
   },
 )
+
+describe("each real indexer with no network and a dependency that is not on disk", () => {
+  // ADR-079, decision 5: each indexer runs with no network. It writes an
+  // index or skips cleanly (an empty shard); it never fails for a missing
+  // network. The codesearch lanes run this file with `--network none`
+  // (run-vitest-docker.sh). Each fixture in test/fixtures/offline/ names a
+  // dependency that is not on disk.
+  //
+  // A network attempt starts with a name lookup. The lookups go to a DNS sink
+  // on the loopback interface, which answers REFUSED and records each name.
+
+  const lookups: string[] = []
+  let sink: Socket
+  let resolvConf: string
+
+  beforeAll(async () => {
+    resolvConf = await readFile("/etc/resolv.conf", "utf8")
+    sink = createSocket("udp4")
+    sink.on("message", (query, peer) => {
+      const labels: string[] = []
+      for (let at = 12; query[at]; at += (query[at] ?? 0) + 1)
+        labels.push(
+          query.subarray(at + 1, at + 1 + (query[at] ?? 0)).toString(),
+        )
+      lookups.push(labels.join("."))
+      const answer = Buffer.from(query)
+      answer[2] = 0x81 // a response; recursion desired
+      answer[3] = 0x85 // recursion available; REFUSED
+      sink.send(answer, peer.port, peer.address)
+    })
+    await new Promise<void>((resolve) => sink.bind(53, "127.0.0.1", resolve))
+    await writeFile("/etc/resolv.conf", "nameserver 127.0.0.1\n")
+  })
+
+  afterAll(async () => {
+    await writeFile("/etc/resolv.conf", resolvConf)
+    sink.close()
+  })
+
+  it("runs in a lane with no network: only the loopback interface", () => {
+    expect(readdirSync("/sys/class/net")).toEqual(["lo"])
+  })
+
+  it.each<{
+    fixture: string
+    indexerId: ScipIndexerId
+    expected: { symbol: RegExp } | "empty"
+    allowedLookups?: RegExp
+  }>([
+    { fixture: "go", indexerId: "go", expected: { symbol: /Greet\(\)/ } },
+    { fixture: "rust", indexerId: "rust", expected: { symbol: /greet\(\)/ } },
+    {
+      fixture: "ts",
+      indexerId: "typescript",
+      expected: { symbol: /greet\(\)/ },
+    },
+    { fixture: "python", indexerId: "python", expected: { symbol: /greet/ } },
+    // The Maven build cannot resolve its dependency: a clean skip.
+    { fixture: "java-maven", indexerId: "java", expected: "empty" },
+    // scip-dotnet runs a restore, which looks up the NuGet feed, and the
+    // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
+    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
+    {
+      fixture: "dotnet",
+      indexerId: "dotnet",
+      expected: { symbol: /Greet/ },
+      allowedLookups: /nuget|applicationinsights/,
+    },
+    { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
+    { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
+    // No vendor/ folder: a clean skip.
+    { fixture: "php", indexerId: "php", expected: "empty" },
+    { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
+    { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
+  ])(
+    "$indexerId indexes or skips cleanly, with no name lookup",
+    { timeout: 300_000 },
+    async ({ fixture, indexerId, expected, allowedLookups }) => {
+      lookups.length = 0
+      const { result, paths, symbols } = await indexFixture(
+        `offline/${fixture}`,
+        indexerId,
+        async (checkoutPath) => {
+          if (indexerId !== "clang") return
+          await writeFile(
+            join(checkoutPath, "compile_commands.json"),
+            JSON.stringify([
+              {
+                directory: checkoutPath,
+                command: "cc -c main.c -o main.o",
+                file: "main.c",
+              },
+            ]),
+          )
+        },
+      )
+
+      expect(result).toEqual({})
+      if (expected === "empty") expect(paths).toEqual([])
+      else
+        expect(symbols).toContainEqual(expect.stringMatching(expected.symbol))
+      for (const name of lookups) expect(name).toMatch(allowedLookups ?? /^$/)
+    },
+  )
+})
