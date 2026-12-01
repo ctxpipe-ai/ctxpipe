@@ -165,7 +165,7 @@ describe("a new VPC with a hosted zone", () => {
     )
   })
 
-  it("sends mail through the SES API with the task roles of the backend and the worker", () => {
+  it("sends mail through the SES API with the task role of the backend only", () => {
     const environment = backendEnvironment(template)
     expect(environment.EMAIL_TRANSPORT).toBe("ses")
     expect(environment.EMAIL_FROM_ADDRESS).toBe("ctxpipe-noreply@example.com")
@@ -187,7 +187,10 @@ describe("a new VPC with a hosted zone", () => {
         },
       }),
     )
-    expect(sendPolicies).toHaveLength(2)
+    expect(sendPolicies).toHaveLength(1)
+    expect(JSON.stringify(sendPolicies[0].Properties.Roles)).toContain(
+      "BackendTask",
+    )
   })
 
   it("admits all addresses to the load balancer", () => {

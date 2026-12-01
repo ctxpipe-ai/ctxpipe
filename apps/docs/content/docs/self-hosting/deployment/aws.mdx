@@ -226,8 +226,8 @@ customDomain: {
 
 The upgrade keeps the certificate, the alias records, the SES identity, and
 its DKIM records. It deletes the lookup of the zone name, the SES SMTP IAM user
-and its access key, and the SMTP secret: the backend and the worker send mail
-through the SES API with their task roles. The `smtpSecret` property and the
+and its access key, and the SMTP secret: the backend sends mail through the
+SES API with its task role. The `smtpSecret` property and the
 `SmtpSecretArn` output are gone.
 
 To automate upgrades, let Renovate or Dependabot open a pull request for each
@@ -395,7 +395,7 @@ settings.
 | Stateful data | Aurora PostgreSQL 16, EFS for `/data` | Persists relational state and codesearch cache/indexes. |
 | Knowledge store | One EC2 ClickHouse host in an Auto Scaling group, an EBS data volume, an S3 bucket for old parts | Holds the content of the [knowledge store](/docs/self-hosting/configuration#knowledge-store): knowledge search, related items, and the graph. |
 | Secrets + identity | Secrets Manager secrets, generated `AUTH_SECRET`, optional connector secrets | Stores runtime credentials and injects them into tasks securely. |
-| Email delivery | SES domain identity and DKIM; the task roles send through the SES API | Enables transactional email from backend and worker (`ctxpipe-noreply@<email domain>`). No IAM user. |
+| Email delivery | SES domain identity and DKIM; the backend task role sends through the SES API | Enables transactional email from the backend (`ctxpipe-noreply@<email domain>`). No IAM user. |
 | Deploy safety | Migration custom resource (one-off ECS task) + ECS deployment rollback controls | Runs migrations during deploy and prevents partial/broken rollouts. |
 
 Only the backend is public. UI and codesearch stay internal and are reached

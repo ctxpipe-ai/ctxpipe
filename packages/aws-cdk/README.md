@@ -80,7 +80,7 @@ customDomain: {
 },
 ```
 
-The upgrade keeps the certificate, the alias records, the SES identity and its DKIM records. It deletes the hosted zone lookup and its Lambda, the SES SMTP IAM user and its access key, and the secret `SmtpSecret`: the backend and the worker now send mail through the SES API with their task roles. The property `smtpSecret` and the output `SmtpSecretArn` are gone.
+The upgrade keeps the certificate, the alias records, the SES identity and its DKIM records. It deletes the hosted zone lookup and its Lambda, the SES SMTP IAM user and its access key, and the secret `SmtpSecret`: the backend now sends mail through the SES API with its task role. The property `smtpSecret` and the output `SmtpSecretArn` are gone.
 
 ### Bedrock (task-role IAM, native SDK)
 
@@ -361,7 +361,7 @@ Networking note:
 - Deploy-time database migration as a one-off ECS Fargate task triggered by a CloudFormation custom resource before service deployment.
 - Aurora PostgreSQL (private), EFS (codesearch `/data`).
 - Secrets Manager secrets for database URL, model provider API key (openai-like only), and optional connectors.
-- SES domain identity and DKIM records. The backend and the worker send mail through the SES API with their task roles (no IAM user).
+- SES domain identity and DKIM records. The backend sends mail through the SES API with its task role (no IAM user).
 - Public ALB routing to backend only (UI/codesearch remain internal-only).
 - One EC2 Docker host for Workspace chat sandboxes (see [Chat sandbox host](#chat-sandbox-host)).
 - One EC2 ClickHouse host for the knowledge store, with an EBS volume and an S3 bucket (see [Knowledge store](#knowledge-store)).
@@ -376,7 +376,7 @@ Runtime defaults injected by the construct include:
 - `AUTH_SECRET` generated in Secrets Manager and injected into backend/worker/codesearch/migrate tasks
 - `DATABASE_URL` secret injected into backend/worker/codesearch tasks (rewritten to the `ctxpipe_app` role during migrate; you do not add a second connection string or `CtxPipe` prop)
 - `CLICKHOUSE_URL` for backend (`ctxpipe_reader`), worker (`ctxpipe_writer`), and migrate (admin), each from its own Secrets Manager secret
-- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` for backend and worker
+- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` for the backend
   - `EMAIL_FROM_ADDRESS` is `email.fromAddress`, else `ctxpipe-noreply@<email domain>`
 
 
@@ -470,7 +470,7 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `AUTH_SECRET` (Secrets Manager generated value)
 - `DATABASE_URL` (Secrets Manager + Aurora endpoint; runtime value is `ctxpipe_app`, migrate keeps the Aurora master)
 - `UI_PROXY_URL` and `CODESEARCH_URL` (internal service DNS)
-- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` (the SES API with the task role)
+- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` (the SES API with the task role of the backend)
 - `SANDBOX_PROVIDER`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` (sandbox host; certificate files written by an init container)
 
 ### Optional second deploy (connector onboarding)

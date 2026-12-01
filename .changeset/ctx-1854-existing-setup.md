@@ -12,7 +12,7 @@ feature!: `CtxPipe` can use an AWS setup that you have. Each new prop takes a re
 
 Without a zone, the new stack output `DnsRecords` gives the records for your DNS admin: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs. The construct has the new read-only properties `vpc`, `loadBalancer` and `cluster`. `deploymentNeeds(props, { region })` takes no `hostedZoneName`, and it tells whether the stack makes a VPC (`network.createsVpc`).
 
-The stack makes no IAM user and no access key. The backend and the worker send mail through the SES API with their task roles (`EMAIL_TRANSPORT=ses`). The `smtpSecret` property and the `SmtpSecretArn` output are gone.
+The stack makes no IAM user and no access key. The backend sends mail through the SES API with its task role (`EMAIL_TRANSPORT=ses`). The worker sends no mail, so it gets no SES permission and no mail settings. The `smtpSecret` property and the `SmtpSecretArn` output are gone.
 
 Action for a 3.x app: change one line.
 

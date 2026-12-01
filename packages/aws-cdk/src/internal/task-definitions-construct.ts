@@ -116,24 +116,20 @@ export class TaskDefinitionsConstruct extends Construct {
       )
     }
 
-    // Mail goes through the SES API with the task role (no IAM user).
-    const emailEnvironment = {
-      EMAIL_TRANSPORT: "ses",
-      EMAIL_FROM_ADDRESS: props.email.fromAddress,
-    }
+    // Only the backend sends mail (the auth callbacks). It uses the SES API
+    // with its task role (no IAM user).
     const { account, partition, region } = Stack.of(this)
     // One statement covers the sender identity and, in the SES sandbox, the
     // identity of each recipient, which SES authorizes too.
-    for (const task of [backendTask, workerTask])
-      task.taskRole.addToPrincipalPolicy(
-        new iam.PolicyStatement({
-          actions: ["ses:SendEmail", "ses:SendRawEmail"],
-          resources: [`arn:${partition}:ses:${region}:${account}:identity/*`],
-          conditions: {
-            StringEquals: { "ses:FromAddress": props.email.fromAddress },
-          },
-        }),
-      )
+    backendTask.taskRole.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ["ses:SendEmail", "ses:SendRawEmail"],
+        resources: [`arn:${partition}:ses:${region}:${account}:identity/*`],
+        conditions: {
+          StringEquals: { "ses:FromAddress": props.email.fromAddress },
+        },
+      }),
+    )
 
     codesearchTask.addVolume({
       name: "codesearch-data",
@@ -178,7 +174,8 @@ export class TaskDefinitionsConstruct extends Construct {
         UI_PROXY_URL: "http://ui.ctxpipe.local:3002",
         CODESEARCH_URL: "http://codesearch.ctxpipe.local:3001",
         SANDBOX_CHAT_IMAGE: chatSandboxImage,
-        ...emailEnvironment,
+        EMAIL_TRANSPORT: "ses",
+        EMAIL_FROM_ADDRESS: props.email.fromAddress,
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,
@@ -226,7 +223,6 @@ export class TaskDefinitionsConstruct extends Construct {
           props.sizeProfile.concurrency.codesearchIndexerConcurrency,
         ),
         SANDBOX_CHAT_IMAGE: chatSandboxImage,
-        ...emailEnvironment,
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,
