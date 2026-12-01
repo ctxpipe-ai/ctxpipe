@@ -433,6 +433,7 @@ export function EditorSetupStep() {
         <div className="w-full" title={command || undefined}>
           <CopyableBlock
             value={command}
+            wrap
             copyAriaLabel="Copy setup command"
             copiedAriaLabel="Setup command copied"
             copyErrorMessage="Could not copy. Copy the command manually."
