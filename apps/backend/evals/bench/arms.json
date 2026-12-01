@@ -28,6 +28,16 @@
     }
   },
   "arms": {
+    "tools": {
+      "where": "The source code of each repository of the organization is under /app/org/repos. Its issues and pull requests are on GitHub (owner zulip): use the GitHub MCP tools. Its chat is on Zulip (https://chat.zulip.org): use the Zulip REST API at http://zulip-snapshot with curl, with no credential (for example GET /api/v1/streams, GET /api/v1/users/me/{{channel_id}}/topics, and GET /api/v1/messages with anchor, num_before, num_after and a narrow of channel, topic or search operators).",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "sourceTools": true,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
     "b1plus": {
       "where": "The repositories, the issues, the pull requests and the chat of the organization are available as plain files under /app/org: repos/ holds the source code of each repository, github/issues/ and github/pulls/ hold each issue and pull request as Markdown, and chat/ holds each chat thread as Markdown.",
       "mountCorpus": true,

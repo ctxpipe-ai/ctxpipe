@@ -1,0 +1,701 @@
+import { type ChildProcess, execFileSync, spawn } from "node:child_process"
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import { createServer } from "node:net"
+import { tmpdir } from "node:os"
+import { join } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+import {
+  frontmatterOf,
+  twinFrontmatter,
+} from "../../evals/bench/twin-frontmatter.js"
+
+/*
+ * The arm `tools` of OrgBench (ADR-075, revision 2026-12-01): the source
+ * twin (`evals/bench/source_twin.py`), run with python3 on a small corpus of
+ * the context repo, as the GitHub MCP server and curl call it; and the
+ * runner (`run.py`), the recorder (`record.py`) and the analyzer
+ * (`analyze.py`) for the arm.
+ */
+
+const BENCH = new URL("../../evals/bench/", import.meta.url).pathname
+
+const ISSUE = `---
+source: github
+type: issue
+id: MDU6SXNzdWU1NjkyNzgxNjU=
+number: 7
+repository: acme/server
+url: https://github.com/acme/server/issues/7
+title: Caching of rendered previews breaks when the upstream server changes the
+  content type
+state: closed
+stateReason: completed
+author: person-0012
+authorType: human
+labels:
+  - bug
+  - "area: previews"
+assignees: []
+createdAt: 2026-03-01T10:00:00Z
+updatedAt: 2026-04-01T10:00:00Z
+closedAt: 2026-04-01T10:00:00Z
+closedBy: []
+sources:
+  - sources/git/github.com/acme-server.md
+---
+
+# Caching of rendered previews breaks when the upstream server changes the content type
+
+The preview cache keys on the URL only.
+
+## Comments
+
+### 2026-03-02T10:00:00Z · person-0034
+
+We decided to key the cache on the content type too.
+
+### 2026-03-03T10:00:00Z · ci-helper[bot] (bot)
+
+Labels updated.
+`
+
+const PULL = `---
+source: github
+type: pull_request
+id: 3001
+number: 9
+repository: acme/server
+url: https://github.com/acme/server/pull/9
+title: "previews: Key the cache on the content type."
+state: closed
+merged: true
+draft: false
+author: person-0034
+authorType: human
+base:
+  ref: main
+  sha: "1111111111111111111111111111111111111111"
+head:
+  ref: preview-cache
+  sha: "2222222222222222222222222222222222222222"
+reviewDecision: null
+labels: []
+requestedReviewers: []
+createdAt: 2026-03-05T10:00:00Z
+updatedAt: 2026-03-07T10:00:00Z
+mergedAt: 2026-03-07T10:00:00Z
+files:
+  - path: server/previews.py
+    status: modified
+requiredChecks: []
+sources:
+  - sources/git/github.com/acme-server.md
+---
+
+# previews: Key the cache on the content type.
+
+Fixes #7.
+
+## Reviews
+
+### person-0012 — APPROVED
+
+2026-03-06T10:00:00Z
+
+Looks good.
+
+## Conversation
+
+### 2026-03-06T09:00:00Z · person-0012
+
+\`server/previews.py:42\`
+
+Use the normalized type here.
+
+### 2026-03-07T10:00:00Z · person-0012
+
+Merged, thanks!
+`
+
+const topic = (
+  first: number,
+  name: string,
+  messages: Array<[string, string, string]>,
+) => `---
+source: zulip
+type: topic
+realm: https://chat.zulip.org
+channel: backend
+channelId: 3
+topic: ${name}
+resolved: false
+url: https://chat.zulip.org/#narrow/channel/3/near/${first}
+firstMessageId: ${first}
+firstMessageAt: ${messages[0]?.[1]}
+lastMessageAt: ${messages.at(-1)?.[1]}
+messages: ${messages.length}
+---
+
+# ${name}
+${messages.map(([who, at, text]) => `\n### ${who} · ${at}\n\n${text}\n`).join("")}`
+
+function writeCorpus(): string {
+  const dir = mkdtempSync(join(tmpdir(), "orgbench-twin-"))
+  mkdirSync(join(dir, "github", "issues", "acme", "server"), {
+    recursive: true,
+  })
+  mkdirSync(join(dir, "github", "pulls", "acme", "server"), {
+    recursive: true,
+  })
+  mkdirSync(join(dir, "chat", "zulip", "3"), { recursive: true })
+  writeFileSync(join(dir, "github", "issues", "acme", "server", "7.md"), ISSUE)
+  writeFileSync(
+    join(dir, "github", "pulls", "acme", "server", "9--3001.md"),
+    PULL,
+  )
+  writeFileSync(
+    join(dir, "chat", "zulip", "3", "1000.md"),
+    topic(1000, "preview cache", [
+      ["person-0034", "2026-03-01T00:00:00Z", "Should previews be cached?"],
+      [
+        "person-0012",
+        "2026-03-01T12:00:00Z",
+        "Yes, keyed on the content type.",
+      ],
+    ]),
+  )
+  writeFileSync(
+    join(dir, "chat", "zulip", "3", "1100.md"),
+    topic(1100, "release notes", [
+      ["person-0012", "2026-03-02T00:00:00Z", "The release is out."],
+    ]),
+  )
+  // The host step of corpus.py: the frontmatter as JSON, for the twin.
+  writeFileSync(
+    join(dir, "frontmatter.json"),
+    JSON.stringify(twinFrontmatter(dir)),
+  )
+  return dir
+}
+
+const freePort = () =>
+  new Promise<number>((resolve) => {
+    const probe = createServer().listen(0, "127.0.0.1", () => {
+      const address = probe.address()
+      const port = typeof address === "object" && address ? address.port : 0
+      probe.close(() => resolve(port))
+    })
+  })
+
+describe("the frontmatter of the twin", () => {
+  it("reads each value as the mirrors wrote it, with the YAML parser of the mirrors", () => {
+    expect(
+      frontmatterOf(
+        "---\ntitle: on\ncreatedAt: 2026-03-01T00:00:00Z\nversion: '1.5'\nnumber: 7\nlabels: []\nmerged: false\nbody: |\n  two\n  lines\n---\n\n# x\n",
+      ),
+    ).toEqual({
+      title: "on",
+      createdAt: "2026-03-01T00:00:00Z",
+      version: "1.5",
+      number: 7,
+      labels: [],
+      merged: false,
+      body: "two\nlines\n",
+    })
+    expect(frontmatterOf("# no frontmatter\n")).toBeNull()
+  })
+})
+
+describe("the source twin of the arm tools", () => {
+  let twin: ChildProcess
+  let base: string
+  let out: string
+
+  beforeAll(async () => {
+    const corpus = writeCorpus()
+    out = mkdtempSync(join(tmpdir(), "orgbench-twin-out-"))
+    const port = await freePort()
+    twin = spawn(
+      "python3",
+      [
+        join(BENCH, "source_twin.py"),
+        "--data",
+        corpus,
+        "--port",
+        String(port),
+        "--host",
+        "127.0.0.1",
+        "--out",
+        out,
+      ],
+      { stdio: "ignore" },
+    )
+    base = `http://127.0.0.1:${port}`
+    for (let attempt = 0; attempt < 100; attempt++) {
+      try {
+        await fetch(`${base}/health`)
+        return
+      } catch {
+        await new Promise((resolve) => setTimeout(resolve, 50))
+      }
+    }
+  })
+
+  afterAll(() => {
+    twin.kill()
+  })
+
+  const get = async (path: string, headers: Record<string, string> = {}) => {
+    const response = await fetch(`${base}${path}`, { headers })
+    return {
+      status: response.status,
+      headers: response.headers,
+      body: await response.json(),
+    }
+  }
+
+  it("serves an issue and its comments in the shape of the GitHub REST API", async () => {
+    const issue = await get("/api/v3/repos/acme/server/issues/7")
+    expect(issue.status).toBe(200)
+    expect(issue.body).toMatchObject({
+      number: 7,
+      id: 569278165,
+      title:
+        "Caching of rendered previews breaks when the upstream server changes the content type",
+      body: "The preview cache keys on the URL only.",
+      html_url: "https://github.com/acme/server/issues/7",
+      state: "closed",
+      state_reason: "completed",
+      comments: 2,
+      user: { login: "person-0012", type: "User" },
+      labels: [{ name: "bug" }, { name: "area: previews" }],
+    })
+    expect(issue.headers.get("x-oauth-scopes")).toContain("repo")
+    const comments = await get("/api/v3/repos/acme/server/issues/7/comments")
+    expect(
+      comments.body.map(
+        (c: { user: { login: string; type: string }; body: string }) => [
+          c.user.login,
+          c.user.type,
+          c.body,
+        ],
+      ),
+    ).toEqual([
+      [
+        "person-0034",
+        "User",
+        "We decided to key the cache on the content type too.",
+      ],
+      ["ci-helper[bot]", "Bot", "Labels updated."],
+    ])
+  })
+
+  it("serves a pull request with its reviews, review comments and files, and no diff", async () => {
+    const pull = await get("/api/v3/repos/acme/server/pulls/9")
+    expect(pull.body).toMatchObject({
+      number: 9,
+      merged: true,
+      body: "Fixes #7.",
+      head: { ref: "preview-cache", sha: "2".repeat(40) },
+      html_url: "https://github.com/acme/server/pull/9",
+    })
+    const asIssue = await get("/api/v3/repos/acme/server/issues/9")
+    expect(asIssue.body.pull_request.html_url).toBe(
+      "https://github.com/acme/server/pull/9",
+    )
+    expect(
+      (await get("/api/v3/repos/acme/server/pulls/9/reviews")).body,
+    ).toMatchObject([
+      {
+        state: "APPROVED",
+        body: "Looks good.",
+        user: { login: "person-0012" },
+      },
+    ])
+    expect(
+      (await get("/api/v3/repos/acme/server/pulls/9/comments")).body,
+    ).toMatchObject([
+      {
+        path: "server/previews.py",
+        line: 42,
+        body: "Use the normalized type here.",
+      },
+    ])
+    expect(
+      (await get("/api/v3/repos/acme/server/issues/9/comments")).body,
+    ).toMatchObject([{ body: "Merged, thanks!" }])
+    expect((await get("/api/v3/repos/acme/server/pulls/9/files")).body).toEqual(
+      [{ filename: "server/previews.py", status: "modified" }],
+    )
+    const diff = await get("/api/v3/repos/acme/server/pulls/9", {
+      accept: "application/vnd.github.v3.diff",
+    })
+    expect(diff.status).toBe(404)
+  })
+
+  it("searches issues with the AND of the stemmed words and the qualifiers, best match first", async () => {
+    const search = async (q: string) =>
+      (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
+        total_count: number
+        items: Array<{ number: number }>
+      }
+    // "caches" and "keyed" match "cache" and "key"; the title weighs more:
+    // both words are in the title of the pull request.
+    expect(
+      (await search("repo:acme/server caches keyed")).items.map(
+        (i) => i.number,
+      ),
+    ).toEqual([9, 7])
+    expect(
+      (await search("repo:acme/server cache kubernetes")).total_count,
+    ).toBe(0)
+    expect(
+      (await search("repo:acme/server is:pr cache")).items.map((i) => i.number),
+    ).toEqual([9])
+    expect(
+      (await search('repo:acme/server label:"area: previews"')).items.map(
+        (i) => i.number,
+      ),
+    ).toEqual([7])
+    expect(
+      (await search("org:acme created:>2026-03-04")).items.map((i) => i.number),
+    ).toEqual([9])
+    expect(
+      (await search("org:acme cache -normalized")).items.map((i) => i.number),
+    ).toEqual([7])
+    expect(
+      (await search('org:acme "upstream server" in:title')).items.map(
+        (i) => i.number,
+      ),
+    ).toEqual([7])
+    expect((await get("/api/v3/search/code?q=cache")).status).toBe(422)
+  })
+
+  it("answers the GraphQL queries of the GitHub MCP server as a server with no issue fields", async () => {
+    const graphql = async (query: string, variables: object) =>
+      (await (
+        await fetch(`${base}/api/graphql`, {
+          method: "POST",
+          body: JSON.stringify({ query, variables }),
+        })
+      ).json()) as {
+        data?: Record<string, unknown>
+        errors?: Array<{ message: string }>
+      }
+    const fields = await graphql(
+      "query($ids:[ID!]!){nodes(ids: $ids){... on Issue{id,issueFieldValues(first: 25){nodes{__typename}}}}}",
+      { ids: ["MDU6SXNzdWU1NjkyNzgxNjU="] },
+    )
+    expect(fields.errors?.[0]?.message).toBe(
+      "Field 'issueFieldValues' doesn't exist on type 'Issue'",
+    )
+    const threads = await graphql(
+      "query($owner:String!$repo:String!$prNum:Int!$first:Int!$after:String$commentsPerThread:Int!){repository(owner: $owner, name: $repo){pullRequest(number: $prNum){reviewThreads(first: $first, after: $after){nodes{id}}}}}",
+      { owner: "acme", repo: "server", prNum: 9, first: 10, after: null },
+    )
+    expect(threads.data).toMatchObject({
+      repository: {
+        pullRequest: {
+          reviewThreads: {
+            totalCount: 1,
+            nodes: [
+              {
+                comments: { nodes: [{ path: "server/previews.py", line: 42 }] },
+              },
+            ],
+          },
+        },
+      },
+    })
+    const issues = await graphql(
+      "query($owner:String!$repo:String!$first:Int!$after:String$states:[IssueState!]!$orderBy:IssueOrderField!$direction:OrderDirection!){repository(owner: $owner, name: $repo){issues(first: $first, after: $after, states: $states, orderBy: {field: $orderBy, direction: $direction}){nodes{number}},isPrivate}}",
+      {
+        owner: "acme",
+        repo: "server",
+        first: 10,
+        states: ["CLOSED"],
+        orderBy: "CREATED_AT",
+        direction: "DESC",
+      },
+    )
+    expect(issues.data).toMatchObject({
+      repository: {
+        issues: { totalCount: 1, nodes: [{ number: 7, state: "CLOSED" }] },
+        isPrivate: false,
+      },
+    })
+  })
+
+  it("serves the chat as a Zulip server: channels, topics, and messages by narrow and search", async () => {
+    expect((await get("/api/v1/streams")).body.streams).toMatchObject([
+      { stream_id: 3, name: "backend" },
+    ])
+    expect(
+      (await get("/api/v1/users/me/3/topics")).body.topics.map(
+        (t: { name: string }) => t.name,
+      ),
+    ).toEqual(["release notes", "preview cache"])
+    const narrow = encodeURIComponent(
+      JSON.stringify([
+        { operator: "channel", operand: "backend" },
+        { operator: "topic", operand: "preview cache" },
+      ]),
+    )
+    const topicMessages = await get(
+      `/api/v1/messages?anchor=oldest&num_before=0&num_after=10&apply_markdown=false&narrow=${narrow}`,
+    )
+    const ids = topicMessages.body.messages.map((m: { id: number }) => m.id)
+    // The first message keeps its real id; the next one gets an id of its time.
+    expect(ids[0]).toBe(1000)
+    expect(ids[1]).toBeGreaterThan(1000)
+    expect(ids[1]).toBeLessThan(1100)
+    expect(topicMessages.body).toMatchObject({
+      result: "success",
+      found_oldest: true,
+      found_newest: true,
+      messages: [
+        {
+          sender_full_name: "person-0034",
+          subject: "preview cache",
+          content: "Should previews be cached?",
+        },
+        {
+          sender_full_name: "person-0012",
+          content: "Yes, keyed on the content type.",
+        },
+      ],
+    })
+    const search = encodeURIComponent(JSON.stringify([["search", "keys type"]]))
+    const found = await get(
+      `/api/v1/messages?anchor=newest&num_before=10&num_after=0&narrow=${search}`,
+    )
+    expect(found.body.messages).toMatchObject([
+      {
+        content: "<p>Yes, keyed on the content type.</p>",
+        content_type: "text/html",
+      },
+    ])
+    expect((await get("/api/v1/messages?anchor=newest")).body.result).toBe(
+      "error",
+    )
+  })
+
+  it("counts each request by route in calls.json", () => {
+    const calls = JSON.parse(readFileSync(join(out, "calls.json"), "utf8"))
+    expect(calls.github["repos/acme/server/issues/{n}"]).toBe(2)
+    expect(calls.github.graphql).toBe(3)
+    expect(calls.zulip.messages).toBe(3)
+    expect(calls.statuses["404"]).toBe(1)
+  })
+})
+
+const python = (code: string, ...args: string[]) =>
+  execFileSync(
+    "python3",
+    [
+      "-c",
+      `import json, sys; sys.path.insert(0, sys.argv[1]); ${code}`,
+      BENCH,
+      ...args,
+    ],
+    { encoding: "utf8" },
+  )
+
+describe("the runner, recorder and analyzer of the arm tools", () => {
+  it("mounts only the repositories, adds the source tools, and keys the cache on the twin", () => {
+    const result = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+args = SimpleNamespace(out=Path("/runs/x"))
+model = config["models"]["haiku"]
+corpus = Path("/corpus/view")
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t1-python-zulip-api-938"
+job = run.job_config(args, config, twin, "tools", config["arms"]["tools"], model, task, "r1", corpus)
+import os
+os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
+env = run.harbor_env(args, config, config["arms"]["tools"], model, "r1", None, corpus)
+print(json.dumps({
+  "job": job,
+  "env": {k: v for k, v in env.items() if k.startswith(("SOURCE_TWIN", "GITHUB_SNAPSHOT", "MCP_PROXY"))},
+  "preamble": run.preamble(config, twin, config["arms"]["tools"]),
+  # The Harbor of the host is no part of the key that this test checks.
+  "keys": [(setattr(run, "version", lambda name: "1.0"), run.cache_key(config, twin, arm, model, task, 1, None))[1] for arm in ("tools", "b1plus")],
+}))`,
+      ),
+    )
+    const { job, env, preamble, keys } = result
+    expect(job.environment.mounts).toEqual([
+      {
+        type: "bind",
+        source: "/corpus/view/repos",
+        target: "/app/org/repos",
+        read_only: true,
+      },
+    ])
+    expect(
+      job.environment.extra_docker_compose.map((f: string) =>
+        f.split("/").at(-1),
+      ),
+    ).toEqual(["model-gateway.yaml", "source-tools.yaml"])
+    expect(job.agents[0].extra_allowed_hosts).toEqual([
+      "ctxpipe-model-gateway",
+      "github-snapshot",
+      "zulip-snapshot",
+    ])
+    expect(job.agents[0].mcp_servers).toEqual([
+      {
+        name: "github",
+        transport: "streamable-http",
+        url: "http://github-snapshot:8082/",
+        // oxlint-disable-next-line no-template-curly-in-string -- Compose expands the variable, not JavaScript
+        headers: { Authorization: "Bearer ${GITHUB_SNAPSHOT_TOKEN}" },
+      },
+    ])
+    expect(env).toEqual({
+      GITHUB_SNAPSHOT_TOKEN: "ghp_orgbench-snapshot",
+      SOURCE_TWIN_SCRIPT: join(BENCH, "source_twin.py"),
+      SOURCE_TWIN_GITHUB: "/corpus/view/github",
+      SOURCE_TWIN_CHAT: "/corpus/view/chat",
+      // Beside the views, so that no arm sees it (corpus.py).
+      SOURCE_TWIN_FRONTMATTER: expect.stringMatching(
+        /\/\.cache\/ctxpipe-bench\/corpus\/twin\/view-frontmatter\.json$/,
+      ),
+      SOURCE_TWIN_OUT: "/runs/x/sources/r1",
+    })
+    expect(preamble).toContain("GET /api/v1/users/me/{channel_id}/topics")
+    expect(preamble).not.toMatch(/\/app\/org\/(github|chat)|ctxpipe/)
+    expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it("sees a gold issue or chat topic through its source record, and counts the source calls", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orgbench-tools-record-"))
+    writeFileSync(
+      join(dir, "task.toml"),
+      `[metadata]
+gold_context = ["github/issues/zulip/zulip/24044.md", "chat/zulip/9/2476396.md", "repos/zulip/tools/setup/lang.json"]
+gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.org/#narrow/channel/9/near/2476396", "https://github.com/zulip/zulip/blob/x/tools/setup/lang.json"]
+`,
+    )
+    const seen = (text: string, sources: boolean) =>
+      JSON.parse(
+        python(
+          "import record; from pathlib import Path; print(json.dumps(record.gold_seen(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == '1')))",
+          dir,
+          text,
+          sources ? "1" : "0",
+        ),
+      )
+    const text =
+      '{"html_url":"https://github.com/zulip/zulip/issues/24044"} {"id": 2476396} tools/setup/lang.json'
+    expect(seen(text, true)).toEqual([
+      [
+        "github/issues/zulip/zulip/24044.md",
+        "chat/zulip/9/2476396.md",
+        "repos/zulip/tools/setup/lang.json",
+      ],
+      3,
+    ])
+    // Another arm sees only the path; a longer number is not the message.
+    expect(seen(text, false)).toEqual([
+      ["repos/zulip/tools/setup/lang.json"],
+      3,
+    ])
+    expect(
+      seen('{"id": 24763961} github.com/zulip/zulip/issues/240441', true),
+    ).toEqual([[], 3])
+  })
+
+  it("reports each arm against the arm tools, and a run with no source call as tool not used", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orgbench-tools-report-"))
+    const tasks = join(dir, "tasks")
+    const ids = ["task-0", "task-1", "task-2"]
+    for (const id of ids) {
+      mkdirSync(join(tasks, id), { recursive: true })
+      writeFileSync(join(tasks, id, "task.toml"), `[metadata]\nfamily = "T5"\n`)
+    }
+    writeFileSync(
+      join(dir, "invocation.json"),
+      JSON.stringify({
+        twin: "zulip-v2",
+        tasksDir: tasks,
+        tier: "dev",
+        aggregateOnly: false,
+        mcpUrl: "x",
+      }),
+    )
+    const record = (
+      arm: string,
+      task: string,
+      score: number,
+      extra: object = {},
+    ) =>
+      JSON.stringify({
+        runId: `${arm}-${task}`,
+        model: "haiku",
+        arm,
+        task,
+        trial: 1,
+        repos: 8,
+        score,
+        valid: true,
+        errorClass: null,
+        toolCalls: {},
+        mcpCalls: 0,
+        goldSeen: [],
+        goldCount: 2,
+        argErrors: 0,
+        tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
+        gatewayCostUsd: 0.1,
+        runCapUsd: 0.3,
+        server: {},
+        wallSeconds: 1,
+        agentSeconds: 1,
+        turns: 5,
+        ...extra,
+      })
+    writeFileSync(
+      join(dir, "runs.jsonl"),
+      [
+        record("tools", "task-0", 0.2, {
+          mcpCalls: 4,
+          sources: { github: { "search/issues": 2 }, zulip: { messages: 3 } },
+        }),
+        record("tools", "task-1", 0.4, {
+          sources: { github: {}, zulip: { messages: 1 } },
+        }),
+        record("tools", "task-2", 0, { sources: { github: {}, zulip: {} } }),
+        record("b1plus", "task-0", 0.5),
+        record("b1plus", "task-1", 0.5),
+        record("b1plus", "task-2", 0.5),
+      ].join("\n"),
+    )
+    python(
+      "import analyze; from pathlib import Path; analyze.write_report(Path(sys.argv[2]))",
+      dir,
+    )
+    const report = JSON.parse(readFileSync(join(dir, "report.json"), "utf8"))
+    const group = report.groups[0]
+    expect(group.pairedTools.b1plus).toMatchObject({ tasks: 3, delta: 0.3 })
+    expect(group.paired.tools).toMatchObject({ tasks: 3, delta: -0.3 })
+    expect(group.arms.tools.sources).toEqual({
+      githubMcpCalls: 4,
+      zulipRequests: 4,
+      tasksWithZeroSourceCalls: 1,
+      githubRoutes: { "search/issues": 2 },
+      zulipRoutes: { messages: 4 },
+    })
+    expect(group.arms.tools.failureClasses).toMatchObject({
+      "tool not used": 1,
+    })
+    const markdown = readFileSync(join(dir, "report.md"), "utf8")
+    expect(markdown).toContain(
+      "**b1plus − tools:** mean delta 0.3 over 3 tasks",
+    )
+  })
+})

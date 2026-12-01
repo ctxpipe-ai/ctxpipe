@@ -18,7 +18,40 @@ const replySchema = z.object({
   choices: z.array(
     z.object({ message: z.object({ content: z.string().nullish() }) }),
   ),
+  provider: z.string().nullish(),
+  usage: z.object({ is_byok: z.boolean().nullish() }).nullish(),
 })
+
+/**
+ * The OpenRouter provider block of a chat call of the eval tools. A Claude
+ * model goes only to Anthropic, with the Anthropic key of the account in
+ * OpenRouter (BYOK): the CTO requires that each Claude call of an eval uses
+ * that key ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md),
+ * revision of 2026-11-29; ADR-070, the exception of the eval tools). The
+ * allowlist of production does not hold Anthropic, and OpenRouter lists no
+ * ZDR endpoint of Anthropic, so this block has no `zdr` and no allowlist;
+ * it keeps `data_collection: "deny"`. It has the shape of the route of the
+ * model gateway of OrgBench (`order` with no fallback).
+ * Each other model gets the provider block of ADR-070.
+ */
+function evalProvider(model: string):
+  | ReturnType<typeof openRouterProvider>
+  | {
+      data_collection: "deny"
+      order: ["anthropic"]
+      allow_fallbacks: false
+    } {
+  return isClaude(model)
+    ? { data_collection: "deny", order: ["anthropic"], allow_fallbacks: false }
+    : openRouterProvider()
+}
+
+/** A Claude model of OpenRouter (`anthropic/…`). */
+const isClaude = (model: string) =>
+  openRouterModelId(model).startsWith("anthropic/")
+
+/** A Claude call of the eval tools did not use the Anthropic key of the account (BYOK). */
+export class NotByokError extends Error {}
 
 /**
  * The model answered, but not in the schema. A caller can drop that one
@@ -250,7 +283,7 @@ export async function askJson<T>(input: {
           schema: z.toJSONSchema(input.schema),
         },
       },
-      provider: openRouterProvider(),
+      provider: evalProvider(input.model),
     }),
   )
   const send = () =>
@@ -283,6 +316,13 @@ export async function askJson<T>(input: {
       `OpenRouter answered ${response.status} for ${input.model}.`,
     )
   const reply = replySchema.safeParse(await response.json())
+  if (
+    isClaude(input.model) &&
+    (reply.data?.provider !== "Anthropic" || reply.data.usage?.is_byok !== true)
+  )
+    throw new NotByokError(
+      `${input.model} answered from ${reply.data?.provider ?? "an unknown provider"}${reply.data?.usage?.is_byok === true ? "" : " without the Anthropic key of the account (BYOK)"}: each Claude call of an eval must use Anthropic with that key.`,
+    )
   const text = reply.data?.choices[0]?.message.content
   let parsed: unknown
   try {

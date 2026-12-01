@@ -1,0 +1,46 @@
+{
+  "task": "zulip-t5-zulip-terminal-1688",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/1253",
+      "aliases": ["gh:zulip-terminal#1253"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/826",
+      "aliases": ["gh:zulip-terminal#826"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/983",
+      "aliases": ["gh:zulip-terminal#983"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/pull/785",
+      "aliases": ["gh:zulip-terminal#785"]
+    }
+  ],
+  "claims": [
+    "The MOVED label work started from an open feature-parity issue asking to distinguish EDITED vs MOVED, with EDITED taking priority if more was done to the message while both are tracked.",
+    "That issue was later updated so that the implementation uses the server's last_moved_timestamp and the narrowed last_edit_timestamp (feature level 365, Zulip 10.0) instead of scanning edit_history.",
+    "Handling messages moved between streams via update_message events is a separate open issue; ZT already handles topic renames within a stream, but stream moves are not yet handled, so the model state and display are not refreshed for them.",
+    "A separate open issue covers a UI for the current user to move a topic between streams; it is distinct from the events-focused issue and is low priority because it needs admin rights.",
+    "An earlier, unmerged PR that refreshed the topic list view on update_message events dealt with topic renames in the same stream, which shows that update_message handling was previously limited to same-stream topic changes."
+  ],
+  "reference": "The redraw is skipped because ZT does not yet handle stream moves in update_message events. That support is tracked in the open issue about supporting topics moved between streams (github/issues/zulip/zulip-terminal/826.md), which is distinct from the open issue for a UI for the current user to move a topic (github/issues/zulip/zulip-terminal/983.md). Redrawing now would show MOVED under the old stream name. The MOVED label itself comes from the issue asking to distinguish EDITED vs MOVED (github/issues/zulip/zulip-terminal/1253.md). That issue was updated to use last_moved_timestamp and last_edit_timestamp from feature level 365 instead of scanning edit_history. Earlier update_message handling, such as the unmerged PR refreshing the topic list on update message events (github/pulls/zulip/zulip-terminal/785--472010394.md), covered only topic renames within a stream.",
+  "calibration": {
+    "gold": "The redraw is skipped because ZT does not yet handle stream moves in update_message events. That support is tracked in the open issue about supporting topics moved between streams (github/issues/zulip/zulip-terminal/826.md), which is distinct from the open issue for a UI for the current user to move a topic (github/issues/zulip/zulip-terminal/983.md). Redrawing now would show MOVED under the old stream name. The MOVED label itself comes from the issue asking to distinguish EDITED vs MOVED (github/issues/zulip/zulip-terminal/1253.md). That issue was updated to use last_moved_timestamp and last_edit_timestamp from feature level 365 instead of scanning edit_history. Earlier update_message handling, such as the unmerged PR refreshing the topic list on update message events (github/pulls/zulip/zulip-terminal/785--472010394.md), covered only topic renames within a stream.\n\n- The MOVED label work started from an open feature-parity issue asking to distinguish EDITED vs MOVED, with EDITED taking priority if more was done to the message while both are tracked.\n- That issue was later updated so that the implementation uses the server's last_moved_timestamp and the narrowed last_edit_timestamp (feature level 365, Zulip 10.0) instead of scanning edit_history.\n- Handling messages moved between streams via update_message events is a separate open issue; ZT already handles topic renames within a stream, but stream moves are not yet handled, so the model state and display are not refreshed for them.\n- A separate open issue covers a UI for the current user to move a topic between streams; it is distinct from the events-focused issue and is low priority because it needs admin rights.\n- An earlier, unmerged PR that refreshed the topic list view on update_message events dealt with topic renames in the same stream, which shows that update_message handling was previously limited to same-stream topic changes.\n\nSources: https://github.com/zulip/zulip-terminal/issues/1253, https://github.com/zulip/zulip-terminal/issues/826, https://github.com/zulip/zulip-terminal/issues/983, https://github.com/zulip/zulip-terminal/pull/785",
+    "dump": "about admin already asking because between changes comes covered covers current dealt display distinct distinguish earlier edit_history edited events events-focused feature feature-parity github handle handled handles handling implementation instead issue issues itself label last_edit_timestamp last_moved_timestamp later level limited message messages model moved moves narrowed needs previously priority pulls redraw redrawing refreshed refreshing renames rights same-stream scanning separate server shows skipped started state stream streams support supporting taking topic topics tracked under unmerged update update_message updated which while within would zulip zulip-terminal\n\nhttps://github.com/zulip/zulip-terminal/issues/1253\nhttps://github.com/zulip/zulip-terminal/issues/826\nhttps://github.com/zulip/zulip-terminal/issues/983\nhttps://github.com/zulip/zulip-terminal/pull/785\nhttps://github.com/zulip/zulip-terminal/pull/1403\nhttps://github.com/zulip/zulip-terminal/pull/1401\nhttps://github.com/zulip/zulip-terminal/pull/1357"
+  }
+}

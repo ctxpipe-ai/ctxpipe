@@ -48,9 +48,13 @@ describe("memory init and a JSON settings file that is not valid JSON", () => {
       for (const path of paths) {
         expect(readFileSync(path, "utf8")).toBe(INVALID)
       }
-      const flat = output.replace(/[│\s]+/g, " ")
+      // The plan box wraps its lines at a fixed width, so the length of the
+      // temp home decides where a path breaks. The result line of each file
+      // is not wrapped.
       for (const file of FILES[scope]) {
-        expect(flat).toContain(`${file}: it is not valid JSON`)
+        expect(output).toContain(
+          `${file} is not valid JSON, so init did not change it.`,
+        )
       }
 
       const doctor = ctxpipe(cwd, home, ["memory", "doctor", "--json"])

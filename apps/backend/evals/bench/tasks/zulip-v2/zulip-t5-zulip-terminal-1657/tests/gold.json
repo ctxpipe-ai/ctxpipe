@@ -1,0 +1,42 @@
+{
+  "task": "zulip-t5-zulip-terminal-1657",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/1049",
+      "aliases": ["gh:zulip-terminal#1049"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/pull/978",
+      "aliases": ["gh:zulip-terminal#978"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/pull/1514",
+      "aliases": ["gh:zulip-terminal#1514"]
+    }
+  ],
+  "claims": [
+    "Earlier work already made searching in the left/right side panels save the previous focus index and restore it when backing out of the search.",
+    "That earlier fix moved the focus-index saving into the stream/topic search condition, so the saved index was not overwritten while viewing search results; reviewers also asked for tests and for the same behaviour in user search.",
+    "The open enhancement request is a global refocus: save the previous state when a search keypress is noticed, including from the central message list, and restore it when backing out with Esc.",
+    "The enhancement issue is still open, labelled 'further discussion required', and its discussion was moved to the chat topic; it noted that showing what Esc does could interact with the design.",
+    "The GO_BACK command was later split into CLEAR_SEARCH, EXIT_COMPOSE and EXIT_POPUP so that Esc behaviour has more specific help texts and clearer purpose, with CLEAR_SEARCH clearing the search box and list of the current panel."
+  ],
+  "reference": "Panel-search focus restoration was first fixed in PR 978 (github/pulls/zulip/zulip-terminal/978--608034199.md): focus_index_before_search is saved only in the SEARCH_STREAM/TOPIC condition so it is not updated in search results, with reviewers asking for tests and user-search support. Issue 1049 (github/issues/zulip/zulip-terminal/1049.md) proposes extending this globally: save the prior state, such as the message list, when search begins and restore it on Esc. It remains open with 'further discussion required', its discussion having moved to chat, and it notes a possible interaction with how Esc is displayed. PR 1514 (github/pulls/zulip/zulip-terminal/1514--1908190189.md) split GO_BACK into CLEAR_SEARCH, EXIT_COMPOSE and EXIT_POPUP, giving Esc-related search clearing its own specific command and help text.",
+  "calibration": {
+    "gold": "Panel-search focus restoration was first fixed in PR 978 (github/pulls/zulip/zulip-terminal/978--608034199.md): focus_index_before_search is saved only in the SEARCH_STREAM/TOPIC condition so it is not updated in search results, with reviewers asking for tests and user-search support. Issue 1049 (github/issues/zulip/zulip-terminal/1049.md) proposes extending this globally: save the prior state, such as the message list, when search begins and restore it on Esc. It remains open with 'further discussion required', its discussion having moved to chat, and it notes a possible interaction with how Esc is displayed. PR 1514 (github/pulls/zulip/zulip-terminal/1514--1908190189.md) split GO_BACK into CLEAR_SEARCH, EXIT_COMPOSE and EXIT_POPUP, giving Esc-related search clearing its own specific command and help text.\n\n- Earlier work already made searching in the left/right side panels save the previous focus index and restore it when backing out of the search.\n- That earlier fix moved the focus-index saving into the stream/topic search condition, so the saved index was not overwritten while viewing search results; reviewers also asked for tests and for the same behaviour in user search.\n- The open enhancement request is a global refocus: save the previous state when a search keypress is noticed, including from the central message list, and restore it when backing out with Esc.\n- The enhancement issue is still open, labelled 'further discussion required', and its discussion was moved to the chat topic; it noted that showing what Esc does could interact with the design.\n- The GO_BACK command was later split into CLEAR_SEARCH, EXIT_COMPOSE and EXIT_POPUP so that Esc behaviour has more specific help texts and clearer purpose, with CLEAR_SEARCH clearing the search box and list of the current panel.\n\nSources: https://github.com/zulip/zulip-terminal/issues/1049, https://github.com/zulip/zulip-terminal/pull/978, https://github.com/zulip/zulip-terminal/pull/1514",
+    "dump": "already asked asking backing begins behaviour central clear_search clearer clearing command condition could current design discussion displayed earlier enhancement esc-related exit_compose exit_popup extending first fixed focus focus-index focus_index_before_search further github giving global globally go_back having including index interact interaction issue issues keypress labelled later message moved noted notes noticed overwritten panel panel-search panels possible previous prior proposes pulls purpose refocus remains request required restoration restore results reviewers right saved saving search search_stream searching showing specific split state still stream support tests texts topic updated user-search viewing while zulip zulip-terminal\n\nhttps://github.com/zulip/zulip-terminal/issues/1049\nhttps://github.com/zulip/zulip-terminal/pull/978\nhttps://github.com/zulip/zulip-terminal/pull/1514\nhttps://github.com/zulip/zulip-terminal/pull/1363\nhttps://github.com/zulip/zulip-terminal/pull/1399\nhttps://github.com/zulip/zulip-terminal/pull/1514"
+  }
+}

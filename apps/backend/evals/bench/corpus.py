@@ -101,6 +101,22 @@ def build(twin, size=None):
     return view
 
 
+def twin_frontmatter(view, build=True):
+    """The frontmatter of each Markdown file of the view as JSON, for the source twin; `build` makes it once.
+
+    It lies beside the views, not in one, so that no arm sees it. The twin
+    reads it with the `json` module (twin-frontmatter.ts parses the YAML).
+    """
+    out = CACHE / "twin" / f"{view.name}-frontmatter.json"
+    if out.is_file() or not build:
+        return out
+    out.parent.mkdir(parents=True, exist_ok=True)
+    tmp = out.with_name(out.name + ".tmp")
+    subprocess.run(["bun", "--no-env-file", str(BENCH / "twin-frontmatter.ts"), str(view), str(tmp)], check=True)
+    tmp.rename(out)
+    return out
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("--twin", default="zulip-v2")

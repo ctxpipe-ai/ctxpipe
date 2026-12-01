@@ -4,10 +4,12 @@
 Harbor copies only the task folder into the container. The grader of a task
 (`grader` in gold.json) is one of:
 
-- `file-set-f1`, `repo-set-f1`, `rule-set-f1`: the F1 of the files, the
-  repositories or the guideline pages that the answer names, against the gold
-  set. The answer names them in its list section (`## Files`,
-  `## Repositories`, `## Rules`); with no such section, the whole answer counts.
+- `file-set-f1`, `rule-set-f1`: the F1 of the files or the guideline pages
+  that the answer names, against the gold set. The answer names them in its
+  list section (`## Files`, `## Rules`); with no such section, the whole
+  answer counts.
+  For `rule-set-f1`, a page in `related` (a page that a gold page links to)
+  is neither a hit nor a miss.
 - `abstention`: 1 when the first line of the answer is `NO ANSWER`, else 0.
 - `citations-and-claims` (T3): half the citation score, half the claims rubric.
 - `claims` (T4): the claims rubric.
@@ -28,7 +30,10 @@ import re
 import sys
 from pathlib import Path
 
-SECTIONS = {"file-set-f1": "files", "repo-set-f1": "repositories", "rule-set-f1": "rules"}
+SECTIONS = {"file-set-f1": "files", "rule-set-f1": "rules"}
+# Files that a tool generates: no fix edits them by hand. The gold of a file
+# task has none of them (mine_zulip.py), so the grader ignores them in an answer.
+GENERATED = re.compile(r"(^|/)locale/|\.po$|\.lock$|-lock\.(json|yaml)$|^uv\.lock$")
 EXTENSIONS = "py|pyi|ts|tsx|js|jsx|cjs|mjs|dart|kt|swift|java|md|mdx|css|scss|html|hbs|json|yaml|yml|toml|sh|txt|cfg|ini|conf|pp|erb|j2|xml|svg|sql|lock"
 
 
@@ -80,17 +85,6 @@ def file_items(text: str, repos: list[str], listed: bool) -> set[tuple[str | Non
         # A link keeps a line anchor (`#L42`) and the end of its Markdown.
         items.add((repo, re.split(r"[#)\]]", path)[0]))
     return items
-
-
-def repo_items(text: str, repos: list[str], listed: bool) -> set[str]:
-    """The repositories that `text` names. In a list section, each line is one
-    repository, also a name that is not of the org (it counts against the
-    precision); in prose, each name of the org."""
-    if listed:
-        lines = (m.group(1) for m in re.finditer(r"^[\s>*+\-\d.)]*`?([^\s`]+)", text, re.M))
-        return {line.strip(".,;:`*").removeprefix("zulip/") for line in lines}
-    names = "|".join(sorted(map(re.escape, repos), key=len, reverse=True))
-    return {m.group(1) for m in re.finditer(rf"(?<![\w-])(?:zulip/)?({names})(?![\w-])", text)}
 
 
 def rule_items(text: str) -> set[str]:
@@ -152,7 +146,7 @@ def grade(gold: dict, text: str) -> dict:
         scope = text if listed is None else listed
         gold_items = gold["items"]
         if grader == "file-set-f1":
-            named = file_items(scope, gold["repos"], listed is not None)
+            named = {(repo, path) for repo, path in file_items(scope, gold["repos"], listed is not None) if not GENERATED.search(path)}
             # A path with no known repository can still start with the
             # repository name (`zulip/web/src/x.ts`, or `zulip/web:src/x.ts`),
             # or name a folder as its repository (`starlight_help:src/x.mdx`).
@@ -165,11 +159,10 @@ def grade(gold: dict, text: str) -> dict:
                 )
             }
             predicted = {f"{repo}:{path}" if repo else path for repo, path in named}
-        elif grader == "repo-set-f1":
-            predicted = repo_items(scope, gold["repos"], listed is not None)
-            matched = predicted & set(gold_items)
         else:
-            predicted = rule_items(scope)
+            # A reviewer who points to a page also points to the steps that
+            # it links: naming such a page is not wrong.
+            predicted = rule_items(scope) - set(gold.get("related", []))
             matched = predicted & set(gold_items)
         return {
             "reward": round(f1(len(predicted), len(matched), len(gold_items)), 4),
