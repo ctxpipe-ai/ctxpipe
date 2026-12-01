@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import {
-  copyFile,
   lstat,
   mkdir,
+  open,
   readFile,
   rename,
   rm,
@@ -26,6 +26,7 @@ import {
 } from "../graph/scipProto.js"
 import {
   findSymlinksOutsideCheckout,
+  openJobOutputFile,
   readContainedFile,
   readJobOutputFile,
   replaceCheckoutFile,
@@ -142,10 +143,26 @@ async function moveIndexerOutput(
     await rename(generatedPath, shardPath)
   } catch (error) {
     if (!isErrorWithCode(error, "EXDEV")) throw error
-    // copyFile follows a symlink: copy only a regular file that the job wrote.
-    if (!(await lstat(generatedPath)).isFile())
-      throw new Error(`${generatedPath} is not a regular file`)
-    await copyFile(generatedPath, shardPath)
+    // Copy from one descriptor of a regular file that the job wrote, so that
+    // a job cannot swap in a symlink after a check.
+    const source = await openJobOutputFile(generatedPath)
+    const target = await open(shardPath, "w")
+    try {
+      const buffer = Buffer.alloc(1024 * 1024)
+      for (let position = 0; ;) {
+        const { bytesRead } = await source.read(
+          buffer,
+          0,
+          buffer.length,
+          position,
+        )
+        if (bytesRead === 0) break
+        await target.write(buffer, 0, bytesRead)
+        position += bytesRead
+      }
+    } finally {
+      await Promise.all([source.close(), target.close()])
+    }
     await rm(generatedPath)
   }
 }

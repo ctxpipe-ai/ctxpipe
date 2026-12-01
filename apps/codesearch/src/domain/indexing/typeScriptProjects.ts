@@ -239,11 +239,11 @@ export async function prepareTypeScriptWorkspace(
       "",
       ROOT_PACKAGE_MARKER.length,
     ).catch(() => null)
-    if (
-      existing === null ||
-      (!("tooLarge" in existing) &&
-        existing.toString("utf8") === ROOT_PACKAGE_MARKER)
-    ) {
+    const keep =
+      existing !== null &&
+      ("tooLarge" in existing ||
+        existing.toString("utf8") !== ROOT_PACKAGE_MARKER)
+    if (!keep) {
       created.push(join(checkoutPath, "package.json"))
       await replaceCheckoutFile(
         checkoutPath,

@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { constants, type Dirent } from "node:fs"
 import {
+  type FileHandle,
   open,
   readdir,
   readlink,
@@ -344,27 +345,40 @@ export async function readCheckoutText(
 }
 
 /**
- * Reads a file that a job wrote, such as an output shard. A job can put a
+ * Opens a file that a job wrote, such as an output shard. A job can put a
  * symlink or a FIFO at that path, so the open never follows a symlink and
- * never blocks, and only a regular file is read (ADR-079, decision 4). A
- * symlink fails with ELOOP, and each other kind of file with ENOTREG. With
- * `maxBytes`, a larger file fails with EFBIG.
+ * never blocks, and only a regular file stays open (ADR-079, decision 4). A
+ * symlink fails with ELOOP, and each other kind of file with ENOTREG. Read
+ * and check only through the returned descriptor.
  */
-export async function readJobOutputFile(
-  path: string,
-  maxBytes?: number,
-): Promise<Buffer> {
+export async function openJobOutputFile(path: string): Promise<FileHandle> {
   const handle = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   )
   try {
-    const stats = await handle.stat()
-    if (!stats.isFile())
+    if (!(await handle.stat()).isFile())
       throw Object.assign(new Error(`${path} is not a regular file`), {
         code: "ENOTREG",
       })
-    if (maxBytes !== undefined && stats.size > maxBytes)
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
+/**
+ * Reads a file that a job wrote, with the rules of {@link openJobOutputFile}.
+ * With `maxBytes`, a larger file fails with EFBIG.
+ */
+export async function readJobOutputFile(
+  path: string,
+  maxBytes?: number,
+): Promise<Buffer> {
+  const handle = await openJobOutputFile(path)
+  try {
+    if (maxBytes !== undefined && (await handle.stat()).size > maxBytes)
       throw Object.assign(new Error(`${path} is larger than ${maxBytes}`), {
         code: "EFBIG",
       })

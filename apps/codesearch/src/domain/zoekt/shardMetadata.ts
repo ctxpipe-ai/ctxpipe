@@ -1,9 +1,9 @@
-import { constants } from "node:fs"
-import { type FileHandle, lstat, open, readdir } from "node:fs/promises"
+import { type FileHandle, lstat, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { z } from "zod"
 
+import { openJobOutputFile } from "../repositories/paths.js"
 import { isZoektShardBasenameForName } from "./shardPrefix.js"
 
 /**
@@ -50,14 +50,9 @@ export async function checkStagedShards(
 async function readShardRepositories(
   path: string,
 ): Promise<Array<Record<string, unknown>>> {
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  )
+  const handle = await openJobOutputFile(path)
   try {
-    const stats = await handle.stat()
-    if (!stats.isFile()) throw new Error(`${path} is not a regular file`)
-    const { size } = stats
+    const { size } = await handle.stat()
     const toc = await readSection(handle, size, size - 8)
     const reader = new SectionReader(await readAt(handle, toc.off, toc.sz))
     if (reader.u32() !== 0)
