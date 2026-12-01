@@ -14,7 +14,7 @@ The binary has three commands for the broker. Each needs root.
 
 A fourth command, `checkout-sandbox probe <action> [arg]`, is internal. The self-test runs it as a job in the sandbox to try one action. It is not part of the broker interface.
 
-The job uid is also the job gid. It is between 100000 and 999999, so that no user or group of the image has it. Its reaper uid is the job uid plus 1000000, so that no job uid is the reaper uid of another job. Each job uid has a process limit of 512 (`RLIMIT_NPROC`).
+The job uid is also the job gid. The one supplementary group of the job is the scope gid of its repository (the `group` grant, from 2000000, CTX-1893); the reaper has no supplementary group. It is between 100000 and 999999, so that no user or group of the image has it. Its reaper uid is the job uid plus 1000000, so that no job uid is the reaper uid of another job. Each job uid has a process limit of 512 (`RLIMIT_NPROC`).
 
 The result of `run` is one line on the status pipe (ADR-079, decision 2):
 
