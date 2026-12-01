@@ -1,0 +1,38 @@
+# The source tools of the arm `tools` (run.py adds this file to the Harbor
+# job; ADR-075, revision 2026-12-01). Each trial has its own twin, so its
+# counts (calls.json) are those of one run (README.md, "The arm tools").
+#
+# - ctxpipe-source-twin serves the snapshot as a GitHub Enterprise server
+#   (/api/v3, /api/graphql) and as a Zulip server (/api/v1) on port 80
+#   (source_twin.py). It reads only the corpus files of the snapshot, and it
+#   makes no outgoing request.
+# - ctxpipe-github-mcp is the official GitHub MCP server, read-only, on port
+#   8082 of the network of the twin. Its GitHub host is the twin at
+#   localhost: the server sends a token over plain HTTP only to a loopback
+#   host, and it calls no other host.
+#
+# The egress allowlist of the agent holds github-snapshot and zulip-snapshot
+# (aliases of the twin), never github.com or chat.zulip.org.
+services:
+  ctxpipe-source-twin:
+    image: public.ecr.aws/docker/library/python:3.12.11-alpine3.22@sha256:efcdfa6a6b2fd2afb9c7dfa9a5b288a6f68338b5cfdebe6b637d986067d85757
+    # An explicit network: Harbor then does not put the twin behind the
+    # egress sidecar, and the agent reaches it by its aliases.
+    networks:
+      default:
+        aliases: [github-snapshot, zulip-snapshot]
+    command: ["python", "-u", "/twin.py", "--data", "/data", "--out", "/out"]
+    volumes:
+      - ${SOURCE_TWIN_SCRIPT:?}:/twin.py:ro
+      - ${SOURCE_TWIN_GITHUB:?}:/data/github:ro
+      - ${SOURCE_TWIN_CHAT:?}:/data/chat:ro
+      - ${SOURCE_TWIN_OUT:?}:/out
+  ctxpipe-github-mcp:
+    image: ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174
+    network_mode: service:ctxpipe-source-twin
+    depends_on: [ctxpipe-source-twin]
+    environment:
+      GITHUB_HOST: http://localhost
+    # The tools that read issues and pull requests. The twin holds no issue
+    # types, issue fields or label pages, so those three tools are off.
+    command: ["http", "--read-only", "--toolsets", "issues,pull_requests", "--exclude-tools", "get_label,list_issue_fields,list_issue_types"]

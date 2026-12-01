@@ -515,13 +515,15 @@ function normalizeForJudge(answer: string): string {
             ? `https://github.com/zulip/${repo}/blob/${SHAS[`zulip/${repo}`]}/${path}`
             : match,
       )
+      // The source twin of the arm tools serves the chat of chat.zulip.org.
+      .replace(/https?:\/\/zulip-snapshot\b/g, "https://chat.zulip.org")
       // The arm: the tool names and the workspace layout of each arm.
       .replace(/\bmcp__\w+/g, "[tool]")
       .replace(
-        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related)\b/g,
+        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related|issue_read|search_issues|list_issues|pull_request_read|list_pull_requests|search_pull_requests)\b/g,
         "[tool]",
       )
-      .replace(/ctxpipe/gi, "[tool]")
+      .replace(/ctxpipe|github-snapshot/gi, "[tool]")
       .replace(/\/app\/org\b/g, "[sources]")
   )
 }

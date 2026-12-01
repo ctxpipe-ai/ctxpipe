@@ -4,11 +4,13 @@ It reads the records of one run folder (record.py), and reports for each model
 and corpus size (the scale sweep):
 
 - the continuous score, pass@1 and pass^k of each arm;
-- the paired delta of each arm against B1+ for each task, with a bootstrap
-  confidence interval over the tasks;
+- the paired delta of each arm against the arm tools (the primary
+  comparator, ADR-075 revision 2026-12-01) and against B1+ for each task,
+  with a bootstrap confidence interval over the tasks;
 - the strata by family, lexical hook, probe hit, repository count and unlinked hops (T5) of the task;
 - the cost ($/task, $/success), the tokens and the time;
-- the process: MCP adoption, argument errors, own-service errors;
+- the process: MCP adoption, argument errors, own-service errors, and the
+  GitHub and Zulip requests of the arm tools;
 - the failure class of each failed run;
 - for a run with the kept build: the process metrics of each arm (gold
   reach, failed tool calls, empty results, turns, cost), each with its delta
@@ -34,6 +36,8 @@ from pathlib import Path
 from record import run_cost, run_key, task_config, transcript
 
 BASELINE = "b1plus"
+# The primary comparator: the repositories and the vendor source tools.
+TOOLS = "tools"
 # The kept build of a generation, and the diagnostic arm: the kept build with
 # Claude Code tool search off. Each candidate build is `ctx:c1`, `ctx:c2`, ...
 KEPT, NO_TOOL_SEARCH = "ctx:kept", "ctx:kept-no-tool-search"
@@ -52,11 +56,18 @@ def failure_class(run, arm):
         return "infra"
     if arm["mcp"] and run["mcpCalls"] == 0:
         return "tool not used"
+    if arm.get("sourceTools") and not source_calls(run):
+        return "tool not used"
     if run["goldSeen"] or arm["goldContext"]:
         return "reasoning with gold seen"
     if run["argErrors"]:
         return "bad args"
     return "retrieval miss"
+
+
+def source_calls(run):
+    """The calls of a run of the arm tools to its source tools: the GitHub MCP calls and the Zulip requests."""
+    return run["mcpCalls"] + sum((run.get("sources") or {}).get("zulip", {}).values())
 
 
 def bootstrap_ci(values, rounds=10000, seed=0):
@@ -103,6 +114,15 @@ def arm_summary(runs, pass_at, arm):
         # The runs with Claude Code tool search on (`ToolSearch` in the session tools).
         "toolSearchRuns": sum(bool(r.get("toolSearch")) for r in runs),
     }
+    if arm.get("sourceTools"):
+        sum_routes = lambda service: dict(sum((collections.Counter((r.get("sources") or {}).get(service, {})) for r in runs), collections.Counter()))
+        summary["sources"] = {
+            "githubMcpCalls": mcp_calls,
+            "zulipRequests": sum(sum((r.get("sources") or {}).get("zulip", {}).values()) for r in runs),
+            "tasksWithZeroSourceCalls": sum(all(source_calls(r) == 0 for r in rs) for rs in by_task.values()),
+            "githubRoutes": sum_routes("github"),
+            "zulipRoutes": sum_routes("zulip"),
+        }
     if arm["mcp"]:
         summary["mcp"] = {
             "calls": mcp_calls,
@@ -293,10 +313,10 @@ def workspace_shas(run):
     return sorted({ref.split("@")[1] for ref in run.get("served", {}) if ref.split("@")[0] != ref.split("@")[1]})
 
 
-def paired(runs_by_arm, arm, tasks_meta):
-    """The per-task delta of `arm` against B1+ (the mean score of the trials of each task)."""
+def paired(runs_by_arm, arm, tasks_meta, baseline=BASELINE):
+    """The per-task delta of `arm` against `baseline` (B1+, or the arm tools), the mean score of the trials of each task."""
     task_score = lambda runs: {t: statistics.fmean(r["score"] for r in rs) for t, rs in group(runs, "task").items()}
-    base, other = task_score(runs_by_arm[BASELINE]), task_score(runs_by_arm[arm])
+    base, other = task_score(runs_by_arm[baseline]), task_score(runs_by_arm[arm])
     deltas = {t: round(other[t] - base[t], 4) for t in sorted(base.keys() & other.keys())}
     strata = {}
     for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket"), ("unlinkedHops", "unlinked_hops")):
@@ -369,6 +389,8 @@ def analyze(folder, pass_at, l0_wins=()):
             "repos": repos,
             "arms": {arm: arm_summary(rs, pass_at, arm_config(config, arm)) for arm, rs in sorted(by_arm.items())},
             "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm},
+            # The primary comparator (ADR-075, revision 2026-12-01).
+            "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "goldSeen", "errorClass")}
                 | {"usd": round(run_cost(r), 4), "workspaceShas": workspace_shas(r)}
@@ -385,7 +407,7 @@ def analyze(folder, pass_at, l0_wins=()):
         if aggregate_only:
             # A holdout or sealed task gives no result of its own (ADR-075
             # decision 12); a stratum can hold one task, so it goes too.
-            for p in entry["paired"].values():
+            for p in [*entry["paired"].values(), *entry["pairedTools"].values()]:
                 del p["perTask"], p["strata"]
         report["groups"].append(entry)
     return report
@@ -431,12 +453,17 @@ def markdown(report):
                     cells += [str(a[metric]), f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—"]
                 lines.append(f"| {arm} | " + " | ".join(cells) + " |")
             lines.append("")
-        for arm, p in g["paired"].items():
-            lines.append(f"**{arm} − {BASELINE}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
-            for name, strata in p.get("strata", {}).items():
-                lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
-            lines.append("")
+        for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (BASELINE, g["paired"])):
+            for arm, p in pairs.items():
+                lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
+                for name, strata in p.get("strata", {}).items():
+                    lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
+                lines.append("")
         for arm, s in g["arms"].items():
+            if "sources" in s:
+                src = s["sources"]
+                lines.append(f"**{arm} process:** {src['githubMcpCalls']} GitHub MCP calls, {src['zulipRequests']} Zulip requests, {src['tasksWithZeroSourceCalls']} tasks with no source call, {s['ownServiceErrorRuns']} runs with an own-service error. GitHub routes {src['githubRoutes']}, Zulip routes {src['zulipRoutes']}.")
+                lines.append("")
             if "mcp" in s:
                 m = s["mcp"]
                 lines.append(f"**{arm} process:** {m['calls']} MCP calls ({m['shareOfToolCalls']} of the tool calls), {m['tasksWithZeroMcpCalls']} tasks with no MCP call, {m['argErrors']} argument errors (rate {m['argErrorRate']}), {s['ownServiceErrorRuns']} runs with an own-service error. Server tools {m['serverTools']}, Jev calls {m['jevCalls']}.")

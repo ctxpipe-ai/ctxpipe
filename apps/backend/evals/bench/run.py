@@ -131,7 +131,8 @@ def preamble(config, twin, arm):
 
 def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpus_dir):
     # The tasks allow no egress in the agent phase (task.toml); the agent
-    # reaches only the model gateway and, in the CTX arm, the MCP proxy.
+    # reaches only the model gateway, the MCP proxy in the CTX arm, and the
+    # source twin in the arm tools.
     hosts = ["ctxpipe-model-gateway"]
     agent = {
         "name": "claude-code",
@@ -158,6 +159,22 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         agent["mcp_servers"] = [{"name": "ctxpipe", "transport": "streamable-http", "url": "http://ctxpipe-mcp-proxy/mcp"}]
     if arm["mountCorpus"]:
         environment["mounts"] = [{"type": "bind", "source": str(corpus_dir), "target": "/app/org", "read_only": True}]
+    if arm.get("mountRepos"):
+        # Only the repositories of the corpus: no file of the context repo.
+        environment["mounts"] = [{"type": "bind", "source": str(corpus_dir / "repos"), "target": "/app/org/repos", "read_only": True}]
+    if arm.get("sourceTools"):
+        # The GitHub MCP server and the Zulip API of the source twin
+        # (source-tools.yaml): the twin serves the snapshot, so the agent
+        # reaches no real GitHub or Zulip host.
+        environment["extra_docker_compose"].append(str(BENCH / "source-tools.yaml"))
+        hosts += ["github-snapshot", "zulip-snapshot"]
+        agent["mcp_servers"] = [{
+            "name": "github",
+            "transport": "streamable-http",
+            "url": "http://github-snapshot:8082/",
+            # The server takes a token of each request; the twin needs none, so this one is not a credential.
+            "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
+        }]
     instructions = [preamble(config, twin, arm)]
     if arm["goldContext"]:
         instructions.append(gold_context(task_dir, corpus_dir))
@@ -173,7 +190,20 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     }
 
 
-def harbor_env(args, config, arm, model, run_id, endpoint):
+# The token that the GitHub MCP server needs in each request. The twin needs
+# no token, so it is no credential; the server checks only its prefix.
+SNAPSHOT_TOKEN = "ghp_orgbench-snapshot"
+
+
+def source_tools_hash():
+    """The hash of the source twin and its Compose file: a part of the cache key of an arm with source tools."""
+    digest = hashlib.sha256()
+    for name in ("source_twin.py", "source-tools.yaml"):
+        digest.update(name.encode() + b"\0" + (BENCH / name).read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
     """The environment of Harbor: a small allowlist, not a copy of the host environment.
 
     The model key goes only to the model gateway, and the bench key only to
@@ -194,6 +224,14 @@ def harbor_env(args, config, arm, model, run_id, endpoint):
         MODEL_GATEWAY_BUDGET_USD=str(model["runCapUsd"]),
         MODEL_GATEWAY_OUT=str(args.out / "gateway" / run_id),
     )
+    if arm.get("sourceTools"):
+        env.update(
+            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
+            SOURCE_TWIN_GITHUB=str(corpus_dir / "github"),
+            SOURCE_TWIN_CHAT=str(corpus_dir / "chat"),
+            SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
+        )
     if arm["mcp"]:
         env.update(
             MCP_PROXY_UPSTREAM=endpoint["url"],
@@ -218,6 +256,9 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm)},
         "trial": trial,
     }
+    if arm.get("sourceTools"):
+        # A change of the twin or of the pinned MCP server is a new key.
+        key["sourceTools"] = source_tools_hash()
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
@@ -361,7 +402,7 @@ def main():
     parser.add_argument("--run-cap-usd", type=float, help="the cap of each run in the model gateway (default: the tier, else the model; never above it)")
     parser.add_argument("--server-reserve-usd", type=float, help="the reserve of the server calls of each CTX run (default: the tier, else the arm; never above it)")
     parser.add_argument("--models", help="comma-separated models of arms.json (default: the tier, else haiku)")
-    parser.add_argument("--arms", help="comma-separated arms (default: the tier, else b1plus,ctx,oracle)")
+    parser.add_argument("--arms", help="comma-separated arms (default: the tier, else tools,b1plus,ctx,oracle)")
     parser.add_argument("--trials", type=int, help="trials of each arm (default: the tier, else 1; ORACLE: 1)")
     parser.add_argument("--mcp-url", default="https://app.ctxpipe.ai/mcp", help="the MCP of the CTX arm with no --candidate (D4: production)")
     parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans (local-bench: the span files of the bench stack)")
@@ -380,7 +421,7 @@ def main():
     tier = tier_config["tiers"][args.tier] if args.tier else None
     twin = config["twins"][args.twin]
     models = (args.models or ",".join(tier["models"] if tier else ["haiku"])).split(",")
-    arms = (args.arms or ",".join(tier["arms"] if tier else ["b1plus", "ctx", "oracle"])).split(",")
+    arms = (args.arms or ",".join(tier["arms"] if tier else ["tools", "b1plus", "ctx", "oracle"])).split(",")
     trials = args.trials or (tier["trials"] if tier else 1)
     cap_usd = args.cap_usd if args.cap_usd is not None else (tier["capUsd"] if tier else 2.0)
     if tier and cap_usd > tier["capUsd"]:
@@ -417,7 +458,8 @@ def main():
         args.tasks_dir = tiers.release_view(args.tasks_dir, Path(twin["sealed"]).expanduser())
     plan_size = len(corpus.plan_repositories(twin))
     # The CTX arm reads the production Workspace, which has the repositories
-    # of the plan only: the sweep changes only the corpus of B1+.
+    # of the plan only, and the source twin serves only the snapshot of the
+    # plan: the sweep changes only the corpus of B1+.
     if args.repos not in (None, plan_size) and arms != ["b1plus"]:
         raise SystemExit(f"--repos {args.repos} runs only the arm b1plus (the bench Workspace has {plan_size} repositories)")
     repos = len(corpus.snapshot(twin, args.repos)["repositories"])
@@ -540,7 +582,7 @@ def main():
         endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
         key = os.environ.get("CTXPIPE_API_KEY") if arm["mcp"] else None
         task_dir = args.tasks_dir / task
-        files = corpus_dir() if arm["mountCorpus"] or arm["goldContext"] else None
+        files = corpus_dir() if arm["mountCorpus"] or arm["goldContext"] or arm.get("sourceTools") else None
         run = None
         for attempt in range(1, 4):
             if attempt > 1:
@@ -554,6 +596,8 @@ def main():
             (args.out / "gateway" / run_id).mkdir(parents=True)
             (args.out / "gateway" / run_id / "reserve.txt").write_text(str(reserve))
             snapshot = {}
+            if arm.get("sourceTools"):
+                (args.out / "sources" / run_id).mkdir(parents=True)
             if arm["mcp"]:
                 (args.out / "mcp" / run_id).mkdir(parents=True)
                 snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
@@ -564,7 +608,7 @@ def main():
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint),
+                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint, files),
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()
@@ -572,7 +616,7 @@ def main():
                 snapshot["after"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
             run = record_run(
                 out=args.out, run_id=run_id, model=model_name, arm=arm_name, task=task, trial=trial,
-                attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"],
+                attempt=attempt, repos=repos, cap_usd=model["runCapUsd"], mcp=arm["mcp"], sources=arm.get("sourceTools", False),
                 started=started, ended=ended, telemetry_env=endpoint["telemetry"] if endpoint else args.telemetry_env,
                 task_dir=task_dir, snapshot=snapshot,
             )

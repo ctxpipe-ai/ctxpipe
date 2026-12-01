@@ -412,6 +412,30 @@ describe("the claims rubric of the judge panel", () => {
     }
   })
 
+  it("blinds the arm tools: its chat links go to the realm, and its GitHub tools have no names", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    bodies.length = 0
+    await judgeClaims({
+      question: "Which discussion decided the setting?",
+      claims: [
+        "The api design channel decided it.",
+        "It is a channel setting.",
+      ],
+      answer:
+        "search_issues and mcp__github__issue_read on github-snapshot found https://github.com/zulip/zulip/issues/24044, and http://zulip-snapshot/#narrow/channel/378/near/2538271 decided it.",
+    })
+    expect(bodies).toHaveLength(3)
+    for (const body of bodies) {
+      expect(body).toContain(
+        "https://chat.zulip.org/#narrow/channel/378/near/2538271",
+      )
+      expect(body).toContain("https://github.com/zulip/zulip/issues/24044")
+      expect(body).not.toMatch(/snapshot|search_issues|issue_read|mcp__/)
+    }
+  })
+
   it("gives an empty answer no score with no call", async () => {
     bodies.length = 0
     const result = await judgeClaims({

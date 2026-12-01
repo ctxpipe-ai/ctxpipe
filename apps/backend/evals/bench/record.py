@@ -389,16 +389,34 @@ def workspace_snapshot(mcp_url, key, org, workspace):
     return f"{match.group(1)}@{match.group(2)}" if match else "error: no served field"
 
 
-def gold_seen(task_dir, tool_text):
-    """The gold files that a tool call named or returned (the path, or the path in its repository)."""
+def gold_seen(task_dir, tool_text, sources=False):
+    """The gold files that a tool call named or returned (the path, or the path in its repository).
+
+    With `sources` (the arm tools), a gold issue, pull request or chat topic
+    is also seen when a tool call named or returned its source record: the
+    GitHub URL of the issue or pull request (`gold_urls`), or the id of the
+    first message of the topic.
+    """
     meta = task_config(task_dir).get("metadata", {})
+    urls = dict(zip(meta.get("gold_context", []), meta.get("gold_urls", [])))
     seen = []
     for ref in meta.get("gold_context", []):
         path = ref.split("#")[0]
         inner = path.split("/", 2)[2] if path.startswith("repos/") else path
-        if inner in tool_text:
+        if inner in tool_text or (sources and source_seen(path, urls.get(ref, ""), tool_text)):
             seen.append(ref)
     return seen, len(meta.get("gold_context", []))
+
+
+def source_seen(path, url, tool_text):
+    """Whether the source record of a gold file of the context repo is in the tool text of the arm tools."""
+    if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
+        # The twin gives the first message of the topic its real id.
+        return re.search(rf"(?<!\d){match.group(1)}(?!\d)", tool_text) is not None
+    if match := re.fullmatch(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", url):
+        # The html_url of the record (an issue URL can also name a pull request).
+        return re.search(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)", tool_text) is not None
+    return False
 
 
 def read_json(path):
@@ -426,7 +444,7 @@ def server_refusal(proxy, mcp_calls):
     return None
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot):
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
     result, tools, mcp_errors, served, tool_text, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
@@ -435,6 +453,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
     proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp else {}
+    # The arm tools: the requests that the source twin answered (source_twin.py).
+    twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
     # Each tool call that the server answered has a span, except a call with
     # bad arguments: the MCP SDK refuses it before the tool runs.
     expected_spans = proxy.get("toolCallsAnswered", 0) - mcp_errors.count("schema")
@@ -446,6 +466,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     refusal = server_refusal(proxy, mcp_calls) if mcp else None
     own_service = (
         sum(n for code, n in statuses.items() if code.startswith("5"))
+        # A 5xx of the source twin is an error of the arm's own service too (decision 7).
+        + sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
         + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
         + sum(code in OWN_SERVICE_CODES for code in mcp_errors)
     )
@@ -488,7 +510,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         else:
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
-    seen, gold_count = gold_seen(task_dir, tool_text)
+    seen, gold_count = gold_seen(task_dir, tool_text, sources)
     return {
         "runId": run_id,
         "model": model,
@@ -544,6 +566,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         # for a run whose results name no snapshot.
         "snapshot": snapshot,
         "proxy": proxy,
+        # The arm tools: the GitHub and Zulip requests of the source twin, by route.
+        "sources": twin and {"github": twin.get("github", {}), "zulip": twin.get("zulip", {}), "statuses": twin.get("statuses", {}), "unknown": twin.get("unknown", [])},
         "server": server,
         "valid": not invalid,
         "invalidReasons": invalid,
