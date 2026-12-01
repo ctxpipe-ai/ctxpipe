@@ -341,7 +341,7 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "The color #fff, #a1b2c3 or #12abef is wrong, and #0 is no issue.",
         "In code: `fix #33` and `acme/shop#34`.",
         "An entity &#35; and C#7 and issue#8.",
-        "The anchor https://example.com/docs#41 names no issue.",
+        "The page https://example.com/docs and its anchor https://example.com/docs#41 name no issue.",
         "```",
         "see #44 and GH-45 and acme/shop#46",
         "```",

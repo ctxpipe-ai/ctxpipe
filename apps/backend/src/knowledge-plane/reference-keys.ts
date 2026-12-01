@@ -507,14 +507,18 @@ export function fileReferences(input: {
     if (!URL.canParse(url)) continue
     for (const key of referenceKeysOfUrl(url)) linkTo(key, url)
   }
-  // An identifier in a URL or in a Linear link is part of that link.
-  const text = urls.reduce(
-    (body, url) => body.replaceAll(url, " "),
-    input.body.replace(
-      /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
-      " ",
-    ),
-  )
+  // An identifier in a URL or in a Linear link is part of that link. The
+  // longest URL goes first, so that no URL leaves the tail of a longer one
+  // (`#41` of `…/docs#41` after `…/docs`).
+  const text = [...urls]
+    .sort((a, b) => b.length - a.length)
+    .reduce(
+      (body, url) => body.replaceAll(url, " "),
+      input.body.replace(
+        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
+        " ",
+      ),
+    )
   // A file names no Linear team, so each identifier in capitals is a key.
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
