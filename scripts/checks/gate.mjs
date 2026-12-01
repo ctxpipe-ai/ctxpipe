@@ -238,7 +238,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // stored pass in each job that runs checks through the runner
   // (withRunnerFloor in plan.mjs).
   const runner = inputs.filter((path) =>
-    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/checks\/prerequisites\/|^scripts\/ci\/prerequisites\.mjs$/.test(
+    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/checks\/prerequisites\/[^/]+\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
       path,
     ),
   )

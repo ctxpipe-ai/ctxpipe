@@ -398,6 +398,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     "apps/node_modules/x/index.js",
     "apps/ui/node_modules/x/index.js",
     "scripts/node_modules",
+    // A package folder beside the prerequisite modules is no runner file.
+    "scripts/checks/prerequisites/node_modules/x/index.js",
   ])
     assert.equal(
       decideMode({
