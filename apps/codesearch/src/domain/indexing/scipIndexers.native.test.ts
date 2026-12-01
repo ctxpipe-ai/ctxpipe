@@ -54,8 +54,8 @@ it(
       // TypeScript runs per discovered project and merges shards, so this
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
+        ["scip-dotnet", "dotnet"],
         ["scip-go", "go"],
-        ["scip_dart", "dart"],
         ["scip-ruby", "ruby"],
       ] as const) {
         await f.command(
@@ -66,7 +66,7 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["go", "dart", "ruby"] as const)
+      for (const indexerId of ["dotnet", "go", "ruby"] as const)
         runs.push(
           runScipIndexer({
             indexerId,
@@ -95,7 +95,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["go", "dart", "ruby"])
+      for (const name of ["dotnet", "go", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()

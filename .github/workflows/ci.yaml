@@ -97,9 +97,10 @@ jobs:
       # prints it).
       - name: Every lint and policy check
         if: needs.merge-gate-plan.outputs.mode != 'gate'
-        # The policy check release-assets-age reads GitHub releases.
+        # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+        # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           mkdir -p .ci-results/lint
@@ -125,9 +126,10 @@ jobs:
           path: ${{ runner.temp }}/plan
       - name: Selected lint and policy checks (merge gate)
         if: needs.merge-gate-plan.outputs.mode == 'gate'
-        # The policy check release-assets-age reads GitHub releases.
+        # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+        # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/checks/selected.mjs .ci-results/lint "$RUNNER_TEMP/plan/plan.json" lint
       - name: Lint and policy output
         if: always()
@@ -667,8 +669,9 @@ jobs:
       - name: Project checks through the check runner
         env:
           MODE: ${{ needs.merge-gate-plan.outputs.mode }}
-          # The policy check release-assets-age reads GitHub releases.
-          GITHUB_TOKEN: ${{ github.token }}
+          # The policy check release-assets-age reads GitHub releases. GH_TOKEN,
+          # not GITHUB_TOKEN: a lane key holds the presence of GITHUB_TOKEN.
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -o pipefail
           if [ "$MODE" != gate ]; then
@@ -691,7 +694,7 @@ jobs:
         continue-on-error: true
         timeout-minutes: 20
         env:
-          GITHUB_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ github.token }}
         run: node scripts/checks/rerun-failed.mjs "$RUNNER_TEMP/project-trace"
       - name: Preserve the project check trace and results
         if: always()
