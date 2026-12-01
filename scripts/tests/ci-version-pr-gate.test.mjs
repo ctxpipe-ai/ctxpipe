@@ -122,7 +122,17 @@ test("the Merge gate of a version PR fails on a diff that does more than release
       ...versionPr,
       "packages/cli/package.json": pkg("ctxpipe", "2.0.1", { bin: "x.js" }),
     }),
-    /packages\/cli\/package\.json changes more than its version/,
+    /packages\/cli\/package\.json does not change only its version/,
+  )
+  // A package.json whose version stays: a new format is no release.
+  assert.match(
+    firstCheck({
+      ...versionPr,
+      "packages/cli/package.json": JSON.stringify(
+        JSON.parse(pkg("ctxpipe", "2.0.0")),
+      ),
+    }),
+    /packages\/cli\/package\.json does not change only its version/,
   )
   assert.match(
     firstCheck({
@@ -131,7 +141,7 @@ test("the Merge gate of a version PR fails on a diff that does more than release
         exports: { require: exports.require, import: exports.import },
       }),
     }),
-    /packages\/aws-cdk\/package\.json changes more than its version/,
+    /packages\/aws-cdk\/package\.json does not change only its version/,
   )
   // A new changeset, and release notes that become a link.
   assert.match(
@@ -154,11 +164,16 @@ test("the Merge gate of a version PR fails on a diff that does more than release
 })
 
 test("the script stops without each of its options", () => {
-  const result = spawnSync(process.execPath, [script, "--base", "a"], {
-    encoding: "utf8",
-  })
-  assert.notEqual(result.status, 0)
-  assert.match(result.stderr, /--head is missing/)
+  for (const [given, missing] of [
+    [["--base", "a"], "head"],
+    [["--head", "a"], "base"],
+  ]) {
+    const result = spawnSync(process.execPath, [script, ...given], {
+      encoding: "utf8",
+    })
+    assert.notEqual(result.status, 0)
+    assert.match(result.stderr, new RegExp(`--${missing} is missing`))
+  }
 })
 
 test("the Merge gate of a version PR fails when @ctxpipe/aws-cdk has no new section in its release notes", () => {

@@ -72,8 +72,12 @@ function notVersionOnly() {
       // The key order counts too: the order of the `exports` conditions
       // decides the file that Node loads.
       const rest = (pkg) => JSON.stringify({ ...pkg, version: null })
-      if (typeof after?.version !== "string" || rest(before) !== rest(after))
-        return `${path} changes more than its version`
+      if (
+        typeof after?.version !== "string" ||
+        after.version === before.version ||
+        rest(before) !== rest(after)
+      )
+        return `${path} does not change only its version`
     } else
       return `${path} is not a version, a release note or a removed changeset`
   }
