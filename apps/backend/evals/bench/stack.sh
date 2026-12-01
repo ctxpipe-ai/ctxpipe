@@ -256,7 +256,7 @@ base_plane() {
 
 # The bench users of the personal agent keys (`up`), their memberships and
 # their keys, from the hydrated database to the database $1. A plane
-# database that `up` copied before those keys existed, or before `up` made
+# database that was copied before `up` made those keys, or before `up` made
 # them again, does not have the current rows. Each row is added, or replaces
 # the row of $1 with its id. The copy takes the columns of the hydrated
 # database.
