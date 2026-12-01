@@ -3,8 +3,16 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import {
+  Skeleton,
+  SkeletonButton,
+  SkeletonCapLine,
+} from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+} from "@/features/auth/OrganizationPicker"
 
 import { AuthPanel } from "./AuthPanel"
 
@@ -145,6 +153,51 @@ export function OAuthConsent({
           >
             Allow
           </Button>
+        </div>
+      </AuthPanel>
+    </main>
+  )
+}
+
+/**
+ * The box of the consent page while the session and the organizations load:
+ * the title, the organization picker, the request and the two actions.
+ */
+export function OAuthConsentSkeleton() {
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
+      <AuthPanel aria-label="Loading authorization">
+        <div className="flex flex-col gap-pair">
+          <SkeletonCapLine className="type-title" boneClassName="w-56" />
+          {/* The description is two lines: two cap lines with pair between
+            them have the height of a trimmed paragraph of two lines. */}
+          <SkeletonCapLine className="type-body" boneClassName="w-full" />
+          <SkeletonCapLine className="type-body" boneClassName="w-2/3" />
+        </div>
+        <OrganizationPickerSkeleton />
+        <div aria-hidden className="space-y-related">
+          <SkeletonCapLine className="type-body" boneClassName="w-56" />
+          {/* The usual request of the plugin: read, offline access and the
+              write choice. */}
+          <div className="flex flex-col gap-pair">
+            <SkeletonCapLine className="type-body" boneClassName="w-36" />
+            <div className="flex flex-col gap-pair pl-5">
+              <SkeletonCapLine className="type-body" boneClassName="w-72" />
+              <SkeletonCapLine className="type-body" boneClassName="w-40" />
+              <SkeletonCapLine className="type-body" boneClassName="w-64" />
+            </div>
+            <div className="flex items-center gap-2">
+              <Skeleton className="size-4.5 shrink-0" />
+              <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                <SkeletonCapLine className="type-body" boneClassName="w-full" />
+                <SkeletonCapLine className="type-body" boneClassName="w-1/2" />
+              </div>
+            </div>
+          </div>
+        </div>
+        <div aria-hidden className="flex justify-end gap-3">
+          <SkeletonButton label="Deny" />
+          <SkeletonButton label="Allow" />
         </div>
       </AuthPanel>
     </main>

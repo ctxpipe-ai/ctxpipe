@@ -3,6 +3,11 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
+import {
+  Skeleton,
+  SkeletonButton,
+  SkeletonCapLine,
+} from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { AuthPanel } from "./AuthPanel"
@@ -101,6 +106,43 @@ export function OAuthOrganizationSelector({
             </Button>
           </div>
         ) : null}
+      </AuthPanel>
+    </main>
+  )
+}
+
+/**
+ * The box of the organization choice while the organizations load: the
+ * title, two option rows and Continue.
+ */
+export function OAuthOrganizationSelectorSkeleton() {
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
+      <AuthPanel aria-label="Loading organizations">
+        <div className="flex flex-col gap-pair">
+          <SkeletonCapLine className="type-title" boneClassName="w-56" />
+          {/* The description is two lines: two cap lines with pair between
+            them have the height of a trimmed paragraph of two lines. */}
+          <SkeletonCapLine className="type-body" boneClassName="w-full" />
+          <SkeletonCapLine className="type-body" boneClassName="w-2/3" />
+        </div>
+        <div aria-hidden className="flex flex-col gap-2">
+          {[0, 1].map((row) => (
+            <div
+              key={row}
+              className="flex items-center gap-2 rounded-md border border-transparent p-3"
+            >
+              <Skeleton className="size-4.5 shrink-0 rounded-full" />
+              <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                <SkeletonCapLine className="type-label" boneClassName="w-40" />
+                <SkeletonCapLine className="type-meta" boneClassName="w-24" />
+              </div>
+            </div>
+          ))}
+        </div>
+        <div aria-hidden className="flex justify-end">
+          <SkeletonButton label="Continue" />
+        </div>
       </AuthPanel>
     </main>
   )
