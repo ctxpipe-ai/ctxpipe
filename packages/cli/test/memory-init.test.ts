@@ -514,10 +514,8 @@ enabled = true
     expect(cursor.mcpServers["ctxpipe-memory"]).toBeUndefined()
     expect(cursor.mcpServers.ctxpipe).toBeDefined()
     expect(cursor.mcpServers.other).toBeDefined()
-    const vscode = JSON.parse(
-      readFileSync(join(cwd, ".vscode", "mcp.json"), "utf8"),
-    ) as { servers: Record<string, unknown> }
-    expect(vscode.servers["ctxpipe-memory"]).toBeUndefined()
+    // It held only the memory MCP.
+    expect(existsSync(join(cwd, ".vscode", "mcp.json"))).toBe(false)
     const claude = JSON.parse(
       readFileSync(join(home, ".claude", "settings.local.json"), "utf8"),
     ) as { hooks?: { Stop?: unknown[] } }
@@ -1138,9 +1136,8 @@ if (args[0] === "mcp" && args[1] === "remove") {
       "ctxpipe: `memory mcp` was removed in 0.3.0. Removed the 0.2.0 memory entries.",
     )
     expect(existsSync(join(home, ".cursor", "hooks.json"))).toBe(false)
-    expect(
-      readFileSync(join(home, ".cursor", "mcp.json"), "utf8"),
-    ).not.toContain("ctxpipe-memory")
+    // It held only the memory MCP.
+    expect(existsSync(join(home, ".cursor", "mcp.json"))).toBe(false)
   })
 
   it("does not run a claude command from the repository", () => {

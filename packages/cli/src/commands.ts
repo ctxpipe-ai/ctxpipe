@@ -32,10 +32,12 @@ import {
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
 import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js"
+import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
 } from "./memory/hooks.js"
+import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
 import { commandExists } from "./system.js"
@@ -67,6 +69,9 @@ type InitRunOpts = {
   auth?: string
   /** Tri-state: true = always enable, false = always skip, undefined = ask in interactive mode. */
   memory?: boolean
+  /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
+  keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
 }
 
 type McpAddRunOpts = {
@@ -165,12 +170,32 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
   const hookOps = memoryEnabled
     ? buildMemoryHookOperations({ clients: agents, scope, context })
     : []
+  const hostMemory = memoryEnabled
+    ? await planHostMemory({
+        interactive,
+        keepHostMemory: opts.keepHostMemory,
+        clients: agents,
+        scope,
+        cwd: context.cwd,
+      })
+    : { operations: [], summary: [] }
   const operations = [
     ctxpipeConfig,
     ...mcpOps,
     ...upgradeOps,
     ...memoryOps,
     ...hookOps,
+    ...hostMemory.operations,
+    ...(memoryEnabled
+      ? await planClaudeInstructionFiles({
+          interactive,
+          keep: opts.keepClaudeInstructionFiles,
+          clients: agents,
+          scope,
+          cwd: context.cwd,
+          homeDir: context.homeDir,
+        })
+      : []),
     ...codexHookApprovalOperations(hookOps),
   ]
 
@@ -188,6 +213,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
       `Agents ${agentsLabel(agents, answers.mcp)}`,
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
       `Memory ${memoryEnabled ? "enabled (Markdown .ai/memory + capture hooks)" : "disabled"}`,
+      ...hostMemory.summary,
     ],
     installsMcp: answers.mcp,
   })

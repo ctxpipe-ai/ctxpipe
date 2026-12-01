@@ -11,7 +11,8 @@
  * before each projection (`apps/backend/src/knowledge-plane/model-settings.ts`);
  * the backend images copy this file for that. The env contract test
  * (`apps/backend/src/config/deploy-env-contract.ts`) applies it to the
- * construct and to Compose, and the synth check of CTX-1738 can call it.
+ * construct and to Compose, and the construct applies it at synth
+ * (`checkKnowledgePlaneSettings`).
  * Keep the file free of imports. The values are environment values, as a
  * backend process gets them; an empty value is unset, as in `parseEnv`.
  */
@@ -21,6 +22,22 @@ export const OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1"
 
 /** The OpenRouter provider that serves the Jev model. */
 export const JEV_PROVIDER = "typesafe"
+
+/**
+ * An OpenRouter provider slug of `MODEL_PROVIDER_ALLOWLIST`: a base provider
+ * slug of the OpenRouter provider list (`GET /api/v1/providers`), for
+ * example `google-vertex`.
+ */
+export const OPENROUTER_PROVIDER_SLUG = /^[a-z0-9][a-z0-9-]*$/
+
+/** True for a URL on the host of the OpenRouter API. */
+export function isOpenRouterUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === "openrouter.ai"
+  } catch {
+    return false
+  }
+}
 
 /**
  * The geography of the Bedrock inference profiles of an AWS Region (the
@@ -81,7 +98,7 @@ export function bedrockVisionModel(region: string): string {
  * undefined when they can:
  * - `unsupported-provider`: a `MODEL_PROVIDER` with no plane models
  *   (`azure`).
- * - `bad-url`: a `MODEL_PROVIDER_URL` that is not a URL.
+ * - `bad-url`: a `MODEL_PROVIDER_URL` that is not an HTTP(S) URL.
  * - `no-api-key`: `openrouter` or `openai-like` with no
  *   `MODEL_PROVIDER_API_KEY`.
  * - `no-region`: `bedrock` with no AWS region (`MODEL_BEDROCK_AWS_REGION`,
@@ -114,17 +131,18 @@ export function knowledgePlaneSettingsProblem(
     )
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
-    let host: string
+    const url = env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL
+    let protocol: string
     try {
-      host = new URL(env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL)
-        .hostname
+      protocol = new URL(url).protocol
     } catch {
       return "bad-url"
     }
+    if (protocol !== "https:" && protocol !== "http:") return "bad-url"
     if (!env.MODEL_PROVIDER_API_KEY?.trim()) return "no-api-key"
     // The kind `openrouter` takes any URL, for a gateway in front of
     // OpenRouter.
-    openRouter = kind === "openrouter" || host === "openrouter.ai"
+    openRouter = kind === "openrouter" || isOpenRouterUrl(url)
   } else return "unsupported-provider"
   const decisionProvider = env.DECISION_MODEL_PROVIDER?.trim() || "openrouter"
   if (

@@ -189,6 +189,9 @@ exports.isComplete = async (event) => {
           props.networking.appSecurityGroup.securityGroupId,
           props.knowledgeStore.clientSecurityGroup.securityGroupId,
         ],
+        // A new, empty volume (a replaced one) changes this property, so
+        // migrate runs again and makes the tables and the users on it.
+        DataVolumeId: props.knowledgeStore.dataVolumeId,
       },
     })
 

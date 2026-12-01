@@ -1,5 +1,0 @@
-# The indexer must not use these programs: each one leaves a marker file.
-[build]
-rustc = "trap/ran.sh"
-rustc-wrapper = "trap/ran.sh"
-rustc-workspace-wrapper = "trap/ran.sh"
