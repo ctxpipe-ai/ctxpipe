@@ -277,6 +277,19 @@ describe("memory doctor reports a host memory that is still on", () => {
     expect(check?.detail).toMatch(/autoMemoryEnabled/)
   })
 
+  it("warns for a host that the repository uses with no capture hook", () => {
+    const { cwd, home } = freshRepo("doctor-no-hook")
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(join(cwd, ".claude", "settings.json"), "{}")
+
+    const check = hostMemoryCheck(cwd, home)
+
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toMatch(
+      /^Claude Code auto memory is on, so \.ai\/memory is not the one agent memory: /,
+    )
+  })
+
   it("is ok after init turned it off, and when the environment turns it off", () => {
     const { cwd, home } = freshRepo("doctor-ok")
     init(cwd, home, "claude,codex")

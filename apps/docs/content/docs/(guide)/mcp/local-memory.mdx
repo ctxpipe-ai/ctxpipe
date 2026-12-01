@@ -177,7 +177,9 @@ The installed `memory-search` skill describes the full procedure.
   in the repository or in your home directory. It warns when no host has one.
   It cannot see whether you approved the Codex hooks in `/hooks`.
   It warns when Claude Code auto memory or Codex memories are on in the
-  repository for a host with a capture hook.
+  repository, for a host that has a capture hook or a config folder
+  (`.claude/` or `.codex/`) in the repository. For Codex, it reads the project
+  setting only when your Codex config trusts the project, as Codex does.
 - `memory init` lists only the changes that it makes. When the setup is
   current, it changes nothing.
 - By default, the hooks call `npx -y ctxpipe memory capture`, with no version.

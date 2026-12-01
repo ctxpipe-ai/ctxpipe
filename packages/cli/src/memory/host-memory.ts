@@ -11,10 +11,12 @@ type HostMemory = {
   label: string
   /** "is" or "are", to agree with the label. */
   verb: string
+  /** The folder of the host's config in a repository: a repository with it uses the host. */
+  folder: string
   /** The operation that turns the memory off in the repository at `cwd`. */
   offOperation: (cwd: string) => Operation
   /** What to do when the memory is on in the repository, or null when it is off. */
-  onFix: (
+  fixWhenOn: (
     repoRoot: string,
     homeDir: string,
     env: NodeJS.ProcessEnv,
@@ -31,6 +33,7 @@ export const HOST_MEMORY = {
   claude: {
     label: "Claude Code auto memory",
     verb: "is",
+    folder: ".claude",
     offOperation(cwd) {
       const path = resolve(cwd, ".claude", "settings.json")
       return {
@@ -40,7 +43,7 @@ export const HOST_MEMORY = {
         content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
       }
     },
-    onFix: (repoRoot, homeDir, env) =>
+    fixWhenOn: (repoRoot, homeDir, env) =>
       claudeMemoryIsOn(repoRoot, homeDir, env)
         ? 'run `npx ctxpipe memory init`, or set "autoMemoryEnabled": false in .claude/settings.json'
         : null,
@@ -48,6 +51,7 @@ export const HOST_MEMORY = {
   codex: {
     label: "Codex memories",
     verb: "are",
+    folder: ".codex",
     offOperation(cwd) {
       const path = resolve(cwd, ".codex", "config.toml")
       return {
@@ -57,13 +61,13 @@ export const HOST_MEMORY = {
         content: withCodexMemoriesOff,
       }
     },
-    onFix: codexMemoryFix,
+    fixWhenOn: codexMemoryFix,
   },
 } as const satisfies Partial<Record<Client, HostMemory>>
 
 export type MemoryHost = keyof typeof HOST_MEMORY
 
-export function hostsWithOwnMemory(clients: readonly Client[]): MemoryHost[] {
+function hostsWithOwnMemory(clients: readonly Client[]): MemoryHost[] {
   return clients.filter((c): c is MemoryHost => c in HOST_MEMORY)
 }
 
