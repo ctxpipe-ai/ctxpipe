@@ -189,14 +189,11 @@ stack. Run them from the repository root.
      -c '[ -z "$(ls -A /var/lib/postgresql/data)" ] && cp -a /old/. /var/lib/postgresql/data/'
    ```
 
-3. Start the stack, and sign in to make sure that your data is there:
-
-   ```bash
-   docker compose --profile deploy up -d
-   ```
-
-   Keep the old volume until you know that the data is complete. Then remove
-   it with `docker volume rm "$OLD_VOLUME"`.
+3. Continue the upgrade: build the images and start the stack (see
+   [Upgrades](/docs/self-hosting/upgrades#docker-compose-flow)). Then sign
+   in to make sure that your data is there. Keep the old volume until you
+   know that the data is complete. Then remove it with
+   `docker volume rm "$OLD_VOLUME"`.
 
 If the stack started before the copy, the old volume is still on the host,
 but no container uses it. `docker volume ls --filter dangling=true` lists it.
