@@ -16,6 +16,7 @@ import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
+import { legacyMemoryMcpHosts } from "./upgrade.js"
 
 export async function runMemoryStatus(opts: {
   baseUrl: string
@@ -171,30 +172,40 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 }
 
 /**
- * An install of an older CLI: `memory init` for the hosts and the scope
- * that have the memory kit would change a file. Not the config file, which
- * keeps only the keys of init.
+ * An install of an older CLI: `memory init` for the hosts that have the
+ * memory kit in a scope would change a file. Each scope is planned with its
+ * own hosts, so a current install never gets advice to add a host. Not the
+ * config file, which keeps only the keys of init.
  */
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
-  const hosts = installedHosts(cwd, homedir())
-  const agents = CLIENTS.filter(
-    (host) => hosts.repo.includes(host) || hosts.user.includes(host),
-  )
-  if (agents.length === 0) return []
-  const scope =
-    hosts.user.length === 0 ? "repo" : hosts.repo.length === 0 ? "user" : "both"
   const context = createOperationContext({ cwd, commandExists })
-  const changes = planMemoryKit({ agents, scope, context }).filter(
-    (op) => op.type !== "manual" && op.type !== "run" && operationChanges(op),
-  )
+  const kit = installedHosts(cwd, context.homeDir)
+  const legacy = legacyMemoryMcpHosts(context)
+  const commands = (["repo", "user"] as const).flatMap((scope) => {
+    const agents = CLIENTS.filter(
+      (host) => kit[scope].includes(host) || legacy[scope].includes(host),
+    )
+    if (agents.length === 0) return []
+    const changes = planMemoryKit({ agents, scope, context }).filter(
+      (op) => op.type !== "manual" && op.type !== "run" && operationChanges(op),
+    )
+    return changes.length === 0
+      ? []
+      : [
+          `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
+        ]
+  })
+  if (commands.length === 0) {
+    return kit.repo.length + kit.user.length === 0
+      ? []
+      : [{ name: "setup", status: "ok", detail: "current" }]
+  }
   return [
-    changes.length === 0
-      ? { name: "setup", status: "ok", detail: "current" }
-      : {
-          name: "setup",
-          status: "warn",
-          detail: `older than this CLI — run \`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
-        },
+    {
+      name: "setup",
+      status: "warn",
+      detail: `older than this CLI — run ${commands.join(" and ")}`,
+    },
   ]
 }
 

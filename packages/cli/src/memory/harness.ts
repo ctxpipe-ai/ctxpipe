@@ -129,35 +129,42 @@ export function installedHosts(
   repoRoot: string,
   homeDir: string,
 ): { repo: Client[]; user: Client[] } {
-  const instructions: Partial<Record<Client, [string, string]>> = {
-    vscode: [
-      join(
-        repoRoot,
-        ".github",
-        "instructions",
-        "ctxpipe-memory.instructions.md",
-      ),
-      join(
-        homeDir,
-        ".copilot",
-        "instructions",
-        "ctxpipe-memory.instructions.md",
-      ),
-    ],
-    opencode: [
-      join(repoRoot, ".opencode", "memory-capture.md"),
-      join(homeDir, ".config", "opencode", "memory-capture.md"),
-    ],
-  }
+  const instructions: Partial<Record<Client, { repo: string; user: string }>> =
+    {
+      vscode: {
+        repo: join(
+          repoRoot,
+          ".github",
+          "instructions",
+          "ctxpipe-memory.instructions.md",
+        ),
+        user: join(
+          homeDir,
+          ".copilot",
+          "instructions",
+          "ctxpipe-memory.instructions.md",
+        ),
+      },
+      opencode: {
+        repo: join(repoRoot, ".opencode", "memory-capture.md"),
+        user: join(homeDir, ".config", "opencode", "memory-capture.md"),
+      },
+    }
   const hooks = captureHookFiles(repoRoot, homeDir)
   // The repository is often in the home directory: a home file is one that
   // is not in the repository.
   const inRepo = (path: string) => path.startsWith(repoRoot + sep)
-  const has = (host: Client, repo: boolean) =>
-    hooks[host].some((path) => inRepo(path) === repo && hasCaptureHook(path)) ||
-    existsSync(instructions[host]?.[repo ? 0 : 1] ?? "")
+  const has = (host: Client, scope: "repo" | "user") => {
+    const instruction = instructions[host]?.[scope]
+    return (
+      hooks[host].some(
+        (path) => inRepo(path) === (scope === "repo") && hasCaptureHook(path),
+      ) ||
+      (instruction !== undefined && existsSync(instruction))
+    )
+  }
   return {
-    repo: CLIENTS.filter((host) => has(host, true)),
-    user: CLIENTS.filter((host) => has(host, false)),
+    repo: CLIENTS.filter((host) => has(host, "repo")),
+    user: CLIENTS.filter((host) => has(host, "user")),
   }
 }

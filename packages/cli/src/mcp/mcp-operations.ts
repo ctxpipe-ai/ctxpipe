@@ -1,4 +1,4 @@
-import { lstatSync, readdirSync, realpathSync } from "node:fs"
+import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -9,11 +9,6 @@ import {
   storedCaptureScript,
   withCaptureRunner,
 } from "../memory/capture-runner.js"
-import {
-  MEMORY_INDEX_SEED_0_3,
-  MEMORY_README_SEED_0_3,
-  SESSIONS_INDEX_SEED_0_3,
-} from "../memory/older-seeds.js"
 import { resolveRepoRoot } from "../memory/paths.js"
 import {
   AI_MEMORY_RULE,
@@ -24,7 +19,10 @@ import {
   MEMORY_INDEX_SEED,
   MEMORY_README_SEED,
   MEMORY_RULE_PATH,
+  MEMORY_INDEX_SEED_0_3,
+  MEMORY_README_SEED_0_3,
   mergeGitignoreForMemory,
+  SESSIONS_INDEX_SEED_0_3,
   PRDS_INDEX_SEED,
   PRODUCT_CONTEXT_SEED,
   SESSIONS_INDEX_SEED,
@@ -286,7 +284,13 @@ export function buildMemoryArtifactOperations({
       type: "write-text",
       path: gitignore,
       description: "ensure .ai/memory/events is gitignored",
-      content: (existing) => mergeGitignoreForMemory(existing ?? null),
+      content: (existing) =>
+        mergeGitignoreForMemory(
+          existing ?? null,
+          ["active-context.md", "progress.md"]
+            .filter((log) => existsSync(resolve(memoryRoot, log)))
+            .map((log) => `.ai/memory/${log}`),
+        ),
     },
     {
       type: "mkdir",

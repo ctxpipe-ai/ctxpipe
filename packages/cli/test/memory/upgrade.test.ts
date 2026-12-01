@@ -101,6 +101,23 @@ function tree(root: string): Record<string, string> {
   return out
 }
 
+/** A repository and a home directory with the files of `layout`, committed. */
+function setUp(name: string, layout: Layout) {
+  const old = freshRoots(name)
+  for (const [rel, text] of Object.entries(layout.files)) {
+    mkdirSync(dirname(join(old.root, rel)), { recursive: true })
+    writeFileSync(join(old.root, rel), text)
+  }
+  commitAll(old.cwd, `set up with ${layout.cli}`)
+  return old
+}
+
+function layoutOf(name: string): Layout {
+  return JSON.parse(
+    readFileSync(join(LAYOUTS, `${name}.json`), "utf8"),
+  ) as Layout
+}
+
 const layouts = readdirSync(LAYOUTS)
   .filter((name) => name.endsWith(".json"))
   .map((name) => ({
@@ -112,22 +129,20 @@ describe("memory init upgrades the layout of an older CLI", () => {
   it.each(layouts)(
     "$name: the upgrade matches a fresh install, and doctor passes",
     ({ name, layout }) => {
-      const old = freshRoots(name)
-      for (const [rel, text] of Object.entries(layout.files)) {
-        mkdirSync(dirname(join(old.root, rel)), { recursive: true })
-        writeFileSync(join(old.root, rel), text)
-      }
-      commitAll(old.cwd, `set up with ${layout.cli}`)
+      const old = setUp(name, layout)
 
-      // Before the upgrade, doctor names the one command that does it.
-      if (layout.cli !== "ctxpipe@0.2.0") {
-        const before = doctorChecks(old.cwd, old.home)
-        expect(before.find((check) => check.name === "setup")).toEqual({
-          name: "setup",
-          status: "warn",
-          detail: `older than this CLI — run \`npx -y ctxpipe memory init --agents ${AGENTS} --scope ${layout.scope}\``,
-        })
-      }
+      // Before the upgrade, doctor names the one command that does it. The
+      // 0.2.0 CLI wrote a memory MCP entry for four of the hosts.
+      const agents =
+        layout.cli === "ctxpipe@0.2.0"
+          ? "claude,cursor,opencode,vscode"
+          : AGENTS
+      const before = doctorChecks(old.cwd, old.home)
+      expect(before.find((check) => check.name === "setup")).toEqual({
+        name: "setup",
+        status: "warn",
+        detail: `older than this CLI — run \`npx -y ctxpipe memory init --agents ${agents} --scope ${layout.scope}\``,
+      })
 
       init(old.cwd, old.home, layout.scope)
       const fresh = freshRoots(`${name}-fresh`)
@@ -143,4 +158,44 @@ describe("memory init upgrades the layout of an older CLI", () => {
       ).toEqual([])
     },
   )
+})
+
+describe("the upgrade keeps what a person changed", () => {
+  it("keeps an edited seed file, the person's own skill and a private log", () => {
+    const old = setUp("kept", layoutOf("0.3.0-repo"))
+    const readme = join(old.cwd, ".ai", "memory", "README.md")
+    const edited = `${readFileSync(readme, "utf8")}\nOur own note.\n`
+    writeFileSync(readme, edited)
+    const ownSkill = join(old.cwd, ".cursor", "skills", "our-skill", "SKILL.md")
+    mkdirSync(dirname(ownSkill), { recursive: true })
+    writeFileSync(ownSkill, "# Our skill\n")
+    writeFileSync(join(old.cwd, ".ai", "memory", "progress.md"), "private\n")
+
+    init(old.cwd, old.home, "repo")
+
+    expect(readFileSync(readme, "utf8")).toBe(edited)
+    expect(lstatSync(join(old.cwd, ".cursor", "skills")).isDirectory()).toBe(
+      true,
+    )
+    expect(readFileSync(ownSkill, "utf8")).toBe("# Our skill\n")
+    expect(readFileSync(join(old.cwd, ".gitignore"), "utf8")).toBe(
+      "# ctxpipe local memory candidate inbox\n.ai/memory/events/**\n!.ai/memory/events/.gitkeep\n.ai/memory/progress.md\n",
+    )
+  })
+
+  it("keeps another MCP server in a file that had the 0.2.0 memory MCP", () => {
+    const old = setUp("kept-mcp", layoutOf("0.2.0-repo"))
+    const path = join(old.cwd, ".mcp.json")
+    const config = JSON.parse(readFileSync(path, "utf8")) as {
+      mcpServers: Record<string, unknown>
+    }
+    config.mcpServers.other = { command: "other-server" }
+    writeFileSync(path, JSON.stringify(config))
+
+    init(old.cwd, old.home, "repo")
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      mcpServers: { other: { command: "other-server" } },
+    })
+  })
 })
