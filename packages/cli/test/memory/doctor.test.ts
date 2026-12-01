@@ -96,7 +96,7 @@ describe("memory doctor", () => {
     mkdirSync(events, { recursive: true })
     writeFileSync(
       join(events, "candidates.jsonl"),
-      `${JSON.stringify({ candidateId: "open000000000002", kind: "lesson", excerpt: "x" })}\n`,
+      `${JSON.stringify({ candidateId: "open000000000002", kind: "lesson", excerpt: "x", sourceEventType: "UserPromptSubmit" })}\n`,
     )
 
     const checks = doctorChecks(cwd)
