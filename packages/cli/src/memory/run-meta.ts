@@ -9,9 +9,9 @@ import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook } from "./harness.js"
 import {
-  HOST_MEMORY_LABELS,
-  hostMemoryIsOn,
+  HOST_MEMORY,
   hostsWithOwnMemory,
+  type MemoryHost,
 } from "./host-memory.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
@@ -80,7 +80,7 @@ type StatusSnapshot = {
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The capture hosts that keep their own memory, and whether it is on in this repository. */
-  hostMemory: Array<{ host: keyof typeof HOST_MEMORY_LABELS; on: boolean }>
+  hostMemory: Array<{ host: MemoryHost; on: boolean; fix: string | null }>
   mode: "markdown-only"
 }
 
@@ -104,10 +104,10 @@ function collectStatus(baseUrl: string): StatusSnapshot {
     uncommitted: uncommittedMemory(cwd),
     openCandidates: openCandidates(cwd).candidates.length,
     captureHosts: hosts,
-    hostMemory: hostsWithOwnMemory(hosts).map((host) => ({
-      host,
-      on: hostMemoryIsOn(host, cwd, homedir(), process.env),
-    })),
+    hostMemory: hostsWithOwnMemory(hosts).map((host) => {
+      const fix = HOST_MEMORY[host].onFix(cwd, homedir(), process.env)
+      return { host, on: fix !== null, fix }
+    }),
     mode: "markdown-only",
   }
 }
@@ -176,11 +176,6 @@ function captureHooksCheck(hosts: Client[]): DoctorCheck {
   }
 }
 
-const HOST_MEMORY_FIX = {
-  claude: 'set "autoMemoryEnabled": false in .claude/settings.json',
-  codex: "set memories = false under [features] in .codex/config.toml",
-} as const
-
 function hostMemoryCheck(
   hostMemory: StatusSnapshot["hostMemory"],
 ): DoctorCheck {
@@ -191,12 +186,10 @@ function hostMemoryCheck(
       status: "warn",
       detail: `${on
         .map(
-          ({ host }) =>
-            `${HOST_MEMORY_LABELS[host]} ${host === "codex" ? "are" : "is"} on — ${HOST_MEMORY_FIX[host]}`,
+          ({ host, fix }) =>
+            `${HOST_MEMORY[host].label} ${HOST_MEMORY[host].verb} on — ${fix}`,
         )
-        .join(
-          "; ",
-        )}, or run \`npx ctxpipe memory init\`, so that .ai/memory is the one agent memory`,
+        .join("; ")}. Then .ai/memory is not the one agent memory.`,
     }
   }
   return {
@@ -204,7 +197,7 @@ function hostMemoryCheck(
     status: "ok",
     detail:
       hostMemory.length > 0
-        ? `${hostMemory.map(({ host }) => HOST_MEMORY_LABELS[host]).join(", ")} off in this repo`
+        ? `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in this repo`
         : "no capture host keeps its own memory",
   }
 }

@@ -172,9 +172,9 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
     ? await planHostMemory({
         interactive,
         keepHostMemory: opts.keepHostMemory,
-        clients: agents as Client[],
+        clients: agents,
         scope,
-        context,
+        cwd: context.cwd,
       })
     : { operations: [], summary: [] }
   const operations = [

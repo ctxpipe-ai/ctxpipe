@@ -1,9 +1,16 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { parse } from "smol-toml"
 import { describe, expect, it } from "vitest"
 
 // Claude Code auto memory and Codex memories keep their own memory beside
@@ -91,6 +98,15 @@ function hostMemoryCheck(
   return out.checks.find((check) => check.name === "host-memory")
 }
 
+/** A user Codex config that turns memories on, with a trust level for the repository. */
+function writeUserCodexConfig(home: string, cwd: string, trust: string) {
+  mkdirSync(join(home, ".codex"), { recursive: true })
+  writeFileSync(
+    join(home, ".codex", "config.toml"),
+    `[features]\nmemories = true\n\n[projects.${JSON.stringify(realpathSync(cwd))}]\ntrust_level = "${trust}"\n`,
+  )
+}
+
 describe("memory init turns off the hosts' own memory in the repository", () => {
   it("names each change in the plan", () => {
     const { cwd, home } = freshRepo("plan")
@@ -138,6 +154,50 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     )
     expect(toml).toContain('[mcp_servers.x]\nurl = "https://example.com/mcp"')
   })
+
+  it.each([
+    {
+      form: "an inline features table",
+      before: "features = { multi_agent = true, memories = true }\n",
+      other: { multi_agent: true },
+    },
+    {
+      form: "an inline features table with no memories key",
+      before: "features = { multi_agent = true }\n",
+      other: { multi_agent: true },
+    },
+    {
+      form: "a dotted features key at the root",
+      before:
+        'features.multi_agent = true\n\n[mcp_servers.x]\nurl = "https://example.com/mcp"\n',
+      other: { multi_agent: true },
+    },
+    {
+      form: "a features key in a profile only",
+      before: "[profiles.fast]\nfeatures.memories = true\n",
+      other: {},
+    },
+  ])(
+    "turns memories off at the root for $form, and the TOML stays valid",
+    ({ before, other }) => {
+      const { cwd, home } = freshRepo("toml-form")
+      mkdirSync(join(cwd, ".codex"), { recursive: true })
+      const configPath = join(cwd, ".codex", "config.toml")
+      writeFileSync(configPath, before)
+
+      init(cwd, home, "codex")
+
+      const config = parse(readFileSync(configPath, "utf8")) as {
+        features?: Record<string, unknown>
+        profiles?: Record<string, { features?: Record<string, unknown> }>
+      }
+      expect(config.features).toEqual({ ...other, memories: false })
+      if (before.includes("[profiles.fast]")) {
+        // A profile keeps its own choice.
+        expect(config.profiles?.fast?.features).toEqual({ memories: true })
+      }
+    },
+  )
 
   it("keeps the hosts' memory with --keep-host-memory", () => {
     const { cwd, home } = freshRepo("keep")
@@ -244,11 +304,7 @@ describe("memory doctor reports a host memory that is still on", () => {
 
   it("warns when the user's Codex config turns memories on and the repository does not turn them off", () => {
     const { cwd, home } = freshRepo("doctor-codex")
-    mkdirSync(join(home, ".codex"), { recursive: true })
-    writeFileSync(
-      join(home, ".codex", "config.toml"),
-      "[features]\nmemories = true\n",
-    )
+    writeUserCodexConfig(home, cwd, "trusted")
     init(cwd, home, "codex", "--keep-host-memory")
 
     const check = hostMemoryCheck(cwd, home)
@@ -258,5 +314,16 @@ describe("memory doctor reports a host memory that is still on", () => {
 
     init(cwd, home, "codex")
     expect(hostMemoryCheck(cwd, home)?.status).toBe("ok")
+  })
+
+  it("warns while Codex does not trust the project: Codex then skips the project setting", () => {
+    const { cwd, home } = freshRepo("doctor-untrusted")
+    writeUserCodexConfig(home, cwd, "untrusted")
+    init(cwd, home, "codex")
+
+    const check = hostMemoryCheck(cwd, home)
+
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toMatch(/trust/)
   })
 })

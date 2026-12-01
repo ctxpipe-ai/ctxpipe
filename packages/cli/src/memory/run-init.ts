@@ -97,7 +97,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     keepHostMemory: opts.keepHostMemory,
     clients: agents,
     scope,
-    context,
+    cwd: context.cwd,
   })
   const records = buildLegacyRecordMove(context)
   const operations = [
