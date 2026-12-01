@@ -39,6 +39,7 @@ import hashlib
 import json
 import os
 import queue
+import shutil
 import subprocess
 import sys
 import threading
@@ -412,6 +413,29 @@ def stopped_cost(gateway_dir, config, run_cap):
     return min(reserve, reserve - cap + spend["usd"])
 
 
+def bound_host_disk():
+    """Start the hourly host disk run of the factory in the background (CTX-1825).
+
+    The runs build an image each and fill the Docker disk of the host. The
+    host disk run keeps the disk below its limit, removes what nothing used
+    for 7 days, and gives the space that Docker freed back to the host. It
+    runs at most once an hour, so a call that is not due ends at once. It gets
+    only PATH, HOME and DOCKER_HOST: no key of this script.
+    """
+    factory = shutil.which("factory")
+    if not factory:
+        return
+    env = {name: os.environ[name] for name in ("PATH", "HOME", "DOCKER_HOST") if name in os.environ}
+    subprocess.Popen(
+        [factory, "agent-host", "disk", "--repo", str(BENCH)],
+        env={**env, "FACTORY_NO_UPDATE": "1"},
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+
+
 def interleaved(arms, index):
     """The arms of the task at `index`: the CTX arms of a generation take turns to run first, so no build always runs first."""
     ctx = [a for a in arms if a.startswith("ctx:")]
@@ -711,6 +735,7 @@ def main():
             if arm["mcp"]:
                 (args.out / "mcp" / run_id).mkdir(parents=True)
                 snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
+            bound_host_disk()
             started = time.time()
             print(f"run {run_id}", flush=True)
             # Agents at a time write their Harbor output to a log of each run.
