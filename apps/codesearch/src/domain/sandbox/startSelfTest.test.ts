@@ -4,6 +4,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import {
+  abstractUnixSockets,
   filesOwnedByJobIds,
   runSandboxStartSelfTest,
   SandboxSelfTestError,
@@ -59,6 +60,36 @@ describe("the start self-test of the checkout sandbox", () => {
     await expect(runSandboxStartSelfTest(undefined, root)).rejects.toThrow(
       /job range.*opt\/tool/,
     )
+  })
+
+  it("finds each abstract unix socket of the container", async () => {
+    const table = join(base, "unix")
+    await writeFile(
+      table,
+      [
+        "Num       RefCount Protocol Flags    Type St Inode Path",
+        "0000000000000000: 00000002 00000000 00010000 0001 01 1001 /run/app.sock",
+        "0000000000000000: 00000002 00000000 00010000 0001 01 1002 @listener-of-a-service",
+        "0000000000000000: 00000003 00000000 00000000 0001 03 1003",
+        "0000000000000000: 00000002 00000000 00000000 0002 01 1004 @dgram",
+        "",
+      ].join("\n"),
+    )
+    expect(await abstractUnixSockets(table)).toEqual([
+      "@listener-of-a-service",
+      "@dgram",
+    ])
+  })
+
+  it("fails when the container has an abstract unix socket that a job could connect to", async () => {
+    const table = join(base, "unix-with-listener")
+    await writeFile(
+      table,
+      "Num       RefCount Protocol Flags    Type St Inode Path\n0000000000000000: 00000002 00000000 00010000 0001 01 1002 @listener\n",
+    )
+    await expect(
+      runSandboxStartSelfTest(undefined, undefined, table),
+    ).rejects.toThrow(/abstract unix socket.*@listener/)
   })
 
   it("fails with the reason of the wrapper when its self-test fails", async () => {
