@@ -11,7 +11,7 @@ import {
   symlink,
   writeFile,
 } from "node:fs/promises"
-import { join } from "node:path"
+import { join, relative } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
@@ -509,5 +509,195 @@ int main(int argc, char **argv) {
       { encoding: "utf8" },
     )
     expect(selfTest.status).toBe(125)
+  })
+})
+
+describe("checkout-sandbox in the broker layout of the repository scopes", () => {
+  // The scope folders of the broker (CTX-1893) and the `group` grant close
+  // each other scope to a job. Landlock does not control stat, lstat and
+  // readlink, so the folder modes must. Each case runs directly, through a
+  // symlink in the own checkout, and through `..`, for a repository of
+  // another organization and for another repository of the same
+  // organization.
+  type Scope = { orgId: string; repoId: string; gid: number }
+  let roots: { repoCacheDir: string; indexerCacheDir: string }
+  let own: Scope
+  let others: Scope[]
+  let ownCheckout = ""
+  let ownJob = ""
+
+  const checkoutOf = (scope: Scope) =>
+    join(roots.repoCacheDir, scope.orgId, scope.repoId, "checkouts", "default")
+
+  /** The paths of a scope that a job of another scope must not reach. */
+  function targets(scope: Scope) {
+    const repo = join(roots.repoCacheDir, scope.orgId, scope.repoId)
+    const cache = join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+    return {
+      // Folders: stat, lstat, list.
+      folders: [
+        repo,
+        cache,
+        join(repo, "checkouts"),
+        checkoutOf(scope),
+        join(checkoutOf(scope), "src"),
+        join(repo, "shared.git"),
+        join(repo, "jobs"),
+        join(cache, "cache"),
+      ],
+      // Files: stat, lstat, open.
+      files: [
+        join(checkoutOf(scope), "secret.txt"),
+        join(checkoutOf(scope), "src", "deep.txt"),
+        join(repo, "shared.git", "config"),
+        join(cache, "cache", "cached.txt"),
+      ],
+      // Symlinks: readlink.
+      links: [join(checkoutOf(scope), "link")],
+    }
+  }
+
+  beforeAll(async () => {
+    const { prepareRepositoryScope } =
+      await import("../repositories/scopeLayout.js")
+    const layout = join(base, "layout")
+    roots = {
+      repoCacheDir: join(layout, "repo-cache"),
+      indexerCacheDir: join(layout, "indexer-cache"),
+    }
+    await mkdir(layout)
+    await chmod(layout, 0o711)
+    const make = async (orgId: string, repoId: string): Promise<Scope> => {
+      const repo = join(roots.repoCacheDir, orgId, repoId)
+      const cache = join(roots.indexerCacheDir, orgId, repoId, "cache")
+      await mkdir(join(repo, "checkouts", "default", "src"), {
+        recursive: true,
+      })
+      await mkdir(join(repo, "shared.git"), { recursive: true })
+      await mkdir(cache, { recursive: true })
+      const checkout = join(repo, "checkouts", "default")
+      // The file modes let each user read, so only the folders stop a job.
+      for (const [path, text] of [
+        [join(checkout, "secret.txt"), secret],
+        [join(checkout, "src", "deep.txt"), secret],
+        [join(repo, "shared.git", "config"), secret],
+        [join(cache, "cached.txt"), secret],
+      ] as const) {
+        await writeFile(path, text)
+        await chmod(path, 0o644)
+      }
+      for (const dir of [checkout, join(checkout, "src"), cache])
+        await chmod(dir, 0o755)
+      await symlink(`target-${secret}`, join(checkout, "link"))
+      const gid = await prepareRepositoryScope(orgId, repoId, roots)
+      if (gid === undefined) throw new Error("the layout needs root")
+      return { orgId, repoId, gid }
+    }
+    own = await make("org_own", "repo_own")
+    others = [
+      await make("org_own", "repo_sibling"),
+      await make("org_other", "repo_other"),
+    ]
+    ownCheckout = checkoutOf(own)
+    ownJob = join(roots.repoCacheDir, own.orgId, own.repoId, "jobs", "job")
+    await mkdir(ownJob)
+  })
+
+  /**
+   * Runs each operation on each path as a job of the own scope, and gives
+   * the paths where an operation worked.
+   */
+  async function reachable(
+    cases: Array<{ op: string; path: string }>,
+  ): Promise<string[]> {
+    const { uid: jobUid } = await nextJob()
+    await chown(ownJob, jobUid, jobUid)
+    const probe = `
+import json, os, sys
+ops = {
+    "stat": os.stat,
+    "lstat": os.lstat,
+    "readlink": os.readlink,
+    "open": lambda p: open(p, "rb").read(),
+    "list": os.listdir,
+}
+worked = []
+for case in json.loads(sys.argv[1]):
+    try:
+        ops[case["op"]](case["path"])
+        worked.append(case["op"] + " " + case["path"])
+    except OSError:
+        pass
+print(json.dumps(worked))
+`
+    const result = await run(
+      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
+      ["python3", "-I", "-c", probe, JSON.stringify(cases)],
+    )
+    expect(result.status).toBe("exit 0\n")
+    return JSON.parse(result.stdout) as string[]
+  }
+
+  /** Each operation on each target, by each route. */
+  async function casesFor(scope: Scope) {
+    const { folders, files, links } = targets(scope)
+    const plain = [
+      ...folders.flatMap((path) =>
+        ["stat", "lstat", "list"].map((op) => ({ op, path })),
+      ),
+      ...files.flatMap((path) =>
+        ["stat", "lstat", "open"].map((op) => ({ op, path })),
+      ),
+      ...links.map((path) => ({ op: "readlink", path })),
+    ]
+    // Through `..` from the own checkout: a plain string, because join()
+    // would remove the `..` parts.
+    const climb = (path: string) =>
+      `${ownCheckout}/../../../../${
+        path.startsWith(roots.repoCacheDir)
+          ? relative(roots.repoCacheDir, path)
+          : `../indexer-cache/${relative(roots.indexerCacheDir, path)}`
+      }`
+    // Through a symlink in the own checkout to the scope folder of the
+    // target: each case goes below it.
+    const scopeFolder = (path: string) =>
+      path.startsWith(roots.repoCacheDir)
+        ? join(roots.repoCacheDir, scope.orgId, scope.repoId)
+        : join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+    const viaLink = async (path: string) => {
+      const folder = scopeFolder(path)
+      const name = `escape-${folder.startsWith(roots.repoCacheDir) ? "repo" : "cache"}-${scope.orgId}-${scope.repoId}`
+      await symlink(folder, join(ownCheckout, name)).catch(() => {})
+      return join(ownCheckout, name, relative(folder, path))
+    }
+    return [
+      ...plain,
+      ...plain.map(({ op, path }) => ({ op, path: climb(path) })),
+      ...(await Promise.all(
+        plain.map(async ({ op, path }) => ({ op, path: await viaLink(path) })),
+      )),
+    ]
+  }
+
+  it("reaches the paths of its own scope", async () => {
+    const own_ = targets(own)
+    const worked = await reachable([
+      { op: "stat", path: own_.files[0] as string },
+      { op: "open", path: own_.files[0] as string },
+      { op: "list", path: ownCheckout },
+      { op: "readlink", path: own_.links[0] as string },
+    ])
+    expect(worked).toHaveLength(4)
+  })
+
+  it("cannot stat, lstat, readlink, open or list a path of another repository of its organization", async () => {
+    const cases = await casesFor(others[0] as Scope)
+    expect(cases.length).toBeGreaterThan(60)
+    expect(await reachable(cases)).toEqual([])
+  })
+
+  it("cannot stat, lstat, readlink, open or list a path of a repository of another organization", async () => {
+    const cases = await casesFor(others[1] as Scope)
+    expect(await reachable(cases)).toEqual([])
   })
 })
