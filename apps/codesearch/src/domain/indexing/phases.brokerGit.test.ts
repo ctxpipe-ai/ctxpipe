@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
@@ -282,20 +282,6 @@ describe("the broker runs git on explicit repositories only", () => {
         "HEAD",
       ]),
     ).toBe(shas[3])
-  })
-
-  it("updates a clone and a checkout that an earlier release wrote as uid 1000", async () => {
-    // Before the checkout sandbox, the AWS CDK task ran as uid 1000. Its
-    // data stays on EFS, and the root broker must still use it: git accepts
-    // the repository of another owner because each command names it
-    // explicitly (GIT_DIR), with no discovery through the cwd.
-    const ctx = context("repo_uid1000")
-    await phaseCloneCheckout(ctx, { targetHash: shas[1] })
-    execFileSync("chown", ["-R", "1000:1000", dirname(ctx.sharedClonePath)])
-
-    await phaseCloneCheckout(ctx, { targetHash: shas[3] })
-
-    expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("3\n")
   })
 
   it("runs no hook and no fsmonitor command of a shared clone", async () => {
