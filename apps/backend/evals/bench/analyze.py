@@ -139,7 +139,7 @@ def arm_summary(runs, pass_at, arm):
 
 
 def arm_config(config, arm):
-    """The config of an arm in arms.json: `ctx:candidate` and `ctx:kept` are the arm `ctx`."""
+    """The config of an arm in arms.json: `ctx:kept`, `ctx:c1`, … are the arm `ctx`."""
     return config["arms"][arm.split(":")[0]]
 
 
@@ -310,7 +310,7 @@ def process_metrics(by_arm):
 
 
 def sentinel_drift(runs, rules):
-    """The B1+ sentinel: the fresh B1+ runs of a candidate batch against their cached records."""
+    """The B1+ sentinel: the fresh B1+ runs of a generation against their cached records."""
     pairs = [(r["score"], r["cachedScore"]) for r in runs if r.get("sentinel")]
     compared = [abs(a - b) for a, b in pairs if b is not None]
     drift = mean(compared)
