@@ -12,9 +12,9 @@ import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { indexerScopeDir } from "./paths.js"
 
 /**
- * Removes git checkout cache, the indexer cache and Zoekt index shards for a
- * repository, and
- * its artifacts in the shard store (fail-closed: an S3 error throws).
+ * Removes the git checkout cache, the indexer cache and the Zoekt index shards
+ * of a repository, and its artifacts in the shard store (fail-closed: an S3
+ * error throws).
  * Hot symlinks/pin state and cold shard files are removed under one lock.
  */
 export async function purgeRepositoryFromDisk(params: {

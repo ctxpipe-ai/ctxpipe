@@ -25,6 +25,7 @@ import {
   closeRepositoryScopes,
   closeZoektDirs,
   prepareRepositoryScope,
+  scopeGidDir,
   SCOPE_GID_MAX,
   SCOPE_GID_MIN,
   type ScopeRoots,
@@ -49,7 +50,6 @@ beforeEach(async () => {
   roots = {
     repoCacheDir: join(base, "repo-cache"),
     indexerCacheDir: join(base, "indexer-cache"),
-    scopeGidDir: join(base, "indexer-cache", ".scope-gids"),
   }
 })
 
@@ -80,6 +80,13 @@ async function scopeGid(orgId: string, repoId: string): Promise<number> {
   const gid = await prepareRepositoryScope(orgId, repoId, roots)
   if (gid === undefined) throw new Error("no scope gid as root")
   return gid
+}
+
+/** The gid markers of the registry. */
+async function markers(): Promise<string[]> {
+  return (await readdir(scopeGidDir(roots)))
+    .filter((name) => /^\d+$/.test(name))
+    .sort()
 }
 
 async function owner(path: string) {
@@ -124,10 +131,8 @@ describe("prepareRepositoryScope", () => {
     expect(gidA).toBeLessThanOrEqual(SCOPE_GID_MAX)
     expect(gidB).not.toBe(gidA)
     expect(await scopeGid("org_a", "repo_a")).toBe(gidA)
-    expect(await readdir(roots.scopeGidDir)).toEqual(
-      [String(gidA), String(gidB)].sort(),
-    )
-    expect(await owner(roots.scopeGidDir)).toEqual({
+    expect(await markers()).toEqual([String(gidA), String(gidB)].sort())
+    expect(await owner(scopeGidDir(roots))).toEqual({
       uid: 0,
       gid: 0,
       mode: 0o700,
@@ -180,6 +185,47 @@ describe("prepareRepositoryScope", () => {
     })
   })
 
+  it("uses the gid that another task claimed for the scope", async () => {
+    await writeRepository("org_a", "repo_a")
+    const claimed = SCOPE_GID_MIN + 12345
+    await mkdir(join(scopeGidDir(roots), "scopes", "org_a"), {
+      recursive: true,
+    })
+    await writeFile(
+      join(scopeGidDir(roots), "scopes", "org_a", "repo_a"),
+      `${claimed}\n`,
+    )
+
+    expect(await scopeGid("org_a", "repo_a")).toBe(claimed)
+    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
+      claimed,
+    )
+    expect(await markers()).toEqual([String(claimed)])
+  })
+
+  it("gives one gid to a scope that two tasks prepare at the same time", async () => {
+    await writeRepository("org_a", "repo_a")
+    // Two tasks, as two processes on one volume: the second reaches the same
+    // folders through another path, so the queue of this process does not
+    // order the two calls.
+    const other = join(base, "other-task")
+    await symlink(base, other)
+    const [first, second] = await Promise.all([
+      prepareRepositoryScope("org_a", "repo_a", roots),
+      prepareRepositoryScope("org_a", "repo_a", {
+        repoCacheDir: join(other, "repo-cache"),
+        indexerCacheDir: join(other, "indexer-cache"),
+      }),
+    ])
+    expect(second).toBe(first)
+    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
+      first,
+    )
+    expect(
+      (await owner(join(roots.indexerCacheDir, "org_a", "repo_a"))).gid,
+    ).toBe(first)
+  })
+
   it("makes the jobs folder with its owner and mode when it is missing", async () => {
     await writeRepository("org_a", "repo_a")
     const jobs = join(roots.indexerCacheDir, "org_a", "repo_a", "jobs")
@@ -200,7 +246,7 @@ describe("prepareRepositoryScope", () => {
     expect(indexerScopeDir("o", "r")).toBe(join(INDEXER_CACHE_DIR, "o", "r"))
   })
 
-  it("never gives a gid again, also after the folders of its repository are removed", async () => {
+  it("keeps the gid of a scope after its folders are removed, and gives it to no other scope", async () => {
     await writeRepository("org_a", "repo_a")
     const first = await scopeGid("org_a", "repo_a")
     await rm(join(roots.repoCacheDir, "org_a", "repo_a"), { recursive: true })
@@ -209,10 +255,11 @@ describe("prepareRepositoryScope", () => {
     })
 
     await writeRepository("org_a", "repo_a")
-    const second = await scopeGid("org_a", "repo_a")
+    await writeRepository("org_a", "repo_new")
 
-    expect(second).not.toBe(first)
-    expect(await readdir(roots.scopeGidDir)).toContain(String(first))
+    expect(await scopeGid("org_a", "repo_a")).toBe(first)
+    expect(await scopeGid("org_a", "repo_new")).not.toBe(first)
+    expect(await markers()).toContain(String(first))
   })
 
   it("refuses a symlink in place of a folder of the layout", async () => {
@@ -250,11 +297,11 @@ describe("closeRepositoryScopes", () => {
   it("gives back the marker of each gid that a scope folder holds, so a lost marker folder gives no gid twice", async () => {
     await writeRepository("org_a", "repo_a")
     const held = await scopeGid("org_a", "repo_a")
-    await rm(roots.scopeGidDir, { recursive: true })
+    await rm(scopeGidDir(roots), { recursive: true })
 
     await closeRepositoryScopes(roots)
 
-    expect(await readdir(roots.scopeGidDir)).toEqual([String(held)])
+    expect(await markers()).toEqual([String(held)])
   })
 })
 

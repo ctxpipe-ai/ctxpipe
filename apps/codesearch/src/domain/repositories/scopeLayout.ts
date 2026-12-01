@@ -23,13 +23,16 @@
  * The broker prepares a scope when the clone phase makes it, before each
  * indexer job, and for each scope on disk at startup.
  */
-import { randomInt } from "node:crypto"
+import { randomInt, randomUUID } from "node:crypto"
 import {
   chmod,
   lchown,
+  link,
   lstat,
   mkdir,
   readdir,
+  readFile,
+  rm,
   writeFile,
 } from "node:fs/promises"
 import { join } from "node:path"
@@ -49,20 +52,20 @@ import {
 export const SCOPE_GID_MIN = 2_000_000
 export const SCOPE_GID_MAX = 2_147_483_647
 
-export type ScopeRoots = {
-  repoCacheDir: string
-  indexerCacheDir: string
-  /**
-   * The markers of the scope gids that were given: `<gid>` files. No org id
-   * starts with `.`, so no scope uses this name.
-   */
-  scopeGidDir: string
-}
+export type ScopeRoots = { repoCacheDir: string; indexerCacheDir: string }
 
 const DEFAULT_ROOTS: ScopeRoots = {
   repoCacheDir: REPO_CACHE_DIR,
   indexerCacheDir: INDEXER_CACHE_DIR,
-  scopeGidDir: join(INDEXER_CACHE_DIR, ".scope-gids"),
+}
+
+/**
+ * The gid registry in the indexer cache: a marker `<gid>` for each gid that
+ * was given, and a claim `scopes/<orgId>/<repoId>` that holds the gid of each
+ * scope. No org id starts with `.`, so no scope uses this name.
+ */
+export function scopeGidDir(roots: ScopeRoots): string {
+  return join(roots.indexerCacheDir, ".scope-gids")
 }
 
 /**
@@ -121,10 +124,13 @@ async function prepareScope(
 
   await mkdir(join(cacheScope, "jobs"), { recursive: true })
 
-  const held = (await scopeGidOf(repoScope)) ?? (await scopeGidOf(cacheScope))
-  if (held !== undefined && asRoot) await markScopeGid(roots.scopeGidDir, held)
   const gid = asRoot
-    ? (held ?? (await newScopeGid(roots.scopeGidDir)))
+    ? await claimScopeGid(
+        scopeGidDir(roots),
+        orgId,
+        repoId,
+        (await scopeGidOf(repoScope)) ?? (await scopeGidOf(cacheScope)),
+      )
     : undefined
   const set = async (path: string, mode: number, group = 0) => {
     const stats = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -175,6 +181,60 @@ async function markScopeGid(
     if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
     return false
   }
+}
+
+/**
+ * The one gid of a scope, also when two codesearch tasks on one data volume
+ * prepare it at the same time. The claim of the scope is made with `link`,
+ * which fails when the claim is there: the first claim wins, and each task
+ * uses the gid that it holds. Without a claim, the gid that the scope folders
+ * hold (`held`) is claimed, so a lost registry keeps the gids on disk; else a
+ * new gid.
+ */
+async function claimScopeGid(
+  gidDir: string,
+  orgId: string,
+  repoId: string,
+  held: number | undefined,
+): Promise<number> {
+  const claim = join(gidDir, "scopes", orgId, repoId)
+  const claimed = await readClaim(claim)
+  if (claimed !== undefined) {
+    await markScopeGid(gidDir, claimed)
+    return claimed
+  }
+  let gid = held
+  if (gid === undefined) gid = await newScopeGid(gidDir)
+  else await markScopeGid(gidDir, gid)
+  await mkdir(join(gidDir, "scopes", orgId), { recursive: true, mode: 0o700 })
+  const staged = `${claim}.${randomUUID()}.tmp`
+  await writeFile(staged, `${gid}\n`, { flag: "wx", mode: 0o600 })
+  try {
+    await link(staged, claim)
+    return gid
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    const winner = await readClaim(claim)
+    if (winner === undefined) throw new Error(`no scope gid in ${claim}`)
+    return winner
+  } finally {
+    await rm(staged, { force: true })
+  }
+}
+
+/** The gid of a claim, or undefined when there is no claim. */
+async function readClaim(claim: string): Promise<number | undefined> {
+  const text = await readFile(claim, "utf8").catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return undefined
+      throw error
+    },
+  )
+  if (text === undefined) return undefined
+  const gid = Number(text.trim())
+  if (!Number.isInteger(gid) || gid < SCOPE_GID_MIN || gid > SCOPE_GID_MAX)
+    throw new Error(`${claim} holds no scope gid`)
+  return gid
 }
 
 /**
