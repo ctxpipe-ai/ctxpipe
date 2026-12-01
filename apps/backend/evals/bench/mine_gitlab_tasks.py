@@ -131,9 +131,15 @@ class Twin:
 
 
 def post_t_items(twin):
-    """Each public live item of the scope created in (T, END], with its text and its project."""
+    """Each public live item of the scope created in (T, END], with its text and its project.
+
+    As the freeze does, the miner reads only the items of a namespace that an
+    anonymous reader sees (DIR/visibility.json): a token can pull more."""
+    visibility = json.loads((twin.base / "visibility.json").read_text())
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
+        if visibility.get(path.parent.name.replace("__", "/")) != "public":
+            continue
         item = json.loads(path.read_text())
         if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)) or item.get("confidential"):
             continue

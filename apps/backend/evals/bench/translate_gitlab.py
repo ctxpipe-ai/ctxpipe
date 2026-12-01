@@ -2,7 +2,7 @@
 
 `mine_gitlab.py freeze` writes the GitLab view at T to DIR/raw/frozen. This
 script translates it into the vendor shapes of the store spec
-(`~/projects/lead-notes/orgbench-store-spec.md`), so the mocks and the
+(README.md, "The vendor-JSON store", which comes with the Flink twin), so the mocks and the
 converters of the shared layer read GitLab data as they read Flink data:
 
 - the issues, tasks and incidents of each project, and the epics of the group,
@@ -158,13 +158,13 @@ class Store:
         jira_key = self.jira_key(key)
         return f"{JIRA}/browse/{jira_key}" if form == "url" else jira_key
 
-    def rewrite(self, text, home, in_group=False, mr_home=None):
+    def rewrite(self, text, home, is_group=False, mr_home=None):
         """Rewrite each reference of a Markdown text. `mr_home` is the
         project of a merge request body: `#N` there is a pull request."""
         if not text:
             return text
         parts, last = [], 0
-        for form, key, start, end in gitlab_refs.refs(text, home, in_group):
+        for form, key, start, end in gitlab_refs.refs(text, home, is_group):
             new = self.target(form, key, mr_home)
             self.counts[f"references {form} {key[0]}: {'rewritten' if new else 'kept (outside the store)'}"] += 1
             if new is None:
@@ -270,13 +270,13 @@ def write_jira(store):
     # One pandoc pass for each body and each comment.
     bodies, slots = [], []
     for key, item in work_items:
-        in_group = key[0] == "epic"
-        bodies.append(store.rewrite((widget_of(item, "DESCRIPTION") or {}).get("description"), key[1], in_group))
+        is_group = key[0] == "epic"
+        bodies.append(store.rewrite((widget_of(item, "DESCRIPTION") or {}).get("description"), key[1], is_group))
         slots.append((key, None))
         for discussion in notes_of(item)["nodes"]:
             for note in discussion["notes"]["nodes"]:
                 if not note["system"]:
-                    bodies.append(store.rewrite(note["body"], key[1], in_group))
+                    bodies.append(store.rewrite(note["body"], key[1], is_group))
                     slots.append((key, note["id"]))
     converted = dict(zip(slots, pandoc(bodies, "jira")))
     by_key = dict(work_items)
@@ -686,7 +686,7 @@ def rewrite_handbook_links(store, body, page):
         return f"{match.group(1)}(https://handbook.gitlab.com/handbook/{resolved})"
 
     body = re.sub(r"(\[[^\]]*\])\(([^)\s]+)\)", relative, body)
-    return store.rewrite(body, store.epic_group, in_group=True)
+    return store.rewrite(body, store.epic_group, is_group=True)
 
 
 def resolve_relative(page, target):

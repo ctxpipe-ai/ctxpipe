@@ -138,7 +138,8 @@ def main():
     projects = {p["path"]: p for p in scope["projects"]}
     # The store holds the items of the pull window that were made before T.
     since, until = scope["since"], scope["T"]
-    client = Client(Path(args.dir) / "raw" / "http", budget=args.budget)
+    # The public view: no token, and a cache of its own.
+    client = Client(Path(args.dir) / "raw" / "http-anonymous", budget=args.budget, anonymous=True)
     report = {"issues": [], "merge_requests": []}
     stopped = False
     for path, words, labels in QUERIES:
