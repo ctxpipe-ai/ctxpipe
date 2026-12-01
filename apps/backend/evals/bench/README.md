@@ -119,7 +119,7 @@ factory eval knowledge:orgbench --repo CHECKOUT --out TASKS --max-cost 2 -- buil
 
 `factory eval` runs the harness of `origin/main`, and its `--out` must be out of the checkout: copy `TASKS` to `tasks/zulip-v2/` after the build. The set of 2026-11-28 ran the same steps with `bun --no-env-file evals/knowledge/cli.ts orgbench …` from the branch, because the steps were not on `main` yet. It ran in two batches: the second batch drafted, labeled and probed the next 50 T1, 12 T12 and 30 chat candidates in the pick order, and the build read the two probed files as one.
 
-Each step except `judge` takes `--twin NAME` (`zulip-v2` when not given). `judge` reads the twin that the `task.toml` of its task names. The step reads the twin of `arms.json`: its `plan`, its `context.repo` and its `taskset`. The `taskset` holds the values of the org:
+Each step except `judge` takes `--twin NAME` (`zulip-v2` when not given). `judge` reads the twin that the `task.toml` of its task names. The step reads the twin of `arms.json`: its `plan`, its `context.repo`, its `context.paths`, its `store` and its `taskset`. The `taskset` holds the values of the org:
 
 - `org`: the name of the org in the prompts.
 - `product`: the repository with the name of the product. A task text can name it. Each task id starts with it.
@@ -129,10 +129,10 @@ Each step except `judge` takes `--twin NAME` (`zulip-v2` when not given). `judge
 - `leak`: a link or a record name that a task text must not hold.
 - `rulePages` (Zulip): the guideline pages, the dump of T10a.
 - `holdoutMoves` (Zulip v2): the dev tasks that the review of 2026-12-01 moved to the holdout.
-- `citations` (Flink): the citation forms of `grade.py` for the sources other than GitHub. Each form is a pattern of a cited record and the template of its key. The GitHub forms come from the owner. A twin with no `citations` uses the Zulip forms of `grade.py`. `grade.py` URL-decodes each group of a form. A gold wiki page also accepts its display URL (`/display/FLINK/Title`).
+- `citations` (Flink): the citation forms of `grade.py` for the sources other than GitHub. Each form is a pattern of a cited record and the template of its key. The GitHub forms come from the owner. A twin with no `citations` uses the Zulip forms of `grade.py`. `grade.py` URL-decodes each group of a form. A gold wiki page also accepts its display URL (`/display/FLINK/Title`). A gold wiki page also accepts the URL of its original page, when its page in the `store` of the twin keeps one (`ctxpipe.source`). Give that URL a form with the key of its path (for example `handbook:$1`). Then the context path and the original URL of the page are aliases of one gold record.
 - `tools` (Flink): the names of the source tools of the twin. The judge does not see them.
 - `publicLogins` (Flink): `true` keeps the real public logins and names of people (the CTO, 2026-12-01). The draft and the panel then reject only a mail address. With `false`, the task and the gold name no person.
-- `refs` (Flink): the refs map of `store-to-context.ts`, and the vendor URL of a mail thread (`threadUrl`). The context path of a thread in the Slack shape holds no id of the thread, so its vendor URL comes from its store ref. The refs map holds each message of a thread, the root first. The vendor URL of a thread is the URL of its root. A gold thread accepts the URL of each of its messages as a citation.
+- `refs` (Flink): the refs map of `store-to-context.ts`, and the vendor URL of a mail thread (`threadUrl`). The context path of a thread in the Slack shape holds no id of the thread, so its vendor URL comes from its store ref. The refs map holds each message of a thread, the root first. The vendor URL of a thread is the URL of its root. A gold thread accepts the URL of each of its messages as a citation. Only a twin with mail threads (`slack` in `context.paths`) needs `refs`. A twin with `slack` and no `refs` stops with a setup error.
 
 The GitHub owner is the owner of the repositories of the plan. The folders of the context repo give the source kind of a record (`github/issues/`, `github/pulls/`, `chat/`, `linear/` for Jira, `confluence/` for the wiki, `slack/` for the mail).
 

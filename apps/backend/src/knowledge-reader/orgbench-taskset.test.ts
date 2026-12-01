@@ -376,6 +376,117 @@ describe("the citations of a Flink decision trail", () => {
   })
 })
 
+describe("a twin with no mail, whose store keeps the original page URLs", async () => {
+  // A made-up twin: the Flink plan, Jira and wiki pages, no mail threads,
+  // and a store whose wiki page keeps its handbook URL (made-up id and path).
+  const dir = mkdtempSync(join(tmpdir(), "orgbench-twin-"))
+  const store = join(dir, "store")
+  mkdirSync(join(store, "confluence/pages"), { recursive: true })
+  writeFileSync(
+    join(store, "confluence/pages/987654321.json"),
+    JSON.stringify({
+      id: "987654321",
+      title: "Release rotation",
+      ctxpipe: {
+        source: "https://handbook.acme.example/handbook/eng/release-rotation/",
+      },
+    }),
+  )
+  const flinkEntry = JSON.parse(readFileSync(join(BENCH, "arms.json"), "utf8"))
+    .twins["flink-v1"]
+  const { refs: _refs, ...taskset } = flinkEntry.taskset
+  const entry = {
+    ...flinkEntry,
+    context: {
+      ...flinkEntry.context,
+      paths: ["github", "linear", "confluence"],
+    },
+    store,
+    taskset: {
+      ...taskset,
+      citations: [
+        ["\\bACME-(\\d+)\\b", "jira:ACME-$1"],
+        ["(?:pageId=|/spaces/HB/pages/)(\\d+)", "wiki:$1"],
+        [
+          "confluence/HB/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+          "wiki:$1",
+        ],
+        [
+          "handbook\\.acme\\.example/handbook/((?:[\\w.-]+/)*[\\w-]+)",
+          "handbook:$1",
+        ],
+      ],
+    },
+  }
+  const arms = join(dir, "arms.json")
+  writeFileSync(
+    arms,
+    JSON.stringify({
+      twins: {
+        "acme-v1": entry,
+        "acme-mail-v1": {
+          ...entry,
+          context: { ...entry.context, paths: ["github", "slack"] },
+        },
+      },
+    }),
+  )
+  const acme = await loadTwin("acme-v1", arms)
+  const page = {
+    ref: "confluence/HB/release-rotation--987654321.md",
+    kind: "wiki",
+    url: "https://wiki.acme.example/pages/viewpage.action?pageId=987654321",
+    text: "# Release rotation\n\nThe rotation is weekly.",
+  }
+  const issue = {
+    ref: "linear/teams/ACME/issues/acme-42--1234567.md",
+    kind: "jira",
+    url: "https://jira.acme.example/browse/ACME-42",
+    text: "The rotation is late.",
+  }
+  const gold = goldFile(acme, {
+    id: "acme-t5-jira-acme-42",
+    family: "T5",
+    evidence: [page, issue],
+    goldContext: [page.ref, issue.ref],
+    claims: ["The rotation is weekly."],
+    reference: "The reference.",
+    gold: {},
+  })
+
+  it("loads with no refs, and refuses a twin with mail threads but no refs", async () => {
+    expect(acme.refs).toBeUndefined()
+    await expect(loadTwin("acme-mail-v1", arms)).rejects.toThrow(
+      /mail threads \(slack\), but its taskset has no refs/,
+    )
+  })
+
+  it("scores a citation of the page by its context path or by its original URL, as one record", () => {
+    expect(gold.citations[0]?.aliases).toEqual([
+      "wiki:987654321",
+      "handbook:eng/release-rotation",
+    ])
+    for (const text of [
+      page.ref,
+      "https://handbook.acme.example/handbook/eng/release-rotation/",
+      "https://handbook.acme.example/handbook/eng/release-rotation.",
+      "handbook.acme.example/handbook/eng/release-rotation#steps",
+    ])
+      expect(grade(gold, `See ${text}`), text).toMatchObject({ citation: 0.5 })
+    // The path and the URL of one page are one record, not an extra one.
+    expect(
+      grade(
+        gold,
+        `${page.ref}\nhttps://handbook.acme.example/handbook/eng/release-rotation/\nACME-42`,
+      ).citation,
+    ).toBe(1)
+    // Another handbook page is no gold record.
+    expect(
+      grade(gold, "https://handbook.acme.example/handbook/eng/other/").citation,
+    ).toBe(0)
+  })
+})
+
 describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
   const TASKS = join(BENCH, "tasks", twin)
   const manifest = manifestOf(twin)

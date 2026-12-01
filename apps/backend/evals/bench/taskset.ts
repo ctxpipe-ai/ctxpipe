@@ -61,7 +61,13 @@ const BENCH = new URL(".", import.meta.url).pathname
 /** The fields of a twin of arms.json that the task set reads. */
 const twinSchema = z.object({
   plan: z.string(),
-  context: z.object({ repo: z.string() }),
+  /** The folders of the context repo: `slack` holds the mail threads. */
+  context: z.object({ repo: z.string(), paths: z.array(z.string()) }),
+  /**
+   * The vendor-JSON store of the twin. A Confluence page of the store can
+   * keep the URL of its original page (`ctxpipe.source`).
+   */
+  store: z.string().optional(),
   taskset: z.object({
     /** The org in the prompts: "the ORG open-source organization". */
     org: z.string(),
@@ -101,6 +107,7 @@ const twinSchema = z.object({
      * The map of each store ref to its context path (`store-to-context.ts
      * --refs`), and the vendor URL of a mail thread (`$1` is its id, the
      * end of its store ref). The context path of a thread holds no id.
+     * Only a twin with mail threads (`slack` in `context.paths`) needs it.
      */
     refs: z.object({ file: z.string(), threadUrl: z.string() }).optional(),
   }),
@@ -113,11 +120,17 @@ const DEFAULT_TWIN = "zulip-v2"
 const THREAD_PATH =
   /slack\/channels\/[\w-]+--(\w+)\/threads\/\d{4}\/\d{2}\/(\d+\.\d+)\/thread\.md/
 
-/** Read the twin `name` of arms.json and its plan. */
-export async function loadTwin(name: string) {
+/** A path of a twin that can start with `~/`, in the home folder. */
+const expandHome = (path: string) => path.replace(/^~(?=\/)/, homedir())
+
+/** Read the twin `name` of arms.json (or of `armsFile`) and its plan. */
+export async function loadTwin(
+  name: string,
+  armsFile = join(BENCH, "arms.json"),
+) {
   const { twins } = z
     .object({ twins: z.record(z.string(), z.looseObject({})) })
-    .parse(JSON.parse(await readFile(join(BENCH, "arms.json"), "utf8")))
+    .parse(JSON.parse(await readFile(armsFile, "utf8")))
   if (!twins[name]) throw new SetupError(`arms.json has no twin ${name}.`)
   const parsed = twinSchema.safeParse(twins[name])
   if (!parsed.success)
@@ -137,13 +150,17 @@ export async function loadTwin(name: string) {
   const owner = Object.keys(shas)[0]?.split("/")[0]
   if (!owner) throw new SetupError(`The plan of ${name} has no repository.`)
   const { refs } = config.taskset
+  if (config.context.paths.includes("slack") && !refs)
+    throw new SetupError(
+      `The twin ${name} has mail threads (slack), but its taskset has no refs: their vendor URLs need the refs map.`,
+    )
   // The message ids of each mail thread, by its channel and its timestamp
   // (`C123/1740790771.000000`). The root comes first: store-to-context.ts
   // writes it first. Read on first use: only a thread needs it.
   let threads: Map<string, string[]> | undefined
   const threadsOf = () => {
     if (threads || !refs) return threads
-    const file = refs.file.replace(/^~(?=\/)/, homedir())
+    const file = expandHome(refs.file)
     if (!existsSync(file))
       throw new SetupError(
         `The twin ${name} needs its refs map ${file} (store-to-context.ts --refs).`,
@@ -181,6 +198,23 @@ export async function loadTwin(name: string) {
     },
     /** The message ids of the mail thread `CHANNEL/TS`, the root first. */
     threadIds: (key: string) => threadsOf()?.get(key) ?? [],
+    /**
+     * The URL of the original page of the Confluence page `id`
+     * (`ctxpipe.source` of the page in the store). Undefined when the twin
+     * has no store, or the page has no such URL.
+     */
+    pageSource: (id: string) => {
+      if (!config.store) return undefined
+      const file = join(
+        expandHome(config.store),
+        "confluence/pages",
+        `${id}.json`,
+      )
+      if (!existsSync(file)) return undefined
+      return z
+        .object({ ctxpipe: z.object({ source: z.string() }).optional() })
+        .parse(JSON.parse(readFileSync(file, "utf8"))).ctxpipe?.source
+    },
   }
 }
 type Twin = Awaited<ReturnType<typeof loadTwin>>
@@ -675,10 +709,14 @@ function citationAliases(twin: Twin, evidence: Evidence): string[] {
     if (thread && twin.refs)
       for (const id of twin.threadIds(`${thread[1]}/${thread[2]}`))
         names.push(twin.refs.threadUrl.replace("$1", id))
-    // A wiki page: its display URL, by its title (the first line).
+    // A wiki page: its display URL, by its title (the first line), and
+    // the URL of its original page, when the store keeps one.
     const page = /^confluence\/([\w-]+)\//.exec(evidence.ref)
     const title = /^# (.+)$/m.exec(evidence.text)?.[1]?.trim()
     if (page?.[1] && title) names.push(displayUrl(evidence.url, page[1], title))
+    const id = /^confluence\/.*--(\d+)(?:\/index)?\.md$/.exec(evidence.ref)?.[1]
+    const source = id && twin.pageSource(id)
+    if (source) names.push(source)
     return citationKeys(forms, names.join("\n"))
   }
   const issue = new RegExp(
