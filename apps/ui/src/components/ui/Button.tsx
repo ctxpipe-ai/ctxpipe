@@ -15,6 +15,12 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
   variant?: "primary" | "secondary" | "destructive" | "quiet" | "outline"
   /** @default 'default' */
   size?: "default" | "sm"
+  /**
+   * The edge of its block that a `quiet` button sits on. The button goes out
+   * by its own padding, so that its label (or its icon) lines up with the
+   * text edge above or below it, and only the hover wash goes past the edge.
+   */
+  edge?: "start" | "end"
   ref?: Ref<HTMLButtonElement>
   href?: string
   target?: ComponentProps<typeof RACLink>["target"]
@@ -48,6 +54,10 @@ export const buttonStyles = tv({
       default: "text-sm",
       // 12px text on a 16px line: 30px high.
       sm: "text-xs",
+    },
+    edge: {
+      start: "flush-s",
+      end: "flush-e",
     },
     isDisabled: {
       true: "border-transparent bg-muted text-muted-foreground forced-colors:text-[GrayText] hover:bg-muted hover:text-muted-foreground",
@@ -98,6 +108,7 @@ export function Button(props: ButtonProps) {
   const {
     variant,
     size,
+    edge,
     className,
     href,
     target,
@@ -126,7 +137,7 @@ export function Button(props: ButtonProps) {
         rel={rel}
         download={download}
         className={composeRenderProps(linkClassName, (cn, renderProps) =>
-          buttonStyles({ ...renderProps, variant, size, className: cn }),
+          buttonStyles({ ...renderProps, variant, size, edge, className: cn }),
         )}
       >
         {children as ReactNode}
@@ -139,7 +150,7 @@ export function Button(props: ButtonProps) {
       {...rest}
       isPending={isPending}
       className={composeRenderProps(className, (cn, renderProps) =>
-        buttonStyles({ ...renderProps, variant, size, className: cn }),
+        buttonStyles({ ...renderProps, variant, size, edge, className: cn }),
       )}
     >
       {composeRenderProps(children, (renderedChildren, renderProps) => (

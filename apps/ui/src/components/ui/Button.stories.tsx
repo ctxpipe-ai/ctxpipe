@@ -216,3 +216,47 @@ export const Pending = meta.story({
     expect(heights(canvasElement)).toEqual([36, 36])
   },
 })
+
+/**
+ * A source group of Workspace settings, with quiet buttons on the edges of
+ * its block: Add repositories (with its plus icon) on the start edge below
+ * the note, and Close on the end edge. Each button goes out by its own
+ * padding, so the glyph and the label line up with the edges of the note
+ * text, and only the hover wash goes past them. The play proves both edges.
+ */
+export const EdgeAligned = meta.story({
+  render: () => (
+    <div className="flex w-96 flex-col gap-related">
+      <p className="type-body text-muted-foreground">
+        GitHub repositories that this Workspace reads. Add a repository to sync
+        its files.
+      </p>
+      <div className="flex justify-between">
+        <Button variant="quiet" edge="start">
+          <IconPlus aria-hidden />
+          Add repositories
+        </Button>
+        <Button variant="quiet" edge="end">
+          Close
+        </Button>
+      </div>
+    </div>
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    const canvas = within(canvasElement)
+    const note = canvas.getByText(/GitHub repositories/).getBoundingClientRect()
+    const icon = canvas
+      .getByRole("button", { name: "Add repositories" })
+      .querySelector("svg")
+    if (!icon) throw new Error("Add repositories has no icon.")
+    const glyphLeft =
+      icon.getBoundingClientRect().left +
+      parseFloat(getComputedStyle(icon).paddingLeft)
+    expect(Math.abs(glyphLeft - note.left)).toBeLessThanOrEqual(1)
+    const label = document.createRange()
+    label.selectNodeContents(canvas.getByRole("button", { name: "Close" }))
+    const labelRight = label.getBoundingClientRect().right
+    expect(Math.abs(labelRight - note.right)).toBeLessThanOrEqual(1)
+  },
+})
