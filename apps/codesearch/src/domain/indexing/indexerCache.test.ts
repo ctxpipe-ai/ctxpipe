@@ -206,18 +206,11 @@ describe("indexerCacheEnv", () => {
     })
   })
 
-  it("keeps Go, Cargo and Maven off their registries in an offline run", () => {
-    expect(indexerCacheEnv("/c", "/t", true)).toMatchObject({
+  it("keeps Go, Cargo and Maven off their registries", () => {
+    expect(indexerCacheEnv("/c", "/t")).toMatchObject({
       GOPROXY: "off",
       CARGO_NET_OFFLINE: "true",
       MAVEN_ARGS: "--offline",
     })
-  })
-
-  it("lets Go, Cargo and Maven use their registries by default", () => {
-    const env = indexerCacheEnv("/c", "/t")
-    expect(env).not.toHaveProperty("GOPROXY")
-    expect(env).not.toHaveProperty("CARGO_NET_OFFLINE")
-    expect(env).not.toHaveProperty("MAVEN_ARGS")
   })
 })

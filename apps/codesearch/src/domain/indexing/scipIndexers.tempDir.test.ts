@@ -5,6 +5,15 @@ import { join } from "node:path"
 
 import { afterAll, afterEach, expect, it, vi } from "vitest"
 
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the indexers of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
+
 // The indexer cache is the sibling `indexer-cache` of REPO_CACHE_DIR, which
 // paths.ts reads when it is imported.
 const root = mkdtempSync(join(tmpdir(), "scip-temp-dir-"))

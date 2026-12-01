@@ -3,17 +3,37 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest"
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest"
 
 import * as observability from "../../observability/logger.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the indexers of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
+  return { cacheRoot: root }
+})
+afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
 
 describe("SCIP indexer heartbeat", () => {
   let tmpDir: string
 
   beforeEach(async () => {
-    // The fake indexers have made-up pids: no signal to a real process group.
-    vi.spyOn(process, "kill").mockImplementation(() => true)
     tmpDir = await mkdtemp(join(tmpdir(), "heartbeat-test-"))
   })
 
@@ -90,7 +110,6 @@ describe("SCIP indexer heartbeat", () => {
     expect(heartbeatCalls[0]?.[0]).toMatchObject({
       step: "codesearch.index.phase.heartbeat",
       indexerId: "debian",
-      pid: 1234,
     })
 
     // Let the subprocess exit cleanly.

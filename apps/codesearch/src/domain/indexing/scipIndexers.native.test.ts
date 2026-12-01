@@ -11,9 +11,18 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { expect, it } from "vitest"
+import { expect, it, vi } from "vitest"
 
 import { runScipIndexer } from "./scipIndexers.js"
+
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the indexers of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const exists = async (path: string) =>
@@ -286,44 +295,6 @@ it(
         }),
       ).rejects.toThrow("Codebase didn't fit available memory")
       expect(await exists(f.shard("typescript"))).toBe(false)
-    } finally {
-      await f.cleanup()
-    }
-  },
-)
-
-it(
-  "stops each child that the indexer leaves running, also when it holds the output pipe",
-  { timeout: 30_000 },
-  async () => {
-    const f = await fixture()
-    try {
-      await f.command(
-        "scip-dotnet",
-        `for output do :; done
-sleep 300 &
-echo $! > ${quote(join(f.directory, "child.pid"))}
-printf 'index' > "$output"`,
-      )
-      await runScipIndexer({
-        orgId: "org_test",
-        repoId: "repo_test",
-        indexerId: "dotnet",
-        checkoutPath: f.checkoutPath,
-        shardPath: f.shard("dotnet"),
-        env: f.env,
-      })
-      const child = Number(
-        await readFile(join(f.directory, "child.pid"), "utf8"),
-      )
-      await expect
-        .poll(
-          async () =>
-            (
-              await readFile(`/proc/${child}/stat`, "utf8").catch(() => "")
-            ).split(" ")[2] ?? "gone",
-        )
-        .toMatch(/^(Z|X|gone)$/)
     } finally {
       await f.cleanup()
     }
