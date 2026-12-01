@@ -191,6 +191,28 @@ const fixtures: Record<
   },
 }
 
+describe("the container of the image lane", () => {
+  // ADR-079, decision 2: codesearch keeps only these capabilities in each
+  // runtime, so the traps run with them too.
+  it("has exactly the capabilities of production", async () => {
+    const status = await readFile("/proc/self/status", "utf8")
+    const effective = /^CapEff:\s*([0-9a-f]+)$/m.exec(status)?.[1]
+    const bits = {
+      CHOWN: 0,
+      FOWNER: 3,
+      KILL: 5,
+      SETGID: 6,
+      SETUID: 7,
+      SETPCAP: 8,
+    }
+    const expected = Object.values(bits).reduce(
+      (mask, bit) => mask | (1n << BigInt(bit)),
+      0n,
+    )
+    expect(BigInt(`0x${effective}`)).toBe(expected)
+  })
+})
+
 describe("repository code that an indexer runs stays in the sandbox", () => {
   it.each(Object.entries(fixtures))(
     "%s reaches no other scope, the server or a shared folder",
