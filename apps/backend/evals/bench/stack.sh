@@ -59,8 +59,10 @@ keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
 # Where the twin $1 lives on the stack. The org of the default twin keeps the
 # databases `ctxpipe`, the state keys and the keychain item of the stack
 # before CTX-1911. Each other org has its own Postgres and ClickHouse
-# database (`twin_<org>`), state keys with the suffix `_<org>`, and its own
-# keychain item, so that its hydrate does not touch the default twin.
+# database (`twin_<org>`, with `ctxOrg` less `orgbench-`), state keys with
+# the suffix `_<ctxOrg>`, and its own keychain item
+# (`orgbench-local-api-key-<ctxOrg>`), so that its hydrate does not touch the
+# default twin.
 twin_place() {
   local org
   org="$(twin_value "$1" t.ctxOrg)"
@@ -261,6 +263,7 @@ base_plane() {
     echo "$recorded"
     return 0
   fi
+  [ -z "$t_sfx" ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
   # Only the default twin was hydrated before the record `plane`.
   twin="$(state_get hydrated | cut -d' ' -f1)"
   [ -n "$twin" ] || fail "the bench stack holds no twin; run: apps/backend/evals/bench/stack.sh up"
@@ -459,7 +462,9 @@ status() {
 }
 
 # The slot of a backend: the options `--name NAME --port PORT` of a build of a
-# generation (run.py), else the one backend of the smoke check. A named
+# generation (run.py), else the one backend of the smoke check, and
+# `--twin TWIN` (default: the default twin), whose databases and state keys
+# the backend reads (twin_place). A named
 # backend has its own port, pid file, log, copy of the hydrated database and
 # environment of spans (local-bench-NAME), so that the builds of a generation
 # run side by side on the same stores.
@@ -639,7 +644,7 @@ case "${1:-}" in
         slot "$@"
         backend_stop
         ;;
-      *) fail "usage: stack.sh backend start CHECKOUT [--name NAME --port PORT] | stack.sh backend stop [--name NAME]" ;;
+      *) fail "usage: stack.sh backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | stack.sh backend stop [--name NAME]" ;;
     esac
     ;;
   checkout) checkout "${2:-}" ;;
@@ -653,5 +658,5 @@ case "${1:-}" in
     done
     compose down >&2
     ;;
-  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
+  *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
 esac

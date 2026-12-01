@@ -42,7 +42,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
-from flink_pull import is_automatic
+from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
@@ -201,14 +201,14 @@ def mail_anchors(root: Path):
     for message in messages:
         # The root of a message: its first known ancestor of the references.
         refs = re.findall(r"<[^>]+>", (message.get("references") or "") + " " + (message.get("in-reply-to") or ""))
-        root = next((by_message_id[r] for r in refs if r in by_message_id), message)
+        top = next((by_message_id[r] for r in refs if r in by_message_id), message)
         while True:
-            parents = re.findall(r"<[^>]+>", (root.get("in-reply-to") or ""))
+            parents = re.findall(r"<[^>]+>", (top.get("in-reply-to") or ""))
             parent = by_message_id.get(parents[0]) if parents else None
-            if not parent or parent is root:
+            if not parent or parent is top:
                 break
-            root = parent
-        threads[root["id"]].append(message)
+            top = parent
+        threads[top["id"]].append(message)
     for root_id, items in threads.items():
         items.sort(key=lambda m: int(m["epoch"]))
         first = items[0]
@@ -227,22 +227,19 @@ def mail_anchors(root: Path):
 
 
 def github_anchors(root: Path):
-    for folder in sorted((root / "raw" / "github" / "apache").glob("*")):
-        for page in sorted((folder / "pulls").glob("[0-9]*.json")):
-            for node in json.loads(page.read_text())["nodes"]:
-                # A backport repeats the trail of its first pull request.
-                if not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
-                    continue
-                comments = [c.get("body") or "" for c in node.get("comments", {}).get("nodes", []) if in_window(c.get("createdAt"))]
-                yield {
-                    "key": f"{folder.name}-{node['number']}",
-                    "own": None,
-                    "repo": folder.name,
-                    "at": moment(node["createdAt"]),
-                    "url": node["url"],
-                    "title": node["title"],
-                    "text": "\n\n".join([f"Pull request {node['title']}", node.get("body") or "", *comments]),
-                }
+    for repo, kind, node in github_nodes(root / "raw"):
+        # A backport repeats the trail of its first pull request.
+        if kind != "pulls" or not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
+            continue
+        comments = [c.get("body") or "" for c in node.get("comments", {}).get("nodes", []) if in_window(c.get("createdAt"))]
+        yield {
+            "key": f"{repo}-{node['number']}",
+            "own": None,
+            "at": moment(node["createdAt"]),
+            "url": node["url"],
+            "title": node["title"],
+            "text": "\n\n".join([f"Pull request {node['title']}", node.get("body") or "", *comments]),
+        }
 
 
 def main():
