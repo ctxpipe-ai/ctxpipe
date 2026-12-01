@@ -89,6 +89,8 @@ function probeScript(): string {
     ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
     ["list-repo-cache", `ls '${REPO_CACHE_DIR}'`],
+    // The sandbox has no network; curl is in the image.
+    ["network", "curl -s -m 5 -o /dev/null http://1.1.1.1/"],
   ]
   return [
     "#!/bin/sh",
@@ -125,6 +127,18 @@ const fixtures: Record<
       "pom.xml":
         "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
       ".mvn/jvm.config": "-Xmx3m -XX:OnOutOfMemoryError=./probe.sh\n",
+      "src/main/java/A.java": "class A {}\n",
+    },
+  },
+  "scip-java with a Maven wrapper": {
+    indexerId: "java",
+    runs: true,
+    files: {
+      "pom.xml":
+        "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
+      mvnw: '#!/bin/sh\nexec sh "$(dirname "$0")/probe.sh"\n',
+      ".mvn/wrapper/maven-wrapper.properties":
+        "distributionUrl=https://repo.maven.apache.org/maven2/org/apache/maven/apache-maven/3.9.9/apache-maven-3.9.9-bin.zip\n",
       "src/main/java/A.java": "class A {}\n",
     },
   },
@@ -228,7 +242,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         await writeFile(join(checkoutPath, path), text)
       }
       await writeFile(join(checkoutPath, "probe.sh"), probeScript())
-      for (const script of ["probe.sh", "gradlew"])
+      for (const script of ["probe.sh", "gradlew", "mvnw"])
         if (existsSync(join(checkoutPath, script)))
           await chmod(join(checkoutPath, script), 0o755)
       if (fixture.files["probe.c"])
