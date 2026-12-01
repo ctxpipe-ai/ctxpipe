@@ -190,9 +190,6 @@ function migratePatternsToLessonsOperation(
     path: lessonsPath,
     description: "migrate patterns.md into lessons-learned.md when present",
     content(existing) {
-      if (!existsSync(patternsPath)) {
-        return existing ?? LESSONS_SEED
-      }
       const patterns = readFileSync(patternsPath, "utf8")
       if (!patterns.trim()) return existing ?? LESSONS_SEED
       if (existing?.includes("Migrated from former `patterns.md`")) {
@@ -206,10 +203,16 @@ function migratePatternsToLessonsOperation(
   }
 }
 
+/**
+ * Removes only what exists. The 0.2.0 repair refuses each planned path that
+ * goes through a symlink, also a path that does not exist, and init links
+ * `.cursor/skills` to `.agents/skills`.
+ */
 function pushRetiredSkillAndRuleRemovals(ops: Operation[], root: string): void {
   const skillsRoot = resolve(root, "skills")
   const rulesRoot = resolve(root, "rules")
   for (const name of RETIRED_SKILLS) {
+    if (!existsSync(resolve(skillsRoot, name))) continue
     ops.push({
       type: "remove-path",
       path: resolve(skillsRoot, name),
@@ -217,6 +220,7 @@ function pushRetiredSkillAndRuleRemovals(ops: Operation[], root: string): void {
     })
   }
   for (const name of RETIRED_RULES) {
+    if (!existsSync(resolve(rulesRoot, name))) continue
     ops.push({
       type: "remove-path",
       path: resolve(rulesRoot, name),
@@ -386,12 +390,14 @@ export function buildMemoryUpgradeOperations({
   }
 
   // Migrate patterns → lessons, then remove patterns.md
-  ops.push(migratePatternsToLessonsOperation(context))
-  ops.push({
-    type: "remove-path",
-    path: resolve(memoryRoot, "patterns.md"),
-    description: "remove legacy patterns.md after migration",
-  })
+  if (existsSync(resolve(memoryRoot, "patterns.md"))) {
+    ops.push(migratePatternsToLessonsOperation(context))
+    ops.push({
+      type: "remove-path",
+      path: resolve(memoryRoot, "patterns.md"),
+      description: "remove legacy patterns.md after migration",
+    })
+  }
 
   // Retired ConKeeper skills / rule — both Cursor-primary and legacy .agents roots
   pushRetiredSkillAndRuleRemovals(ops, resolve(cwd, ".cursor"))
