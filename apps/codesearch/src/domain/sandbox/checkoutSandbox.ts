@@ -290,8 +290,13 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
  * process in it, and the recovery at the next lock gives each file of a job
  * uid back to root.
  */
-export async function exitOnSandboxFatal(error: SandboxFatalError): Promise<never> {
-  log.error({ message: "checkout sandbox: codesearch exits", error: error.message })
+export async function exitOnSandboxFatal(
+  error: SandboxFatalError,
+): Promise<never> {
+  log.error({
+    message: "checkout sandbox: codesearch exits",
+    error: error.message,
+  })
   await flushEvlog().catch(() => {})
   process.exit(1)
 }
