@@ -542,13 +542,16 @@ test("a deploy dispatch is a base, and a prerelease dispatch is not", async () =
 // with GitHub's rules: a condition without a status function also needs
 // success(), and success() and failure() look at every job before the job.
 // Each job that runs succeeds, except the jobs in `broken`. `canary` is the
-// output `publish` of canary_plan.
+// output `publish` of canary_plan. `versionPr` is the output `version-pr` of
+// release: the number of the version PR that the changesets action opened or
+// updated, empty when it published (GitHub gives '' for an unset output).
 function jobsThatRun({
   event,
   ref = "refs/heads/main",
   deploy,
   build,
   canary = "false",
+  versionPr = "",
   broken = [],
 }) {
   const { jobs } = parse(
@@ -584,9 +587,11 @@ function jobsThatRun({
           {
             result: results[need],
             outputs:
-              { image_plan: { build }, canary_plan: { publish: canary } }[
-                need
-              ] ?? {},
+              {
+                image_plan: { build },
+                canary_plan: { publish: canary },
+                release: { "version-pr": versionPr },
+              }[need] ?? {},
           },
         ]),
       ),
@@ -671,6 +676,35 @@ test("a push to main runs the deploy, also when no image builds", () => {
   assert.deepEqual(
     sorted(jobsThatRun({ event: "push", build: "[]" })),
     sorted(pushJobs.filter((job) => !unbuilt.includes(job))),
+  )
+})
+
+test("a push to main checks the version PR only when release opened or updated it (CTX-1736)", () => {
+  const run = (options) =>
+    jobsThatRun({ event: "push", build: '[{"image":"ui"}]', ...options })
+  const gate = ["version_pr_listing", "version_pr_gate"]
+  const has = (jobs) => gate.filter((name) => jobs.includes(name))
+  assert.deepEqual(has(run({ versionPr: "432" })), gate)
+  // A push that builds no image skips the build jobs before Release.
+  assert.deepEqual(has(run({ versionPr: "432", build: "[]" })), gate)
+  // A run that published has no version PR.
+  assert.deepEqual(has(run({})), [])
+  assert.deepEqual(has(run({ versionPr: "432", broken: ["release"] })), [])
+  assert.deepEqual(
+    has(run({ versionPr: "432", broken: ["version_pr_listing"] })),
+    ["version_pr_listing"],
+  )
+  // A dispatch runs no release job.
+  assert.deepEqual(
+    has(
+      jobsThatRun({
+        event: "workflow_dispatch",
+        deploy: true,
+        build: "[]",
+        versionPr: "432",
+      }),
+    ),
+    [],
   )
 })
 

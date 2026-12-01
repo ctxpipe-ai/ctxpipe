@@ -63,6 +63,8 @@
 //   and spends no money, so the rule for paid or outside checks does not
 //   apply.
 //   It may add a worktree of HEAD^2, the PR head (untrustedOf below).
+// - The Merge gate of the version PR (deploy.yaml version_pr_gate) gets the
+//   head of the version PR only as data (untrustedOf below).
 // - The merge gate LLM job (ci.yaml merge-gate-llm) holds the model key of
 //   `workbench` and no cloud role. It runs only the selector release that
 //   the select job downloaded, after it checks the pinned SHA-256 again.
@@ -108,6 +110,7 @@ const checkSecrets = /(?<![\w./-])secrets\s*\.\s*(MODEL_PROVIDER_API_KEY)\b/
 // manager; the check reads each one to keep that true.
 const reviewedScripts = new Set([
   "scripts/ci/nightly.mjs",
+  "scripts/ci/version-pr-gate.mjs",
 ])
 
 // Jobs that run untrusted code with a secret, by design, until each one moves
@@ -166,16 +169,26 @@ const untrusted = [
   [/\bsh\s+-c\b/, "runs `sh -c`"],
 ]
 // The untrusted commands of a line of `job` (`<workflow file>:<job name>`).
-// One git command that gets a commit is not untrusted: the merge gate
-// selection job adds a worktree of HEAD^2, the PR head (main-delta carry,
-// scripts/checks/README.md). HEAD^2 is a parent of the merge revision that
-// the job checked out, so it brings no code that the job does not already
-// hold. The selector release only reads its files: no step runs code of it.
+// These git commands that get a commit are not untrusted:
+// - The merge gate selection job adds a worktree of HEAD^2, the PR head
+//   (main-delta carry, scripts/checks/README.md). HEAD^2 is a parent of the
+//   merge revision that the job checked out, so it brings no code that the
+//   job does not already hold. The selector release only reads its files:
+//   no step runs code of it.
+// - The Merge gate of the version PR fetches the head of the version PR and
+//   adds a worktree of it (CTX-1736). The selector release and
+//   version-pr-gate.mjs only read its files: no step runs code of it.
+const gitAsData = {
+  "ci.yaml:merge-gate-select": [
+    /^\s*(?:-\s+run:\s+)?GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "\$RUNNER_TEMP\/head" HEAD\^2\s*$/,
+  ],
+  "deploy.yaml:version_pr_gate": [
+    /^\s*GIT_LFS_SKIP_SMUDGE=1 git fetch -q origin "\$head"\s*$/,
+    /^\s*GIT_LFS_SKIP_SMUDGE=1 git worktree add -q --detach "\$RUNNER_TEMP\/head" "\$head"\s*$/,
+  ],
+}
 const untrustedOf = (job, text) =>
-  job === "ci.yaml:merge-gate-select" &&
-  /^\s*(?:-\s+run:\s+)?GIT_LFS_SKIP_SMUDGE=1 git worktree add --detach "\$RUNNER_TEMP\/head" HEAD\^2\s*$/.test(
-    text,
-  )
+  gitAsData[job]?.some((line) => line.test(text))
     ? []
     : untrusted.filter(([pattern]) => pattern.test(text))
 
@@ -331,6 +344,11 @@ for (const name of readdirSync(workflowDir).filter((f) => /\.ya?ml$/.test(f))) {
     // release (checked against its pinned SHA-256). It downloads the build by
     // the artifact ids that the select job and the Storybook build job give.
     "ci.yaml:storybook-preview",
+    // The Merge gate of the version PR reads the listing and the toolchain
+    // record of version_pr_listing only as data, and runs only the factory
+    // release (checked against its pinned SHA-256) and version-pr-gate.mjs.
+    // It downloads by the artifact id that version_pr_listing gives.
+    "deploy.yaml:version_pr_gate",
   ])
   for (const job of jobs) {
     // A job has an OIDC token when it asks for one, or when the workflow
