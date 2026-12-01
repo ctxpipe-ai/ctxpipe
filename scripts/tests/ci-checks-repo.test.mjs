@@ -216,9 +216,10 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "latency" || check.family === "eval",
       check.id,
     )
+    // release-assets-age reads the current release assets of GitHub.
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-"),
+      !check.lane.startsWith("image-") && check.lane !== "release-assets-age",
       check.id,
     )
   }

@@ -279,6 +279,12 @@ const definitions = () => [
       "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
     ],
     [
+      "release-assets-age",
+      ["apps/codesearch/release-assets.txt"],
+      "Catches a release URL that a change adds to apps/codesearch/release-assets.txt when the GitHub release or its asset is less than 7 days old, the asset is missing, or its SHA-256 is not the pinned one. Run it when that file changes; never for a change outside it.",
+      "the check reads the current release and asset from GitHub; an upstream asset can be replaced or deleted after a pass",
+    ],
+    [
       "pins",
       // The package.json files that the check reads, found by its own
       // walk (so the listing runs check-pins.mjs: gate.mjs), and the
@@ -289,7 +295,7 @@ const definitions = () => [
       ],
       "Catches an exact version in a package.json dependency field that scripts/ci/pins.json does not name, and an allowlist entry whose file has no exact version of its package. Run it when a package.json or the allowlist changes; never for a change outside them.",
     ],
-  ].map(([lane, reads, intent]) => {
+  ].map(([lane, reads, intent, uncached]) => {
     const file = `scripts/ci/check-${lane}.mjs`
     return {
       family: "policy",
@@ -298,6 +304,7 @@ const definitions = () => [
       root: "",
       inputs: [...shared, file, ...reads],
       ...(intent && { intent }),
+      ...(uncached && { uncached }),
       commands: [node(file)],
     }
   }),
