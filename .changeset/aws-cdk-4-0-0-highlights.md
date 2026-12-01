@@ -37,4 +37,6 @@ Follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hos
 7. Docker Compose: check out the tag `@ctxpipe/aws-cdk@4.0.0`, copy the Postgres data to `postgres_data`, then build and start the `deploy` profile.
 8. After the upgrade, create the Workspaces and link the repositories: the upgrade makes no Workspace. Then wait for the first projection of each Workspace, and update your MCP clients.
 
-On AWS CDK size `small` in us-east-1, the sandbox host costs about $28 a month and the ClickHouse host about $55. The sizes `small` and `medium` give the backend and the worker more memory, for about $8 and $10 a month more. The deploy deletes the Neptune cluster, so its cost stops. A 3.2.0 database has no rows of the removed Vercel sandbox provider, so no sweep is necessary.
+On AWS CDK size `small` in us-east-1, the sandbox host costs about $28 a month and the ClickHouse host about $55. The larger backend and worker tasks cost about $8 a month more on `small` and $10 on `medium`. The deploy deletes the Neptune cluster, so its cost stops.
+
+You do not need a sweep of the sandbox rows of the removed Vercel provider: a 3.2.0 database has none.
