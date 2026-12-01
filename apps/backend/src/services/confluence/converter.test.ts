@@ -396,4 +396,17 @@ describe("Confluence headings", () => {
       { headingPath: ["Usage"], text: "# Usage\n\nStart it." },
     ])
   })
+
+  it("keeps the text of a non-anchor macro and of a line break in a heading", () => {
+    const file = leafFile(
+      [
+        '<h2>Release <ac:structured-macro ac:name="status"><ac:parameter ac:name="title">DONE</ac:parameter></ac:structured-macro></h2>',
+        "<p>Shipped.</p>",
+        "<h2>Linux<br/>hosts</h2>",
+        "<p>Use the package.</p>",
+      ].join(""),
+    )
+    expect(file.content).toContain("## Release DONE\n\nShipped.")
+    expect(file.content).toContain("## Linux hosts\n\nUse the package.")
+  })
 })

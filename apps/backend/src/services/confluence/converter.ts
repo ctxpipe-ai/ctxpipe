@@ -443,17 +443,18 @@ function htmlToMarkdown(
   )
 
   // A heading stays a Markdown heading at its level, so the chunker splits
-  // the page into its sections (ADR-051, chunk rule). A macro in a heading,
-  // such as an anchor, is not heading text.
+  // the page into its sections (ADR-051, chunk rule). An anchor macro is not
+  // heading text. The text of another macro, such as a status, stays.
   const withHeadings = withTables.replace(
     /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
     (_full, level: string, inner: string) => {
       const text = inner
         .replace(
-          /<ac:structured-macro\b[^>]*>[\s\S]*?<\/ac:structured-macro>/gi,
+          /<ac:structured-macro\b[^>]*ac:name\s*=\s*["']anchor["'][^>]*>[\s\S]*?<\/ac:structured-macro>/gi,
           "",
         )
-        .replace(/<[^>]+>/g, "")
+        .replace(/<br\s*\/?>/gi, " ")
+        .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim()
       return text ? `\n\n${"#".repeat(Number(level))} ${text}\n\n` : "\n"
