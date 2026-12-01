@@ -3,9 +3,9 @@ import { join, resolve } from "node:path"
 
 import { hostPins } from "../ci/vitest-launch.mjs"
 import { listChecks, runners } from "./families.mjs"
-import { setLogDirectory } from "./log.mjs"
+import { hostWorkers, setLogDirectory } from "./log.mjs"
 import { prepare } from "./prerequisites.mjs"
-import { hostWorkers, writesCheckout } from "./projects.mjs"
+import { writesCheckout } from "./projects.mjs"
 import { writeTrace } from "./trace.mjs"
 
 // Runs the given check ids and writes one result record per id
@@ -23,14 +23,28 @@ import { writeTrace } from "./trace.mjs"
 // a result; a portable check (manifest.v1.schema.json) depends on it.
 // It first makes or verifies the prerequisites of the checks
 // (prerequisites.mjs). A check whose prerequisite fails does not run.
-// With a host cap of workers (VITEST_MAX_WORKERS, which factory check sets),
-// it first runs the checks that write the checkout (`writesCheckout`), and then
-// the other families at the same time: an image build, a policy test and a
-// Vitest lane wait on different resources. Without it, as in CI, it runs one
-// family after another.
+// It runs the checks in phases (`phaseOf`). With a host cap of workers
+// (VITEST_MAX_WORKERS, which factory check sets), the families of a phase run
+// at the same time, and share the slots of the runner (`withSlot`): an image
+// build, a policy test and a Vitest lane wait on different resources. Without
+// it, as in CI, it runs one family after another.
 // This is the subset path. It does not compare the executed files with the
 // full CI inventory or the failure baseline; test-suite.mjs still does that.
 Object.assign(process.env, hostPins)
+// The phase of a check. The phases run in the order of the loop below; the
+// checks of a phase can run at the same time. A package build writes the
+// checkout (`writesCheckout`), so it runs alone, first. The lint and policy
+// checks run together, as in the Lint job of CI: some tests of the CI scripts
+// write fixtures into apps/ui, which the other families read. The OrgBench
+// smoke tier waits in blocking calls, so it runs last.
+const phaseOf = (check) =>
+  writesCheckout(check)
+    ? "writes"
+    : check.family === "lint" || check.family === "policy"
+      ? "lint"
+      : check.family === "eval"
+        ? "eval"
+        : "other"
 try {
   const args = process.argv.slice(2)
   const traceAt = args.indexOf("--trace")
@@ -85,24 +99,28 @@ try {
   const missing = await prepare(
     selected.flatMap((check) => check.prerequisites ?? []),
   )
-  // The checks that write the checkout make their own groups, which run first.
-  const groups = new Map()
+  // The groups of checks: one for each family of each phase, and one for each
+  // package build.
+  const groups = []
   for (const check of selected) {
     const need = (check.prerequisites ?? []).find((name) => missing.has(name))
-    if (need)
+    if (need) {
       unrun(
         check.id,
         `Prerequisite ${need} failed: ${missing.get(need)}`,
         "prerequisite",
       )
-    else {
-      const key = `${writesCheckout(check) ? "first" : "then"} ${check.family}`
-      groups.set(key, [...(groups.get(key) ?? []), check])
+      continue
     }
+    const phase = phaseOf(check)
+    const group =
+      phase !== "writes" &&
+      groups.find((g) => g.phase === phase && g.family === check.family)
+    if (group) group.checks.push(check)
+    else groups.push({ phase, family: check.family, checks: [check] })
   }
   const results = []
-  const runGroup = async ([key, checks]) => {
-    const family = key.split(" ")[1]
+  const runGroup = async ({ family, checks }) => {
     try {
       const result = await runners[family](checks, trace)
       for (const record of result.records) emit(record)
@@ -112,10 +130,12 @@ try {
         unrun(id, `The ${family} run failed: ${error.message}`, "runner")
     }
   }
-  const part = (name) => [...groups].filter(([key]) => key.startsWith(name))
-  for (const group of part("first ")) await runGroup(group)
-  if (hostWorkers() > 1) await Promise.all(part("then ").map(runGroup))
-  else for (const group of part("then ")) await runGroup(group)
+  for (const phase of ["writes", "lint", "other", "eval"]) {
+    const inPhase = groups.filter((group) => group.phase === phase)
+    if (hostWorkers() > 1 && phase !== "writes")
+      await Promise.all(inPhase.map(runGroup))
+    else for (const group of inPhase) await runGroup(group)
+  }
   const traced = results.flatMap((result) => result.traced ?? [])
   const traceFailed = results.some((result) => result.traceFailed)
   // The time of each check that ran but has no trace record.

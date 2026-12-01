@@ -1960,22 +1960,33 @@ test("a planned job traces its checks when TRACE names a folder", () => {
 // The order in which the runner starts and ends the commands of the checks,
 // with stand-ins of `pnpm`, `docker` and `bash` (the codesearch lane starts
 // `bash run-vitest-docker.sh`) first on PATH. Each stand-in writes
-// "start <command>" to one log, waits, and writes "end <command>", so the
-// order of the lines shows which commands ran at the same time. The stand-ins
-// write no result, so a check of the codesearch lane does not pass.
-function commandOrder(ids, env) {
+// "start <command>" to one log, and "end <command>" when it ends. With
+// `partner`, a stand-in (not the package build) ends only when a second
+// command started before the end of any command that ran at its own start,
+// or after 20 seconds, so the order of the
+// lines shows which commands ran at the same time and does not depend on how
+// fast the host is. The stand-ins write no result, so a check of the
+// codesearch lane does not pass.
+function commandOrder(ids, env, partner) {
   const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
   try {
     const bin = join(directory, "bin")
     mkdirSync(bin)
     const log = join(directory, "order.log")
+    const wait = partner
+      ? `ended=$(grep -c '^end' "${log}")
+[ "$1" = --filter ] || for _ in $(seq 200); do
+  [ $(( $(grep -c '^start' "${log}") - ended )) -ge 2 ] && break
+  sleep 0.1
+done`
+      : ""
     for (const name of ["pnpm", "docker", "bash"])
       writeFileSync(
         join(bin, name),
         `#!/bin/sh
 [ "$1" = info ] && exit 0
 echo "start ${name} \${1##*/}" >> "${log}"
-sleep 1
+${wait}
 echo "end ${name} \${1##*/}" >> "${log}"
 `,
         { mode: 0o755 },
@@ -1997,32 +2008,43 @@ echo "end ${name} \${1##*/}" >> "${log}"
   }
 }
 
-// A Vitest lane before the lint checks: a runner that waits on its command
-// in a blocking call would hold back the families after it.
+// The Vitest lane comes before the image build: a runner that waits on its
+// command in a blocking call would hold back the families after it.
 const orderIds = [
   "build:package-cli:packages/cli/package.json",
-  "build:image-backend:apps/backend/Dockerfile",
   "vitest:codesearch:apps/codesearch/src/auth/jwt.test.ts",
+  "build:image-backend:apps/backend/Dockerfile",
   "lint:oxlint:.oxlintrc.json",
   "lint:format:.oxfmtrc.json",
 ]
 
-test("with a host cap of workers, the runner runs a package build first and alone, then the other checks of all families at the same time", () => {
+test("with a host cap of workers, the runner runs a package build alone, then the lint checks together, then the other families together", () => {
   // factory check sets VITEST_MAX_WORKERS to the CPUs of a host slot. A
   // package build writes its output into the checkout, so no other check
-  // runs beside it. The image build and the lint checks only read the
-  // checkout.
-  const order = commandOrder(orderIds, {
-    ...process.env,
-    VITEST_MAX_WORKERS: "4",
-  })
-  assert.deepEqual(order.slice(0, 2), [
-    "start pnpm --filter",
-    "end pnpm --filter",
-  ])
+  // runs beside it. The lint and policy checks run together, as in the Lint
+  // job of CI, before the families that read the fixtures of the CI script
+  // tests.
+  const order = commandOrder(
+    orderIds,
+    { ...process.env, VITEST_MAX_WORKERS: "4" },
+    true,
+  )
+  const pairs = (lines) => lines.map((line) => line.split(" ")[0]).join(" ")
   assert.deepEqual(
-    order.slice(2, 6).map((line) => line.split(" ")[0]),
-    ["start", "start", "start", "start"],
+    order.slice(0, 2),
+    ["start pnpm --filter", "end pnpm --filter"],
+    order.join("\n"),
+  )
+  assert.equal(pairs(order.slice(2, 6)), "start start end end", order.join("\n"))
+  assert.deepEqual(
+    order.slice(2, 4).sort(),
+    ["start pnpm format:check", "start pnpm lint"],
+    order.join("\n"),
+  )
+  assert.equal(pairs(order.slice(6, 10)), "start start end end", order.join("\n"))
+  assert.deepEqual(
+    order.slice(6, 8).sort(),
+    ["start bash run-vitest-docker.sh", "start docker buildx"],
     order.join("\n"),
   )
   assert.equal(order.length, 10)
@@ -2030,7 +2052,7 @@ test("with a host cap of workers, the runner runs a package build first and alon
 
 test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
   const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
-  const order = commandOrder(orderIds, env)
+  const order = commandOrder(orderIds, env, false)
   assert.equal(order.length, 10)
   for (let index = 0; index < order.length; index += 2)
     assert.equal(

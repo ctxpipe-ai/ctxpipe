@@ -36,9 +36,36 @@ const openLog = (log, command, args) => {
 const timeLimit = (timeout) =>
   `it did not end within its time limit of ${timeout / 1000} seconds`
 
+// The number of checks that a runner runs at the same time: the CPUs of one
+// host slot (VITEST_MAX_WORKERS, which factory check sets), else 1, as in CI.
+export const hostWorkers = () =>
+  Math.max(Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10) || 1, 1)
+
+let running = 0
+const waiting = []
+
+// Runs `task` when one of the `hostWorkers()` slots of this runner is free.
+// All families of a run share the slots (run.mjs), so a run starts no more
+// checks, Vitest shards or container runs at a time than its host slot has
+// CPUs. Without a host cap, the tasks run one at a time, in the order of the
+// calls.
+export async function withSlot(task) {
+  if (running < hostWorkers()) running++
+  else await new Promise((resolve) => waiting.push(resolve))
+  try {
+    return await task()
+  } finally {
+    // A waiting task takes the slot over; else the slot is free.
+    const next = waiting.shift()
+    if (next) next()
+    else running--
+  }
+}
+
 // Runs a command with its output in the log, while the caller continues: the
 // runner runs check families and the shards of a serial lane at the same time
-// (run.mjs, lanes.mjs), so no runner may wait in a blocking call. Returns a
+// (run.mjs, lanes.mjs), so a runner waits in no blocking call (except the
+// OrgBench smoke tier, which run.mjs runs alone). Returns a
 // promise of { status, signal, error }, as spawnSync gives them. When the
 // command passes its `timeout`, the error message names the time limit.
 export function loggedAsync(log, command, args, options = {}) {

@@ -13,7 +13,13 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { setupSteps, vitestCommand } from "../ci/vitest-launch.mjs"
-import { logDirectory, logFile, loggedAsync } from "./log.mjs"
+import {
+  hostWorkers,
+  logDirectory,
+  logFile,
+  loggedAsync,
+  withSlot,
+} from "./log.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -426,7 +432,7 @@ export async function runVitest(checks, trace) {
         ),
       )
     else {
-      const cap = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
+      const cap = hostWorkers()
       const byFile = new Map(
         laneChecks.map((check) => [
           relative(laneConfig.directory, check.file),
@@ -442,13 +448,15 @@ export async function runVitest(checks, trace) {
       // name, so the shards can write to one part directory.
       const results = await Promise.all(
         shards.map((files, index) =>
-          runShard(
-            laneConfig,
-            files.map((file) => byFile.get(file)),
-            shards.length === 1
-              ? { log }
-              : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
-            parts,
+          withSlot(() =>
+            runShard(
+              laneConfig,
+              files.map((file) => byFile.get(file)),
+              shards.length === 1
+                ? { log }
+                : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
+              parts,
+            ),
           ),
         ),
       )
@@ -601,19 +609,21 @@ export async function runCodesearchImage(checks) {
   const log = logFile("codesearch")
   const directory = join(logDirectory(), "codesearch-records")
   rmSync(directory, { recursive: true, force: true })
-  const run = await loggedAsync(
-    log.path,
-    "bash",
-    [
-      join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
-      "--records",
-      directory,
-      ...checks.flatMap(({ runtime, file }) => [
-        `--${runtime}`,
-        relative(join(root, "apps/codesearch"), join(root, file)),
-      ]),
-    ],
-    { cwd: root, timeout: 2_700_000 },
+  const run = await withSlot(() =>
+    loggedAsync(
+      log.path,
+      "bash",
+      [
+        join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
+        "--records",
+        directory,
+        ...checks.flatMap(({ runtime, file }) => [
+          `--${runtime}`,
+          relative(join(root, "apps/codesearch"), join(root, file)),
+        ]),
+      ],
+      { cwd: root, timeout: 2_700_000 },
+    ),
   )
   const written = new Map()
   try {
