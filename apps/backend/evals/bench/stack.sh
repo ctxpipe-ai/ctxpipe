@@ -64,16 +64,16 @@ keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null
 # `ctxpipe-bench-<org>` on the port `codesearchPort` of its twin), state keys
 # with the suffix `_<ctxOrg>` and keychain item
 # (`orgbench-local-api-key-<ctxOrg>`), so that it does not touch the default
-# twin.
+# twin. t_own is 1 for a twin of another org.
 twin_place() {
   local org slug
   org="$(twin_value "$1" t.ctxOrg)"
   if [ "$org" = "$(twin_value "$default_twin" t.ctxOrg)" ]; then
-    t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key t_plane=plane_
+    t_own="" t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key t_plane=plane_
     t_project=ctxpipe-bench t_codesearch="$codesearch"
   else
     slug="$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)"
-    t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_plane="plane_${slug}_"
+    t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_plane="plane_${slug}_"
     t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
     t_codesearch="http://127.0.0.1:$t_cs_port"
   fi
@@ -278,7 +278,7 @@ base_plane() {
     echo "$recorded"
     return 0
   fi
-  [ "$t_db" = ctxpipe ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
+  [ -z "$t_own" ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
   # Only the default twin was hydrated before the record `plane`.
   twin="$(state_get hydrated | cut -d' ' -f1)"
   [ -n "$twin" ] || fail "the bench stack holds no twin; run: apps/backend/evals/bench/stack.sh up"
@@ -406,7 +406,7 @@ up() {
   # the plane of this checkout: a build with the same projection reads it.
   twin_place "$twin"
   if [ "$(state_get "hydrated$t_sfx")" != "$(hydrate_target "$twin" "$twin")" ]; then
-    if [ "$t_db" != ctxpipe ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
+    if [ -n "$t_own" ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
       psql_owner -d postgres -c "create database $t_db" >/dev/null
       curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
     fi
@@ -414,7 +414,9 @@ up() {
     state_set "plane$t_sfx" "$(plane_id "$repo")"
   fi
   # The codesearch of a twin of another org reads the database of its twin.
-  [ "$t_db" = ctxpipe ] || twin_compose up --detach --no-recreate --wait codesearch-twin >&2
+  # Only the runs of that twin use it, so a change of its configuration (for
+  # example its port) recreates it.
+  [ -z "$t_own" ] || twin_compose up --detach --wait codesearch-twin >&2
 
   # A repository that serves its pin already is not indexed again, unless
   # codesearch or Postgres has a new volume since the last index. A gap in
@@ -457,7 +459,7 @@ status() {
   [ "$(state_get "hydrated$t_sfx")" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d "$t_db" -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
-  [ "$t_db" = ctxpipe ] || [ -n "$(twin_compose ps --status running --services 2>/dev/null)" ] ||
+  [ -z "$t_own" ] || [ -n "$(twin_compose ps --status running --services 2>/dev/null)" ] ||
     fail "the codesearch of $twin ($t_project) is not up; $fix"
   local repos indexed_repos total issues
   read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"

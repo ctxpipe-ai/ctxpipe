@@ -45,6 +45,7 @@ import re
 import urllib.parse
 from pathlib import Path
 
+from flink_freeze import JIRA_KEY
 from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
@@ -120,7 +121,7 @@ class Context:
     def links(self, text: str, own: str | None = None) -> list[str]:
         """The context paths of the pre-T records that `text` links."""
         found = set()
-        for key in re.findall(r"\bFLINK-\d+\b", text):
+        for key in JIRA_KEY.findall(text):
             if key != own and key in self.jira:
                 found.add(self.jira[key])
         for flip in re.findall(r"\bFLIP[- ](\d+)\b", text, re.I):

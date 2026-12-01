@@ -535,6 +535,8 @@ record = {
     {"id": 101, "user": user, "body": "why?", "created_at": "2026-01-01T01:00:00Z", "path": "a.py", "line": 3},
     {"id": 102, "user": {"login": "bob", "type": "User"}, "body": "because", "created_at": "2026-01-01T02:00:00Z", "path": "a.py", "line": 3, "in_reply_to_id": 101},
     {"id": 103, "user": user, "body": "other", "created_at": "2026-01-01T03:00:00Z", "path": "b.py", "line": 1},
+    {"id": 104, "user": user, "body": "first reply", "created_at": "2026-01-01T04:00:00Z", "path": "c.py", "line": 2, "in_reply_to_id": 90},
+    {"id": 105, "user": {"login": "bob", "type": "User"}, "body": "second reply", "created_at": "2026-01-01T05:00:00Z", "path": "c.py", "line": 2, "in_reply_to_id": 90},
   ],
 }
 store = Path(tempfile.mkdtemp())
@@ -548,8 +550,13 @@ rest = [github.review_comment(item, c, i) for i, c in enumerate(item["reviewComm
 print(json.dumps({"threads": [[c["body"] for c in t["comments"]["nodes"]] for t in threads], "replyTo": [c.get("in_reply_to_id") for c in rest]}))`,
       ),
     )
-    expect(result.threads).toEqual([["why?", "because"], ["other"]])
-    expect(result.replyTo).toEqual([null, 101, null])
+    // The replies of a first comment that the freeze left out (id 90) share one thread.
+    expect(result.threads).toEqual([
+      ["why?", "because"],
+      ["other"],
+      ["first reply", "second reply"],
+    ])
+    expect(result.replyTo).toEqual([null, 101, null, 90, 90])
   })
 
   it("ranks a word of a short summary above many hits in a long log", () => {
