@@ -56,7 +56,7 @@ disable-model-invocation: true
 **Requires** MCP-4; HYD-1 (Workspace 1 is the org's first Workspace); hydrate ready.
 **Steps** (each is a `tools/call` or `resources/read` on `POST {BASE_URL}/mcp` with `x-api-key`)
 1. `list_workspaces` with `{"org":"{orgSlug}"}`, then with `{"org":"{orgSlug}","workspace":"{workspace1Slug}"}`.
-2. `search_knowledge` with `org`, `workspaces: ["{workspace1Slug}"]`, and a one-sentence `query` about a named file in the Workspace. Keep the first hit `ref`.
+2. `search_knowledge` with `org`, `workspace: "{workspace1Slug}"`, and a one-sentence `query` about a named file in the Workspace. Keep the first hit `ref`.
 3. `read_file` with `org`, `workspace`, and that `ref`; then `list_files` with `org` and `workspace`.
 4. `get_related` with `org`, `workspace`, `seeds: [ref]`, `maxDepth: 1`, and no `query`.
 5. `resources/read` with `uri` `ctxpipe://{orgSlug}/{workspace1Slug}/{ref}`.

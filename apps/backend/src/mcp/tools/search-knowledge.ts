@@ -381,7 +381,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
-      workspaceId: null,
+      workspaceId: workspace.id,
       scope: JSON.stringify(["search_knowledge", parameters]),
       sha: JSON.stringify([
         [[workspace.id, knowledgeViewKey(workspace.head)]],

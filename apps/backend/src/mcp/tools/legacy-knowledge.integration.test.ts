@@ -224,7 +224,7 @@ it(
             const search = await callTool(
               await client(searchKnowledgeTool),
               "search_knowledge",
-              { ...args, workspaces: ["knowledge"], query: "release tools" },
+              { ...args, workspace: "knowledge", query: "release tools" },
             )
             expect(search.isError).not.toBe(true)
             expect(search.structuredContent?.notices).toEqual(notices)

@@ -4,7 +4,7 @@ import { McpToolError } from "./tool-errors.js"
 
 /**
  * Opaque page cursor (ADR-051 §5). It is bound to the org, the Workspace
- * (null for a call over several Workspaces), the tool and its query
+ * (null for a call that reads no Workspace, as list_workspaces), the tool and its query
  * (`scope`), and the projection SHA. A cursor from another org, Workspace or
  * query is invalid. A cursor after a new projection is stale, because the
  * order can change.
