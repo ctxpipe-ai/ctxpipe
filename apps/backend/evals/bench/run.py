@@ -269,7 +269,13 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "task": tree_hash(task_dir),
         # Each repository as source@sha, and the context repo: a changed pin is a new key.
         "snapshot": corpus.snapshot(twin, size),
-        "harness": {"harbor": version("harbor"), "claudeCode": config["claudeCodeVersion"], "maxTurns": config["maxTurns"]},
+        # The egress sidecar of each trial is a part of the harness (CTX-1917).
+        "harness": {
+            "harbor": version("harbor"),
+            "claudeCode": config["claudeCodeVersion"],
+            "maxTurns": config["maxTurns"],
+            "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
+        },
         "model": model,
         "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, task_repos(task_dir))},
         "trial": trial,

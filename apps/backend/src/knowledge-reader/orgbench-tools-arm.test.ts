@@ -765,5 +765,23 @@ print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out
     expect(Object.keys(files).length).toBeGreaterThan(0)
     for (const list of Object.values(files))
       expect(list).toContain("egress-sidecar.yaml")
+    // A cached baseline ran with one sidecar config: another config is a new key.
+    const keys = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+model = config["models"]["haiku"]
+run.version = lambda name: "1.0"
+key = lambda: run.cache_key(config, twin, "checkout", model, task, 1, None)
+before = key()
+read = Path.read_bytes
+Path.read_bytes = lambda path: read(path) + (b"# other" if path.name == "egress-sidecar.yaml" else b"")
+print(json.dumps([before, key()]))`,
+      ),
+    ) as string[]
+    expect(keys[0]).not.toBe(keys[1])
   })
 })
