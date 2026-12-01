@@ -24,14 +24,10 @@ Azure has no embedding model and no image model for the knowledge plane.
 The [model configuration](/docs/self-hosting/models#the-knowledge-store) page
 gives the models of each provider.
 
-## Recommended model setups
+For the recommended models of each path, see
+[Recommended setups](/docs/self-hosting/models#recommended-setups).
 
-See [Recommended setups](/docs/self-hosting/models#recommended-setups) for the
-models and settings of each path. With an allowlist and Jev, see
-`MODEL_PROVIDER_ALLOWLIST` in
-[Environment Variables](/docs/self-hosting/models#environment-variables).
-
-### The start check of the model settings
+## The start check of the model settings
 
 On AWS CDK, `cdk synth` applies this check. When the props cannot serve the
 knowledge plane, synth fails with "The model settings cannot serve the
@@ -45,7 +41,7 @@ becomes ready. The field `problem` gives the cause:
 | `problem` | Cause | Fix |
 |---|---|---|
 | `unsupported-provider` | `MODEL_PROVIDER=azure` | Use `openrouter`, `openai-like`, or `bedrock`. |
-| `bad-url` | `MODEL_PROVIDER_URL` is not a URL | Correct the URL. |
+| `bad-url` | `MODEL_PROVIDER_URL` is not an HTTP or HTTPS URL | Correct the URL. |
 | `no-api-key` | `openrouter` or `openai-like` with no `MODEL_PROVIDER_API_KEY` | Set the key. |
 | `no-region` | `bedrock` with no `MODEL_BEDROCK_AWS_REGION`, `AWS_REGION`, or `AWS_DEFAULT_REGION` | Set the region. AWS CDK sets it. |
 | `no-decision-key` | No `DECISION_MODEL_API_KEY`, and the decision model is not Jev with OpenRouter model settings | Set `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`, or the `decisionModel` prop. |

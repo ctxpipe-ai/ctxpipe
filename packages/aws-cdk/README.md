@@ -213,6 +213,8 @@ Breaking changes of 4.0.0:
 | The Neptune cluster | None: ClickHouse holds all knowledge content |
 | `orgSlug` (deprecated, no effect) | None: remove it |
 
+4.0.0 also requires `decisionModel` with a `bedrock` `modelProvider`, and with an `openai-like` one off `openrouter.ai` (see [Decision model](#decision-model-knowledge-plane)).
+
 An earlier major release removed `modelProvider.defaultModel`:
 
 | Removed | Replacement |
@@ -502,7 +504,7 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 
 - `AUTH_BASE_URL` (derived from `customDomain.domainName`; the UI task instead calls the backend on `http://backend.ctxpipe.local:3000` and gets the app URL in `AUTH_ALLOWED_ORIGINS`)
 - Model provider settings from `modelProvider`:
-  - **openai-like**: `MODEL_PROVIDER_URL`, `MODEL_PROVIDER_API_KEY`, and tier names (`MODEL_FAST_NAME`, etc.)
+  - **openai-like**: `MODEL_PROVIDER_URL`, `MODEL_PROVIDER_API_KEY`, tier names (`MODEL_FAST_NAME`, etc.), and `MODEL_PROVIDER_ALLOWLIST` from `providerAllowlist`
   - **bedrock**: `MODEL_PROVIDER=bedrock`, tier names, and `MODEL_BEDROCK_AWS_REGION` — no `MODEL_PROVIDER_URL` or `MODEL_PROVIDER_API_KEY`
 
 
