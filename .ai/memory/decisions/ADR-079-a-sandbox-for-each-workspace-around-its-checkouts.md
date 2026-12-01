@@ -285,7 +285,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 7. Runtimes: the CDK codesearch task as root with the capability drops of decision 2 (also hosted and Compose), an EFS access point that keeps the client uids, `ClientRootAccess` for the codesearch task role only, with a check of the write path and the owners on EFS; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
 8. ADR-078 amendment: remove the pyrefly symlink check.
 9. **A clean start.** Until the sandbox is live, repository code can change data of other organizations (the CTO kept that exposure, see the top of this ADR). Thus the first start with the sandbox deletes and rebuilds all data that a job could change: a new layout version of `REPO_CACHE_DIR` (`layoutReset.ts`) removes each clone, checkout and indexer cache; each repository is indexed again; each Zoekt shard and SCIP index is replaced, in S3 too.
-10. **Option "all" only: the download step.** The download filter and the socket swap in the wrapper, the egress proxy in the broker, the download command of each ecosystem, and their trap tests.
+10. **Option "all" only: the download step.** The download filter and the socket swap in the wrapper, the egress proxy in the broker, the download command of each ecosystem, and their trap tests. The codesearch image gets pnpm and yarn, so that a repository with their lock file can download with its own tool.
 
 ## Consequences
 
