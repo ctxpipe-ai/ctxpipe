@@ -330,7 +330,7 @@ async function search(
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
   // The relevance of a linked item: its score when the search scored it,
-  // else the share of the query words in its title, under each score.
+  // else the share of the query words in its title.
   const scoreOf = new Map(
     hits.map((hit) => [pathKey(hit.workspaceId, hit.path), hit.score]),
   )
@@ -348,7 +348,7 @@ async function search(
         ...item,
         relevance:
           scoreOf.get(pathKey(hit.workspaceId, item.path)) ??
-          titleShare(item.title) - 1,
+          titleShare(item.title),
       })),
     })),
     ...(unjudged ? { partialReason: unjudged } : {}),

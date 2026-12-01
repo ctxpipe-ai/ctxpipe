@@ -343,14 +343,12 @@ async function readRefs(
       parsed.flatMap(({ ref }) => (ref?.kind === "unit" ? [ref.path] : [])),
     ),
   ]
-  const units =
-    unitPaths.length > 0 ? readUnits(org, workspace, input, unitPaths) : null
-  // The rejection goes to each unit ref, also when no ref waits for it.
-  units?.catch(() => undefined)
+  // One read for all the unit refs, started by the first of them.
+  let units: ReturnType<typeof readUnits> | undefined
   const tasks = parsed.map(async ({ asked, ref, error }) => {
     if (!ref) throw error
     if (ref.kind === "unit") {
-      if (!units) throw new Error("A unit ref has no read of the units")
+      units ??= readUnits(org, workspace, input, unitPaths)
       const { files, notices } = await units
       const file = await files.get(ref.path)
       if (!file) throw unknownRef(asked, notices)

@@ -383,14 +383,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
       orgId: org.id,
       workspaceId: workspace.id,
       scope: JSON.stringify(["search_knowledge", parameters]),
-      sha: JSON.stringify([
-        [[workspace.id, knowledgeViewKey(workspace.head)]],
-        [
-          ...new Set(
-            hits.map((hit) => `${hit.workspaceId}:${hit.projectionSha}`),
-          ),
-        ].sort(),
-      ]),
+      // The view of the head: a new knowledge run gives another key.
+      sha: knowledgeViewKey(workspace.head),
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices([workspace])
