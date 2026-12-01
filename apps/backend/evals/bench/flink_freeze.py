@@ -255,10 +255,16 @@ class Freeze:
         reviewers = [r["requestedReviewer"]["login"] for r in (node.get("reviewRequests") or {}).get("nodes", []) if (r.get("requestedReviewer") or {}).get("login")]
         if timeline is None and not self.before(node["updatedAt"]):
             self.drops["github: changed after T, no timeline"] += 1
+        nodes = ((timeline or {}).get("after") or {}).get("nodes", [])
         events = sorted(
-            (e for e in ((timeline or {}).get("after") or {}).get("nodes", []) if e.get("createdAt") and not self.before(e["createdAt"])),
+            (e for e in nodes if e.get("createdAt") and not self.before(e["createdAt"])),
             key=lambda e: when(e["createdAt"]),
         )
+        # The code of a pull request changed after T when a commit or a force push came after T.
+        pushed = [((e.get("commit") or {}).get("pushedDate") or (e.get("commit") or {}).get("committedDate")) for e in nodes if e["__typename"] == "PullRequestCommit"]
+        code_changed = any(e["__typename"] == "HeadRefForcePushedEvent" for e in events) or any(at and not self.before(at) for at in pushed)
+        if timeline is None:
+            code_changed = not self.before(node["updatedAt"])
 
         def login(event, field):
             return (event.get(field) or {}).get("login")
@@ -298,6 +304,7 @@ class Freeze:
             "closed": closed,
             "closed_at": closed_at,
             "state_reason": (reason or "").lower() or None if closed and not pull else None,
+            "code_changed": code_changed,
         }
 
     def rest_kept(self, items, made, what):
@@ -394,8 +401,8 @@ class Freeze:
             if pull:
                 issue["pull_request"] = {"html_url": html, "merged_at": node["mergedAt"] if merged else None}
                 # The files at T are not known when the pull request was open
-                # at T and changed after it.
-                changed_after = not state["closed"] and not self.before(node["updatedAt"])
+                # at T and its code changed after it.
+                changed_after = not state["closed"] and state["code_changed"]
                 record["pull"] = {
                     "id": node["databaseId"],
                     "number": node["number"],
