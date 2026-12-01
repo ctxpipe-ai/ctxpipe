@@ -19,7 +19,10 @@ import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
 } from "../graph/scipProto.js"
-import { findSymlinksOutsideCheckout } from "../repositories/paths.js"
+import {
+  findSymlinksOutsideCheckout,
+  readContainedFile,
+} from "../repositories/paths.js"
 import {
   findDartPackages,
   findDotnetRoots,
@@ -451,11 +454,10 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     const skipReason =
       input.indexerId === "php"
-        ? await phpSkipReason(input.checkoutPath, fileExists)
+        ? await phpSkipReason(input.checkoutPath)
         : undefined
     if (skipReason) {
       skipIndexer({ indexerId: input.indexerId }, skipReason)
-      await rm(shardPath, { force: true })
       await writeEmptyShard(shardPath)
       return
     }
@@ -839,7 +841,8 @@ function skipIndexer(
 
 /**
  * Why scip-php 0.0.2 cannot index the checkout, from its vendor folder, or
- * undefined. The file is read as text: no code of the repository runs.
+ * undefined. This check reads `installed.php` as text. scip-php itself runs
+ * the autoloader of the repository, as other indexers run build scripts.
  *
  * - scip-php reads the dependencies from the vendor folder of the checkout,
  *   and the indexers download no dependency (ADR-079).
@@ -847,28 +850,69 @@ function skipIndexer(
  *   installed outside git).
  * - The autoloader of the repository comes before the one of scip-php, so
  *   nikic/php-parser 5 replaces the version 4 of scip-php, and it stops.
+ *
+ * An `installed.php` that is too large or that cannot be read is skipped as
+ * `no_vendor_directory`.
  */
 async function phpSkipReason(
   checkoutPath: string,
-  fileExists: (path: string) => Promise<boolean>,
 ): Promise<SkipReason | undefined> {
-  if (
-    !(await fileExists("vendor/autoload.php")) ||
-    !(await fileExists("vendor/composer/installed.php"))
-  )
+  const hasAutoload = await stat(join(checkoutPath, "vendor/autoload.php"))
+    .then((stats) => stats.isFile())
+    .catch(() => false)
+  const installed = hasAutoload
+    ? await readContainedFile(
+        checkoutPath,
+        "vendor/composer/installed.php",
+        "",
+        4 * 1024 * 1024,
+      ).catch(() => undefined)
+    : undefined
+  if (installed === undefined || !Buffer.isBuffer(installed))
     return "no_vendor_directory"
-  const installed = await readFile(
-    join(checkoutPath, "vendor/composer/installed.php"),
-    "utf8",
-  )
-  const root = /'root'\s*=>\s*array\s*\(([\s\S]*?)\)/.exec(installed)?.[1] ?? ""
-  if (/'reference'\s*=>\s*null/.test(root)) return "vendor_without_reference"
-  const phpParser =
-    /'nikic\/php-parser'\s*=>\s*array\s*\(\s*'pretty_version'\s*=>\s*'v?(\d+)/.exec(
-      installed,
-    )?.[1]
-  if (phpParser !== undefined && Number(phpParser) >= 5)
+  const text = installed.toString("utf8")
+  const root = phpArrayBody(text, "root")
+  if (root === undefined || /'reference'\s*=>\s*null\b/i.test(root))
+    return "vendor_without_reference"
+  const phpParser = phpArrayBody(text, "nikic/php-parser") ?? ""
+  // `version` is 5.0.0.0 for a release, and 9999999-dev for a branch, which
+  // has its version in an alias such as 5.x-dev.
+  const versions = [
+    ...phpParser.matchAll(/'version'\s*=>\s*'(\d+)\./g),
+    ...(phpArrayBody(phpParser, "aliases") ?? "").matchAll(/'(\d+)\./g),
+  ]
+  if (versions.some(([, major]) => Number(major) >= 5))
     return "php_parser_conflict"
+  return undefined
+}
+
+/**
+ * The body of the first `'key' => array(…)` of PHP source, up to its own
+ * closing parenthesis, or undefined. One pass over the text, which skips
+ * quoted strings, so the time is linear in the size of the text.
+ */
+function phpArrayBody(source: string, key: string): string | undefined {
+  const head = new RegExp(`'${key}'\\s*=>\\s*array\\s*\\(`, "y")
+  for (
+    let at = source.indexOf(`'${key}'`);
+    at !== -1;
+    at = source.indexOf(`'${key}'`, at + 1)
+  ) {
+    head.lastIndex = at
+    if (!head.test(source)) continue
+    let depth = 1
+    for (let i = head.lastIndex; i < source.length; i++) {
+      const char = source[i]
+      if (char === "'" || char === '"') {
+        for (i++; i < source.length && source[i] !== char; i++) {
+          if (source[i] === "\\") i++
+        }
+      } else if (char === "(") depth++
+      else if (char === ")" && --depth === 0)
+        return source.slice(head.lastIndex, i)
+    }
+    return undefined
+  }
   return undefined
 }
 

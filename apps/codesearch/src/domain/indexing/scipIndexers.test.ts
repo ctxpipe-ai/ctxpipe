@@ -477,7 +477,8 @@ describe("runScipIndexer", () => {
     // scip-php runs only with the vendor folder of the checkout.
     writeFiles(checkoutPath, {
       "vendor/autoload.php": "<?php\n",
-      "vendor/composer/installed.php": "<?php\n",
+      "vendor/composer/installed.php":
+        "<?php return array('root' => array('reference' => 'abc'));\n",
     })
     writeFileSync(generatedPath, "stale")
 
@@ -1405,6 +1406,65 @@ describe("runScipIndexer", () => {
         ),
       },
       "php_parser_conflict",
+    ],
+    [
+      "nikic/php-parser from a branch with a 5.x alias",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          `
+        'nikic/php-parser' => array(
+            'pretty_version' => 'dev-master',
+            'version' => '9999999-dev',
+            'reference' => 'abc',
+            'aliases' => array(
+                0 => '5.x-dev',
+            ),
+        ),`,
+        ),
+      },
+      "php_parser_conflict",
+    ],
+    [
+      "an installed.php of Composer 2.0, with NULL as the root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array (
+  'root' => 
+  array (
+    'pretty_version' => 'dev-main',
+    'version' => 'dev-main',
+    'aliases' => 
+    array (
+    ),
+    'reference' => NULL,
+    'name' => 'acme/app',
+  ),
+  'versions' => 
+  array (
+  ),
+);
+`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php whose root array does not close",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array(${"'root' => array(".repeat(200_000)}`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php larger than 4 MiB",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php":
+          installed("'abc'") + `// ${"x".repeat(4 * 1024 * 1024)}\n`,
+      },
+      "no_vendor_directory",
     ],
   ])(
     "skips scip-php cleanly when the checkout has %s",
