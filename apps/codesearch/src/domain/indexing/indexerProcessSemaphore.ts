@@ -43,14 +43,76 @@ export function withIndexerProcessSlot<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
+ * A lock with two kinds of holders. Holders of one kind run beside each
+ * other; a holder of the other kind waits until none is left. A holder that
+ * comes while another waits queues behind it, so no kind starves.
+ */
+function createKindLock<Kind extends string>() {
+  let kind: Kind | null = null
+  let active = 0
+  const queue: Array<{ kind: Kind; start: () => void }> = []
+  const release = () => {
+    active -= 1
+    if (active > 0) return
+    kind = null
+    const head = queue[0]
+    if (!head) return
+    kind = head.kind
+    while (queue[0]?.kind === head.kind) {
+      active += 1
+      queue.shift()?.start()
+    }
+  }
+  return {
+    async run<T>(holder: Kind, fn: () => Promise<T>): Promise<T> {
+      if (active === 0 || (kind === holder && queue.length === 0)) {
+        kind = holder
+        active += 1
+      } else {
+        // The release counts this holder before it starts it.
+        await new Promise<void>((start) => queue.push({ kind: holder, start }))
+      }
+      try {
+        return await fn()
+      } finally {
+        release()
+      }
+    },
+    reset(): void {
+      kind = null
+      active = 0
+      queue.length = 0
+    },
+  }
+}
+
+// ADR-079, decision 7: git gives the remote URL to its HTTPS helper in argv,
+// and each process can read the argv of each other process. So a git network
+// command and a SCIP job (repository code) never run at the same time in
+// this container.
+const networkOrScip = createKindLock<"network" | "scip">()
+
+/**
  * One SCIP indexer process at a time, inside a process slot. A waiting SCIP
  * indexer holds no process slot, so `zoekt-index` does not wait behind it.
+ * It runs when no git network command runs ({@link withGitNetworkCommand}).
  */
 export function withScipIndexerSlot<T>(fn: () => Promise<T>): Promise<T> {
-  return scipIndexerSlots.run(() => processSlots.run(fn))
+  return scipIndexerSlots.run(() =>
+    processSlots.run(() => networkOrScip.run("scip", fn)),
+  )
+}
+
+/**
+ * A git network command (`clone`, `fetch`, `ls-remote`): it runs beside
+ * other network commands, but never while a SCIP indexer runs.
+ */
+export function withGitNetworkCommand<T>(fn: () => Promise<T>): Promise<T> {
+  return networkOrScip.run("network", fn)
 }
 
 export function resetIndexerProcessSemaphoreForTests(): void {
   processSlots.reset()
   scipIndexerSlots.reset()
+  networkOrScip.reset()
 }

@@ -51,7 +51,10 @@ import {
 } from "../zoekt/pinManager.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
-import { withIndexerProcessSlot } from "./indexerProcessSemaphore.js"
+import {
+  withGitNetworkCommand,
+  withIndexerProcessSlot,
+} from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 import { selectTouchedScipIndexers } from "./scipTouchedLanguages.js"
@@ -287,32 +290,37 @@ async function ensureSharedClone(params: {
   await mkdir(dirname(params.sharedPath), { recursive: true })
   await assertFreeDiskSpace(dirname(params.sharedPath))
   if (await pathExists(join(params.sharedPath, "HEAD"))) {
-    // Use the plain remote URL; the credential comes per command.
-    await runCommand(["git", "remote", "set-url", "origin", remote.url], {
-      cwd: params.sharedPath,
-      env: brokerGitEnv({ gitDir: params.sharedPath }),
-    })
+    // Use the plain remote URL; the credential comes per command. The URL
+    // is in argv, so this runs as a network command (decision 7).
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "remote", "set-url", "origin", remote.url], {
+        cwd: params.sharedPath,
+        env: brokerGitEnv({ gitDir: params.sharedPath }),
+      }),
+    )
     return
   }
   await rm(params.sharedPath, { recursive: true, force: true })
   // The target is relative to the cwd: no tenant id in argv (decision 7).
-  await runCommand(
-    [
-      "git",
-      "clone",
-      "--bare",
-      "--depth",
-      "1",
-      "--no-recurse-submodules",
-      "--",
-      remote.url,
-      basename(params.sharedPath),
-    ],
-    {
-      cwd: dirname(params.sharedPath),
-      env: brokerGitEnv({ remote }),
-      limits: remote.limits,
-    },
+  await withGitNetworkCommand(() =>
+    runCommand(
+      [
+        "git",
+        "clone",
+        "--bare",
+        "--depth",
+        "1",
+        "--no-recurse-submodules",
+        "--",
+        remote.url,
+        basename(params.sharedPath),
+      ],
+      {
+        cwd: dirname(params.sharedPath),
+        env: brokerGitEnv({ remote }),
+        limits: remote.limits,
+      },
+    ),
   )
 }
 
@@ -329,11 +337,13 @@ async function ensureCommitInRepo(
       local,
     )
   } catch {
-    await runCommand(["git", "fetch", "origin", "--", trimmed], {
-      cwd: clonePath,
-      env: brokerGitEnv({ gitDir: clonePath, remote }),
-      limits: remote.limits,
-    })
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "fetch", "origin", "--", trimmed], {
+        cwd: clonePath,
+        env: brokerGitEnv({ gitDir: clonePath, remote }),
+        limits: remote.limits,
+      }),
+    )
     await runCommand(
       ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
       local,
@@ -376,21 +386,25 @@ async function ensureMergeBaseAvailable(
     const exitCode = await subprocess.exited
     if (exitCode === 0) return
     try {
-      await runCommand(["git", "fetch", "origin", "--deepen", "256"], {
-        cwd: clonePath,
-        env: brokerGitEnv({ gitDir: clonePath, remote }),
-        limits: remote.limits,
-      })
+      await withGitNetworkCommand(() =>
+        runCommand(["git", "fetch", "origin", "--deepen", "256"], {
+          cwd: clonePath,
+          env: brokerGitEnv({ gitDir: clonePath, remote }),
+          limits: remote.limits,
+        }),
+      )
     } catch {
       // continue deepening / unshallow
     }
   }
   try {
-    await runCommand(["git", "fetch", "origin", "--unshallow"], {
-      cwd: clonePath,
-      env: brokerGitEnv({ gitDir: clonePath, remote }),
-      limits: remote.limits,
-    })
+    await withGitNetworkCommand(() =>
+      runCommand(["git", "fetch", "origin", "--unshallow"], {
+        cwd: clonePath,
+        env: brokerGitEnv({ gitDir: clonePath, remote }),
+        limits: remote.limits,
+      }),
+    )
   } catch {
     // best-effort: some repos are not shallow
   }
