@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readdirSync, realpathSync } from "node:fs"
+import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -275,13 +275,7 @@ export function buildMemoryArtifactOperations({
       type: "write-text",
       path: gitignore,
       description: "ensure .ai/memory/events is gitignored",
-      content: (existing) =>
-        mergeGitignoreForMemory(
-          existing ?? null,
-          ["active-context.md", "progress.md"]
-            .filter((log) => existsSync(resolve(memoryRoot, log)))
-            .map((log) => `.ai/memory/${log}`),
-        ),
+      content: (existing) => mergeGitignoreForMemory(existing ?? null),
     },
     {
       type: "mkdir",
@@ -328,6 +322,7 @@ export function buildHostSkillOperations(
   context: OperationContext,
 ): Operation[] {
   const shared = sharedSkillsRoot(context)
+  if (sameFolder(hostSkills, shared)) return []
   // A folder from an older CLI that holds only the memory skills becomes the
   // link too; a folder with any other skill keeps copies.
   const onlyMemorySkills = holdsOnlyMemorySkills(hostSkills)
@@ -355,7 +350,6 @@ export function buildHostSkillOperations(
       },
     ]
   }
-  if (sameFolder(hostSkills, shared)) return []
   return buildMemorySkillOperations(hostSkills, context)
 }
 

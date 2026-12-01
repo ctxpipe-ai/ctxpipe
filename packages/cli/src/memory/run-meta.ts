@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join, resolve, sep } from "node:path"
 
 import { log, note } from "@clack/prompts"
 
@@ -188,30 +188,34 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
         kit[scope].includes(host) ||
         legacy.some((entry) => entry.scope === scope && entry.host === host),
     )
-  // The memory files of the repository count once: in the repository plan,
-  // or in the user plan when no host has the kit in the repository. With no
-  // `.ai/memory`, they are not set up here, which the memory-root check says.
+  const agents = { repo: agentsOf("repo"), user: agentsOf("user") }
+  // Each changed path counts for one scope only, so a current scope never
+  // gets a command. A path in the repository counts for the repository, or
+  // for the user scope when no host has the kit in the repository; with no
+  // `.ai/memory`, it is not set up here (the memory-root check says that). A
+  // path outside the repository counts for the user scope.
   const hasMemory = existsSync(resolve(cwd, ".ai", "memory"))
+  const owner = (path: string): "repo" | "user" | null => {
+    if (!path.startsWith(cwd + sep)) return "user"
+    if (agents.repo.length > 0) return "repo"
+    return hasMemory ? "user" : null
+  }
   const commands = (["repo", "user"] as const).flatMap((scope) => {
-    const agents = agentsOf(scope)
-    if (agents.length === 0) return []
-    const memoryFiles =
-      hasMemory && (scope === "repo" || agentsOf("repo").length === 0)
+    if (agents[scope].length === 0) return []
     // Only a change to a path that exists: a missing file is for the other
     // checks, not a sign of an older setup.
-    const changes = planMemoryKit({
-      agents,
-      scope,
-      context,
-      memoryFiles,
-    }).filter(
-      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
+    const older = planMemoryKit({ agents: agents[scope], scope, context }).some(
+      (op) =>
+        "path" in op &&
+        owner(op.path) === scope &&
+        entryExists(op.path) &&
+        operationChanges(op),
     )
-    return changes.length === 0
-      ? []
-      : [
-          `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
+    return older
+      ? [
+          `\`${runner} memory init --agents ${agents[scope].join(",")} --scope ${scope}\``,
         ]
+      : []
   })
   if (commands.length === 0) {
     return kit.repo.length + kit.user.length === 0

@@ -6,6 +6,8 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -23,6 +25,7 @@ const HERE = dirname(fileURLToPath(import.meta.url))
 const BIN = join(HERE, "..", "..", "bin", "ctxpipe.js")
 const LAYOUTS = join(HERE, "fixtures", "layouts")
 const AGENTS = "codex,claude,cursor,opencode,vscode"
+const OLD_LOG_LINES = ".ai/memory/active-context.md\n.ai/memory/progress.md\n"
 
 type Layout = {
   cli: string
@@ -148,7 +151,14 @@ describe("memory init upgrades the layout of an older CLI", () => {
       const fresh = freshRoots(`${name}-fresh`)
       init(fresh.cwd, fresh.home, layout.scope)
 
-      expect(tree(old.root)).toEqual(tree(fresh.root))
+      // One difference: a 0.3.0 to 0.5.1 .gitignore keeps its lines for the
+      // old private logs, which a teammate's clone can still hold.
+      const upgraded = tree(old.root)
+      const gitignore = upgraded["repo/.gitignore"]
+      if (gitignore?.includes(OLD_LOG_LINES)) {
+        upgraded["repo/.gitignore"] = gitignore.replace(OLD_LOG_LINES, "")
+      }
+      expect(upgraded).toEqual(tree(fresh.root))
 
       commitAll(old.cwd, "upgrade the memory kit")
       expect(
@@ -179,7 +189,7 @@ describe("the upgrade keeps what a person changed", () => {
     )
     expect(readFileSync(ownSkill, "utf8")).toBe("# Our skill\n")
     expect(readFileSync(join(old.cwd, ".gitignore"), "utf8")).toBe(
-      "# ctxpipe local memory candidate inbox\n.ai/memory/events/**\n!.ai/memory/events/.gitkeep\n.ai/memory/progress.md\n",
+      `# ctxpipe local memory candidate inbox\n.ai/memory/events/**\n!.ai/memory/events/.gitkeep\n${OLD_LOG_LINES}`,
     )
   })
 
@@ -225,5 +235,44 @@ describe("memory doctor finds no older setup in a current one", () => {
       (check) => check.name === "setup",
     )
     expect(setup?.status).toBe("ok")
+  })
+})
+
+describe("the upgrade of a layout with links", () => {
+  it("leaves the shared skills when the host folder is a link to .agents", () => {
+    const old = setUp("linked", layoutOf("0.5.1-repo"))
+    rmSync(join(old.cwd, ".cursor"), { recursive: true })
+    mkdirSync(join(old.cwd, ".agents"), { recursive: true })
+    symlinkSync(".agents", join(old.cwd, ".cursor"))
+
+    // The second run finds .cursor/skills, which is the shared folder.
+    init(old.cwd, old.home, "repo")
+    init(old.cwd, old.home, "repo")
+
+    const skill = join(
+      old.cwd,
+      ".agents",
+      "skills",
+      "capture-lesson",
+      "SKILL.md",
+    )
+    expect(readFileSync(skill, "utf8")).toContain("capture-lesson")
+    expect(lstatSync(join(old.cwd, ".agents", "skills")).isDirectory()).toBe(
+      true,
+    )
+  })
+})
+
+describe("memory doctor names only the scope that is older", () => {
+  it("an older repository setup beside a current user-scope install", () => {
+    const old = setUp("mixed", layoutOf("0.5.1-repo"))
+    init(old.cwd, old.home, "user")
+
+    const setup = doctorChecks(old.cwd, old.home).find(
+      (check) => check.name === "setup",
+    )
+    expect(setup?.detail).toBe(
+      `older than this CLI — run \`npx -y ctxpipe memory init --agents ${AGENTS} --scope repo\``,
+    )
   })
 })

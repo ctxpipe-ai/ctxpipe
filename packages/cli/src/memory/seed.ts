@@ -326,21 +326,14 @@ const GITIGNORE_EVENTS_BLOCK = `
 
 /**
  * Adds the candidate inbox block to `.gitignore`. The block of CLI 0.3.0 to
- * 0.5.1 becomes the current one; its lines for the old local logs
- * (`active-context.md`, `progress.md`) stay only for a log that exists
- * (`keptLogs`), so a private log never becomes a file that git adds.
+ * 0.5.1 becomes the current one. Its lines for the old local logs
+ * (`active-context.md`, `progress.md`) stay: the file is shared, and a
+ * teammate's clone can still hold such a private log.
  */
-export function mergeGitignoreForMemory(
-  existing: string | null,
-  keptLogs: string[],
-): string {
+export function mergeGitignoreForMemory(existing: string | null): string {
   const base = (existing ?? "").replace(
-    `# ctxpipe local memory candidate inbox (ADR-024)
-.ai/memory/events/**
-!.ai/memory/events/.gitkeep
-.ai/memory/active-context.md
-.ai/memory/progress.md`,
-    [GITIGNORE_EVENTS_BLOCK.trim(), ...keptLogs].join("\n"),
+    "# ctxpipe local memory candidate inbox (ADR-024)\n",
+    "# ctxpipe local memory candidate inbox\n",
   )
   if (base.includes(".ai/memory/events/**"))
     return base.endsWith("\n") ? base : `${base}\n`

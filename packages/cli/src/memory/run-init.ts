@@ -120,19 +120,16 @@ export function planMemoryKit({
   agents,
   scope,
   context,
-  memoryFiles = true,
 }: {
   agents: Client[]
   scope: Scope
   context: OperationContext
-  /** False: leave out the memory files of the repository (`.ai/memory`, its rule, skills and `.gitignore` block). */
-  memoryFiles?: boolean
 }): Operation[] {
   const hookOps = buildMemoryHookOperations({ clients: agents, scope, context })
   const records = buildLegacyRecordMove(context)
   return [
     ...buildMemoryUpgradeOperations({ context }),
-    ...(memoryFiles ? buildMemoryArtifactOperations({ context }) : []),
+    ...buildMemoryArtifactOperations({ context }),
     ...records.operations,
     // A 0.2.0 record that does not fit stays where it is; say so.
     ...(records.kept.length > 0
