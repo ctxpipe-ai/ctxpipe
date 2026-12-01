@@ -95,7 +95,7 @@ function readLifecycle(cwd: string): {
 
 describe("memory harness e2e (Layer A)", () => {
   it(
-    "init → observe fixtures → Stop ends the turn → summary → promote → recall → upgrade cleanup",
+    "init → observe a prompt → a retired Stop hook ends the turn → summary → promote → recall → upgrade cleanup",
     { timeout: 30_000 },
     () => {
       const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-harness-"))
@@ -172,8 +172,8 @@ describe("memory harness e2e (Layer A)", () => {
       ).toBe(true)
       const cursorCount = afterObserve.length
 
-      // 2b) Claude Stop finalize: observe only; the turn always ends (`{}`),
-      // also with open candidates.
+      // 2b) A Stop hook of an older init: finalize ends the turn (`{}`) and
+      // records nothing, also when the assistant text states a rule.
       const claudeStop = {
         ...(JSON.parse(
           readFileSync(join(FIXTURES, "claude-stop.json"), "utf8"),
@@ -195,30 +195,17 @@ describe("memory harness e2e (Layer A)", () => {
         JSON.stringify(claudeStop),
       )
       expect(JSON.parse(finalizeOut.trim())).toEqual({})
-
-      const afterFinalize = readCandidates(cwd)
-      expect(afterFinalize.length).toBeGreaterThan(cursorCount)
-      const claudeIds = afterFinalize
-        .filter(
-          (c) =>
-            c.sourceHost === "claude" &&
-            typeof c.excerpt === "string" &&
-            /decisions/i.test(c.excerpt) &&
-            typeof c.candidateId === "string",
-        )
-        .map((c) => c.candidateId as string)
-      expect(claudeIds.length).toBeGreaterThan(0)
+      expect(readCandidates(cwd)).toHaveLength(cursorCount)
+      const promptIds = afterObserve.map((c) => c.candidateId as string)
 
       // 2c) The inbox is reviewed on request: summary lists it, status counts it.
       const summaryOut = run(cwd, ["memory", "capture", "summary"], home)
-      expect(summaryOut).toContain(
-        `Memory candidates (${afterFinalize.length} open)`,
-      )
-      for (const id of claudeIds) expect(summaryOut).toContain(id)
+      expect(summaryOut).toContain(`Memory candidates (${cursorCount} open)`)
+      for (const id of promptIds) expect(summaryOut).toContain(id)
       const status = JSON.parse(
         run(cwd, ["memory", "status", "--json"], home),
       ) as { openCandidates: number }
-      expect(status.openCandidates).toBe(afterFinalize.length)
+      expect(status.openCandidates).toBe(cursorCount)
 
       // Hooks must not have written an ADR
       const decisions = join(cwd, ".ai", "memory", "decisions")
@@ -228,8 +215,8 @@ describe("memory harness e2e (Layer A)", () => {
       expect(adrIndex).not.toMatch(/ADR-\d{3}-/)
 
       // 3) Promote one candidate via CLI; plant durable Markdown
-      const promotedId = claudeIds[0]
-      if (!promotedId) throw new Error("expected a Claude candidate id")
+      const promotedId = promptIds[0]
+      if (!promotedId) throw new Error("expected a prompt candidate id")
       const lessonPath = join(cwd, ".ai", "memory", "lessons-learned.md")
       const planted =
         "Planted harness fact: billing service canonical port is 4000."

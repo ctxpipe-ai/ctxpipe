@@ -509,13 +509,13 @@ describe("memory init with a capture script of the repository", () => {
 
     const claude = readFileSync(join(cwd, ".claude", "settings.json"), "utf8")
     expect(claude).toContain(
-      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture finalize --host claude --event Stop`,
+      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture observe --host claude --event UserPromptSubmit`,
     )
     expect(readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8")).toContain(
-      `bash ${script} memory capture finalize --host cursor --event stop`,
+      `bash ${script} memory capture observe --host cursor --event beforeSubmitPrompt`,
     )
     expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toContain(
-      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture finalize --host codex --event Stop"`,
+      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture observe --host codex --event UserPromptSubmit"`,
     )
     const skill = readFileSync(
       join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),

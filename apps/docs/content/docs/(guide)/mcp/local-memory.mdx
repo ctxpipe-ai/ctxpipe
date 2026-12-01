@@ -39,8 +39,9 @@ memory keeps those lessons:
 
 1. **The agent notices.** When you tell an agent something that sounds lasting
    ("from now on…", "we decided…"), a small hook saves it as a *candidate* in
-   `.ai/memory/events/`. Candidates stay on your machine. That folder is
-   gitignored.
+   `.ai/memory/events/`. Only your own prompts count: the agent's replies, tool
+   output, and messages that another program sends as a prompt are never saved.
+   Candidates stay on your machine. That folder is gitignored.
 2. **The agent decides, when you ask.** Ask an agent to review the memory
    candidates. It lists them with `memory capture summary`, writes the ones worth
    keeping into the right file (for example `lessons-learned.md`, or a new
@@ -100,8 +101,7 @@ each choice of agents.
   hooks in `/hooks`. Until then, Codex skips them and shows no error.
   When `memory init` writes the Codex hooks, it shows this step at the end.
 - **VS Code** agent hooks are in preview.
-- **OpenCode** has no end-of-turn hook yet, so the plugin captures only your
-  prompts.
+- **OpenCode** captures through a plugin that reads your prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
   `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
 
