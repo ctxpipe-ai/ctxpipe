@@ -2,12 +2,12 @@
 
 This report compares the indexes of scip-tsrs with the indexes of `@sourcegraph/scip-typescript` 0.6.2 on public repositories at fixed commits ([ADR-077](../../.ai/memory/decisions/ADR-077-scip-tsrs-typescript-indexer-in-rust.md), decision 7; [CTX-1832](https://linear.app/ctxpipe/issue/CTX-1832)). It gives the occurrence counts by role, the result of `scip lint`, and each class of difference with its cause and examples.
 
-The values are from 2026-12-01, scip-tsrs of commit `5be42f873`. The raw results are in the folder `20261201-154430-5be42f873704` of `~/.cache/ctxpipe-scip-tsrs/parity` on the agent host.
+The values are from 2026-12-01: `bench/run.sh --parity` on the scip-tsrs of this pull request, after the merge of `main` with CTX-1881. The host check of the final commit passes with the baseline of this report, so it gives the same differences. The raw results are in the folder `20261201-171923-7774079f2e73` of `~/.cache/ctxpipe-scip-tsrs/parity` on the agent host.
 
 ## Summary
 
 - **All six repositories index with both indexers.** They have the same documents, except the 50 `.svelte` files of tanstack-query, which scip-tsrs does not index (decision 6).
-- **Each difference has a known class of decision 3.** Rules with evidence in the source text and the symbols give each class (see "The rules of the classes"). No difference has an open class, so this run has no bug of scip-tsrs to fix.
+- **Each difference matches a rule of a known class of decision 3.** The rules need evidence in the source text and the symbols (see "The rules of the classes"). No difference has an open class. The rules show where a difference is, not always why, so `bench/parity-baseline.tsv` also fixes the set of differences of each class: a new difference fails the harness, also in a known class.
 - **The TypeScript repositories** have 98.87% (tanstack-query, with Svelte) to 100.00% (typescript) of the occurrences of 0.6.2 with the same symbol. next.js stays at 401,414 same, 923 different, 49 missing and 16 extra.
 - **The JavaScript repositories** have more differences, as decision 3 (class 4) expects: preact 97.83% and webpack 77.05% the same. In webpack, 96,000 of the 158,000 differences are counter shifts of locals with no definition (class 3), 32,000 are CommonJS and JSDoc bindings (class 4), and 30,000 are references of 0.6.2 to locals of other files (class 2).
 - **`scip lint`** finds no error of scip-tsrs that is a defect of its index. Each scip-tsrs message is one of four known lint classes (see "scip lint"). scip-tsrs has no global symbol without information (0.6.2: 1,308,000 in all) and no relationship to a symbol that the index does not have (0.6.2: 556).
@@ -18,16 +18,17 @@ The parity harness is the benchmark runner of `bench/` with `--parity`. Run it o
 
 ```sh
 cd packages/scip-tsrs
-bench/run.sh --parity --results ~/.cache/ctxpipe-scip-tsrs/parity
+bench/run.sh --parity --keep-indexes --results ~/.cache/ctxpipe-scip-tsrs/parity
 ```
 
 - The script builds the runner image from the checkout (`bench/runner.Dockerfile`: scip-tsrs from source, Node and scip-typescript 0.6.2 as in the codesearch image). It runs each indexer once on each repository of `bench/repos.tsv`, in a container with a 32 GB limit, no network and a read-only checkout. scip-typescript gets a 16,000 MB heap. The command line is the command line of codesearch: `<indexer> index --output <file> <arguments>`.
 - On the host, it runs `scip_diff` of `packages/scip-diff` with its defaults and `--differences`, and `scip lint` of the pinned scip (`scip-cli.txt`) on the index of each indexer. Then `bench/parity.py` writes `parity.md`: the tables and the classes of this report.
 - `scip_diff` names a local by the range of its definition, so a local number of the visit order does not count as a difference. A difference is one occurrence: a key (document, range, role) where only one index has the symbol.
 - `bench/parity_test.py` tests the rules of `parity.py` before the report.
-- Both indexers are deterministic. Two runs (folders `20261201-152413-9405a0852154` and `20261201-154430-5be42f873704`) gave the same occurrence and class tables. Only the two lint counts that depend on the random order of `scip lint` changed.
-- The script exits 1 when a run fails, when a difference has an open class, when the count of a class and cause of a repository is above its row in `bench/parity-baseline.tsv`, or when `scip lint` finds an error of scip-tsrs that is not a known lint class. Thus a new difference also fails when its class is known. A change that adds differences on purpose (for example a tsrs upgrade, ADR-077 decision 4) updates the baseline from the end of `parity.md`, and the review reads the change.
-- The folder of each start keeps the indexes (`indexes/`, 2.6 GB with vscode), the outputs of `scip_diff` and `scip lint` (`parity/`) and `parity.md`. Remove old folders when you do not need them.
+- The script records the exit code of each `scip lint`. A lint that does not end normally (exit 0, or exit 1 with its messages) is a failed run.
+- Both indexers are deterministic. Three runs (folders `20261201-152413-9405a0852154`, `20261201-154430-5be42f873704` and `20261201-171923-7774079f2e73`, the last one after the change of CTX-1881 on `main`) gave the same occurrence tables and the same differences (`scip_diff --differences`). Only the two lint counts that depend on the random order of `scip lint` changed.
+- The script exits 1 when a run fails, when a difference has an open class, when the differences of a class and cause of a repository are not those of `bench/parity-baseline.tsv` (each row has the count and a digest of the differences), or when `scip lint` finds an error of scip-tsrs that is not a known lint class. Thus a new difference also fails when its class is known, and also when another difference of the same class goes away. A change of the differences on purpose (for example a tsrs upgrade, ADR-077 decision 4) copies the new rows from the end of `parity.md` to the baseline, and the review reads the change.
+- The folder of each start keeps the outputs of `scip_diff` and `scip lint` (`parity/`) and `parity.md`. After a report that passes, the script deletes the indexes (`indexes/`, 2.6 GB with vscode), unless you give `--keep-indexes`. The indexes of a failed report stay for the diagnosis. Remove old folders when you do not need them.
 - `factory check` runs `bench/run.sh --parity` as the host check `build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh` when the indexer, its pins, the harness or `packages/scip-diff` changes (`scripts/checks/projects.mjs`). That run writes to the default results folder, `~/.cache/scip-tsrs-bench`. It has `selectBy: "inputs"`, so PR CI never runs it. A run takes about 15 minutes.
 
 ## The repositories
@@ -72,18 +73,18 @@ Each row compares the occurrences by document, range and role (`scip_diff`). The
 
 | Repository | Indexer | global without information | local with a descriptor | local without a definition | relationship target in a later document | repeated relationship of a local | No target |
 | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| next.js | scip-tsrs | 0 | 13 | 145 | 134 | 0 | 0 |
-| next.js | scip-typescript | 68,224 | 13 | 145 | 284 | 0 | 30 |
-| preact | scip-tsrs | 0 | 2 | 114 | 381 | 152 | 0 |
-| preact | scip-typescript | 6,865 | 2 | 142 | 1,422 | 0 | 19 |
-| tanstack-query | scip-tsrs | 0 | 1 | 6,649 | 27 | 14 | 0 |
-| tanstack-query | scip-typescript | 52,344 | 1 | 6,738 | 85 | 0 | 3 |
-| typescript | scip-tsrs | 0 | 11 | 48 | 106 | 0 | 0 |
-| typescript | scip-typescript | 92,403 | 11 | 48 | 736 | 0 | 377 |
-| vscode | scip-tsrs | 0 | 413 | 57 | 44,177 | 145 | 0 |
-| vscode | scip-typescript | 1,028,885 | 413 | 71 | 30,727 | 129 | 118 |
-| webpack | scip-tsrs | 0 | 0 | 2,269 | 534 | 10 | 0 |
-| webpack | scip-typescript | 59,173 | 0 | 3,527 | 1,002 | 0 | 9 |
+| next.js | scip-tsrs | 0 | 13 | 145 | 138 | 0 | 0 |
+| next.js | scip-typescript | 68,224 | 13 | 145 | 291 | 0 | 30 |
+| preact | scip-tsrs | 0 | 2 | 114 | 451 | 90 | 0 |
+| preact | scip-typescript | 6,865 | 2 | 142 | 692 | 73 | 19 |
+| tanstack-query | scip-tsrs | 0 | 1 | 6,649 | 40 | 14 | 0 |
+| tanstack-query | scip-typescript | 52,344 | 1 | 6,738 | 125 | 0 | 3 |
+| typescript | scip-tsrs | 0 | 11 | 48 | 10 | 0 | 0 |
+| typescript | scip-typescript | 92,403 | 11 | 48 | 638 | 0 | 377 |
+| vscode | scip-tsrs | 0 | 413 | 57 | 45,707 | 252 | 0 |
+| vscode | scip-typescript | 1,028,885 | 413 | 71 | 26,532 | 209 | 118 |
+| webpack | scip-tsrs | 0 | 0 | 2,269 | 919 | 2 | 0 |
+| webpack | scip-typescript | 59,173 | 0 | 3,527 | 953 | 0 | 9 |
 
 The known lint classes:
 
@@ -159,8 +160,9 @@ The same declaration has another `typeLiteral<N>:`, `<name><N>:` or `local <N>` 
 
 TypeScript 7 binds CommonJS `require`, `exports`, prototype members, and members with a JSDoc type in JavaScript files differently from TypeScript 6.
 
-- a member access: 18,049
+- a member access: 16,913
 - a name that `require` binds: 12,818
+- a CommonJS export assignment: 1,136
 - the module string of `require`: 932
 - a prototype member: 65
 - a property of a destructuring: 2
@@ -217,23 +219,28 @@ The `NO_EARLIER_RELATIONSHIP_TARGET` messages of `scip lint` do not come from th
 
 ## The rules of the classes
 
-`bench/parity.py` gives each difference a class with rules. Each rule needs evidence in the symbols, the language of the document or the source text. The rules are in this order:
+`bench/parity.py` gives each difference a class with rules. Each rule needs evidence in the symbols, the language of the document or the source text. `bench/parity_test.py` tests the rules. The rules are in this order:
 
 1. A `.svelte` document, or a symbol of a `.svelte` file or of the `svelte` package: class 7.
 2. Two library symbols: class 1.
 3. Two locals with no definition in the document, or two symbols that are equal without the numbers of `typeLiteral<N>:` and `<name><N>:`: class 3.
 4. A reference of 0.6.2 to a local with no definition in the document: class 2.
-5. In a JavaScript document (`.js`, `.cjs`, `.mjs`, `.jsx`), class 4 when the source text shows a cause: a name that `const … = require(…)` binds in the document, the module string of `require(…)`, `exports` or `module`, a member on a line with `.prototype` (also `Object.defineProperty(X.prototype, …)`), a reference to a member (`x.name`), or a property of a destructuring. Other differences of a JavaScript document go to the next rules.
-6. A library symbol that only one index has, in a TypeScript document: class 1.
-7. A difference in `bench/parity-reviewed.tsv`: the class of that file. (The file has no entries now.)
-8. A definition that only one index has: an open class.
-9. A reference of scip-tsrs to a local with no definition in the document, where 0.6.2 has no symbol: class 5 (for example a named group of a regular expression, `match.groups.name`, which TypeScript 7 resolves to a declaration that the walk does not visit).
-10. Two symbols with the same name (the last descriptor, or the source text at the definition of a local), or a reference of one index whose name is the source text at the range: class 5.
-11. Else: an open class.
+5. A definition that only one index has: an open class, except a prototype member of a JavaScript document (class 4).
+6. A reference in a JavaScript document (`.js`, `.cjs`, `.mjs`, `.jsx`): class 4 when the source text shows a cause of decision 3:
+   - the module string of `require(…)`;
+   - `exports` or `module`, or the name of `module.exports.name = value`;
+   - a name that `const … = require("m")` binds in the document, where each symbol is for that name, is the file of `m`, is a declaration in the file of `m`, or (for 0.6.2) any symbol when scip-tsrs gives the local of the destructuring;
+   - for the other causes, each symbol must be for the name at the range: a prototype member (the name of `X.prototype.name`, or the name argument of `Object.defineProperty(X.prototype, …)`), a member access (`x.name`), or a property of a destructuring.
+
+   Other differences of a JavaScript document go to the next rules.
+7. A library symbol that only one index has, in a TypeScript document: class 1.
+8. A reference of scip-tsrs to a local with no definition in the document, where 0.6.2 has no symbol: class 5 (for example a named group of a regular expression, `match.groups.name`, which TypeScript 7 resolves to a declaration that the walk does not visit).
+9. Two symbols with the same name (the last descriptor, the class of a constructor, the property of an accessor, or the source text at the definition of a local), or a reference of one index whose name is the source text at the range: class 5.
+10. Else: an open class.
 
 These are the limits of the rules:
 
-- The rules of class 4 show the place of a JavaScript binding, not the answer of the checker. A bug of scip-tsrs at such a place is in class 4. The samples of webpack and preact show the causes of decision 3: `require` destructuring binds to the local in TypeScript 7 (`const { NodeType } = require("./data")`), TypeScript 7 resolves inherited `this` properties through `class X extends Base` with a `require` of `Base`, and members with a JSDoc type resolve to other declarations.
-- Rules 3 and 10 compare names, not declarations. A bug that selects another declaration of the same name is in class 3 or 5.
-- The baseline is the guard for these limits: a bug that adds differences raises a count above the baseline, also in a known class.
+- The rules of class 4 show the place and the name of a JavaScript binding, not the answer of the checker. The samples of webpack and preact show the causes of decision 3: `require` destructuring binds to the local in TypeScript 7 (`const { NodeType } = require("./data")`), TypeScript 7 resolves inherited `this` properties through `class X extends Base` with a `require` of `Base`, and members with a JSDoc type resolve to other declarations.
+- Rules 3 and 9 compare names, not declarations. A bug that selects another declaration of the same name is in class 3 or 5.
+- The baseline is the guard for these limits: a bug that changes the differences changes the digest of their class, also when the class is known.
 - The harness finds no class 6 (compiler options) in these repositories. scip-tsrs writes no warning of a removed option for any of them.

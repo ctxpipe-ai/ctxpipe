@@ -619,9 +619,10 @@ const definitions = () => [
   // compares the occurrences with scip_diff and runs `scip lint`. It needs
   // large checkouts, Node and Docker on the default Colima VM, so only a
   // host runs it (`selectBy` with `ownInputs`), never CI. It fails when an
-  // indexer fails, a difference has no known class, or `scip lint` finds an
-  // error of the scip-tsrs index that is not a known lint class. A host turn
-  // takes about 15 minutes.
+  // indexer fails, a difference has no known class, the differences are not
+  // those of bench/parity-baseline.tsv, or `scip lint` finds an error of the
+  // scip-tsrs index that is not a known lint class. A host turn takes about
+  // 15 minutes.
   {
     family: "build",
     lane: "scip-tsrs-parity",
@@ -635,7 +636,7 @@ const definitions = () => [
     selectBy: "inputs",
     prerequisites: ["cargo", "docker"],
     intent:
-      "Catches a scip-tsrs change that adds a difference from scip-typescript 0.6.2 with no known class, a scip lint error, or a failed index of a public repository. Run it when the indexer, its pins or the harness changes; never for other changes.",
+      "Catches a scip-tsrs change that adds a difference from scip-typescript 0.6.2 outside the baseline or with no known class, a scip lint error, or a failed index. Run it when the indexer, its pins or the harness changes; never for other changes.",
     commands: [["bash", "packages/scip-tsrs/bench/run.sh", "--parity"]],
   },
   // The Rust packages (ADR-077, decision 2): one check for each Cargo

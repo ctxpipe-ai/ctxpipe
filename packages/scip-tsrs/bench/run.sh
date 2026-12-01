@@ -20,7 +20,9 @@
 #                       packages/scip-diff and `scip lint` of the pinned scip on
 #                       the two indexes. The indexes, the diffs and the lint
 #                       outputs stay in the folder of the start, and parity.md
-#                       has the report of bench/parity.py.
+#                       has the report of bench/parity.py. After a report that
+#                       passes, the script deletes the indexes (2.6 GB).
+#   --keep-indexes      with --parity: keep the indexes also after a pass
 #
 # It needs bash, curl, git and docker. --parity also needs cargo (with the
 # toolchain of packages/scip-diff) and shasum. It uses the docker of DOCKER_HOST, else
@@ -35,6 +37,7 @@ indexers="scip-tsrs scip-typescript"
 limits="2g 4g 8g 32g:16000"
 runs=2
 parity=0
+keep_indexes=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --results) results=$2; shift 2 ;;
@@ -43,6 +46,7 @@ while [ $# -gt 0 ]; do
     --limits) limits=$2; shift 2 ;;
     --runs) runs=$2; shift 2 ;;
     --parity) parity=1; shift ;;
+    --keep-indexes) keep_indexes=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -199,7 +203,10 @@ while IFS=$'\t' read -r name repo sha args; do
   for indexer in scip-tsrs scip-typescript; do
     index="$out/indexes/$name.$indexer.scip"
     [ -f "$index" ] || continue
-    "$results/bin/scip" lint "$index" > "$out/parity/$name.$indexer.lint.txt" 2>&1 || true
+    # Exit 1 is a lint with problems; parity.py reads the exit code.
+    status=0
+    "$results/bin/scip" lint "$index" > "$out/parity/$name.$indexer.lint.txt" 2>&1 || status=$?
+    echo "$status" > "$out/parity/$name.$indexer.lint.exit"
   done
   if [ -f "$out/indexes/$name.scip-typescript.scip" ] && [ -f "$out/indexes/$name.scip-tsrs.scip" ]; then
     "$scip_diff" "$out/indexes/$name.scip-typescript.scip" "$out/indexes/$name.scip-tsrs.scip" \
@@ -208,15 +215,19 @@ while IFS=$'\t' read -r name repo sha args; do
   fi
 done < <(selected_repos)
 # The tests of the rules of parity.py, then the report. parity.py exits 1
-# when a run failed, a difference has no known class, a count is above the
-# baseline, or scip lint finds an error of scip-tsrs that is not a known lint
-# class.
+# when a run failed, a difference has no known class, the differences of a
+# class are not those of the baseline, or scip lint finds an error of
+# scip-tsrs that is not a known lint class.
 docker run --rm --network none -v "$here:/bench:ro" "$image" \
   python3 -B /bench/parity_test.py
 status=0
 docker run --rm --network none -v "$out:/results" -v "$results/checkouts:/checkouts:ro" \
   -v "$here:/bench:ro" "$image" python3 -B /bench/parity.py /results /checkouts \
-  /bench/parity-baseline.tsv /bench/parity-reviewed.tsv > "$out/parity.md" || status=$?
-sed -n '/^## Result/,$p' "$out/parity.md"
+  /bench/parity-baseline.tsv > "$out/parity.md" || status=$?
+sed -n '/^## Result/,/^The counts/p' "$out/parity.md"
 echo "The parity report is in $out/parity.md"
+# The indexes of a failed report stay for the diagnosis.
+if [ "$status" = 0 ] && [ "$keep_indexes" = 0 ]; then
+  rm -rf "${out:?}/indexes"
+fi
 exit "$status"

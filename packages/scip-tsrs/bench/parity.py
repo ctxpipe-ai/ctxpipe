@@ -1,6 +1,6 @@
 """Writes the parity report of PARITY.md from the files of `run.sh --parity`.
 
-Usage: parity.py <folder of the start> <checkouts folder> <baseline.tsv> <reviewed.tsv>
+Usage: parity.py <folder of the start> <checkouts folder> <baseline.tsv>
 (Markdown on stdout)
 
 The folder of the start has:
@@ -16,21 +16,23 @@ the examples.
 Each different, missing or extra occurrence gets a class: a known difference
 of ADR-077, decision 3, with its cause, or an open class (`open: ...`), which
 is a bug until a cause is known. The rules of `classify` give the class from
-evidence in the source text and the symbols. reviewed.tsv gives the class of
-single occurrences that a person read and that no rule matches. A different
-occurrence counts once (one symbol of each index at the same key).
+evidence in the source text and the symbols. A different occurrence counts
+once (one symbol of each index at the same key).
 
-baseline.tsv has the count of each repository, class and cause of the last
-reviewed report. A count above the baseline fails, so that a new difference of
-a known class also shows. A count below the baseline is a note.
+baseline.tsv has the count and the digest of the differences of each
+repository, class and cause of the last reviewed report. Other differences
+than those of the baseline fail, also in a known class and with the same
+count, so that a new difference shows.
 
 It exits 1 when a run of an indexer failed, when a difference has an open
-class, when a count is above the baseline, or when `scip lint` reports an
-error on the scip-tsrs index that is not a known lint class.
+class, when the differences of a class and cause are not those of the
+baseline, or when `scip lint` reports an error on the scip-tsrs index that is
+not a known lint class.
 """
 
 import functools
 import glob
+import hashlib
 import json
 import mmap
 import os
@@ -173,7 +175,17 @@ def name_of(symbol, source):
     if not tokens:
         return None
     name = tokens[-1].strip("`")
+    if name == "<constructor>" and len(tokens) > 1:
+        # `C#<constructor>().` is the constructor of class `C` (`new C()`).
+        name = tokens[-2].strip("`")
+    name = name.removeprefix("<get>").removeprefix("<set>")
     return re.sub(r"\d+$", "", name) if descriptors.endswith(":") else name
+
+
+def is_module_symbol(symbol, module):
+    """The symbol of the file `module` (`` `a.js`/ ``), which `require` of
+    that module gives."""
+    return shape(symbol) == "global" and symbol.endswith(f"`{module}`/")
 
 
 def is_svelte(symbol):
@@ -183,16 +195,20 @@ def is_svelte(symbol):
 
 
 def require_names(text):
-    """The names that `const x = require(...)` or `const { a, b: c } =
-    require(...)` binds in a source text."""
-    names = set()
-    for match in re.finditer(r"(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(", text):
-        for part in match.group(1).split(","):
+    """The names that `const x = require("m")` or `const { a, b: c } =
+    require("m")` binds in a source text, with the file name of each module
+    (`m.js`)."""
+    names = {}
+    pattern = r"""(?:const|let|var)\s*(\{[^}]*\}|[\w$]+)\s*=\s*require\s*\(\s*["'`]([^"'`]+)["'`]"""
+    for match in re.finditer(pattern, text):
+        module = match.group(2).rstrip("/").rsplit("/", 1)[-1]
+        module = module if module.endswith((".js", ".cjs", ".mjs", ".json")) else module + ".js"
+        binding = match.group(1)
+        parts = binding.strip("{}").split(",") if binding.startswith("{") else [binding]
+        for part in parts:
             part = part.strip().lstrip(".")
             if part:
-                names.add(part.split(":")[-1].split("=")[0].strip())
-    for match in re.finditer(r"(?:const|let|var)\s+([\w$]+)\s*=\s*require\s*\(", text):
-        names.add(match.group(1))
+                names[part.split(":")[-1].split("=")[0].strip()] = module
     return names
 
 
@@ -219,33 +235,62 @@ class Source:
 
 def javascript_cause(item, source):
     """The cause of class 4 for a difference in a JavaScript document, or
-    None when no rule shows one."""
+    None when no rule shows one. For a prototype member, a member access and
+    a property of a destructuring, each symbol of the two indexes must be for
+    the name at the range, or be no symbol or a local with no definition. The
+    other causes state their own evidence."""
     text = source.range_text(item["range"])
     line = source.line(item["range"][0])
     first = item["range"][1]
-    if text in source.require_names:
-        return "a name that `require` binds"
+    name = text.strip("'\"`")
+    symbols = [s for s in (item["typescript"], item["tsrs"]) if s is not None]
     if text[:1] in "'\"`" and "require(" in line:
+        # The symbol of a module is its file, not the module string.
         return "the module string of `require`"
     if text in ("exports", "module"):
+        # The symbol is the module or the value of an export.
         return "CommonJS `exports` or `module`"
-    # `X.prototype.name = ...` or `Object.defineProperty(X.prototype, "name",
-    # ...)`, also with the arguments on lines of their own.
-    if ".prototype" in line or ".prototype," in source.line(item["range"][0] - 1):
+    module = source.require_names.get(text)
+    # TypeScript 7 binds the local of the `require` destructuring. Then the
+    # symbol of 0.6.2 can be a declaration of any module that the required
+    # module exports (`require("./syntax").parser`).
+    binds_local = shape(item["tsrs"]) == "local" and name_of(item["tsrs"], source) == name
+    if module and all(
+        # The name, the module, or (in 0.6.2) a declaration in the file of
+        # the module, for example `module.exports = getter`.
+        name_of(s, source) in (None, name) or is_module_symbol(s, module) or f"`{module}`/" in s or binds_local
+        for s in symbols
+    ):
+        return "a name that `require` binds"
+    if line[:first].endswith("exports."):
+        # The name of `module.exports.name = value`: 0.6.2 gives the value,
+        # TypeScript 7 the property that the assignment declares.
+        return "a CommonJS export assignment"
+    if any(name_of(s, source) not in (None, name) for s in symbols):
+        return None
+    # The occurrence is the member: `X.prototype.name = ...`, or the name
+    # argument of `Object.defineProperty(X.prototype, "name", ...)`, also with
+    # the arguments on lines of their own.
+    before = line[:first].rstrip()
+    previous = source.line(item["range"][0] - 1).rstrip()
+    if (
+        line[:first].endswith(".prototype.")
+        or before.endswith(".prototype,")
+        or (not before and previous.endswith(".prototype,"))
+    ):
         return "a prototype member"
-    if item["role"] == 0 and first > 0 and line[first - 1] == ".":
+    if first > 0 and line[first - 1] == ".":
         return "a member access"
-    if item["role"] == 0 and re.search(r"\{[^{}]*\b" + re.escape(text) + r"\b[^{}]*\}\s*=", line):
+    if re.search(r"\{[^{}]*\b" + re.escape(text) + r"\b[^{}]*\}\s*=", line):
         return "a property of a destructuring"
     return None
 
 
-def classify(item, source, reviewed):
+def classify(item, source):
     """The class and the cause of one difference. `item` has the path, the
     range, the role, the symbol of scip-typescript (`typescript`) and the
     symbol of scip-tsrs (`tsrs`); None is no symbol. `source` is the source
-    text of the document, and `reviewed` maps a (path, range, role) key to a
-    reviewed class and cause."""
+    text of the document."""
     path, ts, tsrs = item["path"], item["typescript"], item["tsrs"]
     ts_shape, tsrs_shape = shape(ts), shape(tsrs)
     text = source.range_text(item["range"])
@@ -261,18 +306,18 @@ def classify(item, source, reviewed):
         return "3", "another `typeLiteral<N>:` or `<name><N>:` number"
     if ts_shape == "dangling" and item["role"] == 0:
         return "2", "a reference to a local of another file"
+    if item["role"] == 1 and (ts is None or tsrs is None):
+        # A definition that only one index has. Only the prototype members
+        # of JavaScript (decision 3) are known.
+        if is_javascript(path) and javascript_cause(item, source) == "a prototype member":
+            return "4", "a prototype member"
+        return f"open: {ts_shape} -> {tsrs_shape}", ""
     if is_javascript(path):
         cause = javascript_cause(item, source)
         if cause:
             return "4", cause
     if {ts_shape, tsrs_shape} == {"library", "none"} and not is_javascript(path):
         return "1", "a library declaration that only one library has"
-    key = (path, tuple(item["range"]), item["role"])
-    if key in reviewed:
-        return reviewed[key]
-    # A definition that only one index has is not a checker answer.
-    if item["role"] == 1 and (ts is None or tsrs is None):
-        return f"open: {ts_shape} -> {tsrs_shape}", ""
     if ts_shape == "none" and tsrs_shape == "dangling":
         # For example a named group of a regular expression
         # (`match.groups.name`).
@@ -331,25 +376,23 @@ def read_tsv(path):
         return [line.rstrip("\n").split("\t") for line in file if line.strip() and not line.startswith("#")]
 
 
-def read_reviewed(path):
-    """repo -> {(path, range, role): (class, cause)}."""
-    reviewed = defaultdict(dict)
-    for repo, doc, range_, role, cls, cause in read_tsv(path):
-        reviewed[repo][(doc, tuple(json.loads(range_)), int(role))] = (cls, cause)
-    return reviewed
+def digest(entries):
+    """A short digest of the differences of one class and cause."""
+    lines = sorted(json.dumps([e["path"], e["range"], e["role"], e["typescript"], e["tsrs"]]) for e in entries)
+    return hashlib.sha256("\n".join(lines).encode()).hexdigest()[:12]
 
 
-def above_baseline(counts, baseline):
-    """The (repo, class, cause, count, baseline count) rows where a count is
-    above the baseline, and the rows where it is below."""
-    above, below = [], []
-    for key in sorted(set(counts) | set(baseline)):
-        count, base = counts.get(key, 0), baseline.get(key, 0)
-        if count > base:
-            above.append((*key, count, base))
-        elif count < base:
-            below.append((*key, count, base))
-    return above, below
+def baseline_changes(current, baseline):
+    """The (repo, class, cause, count, baseline count) rows where the
+    differences are not those of the baseline. `current` and `baseline` map
+    (repo, class, cause) to (count, digest)."""
+    changes = []
+    for key in sorted(set(current) | set(baseline)):
+        count, mark = current.get(key, (0, ""))
+        base, base_mark = baseline.get(key, (0, ""))
+        if (count, mark) != (base, base_mark) and (count or base):
+            changes.append((*key, count, base))
+    return changes
 
 
 def unknown_lint(kinds, reference_kinds, unresolved):
@@ -411,6 +454,17 @@ def parse_lint(path):
     return [line for line in lines if line]
 
 
+def lint_completed(exit_path, messages):
+    """True when `scip lint` ended normally: exit 0, or exit 1 with the
+    messages of the problems that it found."""
+    try:
+        with open(exit_path, encoding="utf-8") as file:
+            status = int(file.read().strip())
+    except (OSError, ValueError):
+        return False
+    return status == 0 or (status == 1 and bool(messages))
+
+
 def relationship_targets(messages):
     found = (re.search(r"has a relationship to '(.*)' \(#2\)", line) for line in messages)
     return {match.group(1) for match in found if match}
@@ -440,7 +494,7 @@ def short(symbol):
     return code(symbol.removeprefix("scip-typescript npm "))
 
 
-def main(start, checkouts, baseline_path, reviewed_path):
+def main(start, checkouts, baseline_path):
     metas = {}
     for meta_path in glob.glob(os.path.join(start, "runs", "*.meta.json")):
         base = meta_path[: -len(".meta.json")]
@@ -451,8 +505,7 @@ def main(start, checkouts, baseline_path, reviewed_path):
     for (name, indexer), run in sorted(metas.items()):
         if (name, run["github"], run["commit"], run["args"]) not in repos:
             repos.append((name, run["github"], run["commit"], run["args"]))
-    reviewed = read_reviewed(reviewed_path)
-    baseline = {(repo, cls, cause): int(count) for repo, cls, cause, count in read_tsv(baseline_path)}
+    baseline = {(repo, cls, cause): (int(count), mark) for repo, cls, cause, count, mark in read_tsv(baseline_path)}
 
     failed = []
     out = []
@@ -469,7 +522,7 @@ def main(start, checkouts, baseline_path, reviewed_path):
     lint_unknown = Counter()
     classes = defaultdict(Counter)
     causes = defaultdict(Counter)
-    counts_by_cause = Counter()
+    entries_by_cause = defaultdict(list)
     examples = defaultdict(list)
     for name, repo, sha, args in repos:
         for indexer in ("scip-typescript", "scip-tsrs"):
@@ -501,10 +554,10 @@ def main(start, checkouts, baseline_path, reviewed_path):
             source = sources.get(item["path"])
             if source is None:
                 source = sources[item["path"]] = Source(source_lines(checkouts, name, sha, item["path"]))
-            cls, cause = classify(item, source, reviewed[name])
+            cls, cause = classify(item, source)
             classes[cls][name] += item["count"]
             causes[cls][cause] += item["count"]
-            counts_by_cause[(name, cls, cause)] += item["count"]
+            entries_by_cause[(name, cls, cause)].append(item)
             # Up to 3 examples of a class (15 of an open class): first one of
             # each cause, then one of each repository.
             shown = examples[cls]
@@ -517,6 +570,9 @@ def main(start, checkouts, baseline_path, reviewed_path):
         for indexer in ("scip-tsrs", "scip-typescript"):
             messages = parse_lint(os.path.join(start, "parity", f"{name}.{indexer}.lint.txt"))
             if messages is None:
+                continue
+            if not lint_completed(os.path.join(start, "parity", f"{name}.{indexer}.lint.exit"), messages):
+                failed.append(f"{name} scip lint of {indexer}")
                 continue
             kinds = Counter(lint_kind(m) for m in messages)
             unresolved = 0
@@ -580,22 +636,20 @@ def main(start, checkouts, baseline_path, reviewed_path):
             out.append(f"  - scip-tsrs: {short(item['tsrs'])}")
 
     open_count = sum(sum(c.values()) for cls, c in classes.items() if cls.startswith("open"))
-    known = {key: count for key, count in counts_by_cause.items() if not key[1].startswith("open")}
-    above, below = above_baseline(known, {k: v for k, v in baseline.items() if k[0] in names})
+    known = {
+        key: (sum(e["count"] for e in entries), digest(entries))
+        for key, entries in entries_by_cause.items()
+        if not key[1].startswith("open")
+    }
+    changes = baseline_changes(known, {k: v for k, v in baseline.items() if k[0] in names})
     out.append("\n## Result\n")
     out.append(f"- Failed runs: {', '.join(failed) if failed else 'none'}.")
     out.append(f"- Differences with an open class: {open_count:,}.")
     out.append(
-        "- Counts above the baseline (`bench/parity-baseline.tsv`): "
-        + ("; ".join(f"{r} class {c}, {cause}: {n:,} (baseline {b:,})" for r, c, cause, n, b in above) or "none")
+        "- Differences that are not those of the baseline (`bench/parity-baseline.tsv`): "
+        + ("; ".join(f"{r} class {c}, {cause}: {n:,} (baseline {b:,})" for r, c, cause, n, b in changes) or "none")
         + "."
     )
-    if below:
-        out.append(
-            "- Counts below the baseline (update the baseline): "
-            + "; ".join(f"{r} class {c}, {cause}: {n:,} (baseline {b:,})" for r, c, cause, n, b in below)
-            + "."
-        )
     out.append(
         "- scip lint errors of scip-tsrs that are not a known lint class: "
         + (", ".join(f"{k} {v:,}" for k, v in lint_unknown.items()) if lint_unknown else "none")
@@ -603,12 +657,12 @@ def main(start, checkouts, baseline_path, reviewed_path):
     )
     out.append("\nThe counts of this run, as rows of `bench/parity-baseline.tsv`:\n")
     out.append("```tsv")
-    for (repo, cls, cause), count in sorted(known.items()):
-        out.append(f"{repo}\t{cls}\t{cause}\t{count}")
+    for (repo, cls, cause), (count, mark) in sorted(known.items()):
+        out.append(f"{repo}\t{cls}\t{cause}\t{count}\t{mark}")
     out.append("```")
     print("\n".join(out))
-    return 1 if failed or open_count or above or lint_unknown else 0
+    return 1 if failed or open_count or changes or lint_unknown else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main(*sys.argv[1:5]))
+    sys.exit(main(*sys.argv[1:4]))
