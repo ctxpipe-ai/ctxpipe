@@ -2,15 +2,16 @@
 //! `zoekt-index` run or an `ast-grep` request) in a sandbox (ADR-079).
 //!
 //! ```text
-//! checkout-sandbox run -- <command> [args...]   grants on fd 3
+//! checkout-sandbox run -- <command> [args...]   grants on fd 3, status pipe on fd 4
 //! checkout-sandbox reap <job uid>
 //! checkout-sandbox self-test --uid <job uid>
 //! ```
 //!
-//! Exit codes: the exit code of the job (128 + the signal when a signal
-//! ended it); 125 when the sandbox cannot start, and then the job did not
-//! run; 124 when the reaper could not end the processes of the job uid
-//! within its time limit.
+//! `run` writes its result as one line on the status pipe: `exit <code>`,
+//! `unavailable: <reason>` (the job did not run) or `reaper: <reason>`
+//! (processes of the job uid can be left). The job can set any exit code,
+//! so only that line is the result of the wrapper. For a person, the
+//! wrapper also exits with 125 (`unavailable`) or 124 (`reaper`).
 
 // Off Linux, the binary only reports that the sandbox is unavailable; the
 // filter and the grants are still built for their tests.
@@ -24,7 +25,8 @@ mod linux;
 pub const EXIT_UNAVAILABLE: i32 = 125;
 pub const EXIT_REAPER_TIMEOUT: i32 = 124;
 
-const USAGE: &str = "usage: checkout-sandbox run -- <command> [args...] (grants on fd 3)
+const USAGE: &str =
+    "usage: checkout-sandbox run -- <command> [args...] (grants on fd 3, status pipe on fd 4)
        checkout-sandbox reap <job uid>
        checkout-sandbox self-test --uid <job uid>";
 

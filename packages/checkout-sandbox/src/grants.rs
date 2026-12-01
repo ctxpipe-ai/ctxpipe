@@ -9,6 +9,7 @@
 //! read /data/repos/<org>/<repo>/checkouts/default
 //! write /data/indexer-cache/<org>/<repo>/cache
 //! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
+//! env PATH=/usr/local/bin:/usr/bin:/bin
 //! ```
 //!
 //! - `uid`: the job uid, also the job gid. It is required, never root, and
@@ -17,6 +18,8 @@
 //! - `write`: read, write, make and remove below this path, but no FIFO,
 //!   device or UNIX socket file.
 //! - `sockets`: a `write` path where the job may also make UNIX socket files.
+//! - `env`: a `NAME=value` variable of the job. The job gets only these
+//!   variables, never the env of the broker.
 
 use std::path::PathBuf;
 
@@ -31,6 +34,7 @@ pub struct Grants {
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
     pub sockets: Vec<PathBuf>,
+    pub env: Vec<(String, String)>,
 }
 
 /// The reaper uid of a job uid. A job uid is never root, and it is below
@@ -49,7 +53,8 @@ pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
 
 pub fn parse(text: &str) -> Result<Grants, String> {
     let mut uid = None;
-    let (mut read, mut write, mut sockets) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut read, mut write, mut sockets, mut env) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (index, line) in text.lines().enumerate() {
         if line.is_empty() {
             continue;
@@ -59,10 +64,14 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             .split_once(' ')
             .ok_or_else(|| format!("{}: no value", at()))?;
         match key {
-            "uid" => uid = Some(number(value).map_err(|e| format!("{}: {e}", at()))?),
+            "uid" => {
+                let number = value.parse::<u32>();
+                uid = Some(number.map_err(|_| format!("{}: {value:?} is not a number", at()))?);
+            }
             "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "sockets" => sockets.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
+            "env" => env.push(variable(value).map_err(|e| format!("{}: {e}", at()))?),
             _ => return Err(format!("{}: unknown grant {key:?}", at())),
         }
     }
@@ -73,13 +82,23 @@ pub fn parse(text: &str) -> Result<Grants, String> {
         read,
         write,
         sockets,
+        env,
     })
 }
 
-fn number(value: &str) -> Result<u32, String> {
-    value
-        .parse::<u32>()
-        .map_err(|_| format!("{value:?} is not a number"))
+fn variable(value: &str) -> Result<(String, String), String> {
+    let (name, value) = value.split_once('=').ok_or("an env grant is NAME=value")?;
+    let mut chars = name.chars();
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !first || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("{name:?} is not a variable name"));
+    }
+    if value.contains('\0') {
+        return Err(format!("the value of {name} holds a NUL byte"));
+    }
+    Ok((name.to_owned(), value.to_owned()))
 }
 
 fn path(value: &str) -> Result<PathBuf, String> {
@@ -99,7 +118,7 @@ mod tests {
     #[test]
     fn parses_a_full_grant_set() {
         let grants = parse(
-            "uid 60001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\n",
+            "uid 60001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
         )
         .unwrap();
         assert_eq!(
@@ -109,6 +128,10 @@ mod tests {
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
                 sockets: vec!["/data/a/job/tmp".into()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("EMPTY".into(), String::new()),
+                ],
             }
         );
     }
@@ -127,6 +150,26 @@ mod tests {
         assert!(parse("uid 1\nread a/b\n").unwrap_err().contains("absolute"));
         assert!(parse("uid 1\nwrite /a/../b\n").unwrap_err().contains(".."));
         assert!(parse("uid 1\nexec /a\n").unwrap_err().contains("unknown"));
+    }
+
+    #[test]
+    fn refuses_an_env_grant_with_no_name_or_a_bad_name() {
+        assert!(
+            parse("uid 1\nenv PATH\n")
+                .unwrap_err()
+                .contains("NAME=value")
+        );
+        assert!(
+            parse("uid 1\nenv =x\n")
+                .unwrap_err()
+                .contains("not a variable name")
+        );
+        assert!(
+            parse("uid 1\nenv A-B=x\n")
+                .unwrap_err()
+                .contains("not a variable name")
+        );
+        assert!(parse("uid 1\nenv A=x\0y\n").unwrap_err().contains("NUL"));
     }
 
     #[test]

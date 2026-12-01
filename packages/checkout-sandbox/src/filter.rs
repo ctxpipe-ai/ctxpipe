@@ -74,9 +74,10 @@ enum Rule {
     /// namespace flag.
     NoNamespaceFlags,
     /// Refuse the call with EPERM when its flags argument (the index) has
-    /// O_TRUNC with the access mode 3. Such an open truncates a file with no
-    /// read or write right, so Landlock below ABI 3 does not check it.
-    NoTruncWithoutAccess(u32),
+    /// O_TRUNC with an access mode other than O_WRONLY or O_RDWR. Landlock
+    /// below ABI 3 checks only the access mode, so such an open could empty a
+    /// file with only the read right (O_RDONLY) or no right (access mode 3).
+    NoTruncWithoutWrite(u32),
 }
 
 /// The refused system calls, with their numbers on x86_64 and aarch64 (None:
@@ -125,8 +126,8 @@ const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
     ("mq_open", Some(240), Some(180), Rule::Always(EPERM)),
     ("mq_unlink", Some(241), Some(181), Rule::Always(EPERM)),
     ("truncate", Some(76), Some(45), Rule::Always(EPERM)),
-    ("open", Some(2), None, Rule::NoTruncWithoutAccess(1)),
-    ("openat", Some(257), Some(56), Rule::NoTruncWithoutAccess(2)),
+    ("open", Some(2), None, Rule::NoTruncWithoutWrite(1)),
+    ("openat", Some(257), Some(56), Rule::NoTruncWithoutWrite(2)),
     // ENOSYS: the flags of openat2 are in memory, which the filter cannot
     // read. The C library opens files with openat.
     ("openat2", Some(437), Some(437), Rule::Always(ENOSYS)),
@@ -209,11 +210,12 @@ pub fn program(arch: Arch) -> Vec<Instruction> {
                 stmt(RET_K, RET_ALLOW),
                 stmt(RET_K, RET_ERRNO | EPERM),
             ],
-            Rule::NoTruncWithoutAccess(index) => vec![
+            Rule::NoTruncWithoutWrite(index) => vec![
                 stmt(LD_W_ABS, arg_low(index)),
                 // O_TRUNC (0o1000) and O_ACCMODE (3), on x86_64 and aarch64.
                 stmt(ALU_AND_K, 0o1003),
-                jump(JMP_JEQ_K, 0o1003, 0, 1),
+                jump(JMP_JEQ_K, 0o1003, 1, 0),
+                jump(JMP_JEQ_K, 0o1000 /* O_RDONLY */, 0, 1),
                 stmt(RET_K, RET_ERRNO | EPERM),
                 stmt(RET_K, RET_ALLOW),
             ],
@@ -327,12 +329,14 @@ mod tests {
     }
 
     #[test]
-    fn an_open_that_truncates_with_access_mode_3_is_refused() {
+    fn an_open_that_truncates_without_a_write_access_mode_is_refused() {
         const O_TRUNC: u64 = 0o1000;
         for (arch, audit, openat) in [(Arch::X86_64, X86_64, 257), (Arch::Aarch64, AARCH64, 56)] {
             let p = program(arch);
             let at = |flags| eval_args(&p, audit, openat, [0, 0, flags]);
             assert_eq!(at(3 | O_TRUNC), RET_ERRNO | EPERM);
+            assert_eq!(at(O_TRUNC), RET_ERRNO | EPERM); // O_RDONLY
+            assert_eq!(at(O_TRUNC | 0o100), RET_ERRNO | EPERM); // O_RDONLY | O_CREAT
             assert_eq!(at(1 | O_TRUNC), RET_ALLOW); // O_WRONLY: Landlock checks it
             assert_eq!(at(2 | O_TRUNC | 0o100), RET_ALLOW); // O_RDWR | O_CREAT
             assert_eq!(at(3), RET_ALLOW); // access mode 3 without O_TRUNC

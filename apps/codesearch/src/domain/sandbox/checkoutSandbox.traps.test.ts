@@ -24,7 +24,13 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 const binary = "/usr/local/bin/checkout-sandbox"
 const secret = "secret-of-another-scope"
 
-type Result = { code: number | null; stdout: string; stderr: string }
+type Result = {
+  code: number | null
+  stdout: string
+  stderr: string
+  // The result line of the wrapper on the status pipe (fd 4).
+  status: string
+}
 
 let base = ""
 let checkout = ""
@@ -46,6 +52,9 @@ beforeAll(async () => {
   // job: the file modes do not.
   await chmod(sibling, 0o777)
   await writeFile(join(checkout, "own.txt"), "own")
+  // A file of the checkout that the file modes let each user write.
+  await writeFile(join(checkout, "open.txt"), "open")
+  await chmod(join(checkout, "open.txt"), 0o666)
   await writeFile(join(sibling, "secret.txt"), secret)
   await chmod(join(sibling, "secret.txt"), 0o666)
   await symlink(join(sibling, "secret.txt"), join(checkout, "link.txt"))
@@ -65,10 +74,13 @@ async function nextJob() {
 }
 
 function grants(jobUid: number, folder: string) {
-  return `uid ${jobUid}\nread ${checkout}\nwrite ${folder}\n`
+  return `uid ${jobUid}\nread ${checkout}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
 }
 
-/** Runs `checkout-sandbox run`, with the grants on fd 3 as the broker gives them. */
+/**
+ * Runs `checkout-sandbox run` as the broker does: the grants on fd 3, the
+ * status pipe on fd 4, and a service secret in the env of the wrapper.
+ */
 function run(
   grantText: string,
   command: string[],
@@ -85,21 +97,29 @@ function run(
       "pipe",
       "pipe",
       "pipe",
+      "pipe",
     ]
     if (options.extraFd !== undefined) stdio.push(options.extraFd)
     const args = ["run", "--", ...command]
+    const spawnOptions = {
+      cwd: checkout,
+      stdio,
+      env: { ...process.env, DATABASE_URL: secret },
+    }
     const child = options.launcher
-      ? spawn(options.launcher, [binary, ...args], { cwd: checkout, stdio })
-      : spawn(binary, args, { cwd: checkout, stdio })
+      ? spawn(options.launcher, [binary, ...args], spawnOptions)
+      : spawn(binary, args, spawnOptions)
     let stdout = ""
     let stderr = ""
+    let status = ""
     child.stdout?.on("data", (data) => (stdout += data))
     child.stderr?.on("data", (data) => (stderr += data))
+    child.stdio[4]?.on("data", (data) => (status += data))
     const grantPipe = child.stdio[3] as NodeJS.WritableStream
     grantPipe.end(grantText)
     if (child.pid) options.onStart?.(child.pid)
     child.on("error", reject)
-    child.on("close", (code) => resolve({ code, stdout, stderr }))
+    child.on("close", (code) => resolve({ code, stdout, stderr, status }))
   })
 }
 
@@ -163,7 +183,30 @@ describe("checkout-sandbox", () => {
     expect(result).toMatchObject({
       code: 0,
       stdout: `own\n${jobUid}\n${jobUid}\nout\n`,
+      status: "exit 0\n",
     })
+  })
+
+  it("gives the job only the env of its grants, not the env of the broker", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(`${grants(jobUid, folder)}env ONLY=1\n`, [
+      "cat",
+      "/proc/self/environ",
+    ])
+    expect(result.stdout.split("\0").filter(Boolean)).toEqual([
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "ONLY=1",
+    ])
+  })
+
+  it("reports its own result on the status pipe, which the job cannot fake", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      "echo 'checkout sandbox reaper: processes of uid 1 are left' >&2; exit 124",
+    ])
+    expect(result).toMatchObject({ code: 124, status: "exit 124\n" })
   })
 
   it("reads nothing out of the checkout through a symlink or ..", async () => {
@@ -188,6 +231,26 @@ describe("checkout-sandbox", () => {
     expect(result.stderr.match(/Permission denied/g)).toHaveLength(3)
     expect(await readdir(sibling)).toEqual(["secret.txt"])
     expect(await readFile(join(checkout, "own.txt"), "utf8")).toBe("own")
+  })
+
+  it("empties no file that it may only read, also where the file modes allow a write", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os
+for name, flags in [("read", os.O_RDONLY | os.O_TRUNC), ("write", os.O_WRONLY | os.O_TRUNC), ("mode 3", 3 | os.O_TRUNC)]:
+    try:
+        os.close(os.open("open.txt", flags))
+        print(name, "opened")
+    except OSError as error:
+        print(name, "refused", error.errno)
+`),
+    )
+    expect(result.stdout).toBe(
+      "read refused 1\nwrite refused 13\nmode 3 refused 1\n",
+    )
+    expect(await readFile(join(checkout, "open.txt"), "utf8")).toBe("open")
   })
 
   it("opens only unix sockets", async () => {
@@ -216,7 +279,7 @@ for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-
       grants(jobUid, folder),
       python(`
 import os
-for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("fd 4", lambda: os.read(4, 100))]:
+for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("status pipe", lambda: os.fstat(4)), ("fd 5", lambda: os.read(5, 100))]:
     try:
         action()
         print(name, "works")
@@ -226,7 +289,7 @@ for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ",
       { extraFd: extra },
     )
     expect(result.stdout).toBe(
-      "signal refused\nenviron refused\nfd 4 refused\n",
+      "signal refused\nenviron refused\nstatus pipe refused\nfd 5 refused\n",
     )
   })
 
@@ -300,7 +363,11 @@ time.sleep(0.5)
 print("leaving")
 `),
     )
-    expect(result).toMatchObject({ code: 0, stdout: "leaving\n" })
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: "leaving\n",
+      status: "exit 0\n",
+    })
     expect(await processesOf(jobUid)).toEqual([])
     expect(alive(canary.pid as number)).toBe(true)
     canary.kill()
@@ -342,7 +409,7 @@ print("leaving")
           void untilProcessOf(jobUid).then(() => process.kill(pid, "SIGTERM")),
       },
     )
-    expect(result.code).toBe(143)
+    expect(result).toMatchObject({ code: 143, status: "exit 143\n" })
     expect(await processesOf(jobUid)).toEqual([])
   })
 
@@ -353,14 +420,17 @@ print("leaving")
       "-c",
       `touch ${folder}/ran`,
     ])
-    expect(result.code).toBe(125)
+    expect(result).toMatchObject({
+      code: 125,
+      status: "unavailable: the grants have no uid\n",
+    })
     expect(result.stderr).toContain(
       "checkout sandbox unavailable: the grants have no uid",
     )
     expect(await readdir(folder)).toEqual([])
   })
 
-  it("fails closed with exit 125 when the kernel has no Landlock", async () => {
+  it("fails closed when the kernel has no Landlock", async () => {
     // A helper that makes landlock_create_ruleset (444 on x86_64 and arm64)
     // fail with ENOSYS, as on a kernel without Landlock, and then runs the
     // wrapper.
@@ -395,6 +465,7 @@ int main(int argc, char **argv) {
       { launcher: helper },
     )
     expect(result.code).toBe(125)
+    expect(result.status).toMatch(/^unavailable: Landlock ABI 0 on kernel /)
     expect(result.stderr).toMatch(
       /checkout sandbox unavailable: Landlock ABI 0 on kernel .*; codesearch needs Landlock ABI 2/,
     )

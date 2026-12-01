@@ -1,5 +1,10 @@
 //! `checkout-sandbox run`: reads the grants, starts the job child in the
-//! sandbox, waits for it, and runs the reaper (ADR-079, decision 2).
+//! sandbox, waits for it, runs the reaper, and writes its result on the
+//! status pipe (ADR-079, decision 2).
+//!
+//! The job keeps stderr and sets its own exit code, so a job can print any
+//! line and exit with 124 or 125. Thus the broker reads the result only from
+//! the status pipe (fd 4), which the job does not get.
 
 use std::ffi::CString;
 use std::io::Read;
@@ -10,28 +15,69 @@ use super::{check, confine, reap, unavailable};
 use crate::grants::{self, Grants};
 use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
+/// The file descriptor of the status pipe.
+const STATUS_FD: libc::c_int = 4;
+
 /// The time limit of the reaper after a job.
 pub const REAP_LIMIT: Duration = Duration::from_secs(10);
 
 pub fn main(command: &[String]) -> i32 {
+    // The status pipe stays open in this process and closes at the exec of
+    // the job. Without it, the broker could not trust the result.
+    if unsafe { libc::fcntl(STATUS_FD, libc::F_SETFD, libc::FD_CLOEXEC) } != 0 {
+        return unavailable(format!(
+            "the status pipe (fd {STATUS_FD}): {}",
+            std::io::Error::last_os_error()
+        ));
+    }
+    let outcome = start(command);
+    let line = match &outcome {
+        Outcome::Exit(code) => format!("exit {code}\n"),
+        Outcome::Unavailable(reason) => format!("unavailable: {reason}\n"),
+        Outcome::Reaper(reason) => format!("reaper: {reason}\n"),
+    };
+    unsafe { libc::write(STATUS_FD, line.as_ptr().cast(), line.len()) };
+    match outcome {
+        Outcome::Exit(code) => code,
+        Outcome::Unavailable(reason) => unavailable(reason),
+        Outcome::Reaper(reason) => {
+            eprintln!("checkout sandbox reaper: {reason}");
+            EXIT_REAPER_TIMEOUT
+        }
+    }
+}
+
+/// The result of the wrapper (ADR-079, decision 2, "The result").
+#[derive(Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// The job ran, and the reaper ended each process of the job uid: the
+    /// exit code of the job, or 128 + the signal that ended it.
+    Exit(i32),
+    /// A step before the exec failed, and the job did not run.
+    Unavailable(String),
+    /// Processes of the job uid can be left.
+    Reaper(String),
+}
+
+fn start(command: &[String]) -> Outcome {
     let mut text = String::new();
     // SAFETY: the broker gives the grants pipe as fd 3; this process takes it.
     let mut pipe = unsafe { std::fs::File::from_raw_fd(3) };
     if let Err(e) = pipe.read_to_string(&mut text) {
-        return unavailable(format!("read the grants from fd 3: {e}"));
+        return Outcome::Unavailable(format!("read the grants from fd 3: {e}"));
     }
     drop(pipe);
     let grants = match grants::parse(&text) {
         Ok(grants) => grants,
-        Err(e) => return unavailable(e),
+        Err(e) => return Outcome::Unavailable(e),
     };
-    // Close each descriptor above stderr, so that the job gets no socket or
-    // file of the server (close_range(3, ~0U, 0)).
+    // Close each descriptor above the status pipe, so that the job gets no
+    // socket or file of the server (close_range(5, ~0U, 0)).
     if let Err(e) = check(
-        unsafe { libc::syscall(libc::SYS_close_range, 3u32, u32::MAX, 0u32) },
+        unsafe { libc::syscall(libc::SYS_close_range, 5u32, u32::MAX, 0u32) },
         "close_range",
     ) {
-        return unavailable(e);
+        return Outcome::Unavailable(e);
     }
     run_job(&grants, command)
 }
@@ -48,45 +94,54 @@ fn wait_set() -> libc::sigset_t {
     }
 }
 
-/// Runs one job in the sandbox and returns the exit code of `run`.
-pub fn run_job(grants: &Grants, command: &[String]) -> i32 {
+/// Runs one job in the sandbox.
+pub fn run_job(grants: &Grants, command: &[String]) -> Outcome {
     let abi = confine::landlock_abi();
     if abi < confine::MIN_ABI {
-        return unavailable(confine::abi_message(abi));
+        return Outcome::Unavailable(confine::abi_message(abi));
     }
-    let argv: Vec<CString> = match command
+    let to_c = |text: &str| CString::new(text).map_err(|_| "a NUL byte");
+    let argv: Result<Vec<CString>, &str> = command.iter().map(|arg| to_c(arg)).collect();
+    let env: Result<Vec<(CString, CString)>, &str> = grants
+        .env
         .iter()
-        .map(|arg| CString::new(arg.as_bytes()))
-        .collect()
-    {
-        Ok(argv) => argv,
-        Err(_) => return unavailable("an argument holds a NUL byte"),
+        .map(|(name, value)| Ok((to_c(name)?, to_c(value)?)))
+        .collect();
+    let (Ok(argv), Ok(env)) = (argv, env) else {
+        return Outcome::Unavailable("an argument holds a NUL byte".into());
     };
+    // The child writes the reason of a failed step here. The pipe closes at
+    // the exec, so the parent reads nothing when the job started.
+    let mut failure = [0 as libc::c_int; 2];
+    if unsafe { libc::pipe2(failure.as_mut_ptr(), libc::O_CLOEXEC) } != 0 {
+        return Outcome::Unavailable("make the failure pipe".into());
+    }
     let set = wait_set();
     unsafe {
         // The orphans of the job become children of this process, so that it
         // can collect them after the reaper.
         if libc::prctl(libc::PR_SET_CHILD_SUBREAPER, 1, 0, 0, 0) != 0 {
-            return unavailable("set the child subreaper");
+            return Outcome::Unavailable("set the child subreaper".into());
         }
         libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
     }
     let child = unsafe { libc::fork() };
     if child < 0 {
-        return unavailable("fork");
+        return Outcome::Unavailable("fork".into());
     }
     if child == 0 {
-        // Only a failed step returns. The child writes the reason itself,
-        // with one write call, so that no lock of the parent is needed.
-        let message = format!(
-            "checkout sandbox unavailable: {}\n",
-            confine_and_exec(grants, &argv, &set)
-        );
+        // Only a failed step returns. One write call, so that no lock of the
+        // parent is needed.
+        let reason = confine_and_exec(grants, &argv, &env, &set);
         unsafe {
-            libc::write(2, message.as_ptr().cast(), message.len());
+            libc::write(failure[1], reason.as_ptr().cast(), reason.len());
             libc::_exit(EXIT_UNAVAILABLE);
         }
     }
+    unsafe { libc::close(failure[1]) };
+    let mut reason = String::new();
+    // SAFETY: this process owns the read end of the failure pipe.
+    let _ = unsafe { std::fs::File::from_raw_fd(failure[0]) }.read_to_string(&mut reason);
 
     let mut status = None;
     let mut stopped_by = None;
@@ -102,22 +157,20 @@ pub fn run_job(grants: &Grants, command: &[String]) -> i32 {
     while let Some(late) = collect(child) {
         status.get_or_insert(late);
     }
-    match reaped {
-        Err(reap::Failure::Left(e)) => {
-            eprintln!("checkout sandbox reaper: {e}");
-            return EXIT_REAPER_TIMEOUT;
-        }
-        Err(reap::Failure::Setup(e)) => return unavailable(e),
-        Ok(()) => {}
+    // The child changed its uid before a step could fail, so the reaper runs
+    // in each case. A reaper that could not start can also leave processes.
+    if let Err(e) = reaped {
+        return Outcome::Reaper(e.to_string());
     }
-    if let Some(signal) = stopped_by {
-        return 128 + signal;
+    if !reason.is_empty() {
+        return Outcome::Unavailable(reason);
     }
-    match status {
-        Some(status) if libc::WIFEXITED(status) => libc::WEXITSTATUS(status),
-        Some(status) if libc::WIFSIGNALED(status) => 128 + libc::WTERMSIG(status),
+    Outcome::Exit(match (stopped_by, status) {
+        (Some(signal), _) => 128 + signal,
+        (None, Some(status)) if libc::WIFEXITED(status) => libc::WEXITSTATUS(status),
+        (None, Some(status)) if libc::WIFSIGNALED(status) => 128 + libc::WTERMSIG(status),
         _ => 1,
-    }
+    })
 }
 
 /// Collects each child that has ended, and returns the status of the job
@@ -138,7 +191,12 @@ fn collect(child: libc::pid_t) -> Option<libc::c_int> {
 
 /// The steps of the job child, in the order of ADR-079 decision 2. It returns
 /// only when a step fails.
-fn confine_and_exec(grants: &Grants, argv: &[CString], set: &libc::sigset_t) -> String {
+fn confine_and_exec(
+    grants: &Grants,
+    argv: &[CString],
+    env: &[(CString, CString)],
+    set: &libc::sigset_t,
+) -> String {
     unsafe {
         libc::sigprocmask(libc::SIG_UNBLOCK, set, std::ptr::null_mut());
         // Rust ignores SIGPIPE; the job gets the default.
@@ -157,6 +215,16 @@ fn confine_and_exec(grants: &Grants, argv: &[CString], set: &libc::sigset_t) -> 
     }
     if let Err(e) = confine::load_filter() {
         return e;
+    }
+    // The job gets only the env of the grants. This process has one thread,
+    // so the env calls are safe after the fork.
+    unsafe {
+        libc::clearenv();
+        for (name, value) in env {
+            if libc::setenv(name.as_ptr(), value.as_ptr(), 1) != 0 {
+                return format!("set the env variable {}", name.to_string_lossy());
+            }
+        }
     }
     let mut pointers: Vec<*const libc::c_char> = argv.iter().map(|arg| arg.as_ptr()).collect();
     pointers.push(std::ptr::null());

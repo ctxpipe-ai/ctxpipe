@@ -84,6 +84,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
         read: vec![base.join("ws-a")],
         write: vec![job.clone()],
         sockets: vec![],
+        env: vec![],
     };
     let exe = std::fs::read_link("/proc/self/exe").map_err(|e| e.to_string())?;
     let server = std::process::id().to_string();
@@ -157,11 +158,11 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
     for (name, args, works) in traps {
         let mut command = vec![exe.to_string_lossy().into_owned(), "probe".into()];
         command.extend(args);
-        let code = run::run_job(&grants, &command);
-        let expected = if works { 0 } else { 1 };
-        if code != expected {
+        let outcome = run::run_job(&grants, &command);
+        let expected = run::Outcome::Exit(if works { 0 } else { 1 });
+        if outcome != expected {
             return Err(format!(
-                "{name}: the probe gave {code}, expected {expected}"
+                "{name}: the probe gave {outcome:?}, expected {expected:?}"
             ));
         }
     }
@@ -170,7 +171,7 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
         "probe".into(),
         "leave-process".into(),
     ];
-    if run::run_job(&grants, &command) != 0 {
+    if run::run_job(&grants, &command) != run::Outcome::Exit(0) {
         return Err("leave a process: the probe failed".into());
     }
     if reap::live_processes(uid, -1) != 0 {
