@@ -1,8 +1,11 @@
-import { readFile, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { posix } from "node:path"
 
 import { z } from "zod"
 
+import {
+  readContainedFile,
+  replaceCheckoutFile,
+} from "../repositories/paths.js"
 import { findBuildFiles } from "./buildRoots.js"
 import { stripJsonComments } from "./typeScriptProjects.js"
 
@@ -105,8 +108,10 @@ export function splitEmptyTargetFrameworks(
 
 /**
  * Rewrite the files of the checkout whose name `matches`, and return a
- * function that puts the original bytes back. `findBuildFiles` does not
- * follow symlinks, so no write leaves the checkout.
+ * function that puts the original bytes back. The reads and the writes are
+ * those of hostile data (ADR-079, decision 4): a contained read with a size
+ * limit, and a write that replaces the entry, so that a symlink or a FIFO at
+ * the path is never followed. A file above the limit stays as it is.
  */
 async function rewriteFiles(
   checkoutPath: string,
@@ -115,17 +120,24 @@ async function rewriteFiles(
 ): Promise<() => Promise<void>> {
   const changed: Array<{ path: string; original: Buffer }> = []
   const restore = async () => {
-    for (const { path, original } of changed) await writeFile(path, original)
+    for (const { path, original } of changed)
+      await replaceCheckoutFile(checkoutPath, path, original)
   }
   try {
     for (const { dir, name } of await findBuildFiles(checkoutPath, matches)) {
-      const path = join(checkoutPath, dir, name)
-      const original = await readFile(path)
+      const path = posix.join(dir, name)
+      const original = await readContainedFile(
+        checkoutPath,
+        path,
+        "",
+        1024 * 1024,
+      )
+      if ("tooLarge" in original) continue
       const text = original.toString("utf8")
       const next = rewrite(text)
       if (next === text) continue
       changed.push({ path, original })
-      await writeFile(path, next)
+      await replaceCheckoutFile(checkoutPath, path, next)
     }
   } catch (error) {
     await restore()
