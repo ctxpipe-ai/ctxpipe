@@ -119,12 +119,12 @@ export function OAuthOrganizationSelectorSkeleton() {
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel aria-label="Loading organizations">
-        <div className="flex flex-col gap-pair">
+        <div aria-hidden className="flex flex-col gap-pair">
           <SkeletonCapLine className="type-title" boneClassName="w-56" />
-          {/* The description is two lines: two cap lines with pair between
-            them have the height of a trimmed paragraph of two lines. */}
-          <SkeletonCapLine className="type-body" boneClassName="w-full" />
-          <SkeletonCapLine className="type-body" boneClassName="w-2/3" />
+          <SkeletonCapLine
+            className="type-body"
+            boneClassName={["w-full", "w-2/3"]}
+          />
         </div>
         <div aria-hidden className="flex flex-col gap-2">
           {[0, 1].map((row) => (

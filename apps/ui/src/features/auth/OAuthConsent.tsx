@@ -167,31 +167,33 @@ export function OAuthConsentSkeleton() {
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel aria-label="Loading authorization">
-        <div className="flex flex-col gap-pair">
+        <div aria-hidden className="flex flex-col gap-pair">
           <SkeletonCapLine className="type-title" boneClassName="w-56" />
-          {/* The description is two lines: two cap lines with pair between
-            them have the height of a trimmed paragraph of two lines. */}
-          <SkeletonCapLine className="type-body" boneClassName="w-full" />
-          <SkeletonCapLine className="type-body" boneClassName="w-2/3" />
+          <SkeletonCapLine
+            className="type-body"
+            boneClassName={["w-full", "w-2/3"]}
+          />
         </div>
         <OrganizationPickerSkeleton />
         <div aria-hidden className="space-y-related">
           <SkeletonCapLine className="type-body" boneClassName="w-56" />
-          {/* The usual request of the plugin: read, offline access and the
-              write choice. */}
+          {/* The usual request of the plugin: read (two lines), offline
+              access and the write choice. */}
           <div className="flex flex-col gap-pair">
             <SkeletonCapLine className="type-body" boneClassName="w-36" />
             <div className="flex flex-col gap-pair pl-5">
+              <SkeletonCapLine
+                className="type-body"
+                boneClassName={["w-full", "w-1/3"]}
+              />
               <SkeletonCapLine className="type-body" boneClassName="w-72" />
-              <SkeletonCapLine className="type-body" boneClassName="w-40" />
-              <SkeletonCapLine className="type-body" boneClassName="w-64" />
             </div>
             <div className="flex items-center gap-2">
               <Skeleton className="size-4.5 shrink-0" />
-              <div className="flex min-w-0 flex-1 flex-col gap-pair">
-                <SkeletonCapLine className="type-body" boneClassName="w-full" />
-                <SkeletonCapLine className="type-body" boneClassName="w-1/2" />
-              </div>
+              <SkeletonCapLine
+                className="min-w-0 flex-1 type-body"
+                boneClassName={["w-full", "w-1/2"]}
+              />
             </div>
           </div>
         </div>
