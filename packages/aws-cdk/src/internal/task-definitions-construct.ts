@@ -149,9 +149,12 @@ export class TaskDefinitionsConstruct extends Construct {
     props.dataPlane.codesearchFileSystem.grantReadWrite(codesearchTask.taskRole)
     codesearchTask.taskRole.addToPrincipalPolicy(
       new iam.PolicyStatement({
+        // ClientRootAccess: the root broker changes the owners of the files
+        // of the sandbox jobs (ADR-079, decision 2).
         actions: [
           "elasticfilesystem:ClientMount",
           "elasticfilesystem:ClientWrite",
+          "elasticfilesystem:ClientRootAccess",
         ],
         resources: [props.dataPlane.codesearchFileSystem.fileSystemArn],
         conditions: {
@@ -298,13 +301,13 @@ export class TaskDefinitionsConstruct extends Construct {
       logging: ecs.LogDrivers.awsLogs({ streamPrefix: "ctxpipe-ui" }),
     })
 
-    // Must match EFS access point posixUser in data-plane-construct (uid/gid 1000).
-    // Git refuses repo-cache checkouts when process UID differs from directory owner.
+    // Root: the checkout sandbox changes the uid of each job (ADR-079,
+    // decision 2). Git gets an explicit GIT_DIR, so it accepts the clones that
+    // an earlier release wrote as uid 1000.
     const codesearchContainer = codesearchTask.addContainer("codesearch", {
       image: ecs.ContainerImage.fromRegistry(
         `ghcr.io/ctxpipe-ai/codesearch:${props.defaultImageTag}`,
       ),
-      user: "1000:1000",
       environment: {
         NODE_ENV: "production",
         PORT: "3001",
