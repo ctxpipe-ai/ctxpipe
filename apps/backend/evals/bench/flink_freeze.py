@@ -254,7 +254,8 @@ class Freeze:
         assignees = [a["login"] for a in node["assignees"]["nodes"]]
         reviewers = [r["requestedReviewer"]["login"] for r in (node.get("reviewRequests") or {}).get("nodes", []) if (r.get("requestedReviewer") or {}).get("login")]
         if timeline is None and not self.before(node["updatedAt"]):
-            self.drops["github: changed after T, no timeline"] += 1
+            # The state at T of an item that changed after T needs its timeline.
+            raise SystemExit(f"{node['url']} changed after T and has no timeline: run `flink_pull.py github-extra` first.")
         nodes = ((timeline or {}).get("after") or {}).get("nodes", [])
         events = sorted(
             (e for e in nodes if e.get("createdAt") and not self.before(e["createdAt"])),
@@ -263,8 +264,6 @@ class Freeze:
         # The code of a pull request changed after T when a commit or a force push came after T.
         pushed = [((e.get("commit") or {}).get("pushedDate") or (e.get("commit") or {}).get("committedDate")) for e in nodes if e["__typename"] == "PullRequestCommit"]
         code_changed = any(e["__typename"] == "HeadRefForcePushedEvent" for e in events) or any(at and not self.before(at) for at in pushed)
-        if timeline is None:
-            code_changed = not self.before(node["updatedAt"])
 
         def login(event, field):
             return (event.get(field) or {}).get("login")
