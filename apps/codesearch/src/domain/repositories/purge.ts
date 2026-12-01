@@ -1,7 +1,6 @@
-import { rm } from "node:fs/promises"
 import { join } from "node:path"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
+import { indexerScopeDir, REPO_CACHE_DIR } from "../../config/paths.js"
 import { removeTree } from "../indexing/indexerCache.js"
 import {
   deleteRepositoryArtifacts,
@@ -9,7 +8,6 @@ import {
 } from "../store/shardStore.js"
 import { purgeZoektShardsForRepo } from "../zoekt/pinManager.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
-import { indexerScopeDir } from "./paths.js"
 
 /**
  * Removes the git checkout cache, the indexer cache and the Zoekt index shards
@@ -30,14 +28,13 @@ export async function purgeRepositoryFromDisk(params: {
   const store = writableShardStore()
   if (store) await deleteRepositoryArtifacts(store, { orgId, repoId })
 
-  const repoRoot = join(REPO_CACHE_DIR, orgId, repoId)
-  await rm(repoRoot, { recursive: true, force: true })
-
   try {
-    // The caches and job folders of its indexers. A Go module cache is
-    // read-only, so `removeTree` makes it writable when codesearch is not
-    // root. The marker of its scope gid stays, so no other repository gets
-    // that gid (scopeLayout.ts).
+    // The clone, the checkouts and the job folders of its indexer runs, then
+    // the indexer cache. A job folder or a Go module cache can be read-only,
+    // so `removeTree` makes it writable when codesearch is not root. The
+    // marker of its scope gid stays, so no other repository gets that gid
+    // (scopeLayout.ts).
+    await removeTree(join(REPO_CACHE_DIR, orgId, repoId))
     await removeTree(indexerScopeDir(orgId, repoId))
   } finally {
     // A failed cache removal does not keep the shards of the repository.

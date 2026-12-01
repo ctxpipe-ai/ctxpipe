@@ -16,12 +16,12 @@ import { promisify } from "node:util"
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
-import { INDEXER_CACHE_DIR, REPO_CACHE_DIR } from "../../config/paths.js"
 import {
+  INDEXER_CACHE_DIR,
   indexerScopeDir,
-  repoCheckoutsDir,
-  repoSharedClonePath,
-} from "./paths.js"
+  REPO_CACHE_DIR,
+} from "../../config/paths.js"
+import { repoCheckoutsDir, repoSharedClonePath } from "./paths.js"
 import {
   closeRepositoryScopes,
   closeZoektDirs,
@@ -311,6 +311,30 @@ describe("closeRepositoryScopes", () => {
     await closeRepositoryScopes(roots)
 
     expect(await markers()).toEqual([String(held)])
+  })
+})
+
+describe("closeRepositoryScopes, with lost markers", () => {
+  it("gives back the gids of the claims before a scope with no claim takes the gid that its folders hold", async () => {
+    // repo_a sorts first. Its folders hold the gid that the claim of
+    // repo_b has, as after a restore that keeps the groups.
+    await writeRepository("org_a", "repo_a")
+    await writeRepository("org_a", "repo_b")
+    const claimed = await scopeGid("org_a", "repo_b")
+    for (const root of [roots.repoCacheDir, roots.indexerCacheDir])
+      await lchown(join(root, "org_a", "repo_a"), 0, claimed)
+    for (const marker of await markers())
+      await rm(join(scopeGidDir(roots), marker))
+
+    await closeRepositoryScopes(roots)
+
+    expect((await owner(join(roots.repoCacheDir, "org_a", "repo_b"))).gid).toBe(
+      claimed,
+    )
+    const gidA = (await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid
+    expect(gidA).not.toBe(claimed)
+    expect(gidA).toBeGreaterThanOrEqual(SCOPE_GID_MIN)
+    expect(await markers()).toContain(String(claimed))
   })
 })
 

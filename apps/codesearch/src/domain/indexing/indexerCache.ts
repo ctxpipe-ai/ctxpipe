@@ -1,7 +1,8 @@
 /**
- * The caches and temp files of the SCIP indexers, on the data volume
- * (`INDEXER_CACHE_DIR`), in one folder for each repository (ADR-079,
- * decision 6). No repository shares a cache or a temp folder with another.
+ * The caches and temp files of the SCIP indexers, in one folder for each
+ * repository (ADR-079, decision 6): the caches in the indexer cache
+ * (`INDEXER_CACHE_DIR`), and the job folders beside the checkouts in the
+ * repository cache. No repository shares a cache or a temp folder with another.
  *
  * - `<orgId>/<repoId>/cache/` keeps the Go, npm, XDG and home caches of the
  *   repository across runs.
@@ -19,7 +20,12 @@ import { mkdir, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
-import { repositoryScopes } from "../repositories/scopeLayout.js"
+import { repositoryJobsDir } from "../../config/paths.js"
+import {
+  DEFAULT_ROOTS,
+  repositoryScopes,
+  type ScopeRoots,
+} from "../repositories/scopeLayout.js"
 
 const execFileAsync = promisify(execFile)
 
@@ -96,10 +102,9 @@ export async function withIndexerJobDir<T>(
  * folders of the earlier layouts: one cache that all repositories shared, and
  * job folders in the indexer cache.
  */
-export async function removeIndexerJobDirs(roots: {
-  indexerCacheDir: string
-  repoCacheDir: string
-}): Promise<void> {
+export async function removeIndexerJobDirs(
+  roots: ScopeRoots = DEFAULT_ROOTS,
+): Promise<void> {
   const cacheRoot = roots.indexerCacheDir
   await mkdir(cacheRoot, { recursive: true })
   // No org id has one of these names (an org id starts with `org_`). Remove
@@ -112,7 +117,7 @@ export async function removeIndexerJobDirs(roots: {
     await removeTree(join(cacheRoot, orgId, repoId, "jobs"))
   }
   for (const { orgId, repoId } of await repositoryScopes(roots.repoCacheDir)) {
-    await removeTree(join(roots.repoCacheDir, orgId, repoId, "jobs"))
+    await removeTree(repositoryJobsDir(orgId, repoId, roots.repoCacheDir))
   }
 }
 

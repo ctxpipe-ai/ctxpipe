@@ -6,7 +6,6 @@ import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
 import {
   CACHE_LAYOUT_MARKER,
-  INDEXER_CACHE_DIR,
   REPO_CACHE_DIR,
   ZOEKT_INDEX_DIR,
   zoektStagingDirFromIndexDir,
@@ -36,10 +35,7 @@ await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
 })
 // A crash leaves the job folders of its indexer runs behind; the folders of
 // the shared cache layout go too.
-await removeIndexerJobDirs({
-  indexerCacheDir: INDEXER_CACHE_DIR,
-  repoCacheDir: REPO_CACHE_DIR,
-})
+await removeIndexerJobDirs()
 // Close the folders of each repository, and the Zoekt folders, to the jobs of
 // the checkout sandbox (ADR-079, decision 6).
 await closeRepositoryScopes()
