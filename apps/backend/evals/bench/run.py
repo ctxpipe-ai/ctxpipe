@@ -258,6 +258,8 @@ def agent_keys(value, concurrency):
     with at least one key for each agent.
     """
     keys = [key for key in (value or "").split(",") if key]
+    if not keys:
+        raise SystemExit("CTXPIPE_API_KEY is not set: an MCP arm needs the bench key")
     if len(keys) > 1:
         if len(keys) < concurrency:
             raise SystemExit(f"CTXPIPE_API_KEY has {len(keys)} keys for {concurrency} agents at a time: give one key for each agent")

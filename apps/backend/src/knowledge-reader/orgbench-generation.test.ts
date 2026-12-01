@@ -352,6 +352,7 @@ describe("a generation", () => {
     expect(JSON.parse(keys("org-key", 8))).toMatch(
       /8 agents at a time need one key for each agent/,
     )
+    expect(JSON.parse(keys("", 2))).toMatch(/CTXPIPE_API_KEY is not set/)
     // A list: one key for each agent, also for eight agents.
     const eight = Array.from({ length: 8 }, (_, i) => `user-key-${i + 1}`)
     expect(JSON.parse(keys(eight.join(","), 8))).toEqual(eight)
