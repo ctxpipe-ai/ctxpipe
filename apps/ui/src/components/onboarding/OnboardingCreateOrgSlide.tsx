@@ -103,16 +103,16 @@ export function OnboardingCreateOrgSlide({
 
   return (
     <>
-      <h2 className="mb-4 text-3xl font-semibold text-zinc-100 sm:text-4xl">
+      <h2 className="trim-cap text-3xl font-semibold text-balance text-zinc-100 sm:text-4xl">
         Create your organization
       </h2>
-      <div className="mx-auto mb-10 max-w-3xl">
-        <p className="mx-auto mb-6 text-zinc-300">
+      <div className="mx-auto mt-related max-w-3xl">
+        <p className="trim-cap text-zinc-300">
           Set up your organization. Your team will join here.
         </p>
-        <div className="mx-auto max-w-md rounded-md border border-border bg-zinc-950/70 p-6 text-left trim-cap-start">
+        <div className="mx-auto mt-group max-w-md rounded-md border border-border bg-zinc-950/70 p-6 text-left">
           <label
-            className="mb-2 block text-sm text-zinc-200"
+            className="block type-label text-zinc-200"
             htmlFor={orgNameFieldId}
           >
             Organization name
@@ -131,20 +131,20 @@ export function OnboardingCreateOrgSlide({
               if (e.key === "Enter" && !fieldsLocked) handleCreateOrg()
             }}
             placeholder="Acme Engineering"
-            className="mb-4 h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60"
+            className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60"
             // oxlint-disable-next-line jsx-a11y/no-autofocus -- first field on this step of onboarding
             autoFocus
           />
           <label
-            className="mb-2 block text-sm text-zinc-200"
+            className="mt-related block type-label text-zinc-200"
             htmlFor={orgSlugFieldId}
           >
             Slug URL
           </label>
-          <p className="mb-2 text-xs leading-relaxed text-zinc-400">
+          <p className="mt-pair type-meta text-zinc-400">
             If you are self-hosting, use the same organization slug you
             configured at deploy time (for example{" "}
-            <code className="rounded-md bg-zinc-900 px-1 py-0.5 font-mono text-xs text-zinc-300">
+            <code className="rounded-md bg-zinc-900 px-1 font-mono text-xs text-zinc-300">
               orgSlug
             </code>{" "}
             in your deployment config).
@@ -164,12 +164,12 @@ export function OnboardingCreateOrgSlide({
               if (e.key === "Enter" && !fieldsLocked) handleCreateOrg()
             }}
             placeholder="acme-engineering"
-            className="mb-4 h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60"
+            className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60"
           />
           {orgError ? (
-            <p className="mb-4 text-xs text-red-400">{orgError}</p>
+            <p className="mt-pair type-meta text-red-400">{orgError}</p>
           ) : null}
-          <div className="flex justify-end">
+          <div className="mt-related flex justify-end">
             {/* A native button: the double-click guard (ignoreRepeatClick) needs click events. */}
             <button
               type="button"
