@@ -319,8 +319,9 @@ printf 'index' > "$output"`,
       await expect
         .poll(
           async () =>
-            (await readFile(`/proc/${child}/stat`, "utf8").catch(() => ""))
-              .split(" ")[2] ?? "gone",
+            (
+              await readFile(`/proc/${child}/stat`, "utf8").catch(() => "")
+            ).split(" ")[2] ?? "gone",
         )
         .toMatch(/^(Z|X|gone)$/)
     } finally {

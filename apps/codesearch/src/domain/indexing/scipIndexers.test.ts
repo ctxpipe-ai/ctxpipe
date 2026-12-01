@@ -1776,6 +1776,8 @@ describe("runScipIndexer", () => {
 
     try {
       await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "dotnet",
         checkoutPath,
         shardPath: join(directory, "shards", "dotnet.scip"),
