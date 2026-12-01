@@ -104,6 +104,15 @@ function UpgradeToast(props: {
       iconClassName="text-teal-300"
       title={title}
       description={
+        saving
+          ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
+          : saveFailed
+            ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Review upgrade."
+            : jobStatus === "completed"
+              ? "ctxpipe saved the setting. The upgrade starts in a moment."
+              : upgradeToastLine(item)
+      }
+      details={
         <>
           <p className="type-meta">
             {saving
@@ -184,11 +193,13 @@ function NoticeToast(props: {
   iconClassName: string
   title: ReactNode
   description?: ReactNode
+  /** More paragraphs below the description. */
+  details?: ReactNode
   children?: ReactNode
 }) {
   const Icon = props.icon
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-4 p-4">
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-related p-4">
       {/* The icon stays on the first line when the text wraps. */}
       <div className="flex min-w-0 grow basis-64 items-start gap-3">
         <Icon

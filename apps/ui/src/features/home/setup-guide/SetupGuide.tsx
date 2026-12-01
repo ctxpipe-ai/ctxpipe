@@ -197,6 +197,8 @@ function ActionButton(props: {
   action: GuideAction | undefined
   variant: "primary" | "outline" | "quiet"
   size?: "default" | "sm"
+  /** The edge of the row that a quiet action sits on. */
+  edge?: "end"
   className?: string
 }) {
   const { action } = props
@@ -204,7 +206,7 @@ function ActionButton(props: {
   // An action with no press is a note, for example "Ask an admin".
   if (!action.onPress)
     return (
-      <p className={cn("text-sm text-muted-foreground", props.className)}>
+      <p className={cn("type-body text-muted-foreground", props.className)}>
         {action.label}
       </p>
     )
@@ -212,6 +214,7 @@ function ActionButton(props: {
     <Button
       variant={props.variant}
       size={props.size}
+      edge={props.edge}
       className={props.className}
       isPending={action.isPending}
       onPress={action.onPress}
@@ -252,12 +255,18 @@ function WorkspaceBuild(props: {
   if (props.build === "ready") return null
   if (props.build === "failed") {
     return (
-      <div className="mt-1.5 flex items-center gap-3">
+      <div className="flex items-center gap-3">
+        {/* The words are flex items of the status, so each one takes the role. */}
         <p className="ctx-indexing-failed">
           <span className="ctx-indexing-failed-dot" aria-hidden />
-          Build failed
+          <span className="type-meta">Build failed</span>
         </p>
-        <Button variant="quiet" size="sm" onPress={props.onOpenBuild}>
+        <Button
+          variant="quiet"
+          size="sm"
+          className="flush-y"
+          onPress={props.onOpenBuild}
+        >
           See the error
         </Button>
       </div>
@@ -265,15 +274,15 @@ function WorkspaceBuild(props: {
   }
   const reading = props.build === "waiting_for_tip"
   return (
-    <div className="mt-1.5 space-y-1">
+    <div className="flex flex-col gap-pair">
       <p className="ctx-indexing">
         <span className="ctx-indexing-dot" aria-hidden />
-        Building
-        <span className="text-muted-foreground">
+        <span className="type-meta">Building</span>
+        <span className="type-meta text-muted-foreground">
           · step {reading ? 1 : 2} of 2
         </span>
       </p>
-      <p className="text-xs text-muted-foreground">
+      <p className="type-meta text-muted-foreground">
         {reading
           ? "Reading the Workspace repository."
           : "Loading the files. You can ask questions while it builds."}
@@ -281,6 +290,21 @@ function WorkspaceBuild(props: {
     </div>
   )
 }
+
+/**
+ * A row of the guide. The rows, the header and the editor step share one
+ * start edge (12 px), so the tiles and the header text are on one axis.
+ */
+const guideRowClassName = "flex items-start gap-3 px-3 py-2"
+
+/**
+ * The text of a row: a title, a body and an action, with `pair` between
+ * them. The `pt-2` puts the first line on the 28 px tile: (28 - 10) / 2 is
+ * 9 px, and 8 px is the nearest step of the scale. The column is a flex
+ * column, so an action button does not add a line box below it.
+ */
+const guideRowTextClassName =
+  "flex min-w-0 flex-1 flex-col items-start gap-pair pt-2"
 
 function GuideRows(props: {
   rows: GuideRow[]
@@ -295,12 +319,12 @@ function GuideRows(props: {
         const copy = rowCopy[row.id]
         if (row.done) {
           return (
-            <li key={row.id} className="flex items-start gap-3 px-2 py-2">
+            <li key={row.id} className={guideRowClassName}>
               <span className="ctx-node size-7 border-transparent text-teal-400/80 [&>svg]:size-4">
                 <IconCircleCheck stroke={1.5} aria-hidden />
               </span>
-              <div className="min-w-0 flex-1 pt-1">
-                <p className="text-sm text-muted-foreground">{copy.title}</p>
+              <div className={guideRowTextClassName}>
+                <p className="type-body text-muted-foreground">{copy.title}</p>
                 {row.build ? (
                   <WorkspaceBuild
                     build={row.build}
@@ -308,7 +332,9 @@ function GuideRows(props: {
                   />
                 ) : null}
               </div>
-              <span className="pt-1.5 text-xs text-muted-foreground">Done</span>
+              <span className="pt-2.5 type-meta text-muted-foreground">
+                Done
+              </span>
             </li>
           )
         }
@@ -316,43 +342,46 @@ function GuideRows(props: {
           return (
             <li
               key={row.id}
-              className="flex items-start gap-3 rounded-md bg-zinc-900 px-2 py-3"
+              // One padding on each side: the row is a surface.
+              className={cn(guideRowClassName, "rounded-md bg-zinc-900 py-3")}
             >
               <span className="ctx-node size-7 text-zinc-300 [&>svg]:size-4">
                 {copy.icon}
               </span>
-              <div className="min-w-0 flex-1">
-                <p className="pt-1 text-sm font-medium text-foreground">
-                  {copy.title}
-                </p>
-                <p className="mt-0.5 text-sm text-muted-foreground">
-                  {copy.body}
-                </p>
+              <div className={guideRowTextClassName}>
+                <p className="type-label text-foreground">{copy.title}</p>
+                <p className="type-body text-muted-foreground">{copy.body}</p>
                 {row.pending ? (
                   <AwaitingMergeLink change={row.pending} />
                 ) : null}
                 <ActionButton
                   action={props.actions[row.id]}
                   variant="primary"
-                  className="mt-3"
+                  className="mt-pair"
                 />
               </div>
             </li>
           )
         }
         return (
-          <li key={row.id} className="flex items-center gap-3 px-2 py-2">
+          <li key={row.id} className={guideRowClassName}>
             <span className="ctx-node size-7 text-muted-foreground [&>svg]:size-4">
               {copy.icon}
             </span>
             {/* The title wraps on a narrow screen, so it stays whole. */}
-            <p className="min-w-0 flex-1 text-sm text-zinc-300">{copy.title}</p>
-            {row.pending ? <AwaitingMergeLink change={row.pending} /> : null}
-            <ActionButton
-              action={props.actions[row.id]}
-              variant="quiet"
-              size="sm"
-            />
+            <p className="min-w-0 flex-1 pt-2 type-body text-zinc-300">
+              {copy.title}
+            </p>
+            {/* The link and the action center on the tile. */}
+            <div className="flex h-7 shrink-0 items-center gap-3">
+              {row.pending ? <AwaitingMergeLink change={row.pending} /> : null}
+              <ActionButton
+                action={props.actions[row.id]}
+                variant="quiet"
+                size="sm"
+                edge="end"
+              />
+            </div>
           </li>
         )
       })}
@@ -379,15 +408,15 @@ export function EditorSetupStep() {
   )
   const command = origin ? editorSetupCommand(origin) : ""
   return (
-    <div className="mt-1 flex items-start gap-3 px-2 py-2">
+    <div className={cn(guideRowClassName, "mt-1")}>
       <span className="ctx-node size-7 text-zinc-300 [&>svg]:size-4">
         <IconTerminal2 stroke={1.5} aria-hidden />
       </span>
-      <div className="min-w-0 flex-1">
-        <p className="text-sm font-medium text-foreground">
+      <div className={guideRowTextClassName}>
+        <p className="type-label text-foreground">
           Use ctxpipe from your agents
         </p>
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Works with Cursor, Claude Code, Codex, and any MCP client.{" "}
           <TextLink
             href={`${DOCS_URL}/docs/mcp/mcp-docs`}
@@ -399,7 +428,7 @@ export function EditorSetupStep() {
           </TextLink>
         </p>
         {/* A long command scrolls inside the field, so Copy stays in view. */}
-        <div className="mt-2" title={command || undefined}>
+        <div className="w-full" title={command || undefined}>
           <CopyableBlock
             value={command}
             copyAriaLabel="Copy setup command"
@@ -428,20 +457,27 @@ function SetupGuidePanel(props: {
     return (
       <section
         aria-label="Get started"
-        className="flex items-center gap-3 rounded-md bg-zinc-900/60 px-4 py-3"
+        className="flex items-start gap-3 rounded-md bg-zinc-900/60 p-4"
       >
         <IconCircleCheck
-          className="size-4 shrink-0 text-teal-400"
+          className="cap-icon text-sm text-teal-400"
           stroke={1.5}
           aria-hidden
         />
-        <p className="flex-1 text-sm text-foreground">
+        <p className="flex-1 type-body text-foreground">
           Setup complete.{" "}
           <span className="text-muted-foreground">
             This guide goes away on your next visit.
           </span>
         </p>
-        <Button variant="quiet" size="sm" onPress={guide.dismiss}>
+        {/* As high as a line of text, on the end edge of the text. */}
+        <Button
+          variant="quiet"
+          size="sm"
+          edge="end"
+          className="flush-y self-center"
+          onPress={guide.dismiss}
+        >
           Dismiss
         </Button>
       </section>
@@ -460,7 +496,7 @@ function SetupGuidePanel(props: {
       >
         <div
           className={cn(
-            "flex flex-wrap items-center gap-x-3 gap-y-2 px-2 pt-1",
+            "flex flex-wrap items-center gap-x-3 gap-y-2 px-3 pt-1",
             collapsed ? "pb-1" : "pb-2",
           )}
         >
@@ -500,6 +536,7 @@ function SetupGuidePanel(props: {
           <Button
             variant="quiet"
             size="sm"
+            edge="end"
             className="ml-auto"
             onPress={guide.dismiss}
           >
