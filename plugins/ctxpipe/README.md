@@ -29,18 +29,20 @@ refs it can cite:
 | Tool | Job |
 | -- | -- |
 | `list_workspaces` | List the organizations and Workspaces you can read. |
-| `search_knowledge` | Search knowledge units: ADRs, standards, service pages, mirrored sources. |
-| `get_related` | Find units near seed refs in the graph and relevant to a query. |
+| `search_knowledge` | Search issues, pull requests, chat threads, docs and decisions. Each hit is a preview with a ref and its linked items. |
+| `follow_links` | From an issue, a pull request, a thread or a doc, find what it links to and what links to it. |
 | `search_code` | Search linked repositories (literal, regex, or structural). |
 | `find_symbol` | Find definitions, references, callers, and callees. |
 | `list_files` | List a folder of a Workspace repository or a linked repository. |
-| `read_file` | Read a unit or a repository file by ref. |
+| `read_file` | Open up to 8 units or repository files by ref, each with its linked items. |
 
 A client can also open one ref as the resource `ctxpipe://{org}/{workspace}/{+ref}`.
 
-The `ctxpipe-context` skill teaches Claude when to call each tool, to name the
-organization in every call, to send independent calls in parallel, and not to
-search the repository it works in. A client that calls `ctx_advisor` fails after
+Version 0.3.0 renames `get_related` to `follow_links`. The `ctxpipe-context`
+skill teaches Claude the loop "ask, open, follow": search with a short
+question, open the hits that it relies on, and follow their linked items. It
+also teaches Claude to send independent calls in parallel, and not to search
+the repository it works in. A client that calls `ctx_advisor` fails after
 the upgrade: update the plugin and use the tools above.
 
 ## Claude Code

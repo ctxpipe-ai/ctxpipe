@@ -14,7 +14,7 @@ tick an organization on the consent page. Then call `search_knowledge` with an
 `org` and a short query to confirm that search works.
 
 The plugin also installs the `ctxpipe-context` skill. It teaches Claude the
-seven read tools: `list_workspaces`, `search_knowledge`, `get_related`,
+seven read tools: `list_workspaces`, `search_knowledge`, `follow_links`,
 `search_code`, `find_symbol`, `list_files`, and `read_file`.
 
 ## Claude Tag in Slack

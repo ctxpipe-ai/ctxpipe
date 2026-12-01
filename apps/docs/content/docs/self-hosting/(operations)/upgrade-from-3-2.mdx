@@ -245,12 +245,12 @@ for the next try.
      organization. Only `list_workspaces` can omit `org`: it then lists the
      Workspaces of each allowed organization.
    - 4.0.0 removes the tool `ctx_advisor`. Use the read tools:
-     `list_workspaces`, `search_knowledge`, `get_related`, `list_files`,
+     `list_workspaces`, `search_knowledge`, `follow_links`, `list_files`,
      `read_file`, `search_code`, and `find_symbol`.
    - 4.0.0 removes the arguments `validAt` and `validBetween` of the
      knowledge tools. Use `updatedAfter`.
    - In an organization with more than one Workspace, `read_file`,
-     `list_files`, `get_related`, `search_code`, and `find_symbol` need the
+     `list_files`, `follow_links`, `search_code`, and `find_symbol` need the
      argument `workspace`. Without it, the call fails and names the valid
      Workspaces. With one Workspace, the tools use it.
    - The code tools read only the repositories that the Workspace links. A

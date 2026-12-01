@@ -1,33 +1,49 @@
 ---
 title: Use ctxpipe from your agent
-description: The seven read-only ctxpipe MCP tools, how an agent calls them, and how organizations and Workspaces work.
+description: The seven read-only ctxpipe MCP tools, the loop "ask, open, follow" that an agent uses, and how organizations and Workspaces work.
 ---
 
 The ctxpipe MCP gives a coding agent seven read-only tools. The agent does the
 reasoning and drives the search. ctxpipe returns facts with stable refs. It
-does not write an answer. `search_knowledge` and `get_related` use an embedding
+does not write an answer. `search_knowledge` and `follow_links` use an embedding
 model to find matches, and a model also ranks the results. See [How ctxpipe uses models](/docs/resources/data-processing#how-ctxpipe-uses-models).
 To connect a client, see
 [Connect your agent](/docs/mcp/mcp-docs).
+
+## The loop: ask, open, follow
+
+1. **Ask.** Call `search_knowledge` with a short question or the key terms.
+   A question that spans sources needs several searches.
+2. **Open.** A hit is a preview. Open each hit that the answer relies on
+   with `read_file`. One call opens up to 8 refs.
+3. **Follow.** Each hit and each opened unit lists its linked items: the
+   pull request that closed an issue, the links in both directions, and the
+   other relations. Open them, or call `follow_links` to walk further.
+
+Code in the other repositories is a second entry to the same loop: call
+`search_code`, then `read_file`.
+
+`search_knowledge`, `read_file`, and `search_code` load when the session
+starts. A client loads the other tools when the agent needs them.
 
 ## The tools
 
 | Tool | What it does | Main arguments |
 | --- | --- | --- |
 | `list_workspaces` | Lists the organizations and Workspaces that the connection can read. With one Workspace, it also gives its repositories, sources, and readiness. | `org`, `workspace` |
-| `search_knowledge` | Searches the knowledge with natural language or keywords. | `query`, `workspace`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
+| `search_knowledge` | Searches the issues, pull requests, chat threads, docs, and decisions. Each hit is a preview with a ref and up to 3 linked items. The last line names the refs to open. | `query` (a short question or the key terms), `workspaces`, `kinds`, `pathPrefix`, `sources`, `updatedAfter` |
 | `search_code` | Searches the linked repositories in one call. | `query`, `mode` (`literal`, `regex`, or `structural`), `repositories`, `language`, `pathGlob`, `caseSensitive` |
 | `find_symbol` | Finds the definition, references, callers, or callees of a symbol. | `symbol`, `relation`, `filePath`, `language` |
-| `read_file` | Reads a knowledge file or a repository file by its ref. | `ref`, `startLine`, `endLine` |
+| `read_file` | Opens up to 8 knowledge files or repository files by ref. Each knowledge file also lists up to 8 linked items. | `refs` (or `ref`), `startLine`, `endLine` (only with one ref) |
 | `list_files` | Lists the folders and files of a Workspace repository or a linked repository. | `repository`, `path`, `depth`, `glob` |
-| `get_related` | Finds the knowledge near one or more seeds in the graph that is relevant to a question. The results are ranked and explained. | `seeds`, `query`, `intent`, `excludePredicates`, `excludeKinds` |
+| `follow_links` | From an issue, a pull request, a thread, or a doc, finds what it links to and what links to it, ranked by a question. | `seeds`, `query`, `intent`, `excludePredicates`, `excludeKinds` |
 
 Each tool has the read-only hint. The tools never change your data. The
-`structural` mode of `search_code` needs `language`. For `get_related`,
+`structural` mode of `search_code` needs `language`. For `follow_links`,
 `intent` is one of `why`, `ownership`, `change`, `dependencies`, `structure`,
 `provenance`, or `general`.
 
-Each result of `search_knowledge` and `get_related`, and the front matter that
+Each result of `search_knowledge` and `follow_links`, and the front matter that
 `read_file` gives, has the times of the unit:
 
 | Time | Meaning |
@@ -39,7 +55,7 @@ Each result of `search_knowledge` and `get_related`, and the front matter that
 `updatedAfter` gives only the units whose `updatedAt` is after the time that
 you give. Use it to find what changed since your last search.
 
-`get_related` also gives `claims`: what connects its top results. A claim is one of these:
+`follow_links` also gives `claims`: what connects its top results. A claim is one of these:
 
 - A relation that a file states (`by: edge`), with its predicate, its
   `source`, its `validFrom` and `validTo`, and its `confidence`. A
@@ -55,12 +71,14 @@ A client that supports resources lets you @-mention a file in your prompt.
 
 ## Organizations and Workspaces
 
-- Each call names one organization in the `org` argument. Use the slug from
-  your ctxpipe URL. Only `list_workspaces` can leave it out, and then it lists
-  each organization of the connection.
+- Each call reads one organization. When the connection reads only one
+  organization, a call can leave out `org`. Else name the organization in the
+  `org` argument, with the slug from your ctxpipe URL. Without `org`,
+  `list_workspaces` lists each organization of the connection.
 - The tools that read one Workspace take its `workspace` slug.
-  A search reads one Workspace too. When the organization has only one
-  Workspace, a call can leave out `workspace`.
+  `search_knowledge` takes a `workspaces` list. Without a list, it searches all
+  Workspaces of the organization that are ready, up to 8. If the organization
+  has more than 8, name the Workspaces.
 - When a session starts, the server sends instructions that list your
   organizations and their Workspaces. In most cases, the agent can call a tool
   at once.
@@ -90,18 +108,21 @@ repository gives `excluded_repository`.
 
 ## Good habits for an agent
 
-- Search the knowledge before a design choice. Ask for standards, decisions,
-  and owners.
+- Use ctxpipe each time a task touches how or why the organization built
+  something: a decision, an owner, an earlier attempt, the discussion behind
+  an issue.
+- Search with a short question or the key terms, not the full task.
+- Open the hits that you rely on. A snippet is not the source.
+- Open the linked items, or call `follow_links`, when one item does not hold
+  the full story.
 - Send calls that do not depend on each other in parallel.
-- Use `search_code`, then `read_file` on the refs that it returns.
-- Use `get_related` with a ref that you found, and a `query` or an `intent`, to
-  see why a decision was made or who owns a service.
-- Cite the refs in your answer, and say what still needs a check in the code.
+- Cite the refs that you opened, and say what still needs a check in the code.
 
 ```text
-Use ctxpipe before you plan this change. Call list_workspaces, then
-search_knowledge for the standards on authentication, and search_code for
-the session handling code. Exclude the repository that we work in.
+Use ctxpipe before you plan this change. Search the knowledge for the
+decisions on session handling, open the hits and their linked pull requests,
+and search_code for the session handling code. Exclude the repository that
+we work in.
 ```
 
 ## Limits and errors

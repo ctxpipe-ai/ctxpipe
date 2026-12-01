@@ -6,7 +6,7 @@ disable-model-invocation: true
 
 # preview-env mcp
 
-`{BASE_URL}/mcp`. The product MCP exposes **seven** read tools ([ADR-051](../../../../.ai/memory/decisions/ADR-051-mcp-read-surface.md)): `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, and `get_related`, plus the resource template `ctxpipe://{org}/{workspace}/{+ref}`. Each tool except `list_workspaces` needs an `org` slug argument. The server ignores `?orgSlug=`. No tool runs a model or a chat turn. `ctx_advisor` is gone. [Harness](../harness.md) is `PASS`. HTTP/CLI plus a short browser task. Flow format: [run-setup](../run-setup.md#flow-format).
+`{BASE_URL}/mcp`. The product MCP exposes **seven** read tools ([ADR-051](../../../../.ai/memory/decisions/ADR-051-mcp-read-surface.md)): `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, and `follow_links`, plus the resource template `ctxpipe://{org}/{workspace}/{+ref}`. Each tool except `list_workspaces` needs an `org` slug argument. The server ignores `?orgSlug=`. No tool runs a model or a chat turn. `ctx_advisor` is gone. [Harness](../harness.md) is `PASS`. HTTP/CLI plus a short browser task. Flow format: [run-setup](../run-setup.md#flow-format).
 
 ### MCP-1 Discovery
 **Requires** ONB-2.
@@ -48,7 +48,7 @@ disable-model-invocation: true
 1. `initialize` and then `tools/list` on `POST {BASE_URL}/mcp` with `x-api-key` and `accept: application/json, text/event-stream`. Keep the `instructions` text of the `initialize` result.
 
 **Expect (UI)** none.
-**Expect (backend)** `tools/list` contains exactly the seven read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `list_workspaces` carries `_meta["anthropic/alwaysLoad"]: true`; the `initialize` `instructions` start with the rules (under 512 characters), then name `{orgSlug}` with its Workspace slugs, and are under 2,048 characters in total; actor type in the trace is `org_api_key`.
+**Expect (backend)** `tools/list` contains exactly the seven read tools and no `ctx_advisor`; each tool has a `title` and `readOnlyHint: true`; `search_knowledge`, `search_code` and `read_file` carry `_meta["anthropic/alwaysLoad"]: true`, and the other tools do not; the `initialize` `instructions` say what ctxpipe holds and when to use it in the first 512 characters, then give the loop "ask, open, follow", then name `{orgSlug}` with its Workspace slugs, and are under 2,048 characters in total; actor type in the trace is `org_api_key`.
 **Budget** 2 s / 5 s.
 **Evidence** the JSON-RPC result; trace.
 
@@ -58,7 +58,7 @@ disable-model-invocation: true
 1. `list_workspaces` with `{"org":"{orgSlug}"}`, then with `{"org":"{orgSlug}","workspace":"{workspace1Slug}"}`.
 2. `search_knowledge` with `org`, `workspace: "{workspace1Slug}"`, and a one-sentence `query` about a named file in the Workspace. Keep the first hit `ref`.
 3. `read_file` with `org`, `workspace`, and that `ref`; then `list_files` with `org` and `workspace`.
-4. `get_related` with `org`, `workspace`, `seeds: [ref]`, `maxDepth: 1`, and no `query`.
+4. `follow_links` with `org`, `workspace`, `seeds: [ref]`, `maxDepth: 1`, and no `query`.
 5. `resources/read` with `uri` `ctxpipe://{orgSlug}/{workspace1Slug}/{ref}`.
 6. `search_code` with `org`, `mode: "literal"`, a `query` that appears in a linked repository, and `excludeRepositories: []`. Skip this step when the Workspace links no repository.
 7. Call `search_knowledge` with `org` set to a slug that does not exist.
