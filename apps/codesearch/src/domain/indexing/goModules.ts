@@ -1,4 +1,4 @@
-import { join, posix } from "node:path"
+import { posix } from "node:path"
 
 import { readCheckoutText } from "../repositories/paths.js"
 import { findBuildFiles } from "./buildRoots.js"

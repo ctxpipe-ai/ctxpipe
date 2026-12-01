@@ -1,4 +1,4 @@
-import { join, posix } from "node:path"
+import { posix } from "node:path"
 
 import { parse } from "smol-toml"
 import { z } from "zod"
