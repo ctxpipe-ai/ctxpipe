@@ -14,7 +14,11 @@ const CODEX_LIMIT = 32 * 1024
 
 const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`
 
-/** The AGENTS.md files of the repository that git tracks or would track. */
+/**
+ * The AGENTS.md files that a session can load: tracked, untracked and ignored
+ * ones (an agent reads an ignored file too), but none in node_modules, where no
+ * session runs.
+ */
 function agentsFiles(repoRoot: string): string[] {
   try {
     return (
@@ -26,7 +30,6 @@ function agentsFiles(repoRoot: string): string[] {
           "-z",
           "--cached",
           "--others",
-          "--exclude-standard",
           "--",
           "AGENTS.md",
           "**/AGENTS.md",
@@ -38,8 +41,14 @@ function agentsFiles(repoRoot: string): string[] {
         },
       )
         .split("\0")
-        // A tracked file that is deleted but not staged is not loaded.
-        .filter((f) => f && existsSync(join(repoRoot, f)))
+        // No session runs in node_modules, and a tracked file that is deleted
+        // but not staged is not loaded.
+        .filter(
+          (f) =>
+            f &&
+            !/(^|\/)node_modules\//.test(f) &&
+            existsSync(join(repoRoot, f)),
+        )
     )
   } catch {
     return []

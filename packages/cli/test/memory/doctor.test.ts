@@ -161,6 +161,19 @@ describe("memory doctor: always-loaded instructions", () => {
     expect(check?.detail).not.toContain("apps/old")
   })
 
+  it("counts an AGENTS.md that git ignores, but not one in node_modules", () => {
+    const cwd = repoWithAgents({
+      "AGENTS.md": 24_000,
+      "local/AGENTS.md": 9_000,
+      "node_modules/pkg/AGENTS.md": 40_000,
+    })
+    writeFileSync(join(cwd, ".gitignore"), "local/\nnode_modules/\n")
+    const check = doctorChecks(cwd)["instruction-size"]
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("local 32.2 KiB")
+    expect(check?.detail).not.toContain("node_modules")
+  })
+
   it("is ok with room to spare", () => {
     const cwd = repoWithAgents({
       "AGENTS.md": 4_000,
