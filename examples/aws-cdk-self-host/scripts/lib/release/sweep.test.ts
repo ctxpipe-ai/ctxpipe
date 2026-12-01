@@ -7,7 +7,6 @@ import {
   test,
 } from "bun:test"
 
-import { ACMClient } from "@aws-sdk/client-acm"
 import { CloudFormationClient } from "@aws-sdk/client-cloudformation"
 import { CloudWatchLogsClient } from "@aws-sdk/client-cloudwatch-logs"
 import { EC2Client } from "@aws-sdk/client-ec2"
@@ -23,7 +22,6 @@ import { HttpResponse, http } from "msw"
 import { clientConfig } from "../aws"
 import type { StackInventory } from "../stack"
 import { setupFetchMocks } from "../test-msw"
-import { cloudflareDns } from "./cloudflare-dns"
 import { deleteRecordsUnder, sweep } from "./sweep"
 
 /*
@@ -37,11 +35,6 @@ const tag = { key: "ctxpipe:release-test", value: "r1" }
 
 type Account = {
   stack?: string
-  /** The status of the network stack of an external-DNS run, when it is there. */
-  networkStack?: string
-  certificates: { arn: string; domain: string }[]
-  /** The records of the Cloudflare zone `ctxpipe.dev`. */
-  cloudflareRecords: { name: string; type: string }[]
   /** EC2 resources with their tag value (the run id). */
   volumes: { id: string; run: string }[]
   snapshots: { id: string; volume: string; run: string }[]
@@ -64,8 +57,6 @@ type Account = {
   logGroups: string[]
 }
 const empty = (): Account => ({
-  certificates: [],
-  cloudflareRecords: [{ name: "app.ctxpipe.dev", type: "CNAME" }],
   volumes: [],
   snapshots: [],
   addresses: [],
@@ -119,15 +110,6 @@ const server = setupFetchMocks(
     async ({ request }) => {
       const form = new URLSearchParams(await request.text())
       expect(form.get("Action")).toBe("DescribeStacks")
-      if (form.get("StackName") === "CtxpipeRelease-r1-Network")
-        return account.networkStack
-          ? xml(
-              `<DescribeStacksResponse><DescribeStacksResult><Stacks><member><StackName>CtxpipeRelease-r1-Network</StackName><StackStatus>${account.networkStack}</StackStatus><CreationTime>2026-11-01T00:00:00Z</CreationTime></member></Stacks></DescribeStacksResult></DescribeStacksResponse>`,
-            )
-          : new HttpResponse(
-              `<ErrorResponse><Error><Type>Sender</Type><Code>ValidationError</Code><Message>Stack with id CtxpipeRelease-r1-Network does not exist</Message></Error><RequestId>1</RequestId></ErrorResponse>`,
-              { status: 400, headers: { "content-type": "text/xml" } },
-            )
       const members = account.stack
         ? `<member><StackName>CtxpipeRelease-r1</StackName><StackStatus>${account.stack}</StackStatus><CreationTime>2026-11-01T00:00:00Z</CreationTime></member>`
         : ""
@@ -136,37 +118,6 @@ const server = setupFetchMocks(
       )
     },
   ),
-  http.get("https://api.cloudflare.com/client/v4/zones", () =>
-    HttpResponse.json({ success: true, result: [{ id: "zone-1" }] }),
-  ),
-  http.get(
-    "https://api.cloudflare.com/client/v4/zones/zone-1/dns_records",
-    ({ request }) => {
-      const suffix =
-        new URL(request.url).searchParams.get("name.endswith") ?? ""
-      return HttpResponse.json({
-        success: true,
-        result: account.cloudflareRecords
-          .filter((r) => r.name.endsWith(suffix))
-          .map((r, i) => ({ id: String(i), content: "x", ...r })),
-        result_info: { page: 1, total_pages: 1 },
-      })
-    },
-  ),
-  http.post(`https://acm.${region}.amazonaws.com/`, ({ request }) => {
-    expect(request.headers.get("x-amz-target")).toBe(
-      "CertificateManager.ListCertificates",
-    )
-    return HttpResponse.json(
-      {
-        CertificateSummaryList: account.certificates.map((c) => ({
-          CertificateArn: c.arn,
-          DomainName: c.domain,
-        })),
-      },
-      { headers: { "content-type": "application/x-amz-json-1.1" } },
-    )
-  }),
   http.post(`https://ec2.${region}.amazonaws.com/`, async ({ request }) => {
     const form = new URLSearchParams(await request.text())
     const action = form.get("Action")
@@ -383,7 +334,6 @@ const clients = {
   secrets: new SecretsManagerClient(config),
   ses: new SESv2Client(config),
   route53: new Route53Client({ ...config, region: "us-east-1" }),
-  acm: new ACMClient(config),
 }
 const inventory: StackInventory = {
   liveStackId: undefined,
@@ -410,7 +360,7 @@ const target = {
     "agent+selfhost-r1-owner@inbox.example.com",
     "selfhost-test.example.com",
   ],
-  dns: { zoneId: "Z1" },
+  zone: { id: "Z1" },
   domain: "r1.selfhost-test.example.com",
 }
 
@@ -474,10 +424,6 @@ describe("the leftover sweep", () => {
         // A record of another run in the shared zone.
         { name: "r12.selfhost-test.example.com.", type: "A" },
       ],
-      certificates: [
-        { arn: "arn:cert-run", domain: "r1.selfhost-test.example.com" },
-        { arn: "arn:cert-other", domain: "r12.selfhost-test.example.com" },
-      ],
       logGroups: [
         "CtxpipeRelease-r1-BackendTaskdockertlsLogGroup-Ab12",
         // Another log group whose name starts with a name of the run.
@@ -503,65 +449,9 @@ describe("the leftover sweep", () => {
         "Secret: ctxpipe-release-test/r1/decision-api-key",
         "SES identity: selfhost-test.example.com",
         "DNS record: r1.selfhost-test.example.com. A",
-        "ACM certificate: arn:cert-run",
         "Log group: CtxpipeRelease-r1-BackendTaskdockertlsLogGroup-Ab12",
       ].sort(),
     )
-  })
-
-  test("with external DNS, names the network stack, the Cloudflare records and the certificate of the name", async () => {
-    const external = {
-      ...target,
-      identities: ["selfhost-test.ctxpipe.dev"],
-      otherStacks: ["CtxpipeRelease-r1-Network"],
-      dns: {
-        cloudflare: cloudflareDns("cf-test-token", "selfhost-test.ctxpipe.dev"),
-      },
-      domain: "selfhost-test.ctxpipe.dev",
-    }
-    account = {
-      ...empty(),
-      networkStack: "DELETE_IN_PROGRESS",
-      identities: ["selfhost-test.ctxpipe.dev"],
-      cloudflareRecords: [
-        ...empty().cloudflareRecords,
-        { name: "selfhost-test.ctxpipe.dev", type: "CNAME" },
-        { name: "x._domainkey.selfhost-test.ctxpipe.dev", type: "CNAME" },
-        // Its name ends with the name, but it is not below it.
-        { name: "oldselfhost-test.ctxpipe.dev", type: "CNAME" },
-      ],
-      certificates: [
-        { arn: "arn:cert-run", domain: "selfhost-test.ctxpipe.dev" },
-        { arn: "arn:cert-other", domain: "app.ctxpipe.dev" },
-      ],
-    }
-
-    expect((await sweep(clients, external)).sort()).toEqual(
-      [
-        "CloudFormation stack: CtxpipeRelease-r1-Network (DELETE_IN_PROGRESS)",
-        "SES identity: selfhost-test.ctxpipe.dev",
-        "Cloudflare record: selfhost-test.ctxpipe.dev CNAME",
-        "Cloudflare record: x._domainkey.selfhost-test.ctxpipe.dev CNAME",
-        "ACM certificate: arn:cert-run",
-      ].sort(),
-    )
-
-    // After the teardown: the network stack is gone.
-    account = empty()
-    expect(await sweep(clients, external)).toEqual([])
-
-    // A run that did not get the name: the records, the certificate and the
-    // identity of the name are of another run.
-    account = {
-      ...empty(),
-      cloudflareRecords: [{ name: "selfhost-test.ctxpipe.dev", type: "CNAME" }],
-      certificates: [
-        { arn: "arn:cert-other-run", domain: "selfhost-test.ctxpipe.dev" },
-      ],
-    }
-    expect(
-      await sweep(clients, { ...external, identities: [], dns: undefined }),
-    ).toEqual([])
   })
 
   test("the DNS cleanup deletes the records of the run, and no record of the zone or of another run", async () => {

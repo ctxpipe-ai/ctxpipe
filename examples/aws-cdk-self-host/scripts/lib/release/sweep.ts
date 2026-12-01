@@ -1,4 +1,3 @@
-import type { ACMClient } from "@aws-sdk/client-acm"
 import {
   type CloudFormationClient,
   DescribeStacksCommand,
@@ -52,8 +51,6 @@ import {
 import { errorName } from "../aws"
 import { volumeSnapshots } from "../knowledge-store"
 import type { StackInventory } from "../stack"
-import { certificatesOf } from "./certificate"
-import type { CloudflareDns } from "./cloudflare-dns"
 
 /*
  * The leftover sweep after the teardown. Each deploy of the run tags the
@@ -75,7 +72,6 @@ type SweepClients = {
   secrets: SecretsManagerClient
   ses: SESv2Client
   route53: Route53Client
-  acm: ACMClient
 }
 
 type SweepTarget = {
@@ -83,19 +79,9 @@ type SweepTarget = {
   inventory: StackInventory
   /** The SES identities of the run: the test addresses and the zone's domain. */
   identities: string[]
-  /** The other stacks of the run (the network stack), by name. */
-  otherStacks?: string[]
-  /**
-   * Where the records of the domain are: the hosted zone that the runs
-   * share (it stays), or the Cloudflare zone of an external-DNS run.
-   * Absent: the run did not get the name, so nothing at it is of the run.
-   */
-  dns?: { zoneId: string } | { cloudflare: CloudflareDns }
-  /**
-   * The domain of the run: `<run id>.<zone>`, or the name of an
-   * external-DNS run. No record at it or below it may stay, and no
-   * certificate of it.
-   */
+  /** The hosted zone that the runs share; it stays. */
+  zone: { id: string }
+  /** The domain of the run in the zone (`<run id>.<zone>`). No record at it or below it may stay. */
   domain: string
 }
 
@@ -127,19 +113,6 @@ export async function sweep(
       left.push(
         `CloudFormation stack: ${stack.StackName} (${stack.StackStatus})`,
       )
-  }
-
-  for (const name of target.otherStacks ?? []) {
-    try {
-      const stack = (
-        await clients.cfn.send(new DescribeStacksCommand({ StackName: name }))
-      ).Stacks?.[0]
-      if (stack && stack.StackStatus !== "DELETE_COMPLETE")
-        left.push(`CloudFormation stack: ${name} (${stack.StackStatus})`)
-    } catch (error) {
-      // A stack name that no live stack has.
-      if (errorName(error) !== "ValidationError") throw error
-    }
   }
 
   const ec2 = { client: clients.ec2 }
@@ -341,19 +314,12 @@ export async function sweep(
       (page) => page.logGroups,
     ))
       if (group.logGroupName === name) left.push(`Log group: ${name}`)
-  if (!target.dns) return left
-  if ("zoneId" in target.dns)
-    for (const record of await runRecords(
-      clients.route53,
-      target.dns.zoneId,
-      target.domain,
-    ))
-      left.push(`DNS record: ${record.Name} ${record.Type}`)
-  else
-    for (const record of await target.dns.cloudflare.records())
-      left.push(`Cloudflare record: ${record.name} ${record.type}`)
-  for (const arn of await certificatesOf(clients.acm, target.domain))
-    left.push(`ACM certificate: ${arn}`)
+  for (const record of await runRecords(
+    clients.route53,
+    target.zone.id,
+    target.domain,
+  ))
+    left.push(`DNS record: ${record.Name} ${record.Type}`)
   return left
 }
 

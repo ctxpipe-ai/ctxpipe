@@ -140,7 +140,7 @@ Give these values with a flag or an environment variable:
 | Flag | Variable | Value |
 | --- | --- | --- |
 | `--account-id` | `SELFHOST_ACCOUNT_ID` | The id of the AWS account of the runs. The run stops before any spend when the credentials are of another account |
-| `--zone-id` | `SELFHOST_ZONE_ID` | A public Route53 hosted zone of the account that the runs share. The run adds its records and the teardown removes them. Not with `--domain` |
+| `--zone-id` | `SELFHOST_ZONE_ID` | A public Route53 hosted zone of the account that the runs share. The run adds its records and the teardown removes them |
 | `--zone-name` | `SELFHOST_ZONE_NAME` | The domain of that zone |
 | `--inbox-command` | `SELFHOST_INBOX_COMMAND` | A command that gets `<address> --link <url prefix> --timeout <seconds>` and prints the first link of the newest mail to the address that starts with the prefix (for example `factory inbox wait`) |
 | `--email-domain` | `SELFHOST_EMAIL_DOMAIN` | The domain of that inbox. The test addresses are `agent+selfhost-<run id>-<role>@<domain>` |
@@ -159,28 +159,6 @@ AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
   --inbox-command "factory inbox wait" --email-domain agents.example.com
 ```
 
-### With an existing network and DNS at Cloudflare (`--domain`)
-
-With `--domain selfhost-test.ctxpipe.dev`, the run deploys as a customer with a VPC and DNS at Cloudflare does (ADR-076 decision 7.3), and takes no zone flags. Both versions must have the props of 4.0.0 (`network`, `customDomain.certificate`, `loadBalancer.allowedCidrs`), so give `--from` and `--to`: they have no default with `--domain`. One run at a time uses the name: the run stops before any spend when a record is at the name or below it.
-
-- Before the deploy, it requests an ACM certificate of the name and writes its validation CNAME at Cloudflare. It passes the issued certificate to the construct (`-c certificateArn=…`).
-- `-c newNetwork=1` makes a second stack, `CtxpipeRelease-<run id>-Network`: a VPC with public and private subnets and one NAT gateway. The ctxpipe stack goes into its private subnets. `-c allowedCidrs=…` sets the published Cloudflare IPv4 ranges, so that only Cloudflare reaches the load balancer.
-- After each deploy, it reads the stack output `DnsRecords`, and writes those records at Cloudflare. The token can edit each record of the zone, so the harness writes and deletes only records at the name or below it, and writes none when the output names another host: the name as a proxied CNAME to the load balancer, and the DKIM CNAMEs (not proxied). It waits until SES finds the DKIM records, because the stack sends mail from the name.
-- The name is behind Cloudflare Access. The smoke and the product checks run on the agent host and pass Access through its WARP client; the run has no service token.
-- The teardown deletes the ctxpipe stack, then the network stack, the certificate and each Cloudflare record at the name or below it. The sweep also fails the run on the network stack, a certificate of the name, or a Cloudflare record at the name.
-
-The Cloudflare API token has DNS edit on the zone (`ctxpipe.dev`). A person makes it once and adds it to the login keychain of the host: `security add-generic-password -s ctxpipe-selfhost-test-cloudflare-dns -a "$USER" -w` (the item is `CLOUDFLARE_TOKEN_ITEM` in `scripts/lib/release/cloudflare-dns.ts`). The run fails with the name of the item when it is missing.
-
-With `--record-verify`, the first deploy records the AWS answers of `ctxpipe aws verify` for its tests (`packages/cli/test/aws/verify/record-answers.ts`, with `AWS_PROFILE`): `recorded-external-dns-pending.json` before the records exist (SES DKIM pending), and `recorded-external-dns.json` after the deploy.
-
-```bash
-AWS_PROFILE=<sandbox profile> AWS_REGION=us-east-1 \
-  pnpm --filter @ctxpipe/aws-cdk-self-host release-test -- \
-  --account-id 111111111111 --domain selfhost-test.ctxpipe.dev \
-  --from canary --to canary \
-  --inbox-command "factory inbox wait" --email-domain agents.example.com
-```
-
 The proof runs of 2026-11-29 took 58 to 105 minutes; a failed upgrade with its rollback took the longest. Use an account that holds nothing else: the sweep reads the whole account.
 
 The AWS credentials must stay valid for the whole run. An SSO session that ends during the run stops the teardown. When the teardown fails, the run still deletes the decision key secret, so that the key does not stay in the account. A later stack delete then fails on `CtxPipeSecretsDecisionModelSecret…`, because its value refers to that secret. Delete the stack again and keep only that resource (`aws cloudformation delete-stack --stack-name <stack> --retain-resources <its logical id>`). Then run `pnpm teardown -- -c stackName=<stack>`, which deletes the kept secret.
@@ -190,7 +168,7 @@ The release test is also the check `build:selfhost-release:packages/aws-cdk/CHAN
 ### Rules for test stacks
 
 - The sandbox account holds only ctxpipe stacks under test. The agents, evals, the release test runner and the scoring run on the agent host through the factory CLI, not in the sandbox account.
-- A test stack gets a name under `ctxpipe.dev`, behind Cloudflare Access. Do not add a new domain for tests. A person adds the DNS record, as the DNS administrator of a customer does.
+- A test stack gets a name under `ctxpipe.dev`. Do not add a new domain for tests. A person adds the DNS record, as the DNS administrator of a customer does.
 - Each feature works with `modelProvider` kind `bedrock`. Only the decision model uses OpenRouter. Release tests run at the default Bedrock quotas of a new account, never at raised quotas, so that they show what a new self-hoster gets.
 - The construct goes into a customer's existing setup. Accept existing resources (a VPC, a certificate, DNS outside Route 53, for example Cloudflare), and create one only as the default.
 

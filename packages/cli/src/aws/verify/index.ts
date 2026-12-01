@@ -6,6 +6,7 @@
 import type { Stack } from "@aws-sdk/client-cloudformation"
 
 import { runTargetChecks } from "../../checks/target.js"
+import { parseDnsRecords, recordLines } from "../doctor/checks/dns.js"
 import {
   createContext,
   type DoctorContext,
@@ -22,7 +23,6 @@ import {
 import {
   checkAdminIdentity,
   checkCaller,
-  checkExternalDns,
   checkHost,
   checkServices,
   checkStack,
@@ -78,39 +78,25 @@ export async function runVerify(
   ])
 
   const origin = stack && stackOutput(stack, "AppUrl")
-  const domain = origin ? new URL(origin).hostname : context.settings.domain
-  const dns =
-    stack && domain
-      ? await checkExternalDns(context, stack, domain).catch(
-          (error: unknown) => [failed("dns.resolve", error)],
-        )
-      : []
   let targets: CheckResult[]
-  const unresolved = dns.some(
-    (c) => c.id === "dns.resolve" && c.status !== "pass",
-  )
-  const login = origin && !unresolved && (await loginHost(origin))
-  if (unresolved) {
-    // The target checks need the domain to resolve. Their fetch errors would
-    // hide the person step of dns.resolve.
-    targets = [skip("target", "Needs dns.resolve.")]
-  } else if (origin && login) {
-    // A proxy in front of the origin (for example Cloudflare Access) sends
-    // this host to its login. A device that passes the proxy (for example
-    // with the WARP client of the organization) gets no redirect.
-    targets = [
-      {
-        id: "target",
-        status: "needs_person",
-        detail: `${origin} sends this host to the login of ${login}, so the target checks cannot reach ctxpipe from here.`,
-        fix: {
-          say: `Open ${origin} in your browser, and sign in at ${login}. Tell me when ctxpipe shows its page. On a device that passes the login (for example with the WARP client of your organization), verify runs the target checks.`,
-        },
-      },
-    ]
-  } else if (origin) {
+  if (stack && origin) {
     progress(`Running the target checks against ${origin}`)
-    targets = await runTargetChecks({ baseUrl: origin, apiKey })
+    // External DNS (ADR-076 decision 7.2): the output DnsRecords holds the
+    // records that the stack cannot write itself. When the origin does not
+    // answer, the DNS admin may not have added them yet.
+    const records = recordLines(
+      parseDnsRecords(stackOutput(stack, "DnsRecords")),
+    )
+    targets = (await runTargetChecks({ baseUrl: origin, apiKey })).map((c) =>
+      c.id === "target.status" && c.status === "fail" && records
+        ? {
+            ...c,
+            fix: {
+              say: `If ${new URL(origin).hostname} is not in DNS yet, ask your DNS admin to add these records: ${records}. Then run verify again.`,
+            },
+          }
+        : c,
+    )
   } else {
     // The target checks of `ctxpipe/checks` need the origin. A complete stack
     // with no origin is no working deploy.
@@ -126,7 +112,7 @@ export async function runVerify(
     ]
   }
 
-  const checks = [caller, stackResult, ...resources, ...dns, ...targets]
+  const checks = [caller, stackResult, ...resources, ...targets]
   return {
     checks,
     ...(origin ? { origin } : {}),
@@ -145,27 +131,6 @@ function failed(id: string, error: unknown): CheckResult {
     id,
     status: "fail",
     detail: `The check could not run: ${errorText(error)}`,
-  }
-}
-
-/**
- * The host of a login that the origin sends a request to: a proxy in front
- * of the origin (for example Cloudflare Access). Undefined when the origin
- * answers itself, or does not answer (the target checks then fail).
- */
-async function loginHost(origin: string): Promise<string | undefined> {
-  try {
-    const response = await fetch(new URL("/.status", origin), {
-      redirect: "manual",
-      signal: AbortSignal.timeout(20_000),
-    })
-    const location = response.headers.get("location")
-    if (response.status < 300 || response.status >= 400 || !location)
-      return undefined
-    const host = new URL(location, origin).hostname
-    return host === new URL(origin).hostname ? undefined : host
-  } catch {
-    return undefined
   }
 }
 
