@@ -253,12 +253,8 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // the two listings (definitionChanges in plan.mjs). prerequisites.mjs is a
   // definition too: it names the prerequisites and their needs, and the key
   // of each check that has a prerequisite holds it (prerequisiteInputs). The
-  // code of each prerequisite is in a module of
-  // scripts/checks/prerequisites/, which no code that lists or runs checks
-  // imports. Such a module is a runner file (above), and the key of each
-  // check that needs it holds it, so the selector selects those checks. The
-  // files that
-  // the listing imports and that run the checks of every family stay full-run
+  // code of each prerequisite is a runner file (above). The files that the
+  // listing imports and that run the checks of every family stay full-run
   // inputs: families.mjs, the host pins of the runner, and toolchain.mjs,
   // whose record is part of each key. A project key does not hold them. A
   // patch is a definition too: the base listing installs without the patches

@@ -1501,8 +1501,12 @@ test("the runner inputs of a check of a selectAll lane are its runner files and 
   // A selector keeps a screenshot check (`selectAll`) only when an input
   // other than a runner input reached it. The factory reads the lane inputs
   // from one check of each lane name, and it treats a runner file that
-  // another input also matches as a normal lane input.
+  // another input also matches as a normal lane input. A prerequisite module
+  // is a runner file of gate.mjs, but no runner input: a screenshot check
+  // keeps a change to its own prerequisite (visual-container,
+  // storybook-build).
   const isRunnerFile = (path) =>
+    !path.startsWith("scripts/checks/prerequisites/") &&
     decideMode({
       config: {
         mode: "gate",
