@@ -50,6 +50,7 @@ import {
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
 import { checkStagedShards } from "../zoekt/shardMetadata.js"
+import { childArgv } from "./childArgv.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
 import {
@@ -523,17 +524,23 @@ async function indexRepository(params: {
     await writeFile(metaPath, JSON.stringify(metadata))
     await withIndexerProcessSlot(() =>
       runCommand(
-        [
-          "zoekt-index",
-          "-index",
-          stagingDir,
-          "-parallelism",
-          "1",
-          "-meta",
-          metaPath,
-          params.clonePath,
-        ],
+        childArgv(
+          [
+            "zoekt-index",
+            "-index",
+            stagingDir,
+            "-parallelism",
+            "1",
+            "-meta",
+            metaPath,
+            // The checkout is the cwd: its path holds the org and repository
+            // ids, and each process can read this argv (ADR-079, decision 7).
+            ".",
+          ],
+          { ...params.address, cwd: params.clonePath },
+        ),
         {
+          cwd: params.clonePath,
           outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
           env: indexerChildEnv(),
           heartbeat: { indexerId: "zoekt" },

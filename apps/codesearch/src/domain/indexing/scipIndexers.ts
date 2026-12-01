@@ -40,6 +40,7 @@ import {
 } from "./buildRoots.js"
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
+import { childArgv } from "./childArgv.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { prepareDotnetCheckout } from "./dotnetProjects.js"
 import { findGoRuns } from "./goModules.js"
@@ -292,20 +293,23 @@ async function runIndexerSubprocess(
 ): Promise<void> {
   const subprocess = (() => {
     try {
-      return Bun.spawn(input.argv, {
-        cwd: input.checkoutPath,
-        env: {
-          ...indexerChildEnv(input.env),
-          ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
-          ...(input.heapMb
-            ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
-            : {}),
+      return Bun.spawn(
+        childArgv(input.argv, { ...input, cwd: input.checkoutPath }),
+        {
+          cwd: input.checkoutPath,
+          env: {
+            ...indexerChildEnv(input.env),
+            ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
+            ...(input.heapMb
+              ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
+              : {}),
+          },
+          stdout: "pipe",
+          stderr: "pipe",
+          // Its own process group, so that no child of the indexer lives on.
+          detached: true,
         },
-        stdout: "pipe",
-        stderr: "pipe",
-        // Its own process group, so that no child of the indexer lives on.
-        detached: true,
-      })
+      )
     } catch (error) {
       throw new Error(
         `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${

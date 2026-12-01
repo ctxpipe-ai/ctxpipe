@@ -9,7 +9,7 @@ import {
 } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, relative, resolve } from "node:path"
 
 import {
   InMemorySpanExporter,
@@ -28,6 +28,7 @@ import {
 
 import * as observability from "../../observability/logger.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
+import { repoCheckoutPath } from "../repositories/paths.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
   runScipIndexer,
@@ -334,7 +335,13 @@ describe("runScipIndexer", () => {
 
   it("runs pyrefly with the run config of codesearch, one thread per slot and no Node heap", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
+    // As in production, the checkout and the job folder are in the folder of
+    // the repository, so the argv gives the config relative to the checkout.
+    const checkoutPath = repoCheckoutPath(
+      "org_test",
+      "repo_test",
+      basename(directory),
+    )
     const shardPath = join(directory, "shards", "python.scip")
     await mkdir(checkoutPath)
     vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
@@ -342,9 +349,9 @@ describe("runScipIndexer", () => {
     // The run config is in the temp directory of the run, which is removed
     // when the run ends, so the fake reads it while it runs.
     let config = ""
-    const spawn = vi.fn((argv: string[], _options?: object) => {
+    const spawn = vi.fn((argv: string[], options: { cwd: string }) => {
       config = readFileSync(
-        argv[argv.indexOf("--config") + 1] as string,
+        resolve(options.cwd, argv[argv.indexOf("--config") + 1] as string),
         "utf8",
       )
       writeFileSync(outputOf(argv), "index")
@@ -368,7 +375,7 @@ describe("runScipIndexer", () => {
         "pyrefly",
         "check",
         "--config",
-        expect.stringMatching(/\/repo_test\/jobs\/[^/]+\/tmp\/pyrefly\.toml$/),
+        expect.stringMatching(/^\.\.\/\.\.\/jobs\/[^/]+\/tmp\/pyrefly\.toml$/),
         "--report-scip",
         resolve(shardPath),
         "--skip-interpreter-query",
@@ -400,6 +407,7 @@ describe("runScipIndexer", () => {
     } finally {
       vi.restoreAllMocks()
       vi.unstubAllEnvs()
+      await rm(checkoutPath, { recursive: true, force: true })
       await rm(directory, { recursive: true, force: true })
     }
   })
@@ -443,7 +451,11 @@ describe("runScipIndexer", () => {
 
   it("runs Python after the TypeScript run of the same checkout, not between its projects", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
+    const checkoutPath = repoCheckoutPath(
+      "org_test",
+      "repo_test",
+      basename(directory),
+    )
     // Two TypeScript projects: their workspace links stay between the runs.
     writeFiles(checkoutPath, {
       "tsconfig.json": "{}",
@@ -492,6 +504,7 @@ describe("runScipIndexer", () => {
         "pyrefly",
       ])
     } finally {
+      await rm(checkoutPath, { recursive: true, force: true })
       await rm(directory, { recursive: true, force: true })
     }
   })

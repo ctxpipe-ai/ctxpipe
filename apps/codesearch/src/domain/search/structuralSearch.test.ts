@@ -1,5 +1,12 @@
 import { execFileSync, spawn } from "node:child_process"
 import {
+  closeSync,
+  mkdtempSync,
+  openSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
+import {
   mkdir,
   mkdtemp,
   realpath,
@@ -8,7 +15,7 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join, relative } from "node:path"
+import { dirname, join, relative } from "node:path"
 import { Readable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
@@ -20,41 +27,51 @@ import {
 } from "./structuralSearch.js"
 
 // Vitest runs in Node, so give runStructuralSearch a Bun.spawn that starts
-// the real ast-grep binary.
-function stubBunSpawnWithNode(): void {
+// the real ast-grep binary. It records the argv of each call. Bun gives a
+// child its stdin bytes as a file (a memfd), which `/dev/stdin` can open;
+// Node gives a socket, which it cannot. So the stub gives a file too.
+function stubBunSpawnWithNode(): string[][] {
+  const calls: string[][] = []
   vi.stubGlobal("Bun", {
-    spawn: (argv: string[], options: { cwd: string }) => {
+    spawn: (argv: string[], options: { cwd: string; stdin?: Uint8Array }) => {
+      calls.push(argv)
+      const input = join(
+        mkdtempSync(join(tmpdir(), "structural-search-stdin-")),
+        "stdin",
+      )
+      writeFileSync(input, options.stdin ?? new Uint8Array())
+      const stdin = openSync(input, "r")
       const child = spawn(argv[0] as string, argv.slice(1), {
         cwd: options.cwd,
+        stdio: [stdin, "pipe", "pipe"],
       })
+      closeSync(stdin)
+      rmSync(dirname(input), { recursive: true, force: true })
       return {
-        stdout: Readable.toWeb(child.stdout),
-        stderr: Readable.toWeb(child.stderr),
+        stdout: Readable.toWeb(child.stdout as Readable),
+        stderr: Readable.toWeb(child.stderr as Readable),
         exited: new Promise((done) => child.on("close", done)),
       }
     },
   })
+  return calls
 }
 
 describe("buildAstGrepArgv", () => {
   it("builds an ast-grep argv without shell interpretation", () => {
     const argv = buildAstGrepArgv({
-      pattern: "$CALL($ARG); rm -rf /",
-      lang: "typescript",
       globs: ["src/**/*.ts", "!**/*.test.ts"],
-      paths: ["/repo/checkout/src", "/repo/checkout/packages/api"],
+      paths: ["src", "packages/api"],
     })
 
     expect(argv).toEqual([
       "ast-grep",
-      "run",
+      "scan",
       "--config",
       "/dev/null",
-      "--pattern",
-      "$CALL($ARG); rm -rf /",
+      "--rule",
+      "/dev/stdin",
       "--json=stream",
-      "--lang",
-      "typescript",
       "--globs",
       "src/**/*.ts",
       "--globs",
@@ -62,10 +79,94 @@ describe("buildAstGrepArgv", () => {
       "--globs",
       "!.git",
       "--",
-      "/repo/checkout/src",
-      "/repo/checkout/packages/api",
+      "src",
+      "packages/api",
     ])
     expect(argv[0]).not.toBe("sg")
+  })
+})
+
+describe("runStructuralSearch", () => {
+  // ADR-079, decision 7: each process can read the argv of each other
+  // process, so the argv holds no pattern and no org or repository id.
+  it("gives ast-grep no pattern and no org or repository id in argv", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "structural-search-")),
+    )
+    const checkoutPath = join(
+      root,
+      "org_argvtrap",
+      "repo_argvtrap",
+      "checkouts",
+      "default",
+    )
+    await mkdir(join(checkoutPath, "src"), { recursive: true })
+    await writeFile(join(checkoutPath, "src", "a.py"), "secret_call(1)\n")
+    const calls = stubBunSpawnWithNode()
+
+    try {
+      for (const lang of ["python", undefined]) {
+        const matches = await runStructuralSearch({
+          checkoutPath,
+          pattern: "secret_call($A)",
+          lang,
+          globs: ["src/**"],
+          paths: [join(checkoutPath, "src")],
+          limit: 10,
+        })
+        expect(
+          matches.map((match) => relative(checkoutPath, String(match.file))),
+          String(lang),
+        ).toEqual(["src/a.py"])
+      }
+      expect(calls.length).toBeGreaterThan(2)
+      for (const part of calls.flat()) {
+        expect(part).not.toContain("secret_call")
+        expect(part).not.toContain("org_argvtrap")
+        expect(part).not.toContain("repo_argvtrap")
+      }
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(root, { recursive: true, force: true })
+    }
+  })
+
+  it("searches each language where the pattern parses when no language is given, and returns the fields of a run match", async () => {
+    const root = await realpath(
+      await mkdtemp(join(tmpdir(), "structural-search-")),
+    )
+    const checkoutPath = join(root, "checkout")
+    await mkdir(checkoutPath)
+    await writeFile(join(checkoutPath, "main.py"), "def a(x):\n    print(x)\n")
+    await writeFile(join(checkoutPath, "main.js"), "function a(x) {}\n")
+    await writeFile(join(checkoutPath, "main.css"), "a { color: red }\n")
+    stubBunSpawnWithNode()
+
+    try {
+      // The pattern parses in Python only; in JavaScript it is two nodes.
+      const matches = await runStructuralSearch({
+        checkoutPath,
+        pattern: "def a($X): $$$B",
+        paths: [checkoutPath],
+        limit: 10,
+      })
+
+      expect(
+        matches.map((match) => relative(checkoutPath, String(match.file))),
+      ).toEqual(["main.py"])
+      expect(Object.keys(matches[0] ?? {}).sort()).toEqual([
+        "charCount",
+        "file",
+        "language",
+        "lines",
+        "metaVariables",
+        "range",
+        "text",
+      ])
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(root, { recursive: true, force: true })
+    }
   })
 })
 
@@ -208,7 +309,7 @@ describe("structural search path containment", () => {
     try {
       const matches = await runStructuralSearch({
         checkoutPath,
-        pattern: "$A",
+        pattern: "echo $A",
         lang: "bash",
         globs: ["*"],
         paths: [checkoutPath],
@@ -246,7 +347,7 @@ describe("structural search path containment", () => {
     try {
       const matches = await runStructuralSearch({
         checkoutPath,
-        pattern: "$A",
+        pattern: "echo $A",
         lang: "bash",
         globs: ["*"],
         paths: [checkoutPath],

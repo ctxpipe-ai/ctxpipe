@@ -14,13 +14,17 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
-import { repositoryIndexerCacheDir } from "../../config/paths.js"
+import {
+  REPO_CACHE_DIR,
+  repositoryIndexerCacheDir,
+} from "../../config/paths.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
+import { repoCheckoutPath } from "../repositories/paths.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -43,14 +47,23 @@ function documentsOf(index: Uint8Array): Document[] {
   return (decodeScipIndex(index).documents ?? []) as Document[]
 }
 
+// As in production, each checkout is in the folder of its repository, with
+// the job folders (ADR-079). This file has its own org id, so its cleanup
+// touches no checkout of another test file.
+const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
+afterAll(async () => {
+  await rm(join(REPO_CACHE_DIR, repo.orgId), { recursive: true, force: true })
+})
+
 async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
 ) {
   const directory = await mkdtemp(join(tmpdir(), "ctxpipe-real-scip-"))
+  // scip-ruby names the gem after the checkout folder.
+  const checkoutPath = repoCheckoutPath(repo.orgId, repo.repoId, "checkout")
   try {
-    const checkoutPath = join(directory, "checkout")
     await cp(
       fileURLToPath(
         new URL(`../../../test/fixtures/${fixture}/`, import.meta.url),
@@ -61,8 +74,7 @@ async function indexFixture(
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
     const result = await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
+      ...repo,
       indexerId,
       checkoutPath,
       shardPath,
@@ -89,6 +101,7 @@ async function indexFixture(
     }
   } finally {
     await rm(directory, { recursive: true, force: true })
+    await rm(checkoutPath, { recursive: true, force: true })
   }
 }
 
@@ -450,7 +463,7 @@ describe("the Maven wrapper (CTX-1921)", () => {
   // The wrapper installs Maven in the home of the indexer run: the indexer
   // cache of the repository of indexFixture.
   const dists = join(
-    repositoryIndexerCacheDir("org_test", "repo_test"),
+    repositoryIndexerCacheDir(repo.orgId, repo.repoId),
     "home",
     ".m2",
     "wrapper",
@@ -649,9 +662,12 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
 
   const env = () => ({ PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` })
 
-  /** A new checkout with one module, in its own parent folder. */
+  /**
+   * A new checkout with one module, in its own repository folder, so in its
+   * own parent folder (`checkouts`), as in production.
+   */
   async function checkout(name: string): Promise<string> {
-    const path = join(root, name, "checkout")
+    const path = repoCheckoutPath(repo.orgId, `repo_${name}`, "checkout")
     await writeFiles(path, {
       "app/main.py": "def main() -> int:\n    return 1\n",
     })
@@ -690,8 +706,8 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
   async function codesearchRun(checkoutPath: string): Promise<string> {
     const shard = join(dirname(checkoutPath), "codesearch.scip")
     await runScipIndexer({
-      orgId: "org_test",
-      repoId: "repo_test",
+      orgId: repo.orgId,
+      repoId: basename(dirname(dirname(checkoutPath))),
       indexerId: "python",
       checkoutPath,
       shardPath: shard,

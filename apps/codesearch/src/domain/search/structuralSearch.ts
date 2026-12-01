@@ -33,9 +33,65 @@ export async function resolveStructuralSearchPaths(
   return { checkoutPath: resolvedCheckoutPath as string, paths: resolvedPaths }
 }
 
+/**
+ * The languages of ast-grep 0.51
+ * (https://ast-grep.github.io/reference/languages.html). Without a language,
+ * `ast-grep run` takes the language of each file from its extension, and it
+ * skips a language where the pattern does not parse.
+ */
+const AST_GREP_LANGUAGES = [
+  "bash",
+  "c",
+  "cpp",
+  "csharp",
+  "css",
+  "elixir",
+  "go",
+  "haskell",
+  "hcl",
+  "html",
+  "java",
+  "javascript",
+  "json",
+  "kotlin",
+  "lua",
+  "nix",
+  "php",
+  "python",
+  "ruby",
+  "rust",
+  "scala",
+  "solidity",
+  "swift",
+  "tsx",
+  "typescript",
+  "yaml",
+]
+
+/**
+ * The ast-grep rules of one search, one for each language, in the YAML
+ * stream that `ast-grep scan --rule` reads. Each rule is JSON, which YAML
+ * reads as it is, so no character of the pattern needs quoting.
+ */
+export function astGrepRules(pattern: string, languages: readonly string[]) {
+  return languages
+    .map((language) =>
+      JSON.stringify({
+        id: "structural-search",
+        language,
+        rule: { pattern },
+      }),
+    )
+    .join("\n---\n")
+}
+
+/**
+ * The argv of ast-grep for one search. The rules, which hold the pattern,
+ * come on stdin and never in argv (ADR-079, decision 7: each process can
+ * read the argv of each other process). `paths` are relative to the checkout,
+ * which is the cwd, so the argv holds no org or repository id.
+ */
 export function buildAstGrepArgv(input: {
-  pattern: string
-  lang?: string
   globs?: readonly string[]
   paths: readonly string[]
 }): string[] {
@@ -43,14 +99,13 @@ export function buildAstGrepArgv(input: {
   // from the checkout, and codesearch uses only its own config.
   const argv = [
     "ast-grep",
-    "run",
+    "scan",
     "--config",
     "/dev/null",
-    "--pattern",
-    input.pattern,
+    "--rule",
+    "/dev/stdin",
     "--json=stream",
   ]
-  if (input.lang) argv.push("--lang", input.lang)
   for (const glob of input.globs ?? []) {
     argv.push("--globs", glob)
   }
@@ -77,7 +132,19 @@ async function parseMatch(
   assertWithinCheckout(checkoutPath, matchPath)
   // Drop a .git match, because .git/config can hold a clone token.
   if (hasGitSegment(relative(checkoutPath, matchPath))) return undefined
-  return value as StructuralSearchMatch
+  // `scan` adds the fields of its rule; the match is the one of `run`. The
+  // argv gives relative paths, so give `file` as the path in the checkout,
+  // as before.
+  const match: StructuralSearchMatch = {
+    ...(value as StructuralSearchMatch),
+    file: resolve(
+      checkoutPath,
+      (value as StructuralSearchMatch).file as string,
+    ),
+  }
+  for (const key of ["ruleId", "severity", "note", "message", "labels"])
+    delete match[key]
+  return match
 }
 
 async function readMatches(
@@ -130,9 +197,19 @@ export async function runStructuralSearch(input: {
     input.checkoutPath,
     input.paths,
   )
-  const argv = buildAstGrepArgv({ ...input, paths: resolved.paths })
+  const languages = input.lang
+    ? [input.lang]
+    : await patternLanguages(input.pattern)
+  if (languages.length === 0) return []
+  const argv = buildAstGrepArgv({
+    globs: input.globs,
+    paths: resolved.paths.map(
+      (path) => relative(resolved.checkoutPath, path) || ".",
+    ),
+  })
   const subprocess = Bun.spawn(argv, {
     cwd: resolved.checkoutPath,
+    stdin: new TextEncoder().encode(astGrepRules(input.pattern, languages)),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -149,4 +226,35 @@ export async function runStructuralSearch(input: {
     )
   }
   return matches
+}
+
+/**
+ * The languages of ast-grep where `pattern` parses: a rule of one language
+ * with a pattern that does not parse fails the whole scan. Each check reads
+ * no file (`/dev/null` has no language).
+ */
+async function patternLanguages(pattern: string): Promise<string[]> {
+  const parses = await Promise.all(
+    AST_GREP_LANGUAGES.map(async (language) => {
+      const subprocess = Bun.spawn(
+        [
+          "ast-grep",
+          "scan",
+          "--config",
+          "/dev/null",
+          "--rule",
+          "/dev/stdin",
+          "/dev/null",
+        ],
+        {
+          cwd: "/",
+          stdin: new TextEncoder().encode(astGrepRules(pattern, [language])),
+          stdout: "ignore",
+          stderr: "ignore",
+        },
+      )
+      return (await subprocess.exited) === 0
+    }),
+  )
+  return AST_GREP_LANGUAGES.filter((_, index) => parses[index])
 }
