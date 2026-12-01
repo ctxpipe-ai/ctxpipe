@@ -623,7 +623,7 @@ print(json.dumps({arm: {
     )
   })
 
-  it("sees a gold issue or chat topic through its source record, and counts the source calls", () => {
+  it("lists and opens a gold issue or chat topic through its source record", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-tools-record-"))
     writeFileSync(
       join(dir, "task.toml"),
@@ -632,33 +632,83 @@ gold_context = ["github/issues/zulip/zulip/24044.md", "chat/zulip/9/2476396.md",
 gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.org/#narrow/channel/9/near/2476396", "https://github.com/zulip/zulip/blob/x/tools/setup/lang.json"]
 `,
     )
-    const seen = (text: string, sources: boolean) =>
-      JSON.parse(
+    // Each call as Claude Code writes it: the tool use, then its result.
+    const transcript = (calls: [string, object, string][]) =>
+      calls
+        .flatMap(([name, input, text], i) => [
+          {
+            message: {
+              content: [{ type: "tool_use", id: `c${i}`, name, input }],
+            },
+          },
+          {
+            message: {
+              content: [
+                {
+                  type: "tool_result",
+                  tool_use_id: `c${i}`,
+                  content: [{ type: "text", text }],
+                },
+              ],
+            },
+          },
+        ])
+        .map((event) => JSON.stringify(event))
+        .join("\n")
+    const facts = (calls: [string, object, string][]) => {
+      writeFileSync(join(dir, "claude-code.txt"), transcript(calls))
+      return JSON.parse(
         python(
-          "import record; from pathlib import Path; print(json.dumps(record.gold_seen(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == '1')))",
+          "import record; from pathlib import Path; print(json.dumps(record.process_facts(Path(sys.argv[2]) / 'claude-code.txt', Path(sys.argv[2]))))",
           dir,
-          text,
-          sources ? "1" : "0",
         ),
       )
-    const text =
-      '{"html_url":"https://github.com/zulip/zulip/issues/24044"} {"id": 2476396} tools/setup/lang.json'
-    expect(seen(text, true)).toEqual([
+    }
+    const zulip =
+      "curl -s 'http://zulip-snapshot/api/v1/messages?anchor=newest&num_before=50&narrow=x'"
+    const read = facts([
       [
+        "mcp__github__search_issues",
+        { query: "playground" },
+        '{"items":[{"html_url":"https://github.com/zulip/zulip/issues/24044"}]}',
+      ],
+      [
+        "mcp__github__issue_read",
+        { owner: "zulip", repo: "zulip", issue_number: 24044 },
+        "{}",
+      ],
+      ["Bash", { command: zulip }, '{"messages":[{"id": 2476396}]}'],
+      [
+        "Bash",
+        { command: "sed -n 1,40p /app/org/repos/zulip/tools/setup/lang.json" },
+        "{}",
+      ],
+    ])
+    expect(read).toMatchObject({
+      goldListed: [
         "github/issues/zulip/zulip/24044.md",
         "chat/zulip/9/2476396.md",
         "repos/zulip/tools/setup/lang.json",
       ],
-      3,
-    ])
-    // Another arm sees only the path; a longer number is not the message.
-    expect(seen(text, false)).toEqual([
-      ["repos/zulip/tools/setup/lang.json"],
-      3,
-    ])
+      goldOpened: [
+        "github/issues/zulip/zulip/24044.md",
+        "chat/zulip/9/2476396.md",
+        "repos/zulip/tools/setup/lang.json",
+      ],
+      goldCount: 3,
+      hitRefs: 1,
+      hitRefsOpened: 1,
+    })
+    // A longer number is not the message, and a longer issue number is not the issue.
     expect(
-      seen('{"id": 24763961} github.com/zulip/zulip/issues/240441', true),
-    ).toEqual([[], 3])
+      facts([
+        [
+          "Bash",
+          { command: zulip },
+          '{"id": 24763961} github.com/zulip/zulip/issues/240441',
+        ],
+      ]),
+    ).toMatchObject({ goldListed: [], goldOpened: [] })
   })
 
   it("reports each arm against the arm tools, and a run with no source call as tool not used", () => {
@@ -697,7 +747,6 @@ gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.
         errorClass: null,
         toolCalls: {},
         mcpCalls: 0,
-        goldSeen: [],
         goldCount: 2,
         argErrors: 0,
         tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },

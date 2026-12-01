@@ -324,10 +324,18 @@ The score of one run has much noise. One full dev run (30 tasks, 2 trials) has a
 
 | Metric | What it is | Better |
 | --- | --- | --- |
-| Gold reach | The share of the gold sources of the task that the run saw (`goldSeen` / `goldCount`). A task with no gold source has no value. | Higher |
+| Gold listed | The share of the gold sources of the task that a tool result named (a search hit, a list, a link in a record), or that the run opened (`goldListed` / `goldCount`). A task with no gold source has no value. | Higher |
+| Gold opened | The share of the gold sources that a read tool read (`goldOpened` / `goldCount`): `Read` or a Bash command that names the file, `read_file`, a GitHub MCP read of the record, or a Zulip messages request whose answer holds the thread. | Higher |
+| Hit refs opened | The share of the distinct refs of the search hits that the run opened (`hitRefsOpened` / `hitRefs`): ctxpipe hits, or GitHub search results. | Higher |
+| Linked items opened | The opened refs that a result gave as a linked item (`linked`, or a result of `follow_links` or `get_related`). | Higher |
+| `follow_links` calls | The calls of `follow_links` (or `get_related`). | — |
+| Tool-search round trips | The `ToolSearch` calls of Claude Code (it loads a deferred MCP tool). | Lower |
+| Input errors | The tool inputs that the tool or the MCP server refused as invalid (`InputValidationError`, `-32602`). | Lower |
 | Failed tool calls | The MCP error results of the run (`mcpErrors`): tool errors and argument errors. | Lower |
 | Empty results | The `search_code`, `search_knowledge` and `list_files` calls that returned no hit (`emptyResults`). The analyzer counts them from the transcript for a record of an earlier recorder. | Lower |
 | Turns | The turns of the agent. | Lower |
+| Agent seconds | The time of the agent. | Lower |
+| Tokens | The input, output, cache-read and cache-write tokens of the run. | Lower |
 | $/run | The cost of the run. | Lower |
 
 A metric improves when the 95% interval of its delta is fully on the better side of 0. An interval that includes 0 shows no change.
@@ -365,7 +373,7 @@ The same run by hand:
 
 ## The record of a run
 
-`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the MCP searches and lists with no hit (`emptyResults`), the gold files that the run saw (`goldSeen`, of `goldCount`), the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service`, `refused` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
+`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the MCP searches and lists with no hit (`emptyResults`), the gold sources that the run listed and opened (`goldListed`, `goldOpened`, of `goldCount`), the search hits and the opened ones (`hitRefs`, `hitRefsOpened`), the linked items opened, the `follow_links` calls, the tool-search round trips and the input errors (`record.py`, `process_facts`), the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service`, `refused` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
 
 ## The report
 
@@ -376,4 +384,4 @@ The same run by hand:
 - the process of the CTX arm: the MCP calls and their share of the tool calls, the tasks with no MCP call, the argument errors and their rate, the runs with an own-service error, the server tools, the Jev calls, the D5 counts, and the served snapshots (two SHAs of the Workspace branch mean that the snapshot changed during the runs);
 - for a generation: one row for each candidate build (and the diagnostic arm), with its ref and SHA, the verdict, the score and its delta against the kept build with the 95% interval, the cost and its delta, the harm delta, the tool adoption and the argument error rate with their gains, and the reasons of the verdict (see [The keep rule](#the-keep-rule)); the top candidates with the command of their holdout confirmation; and the drift of the B1+ sentinel;
 - for a run with the kept build: the process metrics of each arm, with the delta of each against the kept build (see [How to judge a change](#how-to-judge-a-change));
-- the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold seen (the run saw a gold file, or the arm is ORACLE), bad args (an argument error and no gold file seen), or retrieval miss.
+- the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold opened (the run opened a gold source, or the arm is ORACLE), bad args (an argument error and no gold source opened), or retrieval miss.
