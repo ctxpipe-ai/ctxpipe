@@ -14,10 +14,10 @@ Run it from the repository root on an agent host:
 bun apps/codesearch/src/scipAccuracy/harness.ts
 ```
 
-- `--report <file>` writes the report to another file. The default is `apps/codesearch/PYREFLY-ACCURACY.md`, the report of the pin.
-- `--repos <name,...>` runs only some repositories, for a smoke run. A partial run is not a pass of the bar.
+- `--report <file>` writes the report to another file. The default is `apps/codesearch/PYREFLY-ACCURACY.md`, the report of the pin. Commit that report with a pin change.
+- `--repos <name,...>` runs only some repositories, for a smoke run. It needs `--report`, and the report says `PARTIAL`: a partial run is not a pass of the bar.
 
-The `factory` check `build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts` runs the same command when the pin, the run config or the harness changes (`scripts/checks/projects.mjs`). Only a host runs it, never CI.
+The `factory` check `build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts` runs the harness when the pin, the run config or the harness changes (`scripts/checks/projects.mjs`). It writes its report to `.ci-results/checks/pyrefly-accuracy.md`, not into the checkout. Only a host runs it, never CI.
 
 Before you start a full run:
 
@@ -30,7 +30,7 @@ Before you start a full run:
 1. It reads the pyrefly line for the CPU of the host from `release-assets.txt` in the checkout (the candidate) and on the merge base with `origin/main` (the pinned version). Without a pinned line, or with the same line, the bar is the bar of the first switch.
 2. When the candidate line is new, it runs `scripts/ci/check-release-assets-age.mjs` first: the release and the asset must be on GitHub for at least 7 days. When that script is not in the checkout, the harness refuses the candidate. It downloads each binary on the host, and it refuses a binary whose SHA-256 is not the SHA-256 of its line.
 3. It downloads each repository as a GitHub tarball at a fixed commit. It runs no code of a repository.
-4. It runs each indexer in a Linux container on the default Colima VM, one at a time: no network, a read-only file system and checkout, and only the output folder writable. The image (`runner.Dockerfile`) is the oracle environment of the old codesearch image: Debian trixie Python, Node 26 and scip-python 0.6.8. `measure.py` records the exit code, the wall time and the peak RSS.
+4. It runs each indexer in a Linux container on the default Colima VM, one at a time: no network, a read-only file system, checkout and run config, and only a work folder writable. The host writes no file into the work folder, and it reads a file of the work folder only when it is a regular file, not a symbolic link. The image (`runner.Dockerfile`) is the oracle environment of the old codesearch image: Debian trixie Python, Node 26 and scip-python 0.6.8. `measure.py` records the exit code, the wall time and the peak RSS.
 5. It compares each pyrefly index with the oracle index through `scip_diff` (`packages/scip-diff`, with `--characters --fallback-locals --causes python`), and the candidate with the pinned version. The project package of both sides is `. .` (`--ignore-project-package`, difference class 5 of decision 7). When the run config has a search root below the checkout (for example `<checkout>/src`), it also compares without the matching prefix of the scip-python module names (`--strip-module-prefix src.`, difference class 7). The bar uses that share. For each repository with an adjustment, the report names the adjustment with its class and cause, and shows the raw share beside the adjusted one.
 6. It writes the report and exits 1 when the candidate fails the bar.
 

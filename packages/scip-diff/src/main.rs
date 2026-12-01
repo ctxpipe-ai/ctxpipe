@@ -302,9 +302,6 @@ fn parse_options(flags: &[String]) -> Result<Options> {
             "--strip-module-prefix" => {
                 let value = rest.next().context("--strip-module-prefix needs a value")?;
                 options.strip_module_prefixes.push(value.clone());
-                options
-                    .strip_module_prefixes
-                    .sort_by_key(|prefix| std::cmp::Reverse(prefix.len()));
             }
             "--causes" => {
                 options.causes = match rest.next().map(String::as_str) {
@@ -316,6 +313,10 @@ fn parse_options(flags: &[String]) -> Result<Options> {
             _ => anyhow::bail!("unknown flag {flag}"),
         }
     }
+    // The longest prefix first, so that `a.b.` wins over `a.`.
+    options
+        .strip_module_prefixes
+        .sort_by_key(|prefix| std::cmp::Reverse(prefix.len()));
     if options.characters && options.source_root.is_none() {
         anyhow::bail!("--characters needs --source-root");
     }

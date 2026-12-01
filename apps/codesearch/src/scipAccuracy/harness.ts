@@ -7,7 +7,7 @@
  *
  * Usage, from the repository root on an agent host:
  *
- *   bun apps/codesearch/src/scipAccuracy/harness.ts [--report <file>] [--repos <name,...>]
+ *   bun apps/codesearch/src/scipAccuracy/harness.ts [--report <file>] [--repos <name,...> --report <file>]
  *
  * - The candidate is the pyrefly line of apps/codesearch/release-assets.txt
  *   in the checkout. The pinned version is the line on the merge base with
@@ -18,9 +18,10 @@
  *   first. It downloads each binary on the host and checks its SHA-256
  *   against its line. It refuses to run a binary that fails a check.
  * - Each indexer runs in a Linux container on the default Colima VM, one at
- *   a time, with no network, a read-only checkout, and only its output
- *   folder writable. The pyrefly binary is the Linux build of the pin, so
- *   the run uses the same bytes as codesearch.
+ *   a time, with no network, a read-only checkout and run config, and only
+ *   its work folder writable. The host writes no file into the work folder
+ *   and follows no symbolic link from it. The pyrefly binary is the Linux
+ *   build of the pin, so the run uses the same bytes as codesearch.
  * - The checkouts are GitHub tarballs. The harness runs no code of a
  *   repository. The cache (checkouts, binaries, oracle indexes) is in
  *   ~/.cache/ctxpipe-scip-accuracy/.
@@ -31,6 +32,7 @@ import { execFileSync, spawnSync } from "node:child_process"
 import { createHash } from "node:crypto"
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
   realpathSync,
@@ -44,6 +46,7 @@ import { join, relative, resolve, sep } from "node:path"
 import { parseArgs } from "node:util"
 
 import { preparePyreflyRun } from "../domain/indexing/pyreflyRun.js"
+import { flushEvlog, initEvlog, log } from "../observability/logger.js"
 import {
   evaluate,
   parseDiff,
@@ -79,10 +82,7 @@ function run(command: string, args: string[], cwd = root): string {
  * the open files of the host are above the limit.
  */
 function checkFileHandles() {
-  const open =
-    process.platform === "darwin"
-      ? Number(run("sysctl", ["-n", "kern.num_files"]).trim())
-      : Number(readFileSync("/proc/sys/fs/file-nr", "utf8").split(/\s+/)[0])
+  const open = Number(run("sysctl", ["-n", "kern.num_files"]).trim())
   if (open > 300_000)
     throw new Error(
       `The host has ${open} open files (more than 300,000). Wait until other runs end.`,
@@ -176,21 +176,37 @@ function runnerImage(): string {
 }
 
 /**
+ * A file that the container wrote, read only when it is a regular file. The
+ * container can leave a symbolic link to a host file in its folder, so the
+ * host never follows one.
+ */
+function containerFile(path: string): string | undefined {
+  const stat = lstatSync(path, { throwIfNoEntry: false })
+  if (!stat) return undefined
+  if (!stat.isFile())
+    throw new Error(`${path} is not a regular file; the harness stops`)
+  return path
+}
+
+/**
  * Runs one indexer in the runner container and returns its result. Only
- * `outDir` is writable; the checkout and the binary are read-only.
+ * `workDir` is writable; the checkout, the binary and `configDir` are
+ * read-only. The host writes no file into `workDir`.
  */
 function runIndexer(input: {
   image: string
   checkout: string
-  outDir: string
+  workDir: string
   shard: string
   argv: string[]
+  configDir?: string
   binDir?: string
   env?: Record<string, string>
 }): Run {
   checkFileHandles()
-  const result = join(input.outDir, "run.json")
-  rmSync(result, { force: true })
+  rmSync(input.workDir, { recursive: true, force: true })
+  mkdirSync(input.workDir, { recursive: true })
+  const result = join(input.workDir, "run.json")
   const { uid, gid } = userInfo()
   const args = [
     "run",
@@ -215,7 +231,10 @@ function runIndexer(input: {
     "--volume",
     `${input.checkout}:${input.checkout}:ro`,
     "--volume",
-    `${input.outDir}:${input.outDir}`,
+    `${input.workDir}:${input.workDir}`,
+    ...(input.configDir
+      ? ["--volume", `${input.configDir}:${input.configDir}:ro`]
+      : []),
     ...(input.binDir ? ["--volume", `${input.binDir}:/opt/pyrefly:ro`] : []),
     "--workdir",
     input.checkout,
@@ -229,22 +248,27 @@ function runIndexer(input: {
     env: dockerEnv,
     stdio: ["ignore", "ignore", "inherit"],
   })
-  if (status.status !== 0 || !existsSync(result))
+  const measuredFile = containerFile(result)
+  if (status.status !== 0 || !measuredFile)
     throw new Error(`docker run failed (exit ${status.status})`)
-  const measured = JSON.parse(readFileSync(result, "utf8")) as Omit<
+  const measured = JSON.parse(readFileSync(measuredFile, "utf8")) as Omit<
     Run,
     "indexBytes"
   >
+  const shard = containerFile(input.shard)
   return {
-    ...measured,
-    indexBytes: existsSync(input.shard) ? statSync(input.shard).size : 0,
+    exitCode: Number(measured.exitCode),
+    wallSeconds: Number(measured.wallSeconds),
+    peakRssKiB: Number(measured.peakRssKiB),
+    indexBytes: shard ? statSync(shard).size : 0,
   }
 }
 
 /** The scip-python index of a checkout, from the cache when it is there. */
 function oracle(image: string, checkout: string, key: string) {
   const outDir = join(cache, "oracle", `${key}-scip-python-0.6.8`)
-  const shard = join(outDir, "index.scip")
+  const workDir = join(outDir, "work")
+  const shard = join(workDir, "index.scip")
   const saved = join(outDir, "oracle.json")
   if (existsSync(saved))
     return { shard, run: JSON.parse(readFileSync(saved, "utf8")) as Run }
@@ -253,7 +277,7 @@ function oracle(image: string, checkout: string, key: string) {
   const result = runIndexer({
     image,
     checkout,
-    outDir,
+    workDir,
     shard,
     argv: ["scip-python", "index", ".", "--output", shard],
     env: { NODE_OPTIONS: "--max-old-space-size=16000" },
@@ -290,10 +314,7 @@ function diff(
 async function main() {
   const { values } = parseArgs({
     options: {
-      report: {
-        type: "string",
-        default: join(root, "apps/codesearch/PYREFLY-ACCURACY.md"),
-      },
+      report: { type: "string" },
       repos: { type: "string" },
     },
   })
@@ -328,8 +349,19 @@ async function main() {
       source: "element-hq/sygnal",
       commit: "77630cff61fc9664cad3a2041c756aa94b90f60b",
     },
-  ].filter(
-    ({ name }) => !values.repos || values.repos.split(",").includes(name),
+  ]
+  const chosen = values.repos?.split(",")
+  const unknown = chosen?.filter(
+    (name) => !repositories.some((repository) => repository.name === name),
+  )
+  if (unknown?.length)
+    throw new Error(`--repos: no harness repository ${unknown.join(", ")}`)
+  if (chosen && !values.report)
+    throw new Error(
+      "--repos needs --report <file>: a partial run does not replace the report of the pin",
+    )
+  const selected = repositories.filter(
+    ({ name }) => !chosen || chosen.includes(name),
   )
 
   const manifestPath = "apps/codesearch/release-assets.txt"
@@ -393,9 +425,9 @@ async function main() {
   const stamp = new Date().toISOString().replace(/[:.]/g, "-")
   const results: RepositoryResult[] = []
   let argv: string[] = []
-  for (const repository of repositories) {
+  for (const repository of selected) {
     const key = `${repository.name}-${repository.commit}`
-    console.error(`${repository.name}: fetch, oracle`)
+    log.info({ step: "scip-accuracy.oracle", repository: repository.name })
     const checkout = fetchCheckout(
       repository.source,
       repository.commit,
@@ -407,25 +439,38 @@ async function main() {
       pin: Pin,
       binDir: string,
     ): Promise<Version & { shard: string }> => {
-      console.error(`${repository.name}: ${pin.label}`)
+      log.info({
+        step: "scip-accuracy.pyrefly",
+        repository: repository.name,
+        version: pin.label,
+      })
+      // The host writes the diffs into `outDir`, the run config into
+      // `configDir` (read-only in the container), and the container writes
+      // only into `workDir`.
       const outDir = join(runDir, pin.label.replace(/\W+/g, "-"))
-      mkdirSync(outDir, { recursive: true })
-      const shard = join(outDir, "index.scip")
+      const configDir = join(outDir, "config")
+      const workDir = join(outDir, "work")
+      mkdirSync(configDir, { recursive: true })
+      const shard = join(workDir, "index.scip")
       // Threads: the CPU share of one SCIP slot in production (two vCPUs,
       // two slots), as `slotCpuShare` of codesearch gives it.
       argv = await preparePyreflyRun({
         checkoutPath: checkout,
         shardPath: shard,
-        runDir: outDir,
+        runDir: configDir,
         threads: 1,
         pyrefly: "/opt/pyrefly/pyrefly",
       })
+      const searchPath = /^search-path = (.*)$/m.exec(
+        readFileSync(join(configDir, "pyrefly.toml"), "utf8"),
+      )?.[1]
       const result = runIndexer({
         image,
         checkout,
-        outDir,
+        workDir,
         shard,
         argv,
+        configDir,
         binDir,
       })
       if (
@@ -442,9 +487,6 @@ async function main() {
       // gives a module prefix (class 7): pyrefly names a module below it by
       // its import name (`pkg.mod`), scip-python by its path from the
       // checkout (`src.pkg.mod`).
-      const searchPath = /^search-path = (.*)$/m.exec(
-        readFileSync(join(outDir, "pyrefly.toml"), "utf8"),
-      )?.[1]
       const real = realpathSync(checkout)
       const prefixes = (JSON.parse(searchPath ?? "[]") as string[])
         .filter((path) => path.startsWith(`${real}/`))
@@ -469,7 +511,7 @@ async function main() {
           : []),
         ...(prefixes.length > 0
           ? [
-              `class 7, search roots below the checkout: the scip-python module prefixes ${prefixes.map((p) => `\`${p}\``).join(", ")} are removed`,
+              `class 7, search roots below the checkout: scip_diff removes the scip-python module prefixes ${prefixes.map((p) => `\`${p}\``).join(", ")}`,
             ]
           : []),
       ]
@@ -514,8 +556,10 @@ async function main() {
   }
 
   const failures = evaluate(results)
+  const report =
+    values.report ?? join(root, "apps/codesearch/PYREFLY-ACCURACY.md")
   writeFileSync(
-    values.report,
+    report,
     renderReport({
       date: new Date().toISOString().slice(0, 10),
       pinnedLabel: pinnedPin?.label,
@@ -529,13 +573,31 @@ async function main() {
       environment,
       results,
       failures,
+      partial: selected.length < repositories.length,
     }),
   )
-  console.error(
-    `report: ${values.report}; diff outputs: ${join(cache, "runs", stamp)}`,
-  )
-  for (const failure of failures) console.error(`FAIL ${failure}`)
+  log.info({
+    step: "scip-accuracy.report",
+    report,
+    diffs: join(cache, "runs", stamp),
+    failures,
+  })
   return failures.length === 0 ? 0 : 1
 }
 
-process.exitCode = await main()
+try {
+  initEvlog()
+} catch {
+  // A host without the service env (AUTH_SECRET) keeps the evlog defaults.
+}
+let code = 1
+try {
+  code = await main()
+} catch (error) {
+  log.error({
+    step: "scip-accuracy.failed",
+    error: error instanceof Error ? error.message : String(error),
+  })
+}
+await flushEvlog()
+process.exitCode = code

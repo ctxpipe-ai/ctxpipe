@@ -175,6 +175,17 @@ describe("evaluate", () => {
     ])
   })
 
+  it("fails a bump when the pinned version gives no baseline", () => {
+    const failures = evaluate([
+      result({
+        pinned: { label: "pyrefly 1.5.0", run: run({ exitCode: 1 }) },
+      }),
+    ])
+    expect(failures).toEqual([
+      "zulip: pyrefly 1.5.0 did not give a baseline (exit 1, 1000 bytes), so the bar of a bump cannot apply",
+    ])
+  })
+
   it("passes a bump within 0.5 points and 25% of memory", () => {
     const pinned = { label: "pyrefly 1.5.0", run: run(), diff: diffWith(96) }
     const candidate = {
@@ -212,6 +223,27 @@ describe("renderReport", () => {
       "| different | nested function in descriptor | 2. nested function | 5,323 |",
     )
     expect(text).toContain("bar of the first switch")
+    // The shares by role: all and named, in total and for each role.
+    expect(text).toContain(
+      "| zulip | pyrefly 1.5.0 | all | definitions | 98.18% | 1.82% | 0.00% | 304 |",
+    )
+    expect(text).toContain(
+      "| zulip | pyrefly 1.5.0 | named | references | 96.35% | 3.15% | 0.50% | 49,958 |",
+    )
+  })
+
+  it("marks a run of some repositories as partial, not as a pass", () => {
+    const text = renderReport({
+      date: "2026-12-01",
+      candidateLabel: "pyrefly 1.5.0",
+      argv: ["pyrefly", "check"],
+      environment: "a Linux container",
+      results: [result()],
+      failures: [],
+      partial: true,
+    })
+    expect(text).toContain("## Result: PARTIAL")
+    expect(text).not.toContain("## Result: PASS")
   })
 
   it("shows the raw row of a src layout below the row of the bar", () => {
@@ -235,7 +267,10 @@ describe("renderReport", () => {
     })
     const rows = text
       .split("\n")
-      .filter((line) => line.startsWith("| zulip | pyrefly 1.5.0"))
+      // The rows of the accuracy table: the exit code follows the label.
+      .filter((line) =>
+        /^\| zulip \| pyrefly 1\.5\.0(, raw)? \| 0 \|/.test(line),
+      )
     expect(rows).toHaveLength(2)
     expect(rows[0]).toContain("| 97.00% |")
     expect(text).toContain(

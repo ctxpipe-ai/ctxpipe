@@ -59,11 +59,12 @@ export type RepositoryResult = {
 
 const empty: Counts = { same: 0, different: 0, missing: 0, extra: 0 }
 
-const countsPattern =
-  /same (\d+)(?: \([\d.]+%\))?, different (\d+)(?: \([\d.]+%\))?, missing (\d+)(?: \([\d.]+%\))?, extra (\d+)/
-
 function counts(line: string | undefined): Counts {
-  const match = line && countsPattern.exec(line)
+  const match =
+    line &&
+    /same (\d+)(?: \([\d.]+%\))?, different (\d+)(?: \([\d.]+%\))?, missing (\d+)(?: \([\d.]+%\))?, extra (\d+)/.exec(
+      line,
+    )
   if (!match) throw new Error(`scip_diff output: no counts in ${line}`)
   const [same, different, missing, extra] = match.slice(1).map(Number)
   return {
@@ -78,6 +79,11 @@ function counts(line: string | undefined): Counts {
 export function parseDiff(text: string): Diff {
   const lines = text.split("\n")
   const find = (prefix: string) => lines.find((l) => l.startsWith(prefix))
+  // A role line: scip_diff leaves it out when the role has no occurrence.
+  const optional = (prefix: string) => {
+    const line = find(prefix)
+    return line ? counts(line) : empty
+  }
   const header =
     /^reference: (\d+) documents, \d+ occurrences; candidate: (\d+) documents/.exec(
       lines[0] ?? "",
@@ -110,8 +116,8 @@ export function parseDiff(text: string): Diff {
     candidateDocuments: Number(header[2]),
     all: counts(lines[1]),
     allByRole: {
-      definition: find("  definition:") ? counts(find("  definition:")) : empty,
-      reference: find("  reference:") ? counts(find("  reference:")) : empty,
+      definition: optional("  definition:"),
+      reference: optional("  reference:"),
     },
     fallbackLocals: {
       reference: Number(fallback[1]),
@@ -119,12 +125,8 @@ export function parseDiff(text: string): Diff {
     },
     named: counts(find("named (")),
     namedByRole: {
-      definition: find("  named definition:")
-        ? counts(find("  named definition:"))
-        : empty,
-      reference: find("  named reference:")
-        ? counts(find("  named reference:"))
-        : empty,
+      definition: optional("  named definition:"),
+      reference: optional("  named reference:"),
     },
     causes,
     ...(packages && {
@@ -147,7 +149,8 @@ const succeeded = (run: Run) => run.exitCode === 0 && run.indexBytes > 0
 /**
  * The bar of ADR-078 decision 6. Without a pinned version (the first
  * switch, or a rerun of the pin), only the floor and the run rule apply.
- * The trap test of decision 3 is its own check (`pyreflyTrap.test.ts`).
+ * The trap test of decision 3 is its own check (the pyrefly trap tests of
+ * `scipIndexers.realIndexers.test.ts`).
  */
 export function evaluate(results: RepositoryResult[]): string[] {
   const failures: string[] = []
@@ -172,8 +175,16 @@ export function evaluate(results: RepositoryResult[]): string[] {
           `named same share ${same.toFixed(2)}% against scip-python is below 95%`,
         )
     }
-    if (!pinned || !succeeded(pinned.run)) continue
-    if (pinned.diff && candidate.diff) {
+    if (!pinned) continue
+    // A bump compares with the pinned version: without its index or its
+    // shares, the bar cannot apply, so the candidate fails.
+    if (!succeeded(pinned.run) || !pinned.diff) {
+      fail(
+        `${pinned.label} did not give a baseline (exit ${pinned.run.exitCode}, ${pinned.run.indexBytes} bytes), so the bar of a bump cannot apply`,
+      )
+      continue
+    }
+    if (candidate.diff) {
       const sameDrop =
         share(pinned.diff.named.same, pinned.diff.named) -
         share(candidate.diff.named.same, candidate.diff.named)
@@ -201,20 +212,7 @@ const mib = (kib: number) => Math.round(kib / 1024).toLocaleString("en-US")
 const percent = (value: number) => `${value.toFixed(2)}%`
 const integer = (value: number) => value.toLocaleString("en-US")
 
-/**
- * The classes of ADR-078 decision 7 for the cause classes of `scip_diff`.
- * A cause class with no clear decision-7 class is "not classed": the
- * samples of the diff output show its cases.
- */
-const decisionClass: Record<string, string> = {
-  "fallback-local -> symbol": "1. fallback local",
-  "fallback-local": "1. fallback local",
-  "nested function in descriptor": "2. nested function",
-  "doubled name": "3. error of scip-python",
-  "symbol -> fallback-local": "6. unresolved import (pyrefly local)",
-}
-
-export type ReportInput = {
+type ReportInput = {
   date: string
   pinnedLabel?: string
   candidateLabel: string
@@ -222,6 +220,8 @@ export type ReportInput = {
   environment: string
   results: RepositoryResult[]
   failures: string[]
+  /** A run of some repositories only: not a pass of the bar. */
+  partial?: boolean
 }
 
 function runRow(name: string, label: string, run: Run, diff?: Diff): string {
@@ -260,7 +260,7 @@ export function renderReport(input: ReportInput): string {
   out.push(
     `# pyrefly accuracy report: ${input.candidateLabel}`,
     "",
-    "This file is written by `apps/codesearch/src/scipAccuracy/harness.ts` (ADR-078, decision 6). Do not edit it by hand.",
+    "`apps/codesearch/src/scipAccuracy/harness.ts` writes this file (ADR-078, decision 6). Do not edit it by hand.",
     "",
     `- **Date:** ${input.date}`,
     `- **Candidate:** ${input.candidateLabel} (the pyrefly line of \`apps/codesearch/release-assets.txt\` in the checkout).`,
@@ -272,10 +272,16 @@ export function renderReport(input: ReportInput): string {
     `- **Environment:** ${input.environment}`,
     "- **Checkouts:** GitHub tarballs at the commits below, without `.git`. When `pyproject.toml` gives no version, a `git` stub of the runner image gives scip-python the version `.`: without an answer of `git`, scip-python stops with an error.",
     "",
-    `## Result: ${input.failures.length === 0 ? "PASS" : "FAIL"}`,
+    `## Result: ${input.failures.length > 0 ? "FAIL" : input.partial ? "PARTIAL" : "PASS"}`,
     "",
   )
-  if (input.failures.length === 0) out.push("Each repository meets the bar.")
+  if (input.partial)
+    out.push(
+      "This run has only some of the harness repositories, so it is not a pass of the bar.",
+      "",
+    )
+  if (input.failures.length === 0)
+    out.push("Each repository of this run meets the bar.")
   else for (const failure of input.failures) out.push(`- ${failure}`)
   out.push(
     "",
@@ -325,6 +331,38 @@ export function renderReport(input: ReportInput): string {
         ),
       )
   }
+  out.push(
+    "",
+    "## Shares by role",
+    "",
+    "The same, different and missing shares of the occurrences of scip-python, and the extra occurrences, for all occurrences and for the named occurrences, in total and for definitions and references.",
+    "",
+    "| Repository | Indexer | Occurrences | Role | Same | Different | Missing | Extra |",
+    "| --- | --- | --- | --- | ---: | ---: | ---: | ---: |",
+  )
+  for (const { name, pinned, candidate } of results)
+    for (const version of [pinned, candidate]) {
+      if (!version) continue
+      const rows: [string, Diff | undefined][] = [
+        [version.label, version.diff],
+        [`${version.label}, raw`, version.rawDiff],
+      ]
+      for (const [label, diff] of rows) {
+        if (!diff) continue
+        for (const [scope, total, byRole] of [
+          ["all", diff.all, diff.allByRole],
+          ["named", diff.named, diff.namedByRole],
+        ] as const)
+          for (const [role, counts] of [
+            ["total", total],
+            ["definitions", byRole.definition],
+            ["references", byRole.reference],
+          ] as const)
+            out.push(
+              `| ${name} | ${label} | ${scope} | ${role} | ${percent(share(counts.same, counts))} | ${percent(share(counts.different, counts))} | ${percent(share(counts.missing, counts))} | ${integer(counts.extra)} |`,
+            )
+      }
+    }
   const adjusted = results.filter(({ candidate }) => candidate.adjustments)
   if (adjusted.length > 0) {
     out.push(
@@ -361,22 +399,34 @@ export function renderReport(input: ReportInput): string {
   }
   out.push(
     "",
-    `## Classes of differences (${input.candidateLabel} against scip-python)`,
+    "## Classes of differences against scip-python",
     "",
     "The cause classes of `scip_diff --causes python`, summed over the document languages, with the class of ADR-078 decision 7 where the cause class gives it. The samples in the diff output of each run name the cases of the other classes.",
     "",
   )
-  for (const { name, candidate } of results) {
-    if (!candidate.diff) continue
+  // The classes of ADR-078 decision 7 for the cause classes of `scip_diff`.
+  const decisionClass: Record<string, string> = {
+    "fallback-local -> symbol": "1. fallback local",
+    "fallback-local": "1. fallback local",
+    "nested function in descriptor": "2. nested function",
+    "doubled name": "3. error of scip-python",
+    "symbol -> fallback-local": "6. unresolved import (pyrefly local)",
+  }
+  const versions = results.flatMap(({ name, pinned, candidate }) =>
+    [pinned, candidate].flatMap((version) =>
+      version?.diff ? [{ name, label: version.label, diff: version.diff }] : [],
+    ),
+  )
+  for (const { name, label, diff } of versions) {
     const totals = new Map<string, number>()
-    for (const { outcome, cause, count } of candidate.diff.causes) {
+    for (const { outcome, cause, count } of diff.causes) {
       const key = `${outcome}\t${cause}`
       totals.set(key, (totals.get(key) ?? 0) + count)
     }
     out.push(
-      `### ${name}`,
+      `### ${name}, ${label}`,
       "",
-      `Fallback locals: scip-python ${integer(candidate.diff.fallbackLocals.reference)}, pyrefly ${integer(candidate.diff.fallbackLocals.candidate)}.`,
+      `Fallback locals: scip-python ${integer(diff.fallbackLocals.reference)}, pyrefly ${integer(diff.fallbackLocals.candidate)}.`,
       "",
       "| Outcome | Cause class | Decision 7 class | Occurrences |",
       "| --- | --- | --- | ---: |",
