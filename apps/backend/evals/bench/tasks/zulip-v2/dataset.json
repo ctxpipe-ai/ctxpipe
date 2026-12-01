@@ -40,10 +40,10 @@
       "T10a": 4,
       "T11": 10,
       "T12": 4,
-      "T5": 18
+      "T5": 17
     },
     "split": {
-      "dev": 28,
+      "dev": 27,
       "holdout": 30,
       "sealed": 12
     }
@@ -55,7 +55,7 @@
     "panel": 40,
     "probe": 64,
     "oracle": 12,
-    "review": 3,
+    "review": 4,
     "triad": 1,
     "event": 10
   },
@@ -803,7 +803,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.375
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -829,7 +829,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -861,7 +861,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -887,7 +887,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.3333
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -913,7 +913,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -939,7 +939,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -973,7 +973,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.3125
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -1165,7 +1165,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.1818
+        "dump": 0.2
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -1559,7 +1559,15 @@
         "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-flutter-2431",
@@ -1591,10 +1599,11 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": false
     },
     {
       "id": "zulip-t5-zulip-39865",
@@ -1628,10 +1637,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.925,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-2985ce8ee285",
@@ -1669,10 +1686,11 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0.15,
-      "probeRecall": 0.3
+      "probeRecall": 0.3,
+      "one_tracker": false
     },
     {
       "id": "zulip-t5-zulip-flutter-2527",
@@ -1704,10 +1722,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9583,
+      "headroomRun": {
+        "oracle": 0.9583,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-03b9919d30c9",
@@ -1745,10 +1771,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0.2,
-      "probeRecall": 0.4
+      "probeRecall": 0.4,
+      "one_tracker": false,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-2af0fa5318f7",
@@ -1786,47 +1820,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
-    },
-    {
-      "id": "zulip-t5-zulip-40400",
-      "path": "zulip-t5-zulip-40400",
-      "twin": "zulip-v2",
-      "snapshot": "2026-08-01T00:00:00Z",
-      "family": "T5",
-      "split": "dev",
-      "base_time": "2026-10-14T20:00:43Z",
-      "sources_needed": ["repo:zulip", "tracker:zulip"],
-      "answerable_at_t": true,
-      "lexical_hook": true,
-      "probe_hit": false,
-      "unlinked_hops": 2,
-      "repos": ["zulip/zulip"],
-      "gold_context": [
-        "github/issues/zulip/zulip/31029.md",
-        "github/issues/zulip/zulip/24200.md",
-        "repos/zulip/starlight_help/src/content/docs/left-sidebar.mdx",
-        "repos/zulip/starlight_help/src/content/docs/resolve-a-topic.mdx"
-      ],
-      "gold_urls": [
-        "https://github.com/zulip/zulip/issues/31029",
-        "https://github.com/zulip/zulip/issues/24200",
-        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/left-sidebar.mdx",
-        "https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/resolve-a-topic.mdx"
-      ],
-      "grader": "citations-and-claims",
-      "expected_pass_band": [0.3, 0.7],
-      "events": ["https://github.com/zulip/zulip/pull/40400"],
-      "triad": {
-        "null": 0,
-        "gold": 1,
-        "dump": 0.4
-      },
-      "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-39961",
@@ -1858,10 +1863,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": false,
+      "headroom": 0.8,
+      "headroomRun": {
+        "oracle": 0.8,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-39974",
@@ -1895,10 +1908,11 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0.125,
-      "probeRecall": 0.25
+      "probeRecall": 0.25,
+      "one_tracker": false
     },
     {
       "id": "zulip-t5-zulip-40065",
@@ -1933,7 +1947,8 @@
         "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true
     },
     {
       "id": "zulip-t5-zulip-flutter-2518",
@@ -1967,10 +1982,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0.15,
-      "probeRecall": 0.3
+      "probeRecall": 0.3,
+      "one_tracker": false,
+      "headroom": 0.775,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.175,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-flutter-2424",
@@ -2004,10 +2027,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.42855
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-terminal-1657",
@@ -2042,7 +2073,8 @@
         "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true
     },
     {
       "id": "zulip-t5-zulip-terminal-1688",
@@ -2076,10 +2108,18 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.42855
+        "dump": 0.5
       },
       "probeScore": 0,
-      "probeRecall": 0
+      "probeRecall": 0,
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.05,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     }
   ]
 }

@@ -383,7 +383,6 @@ describe("a generation", () => {
         toolCalls: { mcp__ctxpipe__search_knowledge: calls },
         mcpCalls: calls,
         argErrors: 0,
-        goldSeen: [],
         tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
         gatewayCostUsd: 0.01,
         runCapUsd: 0.3,
