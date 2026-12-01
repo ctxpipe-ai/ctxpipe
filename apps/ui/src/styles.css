@@ -204,7 +204,7 @@
    * group: two groups of fields, two sections of a card or a dialog.
    * section: two sections of a page.
    */
-  --spacing-pair: 0.625rem;
+  --spacing-pair: 0.75rem;
   --spacing-related: 1rem;
   --spacing-group: 1.5rem;
   --spacing-section: 2.5rem;

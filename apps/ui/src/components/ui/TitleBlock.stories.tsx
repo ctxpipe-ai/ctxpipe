@@ -13,7 +13,10 @@ const meta = preview.meta({
   },
 })
 
-/** The space from the baseline of the title to the cap height of the text. */
+/**
+ * The space from the baseline of the title to the cap height of the text is
+ * the `pair` gap of the block alone, with no half-leading.
+ */
 async function expectPairGap(canvasElement: HTMLElement, title: string) {
   await document.fonts.ready
   const canvas = within(canvasElement)
@@ -23,7 +26,10 @@ async function expectPairGap(canvasElement: HTMLElement, title: string) {
   const gap =
     description.getBoundingClientRect().top -
     heading.getBoundingClientRect().bottom
-  expect(Math.abs(gap - 10)).toBeLessThanOrEqual(1)
+  const block = description.parentElement
+  if (!block) throw new Error("The description has no block.")
+  const pair = parseFloat(getComputedStyle(block).rowGap)
+  expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
 }
 
 /**

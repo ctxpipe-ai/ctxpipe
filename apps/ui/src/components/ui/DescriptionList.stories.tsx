@@ -29,6 +29,9 @@ export const ConnectionAccount = meta.story({
     const value = canvas.getByText("Acme Engineering")
     const gap =
       value.getBoundingClientRect().top - label.getBoundingClientRect().bottom
-    expect(Math.abs(gap - 10)).toBeLessThanOrEqual(1)
+    const item = value.parentElement
+    if (!item) throw new Error("The value has no item.")
+    const pair = parseFloat(getComputedStyle(item).rowGap)
+    expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
   },
 })
