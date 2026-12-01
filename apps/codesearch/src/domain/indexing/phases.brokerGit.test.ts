@@ -35,7 +35,7 @@ const { cacheRoot } = await vi.hoisted(async () => {
 import { repoCheckoutPath, repoSharedClonePath } from "../repositories/paths.js"
 import { ensureCheckoutWorktree } from "../repositories/worktrees.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
-import { phaseCloneCheckout } from "./phases.js"
+import { phaseCloneCheckout, phaseZoekt } from "./phases.js"
 
 /*
  * The broker traps of git (ADR-079, decision 4). A job can write its own
@@ -257,6 +257,31 @@ describe("the broker runs git on explicit repositories only", () => {
     expect(await readFile(join(attacker.clonePath, "a.txt"), "utf8")).toBe(
       "2\n",
     )
+  })
+
+  it("reads the HEAD of a checkout from its own worktree folder, not from a .git file that a job changed", async () => {
+    const victim = context("repo_head_victim")
+    const attacker = context("repo_head_attacker")
+    await phaseCloneCheckout(victim, { targetHash: shas[1] })
+    await phaseCloneCheckout(attacker, { targetHash: shas[3] })
+    const victimDotGit = await readFile(join(victim.clonePath, ".git"), "utf8")
+    await writeFile(join(attacker.clonePath, ".git"), victimDotGit)
+
+    // The Zoekt phase reads the HEAD first; the rest of it can fail here.
+    const calls = await gitCalls(() =>
+      phaseZoekt(attacker).catch(() => undefined),
+    )
+
+    const head = calls.find(({ argv }) => argv.join(" ") === "rev-parse HEAD")
+    expect(head?.env["GIT_DIR"]).toBeDefined()
+    expect(
+      await git([
+        "--git-dir",
+        head?.env["GIT_DIR"] as string,
+        "rev-parse",
+        "HEAD",
+      ]),
+    ).toBe(shas[3])
   })
 
   it("runs no hook and no fsmonitor command of a shared clone", async () => {
