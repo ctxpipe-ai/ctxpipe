@@ -201,15 +201,15 @@ export function fitPage<T>(
 export type PartBudget = { maxTokens: number; maxChars: number }
 
 /**
- * The `fitPage` budgets of the parts of one result that share `maxTokens`
- * and the hard cap. `needs` is the size of each part in full
+ * The `fitPage` budgets of the parts of one result that share `total`
+ * (tokens and characters). `needs` is the size of each part in full
  * (`measureResult`). In tokens and in characters alike, a part that needs
  * less than an equal share of what is left takes what it needs, and the
  * other parts share the rest equally. Thus a short part comes in full.
  */
 export function splitBudget(
   needs: readonly { tokens: number; chars: number }[],
-  maxTokens: number,
+  total: PartBudget,
 ): PartBudget[] {
   const share = (sizes: readonly number[], total: number) => {
     const shares = sizes.map(() => 0)
@@ -227,11 +227,11 @@ export function splitBudget(
   // free in each part, so each part gets it back.
   const tokens = share(
     needs.map((need) => need.tokens),
-    maxTokens - RESERVED_TOKENS,
+    total.maxTokens - RESERVED_TOKENS,
   )
   const chars = share(
     needs.map((need) => need.chars),
-    HARD_CAP_CHARS - RESERVED_CHARS,
+    total.maxChars - RESERVED_CHARS,
   )
   return needs.map((_, index) => ({
     maxTokens: Math.floor(tokens[index] ?? 0) + RESERVED_TOKENS,

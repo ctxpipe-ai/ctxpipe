@@ -48,8 +48,6 @@ export type KnowledgeHit = {
   createdAt: Date | null
   updatedAt: Date | null
   expiresAt: Date | null
-  /** The SHA that the plane serves for the Workspace. */
-  projectionSha: string
   /** 1-based file lines of the chunk, inclusive. */
   startLine: number
   endLine: number

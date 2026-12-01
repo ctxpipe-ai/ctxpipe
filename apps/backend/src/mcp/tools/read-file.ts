@@ -613,8 +613,28 @@ export async function readFilesByRefs(
   },
   deadlineMs = READ_DEADLINE_MS,
 ): Promise<{ files: (ReadFileOutput | FileError)[] }> {
-  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
   const { refs } = input
+  // An error entry cannot be cut. Thus, before any read, the refs must fit
+  // the result as error entries, with room for a page of a file.
+  const asErrors = measureResult({
+    files: refs.map((ref) => ({
+      ref,
+      error: {
+        code: "repository_not_found",
+        message: `${ref.slice(0, 200)}${"x".repeat(200)}`,
+        retryable: false,
+      },
+    })),
+  })
+  if (
+    asErrors.tokens > READ_BUDGET.maxTokens - 1_000 ||
+    asErrors.chars > READ_BUDGET.maxChars - 4_000
+  )
+    throw new McpToolError(
+      "invalid_argument",
+      "The refs of this call are too long together. Read fewer refs in one call.",
+    )
+  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
   const loaded = await loadFiles(org, workspace, input, deadlineMs)
   // When each ref fails, the call fails with the error of the first one.
   const [first] = loaded
@@ -629,19 +649,26 @@ export async function readFilesByRefs(
       ? result.value
       : fileError(refs[index] ?? "", result.reason),
   )
-  // Each file gets its share of the budget of one read. A call with more
-  // than one ref has no line range, so a page never fails.
+  // The error entries take their full size. Each file gets its share of
+  // the rest of the budget of one read. A call with more than one ref has
+  // no line range, so a page never fails.
+  const errors = parts.filter((part) => "error" in part)
+  const fixed = errors.length
+    ? measureResult({ files: errors })
+    : { tokens: 0, chars: 0 }
+  const files = parts.filter((part): part is LoadedFile => !("error" in part))
   const budgets = splitBudget(
-    parts.map((part) =>
-      measureResult("error" in part ? part : pageOfFile(part, {}, READ_BUDGET)),
-    ),
-    READ_BUDGET.maxTokens,
+    files.map((file) => measureResult(pageOfFile(file, {}, READ_BUDGET))),
+    {
+      maxTokens: READ_BUDGET.maxTokens - fixed.tokens,
+      maxChars: READ_BUDGET.maxChars - fixed.chars,
+    },
   )
   return {
-    files: parts.map((part, index) =>
+    files: parts.map((part) =>
       "error" in part
         ? part
-        : pageOfFile(part, {}, budgets[index] ?? READ_BUDGET),
+        : pageOfFile(part, {}, budgets[files.indexOf(part)] ?? READ_BUDGET),
     ),
   }
 }

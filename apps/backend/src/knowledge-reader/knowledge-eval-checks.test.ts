@@ -37,7 +37,6 @@ const hit = (path: string, text: string, title: string | null = null) =>
     createdAt: null,
     updatedAt: new Date("2026-11-01T00:00:00Z"),
     expiresAt: null,
-    projectionSha: workspace.served.sha,
     startLine: 1,
     endLine: 3,
     text,

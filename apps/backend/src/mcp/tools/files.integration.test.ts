@@ -661,7 +661,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
           "knowledge/runbooks/deploy.md",
           ...Array.from(
             { length: 7 },
-            (_, index) => `knowledge/${String(index).repeat(1_000)}.md`,
+            (_, index) => `knowledge/${String(index).repeat(700)}.md`,
           ),
         ],
       })
@@ -677,8 +677,21 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       )
       // An error entry keeps the full ref, so the caller knows which failed.
       expect((files[1] as { ref?: string }).ref).toBe(
-        `knowledge/${"0".repeat(1_000)}.md`,
+        `knowledge/${"0".repeat(700)}.md`,
       )
+    })
+
+    it("refuses, before any read, refs that cannot fit the result even as error entries", async () => {
+      const result = await call("read_file", {
+        refs: [
+          "knowledge/runbooks/deploy.md",
+          ...Array.from(
+            { length: 7 },
+            (_, index) => `knowledge/${String(index)}${'"'.repeat(1_000)}.md`,
+          ),
+        ],
+      })
+      expect(errorCode(result)).toBe("invalid_argument")
     })
 
     it("answers within the time of a call: a ref that is not read by then gives a retryable error, and the other refs come (CTX-1907)", async () => {

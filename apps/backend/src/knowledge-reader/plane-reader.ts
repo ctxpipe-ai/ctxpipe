@@ -316,7 +316,6 @@ async function search(
           createdAt: hit.document.createdAt,
           updatedAt: hit.document.updatedAt,
           expiresAt: hit.document.expiresAt,
-          projectionSha: sha,
           startLine: chunk.startLine,
           endLine: chunk.endLine,
           text: chunk.text,
