@@ -94,7 +94,10 @@ export function installedImageTag(dir: string): string {
   return tag
 }
 
-/** `cdk deploy` of the app folder, with the context and the tags of the run. */
+/**
+ * `cdk deploy` of each stack of the app folder (the app stack, and its
+ * network stack with `newNetwork`), with the context and the tags of the run.
+ */
 export function deploy(
   dir: string,
   context: Record<string, string>,
@@ -104,6 +107,7 @@ export function deploy(
     join(workspaceModules, ".bin", "cdk"),
     [
       "deploy",
+      "--all",
       "--app",
       `${join(workspaceModules, ".bin", "tsx")} bin/app.ts`,
       "--require-approval",
