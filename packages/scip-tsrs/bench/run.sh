@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Runs the benchmarks of BENCHMARKS.md: scip-tsrs and scip-typescript 0.6.2 on
 # the repositories of repos.tsv, in a Linux container at fixed memory limits.
+# With --parity, it makes the parity report of PARITY.md from the same runs.
 #
 # Usage: bench/run.sh [options]   (from packages/scip-tsrs)
 #   --results <dir>     the folder of the results (default ~/.cache/scip-tsrs-bench).
@@ -13,8 +14,15 @@
 #                       Else scip-typescript gets the heap that codesearch
 #                       calculates for a container with that limit.
 #   --runs <n>          runs of each indexer, repository and limit (default 2)
+#   --parity            the parity harness (ADR-077, decision 7): one run of
+#                       each indexer at "32g:16000" (other limits with --limits),
+#                       and then, on the host, `scip_diff` of packages/scip-diff
+#                       and `scip lint` of the pinned scip on the two indexes.
+#                       The indexes, the diffs and the lint outputs stay in the
+#                       folder of the start, and parity.md has the report.
 #
-# It needs bash, curl, git and docker. It uses the docker of DOCKER_HOST, else
+# It needs bash, curl, git and docker. --parity also needs cargo (with the
+# toolchain of packages/scip-diff) and shasum. It uses the docker of DOCKER_HOST, else
 # the default Colima VM. It does not change the docker context.
 set -euo pipefail
 
@@ -25,16 +33,25 @@ repos_filter=""
 indexers="scip-tsrs scip-typescript"
 limits="2g 4g 8g 32g:16000"
 runs=2
+parity=0
+limits_set=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --results) results=$2; shift 2 ;;
     --repos) repos_filter=",$2,"; shift 2 ;;
     --indexers) indexers=${2//,/ }; shift 2 ;;
-    --limits) limits=$2; shift 2 ;;
+    --limits) limits=$2; limits_set=1; shift 2 ;;
     --runs) runs=$2; shift 2 ;;
+    --parity) parity=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
+if [ "$parity" = 1 ]; then
+  # One index of each indexer is enough: both are deterministic.
+  runs=1
+  indexers="scip-tsrs scip-typescript"
+  [ "$limits_set" = 1 ] || limits="32g:16000"
+fi
 export DOCKER_HOST=${DOCKER_HOST:-unix://$HOME/.colima/default/docker.sock}
 mkdir -p "$results/tarballs"
 results=$(cd "$results" && pwd)
@@ -46,7 +63,7 @@ if [ -n "$(git -C "$package" status --porcelain -- .)" ]; then
 fi
 image="scip-tsrs-bench:${commit:0:12}"
 out="$results/$(date +%Y%m%d-%H%M%S)-${commit:0:12}"
-mkdir -p "$out/runs"
+mkdir -p "$out/runs" "$out/indexes"
 docker build -f "$here/runner.Dockerfile" -t "$image" "$package"
 src_volume=scip-tsrs-bench-src
 out_volume=scip-tsrs-bench-out
@@ -135,14 +152,15 @@ for run in $(seq 1 "$runs"); do
           > "$out/runs/$id.log" 2>&1 || true
         cat "$out/runs/$id.measure.json"; echo
         # The counts of an index of a run that did not complete are not
-        # values of the indexer, so the script counts only exit 0. Then it
-        # removes all files of the run, also the temporary file of a stopped
-        # scip-tsrs run.
+        # values of the indexer, so the script counts only exit 0. The parity
+        # harness keeps such an index. Then the script removes all files of
+        # the run, also the temporary file of a stopped scip-tsrs run.
         docker run --rm --network none -v "$out_volume:/out" -v "$out/runs:/results" \
-          "$image" sh -ec "
+          -v "$out/indexes:/indexes" "$image" sh -ec "
             rm -f /results/$id.counts.json
             if grep -q '\"exitCode\": 0,' /results/$id.measure.json; then
               python3 /usr/local/bin/count.py /out/$id.scip /results/$id.counts.json
+              if [ $parity = 1 ]; then cp /out/$id.scip /indexes/$name.$indexer.scip; fi
             fi
             find /out -mindepth 1 -delete"
         printf '{"repo": "%s", "github": "%s", "commit": "%s", "args": "%s", "indexer": "%s", "limitMb": %s, "heapMb": %s, "run": %s, "scipTsrsCommit": "%s"}\n' \
@@ -157,3 +175,38 @@ done
 docker run --rm --network none -v "$out:/results" "$image" \
   python3 /usr/local/bin/report.py /results/runs /results/machine.txt > "$out/report.md"
 echo "The report is in $out/report.md"
+[ "$parity" = 1 ] || exit 0
+
+# The parity harness, on the host: the checkouts as source text for the
+# samples, `scip_diff` with its defaults, and `scip lint` of the pinned scip
+# (../scip-cli.txt) on the index of each indexer.
+(cd "$package/../scip-diff" && cargo build --release --locked)
+scip_diff=$package/../scip-diff/target/release/scip_diff
+"$package/scripts/install-scip.sh" "$results/bin" >/dev/null
+mkdir -p "$out/parity" "$results/checkouts"
+while IFS=$'\t' read -r name repo sha args; do
+  checkout="$results/checkouts/$name-$sha"
+  if [ ! -d "$checkout" ]; then
+    rm -rf "${checkout:?}.part" && mkdir "$checkout.part"
+    tar -xzf "$results/tarballs/${repo//\//-}-$sha.tar.gz" --strip-components=1 -C "$checkout.part"
+    mv "$checkout.part" "$checkout"
+  fi
+  for indexer in scip-tsrs scip-typescript; do
+    index="$out/indexes/$name.$indexer.scip"
+    [ -f "$index" ] || continue
+    "$results/bin/scip" lint "$index" > "$out/parity/$name.$indexer.lint.txt" 2>&1 || true
+  done
+  if [ -f "$out/indexes/$name.scip-typescript.scip" ] && [ -f "$out/indexes/$name.scip-tsrs.scip" ]; then
+    "$scip_diff" "$out/indexes/$name.scip-typescript.scip" "$out/indexes/$name.scip-tsrs.scip" \
+      --source-root "$checkout" --differences "$out/parity/$name.differences.jsonl" \
+      > "$out/parity/$name.diff.txt"
+  fi
+done < <(selected_repos)
+# parity.py exits 1 when a run failed, a difference has no known class, or
+# scip lint finds an error of scip-tsrs that is not a known lint class.
+status=0
+docker run --rm --network none -v "$out:/results" -v "$results/checkouts:/checkouts:ro" "$image" \
+  python3 /usr/local/bin/parity.py /results /checkouts > "$out/parity.md" || status=$?
+sed -n '/^## Result/,$p' "$out/parity.md"
+echo "The parity report is in $out/parity.md"
+exit "$status"

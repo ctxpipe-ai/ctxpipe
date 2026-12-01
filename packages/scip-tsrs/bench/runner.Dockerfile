@@ -3,7 +3,8 @@
 # from the source of the checkout with `cargo build --release --locked` and
 # the Rust version of rust-toolchain.toml. The second stage has Node and
 # scip-typescript 0.6.2 as the codesearch image has them, pnpm for
-# `--pnpm-workspaces`, and the Python scripts that measure and count.
+# `--pnpm-workspaces`, and the Python scripts that measure, count and
+# report.
 FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf3248716043fd7ae86dac7f41b94 AS build
 WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
@@ -26,4 +27,4 @@ RUN npm install --global @sourcegraph/scip-typescript@0.6.2 pnpm@12.18.0 \
 # pnpm must not try to download another pnpm: the runs have no network.
 ENV npm_config_manage_package_manager_versions=false
 COPY --from=build /usr/local/bin/scip-tsrs /usr/local/bin/scip-tsrs
-COPY bench/measure.py bench/count.py bench/report.py /usr/local/bin/
+COPY bench/measure.py bench/count.py bench/report.py bench/parity.py /usr/local/bin/

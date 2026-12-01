@@ -7,3 +7,4 @@
 !bench/measure.py
 !bench/count.py
 !bench/report.py
+!bench/parity.py
