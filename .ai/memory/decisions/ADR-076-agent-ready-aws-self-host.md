@@ -97,8 +97,6 @@ Each check result has the same shape:
    - `target`, the target checks (decision 3): `/.status`, the UI, the OAuth metadata, the MCP challenge and the OpenAPI spec; with `--api-key-env`, also an MCP read;
    - `ses.admin`: the SES identity of the admin address is verified, when SES is in the sandbox.
 
-   When the origin is behind a sign-in proxy (an answer that sends to the login of another host, for example Cloudflare Access), the target checks are `needs_person` ("open the origin in your browser"). On a device that passes the proxy (for example a host with the WARP client of the organization), the target checks run as usual.
-
    It ends with the next steps for the person: open the origin, sign up with the admin address, and connect the GitHub App.
 
 No `ctxpipe aws destroy` in this ADR. The teardown deletes retained data (the EFS file system, the snapshots, the cold-parts bucket), so a command for it needs its own design. The runbook links to the teardown section of the AWS page.
