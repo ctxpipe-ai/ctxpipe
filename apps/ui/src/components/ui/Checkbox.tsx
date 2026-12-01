@@ -6,9 +6,9 @@ import {
   type CheckboxProps,
   composeRenderProps,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const checkboxStyles = tv({
   base: "flex gap-2 items-center group font-sans text-sm transition relative [-webkit-tap-highlight-color:transparent]",
@@ -70,7 +70,14 @@ export function Checkbox(props: CheckboxProps) {
                 <IconCheck aria-hidden className={iconStyles} />
               ) : null}
             </div>
-            {children}
+            {/* A text label starts at its cap height, so the group label is
+                `pair` above the first option. Other children stay flex items
+                of the row, for their own layout (truncate, ml-auto, gap). */}
+            {typeof children === "string" ? (
+              <div className="min-w-0 trim-cap">{children}</div>
+            ) : (
+              children
+            )}
           </>
         ),
       )}

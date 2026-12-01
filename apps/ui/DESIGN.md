@@ -251,6 +251,10 @@ Operate density, as in chat, connectors and settings: tight, not landing-page ai
 
 Start a little loose, then tighten. Forms and help use `max-w-*` / `max-w-prose` (~45–75ch). Do not stretch a settings form to match the nav.
 
+Optical padding: the text of a padded box (a card, a dialog, an alert, a tooltip, a notice) uses the cap trim of [`styles.css`](src/styles.css). Put `trim-cap` on the block that holds the text next to the padded edge, and use one padding for all sides (`p-3`, not `px-3 py-2`). A callout (an alert, a notice, a note box) uses `p-4`, so that a text of more than one line has air around it. Use `trim-cap-start` on a box that ends with actions. The space between the text and the actions below it is the padding too. An icon next to trimmed text uses `cap-icon`: it is 1.4 times the cap height and centers on the first line, so the space around it is even. The shared parts in `src/components/ui` already apply this rule. A `control` has its own optical padding.
+
+Space by relation: text uses a `type-*` role of [`styles.css`](src/styles.css) (title, heading, label, body, meta). The role sets the type and the cap trim, so the space between two blocks is the spacing token alone. Choose the token by the relation of the two blocks, not by eye: `pair` (12 px) for a title and its description, or a label and its value, control or help text; `related` (16 px) for two paragraphs, a text and its actions, or two fields; `group` (24 px) for two groups of fields or two sections of a card or a dialog; `section` (40 px) for two sections of a page. Padding follows the same scale: 16 px for a callout, 20 px for a card, 24 px for a dialog or a panel, 32 px for onboarding.
+
 ### Polish
 
 <!-- rubric: restraint -->

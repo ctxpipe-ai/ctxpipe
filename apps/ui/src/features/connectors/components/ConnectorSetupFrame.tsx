@@ -1,6 +1,7 @@
 import type { ReactNode } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 /**
  * The frame of each connector setup dialog: a header, a body and a footer
@@ -20,23 +21,21 @@ export function ConnectorSetupFrame(props: {
 }) {
   return (
     <div className="flex min-h-0 flex-col">
-      <header className="flex shrink-0 items-start gap-3 border-b border-white/[0.06] px-6 pt-6 pb-5">
+      <header className="flex shrink-0 items-center gap-3 border-b border-white/[0.06] p-6">
         <span aria-hidden className="ctx-node h-9 w-9 shrink-0">
           {props.icon}
         </span>
-        <div className="min-w-0">
-          <h2 className="text-lg font-medium tracking-tight text-foreground">
-            {props.title}
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            {props.description}
-          </p>
-        </div>
+        <TitleBlock
+          size="dialog"
+          title={props.title}
+          description={props.description}
+          className="min-w-0"
+        />
       </header>
       <div className="flex min-h-0 flex-col gap-6 overflow-y-auto p-6">
         {props.children}
       </div>
-      <footer className="flex shrink-0 justify-end border-t border-white/[0.06] px-6 py-4">
+      <footer className="flex shrink-0 justify-end border-t border-white/[0.06] p-6">
         <Button variant="secondary" onPress={props.onClose}>
           Close
         </Button>

@@ -1,5 +1,6 @@
 import { composeRenderProps } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
+
+import { twMerge } from "@/lib/utils"
 
 export { focusRing } from "./focus-styles"
 

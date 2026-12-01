@@ -191,6 +191,24 @@
   --radius-xl: 0.2rem;
   --radius-2xl: 0.2rem;
 
+  /*
+   * Space between two blocks, named by the relation of the blocks. Each value
+   * is the visible gap between two texts that have the cap trim of their
+   * `type-*` role: from the baseline of one text to the cap height of the
+   * next. Use them with each spacing utility (`gap-pair`, `mt-related`,
+   * `space-y-group`, `py-section`). See DESIGN.md "Alignment and spacing".
+   *
+   * pair: a title and its description, a label and its value or control, a
+   * control and its help or error text.
+   * related: two paragraphs, a text and its actions, two fields.
+   * group: two groups of fields, two sections of a card or a dialog.
+   * section: two sections of a page.
+   */
+  --spacing-pair: 0.75rem;
+  --spacing-related: 1rem;
+  --spacing-group: 1.5rem;
+  --spacing-section: 2.5rem;
+
   /* Motion: small elements only, 100 ms by default. See DESIGN.md "Motion". */
   --default-transition-duration: 100ms;
 
@@ -429,6 +447,121 @@
 /* A control with `flush-y` is as high as a line of text in its row. */
 @utility flush-y {
   margin-block: calc(-1 * (var(--control-border) + var(--control-py)));
+}
+
+/*
+ * Cap trim: the text box of a padded block (a card, a dialog, an alert, a
+ * tooltip) starts at the cap height of its first line and stops at the
+ * baseline of its last line. The half-leading and the descent then do not add
+ * to the padding, so the text has optically equal space on all four sides
+ * when the block and the inline padding are equal (`p-4`, not `px-4 py-3`).
+ *
+ * The trim goes down through block children to the first and the last line.
+ * A flex or a grid container stops it. Thus put the class on the block that
+ * holds the text next to the padded edge, not on a flex box around it.
+ * `trim-cap-start` trims only the top. Use it on a block that ends with
+ * actions (a dialog, a form card): a line that holds an inline button ends at
+ * the text baseline, so the button would go into the bottom padding.
+ * `trim-cap-end` trims only the bottom, for the last block of a flex column.
+ * Do not use the trim on an element that clips with no padding around the
+ * text (`truncate`, `overflow-hidden`): the ink of the first and the last
+ * line goes out of the trimmed box. A `control` has its own optical padding.
+ * A browser without `text-box` shows the full line box.
+ */
+@utility trim-cap {
+  text-box: trim-both cap alphabetic;
+}
+
+@utility trim-cap-start {
+  text-box: trim-start cap alphabetic;
+}
+
+@utility trim-cap-end {
+  text-box: trim-end cap alphabetic;
+}
+
+/*
+ * An icon next to cap-trimmed text (an alert, a toast, a notice). The icon is
+ * 1.4 times the cap height of its font, so give it the text size of the text
+ * next to it. A negative margin on all sides makes its margin box as high and
+ * as wide as the cap: the icon centers on the first line, it does not make
+ * the box higher, and it goes past the padding edge by the same small amount
+ * at the top, the start and the end. Thus the space around the icon is even,
+ * and the gap of the row is the space to the text.
+ */
+@utility cap-icon {
+  --cap-icon-size: 1.4cap;
+  flex-shrink: 0;
+  width: var(--cap-icon-size);
+  height: var(--cap-icon-size);
+  margin: calc((1cap - var(--cap-icon-size)) / 2);
+}
+
+/*
+ * Text roles. Each role sets the size, the line height, the weight and the
+ * tracking of one kind of text (DESIGN.md "Type"), and the cap trim of the
+ * element. The space between two blocks of text is then the spacing token
+ * alone (`gap-pair`), with no half-leading. A role sets no color.
+ *
+ * type-title: the title of a product screen.
+ * type-heading: the title of a section, a card or a dialog.
+ * type-label: strong small text, such as a field label or a row title.
+ * type-body: body text.
+ * type-meta: meta text, such as a date or a count.
+ *
+ * Put the role on the element that holds the text: a flex, grid or
+ * inline-block box does not pass the trim to its children. A line that holds
+ * an inline button goes into the space below it: use `trim-cap-start` on that
+ * element too. Text that clips (`truncate`, `line-clamp`) needs `trim-none`.
+ * tailwind-merge (`src/lib/utils.ts`) puts the roles in the font size group,
+ * so a `text-*` size and a role do not stay together.
+ */
+@utility type-title {
+  font-size: var(--text-xl);
+  line-height: var(--text-xl--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-tight);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-heading {
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-label {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-body {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+/*
+ * No trim, for text that clips (`truncate`, `line-clamp`): a trim there cuts
+ * the ascenders and the descenders.
+ */
+@utility trim-none {
+  text-box: normal;
 }
 
 @layer base {
@@ -715,6 +848,33 @@
   box-shadow:
     0 10px 15px -3px rgb(0 0 0 / 0.4),
     0 4px 6px -4px rgb(0 0 0 / 0.4) !important;
+}
+
+/*
+ * The cap trim of a toast text (`trim-cap`). The content of a toast is a flex
+ * column, so the trim goes on its first and its last block.
+ */
+[data-sonner-toaster] [data-sonner-toast] [data-content] > :first-child {
+  @apply trim-cap-start;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-content] > :last-child {
+  @apply trim-cap-end;
+}
+
+[data-sonner-toaster] [data-sonner-toast] [data-content] > :only-child {
+  @apply trim-cap;
+}
+
+/* The icon of a toast takes the box of a `cap-icon`. */
+[data-sonner-toaster] [data-sonner-toast][data-styled] [data-icon] {
+  @apply cap-icon;
+}
+
+[data-sonner-toaster] [data-sonner-toast][data-styled] [data-icon] svg {
+  width: 100%;
+  height: 100%;
+  margin: 0;
 }
 
 [data-sonner-toaster] [data-sonner-toast][data-type="success"] [data-icon] {

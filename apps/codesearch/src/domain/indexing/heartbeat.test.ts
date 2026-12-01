@@ -63,6 +63,8 @@ describe("SCIP indexer heartbeat", () => {
 
     // Start the indexer (does not await — subprocess never exits until resolveExit).
     const indexerPromise = runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
       indexerId: "debian",
       checkoutPath,
       shardPath,
@@ -129,7 +131,13 @@ describe("SCIP indexer heartbeat", () => {
       }),
     })
 
-    await runScipIndexer({ indexerId: "debian", checkoutPath, shardPath })
+    await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
 
     // clearInterval must have been called for the heartbeat timer.
     expect(registeredIds).toHaveLength(1)

@@ -1,7 +1,11 @@
-import { IconAlertTriangle, IconCircleArrowUp } from "@tabler/icons-react"
+import {
+  IconAlertTriangle,
+  IconCircleArrowUp,
+  type TablerIcon,
+} from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
-import { useEffect, useRef, useState } from "react"
+import { type ReactNode, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -95,33 +99,31 @@ function UpgradeToast(props: {
   // One Workspace can have two items: the buttons name the item too.
   const label = `${workspace.displayName}, ${item.title}`
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
-      <IconCircleArrowUp
-        className="size-5 shrink-0 text-teal-300"
-        stroke={1.25}
-        aria-hidden
-      />
-      <div className="min-w-0 grow basis-64">
-        <p className="text-sm font-medium">{title}</p>
-        <p className="text-xs text-muted-foreground">
-          {saving
-            ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
-            : saveFailed
-              ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Review upgrade."
-              : jobStatus === "completed"
-                ? "ctxpipe saved the setting. The upgrade starts in a moment."
-                : upgradeToastLine(item)}
-        </p>
-        {/* The cause is raw error text: the house block for machine detail. */}
-        {saveFailed && job.data?.failureReason ? (
-          <TechnicalDetail className="mt-1.5">
-            {job.data.failureReason}
-          </TechnicalDetail>
-        ) : null}
-        {isAdmin === false ? (
-          <p className="text-xs text-muted-foreground">{MEMBER_ASK_ADMIN}</p>
-        ) : null}
-      </div>
+    <NoticeToast
+      icon={IconCircleArrowUp}
+      iconClassName="text-teal-300"
+      title={title}
+      description={
+        <>
+          <p className="type-meta">
+            {saving
+              ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
+              : saveFailed
+                ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Review upgrade."
+                : jobStatus === "completed"
+                  ? "ctxpipe saved the setting. The upgrade starts in a moment."
+                  : upgradeToastLine(item)}
+          </p>
+          {/* The cause is raw error text: the house block for machine detail. */}
+          {saveFailed && job.data?.failureReason ? (
+            <TechnicalDetail>{job.data.failureReason}</TechnicalDetail>
+          ) : null}
+          {isAdmin === false ? (
+            <p className="type-meta">{MEMBER_ASK_ADMIN}</p>
+          ) : null}
+        </>
+      }
+    >
       {isAdmin === true ? (
         <div className="flex flex-wrap gap-2 max-sm:w-full">
           <Button
@@ -165,6 +167,45 @@ function UpgradeToast(props: {
           </Button>
         </div>
       ) : null}
+    </NoticeToast>
+  )
+}
+
+/**
+ * The body of a notice toast: the icon, the title, the description and the
+ * actions (the children). The title and the description have their roles with
+ * the cap trim and the `pair` space between them. The icon centers on the
+ * title (`cap-icon`), so the space around the text is the padding of the
+ * toast. The description can hold more than one paragraph: each paragraph
+ * has its role, and two paragraphs are `related`.
+ */
+function NoticeToast(props: {
+  icon: TablerIcon
+  iconClassName: string
+  title: ReactNode
+  description?: ReactNode
+  children?: ReactNode
+}) {
+  const Icon = props.icon
+  return (
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-4 p-4">
+      {/* The icon stays on the first line when the text wraps. */}
+      <div className="flex min-w-0 grow basis-64 items-start gap-3">
+        <Icon
+          className={`cap-icon text-sm ${props.iconClassName}`}
+          stroke={1.75}
+          aria-hidden
+        />
+        <div className="flex min-w-0 grow flex-col gap-pair">
+          <p className="type-label">{props.title}</p>
+          {props.description ? (
+            <div className="flex flex-col gap-related text-xs text-muted-foreground">
+              {props.description}
+            </div>
+          ) : null}
+        </div>
+      </div>
+      {props.children}
     </div>
   )
 }
@@ -205,24 +246,20 @@ function FailedUpgradeToast(props: {
     ? upgradeFailureCopy(item.failure).reason
     : (item.failureReason ?? "ctxpipe gives no reason.")
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
-      <IconAlertTriangle
-        className="size-5 shrink-0 text-red-300"
-        stroke={1.25}
-        aria-hidden
-      />
-      <div className="min-w-0 grow basis-64">
-        <p className="text-sm font-medium">
-          {workspace.displayName} upgrade failed
-        </p>
-        <p className="text-xs break-words text-muted-foreground">
+    <NoticeToast
+      icon={IconAlertTriangle}
+      iconClassName="text-red-300"
+      title={`${workspace.displayName} upgrade failed`}
+      description={
+        <p className="type-meta break-words">
           {cause}
           {item.failure
             ? ` Details: ${item.failure.summary.replace(/[.!?]?$/, ".")}`
             : ""}{" "}
           A new try can fail the same way.
         </p>
-      </div>
+      }
+    >
       <div className="flex flex-wrap gap-2 max-sm:w-full">
         <Button
           variant="primary"
@@ -248,7 +285,7 @@ function FailedUpgradeToast(props: {
           Dismiss
         </Button>
       </div>
-    </div>
+    </NoticeToast>
   )
 }
 
@@ -275,35 +312,32 @@ function HydrateProblemToast(props: {
   // a legacy overlay file. Name that cause too.
   const overlay = skippedFiles.find((file) => file.source === "legacy-overlay")
   return (
-    <div className="flex flex-wrap items-center gap-x-3 gap-y-2 p-3">
-      <IconAlertTriangle
-        className="size-5 shrink-0 text-amber-300"
-        stroke={1.25}
-        aria-hidden
-      />
-      <div className="min-w-0 grow basis-64">
-        <p className="text-sm font-medium">
-          {workspace.displayName}: hydrate skipped {count}{" "}
-          {count === 1 ? "file" : "files"}
-        </p>
-        {first ? (
-          <p className="text-xs text-muted-foreground">
-            <span className="font-mono break-all">{first.path}</span>:{" "}
-            {skippedFileCopy(first)}
-            {more > 0
-              ? `, and ${more} more ${more === 1 ? "file" : "files"}`
-              : ""}
-            . Chat, MCP, search, and the graph do not use{" "}
-            {count === 1 ? "it" : "them"}.
-          </p>
-        ) : null}
-        {overlay && overlay !== first ? (
-          <p className="text-xs text-muted-foreground">
-            <span className="font-mono break-all">{overlay.path}</span>:{" "}
-            {skippedFileCopy(overlay)}
-          </p>
-        ) : null}
-      </div>
+    <NoticeToast
+      icon={IconAlertTriangle}
+      iconClassName="text-amber-300"
+      title={`${workspace.displayName}: hydrate skipped ${count} ${count === 1 ? "file" : "files"}`}
+      description={
+        <>
+          {first ? (
+            <p className="type-meta">
+              <span className="font-mono break-all">{first.path}</span>:{" "}
+              {skippedFileCopy(first)}
+              {more > 0
+                ? `, and ${more} more ${more === 1 ? "file" : "files"}`
+                : ""}
+              . Chat, MCP, search, and the graph do not use{" "}
+              {count === 1 ? "it" : "them"}.
+            </p>
+          ) : null}
+          {overlay && overlay !== first ? (
+            <p className="type-meta">
+              <span className="font-mono break-all">{overlay.path}</span>:{" "}
+              {skippedFileCopy(overlay)}
+            </p>
+          ) : null}
+        </>
+      }
+    >
       <div className="flex flex-wrap gap-2 max-sm:w-full">
         {fixable.length > 0 ? (
           <Button
@@ -341,7 +375,7 @@ function HydrateProblemToast(props: {
           Dismiss
         </Button>
       </div>
-    </div>
+    </NoticeToast>
   )
 }
 

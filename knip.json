@@ -62,6 +62,7 @@
       "entry": [
         "src/server.ts",
         "src/cutover/{exportIndexes,importIndexes,seedShardStore,resetIndexes}.ts",
+        "src/scipAccuracy/harness.ts",
         "scripts/*.{ts,mjs}",
         "src/**/*.test.ts"
       ],
