@@ -56,7 +56,13 @@ async function indexFixture(
     )
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
-    const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
+    const result = await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId,
+      checkoutPath,
+      shardPath,
+    })
     const documents = documentsOf(await readFile(shardPath))
     return {
       result,
@@ -587,6 +593,8 @@ describe("pyrefly trap: no program from the checkout, no file outside it", () =>
   async function codesearchRun(checkoutPath: string): Promise<string> {
     const shard = join(dirname(checkoutPath), "codesearch.scip")
     await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
       indexerId: "python",
       checkoutPath,
       shardPath: shard,

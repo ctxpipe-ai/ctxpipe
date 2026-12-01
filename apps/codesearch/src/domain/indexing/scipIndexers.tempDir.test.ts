@@ -12,7 +12,9 @@ vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 
 const { runScipIndexer } = await import("./scipIndexers.js")
 
-const runsDir = join(root, "indexer-cache", "runs")
+const scopeDir = join(root, "indexer-cache", "org_a", "repo_a")
+const jobsDir = join(scopeDir, "jobs")
+const cacheDir = join(scopeDir, "cache")
 
 afterEach(() => vi.unstubAllGlobals())
 afterAll(async () => {
@@ -43,30 +45,40 @@ async function runDebian() {
   await mkdir(checkoutPath, { recursive: true })
   return runScipIndexer({
     indexerId: "debian",
+    orgId: "org_a",
+    repoId: "repo_a",
     checkoutPath,
     shardPath: join(root, "shards", "debian.scip"),
   })
 }
 
-it("puts the caches and its own temp directory in the indexer cache, and removes the temp directory after success", async () => {
+it("puts the caches in the cache of the repository and the temp files in a job folder, and removes the job folder after success", async () => {
   const seen = stubSpawn(0)
   await runDebian()
-  expect(seen.env?.TMPDIR?.startsWith(runsDir)).toBe(true)
-  expect(seen.env?.GOTMPDIR).toBe(seen.env?.TMPDIR)
-  const cacheDir = join(root, "indexer-cache")
+  const tmp = seen.env?.TMPDIR ?? ""
+  expect(tmp.startsWith(`${jobsDir}/`)).toBe(true)
+  expect(tmp.endsWith("/tmp")).toBe(true)
   expect(seen.env).toMatchObject({
+    GOTMPDIR: tmp,
+    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tmp} -Duser.home=${join(cacheDir, "home")}`,
+    CARGO_HOME: join(cacheDir, "cargo"),
+    HOME: join(cacheDir, "home"),
+    GOPATH: join(cacheDir, "go"),
     GOMODCACHE: join(cacheDir, "go", "pkg", "mod"),
     GOCACHE: join(cacheDir, "go-build"),
     npm_config_cache: join(cacheDir, "npm"),
-    XDG_CACHE_HOME: join(cacheDir, "xdg"),
+    XDG_CACHE_HOME: join(cacheDir, "xdg", "cache"),
+    XDG_CONFIG_HOME: join(cacheDir, "xdg", "config"),
+    XDG_DATA_HOME: join(cacheDir, "xdg", "data"),
+    CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
   })
   expect(seen.existed).toBe(true)
-  expect(await readdir(runsDir)).toEqual([])
+  expect(await readdir(jobsDir)).toEqual([])
 })
 
-it("removes the temp directory after a failed indexer", async () => {
+it("removes the job folder after a failed indexer", async () => {
   const seen = stubSpawn(1)
   await expect(runDebian()).rejects.toThrow(/exit code 1/)
   expect(seen.existed).toBe(true)
-  expect(await readdir(runsDir)).toEqual([])
+  expect(await readdir(jobsDir)).toEqual([])
 })
