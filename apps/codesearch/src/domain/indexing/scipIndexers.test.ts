@@ -29,6 +29,11 @@ import {
 import * as observability from "../../observability/logger.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
+import {
+  runInCheckoutSandbox,
+  type SandboxJob,
+} from "../sandbox/checkoutSandbox.js"
+import { runDirect } from "../../test/directSandbox.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
   runScipIndexer,
@@ -36,6 +41,15 @@ import {
   SCIP_INDEXER_OUTPUT_FLAG,
   slotCpuShare,
 } from "./scipIndexers.js"
+
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the indexers of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the checkouts, job
 // folders and caches of these tests are in a temp root.
@@ -1851,4 +1865,96 @@ describe("runScipIndexer", () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  it("runs each indexer as a sandbox job with no network that writes only its checkout, its cache and its job folder", async () => {
+    const orgId = "org_sandboxjob"
+    const repoId = "repo_sandboxjob"
+    const checkoutPath = repoCheckoutPath(orgId, repoId, "main")
+    const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
+    await mkdir(checkoutPath, { recursive: true })
+    let job: SandboxJob | undefined
+    vi.mocked(runInCheckoutSandbox).mockImplementationOnce(async (given) => {
+      job = given
+      writeFileSync(resolve(given.cwd, given.argv.at(-1) as string), "index")
+      return {
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        overMemoryLimit: false,
+        peakRssMb: 1,
+      }
+    })
+
+    await runScipIndexer({
+      orgId,
+      repoId,
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
+
+    const jobDir = dirname(job?.sockets as string)
+    expect(job).toMatchObject({
+      kind: "scip",
+      orgId,
+      read: [],
+      write: [
+        checkoutPath,
+        expect.stringContaining(repoId),
+        expect.stringContaining(join(repoId, "jobs")),
+      ],
+      cwd: checkoutPath,
+      env: { GOPROXY: "off", CARGO_NET_OFFLINE: "true" },
+    })
+    expect(job?.write[2]).toBe(jobDir)
+    // The shard beside the checkout is not a write grant: the job writes it
+    // in its job folder, and the broker moves it back.
+    expect(job?.argv.at(-1)).toMatch(/^\.\.\/\.\.\/jobs\/[^/]+\/0-main\.debian\.scip$/)
+    expect(job?.argv.join(" ")).not.toContain(orgId)
+    expect(job?.argv.join(" ")).not.toContain(repoId)
+    expect(readFileSync(shardPath, "utf8")).toBe("index")
+  })
+
+  it("runs a Go module from its folder with the whole checkout to write", async () => {
+    const orgId = "org_sandboxgo"
+    const repoId = "repo_sandboxgo"
+    const checkoutPath = repoCheckoutPath(orgId, repoId, "main")
+    writeFiles(checkoutPath, {
+      "svc/go.mod": "module example.com/svc\n\ngo 1.22\n",
+      "svc/main.go": "package main\n",
+    })
+    const jobs: SandboxJob[] = []
+    vi.mocked(runInCheckoutSandbox).mockImplementation(async (given) => {
+      jobs.push(given)
+      writeFileSync(
+        resolve(given.cwd, outputOf(given.argv)),
+        encodeScipIndex({ documents: [{ relativePath: "main.go" }] }),
+      )
+      return {
+        exitCode: 0,
+        stdout: "",
+        stderr: "",
+        timedOut: false,
+        overMemoryLimit: false,
+        peakRssMb: 1,
+      }
+    })
+    try {
+      await runScipIndexer({
+        orgId,
+        repoId,
+        indexerId: "go",
+        checkoutPath,
+        shardPath: `${dirname(checkoutPath)}/main.go.scip`,
+      })
+    } finally {
+      vi.mocked(runInCheckoutSandbox).mockReset()
+      vi.mocked(runInCheckoutSandbox).mockImplementation(runDirect)
+    }
+    expect(jobs.map((given) => [given.cwd, given.write[0]])).toEqual([
+      [join(checkoutPath, "svc"), checkoutPath],
+    ])
+  })
 })
+

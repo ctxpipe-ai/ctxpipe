@@ -53,8 +53,11 @@ export type SandboxJob = {
   kind: SandboxJobKind
   /** The organization of the job: the pool limits structural searches. */
   orgId: string
-  /** The scope gid of the repository: the one supplementary group of the job. */
-  scopeGid: number
+  /**
+   * The scope gid of the repository: the one supplementary group of the job.
+   * A broker that does not run as root has none, and it cannot start a job.
+   */
+  scopeGid: number | undefined
   /** Paths that the job reads (the checkout of a reader). */
   read: string[]
   /** Paths that the job writes. They belong to the job uid while it runs. */
@@ -88,6 +91,10 @@ type Dependencies = { pool: JobUidPool; binary: string }
 
 export function createCheckoutSandbox({ pool, binary }: Dependencies) {
   return async function run(job: SandboxJob): Promise<SandboxResult> {
+    if (job.scopeGid === undefined)
+      throw new SandboxUnavailableError(
+        "the repository has no scope gid: codesearch must run as root",
+      )
     refuseControlCharacters(job)
     const uid = await pool.take(job.kind, job.orgId)
     const result = await runJob(binary, job, uid).catch(

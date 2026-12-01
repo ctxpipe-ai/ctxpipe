@@ -10,17 +10,26 @@ import {
   writeFile,
 } from "node:fs/promises"
 import { availableParallelism } from "node:os"
-import { basename, dirname, join, posix, relative, resolve } from "node:path"
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  posix,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import {
   INDEXER_CACHE_DIR,
+  REPO_CACHE_DIR,
   repositoryIndexerCacheDir,
   repositoryJobsDir,
 } from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
@@ -33,6 +42,13 @@ import {
   replaceCheckoutFile,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
+import {
+  exitOnSandboxFatal,
+  runInCheckoutSandbox,
+  SandboxFatalError,
+  type SandboxResult,
+} from "../sandbox/checkoutSandbox.js"
+import { moveOutputsBack, redirectOutputs } from "../sandbox/jobOutputs.js"
 import {
   findDartPackages,
   findDotnetRoots,
@@ -57,9 +73,8 @@ import {
   errorFromIndexerExit,
   isMemoryFitFailure,
 } from "./memoryFitError.js"
-import { watchProcessRss } from "./processRss.js"
 import { preparePyreflyRun } from "./pyreflyRun.js"
-import { INDEX_CHILD_LOG_TAIL_BYTES, readStreamTail } from "./streamTail.js"
+import { INDEX_CHILD_LOG_TAIL_BYTES } from "./streamTail.js"
 import {
   prepareTypeScriptWorkspace,
   scanTypeScriptWorkspace,
@@ -202,12 +217,6 @@ async function runIndexerProcess(input: {
   /** The argv, or a function that makes it in the temp folder of the job. */
   argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
-  /**
-   * No registry: Go, Cargo and Maven stay off the network. Set it only for a
-   * run with no network: the checkout sandbox (ADR-079, decision 5) or the
-   * no-network test lane.
-   */
-  offline?: boolean
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
   /** Stop the process as a memory-fit failure above this RSS. */
@@ -217,7 +226,7 @@ async function runIndexerProcess(input: {
     await boundIndexerCacheBestEffort()
     // The layout and the scope gid of the repository (ADR-079): the checkout
     // sandbox runs the job with this gid as its one supplementary group.
-    await prepareRepositoryScope(input.orgId, input.repoId)
+    const scopeGid = await prepareRepositoryScope(input.orgId, input.repoId)
     const cacheDir = repositoryIndexerCacheDir(input.orgId, input.repoId)
     await withIndexerJobDir(
       {
@@ -243,7 +252,7 @@ async function runIndexerProcess(input: {
                   ? await input.argv(tempDir)
                   : input.argv
               await runIndexerSubprocess(
-                { ...input, argv, tempDir, cacheDir },
+                { ...input, argv, tempDir, cacheDir, scopeGid },
                 span,
               )
             } catch (error) {
@@ -289,123 +298,121 @@ async function runIndexerSubprocess(
     argv: string[]
     tempDir: string
     cacheDir: string
+    scopeGid: number | undefined
   },
   span: Span,
 ): Promise<void> {
-  const subprocess = (() => {
-    try {
-      return spawnBroker(
-        childArgv(input.argv, { ...input, cwd: input.checkoutPath }),
-        {
-          cwd: input.checkoutPath,
-          env: {
-            ...indexerChildEnv(input.env),
-            ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
-            ...(input.heapMb
-              ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
-              : {}),
-          },
-          stdout: "pipe",
-          stderr: "pipe",
-          // Its own process group, so that no child of the indexer lives on.
-          detached: true,
-        },
-      )
-    } catch (error) {
-      throw new Error(
-        `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${
-          error instanceof Error ? error.message : String(error)
-        }`,
-        { cause: error },
-      )
-    }
-  })()
+  // The job writes only its checkout, its cache and its job folder (ADR-079,
+  // decision 3). An output beside the checkout goes to the job folder for the
+  // run, and the broker moves it back after the run.
+  const jobDir = dirname(input.tempDir)
+  const write = [
+    checkoutRoot(input.checkoutPath, input.orgId, input.repoId),
+    input.cacheDir,
+    jobDir,
+  ]
+  const { argv, outputs } = redirectOutputs(input.argv, {
+    outputRoot: join(REPO_CACHE_DIR, input.orgId, input.repoId),
+    granted: write,
+    // The job cannot replace the job folder itself: its parent is root's.
+    outputDir: jobDir,
+  })
 
   const startMs = Date.now()
-  const pid = subprocess.pid
   const heartbeatTimer = setInterval(() => {
     tryEmitIndexEvent("codesearch.index.phase.heartbeat", {
       indexerId: input.indexerId,
       elapsedMs: Date.now() - startMs,
-      pid,
     })
   }, 30_000)
-  let overLimit = false
-  const stopRssWatch =
-    input.rssLimitMb === undefined
-      ? undefined
-      : watchProcessRss(pid, input.rssLimitMb, () => {
-          overLimit = true
-          subprocess.kill("SIGKILL")
-        })
-
+  let result: SandboxResult
   try {
-    const output = Promise.all([
-      readStreamTail(subprocess.stdout, INDEX_CHILD_LOG_TAIL_BYTES),
-      readStreamTail(subprocess.stderr, INDEX_CHILD_LOG_TAIL_BYTES),
-    ])
-    const exitCode = await subprocess.exited
-    // A child that lives on (an MSBuild node, a compiler server) keeps its
-    // memory, and it can keep the output pipes open.
-    killProcessGroup(pid)
-    const [stdout, stderr] = await output
-    span.setAttribute("process.exit.code", exitCode)
-    // Record the peak memory and the CPU time of the indexer for the
-    // ingestion profile. Bun gives no usage before the process exits, and it
-    // gives the CPU time as a bigint, but its type is number.
-    const usage = subprocess.resourceUsage()
-    if (usage)
-      span.setAttributes({
-        "scip.process.max_rss_mb": Math.round(usage.maxRSS / 1024 / 1024),
-        "scip.process.cpu_ms": Math.round(Number(usage.cpuTime.total) / 1000),
-      })
-
-    if (overLimit) {
-      tryEmitIndexEvent("codesearch.index.memory_exceeded", {
-        indexerId: input.indexerId,
-        rssLimitMb: input.rssLimitMb,
-      })
-      throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
-    }
-    // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
-    // errors in the code, for example a gemspec version that it cannot read.
-    // It still writes the full index (the last argument). A critical error
-    // exits with 10. Exit 100 with no index fails with the stderr of Sorbet.
-    const acceptedSorbetErrorExit =
-      input.indexerId === "ruby" &&
-      exitCode === 100 &&
-      (await lstat(input.argv.at(-1) as string).then(
-        (shard) => shard.isFile() && shard.size > 0,
-        () => false,
-      ))
-    if (exitCode !== 0 && !acceptedSorbetErrorExit) {
-      if (exitCode === 137) {
-        tryEmitIndexEvent("codesearch.index.memory_exceeded", {
-          indexerId: input.indexerId,
-          exitCode,
-        })
-      }
-      throw errorFromIndexerExit({
-        exitCode,
-        stderr,
-        stdout,
-        headline: `SCIP indexer "${input.indexerId}" failed with exit code ${exitCode} (${input.argv.join(" ")})`,
-      })
-    }
+    result = await runInCheckoutSandbox({
+      kind: "scip",
+      orgId: input.orgId,
+      scopeGid: input.scopeGid,
+      read: [],
+      write,
+      sockets: input.tempDir,
+      argv: childArgv(argv, { ...input, cwd: input.checkoutPath }),
+      cwd: input.checkoutPath,
+      env: {
+        ...indexerChildEnv(input.env),
+        ...indexerCacheEnv(input.cacheDir, input.tempDir),
+        ...(input.heapMb
+          ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
+          : {}),
+      },
+      rssLimitMb: input.rssLimitMb,
+      outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+    })
+  } catch (error) {
+    if (error instanceof SandboxFatalError) void exitOnSandboxFatal(error)
+    throw new Error(
+      `SCIP indexer "${input.indexerId}" failed to start (${input.argv.join(" ")}): ${
+        error instanceof Error ? error.message : String(error)
+      }`,
+      { cause: error },
+    )
   } finally {
     clearInterval(heartbeatTimer)
-    stopRssWatch?.()
+  }
+  await moveOutputsBack(outputs)
+
+  const { exitCode, stdout, stderr } = result
+  span.setAttributes({
+    "process.exit.code": exitCode,
+    // The peak memory of the job, for the ingestion profile.
+    "scip.process.max_rss_mb": result.peakRssMb,
+  })
+  if (result.overMemoryLimit) {
+    tryEmitIndexEvent("codesearch.index.memory_exceeded", {
+      indexerId: input.indexerId,
+      rssLimitMb: input.rssLimitMb,
+    })
+    throw new Error(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+  }
+  // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
+  // errors in the code, for example a gemspec version that it cannot read.
+  // It still writes the full index (the last argument). A critical error
+  // exits with 10. Exit 100 with no index fails with the stderr of Sorbet.
+  const acceptedSorbetErrorExit =
+    input.indexerId === "ruby" &&
+    exitCode === 100 &&
+    (await lstat(input.argv.at(-1) as string).then(
+      (shard) => shard.isFile() && shard.size > 0,
+      () => false,
+    ))
+  if (exitCode !== 0 && !acceptedSorbetErrorExit) {
+    if (exitCode === 137) {
+      tryEmitIndexEvent("codesearch.index.memory_exceeded", {
+        indexerId: input.indexerId,
+        exitCode,
+      })
+    }
+    throw errorFromIndexerExit({
+      exitCode,
+      stderr,
+      stdout,
+      headline: `SCIP indexer "${input.indexerId}" failed with exit code ${exitCode} (${input.argv.join(" ")})`,
+    })
   }
 }
 
-function killProcessGroup(pid: number): void {
-  if (!(pid > 1)) return
-  try {
-    process.kill(-pid, "SIGKILL")
-  } catch (error) {
-    // ESRCH: the group has no process left.
-    if (!isErrorWithCode(error, "ESRCH")) throw error
-  }
+/**
+ * The root of the checkout of `checkoutPath`: a Go run starts in a module
+ * folder, but the job writes the whole checkout.
+ */
+function checkoutRoot(
+  checkoutPath: string,
+  orgId: string,
+  repoId: string,
+): string {
+  const checkouts = join(REPO_CACHE_DIR, orgId, repoId, "checkouts")
+  const inside = relative(checkouts, checkoutPath)
+  if (inside === "" || inside.startsWith("..") || isAbsolute(inside))
+    return checkoutPath
+  return join(checkouts, inside.split(sep)[0] as string)
 }
 
 async function verifyShard(
@@ -451,7 +458,6 @@ export async function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
@@ -582,7 +588,6 @@ async function runPythonIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<void> {
   await mkdir(dirname(input.shardPath), { recursive: true })
   await rm(input.shardPath, { force: true })
@@ -601,7 +606,6 @@ async function runPythonIndexer(input: {
       repoId: input.repoId,
       checkoutPath: input.checkoutPath,
       env: input.env,
-      offline: input.offline,
       // pyrefly has no heap flag: the RSS watch keeps it inside its share.
       rssLimitMb: indexerProcessMemoryMb(),
       argv: async (runDir) =>
@@ -710,7 +714,6 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
@@ -826,7 +829,6 @@ async function indexTypeScriptProject(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
   configPath: string
   svelte: boolean
 }): Promise<ProjectOutcome> {
@@ -863,7 +865,6 @@ async function indexTypeScriptProject(input: {
           repoId: input.repoId,
           checkoutPath: input.checkoutPath,
           env: input.env,
-          offline: input.offline,
           heapMb,
           rssLimitMb,
           argv: [...argv, "--output", shard, input.configPath],
@@ -1032,7 +1033,6 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
@@ -1097,7 +1097,6 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -1149,7 +1148,6 @@ async function runDotnetIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findDotnetRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -1192,7 +1190,6 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
   for (const root of unreadable) {
@@ -1251,7 +1248,6 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
 }): Promise<{ issue?: string }> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
@@ -1314,7 +1310,6 @@ async function runRootIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
-  offline?: boolean
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
@@ -1437,7 +1432,6 @@ async function indexRoot(
             repoId: input.repoId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
-            offline: input.offline,
             rssLimitMb: input.rssLimitMb,
             argv,
           })

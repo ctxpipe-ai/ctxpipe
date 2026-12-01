@@ -11,7 +11,30 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
+import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
+
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the indexers of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
+
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
+  return { cacheRoot: root }
+})
 
 const exporter = new InMemorySpanExporter()
 const provider = new NodeTracerProvider({
@@ -23,32 +46,25 @@ afterEach(() => exporter.reset())
 afterAll(async () => {
   vi.unstubAllGlobals()
   await provider.shutdown()
+  await rm(cacheRoot, { recursive: true, force: true })
 })
 
-it("records peak memory and CPU time of each indexer process on a span", async () => {
+it("records the peak memory of each indexer job on a span", async () => {
   const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
   const checkoutPath = join(directory, "checkout")
   const shardPath = join(directory, "shards", "debian.scip")
   await mkdir(checkoutPath)
   await mkdir(join(directory, "shards"))
-  vi.stubGlobal("Bun", {
-    spawn: vi.fn((argv: string[]) => {
-      writeFileSync(argv.at(-1) as string, "index")
-      return {
-        exited: Promise.resolve(0),
-        stdout: null,
-        stderr: null,
-        // Bun reports maxRSS in bytes and CPU time in microseconds.
-        resourceUsage: () => ({
-          maxRSS: 3 * 1024 * 1024 * 1024,
-          cpuTime: {
-            user: 90_000_000n,
-            system: 10_000_000n,
-            total: 100_000_000n,
-          },
-        }),
-      }
-    }),
+  vi.mocked(runInCheckoutSandbox).mockImplementationOnce(async (job) => {
+    writeFileSync(job.argv.at(-1) as string, "index")
+    return {
+      exitCode: 0,
+      stdout: "",
+      stderr: "",
+      timedOut: false,
+      overMemoryLimit: false,
+      peakRssMb: 3072,
+    }
   })
   try {
     await runScipIndexer({
@@ -65,7 +81,6 @@ it("records peak memory and CPU time of each indexer process on a span", async (
       "scip.indexer": "debian",
       "process.exit.code": 0,
       "scip.process.max_rss_mb": 3072,
-      "scip.process.cpu_ms": 100_000,
     })
   } finally {
     await rm(directory, { recursive: true, force: true })
@@ -118,4 +133,31 @@ it("marks the process span as an error when the indexer does not start", async (
   })
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.events.map((event) => event.name)).toContain("exception")
+})
+
+it("fails with the memory-fit error when the sandbox stops the job above its memory limit", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
+  const checkoutPath = join(directory, "checkout")
+  await mkdir(checkoutPath)
+  vi.mocked(runInCheckoutSandbox).mockResolvedValueOnce({
+    exitCode: 137,
+    stdout: "",
+    stderr: "",
+    timedOut: false,
+    overMemoryLimit: true,
+    peakRssMb: 900,
+  })
+  try {
+    await expect(
+      runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "debian",
+        checkoutPath,
+        shardPath: join(directory, "debian.scip"),
+      }),
+    ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+  } finally {
+    await rm(directory, { recursive: true, force: true })
+  }
 })

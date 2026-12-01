@@ -89,8 +89,6 @@ async function indexFixture(
       indexerId,
       checkoutPath,
       shardPath,
-      // This lane has no network, as the checkout sandbox (ADR-079).
-      offline: true,
     })
     const documents = documentsOf(await readFile(shardPath))
     return {
