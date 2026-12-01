@@ -86,23 +86,23 @@ function snippetOf(text: string, words: readonly string[]): string {
 }
 
 /**
- * The last line of a page: the refs to open, for each Workspace. Undefined
- * for a page with no hit.
+ * The last line of a page: the refs to open, for each Workspace when the
+ * hits name their Workspace. Undefined for a page with no hit.
  */
 function nextLine(
-  hits: readonly { workspace: string; ref: string }[],
+  hits: readonly { workspace?: string; ref: string }[],
 ): string | undefined {
   if (hits.length === 0) return undefined
-  const byWorkspace = new Map<string, string[]>()
+  const byWorkspace = new Map<string | undefined, string[]>()
   for (const hit of hits)
     byWorkspace.set(hit.workspace, [
       ...(byWorkspace.get(hit.workspace) ?? []),
       hit.ref,
     ])
   const calls = [...byWorkspace].map(([workspace, refs]) =>
-    byWorkspace.size > 1
-      ? `workspace ${workspace} refs ${JSON.stringify(refs)}`
-      : `refs ${JSON.stringify(refs)}`,
+    workspace === undefined
+      ? `refs ${JSON.stringify(refs)}`
+      : `workspace ${workspace} refs ${JSON.stringify(refs)}`,
   )
   // No cut: a cut could break a ref, and `fitPage` measures the line.
   return `The snippets are previews. Open the hits that you rely on with read_file (${calls.join("; ")}), and their linked items the same way.`
@@ -186,12 +186,7 @@ export function searchKnowledgePage(input: {
     ...(input.notices?.length ? { notices: input.notices } : {}),
   }
   const build = (page: typeof items) => {
-    const next = nextLine(
-      page.map((hit) => ({
-        workspace: hit.workspace ?? input.workspaces[0]?.slug ?? "",
-        ref: hit.ref,
-      })),
-    )
+    const next = nextLine(page)
     return {
       ...lead,
       served,

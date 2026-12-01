@@ -361,6 +361,22 @@ describe("search_knowledge through the MCP client", () => {
         updatedAt: "2026-01-01T00:00:00Z",
         body: "# bug",
       },
+      // A dated link from a unit that is not an issue closes nothing.
+      {
+        path: "docs/release-plan.md",
+        title: "Release plan",
+        kind: "Plan",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Release plan\n\nThe release waits for the restart fix.",
+        claims: [
+          {
+            to: "github/pulls/acme/api/9.md",
+            predicate: "LINKS_TO",
+            validFrom: "2026-01-03T00:00:00Z",
+            source: "git",
+          },
+        ],
+      },
     ])
     const result = await call({
       query: "gateway crash",
@@ -402,7 +418,21 @@ describe("search_knowledge through the MCP client", () => {
     expect(pull.structuredContent?.hits).toMatchObject([
       {
         ref: "github/pulls/acme/api/9.md",
-        linked: [{ ref: "github/issues/acme/api/7.md", relation: "closes" }],
+        linked: [
+          { ref: "github/issues/acme/api/7.md", relation: "closes" },
+          { ref: "docs/release-plan.md", relation: "linked from" },
+        ],
+      },
+    ])
+    const plan = await call({
+      query: "release plan",
+      workspaces: ["handbook"],
+      pathPrefix: "docs/release-plan",
+    })
+    expect(plan.structuredContent?.hits).toMatchObject([
+      {
+        ref: "docs/release-plan.md",
+        linked: [{ ref: "github/pulls/acme/api/9.md", relation: "links to" }],
       },
     ])
   })

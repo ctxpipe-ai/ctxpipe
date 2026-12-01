@@ -295,7 +295,10 @@ async function search(
     }),
   ])
   const claimsOf = claimsByDocument(relations)
-  const linkedOf = linkedItemsByDocument(relations)
+  const kinds = new Map(
+    inputs.map((input) => [documentId(input.ref), input.document.kind]),
+  )
+  const linkedOf = linkedItemsByDocument(relations, (key) => kinds.get(key))
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
       const chunk = hit.chunks[0]

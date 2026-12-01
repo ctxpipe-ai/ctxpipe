@@ -39,10 +39,12 @@ export const pathKey = (workspaceId: string, path: string) =>
  * relations of `readFrontier` with direction `links`, in no order. One item
  * for each neighbor: the relation of the lowest group, then of the highest
  * confidence. A mention of a name (a symbol or a person), an image, the
- * source of a unit and a label give no item.
+ * source of a unit and a label give no item. `kindOf` gives the kind of a
+ * frontier document (key: `documentId`).
  */
 export function linkedItemsByDocument(
   relations: readonly FrontierRelation[],
+  kindOf: (key: string) => string | null | undefined,
 ): Map<string, LinkedItem[]> {
   const notLinked = new Set([
     "MENTIONS",
@@ -56,8 +58,8 @@ export function linkedItemsByDocument(
     if (neighbor.status !== "active" || !neighbor.path) continue
     const own = direction === "out" ? relation.srcDoc : relation.dstDoc
     if (neighbor.docKey === own) continue
-    const item = linkedItem(direction, relation, neighbor)
     const key = documentId({ workspaceId, docKey: own })
+    const item = linkedItem(direction, relation, neighbor, kindOf(key))
     const items = byDocument.get(key) ?? new Map<string, LinkedItem>()
     const seen = items.get(neighbor.docKey)
     if (
@@ -77,6 +79,7 @@ function linkedItem(
   direction: "out" | "in",
   relation: FrontierRelation["relation"],
   neighbor: FrontierRelation["neighbor"],
+  ownKind: string | null | undefined,
 ): LinkedItem {
   const base = {
     path: neighbor.path,
@@ -93,11 +96,15 @@ function linkedItem(
       relation: relation.predicate.toLowerCase().replaceAll("_", " "),
     }
   // Hydrate gives a link of an issue to a pull request a start time only
-  // when the pull request closed the issue (CTX-1516, CTX-1526).
+  // when the pull request closed the issue (CTX-1516, CTX-1526). The issue
+  // is the source of the link, and the pull request its target.
+  const [issue, pull] =
+    direction === "out" ? [ownKind, neighbor.kind] : [neighbor.kind, ownKind]
   const closing =
     relation.validFrom !== null &&
     relation.source === "git" &&
-    kindKey(neighbor.kind) === (direction === "out" ? "pullrequest" : "issue")
+    kindKey(issue) === "issue" &&
+    kindKey(pull) === "pullrequest"
   if (closing)
     return {
       ...base,

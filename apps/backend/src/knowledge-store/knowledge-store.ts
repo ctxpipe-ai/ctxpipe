@@ -295,15 +295,15 @@ type SearchHit = {
   chunks: (ChunkLines & { score: number })[]
 }
 
+/** The relations that `readFrontier` reads (see there). */
+type FrontierDirection = "out" | "both" | "links"
+
 /**
  * A relation of a frontier document, and the document at its other end. A
  * relation to a reference key comes one time for each document of the key,
  * with that document as `dstDoc`. A target with no tree row is a `missing`
  * neighbor (ADR-071 decision 5).
  */
-/** The relations that `readFrontier` reads (see there). */
-type FrontierDirection = "out" | "both" | "links"
-
 export type FrontierRelation = {
   /** `out`: the frontier document is `srcDoc`. `in`: it is `dstDoc`. */
   direction: "out" | "in"

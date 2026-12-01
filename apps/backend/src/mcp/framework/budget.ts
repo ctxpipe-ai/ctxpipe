@@ -197,6 +197,9 @@ export function fitPage<T>(
   }
 }
 
+/** The budget of one part of a result, for `fitPage`. */
+export type PartBudget = { maxTokens: number; maxChars: number }
+
 /**
  * The `fitPage` budgets of the parts of one result that share `maxTokens`
  * and the hard cap. `needs` is the size of each part in full
@@ -207,7 +210,7 @@ export function fitPage<T>(
 export function splitBudget(
   needs: readonly { tokens: number; chars: number }[],
   maxTokens: number,
-): { maxTokens: number; maxChars: number }[] {
+): PartBudget[] {
   const share = (sizes: readonly number[], total: number) => {
     const shares = sizes.map(() => 0)
     let left = total

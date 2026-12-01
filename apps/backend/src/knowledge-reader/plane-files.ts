@@ -152,7 +152,9 @@ export async function readPlaneUnit(input: {
     .readFrontier(scope, [ref], "links")
     .then((relations) =>
       orderLinkedItems(
-        linkedItemsByDocument(relations).get(documentId(ref)) ?? [],
+        linkedItemsByDocument(relations, () => document?.document.kind).get(
+          documentId(ref),
+        ) ?? [],
       ),
     )
     .catch((error: unknown) => {

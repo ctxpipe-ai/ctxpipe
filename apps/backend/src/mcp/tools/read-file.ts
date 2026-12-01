@@ -10,6 +10,7 @@ import {
   fitPage,
   HARD_CAP_CHARS,
   measureResult,
+  type PartBudget,
   splitBudget,
   truncateText,
 } from "../framework/budget.js"
@@ -361,7 +362,7 @@ function checkRange(input: { startLine?: number; endLine?: number }): void {
 function pageOfFile(
   file: LoadedFile,
   input: { startLine?: number; endLine?: number },
-  budget: { maxTokens: number; maxChars: number },
+  budget: PartBudget,
 ): ReadFileOutput {
   const { lines, lineOffset, frontMatter } = file
   const startLine = input.startLine ?? 1
@@ -386,16 +387,20 @@ function pageOfFile(
   // starts at the body. When they leave no room for a line in the budget,
   // the front matter goes first, then the linked items.
   const atBody = first === lineOffset + 1
-  const omitted = frontMatter && atBody ? { frontMatterOmitted: true } : {}
+  const withoutFrontMatter =
+    frontMatter && atBody ? { frontMatterOmitted: true } : {}
   const linked = atBody && file.linked?.length ? { linked: file.linked } : {}
-  const headers = [
+  const withFrontMatter =
     frontMatter &&
     atBody &&
     measureResult({ frontMatter }).tokens <= MAX_FRONT_MATTER_TOKENS
-      ? { frontMatter, ...linked }
-      : { ...omitted, ...linked },
-    { ...omitted, ...linked },
-    omitted,
+      ? [{ frontMatter, ...linked }]
+      : []
+  // The headers to try, the largest first.
+  const headers = [
+    ...withFrontMatter,
+    { ...withoutFrontMatter, ...linked },
+    ...(linked.linked ? [withoutFrontMatter] : []),
   ]
   const pageWith = (header: (typeof headers)[number]) =>
     fitPage(lines, {
@@ -417,10 +422,13 @@ function pageOfFile(
         }
       },
     })
+  // A header fits when its page drops no line of the range: the page then
+  // starts at the first line, and the cursor leaves out no line.
   let header = headers[0] ?? {}
   let page = pageWith(header)
   for (const smaller of headers.slice(1)) {
-    if (page.page.length > 0 || last < first) break
+    if (page.dropped.length === 0 && (page.page.length > 0 || last < first))
+      break
     header = smaller
     page = pageWith(header)
   }
@@ -588,7 +596,10 @@ export const readFileTool = defineMcpReadTool({
     )
     // Each file gets its share of the budget of one read. A call with more
     // than one ref has no line range, so a page never fails.
-    const full = { maxTokens: READ_TOKENS, maxChars: HARD_CAP_CHARS }
+    const full: PartBudget = {
+      maxTokens: READ_TOKENS,
+      maxChars: HARD_CAP_CHARS,
+    }
     const budgets = splitBudget(
       parts.map((part) =>
         measureResult("error" in part ? part : pageOfFile(part, {}, full)),
