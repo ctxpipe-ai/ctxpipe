@@ -6,8 +6,8 @@
 import type { Stack } from "@aws-sdk/client-cloudformation"
 
 import { runTargetChecks } from "../../checks/target.js"
-import { parseDnsRecords, recordLines } from "../doctor/checks/dns.js"
 import {
+  awsCommand,
   createContext,
   type DoctorContext,
   errorText,
@@ -79,22 +79,28 @@ export async function runVerify(
 
   const origin = stack && stackOutput(stack, "AppUrl")
   let targets: CheckResult[]
-  if (stack && origin) {
+  if (origin) {
     progress(`Running the target checks against ${origin}`)
-    // External DNS (ADR-076 decision 7.2): the output DnsRecords holds the
-    // records that the stack cannot write itself. When the origin does not
-    // answer, possibly the DNS admin did not add them yet.
-    const records = recordLines(
-      parseDnsRecords(stackOutput(stack, "DnsRecords")),
-    )
+    // External DNS (ADR-076 decision 7.2): when the origin does not answer,
+    // possibly the DNS admin did not add the records of the output
+    // DnsRecords yet. A stack with a Route 53 zone writes its own records.
+    const dnsRecords = {
+      command: awsCommand(
+        context.settings,
+        "cloudformation",
+        "describe-stacks",
+        "--stack-name",
+        context.settings.stackName,
+        "--query",
+        "Stacks[0].Outputs[?contains(OutputKey, 'DnsRecords')].OutputValue",
+        "--output",
+        "text",
+      ),
+      say: `If the DNS of ${new URL(origin).hostname} is not in Route 53, the records of the stack output DnsRecords must be in DNS. The command prints them. Ask your DNS admin to add each record that is missing, then run verify again.`,
+    }
     targets = (await runTargetChecks({ baseUrl: origin, apiKey })).map((c) =>
-      c.id === "target.status" && c.status === "fail" && records
-        ? {
-            ...c,
-            fix: {
-              say: `If ${new URL(origin).hostname} is not in DNS yet, ask your DNS admin to add these records: ${records}. Then run verify again.`,
-            },
-          }
+      c.id === "target.status" && c.status === "fail"
+        ? { ...c, fix: dnsRecords }
         : c,
     )
   } else {

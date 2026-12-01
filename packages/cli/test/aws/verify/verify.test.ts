@@ -587,41 +587,14 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
       status: "fail",
       detail: "GET /.status gave 503",
     })
-    // The stack has a Route 53 zone, so it has no records for a DNS admin.
-    expect(status?.fix).toBeUndefined()
-    expect(exitCodeOf(output.checks)).toBe(1)
-    expect(output.nextSteps).toBeUndefined()
-  })
-
-  it("gives the records of the output DnsRecords when the origin does not answer", async () => {
-    // Hand-written: the recorded stack has a Route 53 zone, and no recorded
-    // stack has external DNS. The test adds the output DnsRecords (ADR-076
-    // decision 7.2) in the shape that the construct gives
-    // (packages/aws-cdk/src/existing-setup.test.ts).
-    const records = [
-      {
-        name: "ctxpipe.example.com",
-        type: "CNAME",
-        value: "ctxpi-alb-1.us-east-1.elb.amazonaws.com",
-      },
-    ]
-    edit(world, "cloudformation:DescribeStacks", (a) => ({
-      ...a,
-      body: a.body.replace(
-        "<Outputs>",
-        `<Outputs><member><OutputKey>CtxPipeOutputsDnsRecords1A2B3C4D</OutputKey><OutputValue>${JSON.stringify(records)}</OutputValue></member>`,
+    // The records of a stack with external DNS (ADR-076 decision 7.2).
+    expect(status?.fix).toEqual({
+      command: `aws cloudformation describe-stacks --stack-name Ctxpipe --query 'Stacks[0].Outputs[?contains(OutputKey, '\\''DnsRecords'\\'')].OutputValue' --output text --region ${REGION}`,
+      say: expect.stringContaining(
+        "If the DNS of ctxpipe.example.com is not in Route 53, the records of the stack output DnsRecords must be in DNS.",
       ),
-    }))
-    server.use(http.get(`${ORIGIN}/.status`, () => HttpResponse.error()))
-    const output = await verify()
-    expect(output.checks.find((c) => c.id === "target.status")).toMatchObject({
-      status: "fail",
-      fix: {
-        say: expect.stringContaining(
-          "CNAME ctxpipe.example.com → ctxpi-alb-1.us-east-1.elb.amazonaws.com",
-        ),
-      },
     })
     expect(exitCodeOf(output.checks)).toBe(1)
+    expect(output.nextSteps).toBeUndefined()
   })
 })
