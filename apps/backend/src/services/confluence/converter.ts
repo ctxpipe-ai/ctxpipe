@@ -442,9 +442,27 @@ function htmlToMarkdown(
     },
   )
 
-  const withLineBreaks = withTables
+  // A heading stays a Markdown heading at its level, so the chunker splits
+  // the page into its sections (ADR-051, chunk rule). A macro in a heading,
+  // such as an anchor, is not heading text.
+  const withHeadings = withTables.replace(
+    /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
+    (_full, level: string, inner: string) => {
+      const text = inner
+        .replace(
+          /<ac:structured-macro\b[^>]*>[\s\S]*?<\/ac:structured-macro>/gi,
+          "",
+        )
+        .replace(/<[^>]+>/g, "")
+        .replace(/\s+/g, " ")
+        .trim()
+      return text ? `\n\n${"#".repeat(Number(level))} ${text}\n\n` : "\n"
+    },
+  )
+
+  const withLineBreaks = withHeadings
     .replace(/<br\s*\/?>/gi, "\n")
-    .replace(/<\/(p|div|h1|h2|h3|h4|h5|h6|li|tr)>/gi, "\n")
+    .replace(/<\/(p|div|li|tr)>/gi, "\n")
   const withoutTags = withLineBreaks.replace(/<[^>]+>/g, "")
   const decoded = decodeXmlEntities(withoutTags).replaceAll("&nbsp;", " ")
   const withMedia = decoded.replace(
