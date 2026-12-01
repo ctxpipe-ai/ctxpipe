@@ -12,7 +12,7 @@ import type {
  */
 function GitScopeEditor(_props: SourceScopeEditorProps) {
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="type-body text-muted-foreground">
       Change a plain git source with a pull request to its file under{" "}
       <code className="font-mono">sources/git/</code>.
     </p>

@@ -77,10 +77,10 @@ export function LinearScopeEditor(props: SourceScopeEditorProps) {
 
   const items = linearChecklistItems(scopesQuery.data, selection)
   return (
-    <div className="flex flex-col gap-3">
-      <div>
-        <p className="text-sm font-medium text-foreground">{pickerLabel}</p>
-        <p className="mt-1 text-sm text-muted-foreground">
+    <div className="flex flex-col gap-related">
+      <div className="flex flex-col gap-pair">
+        <p className="type-label text-foreground">{pickerLabel}</p>
+        <p className="type-body text-muted-foreground">
           A team syncs its issues, projects, cycles, and labels. A project syncs
           its issues from all teams.
         </p>
@@ -92,7 +92,7 @@ export function LinearScopeEditor(props: SourceScopeEditorProps) {
         onChange={(value) => update({ selection: value })}
       />
       {selection.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one team or project.
         </p>
       ) : null}
@@ -110,7 +110,7 @@ export function LinearScopeEditor(props: SourceScopeEditorProps) {
       >
         Include customer requests
       </Checkbox>
-      <p className="text-xs text-muted-foreground">
+      <p className="type-meta text-muted-foreground">
         Customer requests can contain external names, feedback, or support
         context. Everyone who can read the Workspace repository can read them.
       </p>

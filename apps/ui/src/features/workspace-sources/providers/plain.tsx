@@ -114,13 +114,15 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
     : []
 
   return (
-    <section aria-label={heading} className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-foreground">{heading}</h3>
-      <p className="text-sm text-muted-foreground">
-        A Help Center syncs all its published articles. A label syncs its 100
-        newest threads, with their messages and internal notes. Thread messages
-        can hold personal data, and git keeps every version.
-      </p>
+    <section aria-label={heading} className="flex flex-col gap-related">
+      <div className="flex flex-col gap-pair">
+        <h3 className="type-label text-foreground">{heading}</h3>
+        <p className="type-body text-muted-foreground">
+          A Help Center syncs all its published articles. A label syncs its 100
+          newest threads, with their messages and internal notes. Thread
+          messages can hold personal data, and git keeps every version.
+        </p>
+      </div>
       <SearchField
         aria-label={`Filter Plain Help Centers and labels for ${label ?? "this source"}`}
         placeholder="Filter Help Centers and labels"
@@ -165,7 +167,7 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
                     </Checkbox>
                   ))
                 ) : (
-                  <p className="text-sm text-muted-foreground">None found.</p>
+                  <p className="type-body text-muted-foreground">None found.</p>
                 )}
               </CheckboxGroup>
             ))}
@@ -174,7 +176,7 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
       </div>
       {/* A failed load shows its error alone: the user cannot select now. */}
       {helpCenters.length + labels.length === 0 && !catalogQuery.isError ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one Help Center or label.
         </p>
       ) : null}

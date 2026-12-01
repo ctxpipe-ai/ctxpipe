@@ -97,12 +97,14 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
     : "PagerDuty services"
 
   return (
-    <section aria-label={heading} className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-foreground">{heading}</h3>
-      <p className="text-sm text-muted-foreground">
-        ctxpipe syncs the incidents of each selected service from the last 90
-        days, with their alerts.
-      </p>
+    <section aria-label={heading} className="flex flex-col gap-related">
+      <div className="flex flex-col gap-pair">
+        <h3 className="type-label text-foreground">{heading}</h3>
+        <p className="type-body text-muted-foreground">
+          ctxpipe syncs the incidents of each selected service from the last 90
+          days, with their alerts.
+        </p>
+      </div>
       <SearchField
         aria-label={`Search PagerDuty services for ${label ?? "this source"}`}
         placeholder="Search PagerDuty services"
@@ -128,7 +130,7 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
             Could not load PagerDuty services. Try again.
           </InlineAlert>
         ) : results.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             No services found. Check the search, or the access of the PagerDuty
             connection.
           </p>
@@ -182,7 +184,7 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
         </TagGroup>
       ) : servicesQuery.isError ? null : (
         // A failed load shows its error alone: the user cannot select now.
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one service.
         </p>
       )}

@@ -89,8 +89,8 @@ export function GithubScopeEditor(props: SourceScopeEditorProps) {
 
   const heading = label ? `Repositories for ${label}` : "Repositories"
   return (
-    <fieldset className="min-w-0 space-y-3">
-      <legend className="mb-1 text-sm font-medium">{heading}</legend>
+    <fieldset className="min-w-0 space-y-related">
+      <legend className="mb-pair type-label">{heading}</legend>
       {reposQuery.isError ? (
         <InlineAlert variant="error" title="Could not load repositories">
           Check the GitHub connection under Connectors.
@@ -107,7 +107,7 @@ export function GithubScopeEditor(props: SourceScopeEditorProps) {
             aria-label={`Search ${heading.toLowerCase()}`}
           />
           {visibleRepos.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="type-body text-muted-foreground">
               No repositories match.
             </p>
           ) : (
@@ -119,7 +119,7 @@ export function GithubScopeEditor(props: SourceScopeEditorProps) {
           )}
         </>
       )}
-      <p className="text-xs text-muted-foreground">
+      <p className="type-meta text-muted-foreground">
         {selected.length === 0
           ? "Select at least one repository."
           : `${selected.length} selected`}

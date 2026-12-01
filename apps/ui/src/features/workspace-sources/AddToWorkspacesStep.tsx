@@ -53,12 +53,12 @@ export function AddToWorkspacesStep({
     onAdded: onDone,
   })
   return (
-    <div className="space-y-5">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
+    <div className="space-y-group">
+      <div className="flex flex-col gap-pair">
+        <h3 className="type-label text-foreground">
           Add {label} to Workspaces
         </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select the Workspaces that sync from {label}, and {description}.
         </p>
       </div>
