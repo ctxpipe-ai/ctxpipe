@@ -20,7 +20,13 @@ import { useState } from "react"
 
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
-import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/Card"
+import {
+  Card,
+  CardContent,
+  CardEmpty,
+  CardFooter,
+  CardHeader,
+} from "@/components/ui/Card"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { Dialog } from "@/components/ui/Dialog"
 import { Form } from "@/components/ui/Form"
@@ -340,21 +346,15 @@ function ApiKeysCard(props: ApiKeysCardProps) {
               {errorMessage(keysQuery.error)}. Refresh the page and try again.
             </InlineAlert>
           ) : keys.length === 0 ? (
-            <div className="flex max-w-prose items-start gap-3">
-              <span className="ctx-node h-9 w-9 shrink-0">
-                <IconKey className="size-4 text-muted-foreground" aria-hidden />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-foreground">
-                  No {isOrganization ? "organization" : "personal"} keys
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  {isOrganization
-                    ? "Create one for CI or a shared agent."
-                    : "Create one for your own scripts or agents."}
-                </p>
-              </div>
-            </div>
+            <CardEmpty
+              icon={IconKey}
+              title={`No ${isOrganization ? "organization" : "personal"} keys`}
+              description={
+                isOrganization
+                  ? "Create one for CI or a shared agent."
+                  : "Create one for your own scripts or agents."
+              }
+            />
           ) : (
             <GridList
               aria-label={

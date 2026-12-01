@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import { Card, CardContent, CardHeader } from "@/components/ui/Card"
+import { Card, CardContent, CardEmpty, CardHeader } from "@/components/ui/Card"
 import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
@@ -153,22 +153,11 @@ export function ConnectedAppsCard() {
               {errorText(appsQuery.error)}. Refresh the page and try again.
             </InlineAlert>
           ) : apps.length === 0 ? (
-            <div className="flex max-w-prose items-start gap-3">
-              <span className="ctx-node h-9 w-9 shrink-0">
-                <IconPlugConnected
-                  className="size-4 text-muted-foreground"
-                  aria-hidden
-                />
-              </span>
-              <div>
-                <p className="text-sm font-medium text-foreground">
-                  No connected apps
-                </p>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  When you allow an app on the consent page, it shows here.
-                </p>
-              </div>
-            </div>
+            <CardEmpty
+              icon={IconPlugConnected}
+              title="No connected apps"
+              description="When you allow an app on the consent page, it shows here."
+            />
           ) : (
             <ul aria-label="Connected apps" className="flex flex-col gap-2">
               {apps.map((app) => {

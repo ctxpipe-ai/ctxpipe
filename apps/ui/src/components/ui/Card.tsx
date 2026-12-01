@@ -1,3 +1,4 @@
+import type { TablerIcon } from "@tabler/icons-react"
 import type { ComponentProps, ReactNode } from "react"
 
 import { TitleBlock } from "@/components/ui/TitleBlock"
@@ -57,6 +58,30 @@ function CardContent({ className, ...props }: ComponentProps<"div">) {
 }
 
 /**
+ * The empty state of a `Card` body: an icon, a title and one line that tells
+ * how the first item comes. Put it in `CardContent`. The texts have their roles
+ * with the cap trim, so the space above the title is the gap of the card.
+ */
+function CardEmpty(props: {
+  icon: TablerIcon
+  title: ReactNode
+  description: ReactNode
+}) {
+  const Icon = props.icon
+  return (
+    <div className="flex max-w-prose items-start gap-3">
+      <span className="ctx-node h-9 w-9 shrink-0">
+        <Icon className="size-4 text-muted-foreground" aria-hidden />
+      </span>
+      <div className="flex min-w-0 flex-col gap-pair">
+        <p className="type-label text-foreground">{props.title}</p>
+        <p className="type-body text-muted-foreground">{props.description}</p>
+      </div>
+    </div>
+  )
+}
+
+/**
  * The bottom row of a `Card` for its actions, such as a create button. Add
  * `border-t` to separate it from the content.
  */
@@ -73,4 +98,4 @@ function CardFooter({ className, ...props }: ComponentProps<"div">) {
   )
 }
 
-export { Card, CardHeader, CardFooter, CardContent }
+export { Card, CardHeader, CardFooter, CardContent, CardEmpty }

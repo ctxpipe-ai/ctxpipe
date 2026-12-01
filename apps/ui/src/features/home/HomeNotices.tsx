@@ -102,10 +102,10 @@ function UpgradeToast(props: {
     <NoticeToast
       icon={IconCircleArrowUp}
       iconClassName="text-teal-300"
-      text={
+      title={title}
+      description={
         <>
-          <p className="text-sm font-medium">{title}</p>
-          <p className="text-xs text-muted-foreground">
+          <p>
             {saving
               ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
               : saveFailed
@@ -121,7 +121,7 @@ function UpgradeToast(props: {
             </TechnicalDetail>
           ) : null}
           {isAdmin === false ? (
-            <p className="text-xs text-muted-foreground">{MEMBER_ASK_ADMIN}</p>
+            <p>{MEMBER_ASK_ADMIN}</p>
           ) : null}
         </>
       }
@@ -174,14 +174,17 @@ function UpgradeToast(props: {
 }
 
 /**
- * The body of a notice toast: the icon, the text and the actions (the
- * children). The text has the cap trim, and the icon centers on it
- * (`cap-icon`), so the space around the text is the padding of the toast.
+ * The body of a notice toast: the icon, the title, the description and the
+ * actions (the children). The title and the description have their roles with
+ * the cap trim and the `pair` space between them. The icon centers on the
+ * title (`cap-icon`), so the space around the text is the padding of the
+ * toast. The description can hold more than one paragraph.
  */
 function NoticeToast(props: {
   icon: TablerIcon
   iconClassName: string
-  text: ReactNode
+  title: ReactNode
+  description?: ReactNode
   children?: ReactNode
 }) {
   const Icon = props.icon
@@ -194,7 +197,14 @@ function NoticeToast(props: {
           stroke={1.75}
           aria-hidden
         />
-        <div className="min-w-0 grow trim-cap">{props.text}</div>
+        <div className="flex min-w-0 grow flex-col gap-pair">
+          <p className="type-label">{props.title}</p>
+          {props.description ? (
+            <div className="type-meta text-muted-foreground">
+              {props.description}
+            </div>
+          ) : null}
+        </div>
       </div>
       {props.children}
     </div>
@@ -240,12 +250,10 @@ function FailedUpgradeToast(props: {
     <NoticeToast
       icon={IconAlertTriangle}
       iconClassName="text-red-300"
-      text={
+      title={`${workspace.displayName} upgrade failed`}
+      description={
         <>
-          <p className="text-sm font-medium">
-            {workspace.displayName} upgrade failed
-          </p>
-          <p className="text-xs break-words text-muted-foreground">
+          <p className="break-words">
             {cause}
             {item.failure
               ? ` Details: ${item.failure.summary.replace(/[.!?]?$/, ".")}`
@@ -310,14 +318,11 @@ function HydrateProblemToast(props: {
     <NoticeToast
       icon={IconAlertTriangle}
       iconClassName="text-amber-300"
-      text={
+      title={`${workspace.displayName}: hydrate skipped ${count} ${count === 1 ? "file" : "files"}`}
+      description={
         <>
-          <p className="text-sm font-medium">
-            {workspace.displayName}: hydrate skipped {count}{" "}
-            {count === 1 ? "file" : "files"}
-          </p>
           {first ? (
-            <p className="text-xs text-muted-foreground">
+            <p>
               <span className="font-mono break-all">{first.path}</span>:{" "}
               {skippedFileCopy(first)}
               {more > 0
@@ -328,7 +333,7 @@ function HydrateProblemToast(props: {
             </p>
           ) : null}
           {overlay && overlay !== first ? (
-            <p className="text-xs text-muted-foreground">
+            <p>
               <span className="font-mono break-all">{overlay.path}</span>:{" "}
               {skippedFileCopy(overlay)}
             </p>
