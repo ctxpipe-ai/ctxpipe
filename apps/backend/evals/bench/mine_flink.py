@@ -37,14 +37,14 @@ import re
 import urllib.parse
 from pathlib import Path
 
+from flink_pull import is_automatic
+
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
 T = PLAN["cutoff"]
 # The end of the window of the post-T events: the day of the last pull.
 END = "2026-12-02T00:00:00Z"
 LIST = "dev@flink.apache.org"
-# An automatic mail of the list: no person wrote it (flink_pull.is_automatic).
-AUTOMATIC = re.compile(r"^\s*\[(jira|github)\]", re.I)
 # A release vote or its result: each release has one, and it links no decision.
 ROUTINE = re.compile(r"\b(release candidate|\[RESULT\]\s*\[VOTE\]\s*release|\[ANNOUNCE\])", re.I)
 # A Jira issue of a test failure or of release testing: no decision trail.
@@ -190,7 +190,7 @@ def jira_anchors(root: Path):
 def mail_anchors(root: Path):
     folder = root / "raw" / "mail" / LIST / "messages"
     messages = [json.loads(p.read_text()) for p in sorted(folder.glob("*.json"))]
-    messages = [m for m in messages if "id" in m and not AUTOMATIC.search(m.get("subject") or "") and "(Jira)" not in (m.get("from") or "")]
+    messages = [m for m in messages if "id" in m and not is_automatic(m)]
     by_message_id = {m.get("message-id", "").strip(): m for m in messages}
     threads = collections.defaultdict(list)
     for message in messages:
