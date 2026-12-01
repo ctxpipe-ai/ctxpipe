@@ -19,6 +19,7 @@ import {
   type MemoryHost,
 } from "./host-memory.js"
 import { instructionSizeCheck } from "./instruction-size.js"
+import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
@@ -171,6 +172,9 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     instructionSizeCheck(status.cwd),
+    ...(status.memoryRootExists
+      ? [lessonHeadingsCheck(status.memoryRoot)]
+      : []),
     {
       name: "candidates",
       status: status.openCandidates === 0 ? "ok" : "warn",

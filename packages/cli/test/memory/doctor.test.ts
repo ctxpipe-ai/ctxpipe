@@ -157,3 +157,47 @@ describe("memory doctor: always-loaded instructions", () => {
     expect(check?.detail).toContain("5.9 KiB")
   })
 })
+
+// An agent finds a lesson by its heading: `grep '^### '` lists the rules.
+describe("memory doctor: lesson headings", () => {
+  function repoWithLessons(headings: string[]): string {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-doctor-headings-"))
+    git(cwd, "init", "-q")
+    mkdirSync(join(cwd, ".ai", "memory"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".ai", "memory", "lessons-learned.md"),
+      [
+        "# Lessons learned",
+        "## Format",
+        "```md",
+        "### <short title>",
+        "```",
+        "## Entries",
+        ...headings.map((h) => `### ${h}\n- **Rule:** …`),
+      ].join("\n\n"),
+    )
+    return cwd
+  }
+
+  it("names a heading that is a topic and not a rule", () => {
+    const check = doctorChecks(
+      repoWithLessons([
+        "IDs",
+        "Environment variables",
+        "Never stop a process by a pattern",
+      ]),
+    )["lesson-headings"]
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain('"IDs"')
+    expect(check?.detail).toContain('"Environment variables"')
+    expect(check?.detail).not.toContain("pattern")
+    expect(check?.detail).not.toContain("short title")
+  })
+
+  it("is ok when each heading states a rule", () => {
+    const check = doctorChecks(
+      repoWithLessons(["No environment variable for a feature toggle"]),
+    )["lesson-headings"]
+    expect(check?.status).toBe("ok")
+  })
+})

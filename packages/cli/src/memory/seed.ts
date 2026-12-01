@@ -122,7 +122,7 @@ export const AI_MEMORY_RULE_BODY = `# Local memory (\`.ai/memory\`)
 
 1. \`.ai/memory/README.md\`
 2. \`.ai/memory/index.md\`
-3. \`.ai/memory/lessons-learned.md\` when conventions matter
+3. \`.ai/memory/lessons-learned.md\`: list the headings (\`grep '^### '\`), then read each rule that fits the task
 4. \`.ai/memory/decisions/index.md\` — then **one** ADR if needed
 5. \`.ai/memory/product-context.md\` selectively
 
@@ -171,8 +171,10 @@ Omit dismissals, candidate ids, and unchanged files or stores.
  */
 export const MEMORY_RULE_PATH = ".agents/rules/ai-memory.md"
 
-export const MEMORY_RULE_POINTER_TEXT = `Read \`${MEMORY_RULE_PATH}\` before a non-trivial task, and before you capture, promote, or
-dismiss a memory candidate. It holds the memory instructions of this repository.
+export const MEMORY_RULE_POINTER_TEXT = `Before a non-trivial task, list the rules of this repository with
+\`grep '^### ' .ai/memory/lessons-learned.md\`, and read each rule whose heading fits the task.
+Read \`${MEMORY_RULE_PATH}\` before you look up a fact in \`.ai/memory\`, and before you capture,
+promote, or dismiss a memory candidate. It holds the memory instructions of this repository.
 `
 
 export const MEMORY_RULE_POINTER = `# Local memory (\`.ai/memory\`)
