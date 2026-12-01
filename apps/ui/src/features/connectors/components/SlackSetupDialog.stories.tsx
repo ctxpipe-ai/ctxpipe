@@ -167,7 +167,9 @@ export const ChooseWorkspaces = meta.story({
     await userEvent.click(
       await body.findByRole("checkbox", { name: docsWorkspace.displayName }),
     )
-    await expect(body.getByText(CHOOSE_WORKSPACES_HINT)).toBeVisible()
+    await waitFor(() =>
+      expect(body.getByText(CHOOSE_WORKSPACES_HINT)).toBeVisible(),
+    )
     const add = body.getByRole("button", { name: "Add to Workspaces" })
     await expect(add).toBeDisabled()
     await userEvent.click(
