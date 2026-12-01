@@ -27,9 +27,7 @@
     "registry": "https://registry.npmjs.org"
   },
   "scripts": {
-    "stamp-image-tag": "node ./scripts/stamp-image-tag.mjs",
-    "prebuild": "pnpm run stamp-image-tag",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && node ./scripts/stamp-image-tag.mjs",
     "clean": "rm -rf lib",
     "test": "vitest run"
   },

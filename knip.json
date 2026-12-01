@@ -4,7 +4,6 @@
     "duplicates": "off"
   },
   "ignoreWorkspaces": ["apps/otel-collector", "apps/forge-ctxpipe-agent"],
-  "ignoreUnresolved": ["./pinned-service-image-tag"],
   "workspaces": {
     ".": {
       "entry": ["scripts/**/*.{mjs,js,ts}"],

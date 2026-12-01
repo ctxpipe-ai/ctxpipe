@@ -220,7 +220,6 @@ const lanes = {
       ...shared,
       "packages/aws-cdk/package.json",
       "packages/aws-cdk/tsconfig.json",
-      "packages/aws-cdk/scripts/stamp-image-tag.mjs",
       // Each test synths the whole construct, so a trace sample of the
       // cheapest tests for a changed line would leave out the upgrade-safety
       // test (src/upgrade-safety.test.ts). A change in src/ thus selects the
@@ -403,7 +402,6 @@ export async function runVitest(checks, trace) {
     for (const step of setupSteps(laneConfig, root)) {
       const setup = logged(log.path, process.execPath, step.args, {
         cwd: step.cwd,
-        timeout: step.timeout,
       })
       if (setup.error || setup.status) {
         message = `${lane} setup failed`

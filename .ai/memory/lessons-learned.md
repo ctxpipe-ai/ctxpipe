@@ -76,7 +76,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** migrated from patterns.md
 
 ### Changesets and releases
-- **Rule:** PRs run `changeset status --since=origin/main` (release-bot PRs are skipped); it fails when a versionable workspace package changed without a changeset ([ADR-020](decisions/ADR-020-changeset-ci-guard-policy.md)). Authors and reviewers pick the package: `@ctxpipe/aws-cdk` for app or deploy work, otherwise the changed publishable package under `packages/*`. CI does not verify package names. Keep private runnable examples (for example `@ctxpipe/aws-cdk-self-host`) in `.changeset/config.json` `ignore`, so release PRs do not change their versions. Do not rely on release-bot commits to `main`: `@ctxpipe/aws-cdk` generates `src/pinned-service-image-tag.ts` at build and publish time, and the file stays untracked.
+- **Rule:** PRs run `changeset status --since=origin/main` (release-bot PRs are skipped); it fails when a versionable workspace package changed without a changeset ([ADR-020](decisions/ADR-020-changeset-ci-guard-policy.md)). Authors and reviewers pick the package: `@ctxpipe/aws-cdk` for app or deploy work, otherwise the changed publishable package under `packages/*`. CI does not verify package names. Keep private runnable examples (for example `@ctxpipe/aws-cdk-self-host`) in `.changeset/config.json` `ignore`, so release PRs do not change their versions. Do not rely on release-bot commits to `main`: the `@ctxpipe/aws-cdk` build writes the image tag into `lib/pinned-service-image-tag.js` at build and publish time, and no commit holds the tag.
 - **Category:** convention
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md (three entries)

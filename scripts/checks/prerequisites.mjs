@@ -515,14 +515,6 @@ export const prerequisites = {
         )
     },
   },
-  "aws-cdk-image-tag": {
-    prepare: () =>
-      step(
-        process.execPath,
-        ["packages/aws-cdk/scripts/stamp-image-tag.mjs"],
-        "Fix the image tag stamp.",
-      ),
-  },
   "aws-cdk-build": {
     prepare: () =>
       step(

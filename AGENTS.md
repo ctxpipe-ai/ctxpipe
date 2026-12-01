@@ -192,5 +192,5 @@ Test through the module's public interface with its real collaborators. Fake the
 - Changes that should ship in **`@ctxpipe/aws-cdk`** must include a new `.changeset/*.md` file created with `pnpm changeset` (patch/minor/major + short summary).
 - Every PR carries a changeset; an internal change gets an empty one. A non-empty one starts its summary with `feature: `, `improvement: ` or `fix: ` ([ADR-020](.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), items 5 and 7).
 - Releases use [Changesets](https://github.com/changesets/changesets): merge to `main` opens a **version packages** PR via `.github/workflows/deploy.yaml`; merging that PR publishes to npm.
-- `packages/aws-cdk/src/pinned-service-image-tag.ts` is generated during `@ctxpipe/aws-cdk` build by `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
+- The `@ctxpipe/aws-cdk` build writes the image tag into `lib/pinned-service-image-tag.js` after `tsc`, with `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`). The source `src/pinned-service-image-tag.ts` keeps `latest`, so that no check changes a test input.
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.
