@@ -58,7 +58,7 @@ RUN rustup component add rust-src \
 # Debian image; the SDK is portable and runs on the Debian runtime below.
 # scip-dotnet has no net11 build: --allow-roll-forward runs its net10 build
 # on runtime 11. A global.json that pins an older SDK rolls forward for the
-# run (src/domain/indexing/dotnetSdkPin.ts).
+# run (src/domain/indexing/dotnetProjects.ts).
 FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS dotnet-tools
 ARG SCIP_DOTNET_VERSION=0.2.16
 RUN dotnet tool install \

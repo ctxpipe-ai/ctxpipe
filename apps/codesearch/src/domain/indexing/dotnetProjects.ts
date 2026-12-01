@@ -67,7 +67,7 @@ export function relaxDotnetSdkPin(
  * MSBuild workspace of scip-dotnet then fails on the project ("Project does
  * not contain 'Compile' target"). Split each such element in two: the
  * original when the property is not empty, and the list without it when the
- * property is empty. A condition in single quotes stays as it is. MSBuild
+ * property is empty. MSBuild
  * escapes the result of a property function, so a trim there gives one
  * framework, not a list.
  */
@@ -80,16 +80,23 @@ export function splitEmptyTargetFrameworks(
     (text) =>
       text.replace(
         /<TargetFrameworks(\s[^>]*)?>(\s*)\$\(([A-Za-z_][\w.]*)\)\s*;([^<]*)<\/TargetFrameworks>/g,
-        (element, attributes: string | undefined, _, property, rest) => {
-          const attrs = attributes ?? ""
-          if (/Condition\s*=\s*'/.test(attrs)) return element
-          const condition = attrs.match(/Condition\s*=\s*"([^"]*)"/)?.[1]
-          const other = attrs.replace(/\s*Condition\s*=\s*"[^"]*"/, "")
-          const when = (test: string) =>
-            `${condition === undefined ? "" : `${condition} and `}'$(${property})' ${test} ''`
+        (_, attributes: string | undefined, __, property, rest) => {
+          const conditionAttribute =
+            /\s*Condition\s*=\s*(?:"([^"]*)"|'([^']*)')/
+          const match = (attributes ?? "").match(conditionAttribute)
+          // The new attribute is in double quotes, so a double quote of a
+          // condition in single quotes becomes `&quot;`.
+          const condition = match?.[1] ?? match?.[2]?.replaceAll('"', "&quot;")
+          const otherAttributes = (attributes ?? "").replace(
+            conditionAttribute,
+            "",
+          )
+          // `and` binds before `or`: the old condition keeps its parentheses.
+          const conditionWith = (test: string) =>
+            `${condition === undefined ? "" : `(${condition}) and `}'$(${property})' ${test} ''`
           return (
-            `<TargetFrameworks${other} Condition="${when("!=")}">$(${property});${rest}</TargetFrameworks>` +
-            `<TargetFrameworks${other} Condition="${when("==")}">${rest}</TargetFrameworks>`
+            `<TargetFrameworks${otherAttributes} Condition="${conditionWith("!=")}">$(${property});${rest}</TargetFrameworks>` +
+            `<TargetFrameworks${otherAttributes} Condition="${conditionWith("==")}">${rest}</TargetFrameworks>`
           )
         },
       ),
@@ -129,7 +136,7 @@ async function rewriteFiles(
 
 function parseJsonc(text: string): unknown {
   try {
-    return JSON.parse(stripJsonComments(text.replace(/^﻿/, "")))
+    return JSON.parse(stripJsonComments(text.replace(/^\uFEFF/, "")))
   } catch {
     return undefined
   }

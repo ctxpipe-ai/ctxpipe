@@ -19,7 +19,7 @@ import {
 const temporaryDirectories: string[] = []
 
 function checkout(globalJson?: string): string {
-  const root = mkdtempSync(join(tmpdir(), "dotnet-sdk-pin-"))
+  const root = mkdtempSync(join(tmpdir(), "dotnet-projects-"))
   temporaryDirectories.push(root)
   if (globalJson !== undefined)
     writeFileSync(join(root, "global.json"), globalJson)
@@ -127,7 +127,7 @@ describe("splitEmptyTargetFrameworks", () => {
   it("splits a TargetFrameworks that starts with a property and a semicolon, and puts the bytes back", async () => {
     const root = checkout()
     const project =
-      "﻿<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFrameworks Condition=\" '$(OS)' == 'Windows_NT' \">net48</TargetFrameworks>\n    <TargetFrameworks>$(TargetFrameworks);net10.0;net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
+      "\uFEFF<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFrameworks Condition=\" '$(OS)' == 'Windows_NT' \">net48</TargetFrameworks>\n    <TargetFrameworks>$(TargetFrameworks);net10.0;net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
     const props =
       "<Project>\n  <PropertyGroup>\n    <TargetFrameworks Condition=\" '$(Lib)' == 'true' \">\n      $(ExtraFrameworks);\n      netstandard2.0\n    </TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
     mkdirSync(join(root, "src/App"), { recursive: true })
@@ -139,9 +139,9 @@ describe("splitEmptyTargetFrameworks", () => {
     expect(app).toContain(
       `<TargetFrameworks Condition="'$(TargetFrameworks)' != ''">$(TargetFrameworks);net10.0;net9.0</TargetFrameworks><TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net10.0;net9.0</TargetFrameworks>`,
     )
-    expect(app.startsWith("﻿")).toBe(true)
+    expect(app.startsWith("\uFEFF")).toBe(true)
     expect(readFileSync(join(root, "Directory.Build.props"), "utf8")).toContain(
-      `<TargetFrameworks Condition=" '$(Lib)' == 'true'  and '$(ExtraFrameworks)' != ''">$(ExtraFrameworks);\n      netstandard2.0\n    </TargetFrameworks><TargetFrameworks Condition=" '$(Lib)' == 'true'  and '$(ExtraFrameworks)' == ''">\n      netstandard2.0\n    </TargetFrameworks>`,
+      `<TargetFrameworks Condition="( '$(Lib)' == 'true' ) and '$(ExtraFrameworks)' != ''">$(ExtraFrameworks);\n      netstandard2.0\n    </TargetFrameworks><TargetFrameworks Condition="( '$(Lib)' == 'true' ) and '$(ExtraFrameworks)' == ''">\n      netstandard2.0\n    </TargetFrameworks>`,
     )
 
     await restore()
@@ -151,14 +151,34 @@ describe("splitEmptyTargetFrameworks", () => {
     )
   })
 
-  it("leaves a list with no leading property, and a condition in single quotes", async () => {
+  it("leaves a list with no leading property", async () => {
     const root = checkout()
     const project =
-      '<Project>\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;$(TargetFrameworks)</TargetFrameworks>\n    <TargetFrameworks Condition=\'"$(X)" == ""\'>$(TargetFrameworks);net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n'
+      "<Project>\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;$(TargetFrameworks)</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
     writeFileSync(join(root, "App.fsproj"), project)
 
     const restore = await splitEmptyTargetFrameworks(root)
     expect(readFileSync(join(root, "App.fsproj"), "utf8")).toBe(project)
     await restore()
+  })
+
+  // `and` binds before `or` in MSBuild, so the old condition keeps its
+  // parentheses. A condition in single quotes can hold double quotes.
+  it("keeps an or condition whole, and splits a condition in single quotes", async () => {
+    const root = checkout()
+    const project =
+      "<Project>\n  <PropertyGroup>\n    <TargetFrameworks Condition=\"'$(C)' == 'Debug' or '$(C)' == 'Release'\">$(A);net9.0</TargetFrameworks>\n    <TargetFrameworks Condition='$(Pack) == \"true\"'>$(B);net8.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
+    writeFileSync(join(root, "App.csproj"), project)
+
+    const restore = await splitEmptyTargetFrameworks(root)
+    const text = readFileSync(join(root, "App.csproj"), "utf8")
+    expect(text).toContain(
+      `<TargetFrameworks Condition="('$(C)' == 'Debug' or '$(C)' == 'Release') and '$(A)' == ''">net9.0</TargetFrameworks>`,
+    )
+    expect(text).toContain(
+      `<TargetFrameworks Condition="($(Pack) == &quot;true&quot;) and '$(B)' != ''">$(B);net8.0</TargetFrameworks><TargetFrameworks Condition="($(Pack) == &quot;true&quot;) and '$(B)' == ''">net8.0</TargetFrameworks>`,
+    )
+    await restore()
+    expect(readFileSync(join(root, "App.csproj"), "utf8")).toBe(project)
   })
 })

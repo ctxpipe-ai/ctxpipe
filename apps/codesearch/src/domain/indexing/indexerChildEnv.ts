@@ -95,11 +95,13 @@ function applyGoCacheDefaults(env: Record<string, string | undefined>): void {
  * Starts from a narrow toolchain allowlist rather than inheriting service env,
  * then caps Go process parallelism (`GOMAXPROCS=2`) and trades some GC CPU for
  * a smaller heap (`GOGC=50`) unless the caller already set those vars.
+ * It always turns off the .NET SDK telemetry, first-run steps, MSBuild server,
+ * MSBuild node reuse and shared compiler server.
  *
  * This limits env leakage only; build-aware indexers still execute repository
  * code with the service user and filesystem access. It is not a sandbox.
  */
-export function withIndexerGoLimits(
+export function indexerChildEnv(
   env?: Record<string, string | undefined>,
 ): Record<string, string | undefined> {
   const merged: Record<string, string | undefined> = {}

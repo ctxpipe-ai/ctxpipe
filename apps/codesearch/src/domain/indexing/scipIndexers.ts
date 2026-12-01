@@ -44,7 +44,7 @@ import {
   indexerCacheEnv,
   withIndexerJobDir,
 } from "./indexerCache.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
 import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
@@ -272,7 +272,7 @@ async function runIndexerSubprocess(
       return Bun.spawn(input.argv, {
         cwd: input.checkoutPath,
         env: {
-          ...withIndexerGoLimits(input.env),
+          ...indexerChildEnv(input.env),
           ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
