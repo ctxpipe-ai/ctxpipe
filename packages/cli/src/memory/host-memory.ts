@@ -160,52 +160,46 @@ function claudeMemoryIsOn(
   return true
 }
 
-/**
- * The `features.memories` setting of a Codex config, read only in two simple
- * forms (lead decision, CTX-1851): no `features` key or table at all, or one
- * `[features]` table with at most one plain `memories = true|false` line. Any
- * other form (an inline table, a dotted key, a comment on the key, a file
- * that is not valid TOML) is
- * "unread": init does not change it, and the user does the step.
- */
-type CodexFeatures =
-  | { form: "none" }
-  | { form: "table"; header: number; end: number; memories?: boolean }
-  | { form: "unread" }
+/** A parsed TOML config; null when the file is missing; "unread" when it is not valid TOML. */
+type TomlConfig = Record<string, unknown> | null | "unread"
 
-function codexFeatures(lines: string[]): CodexFeatures {
+function readToml(path: string): TomlConfig {
+  const text = readText(path)
+  if (text === null) return null
   try {
-    parse(lines.join("\n"))
+    return parse(text)
   } catch {
-    return { form: "unread" }
+    return "unread"
   }
-  const mentions = lines.flatMap((line, i) =>
-    /^\s*\[?\s*features\b/.test(line) ? [i] : [],
-  )
-  if (mentions.length === 0) return { form: "none" }
-  const header = mentions[0] ?? -1
-  if (mentions.length > 1 || !/^\[features\]\s*$/.test(lines[header] ?? "")) {
-    return { form: "unread" }
-  }
-  const next = lines.findIndex((line, i) => i > header && /^\s*\[/.test(line))
-  const end = next < 0 ? lines.length : next
-  const keys = lines
-    .slice(header + 1, end)
-    .filter((line) => /^\s*memories\b/.test(line))
-  if (keys.length === 0) return { form: "table", header, end }
-  const value = /^memories = (true|false)\s*$/.exec(keys[0] ?? "")?.[1]
-  if (keys.length > 1 || !value) return { form: "unread" }
-  return { form: "table", header, end, memories: value === "true" }
 }
 
+/** The root `features.memories` of a parsed Codex config: "unread" when it is not a boolean. */
+function codexMemories(
+  config: Record<string, unknown>,
+): boolean | undefined | "unread" {
+  const features = config.features
+  if (features === undefined) return undefined
+  if (!isObject(features)) return "unread"
+  const memories = features.memories
+  if (memories === undefined) return undefined
+  return typeof memories === "boolean" ? memories : "unread"
+}
+
+/**
+ * Turn Codex memories off. init reads the config with a TOML parser, but it
+ * writes only in two simple forms (lead decision, CTX-1851): no `features`
+ * table (append one), or a `[features]` header table with no `memories` key
+ * (add the key). In each other form (an inline table, dotted keys, a
+ * `memories` value, a file that is not valid TOML), init changes nothing and
+ * names the step for the user.
+ */
 function codexOffOperation(cwd: string): Operation | null {
   const path = resolve(cwd, ".codex", "config.toml")
-  const features = codexFeatures((readText(path) ?? "").split("\n"))
-  if (features.form === "table" && features.memories === false) return null
-  if (
-    features.form === "unread" ||
-    (features.form === "table" && features.memories === true)
-  ) {
+  const config = readToml(path)
+  const memories =
+    config && config !== "unread" ? codexMemories(config) : undefined
+  if (memories === false) return null
+  if (config === "unread" || withCodexMemoriesOff(readText(path)) === null) {
     return {
       type: "manual",
       description: `turn off Codex memories by hand: ${CODEX_STEP}`,
@@ -216,36 +210,39 @@ function codexOffOperation(cwd: string): Operation | null {
     type: "write-text",
     path,
     description: `turn off Codex memories at ${relativePath(path, cwd)}`,
-    content: withCodexMemoriesOff,
+    content: (existing) => withCodexMemoriesOff(existing) ?? existing ?? "",
   }
 }
 
-/** A Codex config text with `memories = false`, in one of the two simple forms; else the text as it is. */
-function withCodexMemoriesOff(existing: string | null | undefined): string {
+/** A Codex config text with `memories = false` in one of the two simple forms, or null for any other form. */
+function withCodexMemoriesOff(
+  existing: string | null | undefined,
+): string | null {
   const text = existing ?? ""
-  const lines = text.split("\n")
-  const features = codexFeatures(lines)
-  if (features.form === "none") {
+  let config: Record<string, unknown>
+  try {
+    config = parse(text)
+  } catch {
+    return null
+  }
+  if (config.features === undefined) {
     const block = "[features]\nmemories = false\n"
     return text.trim() ? `${text.trimEnd()}\n\n${block}` : block
   }
-  if (features.form !== "table" || features.memories !== undefined) return text
+  const lines = text.split("\n")
+  const header = lines.findIndex((line) => /^\[features\]\s*$/.test(line))
+  if (header < 0 || codexMemories(config) !== undefined) return null
   // After the last line of the table, before the blank lines that end it.
-  let last = features.header
-  for (let i = features.header + 1; i < features.end; i++) {
+  let last = header
+  for (
+    let i = header + 1;
+    i < lines.length && !/^\s*\[/.test(lines[i] ?? "");
+    i++
+  ) {
     if (lines[i]?.trim()) last = i
   }
   lines.splice(last + 1, 0, "memories = false")
   return lines.join("\n")
-}
-
-function codexMemoriesSetting(
-  text: string | null,
-): boolean | undefined | "unread" {
-  if (text === null) return undefined
-  const features = codexFeatures(text.split("\n"))
-  if (features.form === "unread") return "unread"
-  return features.form === "table" ? features.memories : undefined
 }
 
 /**
@@ -263,24 +260,30 @@ function codexMemoryState(
     env.CODEX_HOME || join(homeDir, ".codex"),
     "config.toml",
   )
-  const userText = readText(userPath)
-  const project = codexMemoriesSetting(
-    readText(join(repoRoot, ".codex", "config.toml")),
-  )
+  const user = readToml(userPath)
+  const projectConfig = readToml(join(repoRoot, ".codex", "config.toml"))
+  const project =
+    projectConfig === "unread"
+      ? "unread"
+      : projectConfig
+        ? codexMemories(projectConfig)
+        : undefined
   if (project === "unread") return { unread: true, fix: CODEX_STEP }
   const fix = `run \`${runner} memory init\`, or ${CODEX_STEP}`
-  const trusted = userText !== null && codexTrusts(userText, repoRoot)
+  const userMemories =
+    user === "unread" ? "unread" : user ? codexMemories(user) : undefined
+  const trusted =
+    user !== null && user !== "unread" && codexTrusts(user, repoRoot)
   if (trusted && project !== undefined) {
     return project ? { unread: false, fix } : null
   }
-  const user = codexMemoriesSetting(userText)
-  if (user === "unread") {
+  if (userMemories === "unread") {
     return {
       unread: true,
       fix: `check memories under [features] in ${userPath}`,
     }
   }
-  if (user !== true) return null
+  if (userMemories !== true) return null
   return {
     unread: false,
     fix:
@@ -290,22 +293,21 @@ function codexMemoryState(
   }
 }
 
-/** Whether a user Codex config trusts the project at `repoRoot` (`[projects."<path>"]` with `trust_level = "trusted"`). */
-function codexTrusts(text: string, repoRoot: string): boolean {
-  const paths = new Set([repoRoot])
+/** Whether a parsed user Codex config trusts the project at `repoRoot` (`projects."<path>".trust_level = "trusted"`). */
+function codexTrusts(
+  config: Record<string, unknown>,
+  repoRoot: string,
+): boolean {
+  const projects = config.projects
+  if (!isObject(projects)) return false
+  const paths = [repoRoot]
   try {
-    paths.add(realpathSync(repoRoot))
+    paths.push(realpathSync(repoRoot))
   } catch {
     // A missing folder has no other path.
   }
-  let inProject = false
-  for (const line of text.split("\n")) {
-    const header = /^\s*\[\s*projects\.("(?:[^"\\]|\\.)*")\s*\]\s*$/.exec(line)
-    if (header?.[1]) inProject = paths.has(JSON.parse(header[1]) as string)
-    else if (/^\s*\[/.test(line)) inProject = false
-    else if (inProject && /^\s*trust_level\s*=\s*"trusted"/.test(line)) {
-      return true
-    }
-  }
-  return false
+  return paths.some((path) => {
+    const project = projects[path]
+    return isObject(project) && project.trust_level === "trusted"
+  })
 }
