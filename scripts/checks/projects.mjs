@@ -599,6 +599,51 @@ const definitions = () => [
       ),
     ],
   },
+  // The boot test of the Compose `deploy` profile (CTX-1745): it builds the
+  // images of the checkout, starts the profile, and runs validateTarget with
+  // an MCP read (scripts/ci/compose-boot.sh). It takes minutes, so only the
+  // files that the profile builds or mounts and the migrations select it
+  // (`selectBy`). A host runs it; CI never does. The command gets only the
+  // Docker variables: Compose reads the shell variables before its env file,
+  // and a model key or a telemetry endpoint of the host must not reach the
+  // stack.
+  {
+    family: "build",
+    lane: "compose-boot",
+    file: "docker-compose.yml",
+    root: "",
+    timeoutMinutes: 20,
+    inputs: [
+      "docker-compose.yml",
+      ".dockerignore",
+      "apps/backend/Dockerfile",
+      "apps/backend/Dockerfile.worker",
+      "apps/ui/Dockerfile",
+      "apps/codesearch/Dockerfile",
+      "scripts/chat-sandbox/**",
+      "scripts/sandbox-dind/**",
+      "apps/backend/src/knowledge-store/clickhouse-storage.xml",
+      "apps/backend/migrations/**",
+      "apps/backend/src/knowledge-store/migrations/**",
+      "scripts/ci/compose-boot.sh",
+    ],
+    selectBy: "inputs",
+    uncached:
+      "the images build from the whole checkout and download packages without a lock",
+    prerequisites: ["docker", "bun"],
+    environment: [
+      "PATH",
+      "HOME",
+      "TMPDIR",
+      "DOCKER_HOST",
+      "DOCKER_CONTEXT",
+      "DOCKER_CONFIG",
+      "BUILDX_BUILDER",
+    ],
+    intent:
+      "Catches a Compose deploy profile that does not start on the images of the checkout: a service that is not healthy, a failed migrate, or a failed target check. Run it when the Compose file, a Dockerfile or a migration changes; never for other code.",
+    commands: [["bash", "scripts/ci/compose-boot.sh"]],
+  },
   // The Rust packages (ADR-077, decision 2): one check for each Cargo
   // package under packages/. Cargo runs in the package folder, so rustup
   // takes the pin of its rust-toolchain.toml. Build scripts and procedural

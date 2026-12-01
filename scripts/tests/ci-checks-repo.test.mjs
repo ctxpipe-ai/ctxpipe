@@ -404,10 +404,11 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The checks with the path guard: the only eval check, and the release
-  // test on AWS, which only the changelog of a release selects.
+  // The checks with the path guard: the only eval check, the release test on
+  // AWS, which only the changelog of a release selects, and the Compose boot.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:compose-boot:docker-compose.yml",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
     "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
   ])
@@ -467,6 +468,65 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
     "plugins/ctxpipe/.mcp.json",
     "apps/backend/src/server.ts",
     "scripts/checks/evals.mjs",
+  ])
+    assert.ok(!selects(path), path)
+})
+
+test("the Compose boot check is selected only by the Compose files, the Dockerfiles and the migrations", () => {
+  const result = node([script("list.mjs")])
+  assert.equal(result.status, 0, result.stderr)
+  const boot = JSON.parse(result.stdout).checks.find(
+    ({ id }) => id === "build:compose-boot:docker-compose.yml",
+  )
+  assert.ok(boot)
+  assert.equal(boot.selectBy, "inputs")
+  // The images build from the whole checkout and download packages, so a
+  // pass is never reused.
+  assert.equal(boot.cacheable, false)
+  assert.deepEqual(boot.prerequisites, ["docker", "bun"])
+  // A host runs it, never CI.
+  assert.equal(runsInOf(boot.id), undefined)
+  const selects = (path) =>
+    boot.inputs.some((input) => matchesInput(input, path))
+  // Each file of the checkout that the deploy profile builds or mounts: each
+  // Dockerfile, each bind mount (a folder selects with each file in it) and
+  // each config file.
+  const compose = parseYaml(
+    readFileSync(join(root, "docker-compose.yml"), "utf8"),
+  )
+  const local = [
+    ...Object.values(compose.services)
+      .filter(({ profiles }) => profiles.includes("deploy"))
+      .flatMap(({ build, volumes = [] }) => [
+        ...(build ? [build.dockerfile] : []),
+        ...volumes
+          .map((volume) => volume.split(":")[0])
+          .filter((source) => source.startsWith("./")),
+      ]),
+    ...Object.values(compose.configs).map(({ file }) => file),
+  ].map((path) => path.replace(/^\.\//, ""))
+  assert.ok(local.includes("apps/codesearch/Dockerfile"))
+  assert.ok(local.includes("scripts/chat-sandbox"))
+  for (const path of local)
+    assert.ok(selects(path) || boot.inputs.includes(`${path}/**`), path)
+  for (const path of [
+    "docker-compose.yml",
+    // The context filter of each build.
+    ".dockerignore",
+    // The Postgres and the ClickHouse migrations.
+    "apps/backend/migrations/20260101000000_example/migration.sql",
+    "apps/backend/src/knowledge-store/migrations/0099_example.sql",
+    "scripts/ci/compose-boot.sh",
+  ])
+    assert.ok(selects(path), path)
+  // No other change selects it: app source, the lockfile, the check runner.
+  for (const path of [
+    "apps/backend/src/server.ts",
+    "apps/ui/src/router.tsx",
+    "apps/codesearch/src/index.ts",
+    "pnpm-lock.yaml",
+    "package.json",
+    "scripts/checks/projects.mjs",
   ])
     assert.ok(!selects(path), path)
 })
