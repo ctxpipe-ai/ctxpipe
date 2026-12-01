@@ -41,7 +41,7 @@ async function asApp<T extends pg.QueryResultRow>(url: string, sql: string) {
   }
 }
 
-/** Runs a query as the owner on the database of `url`, or on `postgres`. */
+/** Runs a query as the owner on `database` (default `postgres`) of the server of `url`. */
 async function asOwner<T extends pg.QueryResultRow>(
   url: string,
   sql: string,
