@@ -255,11 +255,12 @@ base_plane() {
 }
 
 # The bench users of the personal agent keys (`up`), their memberships and
-# their keys, from the hydrated database to the database $1, when $1 has no
-# such key. A plane database that `up` copied before those keys existed has
-# none of their rows. The copy takes the columns of the hydrated database.
+# their keys, from the hydrated database to the database $1. A plane
+# database that `up` copied before those keys existed, or before `up` made
+# them again, does not have each row. Each row that $1 does not have (by its
+# id) is added; a row that $1 has stays. The copy takes the columns of the
+# hydrated database.
 copy_agent_keys() {
-  [ "$(psql_owner -d "$1" -c "select count(*) from apikeys where config_id = 'default' and name like 'bench-%'")" = 0 ] || return 0
   local keyed="select reference_id from apikeys where config_id = 'default' and name like 'bench-%'"
   local table where columns
   for table in users members apikeys; do
@@ -270,7 +271,8 @@ copy_agent_keys() {
     esac
     columns="$(psql_owner -d ctxpipe -c "select string_agg(quote_ident(column_name), ',' order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = '$table'")"
     psql_owner -d ctxpipe -c "copy (select $columns from $table where $where) to stdout" |
-      psql_owner -d "$1" -c "copy $table ($columns) from stdin" >/dev/null
+      psql_owner -d "$1" -c "create temp table agent_rows (like $table)" -c "copy agent_rows ($columns) from stdin" \
+        -c "insert into $table ($columns) select $columns from agent_rows on conflict (id) do nothing" >/dev/null
   done
 }
 
@@ -414,12 +416,14 @@ up() {
     rm -f "$file"
     state_set key "$org $(volume_id)"
   fi
-  # One personal key for each agent slot of run.py (agent_slots, the
-  # MAX_AGENTS of run.py), in the keychain items orgbench-local-user-key-1 to
+  # One personal key for each agent slot of run.py (its MAX_AGENTS), in the
+  # keychain items orgbench-local-user-key-1 to
   # -N: with one key for each agent, each agent is its own principal of the
   # MCP server, as each person who connects is. Its in-flight limit then
   # applies to one agent, not to all agents of a build together.
-  local agent_slots=8
+  local agent_slots
+  agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$bench/run.py")"
+  [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $bench/run.py"
   if [ "$(state_get userkeys)" != "$org $(volume_id) $agent_slots" ] || ! keychain "orgbench-local-user-key-$agent_slots" "$USER" >/dev/null; then
     local i
     for i in $(seq 1 "$agent_slots"); do
