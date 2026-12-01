@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { parse as parseYaml } from "yaml"
 
 import { manifests } from "../ci/check-pins.mjs"
-import { logFile, logged } from "./log.mjs"
+import { logFile, loggedAsync, withSlot } from "./log.mjs"
 import { uiBundledImports } from "./ui-bundled-imports.mjs"
 
 // The project-level checks: typecheck (one for each project of
@@ -671,11 +671,17 @@ export const projectCommands = () =>
     ]),
   )
 
+// A package build and the release test write into the checkout (the output of
+// the package, the stamped image tag), and other checks read these files. So
+// run.mjs runs each of them alone, before the other checks.
+export const writesCheckout = ({ family, lane }) =>
+  family === "build" && !lane.startsWith("image-")
+
 // Runs each check's commands in order, in the repo root or in its `cwd`, with
 // the environment of the runner or only the names of its `environment`; the
 // check fails at the first command that fails, or at its limit (30 minutes,
-// or its `timeoutMinutes`).
-export function runProjects(checks) {
+// or its `timeoutMinutes`). Each check takes a slot of the runner (`withSlot`).
+export async function runProjects(checks) {
   const commands = projectCommands()
   const definitionOf = new Map(
     definitions().map((check) => [
@@ -683,13 +689,13 @@ export function runProjects(checks) {
       check,
     ]),
   )
-  const records = checks.map(({ id, family, lane }) => {
+  const runOne = async ({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
     let failure
     const { cwd = "", environment, timeoutMinutes = 30 } = definitionOf.get(id)
     for (const [command, ...args] of commands.get(id)) {
-      const run = logged(log.path, command, args, {
+      const run = await loggedAsync(log.path, command, args, {
         cwd: join(root, cwd),
         ...(environment && {
           env: Object.fromEntries(
@@ -721,6 +727,20 @@ export function runProjects(checks) {
       ],
       log: log.relative,
     }
-  })
-  return { records }
+  }
+  return {
+    // An error of one check (a check id with no definition) fails only it.
+    records: await Promise.all(
+      checks.map((check) =>
+        withSlot(() => runOne(check)).catch((error) => ({
+          id: check.id,
+          status: "error",
+          durationMs: 0,
+          cases: [],
+          origin: "runner",
+          message: error.message,
+        })),
+      ),
+    ),
+  }
 }

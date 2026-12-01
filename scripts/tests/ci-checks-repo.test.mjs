@@ -1960,3 +1960,103 @@ test("a planned job traces its checks when TRACE names a folder", () => {
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+// The order in which the runner starts and ends the commands of the checks,
+// with stand-ins of `pnpm`, `docker` and `bash` (the codesearch lane starts
+// `bash run-vitest-docker.sh`) first on PATH. Each stand-in writes
+// "start <command>" to one log, and "end <command>" when it ends. With
+// `together`, a stand-in (not the package build) ends only when that many
+// commands started since the last end before its own start, or after 20
+// seconds, so the order of the
+// lines shows which commands ran at the same time and does not depend on how
+// fast the host is. The stand-ins write no result, so a check of the
+// codesearch lane does not pass.
+function commandOrder(ids, env, together) {
+  const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
+  try {
+    const bin = join(directory, "bin")
+    mkdirSync(bin)
+    const log = join(directory, "order.log")
+    const wait = together
+      ? `[ "$1" = --filter ] || for _ in $(seq 200); do
+  [ $(( $(grep -c '^start' "${log}") - ended )) -ge ${together} ] && break
+  sleep 0.1
+done`
+      : ""
+    for (const name of ["pnpm", "docker", "bash"])
+      writeFileSync(
+        join(bin, name),
+        `#!/bin/sh
+[ "$1" = info ] && exit 0
+ended=$(grep -c '^end' "${log}" 2>/dev/null)
+echo "start ${name} \${1##*/}" >> "${log}"
+${wait}
+echo "end ${name} \${1##*/}" >> "${log}"
+`,
+        { mode: 0o755 },
+      )
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts/checks/run.mjs"), "--logs", join(directory, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${ids.join("\n")}\n`,
+        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      },
+    )
+    assert.ok(existsSync(log), result.stdout + result.stderr)
+    return readFileSync(log, "utf8").trim().split("\n")
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+// The Vitest lane comes before the image build: a runner that waits on its
+// command in a blocking call would hold back the families after it.
+const orderIds = [
+  "build:package-cli:packages/cli/package.json",
+  "vitest:codesearch:apps/codesearch/src/auth/jwt.test.ts",
+  "build:image-backend:apps/backend/Dockerfile",
+  "lint:oxlint:.oxlintrc.json",
+  "lint:format:.oxfmtrc.json",
+]
+
+test("with a host cap of workers, the runner runs a package build alone, then the checks of the other families together", () => {
+  // factory check sets VITEST_MAX_WORKERS to the CPUs of a host slot. A
+  // package build writes its output into the checkout, so no other check
+  // runs beside it.
+  const order = commandOrder(
+    orderIds,
+    { ...process.env, VITEST_MAX_WORKERS: "4" },
+    4,
+  )
+  assert.deepEqual(
+    order.slice(0, 2),
+    ["start pnpm --filter", "end pnpm --filter"],
+    order.join("\n"),
+  )
+  assert.deepEqual(
+    order.slice(2, 6).sort(),
+    [
+      "start bash run-vitest-docker.sh",
+      "start docker buildx",
+      "start pnpm format:check",
+      "start pnpm lint",
+    ],
+    order.join("\n"),
+  )
+  assert.equal(order.length, 10)
+})
+
+test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
+  const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
+  const order = commandOrder(orderIds, env, 0)
+  assert.equal(order.length, 10)
+  for (let index = 0; index < order.length; index += 2)
+    assert.equal(
+      order[index + 1],
+      order[index].replace("start", "end"),
+      order.join("\n"),
+    )
+})
