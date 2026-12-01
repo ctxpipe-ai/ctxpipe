@@ -265,9 +265,9 @@ function ApiKeysCard(props: ApiKeysCardProps) {
         <CardHeader
           title="API keys"
           description={
-            <div className="space-y-2">
-              <p>{localization.API_KEYS_DESCRIPTION}</p>
-              <p>
+            <div className="space-y-related">
+              <p className="type-body">{localization.API_KEYS_DESCRIPTION}</p>
+              <p className="type-body">
                 Send it as{" "}
                 <code className="font-mono text-xs text-foreground/80">
                   x-api-key
@@ -606,11 +606,9 @@ function CreateApiKeyModal(props: {
             size="dialog"
             title="Create API key"
             description={
-              <>
-                {pickOrganizations
-                  ? "Name the key, select its organizations, and choose an expiry. The secret is shown once."
-                  : "Name the key and choose an expiry. The secret is shown once."}
-              </>
+              pickOrganizations
+                ? "Name the key, select its organizations, and choose an expiry. The secret is shown once."
+                : "Name the key and choose an expiry. The secret is shown once."
             }
           />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}

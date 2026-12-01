@@ -13,19 +13,14 @@ const meta = preview.meta({
 })
 
 /**
- * Details of a Linear connection on the Connectors page, after the admin
- * opens the connection: the account, the Workspace that reads it and the
- * time of the last sync, in two columns. The play proves the `pair` space
- * from each label to its value.
+ * Details of a Slack connection on the Connectors page, after the admin
+ * opens the connection: the Slack account that the connection reads. The
+ * play proves the `pair` space from the label to its value.
  */
-export const ConnectionDetails = meta.story({
+export const ConnectionAccount = meta.story({
   args: {
-    className: "grid max-w-xl sm:grid-cols-2",
-    items: [
-      { label: "Account", value: "Acme Engineering" },
-      { label: "Workspace", value: "Platform docs" },
-      { label: "Last sync", value: "Today at 11:42" },
-    ],
+    className: "max-w-xl",
+    items: [{ label: "Account", value: "Acme Engineering" }],
   },
   play: async ({ canvasElement }) => {
     await document.fonts.ready
