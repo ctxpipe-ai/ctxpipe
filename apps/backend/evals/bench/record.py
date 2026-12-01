@@ -567,7 +567,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "snapshot": snapshot,
         "proxy": proxy,
         # The arm tools: the GitHub and Zulip requests of the source twin, by route.
-        "sources": twin and {"github": twin.get("github", {}), "zulip": twin.get("zulip", {}), "statuses": twin.get("statuses", {}), "unknown": twin.get("unknown", [])},
+        "sources": twin and {service: twin.get(service, {}) for service in ("github", "zulip", "jira", "confluence", "mail", "statuses", "unknown") if service in twin},
         "server": server,
         "valid": not invalid,
         "invalidReasons": invalid,

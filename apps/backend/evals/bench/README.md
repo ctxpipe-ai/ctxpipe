@@ -16,6 +16,8 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `source_twin.py`, `source-tools.yaml` | The source tools of the arm `tools`: the source twin (the snapshot as a GitHub Enterprise server and a Zulip server) and the GitHub MCP server, as Compose services of each trial (see [The arm tools](#the-arm-tools)). |
 | `store_check.py` | Checks the vendor-JSON store of an org twin: the required fields, the key and id forms, and that nothing is after T (see [The vendor-JSON store](#the-vendor-json-store)). |
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
+| `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
+| `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin (Jira, Confluence, the dev@ list, GitHub, the repositories) and their freeze into the store at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -226,6 +228,23 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 The converters rewrite each link between sources into the form that the ctxpipe link resolver reads: a Jira browse URL to the Linear issue URL, a Confluence page URL (by id, title or path) to a `pageId` URL, and a list thread URL to the Slack permalink of the thread. A link to an item that is not in the store stays as it is.
 
 The mocks of the arm `tools` read the store directly, so the baseline gets the vendor forms and the open pull requests.
+
+### The store twin
+
+`store_twin.py` serves a store to the arm `tools`, in the vendor API shapes, frozen at T. `run.py` adds `store-tools.yaml` to the trial when the twin of `arms.json` has a `store`. The twin answers on three aliases: `github-snapshot`, `atlassian-snapshot` and `lists-snapshot`.
+
+| Service | Path | The client of the agent |
+| --- | --- | --- |
+| GitHub Enterprise | `/api/v3`, `/api/graphql` | The official GitHub MCP server, as for Zulip (the code of `source_twin.py`, with the records of `store/github/`). |
+| Jira Server/DC REST v2 | `/jira/rest/api/2/` | The open-source Atlassian MCP server (`sooperset/mcp-atlassian` 0.24.8, pinned by its digest), read-only, with the read tools whose data the store holds: `jira_search`, `jira_get_issue`, `jira_get_project_issues`, `jira_get_all_projects`, `jira_get_project_versions`, `jira_get_project_components`, `jira_get_link_types`, `jira_search_fields`, `jira_get_user_profile` and `jira_get_issue_dates`. |
+| Confluence Server/DC REST | `/confluence/rest/api/` | The same server: `confluence_search`, `confluence_get_page`, `confluence_get_page_children`, `confluence_get_space_page_tree` and `confluence_get_labels`. |
+| Pony Mail (the list archive) | `/api/preferences.lua`, `/api/stats.lua`, `/api/thread.lua`, `/api/email.lua` | `curl`: no vendor MCP server exists for a mailing list. |
+
+- **Search.** JQL and CQL take the common clauses: `=`, `!=`, `~`, `!~`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS EMPTY`, `AND`, `OR`, `NOT`, parentheses and `ORDER BY`. JQL knows the fields of the store (project, key, status, resolution, priority, type, component, fixVersion, affectedVersion, labels, assignee, reporter, creator, parent, the epic link, created, updated, resolved, and the text fields) and the functions `linkedIssues()`, `releasedVersions()`, `unreleasedVersions()`, `now()` and `startOfDay()` and its kin. CQL knows space, type, title, label, ancestor, parent, creator, contributor, created and lastmodified. A text clause (`text ~`, `summary ~`, `title ~`) gives the AND of the stemmed words, with phrases, a `*` suffix, `OR` and `NOT`; CQL `siteSearch ~` gives the OR of the words. Without an `ORDER BY`, a query with text is in best-match order (BM25), as the real servers do; otherwise Jira is in key order, newest first, and Confluence in the order of the last change. An unknown field gets the HTTP 400 of the real server. Search results of Confluence mark the hits with `@@@hl@@@`, as Confluence does. A Pony Mail search (`q`) gives the AND of the stemmed words over the subject, the body and the sender.
+- **Now is T.** A relative date (`-2w`, `startOfDay()`, Pony Mail `d=lte=3M`) counts back from T.
+- **Not served:** agile boards and sprints, service desks, worklogs, attachments, page comments, older page versions, and writes. Such a request gets an empty list, a 404 or a 403 with the reason.
+- **The record** of a run holds the requests of the twin for each service (`github`, `jira`, `confluence`, `mail`). The MCP calls of the GitHub and Atlassian servers are its `mcpCalls`, and the list archive requests count as source calls.
+- **Fidelity.** `store_fidelity.py` sends 20 searches to each real API (the items before T, in the pull window) and to the twin, and reports the overlap of the top 10 and the ratio of the totals.
 
 ## The CTX arm
 

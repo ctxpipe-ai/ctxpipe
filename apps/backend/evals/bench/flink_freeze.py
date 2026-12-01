@@ -140,9 +140,20 @@ class Freeze:
             write(self.store / "jira" / "issues" / "FLINK" / f"{key}.json", issue)
         shutil.copy(self.raw / "jira" / "fields.json", self.store / "jira" / "fields.json")
         project = json.loads((self.raw / "jira" / "project-FLINK.json").read_text())
-        project["versions"] = [v for v in project.get("versions", []) if not v.get("startDate") or v["startDate"] <= self.t_text[:10]]
+        # A version is in the project at T when an issue at T names it, or
+        # when it was released by T; its release state is the state at T.
+        named = {v["name"] for issue in frozen.values() for field in ("fixVersions", "versions") for v in issue["fields"][field] or []}
+        project["versions"] = [self.version_at_t(v) for v in project.get("versions", []) if v["name"] in named or (v.get("released") and (v.get("releaseDate") or "9999") <= self.t_text[:10])]
         write(self.store / "jira" / "projects" / "FLINK.json", project)
         return len(frozen)
+
+    def version_at_t(self, version):
+        """A Jira version with its release state at T: a version released after T is not released."""
+        version = dict(version)
+        if version.get("released") and (version.get("releaseDate") or "9999") > self.t_text[:10]:
+            version["released"] = False
+            version.pop("userReleaseDate", None)
+        return version
 
     def jira_issue(self, issue, categories):
         """The issue at T: the changelog after T is undone, newest first."""
@@ -153,6 +164,8 @@ class Freeze:
             for item in history["items"]:
                 self.undo(fields, item, categories)
         kept = [h for h in histories if self.before(h["created"])]
+        for field in ("fixVersions", "versions"):
+            fields[field] = [self.version_at_t(v) for v in fields[field] or []]
         if fields["resolution"] is None:
             fields["resolutiondate"] = None
         elif not self.before(fields["resolutiondate"]):
@@ -424,8 +437,10 @@ class Freeze:
                     self.drops["confluence: edited after T, no old version"] += 1
                     continue
                 self.drops["confluence: rolled back to the version at T"] += 1
+                # A historical version has its own content id in its links:
+                # the page keeps its id and its web link.
+                version.update(id=page["id"], status="current", _links=page["_links"])
                 page = version
-                page["status"] = "current"
             keep = ("id", "type", "status", "title", "space", "version", "history", "ancestors", "body", "metadata", "_links")
             page = {key: page.get(key) for key in keep}
             page["_links"] = {"webui": page["_links"]["webui"]}
