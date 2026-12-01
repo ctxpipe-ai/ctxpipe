@@ -709,6 +709,8 @@ describe("memory init keeps one copy of the memory instructions", () => {
 describe("a capture script stays in its repository", () => {
   it("writes no repository script into user-scope hooks, skills or instructions", () => {
     const { cwd, home } = freshRepo("script-user-scope")
+    mkdirSync(join(cwd, "tools"), { recursive: true })
+    writeFileSync(join(cwd, "tools", "capture.sh"), "")
     mkdirSync(join(cwd, ".ctxpipe"), { recursive: true })
     writeFileSync(
       join(cwd, ".ctxpipe", "config.json"),
@@ -809,5 +811,27 @@ describe("a capture script needs a repository that is not the home directory", (
       ]),
     ).toThrow(/home directory/)
     expect(existsSync(join(cwd, ".claude", "settings.json"))).toBe(false)
+  })
+})
+
+describe("a capture script is a file of the repository", () => {
+  it("refuses a capture script that links to a file outside the repository", () => {
+    const { cwd, home } = freshRepo("script-link-file")
+    const outside = join(home, "capture.sh")
+    writeFileSync(outside, "")
+    mkdirSync(join(cwd, "tools"), { recursive: true })
+    symlinkSync(outside, join(cwd, "tools", "capture.sh"))
+
+    expect(() =>
+      ctxpipe(cwd, home, [
+        "memory",
+        "init",
+        "--agents",
+        "claude",
+        "--capture-script",
+        "tools/capture.sh",
+        "--non-interactive",
+      ]),
+    ).toThrow(/outside the repository/)
   })
 })

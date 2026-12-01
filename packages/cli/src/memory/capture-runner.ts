@@ -78,6 +78,13 @@ export function assertCaptureScriptStaysInRepository(
       "The repository holds the home directory, so its hook files are the user's too; a capture script works only in another repository",
     )
   }
+  const script = join(context.cwd, context.captureScript)
+  const scriptReal = existsSync(script) ? realpathSync(script) : null
+  if (!scriptReal?.startsWith(root + sep)) {
+    throw new Error(
+      `The capture script ${context.captureScript} is not a file of the repository, or it resolves outside the repository`,
+    )
+  }
   for (const op of operations) {
     if (!("path" in op) || !op.path.startsWith(context.cwd + sep)) continue
     let existing = op.path

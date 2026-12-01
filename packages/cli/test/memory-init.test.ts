@@ -878,6 +878,23 @@ if (args[0] === "mcp" && args[1] === "remove") {
     return files
   }
 
+  it("writes no capture script of the repository into the repaired hooks", () => {
+    const { cwd, home } = legacySetup()
+    mkdirSync(join(cwd, "tools"), { recursive: true })
+    writeFileSync(join(cwd, "tools", "capture.sh"), "")
+    mkdirSync(join(cwd, ".ctxpipe"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".ctxpipe", "config.json"),
+      JSON.stringify({ memoryCaptureScript: "tools/capture.sh" }),
+    )
+
+    runRemoved(cwd, home, "hook")
+
+    const settings = readFileSync(join(cwd, ".claude", "settings.json"), "utf8")
+    expect(settings).toContain("npx -y ctxpipe memory capture")
+    expect(settings).not.toContain("tools/capture.sh")
+  })
+
   it.each(["hook", "mcp"] as const)(
     "`memory %s` writes the repo capture hooks of each host, removes each 0.2.0 entry in the repository and the home directory, and a second run changes nothing",
     (command) => {
