@@ -220,6 +220,12 @@ now set `decisionModel` (see
 The deploy waits until ClickHouse answers. Then the migrate task makes the
 ClickHouse tables and users, and the deploy rolls the services.
 
+The first upgrade to a version with the code indexer sandbox runs the
+codesearch task as root, and gives only the codesearch task role EFS root
+access. CloudFormation replaces the codesearch EFS access point, because it
+has no fixed POSIX user now. The file system and its data stay. You do not
+need to do anything.
+
 Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
 keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse
 holds all knowledge content. At the end of the deploy, the migrate task starts
