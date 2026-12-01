@@ -57,10 +57,8 @@ export interface CtxPipeDeploymentNeeds {
     readonly knowledgeEmbedding?: string
     /**
      * Each Bedrock model id that the stack calls, once, without the options
-     * of a model setting (`?reasoning.effort=…`). The models of the knowledge
-     * plane are in it only when the props set `decisionModel`: with no
-     * decision model, the plane of a Bedrock install does not run. Empty for
-     * an `openai-like` provider.
+     * of a model setting (`?reasoning.effort=…`), with the models of the
+     * knowledge plane. Empty for an `openai-like` provider.
      */
     readonly bedrockModelIds: readonly string[]
   }
@@ -166,8 +164,14 @@ export function deploymentNeeds(
       ? bedrockPlaneEmbeddingModel(bedrockRegion)
       : undefined,
   }
-  const called = [models.fast, models.medium, models.high, models.embedding]
-  if (props.decisionModel) called.push(models.vision, models.knowledgeEmbedding)
+  const called = [
+    models.fast,
+    models.medium,
+    models.high,
+    models.embedding,
+    models.vision,
+    models.knowledgeEmbedding,
+  ]
   const bedrockModelIds = bedrockRegion
     ? [
         ...new Set(

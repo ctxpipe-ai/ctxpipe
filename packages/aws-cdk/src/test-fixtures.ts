@@ -1,12 +1,15 @@
 // The fixtures that the tests of this package share. tsconfig.json keeps
 // this file out of the published lib.
 
-import type * as cdk from "aws-cdk-lib"
+import * as cdk from "aws-cdk-lib"
 import type { Template } from "aws-cdk-lib/assertions"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as route53 from "aws-cdk-lib/aws-route53"
 
-import type { CtxPipeCustomDomainProps } from "./types"
+import type {
+  CtxPipeCustomDomainProps,
+  CtxPipeDecisionModelProps,
+} from "./types"
 
 /** The Route 53 zone `example.com`, imported with no lookup. */
 export function testZone(scope: cdk.Stack): route53.IHostedZone {
@@ -19,6 +22,15 @@ export function testZone(scope: cdk.Stack): route53.IHostedZone {
 /** The domain `app.example.com` in the zone of `testZone`. */
 export function testDomain(scope: cdk.Stack): CtxPipeCustomDomainProps {
   return { domainName: "app.example.com", hostedZone: testZone(scope) }
+}
+
+/**
+ * A decision model of the knowledge plane. A `bedrock` install needs one:
+ * Bedrock has no decision model, and synth fails without it.
+ */
+export const TEST_DECISION_MODEL: CtxPipeDecisionModelProps = {
+  provider: "gemini",
+  apiKey: cdk.SecretValue.unsafePlainText("decision-key"),
 }
 
 export const PUBLIC_SUBNETS = ["subnet-pub-a", "subnet-pub-b"]

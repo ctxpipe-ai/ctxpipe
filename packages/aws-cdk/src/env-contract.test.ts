@@ -55,6 +55,7 @@ function taskEnvironments(
               fast: "openai/gpt-6-luna",
               vision: "openai/gpt-6.1-terra",
             },
+            providerAllowlist: ["azure", "typesafe"],
           },
     connectorSecrets: {
       githubAppId: secret("github-app-id"),
