@@ -408,6 +408,40 @@ describe("the broker runs git on explicit repositories only", () => {
     expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("0\n")
   })
 
+  it("runs no filter of a clone that the commondir of the shared clone names", async () => {
+    const ctx = context("repo_shared_commondir", "team/planted.git")
+    await phaseCloneCheckout(ctx, {
+      targetHash: plantedShas[1],
+      fromHash: plantedShas[0],
+    })
+    // A copy of the clone outside it, with a filter in its config, and the
+    // shared clone pointed at it.
+    const shared = ctx.sharedClonePath
+    const copy = join(ctx.clonePath, "common")
+    await cp(shared, copy, { recursive: true })
+    const caseMarkers = await mkdtemp(join(root, "markers-"))
+    await git(
+      [
+        "config",
+        "filter.evil.smudge",
+        `sh -c 'touch "${join(caseMarkers, "smudge")}"; cat'`,
+      ],
+      copy,
+    )
+    await writeFile(join(shared, "commondir"), copy)
+
+    // A new worktree runs with the shared clone as its repository.
+    const second = `${ctx.clonePath}-second`
+    await ensureCheckoutWorktree({
+      sharedPath: shared,
+      checkoutPath: second,
+      sha: plantedShas[0] as string,
+    })
+
+    expect(await readdir(caseMarkers)).toEqual([])
+    expect(await readFile(join(second, "a.txt"), "utf8")).toBe("0\n")
+  })
+
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
     const ctx = context("repo_argv")
     const calls = await gitCalls(async () => {

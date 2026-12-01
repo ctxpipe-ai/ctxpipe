@@ -13,8 +13,9 @@ import { brokerGitEnv } from "../../utils/git.js"
  * merge driver, an include or `core.sshCommand`, so the repository config
  * must not hold one. A clone from before the sandbox, or a broker bug, could
  * leave one; this runs before each operation on the clone. A config that git
- * cannot read fails the operation. The `commondir` file of each worktree
- * folder is written again too, so that a worktree command reads this config.
+ * cannot read fails the operation. A `commondir` file of the clone is
+ * removed, and the one of each worktree folder is written again, so that
+ * each command reads this config.
  */
 export async function resetSharedCloneConfig(
   sharedPath: string,
@@ -86,6 +87,9 @@ export async function resetSharedCloneConfig(
   await rm(join(sharedPath, "objects", "info", "http-alternates"), {
     force: true,
   })
+  // A clone has no `commondir`: git would read the config of the folder
+  // that it names.
+  await rm(join(sharedPath, "commondir"), { force: true })
   // Each worktree folder must be a folder whose `commondir` names this clone:
   // git reads the config, objects and refs of the folder that it names.
   const worktrees = join(sharedPath, "worktrees")
