@@ -127,7 +127,9 @@ def text_query(query, default="AND"):
             pattern = re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]+".join(re.escape(w) for w in words) + r"(?![a-z0-9])")
             patterns.append([pattern])
             return lambda text: bool(pattern.search(text))
-        word = token.lower().rstrip("~0123456789.") if not token.endswith("*") else token.lower()
+        # A fuzzy (`word~2`) or boost (`word^3`) suffix is no part of the word;
+        # a number (`java 21`) is a word.
+        word = re.sub(r"[~^][0-9.]*$", "", token.lower())
         if word.endswith("*"):
             pattern = re.compile(r"(?<![a-z0-9])" + re.escape(word[:-1]) + r"[a-z0-9]*")
         else:

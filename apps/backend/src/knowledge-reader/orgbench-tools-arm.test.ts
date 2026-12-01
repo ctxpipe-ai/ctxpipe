@@ -508,6 +508,20 @@ const python = (code: string, ...args: string[]) =>
     { encoding: "utf8" },
   )
 
+describe("the text search of the store twin", () => {
+  it("keeps a number as a word, and drops a fuzzy or boost suffix", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin
+texts = ["upgrade to java 21", "java 17 only", "the checkpoint timeout"]
+print(json.dumps({query: [store_twin.text_query(query)[0](text) for text in texts] for query in ("java 21", "checkpoint~2 timeout^3")}))`,
+      ),
+    )
+    expect(result["java 21"]).toEqual([true, false, false])
+    expect(result["checkpoint~2 timeout^3"]).toEqual([false, false, true])
+  })
+})
+
 describe("the runner, recorder and analyzer of the arm tools", () => {
   it("mounts only the repositories of the question, adds the source tools, and keys the cache on the twin", () => {
     const result = JSON.parse(
