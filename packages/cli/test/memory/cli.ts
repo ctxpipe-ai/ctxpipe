@@ -70,6 +70,8 @@ export function plannedChanges(
 
 /** One check of `memory doctor --json`. */
 export function doctorCheck(cwd: string, home: string, name: string) {
-  const out = JSON.parse(ctxpipe(cwd, home, ["memory", "doctor", "--json"])) as { checks: Array<{ name: string; status: string; detail: string }> }
+  const out = JSON.parse(
+    ctxpipe(cwd, home, ["memory", "doctor", "--json"]),
+  ) as { checks: Array<{ name: string; status: string; detail: string }> }
   return out.checks.find((check) => check.name === name)
 }

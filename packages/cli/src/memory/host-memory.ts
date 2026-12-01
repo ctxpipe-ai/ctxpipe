@@ -123,11 +123,19 @@ export async function planHostMemory({
         `Turn off ${labels} in this repo, so that .ai/memory is the one agent memory?`,
         true,
       )))
+  if (keep) return { operations: [], summary: [`${labels} kept on`] }
+  const planned = hosts.map((host) => ({
+    host,
+    operation: HOST_MEMORY[host].offOperation(cwd),
+  }))
   return {
-    operations: keep
-      ? []
-      : hosts.flatMap((host) => HOST_MEMORY[host].offOperation(cwd) ?? []),
-    summary: [`${labels} ${keep ? "kept on" : "off in this repo"}`],
+    operations: planned.flatMap(({ operation }) => operation ?? []),
+    // A manual step is not done yet: the plan lists it, and the summary does not claim it.
+    summary: planned.map(({ host, operation }) =>
+      operation?.type === "manual"
+        ? `${HOST_MEMORY[host].label} still on: change it by hand`
+        : `${HOST_MEMORY[host].label} off in this repo`,
+    ),
   }
 }
 
@@ -174,11 +182,8 @@ function codexMemories(
  */
 function codexOffOperation(cwd: string): Operation | null {
   const path = resolve(cwd, ".codex", "config.toml")
-  const config = readToml(path)
-  const memories =
-    config && config !== "unread" ? codexMemories(config) : undefined
-  if (memories === false) return null
-  if (config === "unread" || withCodexMemoriesOff(readText(path)) === null) {
+  if (withCodexMemoriesOff(readText(path)) === null) {
+    if (HOST_MEMORY.codex.committed(cwd) === false) return null
     return {
       type: "manual",
       description: `turn off Codex memories by hand: ${CODEX_STEP}`,

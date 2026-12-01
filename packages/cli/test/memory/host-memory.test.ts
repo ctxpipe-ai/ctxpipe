@@ -125,7 +125,7 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       writeFileSync(configPath, before)
 
       const planned = plannedChanges(cwd, home, "codex")
-      init(cwd, home, "codex")
+      const output = init(cwd, home, "codex")
 
       const step =
         "set `memories = false` under `[features]` in .codex/config.toml"
@@ -136,6 +136,9 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       const after = readFileSync(configPath, "utf8")
       expect(after.startsWith(before.trimEnd())).toBe(true)
       expect(after).not.toContain("memories = false")
+      // The summary does not claim a change that init did not make.
+      expect(output).toContain("Codex memories still on: change it by hand")
+      expect(output).not.toContain("Codex memories off in this repo")
       const check = hostMemoryCheck(cwd, home)
       expect(check?.status).toBe("warn")
       expect(check?.detail).toContain(step)
@@ -144,6 +147,8 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
           ? "could not read .codex/config.toml"
           : `Codex memories are ${doctor} in .codex/config.toml`,
       )
+      // init cannot change this form, so doctor names only the manual step.
+      expect(check?.detail).not.toContain("memory init")
     },
   )
 

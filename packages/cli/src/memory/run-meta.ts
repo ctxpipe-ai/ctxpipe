@@ -81,7 +81,12 @@ type StatusSnapshot = {
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
   /** The hosts of this repository that keep their own memory, and what its committed config sets. */
-  hostMemory: Array<{ host: MemoryHost; setting: CommittedSetting }>
+  hostMemory: Array<{
+    host: MemoryHost
+    setting: CommittedSetting
+    /** True when `memory init` can turn the memory off; else only the manual step can. */
+    initFixes: boolean
+  }>
   mode: "markdown-only"
 }
 
@@ -112,7 +117,11 @@ function collectStatus(baseUrl: string): StatusSnapshot {
           hosts.includes(host) ||
           existsSync(join(cwd, HOST_MEMORY[host].folder)),
       )
-      .map((host) => ({ host, setting: HOST_MEMORY[host].committed(cwd) })),
+      .map((host) => ({
+        host,
+        setting: HOST_MEMORY[host].committed(cwd),
+        initFixes: HOST_MEMORY[host].offOperation(cwd)?.type !== "manual",
+      })),
     mode: "markdown-only",
   }
 }
@@ -207,11 +216,14 @@ function hostMemoryCheck(
       name: "host-memory",
       status: "warn",
       detail: `${notOff
-        .map(({ host, setting }) => {
+        .map(({ host, setting, initFixes }) => {
           const { label, verb, file, step } = HOST_MEMORY[host]
           if (setting === "unread") return `could not read ${file}: ${step}`
           const state = setting === true ? "on" : "not set"
-          return `${label} ${verb} ${state} in ${file}: run \`${runner} memory init\`, or ${step}`
+          const fix = initFixes
+            ? `run \`${runner} memory init\`, or ${step}`
+            : step
+          return `${label} ${verb} ${state} in ${file}: ${fix}`
         })
         .join("; ")}. ${override}`,
     }
