@@ -48,11 +48,14 @@ export async function removeTree(path: string): Promise<void> {
  * The cache and temp variables of an indexer child. The caches, the Cargo
  * home and the home folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`)
  * are in the cache of the repository. Each temp setting is the temp folder of the job: no indexer
- * writes to a shared `/tmp`.
+ * writes to a shared `/tmp`. With `offline`, Go, Cargo and Maven make no
+ * registry attempt: only a run in the checkout sandbox, which has no network
+ * (ADR-079, decision 5), sets it.
  */
 export function indexerCacheEnv(
   cacheDir: string,
   tempDir: string,
+  offline = false,
 ): Record<string, string> {
   return {
     HOME: join(cacheDir, "home"),
@@ -66,10 +69,9 @@ export function indexerCacheEnv(
     // The toolchain stays in the image: RUSTUP_HOME, RUSTC and PATH name it.
     CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
-    // No registry: the indexers run with no network (ADR-079, decision 5).
-    GOPROXY: "off",
-    CARGO_NET_OFFLINE: "true",
-    MAVEN_ARGS: "--offline",
+    ...(offline
+      ? { GOPROXY: "off", CARGO_NET_OFFLINE: "true", MAVEN_ARGS: "--offline" }
+      : {}),
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
     // The JVM reads its home from /etc/passwd, not from HOME: Maven and Gradle

@@ -177,6 +177,11 @@ async function runIndexerProcess(input: {
   /** The argv, or a function that makes it in the temp folder of the job. */
   argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
+  /**
+   * No registry: Go, Cargo and Maven stay off the network. Only a run in the
+   * checkout sandbox sets it, which has no network (ADR-079, decision 5).
+   */
+  offline?: boolean
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
   /** Stop the process as a memory-fit failure above this RSS. */
@@ -267,7 +272,7 @@ async function runIndexerSubprocess(
         cwd: input.checkoutPath,
         env: {
           ...withIndexerGoLimits(input.env),
-          ...indexerCacheEnv(input.cacheDir, input.tempDir),
+          ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
             : {}),
@@ -400,6 +405,7 @@ export async function runScipIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
@@ -530,6 +536,7 @@ async function runPythonIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<void> {
   await mkdir(dirname(input.shardPath), { recursive: true })
   await rm(input.shardPath, { force: true })
@@ -548,6 +555,7 @@ async function runPythonIndexer(input: {
       repoId: input.repoId,
       checkoutPath: input.checkoutPath,
       env: input.env,
+      offline: input.offline,
       // pyrefly has no heap flag: the RSS watch keeps it inside its share.
       rssLimitMb: indexerProcessMemoryMb(),
       argv: async (runDir) =>
@@ -656,6 +664,7 @@ async function runTypeScriptIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
@@ -771,6 +780,7 @@ async function indexTypeScriptProject(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
   configPath: string
   svelte: boolean
 }): Promise<ProjectOutcome> {
@@ -807,6 +817,7 @@ async function indexTypeScriptProject(input: {
           repoId: input.repoId,
           checkoutPath: input.checkoutPath,
           env: input.env,
+          offline: input.offline,
           heapMb,
           rssLimitMb,
           argv: [...argv, "--output", shard, input.configPath],
@@ -975,6 +986,7 @@ async function runRustIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
@@ -1039,6 +1051,7 @@ async function runJavaIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -1090,6 +1103,7 @@ async function runDotnetIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findDotnetRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -1132,6 +1146,7 @@ async function runDartIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
   for (const root of unreadable) {
@@ -1190,6 +1205,7 @@ async function runGoIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
@@ -1252,6 +1268,7 @@ async function runRootIndexer(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
@@ -1374,6 +1391,7 @@ async function indexRoot(
             repoId: input.repoId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
+            offline: input.offline,
             rssLimitMb: input.rssLimitMb,
             argv,
           })
