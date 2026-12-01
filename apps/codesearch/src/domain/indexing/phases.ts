@@ -24,7 +24,11 @@ import {
 } from "../../db/client.js"
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { type GitRemote, repositoryGitRemote } from "../../utils/git.js"
+import {
+  type GitRemote,
+  gitEnvWithoutHooks,
+  repositoryGitRemote,
+} from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
 import {
   assertScipIndex,
@@ -159,7 +163,7 @@ async function runCommand(
       : cmd,
     {
       cwd: options?.cwd,
-      env: options?.env,
+      env: cmd[0] === "git" ? gitEnvWithoutHooks(options?.env) : options?.env,
       stdout: "pipe",
       stderr: "pipe",
       // With a time limit, git and its helpers get their own process group,
@@ -237,7 +241,7 @@ async function runCommandOutput(
 ): Promise<string> {
   const subprocess = Bun.spawn(cmd, {
     cwd: options?.cwd,
-    env: options?.env,
+    env: gitEnvWithoutHooks(options?.env),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -365,6 +369,7 @@ async function ensureMergeBaseAvailable(
   for (let i = 0; i < maxIterations; i++) {
     const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
       cwd: clonePath,
+      env: gitEnvWithoutHooks(),
       stdout: "pipe",
       stderr: "pipe",
     })
@@ -566,6 +571,7 @@ async function uploadShards(
 async function readGitHead(clonePath: string): Promise<string | null> {
   const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
     cwd: clonePath,
+    env: gitEnvWithoutHooks(),
     stdout: "pipe",
     stderr: "pipe",
   })
