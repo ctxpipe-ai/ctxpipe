@@ -100,6 +100,12 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     ],
   ])("changes nothing for %s, and names the manual step", (_form, before) => {
     const { cwd, home } = freshRepo("toml-manual")
+    // Codex reads the project config only in a project that the user trusts.
+    mkdirSync(join(home, ".codex"), { recursive: true })
+    writeFileSync(
+      join(home, ".codex", "config.toml"),
+      `[projects.${JSON.stringify(realpathSync(cwd))}]\ntrust_level = "trusted"\n`,
+    )
     mkdirSync(join(cwd, ".codex"), { recursive: true })
     const configPath = join(cwd, ".codex", "config.toml")
     writeFileSync(configPath, before)

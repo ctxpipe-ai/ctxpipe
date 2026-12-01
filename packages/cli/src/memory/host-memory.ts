@@ -261,10 +261,10 @@ function codexMemoryState(
   )
   if (project === "unread") return { unread: true, fix: CODEX_STEP }
   const fix = `run \`${runner} memory init\`, or ${CODEX_STEP}`
-  // The repository turns them on for each user who trusts it.
-  if (project === true) return { unread: false, fix }
   const trusted = userText !== null && codexTrusts(userText, repoRoot)
-  if (trusted && project === false) return null
+  if (trusted && project !== undefined) {
+    return project ? { unread: false, fix } : null
+  }
   const user = codexMemoriesSetting(userText)
   if (user === "unread") {
     return {
