@@ -3,6 +3,7 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type {
   CtxPipeConnectorSecretsProps,
   CtxPipeDecisionModelProps,
@@ -18,10 +19,7 @@ function synthCtxPipe(
   })
   new CtxPipe(stack, "CtxPipe", {
     size: "small",
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },

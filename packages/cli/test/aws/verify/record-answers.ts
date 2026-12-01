@@ -5,10 +5,10 @@
  * answer of each AWS service that verify calls (not the SSO portal or the
  * SSO token service, whose answers hold credentials). It writes the answers
  * in their wire format, with these values replaced: each account id, each
- * access key id, each IPv4 address, the role and the session name or the
- * user of the caller (the sign-in of a person), each hosted zone id, the
- * domain of the stack, its zone and its first label, the admin address and
- * the stack name. It stops when a request or an answer holds a secret value
+ * access key id, each page token, each IPv4 address, the role and the
+ * session name or the user of the caller (the sign-in of a person), each
+ * hosted zone id, the domain of the stack, its zone and its first label, the
+ * admin address and the stack name. It stops when a request or an answer holds a secret value
  * or credentials. It makes read calls only (those of verify).
  *
  * Usage (from the repository root, with a valid AWS session):
@@ -51,16 +51,19 @@ async function main(): Promise<void> {
     stackName: "Ctxpipe",
   }
 
-  // Each distinct IPv4 address gets its own fake address, in order.
-  const addresses = new Map<string, string>()
-  const fakeAddress = (ip: string) => {
-    let fake = addresses.get(ip)
-    if (!fake) {
-      fake = `10.0.${addresses.size + 1}.${(addresses.size + 1) * 10}`
-      addresses.set(ip, fake)
+  // Each distinct value gets the next numbered fake, the same each time.
+  const numberedFakes = (fake: (n: number) => string) => {
+    const fakes = new Map<string, string>()
+    return (value: string) => {
+      if (!fakes.has(value)) fakes.set(value, fake(fakes.size + 1))
+      return fakes.get(value) ?? ""
     }
-    return fake
   }
+  // Each distinct IPv4 address gets its own fake address, in order.
+  const fakeAddress = numberedFakes((n) => `10.0.${n}.${n * 10}`)
+  // A page token is long random text; the secret scan reads it as a secret.
+  // The request of the next page sends the same token URL-encoded.
+  const fakePageToken = numberedFakes((n) => `recorded-page-token-${n}`)
   const [label = "", ...zone] = domain.split(".")
   // A stack name holds only letters, digits and hyphens (CloudFormation).
   const stackPrefix = new RegExp(
@@ -79,7 +82,21 @@ async function main(): Promise<void> {
       )
       .replaceAll(/:user\/[^<"\s]+/g, ":user/person")
       // An access key id also holds the account id.
-      .replaceAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "AKIAIOSFODNN7EXAMPLE")
+      .replaceAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "recorded-access-key-id")
+      .replaceAll(
+        /<NextToken>([^<]+)<\/NextToken>/g,
+        (_, token: string) => `<NextToken>${fakePageToken(token)}</NextToken>`,
+      )
+      .replaceAll(
+        /\bNextToken=([^&\s]+)/g,
+        (_, token: string) =>
+          `NextToken=${fakePageToken(decodeURIComponent(token))}`,
+      )
+      .replaceAll(
+        /"([nN]extToken)"(\s*):(\s*)"([^"]+)"/g,
+        (_, key: string, a: string, b: string, token: string) =>
+          `"${key}"${a}:${b}"${fakePageToken(token)}"`,
+      )
       // A Route 53 hosted zone id.
       .replaceAll(/\bZ[0-9A-Z]{12,31}\b/g, "Z0FAKEZONE")
       .replaceAll(
