@@ -1,5 +1,4 @@
 import {
-  IconAlertCircle,
   IconArrowBackUp,
   IconArrowForwardUp,
   IconDeviceFloppy,
@@ -13,14 +12,15 @@ import {
 } from "@tanstack/react-query"
 import { useParams } from "@tanstack/react-router"
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
-import { Heading } from "react-aria-components"
 
+import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
 import { SkeletonSuspense, useSkeletonHold } from "@/components/ui/Skeleton"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { ApiError } from "@/lib/api-result"
 import { cn } from "@/lib/utils"
 
@@ -975,27 +975,26 @@ function WorkspaceFilesPaneContent(props: {
         <Dialog>
           {({ close }) => (
             <form
-              className="p-6"
+              className="flex flex-col gap-group"
               onSubmit={(event) => {
                 event.preventDefault()
                 submitCreate()
                 close()
               }}
             >
-              <Heading
-                slot="title"
-                className="my-0 text-lg font-semibold text-zinc-100"
-              >
-                {createDialog?.kind === "folder" ? "New folder" : "New file"}
-              </Heading>
+              <TitleBlock
+                size="dialog"
+                title={
+                  createDialog?.kind === "folder" ? "New folder" : "New file"
+                }
+              />
               <TextField
                 autoFocus
                 label="Name"
                 value={createName}
                 onChange={setCreateName}
-                className="mt-4"
               />
-              <div className="mt-6 flex justify-end gap-2">
+              <div className="flex justify-end gap-2">
                 <Button variant="quiet" onPress={close}>
                   Cancel
                 </Button>
@@ -1019,47 +1018,22 @@ function WorkspaceFilesPaneContent(props: {
           if (!open) setDeleteItem(null)
         }}
       >
-        <Dialog role="alertdialog">
-          {({ close }) => (
-            <div className="p-6">
-              <Heading
-                slot="title"
-                className="my-0 text-lg font-semibold text-zinc-100"
-              >
-                Delete {deleteItem?.kind === "directory" ? "folder" : "file"}?
-              </Heading>
-              <div className="absolute right-6 top-6 size-6 text-destructive">
-                <IconAlertCircle aria-hidden className="size-6 stroke-2" />
-              </div>
-              <p className="mt-3 text-sm text-zinc-400">
-                This removes{" "}
-                <code className="font-mono text-xs text-zinc-200">
-                  {deleteItem?.path}
-                </code>{" "}
-                from the conversation sandbox. Sync publishes it.
-              </p>
-              <div className="mt-6 flex justify-end gap-2">
-                <Button variant="quiet" onPress={close}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="outline"
-                  onPress={() => {
-                    if (deleteItem) {
-                      void enqueueWrite({
-                        op: "delete",
-                        path: deleteItem.path,
-                      })
-                    }
-                    close()
-                  }}
-                >
-                  Delete
-                </Button>
-              </div>
-            </div>
-          )}
-        </Dialog>
+        <AlertDialog
+          variant="destructive"
+          title={`Delete ${deleteItem?.kind === "directory" ? "folder" : "file"}?`}
+          actionLabel="Delete"
+          onAction={() => {
+            if (deleteItem) {
+              void enqueueWrite({ op: "delete", path: deleteItem.path })
+            }
+          }}
+        >
+          This removes{" "}
+          <code className="font-mono text-xs text-zinc-200">
+            {deleteItem?.path}
+          </code>{" "}
+          from the conversation sandbox. Sync publishes it.
+        </AlertDialog>
       </Modal>
     </div>
   )

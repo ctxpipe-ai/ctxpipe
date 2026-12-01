@@ -1,10 +1,14 @@
 import { expect, fn, userEvent, waitFor, within } from "storybook/test"
 
+import {
+  expectSkeletonMatchesLoaded,
+  SkeletonMatchFrame,
+} from "@/components/ui/skeletonMatchStory"
 import { signedInHandlers } from "@/mocks/handlers"
 
 import type { StoryRouteParams } from "../../../.storybook/decorators/with-story-route"
 import preview from "../../../.storybook/preview"
-import { OAuthConsent } from "./OAuthConsent"
+import { OAuthConsent, OAuthConsentSkeleton } from "./OAuthConsent"
 
 const organizations = [
   { id: "org_north", name: "North Labs", slug: "north-labs" },
@@ -173,5 +177,52 @@ export const ConsentOrgsUnavailable = meta.story({
     await waitFor(() =>
       expect(canvas.getByRole("button", { name: "Allow" })).toBeDisabled(),
     )
+  },
+})
+
+/**
+ * OAuth consent screen while the session and the organizations load: the
+ * skeleton above the loaded screen, so the play can compare the two boxes.
+ */
+export const ConsentSkeletonMatchesLoaded = meta.story({
+  parameters: {
+    intent:
+      "Catches a consent loading panel that jumps when the screen loads: the skeleton has the box of the loaded screen. Not for the consent choices.",
+  },
+  render: (args) => (
+    <SkeletonMatchFrame
+      skeleton={
+        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+      }
+      loaded={<OAuthConsent {...args} />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await expectSkeletonMatchesLoaded(canvasElement)
+  },
+})
+
+/**
+ * OAuth consent screen on a phone while the session and the organizations
+ * load: the texts wrap to more lines, and the skeleton keeps the box.
+ */
+export const ConsentSkeletonMatchesLoadedNarrow = meta.story({
+  parameters: {
+    intent:
+      "Catches a consent loading panel that jumps on a phone, where the texts wrap to more lines. Not for the consent choices.",
+  },
+  render: (args) => (
+    <SkeletonMatchFrame
+      className="max-w-sm"
+      skeleton={
+        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+      }
+      loaded={<OAuthConsent {...args} />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await expectSkeletonMatchesLoaded(canvasElement)
   },
 })

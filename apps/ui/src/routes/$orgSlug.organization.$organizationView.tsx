@@ -3,6 +3,7 @@ import { createFileRoute, Navigate } from "@tanstack/react-router"
 import type { ReactNode } from "react"
 
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { organizationApiKeyLocalization } from "@/features/organization/apiKeyCopy"
 import { OrganizationApiKeysCard } from "@/features/organization/OrganizationApiKeysCard"
 import { OrganizationSettingsNav } from "@/features/organization/OrganizationSettingsNav"
@@ -60,9 +61,11 @@ export function OrganizationSettingsShell(props: {
 }) {
   return (
     <main className="mx-auto max-w-4xl px-2 py-2 text-zinc-100 sm:px-6 sm:py-10">
-      <h1 className="mb-6 text-xl font-medium text-foreground sm:mb-8">
-        Organization settings
-      </h1>
+      <TitleBlock
+        size="page"
+        title="Organization settings"
+        className="mb-group"
+      />
       {/* Our nav lists every view, so Settings and Members also link to API Keys. */}
       <div className="flex w-full grow flex-col gap-4 md:flex-row md:gap-12">
         <OrganizationSettingsNav

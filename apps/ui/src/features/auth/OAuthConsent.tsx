@@ -3,8 +3,12 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { InlineAlert } from "@/components/ui/InlineAlert"
+import { SkeletonButton } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+} from "@/features/auth/OrganizationPicker"
 
 import { AuthPanel } from "./AuthPanel"
 
@@ -58,17 +62,13 @@ export function OAuthConsent({
 }) {
   const [allowWrite, setAllowWrite] = useState(false)
   const [organizationIds, setOrganizationIds] = useState(defaultOrganizationIds)
-  const fixedScopes = scopes.filter((scope) => scope !== WRITE_SCOPE)
-  const requestsWrite = scopes.includes(WRITE_SCOPE)
-  const allowedScopes = allowWrite ? scopes : fixedScopes
+  const allowedScopes = allowWrite
+    ? scopes
+    : scopes.filter((scope) => scope !== WRITE_SCOPE)
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel>
-        <TitleBlock
-          size="page"
-          title="Authorize client"
-          description="The client below asks for access to ctxpipe data. It can reach only the organizations you select. You can change them later in Connected apps."
-        />
+        <ConsentTitle />
 
         {organizations.length > 0 ? (
           <OrganizationPicker
@@ -83,39 +83,12 @@ export function OAuthConsent({
           </InlineAlert>
         )}
 
-        <div className="space-y-2 text-sm">
-          <p>
-            <span className="text-muted-foreground">Client ID:</span>{" "}
-            <span className="font-mono">{clientId ?? "unknown"}</span>
-          </p>
-          <div className="space-y-1">
-            <p className="text-muted-foreground">Requested access:</p>
-            {fixedScopes.length > 0 ? (
-              <ul className="list-disc pl-5 text-foreground">
-                {fixedScopes.map((scope) => (
-                  <li key={scope}>
-                    {SCOPE_TEXT[scope] ?? (
-                      <span className="font-mono text-xs">{scope}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : requestsWrite ? null : (
-              <p>No access requested.</p>
-            )}
-            {requestsWrite ? (
-              // The write choice is apart from the list of fixed scopes.
-              <Checkbox
-                isSelected={allowWrite}
-                onChange={setAllowWrite}
-                className="mt-related"
-              >
-                Also allow changes: propose and record knowledge in the selected
-                organizations. Leave this off for read-only access.
-              </Checkbox>
-            ) : null}
-          </div>
-        </div>
+        <RequestedAccess
+          clientId={clientId}
+          scopes={scopes}
+          allowWrite={allowWrite}
+          onAllowWriteChange={setAllowWrite}
+        />
 
         {error ? (
           <InlineAlert variant="error" title="Could not continue">
@@ -145,6 +118,94 @@ export function OAuthConsent({
           >
             Allow
           </Button>
+        </div>
+      </AuthPanel>
+    </main>
+  )
+}
+
+function ConsentTitle() {
+  return (
+    <TitleBlock
+      size="page"
+      title="Authorize client"
+      description="The client below asks for access to ctxpipe data. It can reach only the organizations you select. You can change them later in Connected apps."
+    />
+  )
+}
+
+/** The client and the scopes it asks for, with the write choice. */
+function RequestedAccess(props: {
+  clientId: string | null
+  scopes: string[]
+  allowWrite: boolean
+  onAllowWriteChange: (allowWrite: boolean) => void
+  isDisabled?: boolean
+}) {
+  const fixedScopes = props.scopes.filter((scope) => scope !== WRITE_SCOPE)
+  const requestsWrite = props.scopes.includes(WRITE_SCOPE)
+  return (
+    <div className="space-y-related">
+      <p className="type-body">
+        <span className="text-muted-foreground">Client ID:</span>{" "}
+        <span className="font-mono">{props.clientId ?? "unknown"}</span>
+      </p>
+      <div className="flex flex-col gap-pair">
+        <p className="type-body text-muted-foreground">Requested access:</p>
+        {fixedScopes.length > 0 ? (
+          <ul className="flex list-disc flex-col gap-pair pl-5 text-foreground">
+            {fixedScopes.map((scope) => (
+              <li key={scope} className="type-body">
+                {SCOPE_TEXT[scope] ?? (
+                  <span className="font-mono text-xs">{scope}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : requestsWrite ? null : (
+          <p className="type-body">No access requested.</p>
+        )}
+        {requestsWrite ? (
+          // The write choice is apart from the list of fixed scopes.
+          <Checkbox
+            isSelected={props.allowWrite}
+            onChange={props.onAllowWriteChange}
+            isDisabled={props.isDisabled}
+            className="mt-related"
+          >
+            Also allow changes: propose and record knowledge in the selected
+            organizations. Leave this off for read-only access.
+          </Checkbox>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * The consent page while the session and the organizations load. The title
+ * and the request come from the URL, so they show as text, and they wrap as
+ * on the loaded page. The organizations and the actions are bones.
+ */
+export function OAuthConsentSkeleton(props: {
+  clientId: string | null
+  scopes: string[]
+}) {
+  return (
+    <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
+      <AuthPanel aria-label="Loading authorization">
+        <ConsentTitle />
+        <OrganizationPickerSkeleton />
+        <RequestedAccess
+          clientId={props.clientId}
+          scopes={props.scopes}
+          allowWrite={false}
+          onAllowWriteChange={() => undefined}
+          isDisabled
+        />
+        <div aria-hidden className="flex justify-end gap-3">
+          <SkeletonButton label="Deny" />
+          <SkeletonButton label="Allow" />
         </div>
       </AuthPanel>
     </main>

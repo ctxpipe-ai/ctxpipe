@@ -10,7 +10,7 @@ import { Link as TextLink } from "@/components/ui/Link"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
 import {
   Skeleton,
-  SkeletonText,
+  SkeletonCapLine,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { workspaceUpgradesHref } from "@/features/workspace-upgrades/format-gate"
@@ -66,18 +66,17 @@ export function ChooseWorkspacesStep(props: {
     value.scopeMode === "per_workspace" && selected.length > 1
 
   return (
-    <div className="flex flex-col gap-5">
+    <div className="flex flex-col gap-group">
       {loading ? (
-        <div className="flex flex-col gap-2" aria-busy>
+        // The box of the loaded group: the trimmed label, then option rows
+        // as high as their box, with the pair space between them.
+        <div className="flex flex-col gap-pair" aria-busy>
           <span className="sr-only">Loading Workspaces</span>
-          <SkeletonText className="text-sm" boneClassName="h-3.5 w-24" />
+          <SkeletonCapLine className="type-label" boneClassName="w-24" />
           {[0, 1, 2].map((row) => (
-            <div key={row} className="flex h-5 items-center gap-2">
+            <div key={row} className="flex h-4.5 items-center gap-2">
               <Skeleton className="size-4.5 shrink-0" />
-              <SkeletonText
-                className="min-w-0 flex-1 text-sm"
-                boneClassName="h-3.5 w-40"
-              />
+              <Skeleton className="h-3.5 w-40" />
             </div>
           ))}
         </div>
@@ -86,8 +85,8 @@ export function ChooseWorkspacesStep(props: {
           Could not load the Workspaces.
         </InlineAlert>
       ) : workspaces.length === 0 ? (
-        <div className="flex flex-col items-start gap-3">
-          <p className="text-sm text-muted-foreground">
+        <div className="flex flex-col items-start gap-related">
+          <p className="type-body text-muted-foreground">
             There are no Workspaces yet. Create a Workspace, then select Add to
             a Workspace on the connector card.
           </p>
@@ -152,7 +151,7 @@ export function ChooseWorkspacesStep(props: {
                   <Checkbox value={workspace.slug} isDisabled>
                     {workspace.displayName}
                   </Checkbox>
-                  <span className="text-xs text-muted-foreground">
+                  <span className="type-meta text-muted-foreground">
                     Needs the format upgrade first.{" "}
                     <TextLink
                       href={workspaceUpgradesHref(orgSlug, workspace.slug)}
@@ -218,7 +217,9 @@ export function ChooseWorkspacesStep(props: {
         />
       )}
 
-      <p className="text-sm text-muted-foreground">{CHOOSE_WORKSPACES_HINT}</p>
+      <p className="type-body text-muted-foreground">
+        {CHOOSE_WORKSPACES_HINT}
+      </p>
     </div>
   )
 }

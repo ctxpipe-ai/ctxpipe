@@ -1,8 +1,11 @@
 import { createFileRoute, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 
-import { AuthPanel } from "@/features/auth/AuthPanel"
-import { OAuthConsent } from "@/features/auth/OAuthConsent"
+import { useSkeletonHold } from "@/components/ui/Skeleton"
+import {
+  OAuthConsent,
+  OAuthConsentSkeleton,
+} from "@/features/auth/OAuthConsent"
 import { authClient, useListOrganizations, useSession } from "@/lib/auth-client"
 import { getOAuthRedirectUri } from "@/lib/auth-continuation"
 
@@ -28,6 +31,7 @@ export function ConsentPage() {
   const { data: sessionData, isPending: sessionPending } = useSession()
   const { data: organizations, isPending: organizationsPending } =
     useListOrganizations()
+  const showSkeleton = useSkeletonHold(sessionPending || organizationsPending)
 
   // Better Auth signs the browser query string. Storybook uses a memory router.
   const routerSearch = useLocation({ select: (location) => location.searchStr })
@@ -86,19 +90,8 @@ export function ConsentPage() {
     setIsSubmitting(null)
   }
 
-  if (sessionPending || organizationsPending) {
-    return (
-      <main className="mx-auto max-w-xl px-6 py-16">
-        <AuthPanel aria-label="Loading authorization">
-          <div className="h-4 w-32 animate-pulse bg-muted" />
-          <div className="h-8 w-64 animate-pulse bg-muted" />
-          <div className="space-y-2">
-            <div className="h-16 animate-pulse bg-muted" />
-            <div className="h-16 animate-pulse bg-muted" />
-          </div>
-        </AuthPanel>
-      </main>
-    )
+  if (showSkeleton) {
+    return <OAuthConsentSkeleton clientId={clientId} scopes={scopes} />
   }
 
   return (

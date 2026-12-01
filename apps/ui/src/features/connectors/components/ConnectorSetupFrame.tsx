@@ -32,7 +32,7 @@ export function ConnectorSetupFrame(props: {
           className="min-w-0"
         />
       </header>
-      <div className="flex min-h-0 flex-col gap-6 overflow-y-auto p-6">
+      <div className="flex min-h-0 flex-col gap-group overflow-y-auto p-6">
         {props.children}
       </div>
       <footer className="flex shrink-0 justify-end border-t border-white/[0.06] p-6">

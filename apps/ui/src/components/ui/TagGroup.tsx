@@ -90,7 +90,7 @@ export function TagGroup<T extends object>({
       {...props}
       className={twMerge("flex flex-col gap-pair font-sans", props.className)}
     >
-      <Label>{label}</Label>
+      {label && <Label>{label}</Label>}
       <ColorContext.Provider value={props.color || "gray"}>
         <TagList
           items={items}

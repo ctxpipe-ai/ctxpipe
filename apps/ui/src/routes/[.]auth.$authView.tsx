@@ -4,7 +4,11 @@ import { createFileRoute } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { AuthLogoBadge } from "@/components/Logo/Logo"
+import {
+  AuthLogoBadge,
+  AuthLogoCard,
+  authLogoCardPaddingTop,
+} from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -50,7 +54,7 @@ function AuthStatusMessage({ message }: { message: string }) {
   return (
     <div className="flex min-h-[12rem] flex-col items-center justify-center gap-3 text-center">
       <Spinner className="h-5 w-5 text-zinc-400" />
-      <p className="text-sm text-zinc-400">{message}</p>
+      <p className="type-body text-zinc-400">{message}</p>
     </div>
   )
 }
@@ -217,7 +221,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   }
   if (verifyEmailFor) {
     return (
-      <p className="text-sm text-zinc-300">
+      <p className="type-body text-zinc-300">
         We sent an email to{" "}
         <span className="font-medium text-zinc-100">{verifyEmailFor}</span>.
         Open it to finish joining
@@ -245,7 +249,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
 
   if (!invitationId) {
     return (
-      <p className="text-sm text-red-400">
+      <p className="type-body text-red-400">
         Missing invitation ID. Please use the invitation link from your email.
       </p>
     )
@@ -279,16 +283,16 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
   }
 
   return (
-    <form onSubmit={submit} className="grid gap-4">
-      <p className="text-sm text-zinc-400">
+    <form onSubmit={submit} className="grid gap-related">
+      <p className="type-body text-zinc-400">
         Create your ctxpipe account to join{" "}
         <span className="font-medium text-zinc-200">
           {invitationEmailQuery.data.organizationName}
         </span>
         .
       </p>
-      <label className="grid gap-1 text-sm">
-        <span className="text-zinc-300">Organization</span>
+      <label className="grid gap-pair text-sm">
+        <span className="type-label text-zinc-300">Organization</span>
         <input
           type="text"
           value={invitationEmailQuery.data.organizationName}
@@ -296,8 +300,8 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           className="h-10 w-full rounded-md border border-border bg-zinc-900 px-3 text-zinc-400"
         />
       </label>
-      <label className="grid gap-1 text-sm">
-        <span className="text-zinc-300">Email</span>
+      <label className="grid gap-pair text-sm">
+        <span className="type-label text-zinc-300">Email</span>
         <input
           type="email"
           value={invitationEmailQuery.data.email}
@@ -305,8 +309,8 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           className="h-10 w-full rounded-md border border-border bg-zinc-900 px-3 text-zinc-400"
         />
       </label>
-      <label className="grid gap-1 text-sm">
-        <span className="text-zinc-300">Name</span>
+      <label className="grid gap-pair text-sm">
+        <span className="type-label text-zinc-300">Name</span>
         <input
           type="text"
           value={name}
@@ -314,8 +318,8 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           className="h-10 w-full rounded-md border border-border bg-zinc-950 px-3 text-zinc-100"
         />
       </label>
-      <label className="grid gap-1 text-sm">
-        <span className="text-zinc-300">Password</span>
+      <label className="grid gap-pair text-sm">
+        <span className="type-label text-zinc-300">Password</span>
         <input
           type="password"
           value={password}
@@ -323,8 +327,8 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           className="h-10 w-full rounded-md border border-border bg-zinc-950 px-3 text-zinc-100"
         />
       </label>
-      <label className="grid gap-1 text-sm">
-        <span className="text-zinc-300">Confirm password</span>
+      <label className="grid gap-pair text-sm">
+        <span className="type-label text-zinc-300">Confirm password</span>
         <input
           type="password"
           value={confirmPassword}
@@ -332,7 +336,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           className="h-10 w-full rounded-md border border-border bg-zinc-950 px-3 text-zinc-100"
         />
       </label>
-      {error ? <p className="text-sm text-red-400">{error}</p> : null}
+      {error ? <p className="type-body text-red-400">{error}</p> : null}
       <Button
         type="submit"
         className="w-full rounded-md bg-zinc-100 text-zinc-950 hover:bg-zinc-200"
@@ -342,7 +346,7 @@ export function InviteAcceptSignUp(props: InviteAcceptSignUpProps = {}) {
           ? "Creating account…"
           : "Create account"}
       </Button>
-      <p className="text-center text-sm text-zinc-400">
+      <p className="text-center type-body text-zinc-400">
         Already have an account?{" "}
         <a
           href={inviteSignInHref(invitationId, invitationEmailQuery.data.email)}
@@ -359,26 +363,23 @@ function EmailVerificationSent() {
   return (
     <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
       <div className="mx-auto max-w-md px-6 py-16">
-        <div className="relative mx-auto max-w-sm">
-          <AuthLogoBadge />
-          <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6 text-center">
-            <h2 className="text-lg font-medium text-teal-400">
-              Email verification sent
-            </h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Check your email inbox and click the verification link to
-              continue. It works for one hour; if it has expired or never
-              arrived, sign in and we will send a new one.
-            </p>
-            <a
-              // Same redirectTo as the sign-up, so a new link returns there too.
-              href={`/.auth/sign-in${window.location.search}`}
-              className="mt-4 inline-block text-sm text-teal-400 hover:text-teal-300 hover:underline"
-            >
-              Back to sign in
-            </a>
-          </div>
-        </div>
+        <AuthLogoCard className="text-center">
+          <h2 className="type-heading text-teal-400">
+            Email verification sent
+          </h2>
+          <p className="mt-pair type-body text-muted-foreground">
+            Check your email inbox and click the verification link to continue.
+            It works for one hour; if it has expired or never arrived, sign in
+            and we will send a new one.
+          </p>
+          <a
+            // Same redirectTo as the sign-up, so a new link returns there too.
+            href={`/.auth/sign-in${window.location.search}`}
+            className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
+          >
+            Back to sign in
+          </a>
+        </AuthLogoCard>
       </div>
     </main>
   )
@@ -475,15 +476,12 @@ function AuthViewRoute() {
     return (
       <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
         <div className="mx-auto max-w-md px-6 py-16">
-          <div className="relative mx-auto max-w-sm">
-            <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6">
-              <h2 className="mb-3 text-lg font-medium text-zinc-100">
-                Accept invitation
-              </h2>
-              <InviteAcceptSignUp />
-            </div>
-          </div>
+          <AuthLogoCard>
+            <h2 className="mb-related type-heading text-zinc-100">
+              Accept invitation
+            </h2>
+            <InviteAcceptSignUp />
+          </AuthLogoCard>
         </div>
       </main>
     )
@@ -492,19 +490,16 @@ function AuthViewRoute() {
     return (
       <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
         <div className="mx-auto max-w-md px-6 py-16">
-          <div className="relative mx-auto max-w-sm">
-            <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6">
-              <h2 className="mb-3 text-lg font-medium text-zinc-100">
-                Join organization
-              </h2>
-              <InviteAcceptSignUp
-                invitationId={inviteFromRedirect.invitationId}
-                invitationEmail={inviteFromRedirect.inviteEmail}
-                redirectTo="/onboarding"
-              />
-            </div>
-          </div>
+          <AuthLogoCard>
+            <h2 className="mb-related type-heading text-zinc-100">
+              Join organization
+            </h2>
+            <InviteAcceptSignUp
+              invitationId={inviteFromRedirect.invitationId}
+              invitationEmail={inviteFromRedirect.inviteEmail}
+              redirectTo="/onboarding"
+            />
+          </AuthLogoCard>
         </div>
       </main>
     )
@@ -523,7 +518,7 @@ function AuthViewRoute() {
               redirectTo={continuation?.redirectTo ?? "/onboarding"}
               // The verification link sent at sign-up returns here too.
               callbackURL={continuation?.redirectTo}
-              className={showBranding ? "pt-24" : undefined}
+              className={showBranding ? authLogoCardPaddingTop : undefined}
               classNames={betterAuthAuthViewClassNames}
               localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
             />

@@ -1,4 +1,6 @@
-import { expect, within } from "storybook/test"
+import { within } from "storybook/test"
+
+import { expectTokenGap } from "@/lib/token-gap"
 
 import preview from "../../../.storybook/preview"
 import { DescriptionList } from "./DescriptionList"
@@ -25,13 +27,10 @@ export const ConnectionAccount = meta.story({
   play: async ({ canvasElement }) => {
     await document.fonts.ready
     const canvas = within(canvasElement)
-    const label = canvas.getByText("Account")
-    const value = canvas.getByText("Acme Engineering")
-    const gap =
-      value.getBoundingClientRect().top - label.getBoundingClientRect().bottom
-    const item = value.parentElement
-    if (!item) throw new Error("The value has no item.")
-    const pair = Number.parseFloat(getComputedStyle(item).rowGap)
-    expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
+    expectTokenGap(
+      canvas.getByText("Account"),
+      canvas.getByText("Acme Engineering"),
+      "pair",
+    )
   },
 })

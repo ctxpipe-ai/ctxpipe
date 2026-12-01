@@ -60,11 +60,9 @@ export function WorkspaceFilesPaneSkeleton() {
             <SkeletonRow className="h-6" />
           </div>
         </div>
-        <SkeletonReveal className="flex flex-col items-center justify-center gap-2 p-6 text-center">
-          <p className="text-sm font-medium text-foreground">
-            Loading your files
-          </p>
-          <p className="text-sm text-muted-foreground">
+        <SkeletonReveal className="flex flex-col items-center justify-center gap-pair p-6 text-center">
+          <p className="type-label text-foreground">Loading your files</p>
+          <p className="type-body text-muted-foreground">
             The file tree arrives first, then the file you open.
           </p>
         </SkeletonReveal>

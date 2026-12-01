@@ -5,7 +5,9 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useCallback, useEffect, useRef, useState } from "react"
 import { toast } from "sonner"
 
+import { Dialog } from "@/components/ui/Dialog"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { GithubSelfHostedCredentialsStep } from "@/features/connectors/components/github-setup/steps/GithubSelfHostedCredentialsStep"
 import {
   createGithubDraftPlaceholder,
@@ -225,53 +227,60 @@ export function GithubSelfHostedWizardModal({
       isDismissable
       className="max-w-[min(92vw,640px)]"
     >
-      <div className="p-6">
-        <h2 className="text-lg font-medium tracking-tight text-foreground">
-          Connect your GitHub App
-        </h2>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Follow the numbered steps on GitHub to register the app. The{" "}
-          <strong className="font-medium text-foreground">Payload URL</strong>{" "}
-          for your webhook is reserved below; copy the generated{" "}
-          <strong className="font-medium text-foreground">
-            webhook secret
-          </strong>{" "}
-          into GitHub. Then enter{" "}
-          <strong className="font-medium text-foreground">App ID</strong>,{" "}
-          <strong className="font-medium text-foreground">slug</strong>, and{" "}
-          <strong className="font-medium text-foreground">private key</strong>{" "}
-          here.{" "}
-          <strong className="font-medium text-foreground">Install App</strong>{" "}
-          stores your credentials and opens GitHub so you can install the app.
-        </p>
-
-        <div className="mt-6">
-          <GithubSelfHostedCredentialsStep
-            githubAppId={githubAppId}
-            setGithubAppId={setGithubAppId}
-            appSlug={appSlug}
-            setAppSlug={setAppSlug}
-            privateKey={privateKey}
-            setPrivateKey={setPrivateKey}
-            generatedWebhookSecret={webhookSecret}
-            payloadUrl={reservedWebhookUrl}
-            payloadUrlLoading={
-              connectionId == null &&
-              !placeholderMutation.isError &&
-              !placeholderMutation.isSuccess
-            }
-            payloadUrlError={
-              placeholderMutation.isError
-                ? (placeholderMutation.error as Error).message
-                : null
-            }
-            draftPending={patchDraftMutation.isPending}
-            saveDisabled={connectionId == null || placeholderMutation.isError}
-            onSubmit={() => patchDraftMutation.mutate()}
-            onCancel={() => closeAndMaybeDeleteDraft(false)}
-          />
-        </div>
-      </div>
+      <Dialog className="space-y-group">
+        <TitleBlock
+          size="dialog"
+          title="Connect your GitHub App"
+          description={
+            <>
+              Follow the numbered steps on GitHub to register the app. The{" "}
+              <strong className="font-medium text-foreground">
+                Payload URL
+              </strong>{" "}
+              for your webhook is reserved below; copy the generated{" "}
+              <strong className="font-medium text-foreground">
+                webhook secret
+              </strong>{" "}
+              into GitHub. Then enter{" "}
+              <strong className="font-medium text-foreground">App ID</strong>,{" "}
+              <strong className="font-medium text-foreground">slug</strong>, and{" "}
+              <strong className="font-medium text-foreground">
+                private key
+              </strong>{" "}
+              here.{" "}
+              <strong className="font-medium text-foreground">
+                Install App
+              </strong>{" "}
+              stores your credentials and opens GitHub so you can install the
+              app.
+            </>
+          }
+        />
+        <GithubSelfHostedCredentialsStep
+          githubAppId={githubAppId}
+          setGithubAppId={setGithubAppId}
+          appSlug={appSlug}
+          setAppSlug={setAppSlug}
+          privateKey={privateKey}
+          setPrivateKey={setPrivateKey}
+          generatedWebhookSecret={webhookSecret}
+          payloadUrl={reservedWebhookUrl}
+          payloadUrlLoading={
+            connectionId == null &&
+            !placeholderMutation.isError &&
+            !placeholderMutation.isSuccess
+          }
+          payloadUrlError={
+            placeholderMutation.isError
+              ? (placeholderMutation.error as Error).message
+              : null
+          }
+          draftPending={patchDraftMutation.isPending}
+          saveDisabled={connectionId == null || placeholderMutation.isError}
+          onSubmit={() => patchDraftMutation.mutate()}
+          onCancel={() => closeAndMaybeDeleteDraft(false)}
+        />
+      </Dialog>
     </Modal>
   )
 }

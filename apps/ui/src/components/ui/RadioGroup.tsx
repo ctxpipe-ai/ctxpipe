@@ -36,7 +36,7 @@ export function RadioGroup(props: RadioGroupProps) {
         "group flex flex-col gap-pair font-sans",
       )}
     >
-      <Label>{props.label}</Label>
+      {props.label && <Label>{props.label}</Label>}
       <div className="flex group-orientation-vertical:flex-col gap-2 group-orientation-horizontal:gap-4">
         {props.children}
       </div>

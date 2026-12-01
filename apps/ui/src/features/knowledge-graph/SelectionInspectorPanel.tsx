@@ -72,17 +72,18 @@ export function SelectionInspectorPanel({
       aria-label={selection.title}
     >
       <div className="flex items-start gap-3 border-b border-border p-4">
-        <div className="min-w-0 flex-1">
-          <p className="ctx-label text-muted-foreground">
+        <div className="flex min-w-0 flex-1 flex-col gap-pair">
+          <p className="ctx-label trim-cap text-muted-foreground">
             {selection.source === "lasso" ? "Lasso selection" : "Time filter"}
           </p>
-          <h2 className="mt-0.5 truncate text-lg font-medium text-foreground">
+          <h2 className="truncate type-heading trim-none text-foreground">
             {selection.title}
           </h2>
         </div>
         <Button
           variant="quiet"
           size="sm"
+          edge="end"
           onPress={onClose}
           aria-label="Close selection inspector"
         >
@@ -90,10 +91,8 @@ export function SelectionInspectorPanel({
         </Button>
       </div>
 
-      <div className="flex-1 space-y-4 overflow-y-auto p-4">
-        <p className="text-sm leading-snug text-zinc-400">
-          {selection.description}
-        </p>
+      <div className="flex-1 space-y-related overflow-y-auto p-4">
+        <p className="type-body text-zinc-400">{selection.description}</p>
 
         {selection.range ? (
           <DetailBlock label="Range">
@@ -233,7 +232,7 @@ function DetailBlock({
 }) {
   return (
     <section>
-      <PanelLabel className="mb-1.5">{label}</PanelLabel>
+      <PanelLabel className="mb-pair">{label}</PanelLabel>
       {children}
     </section>
   )

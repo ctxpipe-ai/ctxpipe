@@ -1,6 +1,5 @@
 "use client"
 import { IconCheck, IconMinus } from "@tabler/icons-react"
-import React from "react"
 import {
   Checkbox as AriaCheckbox,
   type CheckboxProps,
