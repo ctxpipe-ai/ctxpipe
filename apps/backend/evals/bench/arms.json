@@ -67,6 +67,7 @@
         "search_code",
         "find_symbol",
         "get_related",
+        "follow_links",
         "read_file",
         "list_files"
       ],
