@@ -42,7 +42,12 @@ fix: The sandbox host starts again after a reboot.
 
 1. Merge a PR that includes one or more `.changeset/*.md` files.
 2. The [Deploy workflow](../.github/workflows/deploy.yaml) runs `changesets/action`, which opens or updates a **chore(release): version packages** PR (version bumps + changelog updates).
-3. The changesets action pushes that PR with `GITHUB_TOKEN`, so no CI starts on it, and it gets no critics. The job `version_pr_gate` of the same run writes its `Merge gate` check ([`scripts/ci/version-pr-gate.mjs`](../scripts/ci/version-pr-gate.mjs), [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)). The check passes when the diff only releases versions, the release notes of `@ctxpipe/aws-cdk` have the new section, and the result store has a pass of the release test for the head. To store that pass, run `factory check` on the version-PR branch, on a host with the values of the release test ([example app README](../examples/aws-cdk-self-host/README.md), "Release test"). Then re-run the job **Merge gate of the version PR** of the newest Deploy run.
+3. The changesets action pushes that PR with `GITHUB_TOKEN`, so no CI starts on it, and it gets no critics. The job `version_pr_gate` of the same run writes its `Merge gate` check ([`scripts/ci/version-pr-gate.mjs`](../scripts/ci/version-pr-gate.mjs), [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)). The check passes when all of these are true:
+   - The diff only releases versions.
+   - The release notes of `@ctxpipe/aws-cdk` have the new section.
+   - The result store has a pass of the release test for the head.
+
+   To store that pass, run `factory check` on the version-PR branch, on a host with the values of the release test ([example app README](../examples/aws-cdk-self-host/README.md), "Release test"). Then re-run the job **Merge gate of the version PR** of the newest Deploy run.
 4. Merge that version PR; the same workflow then publishes changed publishable packages to npm.
 
 ## Snapshot prerelease

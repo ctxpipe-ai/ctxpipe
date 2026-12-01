@@ -47,8 +47,9 @@ const versionPr = {
 }
 
 // A git repository with the base tree in one commit and `changes` in the
-// next one. Returns the folder and the two commits.
-function repository(changes, links = {}) {
+// next one. Returns the folder and the two commits. `between` adds a commit
+// with these files between the two.
+function repository(changes, links = {}, between) {
   const dir = mkdtempSync(join(tmpdir(), "ctxpipe-version-pr-"))
   const git = (...args) =>
     execFileSync(
@@ -71,6 +72,11 @@ function repository(changes, links = {}) {
   git("add", "-A")
   git("commit", "-q", "-m", "main")
   const base = git("rev-parse", "HEAD")
+  if (between) {
+    write(between)
+    git("add", "-A")
+    git("commit", "-q", "-m", "more")
+  }
   write(changes)
   for (const [path, target] of Object.entries(links)) {
     rmSync(join(dir, path))
@@ -151,8 +157,8 @@ test("the Merge gate of a version PR fails without the pass of the release test,
 })
 
 test("the Merge gate of a version PR fails on a diff that does more than release versions", () => {
-  const firstCheck = (changes, links) => {
-    const run = gate(repository(changes, links), hit("agent"))
+  const firstCheck = (changes, links, between) => {
+    const run = gate(repository(changes, links, between), hit("agent"))
     assert.equal(run.conclusion, "failure")
     assert.match(line(run, 2), /not checked/)
     return line(run, 1)
@@ -191,6 +197,19 @@ test("the Merge gate of a version PR fails on a diff that does more than release
     firstCheck({ ".changeset/README.md": null }),
     /\.changeset\/README\.md is not a version/,
   )
+  // A head that is not one commit on the base brings other commits.
+  assert.match(
+    firstCheck(versionPr, {}, { "src/a.ts": "export const a = 3\n" }),
+    /the head is not one commit on /,
+  )
+})
+
+test("the script stops without each of its options", () => {
+  const result = spawnSync(process.execPath, [script, "--base", "a"], {
+    encoding: "utf8",
+  })
+  assert.notEqual(result.status, 0)
+  assert.match(result.stderr, /--head is missing/)
 })
 
 test("the Merge gate of a version PR fails when @ctxpipe/aws-cdk has no new section in its release notes", () => {
@@ -217,9 +236,17 @@ test("the Merge gate of a version PR fails when @ctxpipe/aws-cdk has no new sect
   )
 })
 
-test("deploy.yaml names the release test of projects.mjs", () => {
-  const { env } = parse(
+test("deploy.yaml names the release test of projects.mjs, and the gate job only reads the result store", () => {
+  const { env, jobs } = parse(
     readFileSync(join(root, ".github/workflows/deploy.yaml"), "utf8"),
+  )
+  const { with: role } = jobs.version_pr_gate.steps.find((step) =>
+    step.uses?.startsWith("aws-actions/configure-aws-credentials@"),
+  )
+  const { Statement } = JSON.parse(role["inline-session-policy"])
+  assert.deepEqual(
+    Statement.flatMap((statement) => [statement.Effect, statement.Action]),
+    ["Allow", ["s3:GetObject", "s3:ListBucket"]],
   )
   assert.equal(env.RELEASE_TEST, releaseTest)
   const defined = listProjects().find((check) => check.id === releaseTest)

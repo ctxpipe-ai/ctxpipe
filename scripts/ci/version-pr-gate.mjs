@@ -3,7 +3,8 @@
 // push. So the job version_pr_gate of deploy.yaml runs this script on the PR
 // head, and writes its output as the required `Merge gate` check run on that
 // commit. The version PR gets no critics. Its three checks:
-// 1. The diff only releases versions: a package.json that changes only its
+// 1. The diff only releases versions. The head is one commit on the base,
+//    and it changes only these files: a package.json that changes only its
 //    `version`, a CHANGELOG.md, and a removed changeset.
 // 2. The CHANGELOG.md of @ctxpipe/aws-cdk has a section for its new version.
 // 3. The result store has a pass of the release test (CTX-1746) for the head:
@@ -16,31 +17,54 @@
 // It prints the check run as JSON, for `gh api --input`.
 import { execFileSync } from "node:child_process"
 import { existsSync, readFileSync } from "node:fs"
-import { pathToFileURL } from "node:url"
+import { parseArgs } from "node:util"
 
+const required = ["base", "head", "release-test", "lookup", "config"]
+const { values: options } = parseArgs({
+  strict: true,
+  options: Object.fromEntries(required.map((name) => [name, { type: "string" }])),
+})
+for (const name of required)
+  if (!options[name]) throw new Error(`--${name} is missing`)
+
+const git = (...args) =>
+  execFileSync("git", args, { encoding: "utf8", maxBuffer: 1 << 28 })
+const commits = { base: options.base, head: options.head }
+const read = (side, path) => git("cat-file", "blob", `${commits[side]}:${path}`)
 const regular = "100644"
 
-// The entries of `git diff --raw -z --no-renames`: the modes, the status and
-// the path of each changed file.
-export function rawChanges(raw) {
-  const parts = raw.split("\0").filter(Boolean)
-  const changes = []
+// Why the diff does more than release versions, or undefined.
+function versionOnly() {
+  const parents = git("rev-list", "--parents", "-n", "1", commits.head)
+    .trim()
+    .split(" ")
+    .slice(1)
+  if (parents.join(" ") !== commits.base)
+    return `the head is not one commit on ${commits.base}`
+  // The entries of `git diff --raw -z --no-renames`: the modes, the status
+  // and the path of each changed file.
+  const parts = git(
+    "diff",
+    "--raw",
+    "-z",
+    "--no-renames",
+    "--no-abbrev",
+    commits.base,
+    commits.head,
+  )
+    .split("\0")
+    .filter(Boolean)
+  if (parts.length === 0) return "the diff is empty"
   for (let i = 0; i < parts.length; i += 2) {
     const [oldMode, newMode, , , status] = parts[i].slice(1).split(" ")
-    changes.push({ oldMode, newMode, status, path: parts[i + 1] })
-  }
-  return changes
-}
-
-// Why the diff does more than release versions, or undefined. `read(side,
-// path)` gives the text of a file at `base` or `head`.
-export function versionOnly(changes, read) {
-  if (changes.length === 0) return "the diff is empty"
-  for (const { oldMode, newMode, status, path } of changes) {
+    const path = parts[i + 1]
     if (/(?:^|\/)CHANGELOG\.md$/.test(path)) {
       if (!["A", "M"].includes(status) || newMode !== regular)
         return `${path} is not a new or changed regular file`
-    } else if (/^\.changeset\/[^/]+\.md$/.test(path) && path !== ".changeset/README.md") {
+    } else if (
+      /^\.changeset\/[^/]+\.md$/.test(path) &&
+      path !== ".changeset/README.md"
+    ) {
       if (status !== "D" || oldMode !== regular)
         return `${path} is a changeset that the diff does not remove`
     } else if (/(?:^|\/)package\.json$/.test(path)) {
@@ -54,14 +78,15 @@ export function versionOnly(changes, read) {
       const rest = (pkg) => JSON.stringify({ ...pkg, version: null })
       if (typeof after?.version !== "string" || rest(before) !== rest(after))
         return `${path} changes more than its version`
-    } else return `${path} is not a version, a release note or a removed changeset`
+    } else
+      return `${path} is not a version, a release note or a removed changeset`
   }
   return undefined
 }
 
 // Why the release notes of @ctxpipe/aws-cdk have no section for its new
 // version, or undefined.
-export function changelogSection(read) {
+function changelogSection() {
   const version = (side) =>
     JSON.parse(read(side, "packages/aws-cdk/package.json")).version
   const next = version("head")
@@ -74,13 +99,16 @@ export function changelogSection(read) {
 }
 
 // Why the result store has no pass of the release test for the head, or
-// undefined. `lookup` is the first record of `factory check --cache-only
+// undefined. The lookup is the first record of `factory check --cache-only
 // --json`. A pass of the CI class counts, and an agent pass when the merge
 // gate accepts it (`acceptAgentResults`).
-export function releaseTestPass(lookup, id, config) {
-  if (!lookup) return "the lookup of the result store failed"
+function releaseTestPass() {
+  const id = options["release-test"]
+  if (!existsSync(options.lookup)) return "the lookup of the result store failed"
+  const lookup = JSON.parse(readFileSync(options.lookup, "utf8").split("\n")[0])
   if (!lookup.selected?.some((check) => check.id === id))
     return `the lookup did not select the release test ${id}`
+  const config = JSON.parse(readFileSync(options.config, "utf8"))
   const sources = ["ci", ...(config.acceptAgentResults ? ["agent"] : [])]
   if (
     lookup.cache?.hits?.some(
@@ -91,21 +119,29 @@ export function releaseTestPass(lookup, id, config) {
   return `the result store has no pass of the release test ${id} for this commit. Run it on a host: factory check on the version-PR branch (examples/aws-cdk-self-host/README.md, "Release test")`
 }
 
-// The check run of the three checks.
-export function checkRun(head, failures) {
-  const names = [
-    "The diff only releases versions",
-    "The release notes of @ctxpipe/aws-cdk have the new section",
-    "The result store has a pass of the release test",
-  ]
-  const lines = names.map(
-    (name, i) =>
-      `${i + 1}. ${name}: ${failures[i] ? `**fail**: ${failures[i]}.` : "pass."}`,
-  )
-  const failed = failures.filter(Boolean).length
-  return {
+const only = versionOnly()
+const failures = [
+  only,
+  // The section check reads the files that the first check judged.
+  only
+    ? "not checked, because the diff does more than release versions"
+    : changelogSection(),
+  releaseTestPass(),
+]
+const names = [
+  "The diff only releases versions",
+  "The release notes of @ctxpipe/aws-cdk have the new section",
+  "The result store has a pass of the release test",
+]
+const lines = names.map(
+  (name, i) =>
+    `${i + 1}. ${name}: ${failures[i] ? `**fail**: ${failures[i]}.` : "pass."}`,
+)
+const failed = failures.filter(Boolean).length
+process.stdout.write(
+  `${JSON.stringify({
     name: "Merge gate",
-    head_sha: head,
+    head_sha: commits.head,
     status: "completed",
     conclusion: failed ? "failure" : "success",
     output: {
@@ -114,31 +150,5 @@ export function checkRun(head, failures) {
         : "Version PR: 3 checks passed",
       summary: `The job version_pr_gate of deploy.yaml checks the version PR (CTX-1736). It gets no critics.\n\n${lines.join("\n")}\n`,
     },
-  }
-}
-
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
-  const options = {}
-  const args = process.argv.slice(2)
-  for (let i = 0; i < args.length; i += 2)
-    options[args[i].replace(/^--/, "")] = args[i + 1]
-  const git = (...argv) =>
-    execFileSync("git", argv, { encoding: "utf8", maxBuffer: 1 << 28 })
-  const commits = { base: options.base, head: options.head }
-  const read = (side, path) => git("cat-file", "blob", `${commits[side]}:${path}`)
-  const changes = rawChanges(
-    git("diff", "--raw", "-z", "--no-renames", "--no-abbrev", commits.base, commits.head),
-  )
-  const config = JSON.parse(readFileSync(options.config, "utf8"))
-  const lookup = existsSync(options.lookup)
-    ? JSON.parse(readFileSync(options.lookup, "utf8").split("\n")[0])
-    : undefined
-  const only = versionOnly(changes, read)
-  const failures = [
-    only,
-    // The section check reads the files that the first check judged.
-    only ? "not checked, because the diff does more than release versions" : changelogSection(read),
-    releaseTestPass(lookup, options["release-test"], config),
-  ]
-  process.stdout.write(`${JSON.stringify(checkRun(commits.head, failures))}\n`)
-}
+  })}\n`,
+)

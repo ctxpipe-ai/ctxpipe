@@ -432,11 +432,12 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
-    # The number of the version PR when the changesets action opened or
-    # updated it (version_pr_gate). changesets/action v2 names this output
-    # `pr-number`.
+    # For version_pr_gate: the number of the version PR when the changesets
+    # action opened or updated it (changesets/action v2 names this output
+    # `pr-number`), and the commit that it pushed.
     outputs:
       version-pr: ${{ steps.changesets.outputs.pr-number }}
+      version-commit: ${{ steps.version-commit.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -476,6 +477,10 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           IMAGE_TAG: ${{ github.sha }}
+      - name: Commit of the version PR
+        id: version-commit
+        if: steps.changesets.outputs.pr-number != ''
+        run: echo "sha=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" >> "$GITHUB_OUTPUT"
 
   # The listing of the release test and the toolchain record of its key, for
   # version_pr_gate. The listing runs repository code, so it runs in a job
@@ -536,7 +541,7 @@ jobs:
   # package and no code of the head: the pinned factory release and the
   # script only read its files. The role check-results-ci-writer is the only
   # role of the result store that trusts a job on main without a GitHub
-  # environment; this job only reads with it.
+  # environment; a session policy lets this job only read with it.
   version_pr_gate:
     timeout-minutes: 5
     name: Merge gate of the version PR
@@ -561,12 +566,27 @@ jobs:
         with:
           role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer
           aws-region: us-west-2
+          # The session gets only the actions of this policy that the role
+          # has too: it reads, and it cannot write a pass or a quarantine.
+          inline-session-policy: >-
+            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::ctxpipe-factory-check-results-134416647419","arn:aws:s3:::ctxpipe-factory-check-results-134416647419/*"]}]}
       - name: Check the version PR and write its Merge gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
+          # The commit that the changesets action of this run pushed.
+          VERSION_COMMIT: ${{ needs.release.outputs.version-commit }}
         run: |
           set -euo pipefail
+          head="$VERSION_COMMIT"
+          # Only the newest run writes the Merge gate, and only on the commit
+          # that its Release pushed. When main or the branch moved, a newer
+          # run checks the version PR.
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ] ||
+            [ "$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" != "$head" ]; then
+            echo "::notice::main or the version PR moved after this run. A newer run checks the version PR."
+            exit 0
+          fi
           # The factory release of the merge gate pin, checked against its SHA-256.
           version=$(jq -er .factory.version .github/merge-gate.json)
           sha256=$(jq -er .factory.sha256 .github/merge-gate.json)
@@ -578,7 +598,6 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin"
           tar -xzf "$RUNNER_TEMP/factory.tar.gz" -C "$RUNNER_TEMP/bin" factory
           # The head of the version PR, only as data.
-          head=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
           GIT_LFS_SKIP_SMUDGE=1 git fetch -q origin "$head"
           GIT_LFS_SKIP_SMUDGE=1 git worktree add -q --detach "$RUNNER_TEMP/head" "$head"
           # The keys of the tree of the head, as in the select job of ci.yaml.
