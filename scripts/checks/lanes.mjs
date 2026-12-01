@@ -13,7 +13,7 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { setupSteps, vitestCommand } from "../ci/vitest-launch.mjs"
-import { logDirectory, logFile, logged, loggedAsync } from "./log.mjs"
+import { logDirectory, logFile, loggedAsync } from "./log.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -394,14 +394,14 @@ export async function runVitest(checks, trace) {
   let traceFailed = false
   // Both codesearch lanes run in one container run, in the test image.
   const image = checks.filter(({ lane }) => codesearchLanes.includes(lane))
-  if (image.length) records.push(...runCodesearchImage(image))
+  if (image.length) records.push(...(await runCodesearchImage(image)))
   for (const [lane, laneChecks] of groups) {
     if (codesearchLanes.includes(lane)) continue
     const log = logFile(lane)
     const laneConfig = { name: lane, ...lanes[lane] }
     let message
     for (const step of setupSteps(laneConfig, root)) {
-      const setup = logged(log.path, process.execPath, step.args, {
+      const setup = await loggedAsync(log.path, process.execPath, step.args, {
         cwd: step.cwd,
         timeout: step.timeout,
       })
@@ -597,11 +597,11 @@ const codesearchLanes = ["codesearch", "codesearch-bun"]
 // platform of the Docker server (run-vitest-docker.sh). The container runs the
 // selected files in their runtime and writes one result record for each file.
 // The lanes have no trace here.
-export function runCodesearchImage(checks) {
+export async function runCodesearchImage(checks) {
   const log = logFile("codesearch")
   const directory = join(logDirectory(), "codesearch-records")
   rmSync(directory, { recursive: true, force: true })
-  const run = logged(
+  const run = await loggedAsync(
     log.path,
     "bash",
     [

@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { closeSync, mkdirSync, openSync, writeFileSync } from "node:fs"
 import { join, relative } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -36,27 +36,11 @@ const openLog = (log, command, args) => {
 const timeLimit = (timeout) =>
   `it did not end within its time limit of ${timeout / 1000} seconds`
 
-// Runs a command with its output in the log, and returns the spawnSync result.
-// When the command passes its `timeout`, the error message names the time
-// limit: spawnSync gives only the code ETIMEDOUT.
-export function logged(log, command, args, options = {}) {
-  const fd = openLog(log, command, args)
-  try {
-    const run = spawnSync(command, args, {
-      stdio: ["ignore", fd, fd],
-      ...options,
-    })
-    if (run.error?.code === "ETIMEDOUT")
-      run.error.message = timeLimit(options.timeout)
-    return run
-  } finally {
-    closeSync(fd)
-  }
-}
-
-// As `logged`, but the command runs while the caller continues. The runner
-// starts the shards of a serial lane at the same time (lanes.mjs). Returns a
-// promise of { status, signal, error }, as spawnSync gives them.
+// Runs a command with its output in the log, while the caller continues: the
+// runner runs check families and the shards of a serial lane at the same time
+// (run.mjs, lanes.mjs), so no runner may wait in a blocking call. Returns a
+// promise of { status, signal, error }, as spawnSync gives them. When the
+// command passes its `timeout`, the error message names the time limit.
 export function loggedAsync(log, command, args, options = {}) {
   const fd = openLog(log, command, args)
   const { timeout, ...rest } = options

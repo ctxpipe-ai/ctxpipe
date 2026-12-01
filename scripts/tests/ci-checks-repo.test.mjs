@@ -1958,23 +1958,25 @@ test("a planned job traces its checks when TRACE names a folder", () => {
 })
 
 // The order in which the runner starts and ends the commands of the checks,
-// with stand-ins of `pnpm` and `docker` first on PATH. Each stand-in writes
+// with stand-ins of `pnpm`, `docker` and `bash` (the codesearch lane starts
+// `bash run-vitest-docker.sh`) first on PATH. Each stand-in writes
 // "start <command>" to one log, waits, and writes "end <command>", so the
-// order of the lines shows which commands ran at the same time.
+// order of the lines shows which commands ran at the same time. The stand-ins
+// write no result, so a check of the codesearch lane does not pass.
 function commandOrder(ids, env) {
   const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
   try {
     const bin = join(directory, "bin")
     mkdirSync(bin)
     const log = join(directory, "order.log")
-    for (const name of ["pnpm", "docker"])
+    for (const name of ["pnpm", "docker", "bash"])
       writeFileSync(
         join(bin, name),
         `#!/bin/sh
 [ "$1" = info ] && exit 0
-echo "start ${name} $1" >> "${log}"
+echo "start ${name} \${1##*/}" >> "${log}"
 sleep 1
-echo "end ${name} $1" >> "${log}"
+echo "end ${name} \${1##*/}" >> "${log}"
 `,
         { mode: 0o755 },
       )
@@ -1988,16 +1990,19 @@ echo "end ${name} $1" >> "${log}"
         env: { ...env, PATH: `${bin}:${process.env.PATH}` },
       },
     )
-    assert.equal(result.status, 0, result.stdout + result.stderr)
+    assert.ok(existsSync(log), result.stdout + result.stderr)
     return readFileSync(log, "utf8").trim().split("\n")
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
 }
 
+// A Vitest lane before the lint checks: a runner that waits on its command
+// in a blocking call would hold back the families after it.
 const orderIds = [
   "build:package-cli:packages/cli/package.json",
   "build:image-backend:apps/backend/Dockerfile",
+  "vitest:codesearch:apps/codesearch/src/auth/jwt.test.ts",
   "lint:oxlint:.oxlintrc.json",
   "lint:format:.oxfmtrc.json",
 ]
@@ -2016,20 +2021,17 @@ test("with a host cap of workers, the runner runs a package build first and alon
     "end pnpm --filter",
   ])
   assert.deepEqual(
-    order
-      .slice(2, 5)
-      .map((line) => line.split(" ")[0])
-      .sort(),
-    ["start", "start", "start"],
+    order.slice(2, 6).map((line) => line.split(" ")[0]),
+    ["start", "start", "start", "start"],
     order.join("\n"),
   )
-  assert.equal(order.length, 8)
+  assert.equal(order.length, 10)
 })
 
 test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
   const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
   const order = commandOrder(orderIds, env)
-  assert.equal(order.length, 8)
+  assert.equal(order.length, 10)
   for (let index = 0; index < order.length; index += 2)
     assert.equal(
       order[index + 1],
