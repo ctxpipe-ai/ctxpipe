@@ -85,9 +85,7 @@ describe("memory init (end-to-end)", () => {
     expect(hooks.hooks?.beforeSubmitPrompt?.[0]?.command).toMatch(
       /memory capture observe --host cursor/,
     )
-    expect(hooks.hooks?.stop?.[0]?.command).toMatch(
-      /memory capture finalize --host cursor --event stop/,
-    )
+    expect(hooks.hooks?.stop).toBeUndefined()
     expect(hooks.hooks?.afterFileEdit).toBeUndefined()
     expect(hooks.hooks?.postToolUse).toBeUndefined()
 
@@ -111,11 +109,7 @@ describe("memory init (end-to-end)", () => {
     expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
       /memory capture observe --host claude/,
     )
-    const stopHooks = settings.hooks?.Stop?.[0]?.hooks ?? []
-    expect(stopHooks).toHaveLength(1)
-    expect(stopHooks[0]?.command).toMatch(
-      /memory capture finalize --host claude --event Stop/,
-    )
+    expect(settings.hooks?.Stop).toBeUndefined()
     expect(settings.hooks?.PostToolUse).toBeUndefined()
   })
 
@@ -183,9 +177,10 @@ describe("memory init (end-to-end)", () => {
         Array<{ hooks: Array<{ type: string; command: string }> }>
       >
     }
-    expect(settings.hooks?.Stop?.[0]?.hooks?.[0]?.command).toMatch(
-      /memory capture finalize --host claude --event Stop/,
+    expect(settings.hooks?.UserPromptSubmit?.[0]?.hooks?.[0]?.command).toMatch(
+      /memory capture observe --host claude/,
     )
+    expect(settings.hooks?.Stop).toBeUndefined()
     expect(
       readFileSync(join(home, ".claude", "rules", "ai-memory.md"), "utf8"),
     ).toContain("## Commit and share")
@@ -241,12 +236,11 @@ describe("memory init (end-to-end)", () => {
     ])
 
     const codexToml = readFileSync(join(cwd, ".codex", "config.toml"), "utf8")
-    expect(codexToml).toContain("[[hooks.Stop]]")
-    // A tool-sourced candidate is never open, so no tool hook writes one.
-    expect(codexToml).not.toContain("PostToolUse")
     expect(codexToml).toMatch(
-      /memory capture finalize --host codex --event Stop/,
+      /memory capture observe --host codex --event UserPromptSubmit/,
     )
+    expect(codexToml).not.toContain("[[hooks.Stop]]")
+    expect(codexToml).not.toContain("[[hooks.PostToolUse]]")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
       "ctxpipe-memory-capture",
     )
@@ -278,9 +272,7 @@ describe("memory init (end-to-end)", () => {
     expect(vscodeHooks.hooks.UserPromptSubmit?.[0]?.command).toMatch(
       /memory capture observe --host vscode --event UserPromptSubmit/,
     )
-    expect(vscodeHooks.hooks.Stop?.[0]?.command).toMatch(
-      /memory capture finalize --host vscode --event Stop/,
-    )
+    expect(vscodeHooks.hooks.Stop).toBeUndefined()
 
     expect(
       readFileSync(
@@ -582,7 +574,7 @@ enabled = true
       join(cwd, ".codex", "config.toml"),
       "utf8",
     )
-    expect(repoCodexToml).toContain("memory capture finalize --host codex")
+    expect(repoCodexToml).toContain("memory capture observe --host codex")
   })
 
   it("keeps a team README that names the memory-search skill and AgentMemory history", () => {
@@ -664,25 +656,23 @@ describe("generated memory hooks run the newest CLI", () => {
     }
   })
 
-  it("replaces a version-pinned capture hook with the unpinned one on re-init", () => {
+  it("replaces a version-pinned capture hook with the unpinned one, and removes a retired Stop hook, on re-init", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-unpin-reinit-"))
     mkdirSync(join(cwd, ".claude"), { recursive: true })
     mkdirSync(join(cwd, ".cursor"), { recursive: true })
+    const claudeHook = (command: string) => [
+      { hooks: [{ type: "command", command }] },
+    ]
     writeFileSync(
       join(cwd, ".claude", "settings.json"),
       JSON.stringify({
         hooks: {
-          Stop: [
-            {
-              hooks: [
-                {
-                  type: "command",
-                  command:
-                    "npx -y ctxpipe@0.5.2 memory capture finalize --host claude --event Stop",
-                },
-              ],
-            },
-          ],
+          UserPromptSubmit: claudeHook(
+            "npx -y ctxpipe@0.5.2 memory capture observe --host claude --event UserPromptSubmit",
+          ),
+          Stop: claudeHook(
+            "npx -y ctxpipe@0.5.2 memory capture finalize --host claude --event Stop",
+          ),
         },
       }),
     )
@@ -691,10 +681,17 @@ describe("generated memory hooks run the newest CLI", () => {
       JSON.stringify({
         version: 1,
         hooks: {
+          beforeSubmitPrompt: [
+            {
+              command:
+                "npx -y ctxpipe@0.0.1 memory capture observe --host cursor --event beforeSubmitPrompt",
+            },
+          ],
           stop: [
             {
               command:
                 "npx -y ctxpipe@0.0.1 memory capture finalize --host cursor --event stop",
+              loop_limit: 1,
             },
           ],
         },
@@ -709,16 +706,29 @@ describe("generated memory hooks run the newest CLI", () => {
 
     const claude = JSON.parse(
       readFileSync(join(cwd, ".claude", "settings.json"), "utf8"),
-    ) as { hooks: { Stop: Array<{ hooks: Array<{ command: string }> }> } }
-    expect(
-      claude.hooks.Stop.flatMap((g) => g.hooks.map((h) => h.command)),
-    ).toEqual([`${unpinned} finalize --host claude --event Stop`])
+    ) as { hooks: Record<string, Array<{ hooks: Array<{ command: string }> }>> }
+    expect(claude.hooks).toEqual({
+      UserPromptSubmit: [
+        {
+          hooks: [
+            {
+              type: "command",
+              command: `${unpinned} observe --host claude --event UserPromptSubmit`,
+            },
+          ],
+        },
+      ],
+    })
     const cursor = JSON.parse(
       readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8"),
-    ) as { hooks: { stop: Array<{ command: string }> } }
-    expect(cursor.hooks.stop.map((h) => h.command)).toEqual([
-      `${unpinned} finalize --host cursor --event stop`,
-    ])
+    ) as { hooks: Record<string, Array<{ command: string }>> }
+    expect(cursor.hooks).toEqual({
+      beforeSubmitPrompt: [
+        {
+          command: `${unpinned} observe --host cursor --event beforeSubmitPrompt`,
+        },
+      ],
+    })
   })
 })
 
@@ -942,14 +952,14 @@ if (args[0] === "mcp" && args[1] === "remove") {
       // A home entry adds no user-scope capture hook.
       expect(existsSync(join(home, ".claude", "settings.json"))).toBe(false)
       for (const [rel, capture] of [
-        [".cursor/hooks.json", "memory capture finalize --host cursor"],
-        [".claude/settings.json", "memory capture finalize --host claude"],
+        [".cursor/hooks.json", "memory capture observe --host cursor"],
+        [".claude/settings.json", "memory capture observe --host claude"],
         [
           ".github/hooks/ctxpipe-memory.json",
-          "memory capture finalize --host vscode",
+          "memory capture observe --host vscode",
         ],
         [".opencode/plugins/ctxpipe-memory.js", "memory capture"],
-        [".codex/config.toml", "memory capture finalize --host codex"],
+        [".codex/config.toml", "memory capture observe --host codex"],
       ] as const) {
         expect(readFileSync(join(cwd, rel), "utf8"), rel).toContain(
           `npx -y ctxpipe ${capture}`,

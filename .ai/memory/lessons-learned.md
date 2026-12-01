@@ -14,7 +14,7 @@ These lessons moved to the instructions that agents always read. Do not add them
 | `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
 | Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
 | Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and root [AGENTS.md](../../AGENTS.md) Local agent memory |
-| Memory capture hooks: no `PostToolUse` observe; the Stop hook prints `{}` and never continues a turn | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences and the 2026-12-01 amendment |
+| Memory capture hooks observe only a person's prompt; `finalize` is a retired no-op that prints `{}` and never continues a turn | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences and the two 2026-12-01 amendments |
 | `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
 | Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
 | `rounded-md`, React Aria first, CSS-first responsive layout, selected chrome on the click, no shell remount | [apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) |

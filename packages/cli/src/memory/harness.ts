@@ -99,7 +99,7 @@ export function hasCaptureHook(path: string): boolean {
  * Cursor and VS Code also run Claude Code hooks from `.claude/settings.json`,
  * so a `--host claude` hook may be running inside either. Returns the host to
  * act as, or null when that tool has its own ctxpipe capture hook and this
- * copy must stand aside (otherwise both capture and race to deliver Stop).
+ * copy must stand aside (otherwise both capture the same prompt).
  */
 export function resolveCaptureHost(
   host: CaptureHost,

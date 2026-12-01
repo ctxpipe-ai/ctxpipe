@@ -34,16 +34,6 @@ function writeStdoutJson(payload: unknown): Promise<void> {
   })
 }
 
-/** Read stdin JSON only when piped; interactive TTY must not hang waiting for EOF. */
-async function readOptionalStdinJson(): Promise<Record<string, unknown>> {
-  if (process.stdin.isTTY) return {}
-  try {
-    return await readStdinJson()
-  } catch {
-    return {}
-  }
-}
-
 export async function runMemoryCaptureObserve(opts: {
   host: string
   event: string
@@ -73,24 +63,13 @@ export async function runMemoryCaptureSummary(): Promise<void> {
 }
 
 /**
- * Stop handler: observe the payload, then print `{}` so that the turn ends.
- * It never continues the turn (ADR-024); the inbox is reviewed on request.
+ * Retired Stop hook. It prints `{}` so that the turn ends. Hooks of an older
+ * `memory init` still call it until `memory init` runs again (ADR-024).
  */
-export async function runMemoryCaptureFinalize(opts: {
-  host: string
-  event: string
-}): Promise<void> {
-  // Hooks always pipe JSON; still tolerate empty/TTY for local debugging.
-  const payload = await readOptionalStdinJson()
+export async function runMemoryCaptureFinalize(): Promise<void> {
   try {
-    const host = hostFor(opts.host, payload)
-    if (host) {
-      observeCapture({ host, eventType: opts.event || "Stop", payload })
-    }
-  } catch {
-    // fail-open: never break the host agent session
-  }
-  try {
+    // Read the Stop payload, so that the host's write to the pipe does not fail.
+    if (!process.stdin.isTTY) await readStdinJson().catch(() => undefined)
     await writeStdoutJson({})
   } catch {
     // fail-open
