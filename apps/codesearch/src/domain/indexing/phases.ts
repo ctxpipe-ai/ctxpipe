@@ -707,6 +707,8 @@ export async function phaseCloneCheckout(
         ensureSharedClone({ remote, sharedPath: shared }),
       )
 
+      // git made the shared clone with its own modes.
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("checking_out")
       const resolvedTarget = await withPhase("resolve_commit", () =>
         resolveTargetCommitHash({

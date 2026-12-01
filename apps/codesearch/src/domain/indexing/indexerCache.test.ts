@@ -1,3 +1,4 @@
+import { execFile } from "node:child_process"
 import {
   chmod,
   mkdir,
@@ -9,11 +10,13 @@ import {
 } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
+import { promisify } from "node:util"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   boundIndexerCache,
+  indexerCacheEnv,
   removeIndexerJobDirs,
   withIndexerJobDir,
 } from "./indexerCache.js"
@@ -147,5 +150,28 @@ describe("removeIndexerJobDirs", () => {
 
     expect(await readdir(cacheRoot)).toEqual(["org_a"])
     expect(await readdir(join(cacheRoot, "org_a", "repo_a"))).toEqual(["cache"])
+  })
+})
+
+describe("indexerCacheEnv", () => {
+  it("gives a real JVM the home folder in the cache of the repository and the temp folder of the job", async () => {
+    // The codesearch lanes run this test in the test image, which has Java.
+    const cacheDir = join(cacheRoot, "org_a", "repo_a", "cache")
+    const tempDir = join(cacheRoot, "org_a", "repo_a", "jobs", "j", "tmp")
+    const { stderr } = await promisify(execFile)(
+      "java",
+      ["-XshowSettings:properties", "-version"],
+      {
+        env: { PATH: process.env.PATH, ...indexerCacheEnv(cacheDir, tempDir) },
+      },
+    )
+    expect(stderr).toContain(`user.home = ${join(cacheDir, "home")}`)
+    expect(stderr).toContain(`java.io.tmpdir = ${tempDir}`)
+  })
+
+  it("puts the Cargo home in the cache of the repository", () => {
+    expect(indexerCacheEnv("/c", "/t")).toMatchObject({
+      CARGO_HOME: "/c/cargo",
+    })
   })
 })

@@ -200,7 +200,6 @@ describe("prepareRepositoryScope", () => {
     expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
       claimed,
     )
-    expect(await markers()).toEqual([String(claimed)])
   })
 
   it("gives one gid to a scope that two tasks prepare at the same time", async () => {

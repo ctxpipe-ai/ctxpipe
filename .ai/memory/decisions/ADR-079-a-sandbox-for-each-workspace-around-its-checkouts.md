@@ -242,7 +242,7 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
 
 ### 6. No shared state between repository scopes
 
-- The indexer cache moves to `indexer-cache/<orgId>/<repoId>/cache/` (GOPATH, the Go caches, the npm cache, XDG, HOME, `CARGO_TARGET_DIR`). A job writes only the cache of its own repository. The 20 GB limit applies to the full tree; the cleanup removes the least recently used repository folders.
+- The indexer cache moves to `indexer-cache/<orgId>/<repoId>/cache/` (GOPATH, the Go caches, the npm cache, XDG, HOME and the JVM `user.home`, `CARGO_HOME`, `CARGO_TARGET_DIR`). A job writes only the cache of its own repository. The 20 GB limit applies to the full tree; the cleanup removes the least recently used repository folders.
 - `TMPDIR`, `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=…` and the temp settings of the other indexers point to the temp folder of the job. `/tmp` is not granted, because a shared `/tmp` lets a job read the files of another job.
 - The job folder is `indexer-cache/<orgId>/<repoId>/jobs/<job id>/`, and its `tmp/` folder is the temp folder of the job. The broker removes the job folder after the job, and each job folder that a crash left at startup.
 - **The scope group.** Landlock does not control `stat` and `readlink`, so a job could test a path of another scope and read the target of a symlink there. The folder modes close this:

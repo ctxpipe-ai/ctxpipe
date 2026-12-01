@@ -81,40 +81,20 @@ export async function closeZoektDirs(
   }
 }
 
-const scopeQueues = new Map<string, Promise<unknown>>()
-
 /**
  * Make the layout of the repository scope `<orgId>/<repoId>` and give it its
  * scope gid. Return the scope gid, or `undefined` when codesearch does not run
  * as root (host dev, or the CDK task before it runs as root): then only the
  * modes are set, and no job can run in the sandbox.
  *
- * Calls for one scope run one at a time, so that both scope folders get the
- * same gid: the clone phase of one checkout key and the indexer job of
- * another key of the same repository can run at the same time.
+ * Two calls for one scope can run at the same time, also in two tasks: the
+ * claim of the gid gives both the same gid, and the other steps give the
+ * same result when they run twice.
  */
 export async function prepareRepositoryScope(
   orgId: string,
   repoId: string,
   roots: ScopeRoots = DEFAULT_ROOTS,
-): Promise<number | undefined> {
-  const key = join(roots.repoCacheDir, orgId, repoId)
-  const previous = scopeQueues.get(key) ?? Promise.resolve()
-  const current = previous
-    .catch(() => undefined)
-    .then(() => prepareScope(roots, orgId, repoId))
-  scopeQueues.set(key, current)
-  try {
-    return await current
-  } finally {
-    if (scopeQueues.get(key) === current) scopeQueues.delete(key)
-  }
-}
-
-async function prepareScope(
-  roots: ScopeRoots,
-  orgId: string,
-  repoId: string,
 ): Promise<number | undefined> {
   const asRoot = process.getuid?.() === 0
   const repoScope = join(roots.repoCacheDir, orgId, repoId)
@@ -122,6 +102,7 @@ async function prepareScope(
   await mkdir(repoScope, { recursive: true })
   await mkdir(cacheScope, { recursive: true })
 
+  await mkdir(join(repoScope, "checkouts"), { recursive: true })
   await mkdir(join(cacheScope, "jobs"), { recursive: true })
 
   const gid = asRoot
@@ -196,10 +177,7 @@ async function claimScopeGid(
 ): Promise<number> {
   const claim = join(gidDir, "scopes", orgId, repoId)
   const claimed = await readClaim(claim)
-  if (claimed !== undefined) {
-    await markScopeGid(gidDir, claimed)
-    return claimed
-  }
+  if (claimed !== undefined) return claimed
   let gid = held
   if (gid === undefined) gid = await newScopeGid(gidDir)
   else await markScopeGid(gidDir, gid)

@@ -38,9 +38,9 @@ export async function removeTree(path: string): Promise<void> {
 }
 
 /**
- * The cache and temp variables of an indexer child. The caches, and the home
- * folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`), are in the cache of
- * the repository. Each temp setting is the temp folder of the job: no indexer
+ * The cache and temp variables of an indexer child. The caches, the Cargo
+ * home and the home folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`)
+ * are in the cache of the repository. Each temp setting is the temp folder of the job: no indexer
  * writes to a shared `/tmp`.
  */
 export function indexerCacheEnv(
@@ -56,10 +56,14 @@ export function indexerCacheEnv(
     XDG_CACHE_HOME: join(cacheDir, "xdg", "cache"),
     XDG_CONFIG_HOME: join(cacheDir, "xdg", "config"),
     XDG_DATA_HOME: join(cacheDir, "xdg", "data"),
+    // The toolchain stays in the image: RUSTUP_HOME, RUSTC and PATH name it.
+    CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
-    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tempDir}`,
+    // The JVM reads its home from /etc/passwd, not from HOME: Maven and Gradle
+    // keep their caches below `user.home`.
+    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tempDir} -Duser.home=${join(cacheDir, "home")}`,
   }
 }
 

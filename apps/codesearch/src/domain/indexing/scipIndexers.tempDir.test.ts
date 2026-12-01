@@ -60,7 +60,8 @@ it("puts the caches in the cache of the repository and the temp files in a job f
   expect(tmp.endsWith("/tmp")).toBe(true)
   expect(seen.env).toMatchObject({
     GOTMPDIR: tmp,
-    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tmp}`,
+    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tmp} -Duser.home=${join(cacheDir, "home")}`,
+    CARGO_HOME: join(cacheDir, "cargo"),
     HOME: join(cacheDir, "home"),
     GOPATH: join(cacheDir, "go"),
     GOMODCACHE: join(cacheDir, "go", "pkg", "mod"),
