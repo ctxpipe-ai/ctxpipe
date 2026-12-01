@@ -61,6 +61,17 @@ async function main(): Promise<void> {
     }
     return fake
   }
+  // A page token is long random text; the secret scan reads it as a secret.
+  // The request of the next page sends the same token URL-encoded.
+  const pageTokens = new Map<string, string>()
+  const fakePageToken = (token: string) => {
+    let fake = pageTokens.get(token)
+    if (!fake) {
+      fake = `recorded-page-token-${pageTokens.size + 1}`
+      pageTokens.set(token, fake)
+    }
+    return fake
+  }
   const [label = "", ...zone] = domain.split(".")
   // A stack name holds only letters, digits and hyphens (CloudFormation).
   const stackPrefix = new RegExp(
@@ -79,7 +90,16 @@ async function main(): Promise<void> {
       )
       .replaceAll(/:user\/[^<"\s]+/g, ":user/person")
       // An access key id also holds the account id.
-      .replaceAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "AKIAIOSFODNN7EXAMPLE")
+      .replaceAll(/\b(?:AKIA|ASIA)[0-9A-Z]{16}\b/g, "recorded-access-key-id")
+      .replaceAll(
+        /<NextToken>([^<]+)<\/NextToken>/g,
+        (_, token: string) => `<NextToken>${fakePageToken(token)}</NextToken>`,
+      )
+      .replaceAll(
+        /\bNextToken=([^&\s]+)/g,
+        (_, token: string) =>
+          `NextToken=${fakePageToken(decodeURIComponent(token))}`,
+      )
       // A Route 53 hosted zone id.
       .replaceAll(/\bZ[0-9A-Z]{12,31}\b/g, "Z0FAKEZONE")
       .replaceAll(
