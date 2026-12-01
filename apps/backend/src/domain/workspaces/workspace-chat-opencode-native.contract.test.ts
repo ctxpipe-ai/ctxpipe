@@ -3,6 +3,7 @@ import { existsSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   realpath,
   rm,
@@ -711,7 +712,11 @@ it.each([
 ] as const)(
   "sends the OpenCode doom_loop ask of its own session to the chat permission handler when $name",
   { timeout: 60_000 },
-  async ({ file, judge, answer, judged }) => {
+  async ({ name, file, judge, answer, judged }) => {
+    // CTX-1886 debug: remove before merge.
+    const T0 = Date.now()
+    const L = (...a: unknown[]) =>
+      console.error(`DBG1886 [${name}] ${Date.now() - T0}`, ...a)
     // OpenCode asks with `permission.asked` and takes the answer at
     // `POST /permission/{requestID}/reply`. The chat config keeps OpenCode's
     // "ask" for doom_loop: three same calls of one tool in one step. The
@@ -737,6 +742,7 @@ it.each([
         body += chunk
       })
       request.on("end", () => {
+        L("model request", body.includes("call_doom_"))
         if (body.includes("call_doom_")) resultRequests += 1
         const chunks = body.includes("call_doom_")
           ? [
@@ -817,30 +823,50 @@ it.each([
             return "once"
           },
         })
+        L("server", server.baseUrl)
         session = await startOpencodeSession({
           baseUrl: server.baseUrl,
           providerID: "synthetic",
           modelID: "probe",
-          onEvent: () => undefined,
+          onEvent: (e) =>
+            e.type === "plugin.added" || e.type === "message.part.delta"
+              ? undefined
+              : L("event", e.type, JSON.stringify(e).slice(0, 400)),
+          onError: (e: unknown) => L("onError", String(e)),
           onPermissionRequest: async (request) => {
             asks.push(request)
+            L("ask", request.type)
             const reply = await handler(request)
+            L("answer", reply)
             answers.push(reply)
             return reply
           },
         })
         const reply = await Promise.race([
-          session.prompt(`Read ${target} three times.`),
+          session.prompt(`Read ${target} three times.`).then(
+            (r) => {
+              L("prompt resolved", JSON.stringify(r.message).slice(0, 400))
+              return r
+            },
+            (e) => {
+              L("prompt rejected", String(e))
+              throw e
+            },
+          ),
           new Promise<"hung">((resolve) => {
             timer = setTimeout(() => resolve("hung"), 20_000)
           }),
         ])
         expect(reply).not.toBe("hung")
       } finally {
+        L("cleanup")
         await session?.abort()
+        L("aborted")
         await session?.dispose()
         await bystander?.dispose()
+        L("sessions disposed")
         await server.dispose()
+        L("server disposed")
       }
       expect(bystanderAsks).toEqual([])
       expect(asks).toEqual([
@@ -861,6 +887,15 @@ it.each([
       clearTimeout(timer)
       model.closeAllConnections()
       model.close()
+      L("finally")
+      if (name === "the judge does not answer") {
+        const logs = join(directory, "data", "opencode", "log")
+        for (const f of await readdir(logs).catch(() => [] as string[]))
+          console.error(
+            `DBG1886 opencode log ${f}\n`,
+            await readFile(join(logs, f), "utf8"),
+          )
+      }
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
     }
