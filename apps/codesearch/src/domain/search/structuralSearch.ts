@@ -75,10 +75,24 @@ function astGrepScan(args: readonly string[]): string[] {
 }
 
 /**
+ * True for a pattern of one metavariable (`$A`, `$$$ARGS`, `$$$`). It
+ * matches any node, and a `scan` rule must name a node kind, so only `run`
+ * takes it. It holds no text of a tenant: only `$`, capital letters, digits
+ * and `_`, so it can be in argv (ADR-079, decision 7).
+ */
+function isMetavariable(pattern: string): boolean {
+  return /^(\$\$\$|\$(\$\$)?[A-Z_][A-Z0-9_]*)$/.test(pattern)
+}
+
+/**
  * The argv of ast-grep for one search. `paths` are relative to the
  * checkout, which is the cwd, so the argv holds no org or repository id.
+ * The pattern is in argv only when it is one metavariable; else it is in the
+ * rules on stdin.
  */
 export function buildAstGrepArgv(input: {
+  pattern: string
+  lang?: string
   globs?: readonly string[]
   paths: readonly string[]
 }): string[] {
@@ -89,7 +103,17 @@ export function buildAstGrepArgv(input: {
   // A user glob skips the hidden file check. The last matching glob wins, so
   // this exclusion must come after every user glob.
   args.push("--globs", "!.git", "--", ...input.paths)
-  return astGrepScan(args)
+  if (!isMetavariable(input.pattern)) return astGrepScan(args)
+  return [
+    "ast-grep",
+    "run",
+    "--config",
+    "/dev/null",
+    "--pattern",
+    input.pattern,
+    ...(input.lang ? ["--lang", input.lang] : []),
+    ...args,
+  ]
 }
 
 async function parseMatch(
@@ -173,19 +197,24 @@ export async function runStructuralSearch(input: {
     input.checkoutPath,
     input.paths,
   )
-  const languages = input.lang
-    ? [input.lang]
-    : await patternLanguages(input.pattern)
-  if (languages.length === 0) return []
+  const metavariable = isMetavariable(input.pattern)
+  let stdin: Uint8Array | "ignore" = "ignore"
+  if (!metavariable) {
+    const languages = input.lang
+      ? [input.lang]
+      : await patternLanguages(input.pattern)
+    if (languages.length === 0) return []
+    stdin = astGrepRules(input.pattern, languages)
+  }
   const argv = buildAstGrepArgv({
-    globs: input.globs,
+    ...input,
     paths: resolved.paths.map(
       (path) => relative(resolved.checkoutPath, path) || ".",
     ),
   })
   const subprocess = Bun.spawn(argv, {
     cwd: resolved.checkoutPath,
-    stdin: astGrepRules(input.pattern, languages),
+    stdin,
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -194,7 +223,9 @@ export async function runStructuralSearch(input: {
     new Response(subprocess.stderr).text(),
     subprocess.exited,
   ])
-  if (exitCode !== 0) {
+  // `run` exits with 1 when it finds nothing.
+  const noMatch = metavariable && exitCode === 1 && stderr.trim() === ""
+  if (exitCode !== 0 && !noMatch) {
     throw new Error(
       `ast-grep failed with exit code ${exitCode}${
         stderr.trim() ? `: ${stderr.trim()}` : ""
@@ -213,14 +244,15 @@ export async function runStructuralSearch(input: {
  * check fails the search.
  */
 async function patternLanguages(pattern: string): Promise<string[]> {
-  // The languages of ast-grep 0.51
-  // (https://ast-grep.github.io/reference/languages.html).
+  // The languages of ast-grep 0.51.3, the version of the image: each name
+  // that `--lang` takes, without the aliases.
   const languages = [
     "bash",
     "c",
     "cpp",
     "csharp",
     "css",
+    "dart",
     "elixir",
     "go",
     "haskell",
@@ -231,6 +263,7 @@ async function patternLanguages(pattern: string): Promise<string[]> {
     "json",
     "kotlin",
     "lua",
+    "markdown",
     "nix",
     "php",
     "python",
@@ -242,6 +275,7 @@ async function patternLanguages(pattern: string): Promise<string[]> {
     "tsx",
     "typescript",
     "yaml",
+    "zig",
   ]
   const parses = async (language: string) => {
     const subprocess = Bun.spawn(astGrepScan(["/dev/null"]), {

@@ -10,8 +10,9 @@ import { REPO_CACHE_DIR } from "../../config/paths.js"
  * folders) becomes relative to `cwd`, for example `../default.go.scip`,
  * `../../jobs/<uuid>/tmp/x` or `./cmd/api`, also after a `--flag=` prefix.
  * A relative path starts with `.`, so a folder name that starts with `-`
- * never reads as an option. The child must start in `cwd`. Throws when an element still holds the org id or the
- * repository id, so a new argv cannot give them to other processes.
+ * never reads as an option. The child must start in `cwd`. Throws when an
+ * element still holds the org id or the repository id, so a new argv cannot
+ * give them to other processes.
  */
 export function childArgv(
   argv: readonly string[],

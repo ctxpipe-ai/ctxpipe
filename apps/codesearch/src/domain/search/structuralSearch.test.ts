@@ -33,13 +33,19 @@ import {
 function stubBunSpawnWithNode(): string[][] {
   const calls: string[][] = []
   vi.stubGlobal("Bun", {
-    spawn: (argv: string[], options: { cwd: string; stdin?: Uint8Array }) => {
+    spawn: (
+      argv: string[],
+      options: { cwd: string; stdin?: Uint8Array | "ignore" },
+    ) => {
       calls.push(argv)
       const input = join(
         mkdtempSync(join(tmpdir(), "structural-search-stdin-")),
         "stdin",
       )
-      writeFileSync(input, options.stdin ?? new Uint8Array())
+      writeFileSync(
+        input,
+        options.stdin instanceof Uint8Array ? options.stdin : new Uint8Array(),
+      )
       const stdin = openSync(input, "r")
       const child = spawn(argv[0] as string, argv.slice(1), {
         cwd: options.cwd,
@@ -60,6 +66,8 @@ function stubBunSpawnWithNode(): string[][] {
 describe("buildAstGrepArgv", () => {
   it("builds an ast-grep argv without shell interpretation", () => {
     const argv = buildAstGrepArgv({
+      pattern: "$CALL($ARG); rm -rf /",
+      lang: "typescript",
       globs: ["src/**/*.ts", "!**/*.test.ts"],
       paths: ["src", "packages/api"],
     })
@@ -199,14 +207,18 @@ describe("the pattern check without a language", () => {
 describe("runStructuralSearch and ast-grep run", () => {
   // `scan` with a rule on stdin replaces `run --pattern`; each search finds
   // the files that `run` finds. With a language, neither searches a file
-  // whose name has no extension of that language, also when it is named.
+  // whose name has no extension of that language, also when it is named. A
+  // pattern of one metavariable, which `scan` refuses, still goes to `run`.
   it.each([
-    { lang: "bash", paths: ["bin/script"] },
-    { lang: "bash", paths: ["."] },
-    { lang: undefined, paths: ["."] },
+    { pattern: "echo $A", lang: "bash", paths: ["bin/script"] },
+    { pattern: "echo $A", lang: "bash", paths: ["."] },
+    { pattern: "echo $A", lang: undefined, paths: ["."] },
+    { pattern: "$A", lang: "bash", paths: ["run.sh"] },
+    { pattern: "$A", lang: undefined, paths: ["run.sh"] },
+    { pattern: "String $F() => $E;", lang: undefined, paths: ["main.dart"] },
   ])(
-    "finds the files of ast-grep run: $lang $paths",
-    async ({ lang, paths }) => {
+    "finds the files of ast-grep run: $pattern $lang $paths",
+    async ({ pattern, lang, paths }) => {
       const root = await realpath(
         await mkdtemp(join(tmpdir(), "structural-search-")),
       )
@@ -218,7 +230,10 @@ describe("runStructuralSearch and ast-grep run", () => {
       )
       await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
       await writeFile(join(checkoutPath, "main.py"), "print(1)\n")
-      const pattern = "echo $A"
+      await writeFile(
+        join(checkoutPath, "main.dart"),
+        "String welcome() => Greeter('ctxpipe').greet();\n",
+      )
       // `run` exits with 1 when it finds nothing.
       const runFiles = spawnSync(
         "ast-grep",
@@ -246,9 +261,11 @@ describe("runStructuralSearch and ast-grep run", () => {
           pattern,
           lang,
           paths: paths.map((path) => join(checkoutPath, path)),
-          limit: 10,
+          limit: 1000,
         })
 
+        // Each case but the file with no extension has a match.
+        expect(runFiles.length > 0).toBe(!paths.includes("bin/script"))
         expect(
           matches.map((match) => relative(checkoutPath, String(match.file))),
         ).toEqual(runFiles)
