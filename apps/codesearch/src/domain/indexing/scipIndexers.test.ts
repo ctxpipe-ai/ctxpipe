@@ -64,7 +64,7 @@ describe("SCIP_INDEXER_ARGV", () => {
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip", "."]],
     ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
-    ["ruby", ["scip-ruby"]],
+    ["ruby", ["scip-ruby", "--no-config", "."]],
     ["dotnet", ["scip-dotnet", "index"]],
     ["dart", ["scip_dart"]],
     ["php", ["scip-php"]],
@@ -392,6 +392,34 @@ describe("runScipIndexer", () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  it.each([
+    ["ruby with no shard", "ruby", false],
+    ["another indexer", "go", true],
+  ] as const)(
+    "rejects exit code 100 from %s",
+    async (_, indexerId, writesShard) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      await mkdir(checkoutPath)
+
+      vi.stubGlobal("Bun", {
+        spawn: vi.fn((argv: string[]) => {
+          if (writesShard) writeFileSync(argv.at(-1) as string, "index")
+          return fakeSubprocess(Promise.resolve(100))
+        }),
+      })
+
+      try {
+        await expect(
+          runScipIndexer({ indexerId, checkoutPath, shardPath }),
+        ).rejects.toThrow("failed with exit code 100")
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("rejects and removes an empty final shard", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

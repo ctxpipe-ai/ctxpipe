@@ -8,8 +8,7 @@
     ],
     "stop": [
       {
-        "command": "bash .agents/hooks/memory-capture.sh memory capture finalize --host cursor --event stop",
-        "loop_limit": 1
+        "command": "bash .agents/hooks/memory-capture.sh memory capture finalize --host cursor --event stop"
       }
     ]
   }

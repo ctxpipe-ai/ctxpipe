@@ -6,17 +6,19 @@ TypeScript AWS CDK library for deploying ctxpipe self-host infrastructure with o
 
 ```ts
 import * as cdk from "aws-cdk-lib";
+import * as route53 from "aws-cdk-lib/aws-route53";
 import { CtxPipe } from "@ctxpipe/aws-cdk";
 
 const app = new cdk.App();
 const stack = new cdk.Stack(app, "CtxPipeStack");
+const hostedZone = route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+  hostedZoneId: "Z0123456789ABCDEF",
+  zoneName: "example.com",
+});
 
 new CtxPipe(stack, "CtxPipe", {
   size: "medium",
-  customDomain: {
-    domainName: "app.example.com",
-    hostedZoneId: "Z0123456789ABCDEF",
-  },
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     baseUrl: "https://api.openai.com/v1",
     apiKey: cdk.SecretValue.unsafePlainText("replace-model-api-key"),
@@ -27,13 +29,66 @@ new CtxPipe(stack, "CtxPipe", {
 
 Deploy with your CDK app as usual (`cdk synth`, then `cdk deploy`).
 
+### An existing setup (VPC, certificate, external DNS)
+
+The construct can use an AWS setup that you have. Each of these props takes a resource that you have, and the stack makes the resource only when you omit it:
+
+```ts
+import * as acm from "aws-cdk-lib/aws-certificatemanager";
+import * as ec2 from "aws-cdk-lib/aws-ec2";
+
+new CtxPipe(stack, "CtxPipe", {
+  customDomain: {
+    domainName: "ctxpipe.example.com",
+    // No hostedZone: the DNS of the domain is not in Route 53 of the account.
+    certificate: acm.Certificate.fromCertificateArn(stack, "Cert", certificateArn),
+  },
+  network: {
+    vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
+    // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
+    privateSubnets: { subnetGroupName: "ctxpipe" },
+  },
+  loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
+  modelProvider: { kind: "bedrock" },
+});
+```
+
+- `network`: the VPC and its subnets. The load balancer goes in `publicSubnets` (default: the public subnets). The services, the database, EFS, the knowledge store and the sandbox host go in `privateSubnets`. These subnets need a route to the internet (for example a NAT gateway). Each one needs an IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of `privateSubnets`. Thus, give subnets that only ctxpipe uses. With `network.vpc`, `privateSubnets` is required while the sandbox host is on. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. Default: a new VPC with a NAT gateway.
+- `customDomain.hostedZone`: a public Route 53 zone that holds the domain, imported with `HostedZone.fromHostedZoneAttributes` or `HostedZone.fromLookup`. With a zone, the stack writes the certificate validation record, the alias records and the DKIM records in it.
+- `customDomain.certificate`: an issued ACM certificate in the stack Region that covers the domain. Without it, the stack makes a certificate and validates it in the zone. Synth fails when you set neither `hostedZone` nor `certificate`.
+- `email`: `domain` is the SES domain identity (default: the zone name, else the app domain), and `fromAddress` is the sender (default `ctxpipe-noreply@<domain>`).
+- `loadBalancer`: `allowedCidrs` admits only these IPv4 CIDRs on ports 80 and 443 (default: all addresses). The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. With `securityGroup`, the load balancer uses your group, and you own its ingress rules. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services.
+
+Without a zone, the stack output `DnsRecords` is a JSON list of the records that your DNS admin writes: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs of the SES identity (`[{ "name", "type": "CNAME", "value" }]`). The stack also gives the DKIM records there when the email domain is not in the zone.
+
+The construct has the public read-only properties `vpc`, `loadBalancer` and `cluster`, so that you can add a WAF web ACL, alarms or rules.
+
+### Upgrading from 3.x
+
+`customDomain.hostedZoneId` is gone. Change one line of your app:
+
+```ts
+// 3.x
+customDomain: { domainName: "app.example.com", hostedZoneId: "Z0123456789ABCDEF" },
+// 4.0.0
+customDomain: {
+  domainName: "app.example.com",
+  hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+    hostedZoneId: "Z0123456789ABCDEF",
+    zoneName: "example.com",
+  }),
+},
+```
+
+The upgrade keeps the certificate, the alias records, the SES identity and its DKIM records. It deletes the hosted zone lookup and its Lambda, the SES SMTP IAM user and its access key, and the secret `SmtpSecret`: the backend now sends mail through the SES API with its task role. The property `smtpSecret` and the output `SmtpSecretArn` are gone.
+
 ### Bedrock (task-role IAM, native SDK)
 
 When `modelProvider.kind` is `"bedrock"`, the construct wires `MODEL_PROVIDER=bedrock`, `MODEL_BEDROCK_AWS_REGION`, tier model IDs, and IAM on the backend/worker task roles (`bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`). No `MODEL_PROVIDER_API_KEY` secret is created — the backend calls Bedrock Runtime directly with SigV4 credentials from the ECS task role.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  customDomain: { domainName: "app.example.com", hostedZoneId: "Z0123456789ABCDEF" },
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     kind: "bedrock",
     region: "us-east-1", // optional; defaults to stack region
@@ -75,12 +130,12 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 
 ## Deployment needs
 
-`deploymentNeeds(props, { region, hostedZoneName })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
+`deploymentNeeds(props, { region })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
 
 ```ts
 import { deploymentNeeds } from "@ctxpipe/aws-cdk";
 
-const needs = deploymentNeeds(props, { region: "us-east-1", hostedZoneName: "example.com" });
+const needs = deploymentNeeds(props, { region: "us-east-1" });
 needs.models.bedrockModelIds; // with decisionModel: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
 needs.monthlyCostUsd.total; // 285 for `small`
 ```
@@ -157,19 +212,17 @@ modelProvider: {
 ## Required props
 
 - `modelProvider`: model endpoint configuration — OpenAI-compatible HTTP (`openai-like`, default) or Amazon Bedrock via native SDK (`kind: "bedrock"`). See [Model provider](#model-provider) above.
-- `customDomain`: provide `domainName` and `hostedZoneId` to set the public URL to `https://<domainName>` and add:
-  - ACM certificate for the domain (DNS validated in the provided hosted zone),
-  - Route53 DNS validation records required by ACM,
-  - Route53 ALB alias records,
-  - HTTPS listener on ALB,
-  - HTTP -> HTTPS redirect.
-  The same hosted zone ID is also used for SES domain identity and DKIM records.
+- `customDomain`: `domainName` sets the public URL to `https://<domainName>`, with an HTTPS listener on the ALB and an HTTP -> HTTPS redirect. Give `hostedZone`, `certificate`, or both:
+  - with `hostedZone`: Route53 ALB alias records, and the SES DKIM records when the email domain is in the zone;
+  - without `certificate`: an ACM certificate for the domain, DNS validated in `hostedZone`;
+  - without `hostedZone`: the output `DnsRecords` (see [An existing setup](#an-existing-setup-vpc-certificate-external-dns)).
 
 
 
 ## Optional props
 
 - `connectorSecrets`: deployment-wide connector settings for GitHub, Atlassian, Slack, Linear, Notion, and PagerDuty. Omit for first boot if connectors are not configured yet. Linear uses `linearClientId`, `linearClientSecret`, optional `linearRedirectUri`, and `linearWebhookSecret`; Notion uses `notionClientId`, `notionClientSecret`, and `notionWebhookSecret`; Slack uses `slackClientId`, `slackClientSecret`, and `slackSigningSecret`; PagerDuty uses `pagerdutyClientId`, `pagerdutyClientSecret`, and optional `pagerdutyRedirectUri` (no shared webhook secret).
+- `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
 - `sandboxHost`: optional `instanceType` and `dockerVolumeSizeGiB` for the chat sandbox host, and `agentVaultNetworkAllowlist` for a private git server. The host is always created; see [Chat sandbox host](#chat-sandbox-host).
@@ -302,13 +355,13 @@ Networking note:
 
 ## What `CtxPipe` provisions
 
-- VPC with public + private subnets, NAT egress, and an S3 gateway endpoint.
+- VPC with public + private subnets, NAT egress, and an S3 gateway endpoint (only without `network`).
 - ECS cluster and Fargate services for backend, worker, ui, and codesearch.
   - Service deployments use ECS deployment circuit breaker with automatic rollback.
 - Deploy-time database migration as a one-off ECS Fargate task triggered by a CloudFormation custom resource before service deployment.
 - Aurora PostgreSQL (private), EFS (codesearch `/data`).
 - Secrets Manager secrets for database URL, model provider API key (openai-like only), and optional connectors.
-- SES domain identity + DKIM records + SMTP credentials in Secrets Manager for backend email delivery.
+- SES domain identity and DKIM records. The backend sends mail through the SES API with its task role (no IAM user).
 - Public ALB routing to backend only (UI/codesearch remain internal-only).
 - One EC2 Docker host for Workspace chat sandboxes (see [Chat sandbox host](#chat-sandbox-host)).
 - One EC2 ClickHouse host for the knowledge store, with an EBS volume and an S3 bucket (see [Knowledge store](#knowledge-store)).
@@ -323,8 +376,8 @@ Runtime defaults injected by the construct include:
 - `AUTH_SECRET` generated in Secrets Manager and injected into backend/worker/codesearch/migrate tasks
 - `DATABASE_URL` secret injected into backend/worker/codesearch tasks (rewritten to the `ctxpipe_app` role during migrate; you do not add a second connection string or `CtxPipe` prop)
 - `CLICKHOUSE_URL` for backend (`ctxpipe_reader`), worker (`ctxpipe_writer`), and migrate (admin), each from its own Secrets Manager secret
-- `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS` injected into backend from SES SMTP credentials
-  - `EMAIL_FROM_ADDRESS` is always `ctxpipe-noreply@<hosted-zone-apex>`
+- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` for the backend
+  - `EMAIL_FROM_ADDRESS` is `email.fromAddress`, else `ctxpipe-noreply@<email domain>`
 
 
 
@@ -417,7 +470,7 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `AUTH_SECRET` (Secrets Manager generated value)
 - `DATABASE_URL` (Secrets Manager + Aurora endpoint; runtime value is `ctxpipe_app`, migrate keeps the Aurora master)
 - `UI_PROXY_URL` and `CODESEARCH_URL` (internal service DNS)
-- `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS` (SES SMTP + Secrets Manager)
+- `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` (the SES API with the task role of the backend)
 - `SANDBOX_PROVIDER`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` (sandbox host; certificate files written by an init container)
 
 ### Optional second deploy (connector onboarding)

@@ -33,14 +33,19 @@ const STRIP_INDEXER_PREFIX: &str = "scip-typescript npm ";
 const FORMAT_OPTIONS_PREFIX: &str = "// format-options:";
 /// The marker of a line that shows an addition (known difference 8).
 const ADDITION: &str = "addition ";
-/// The `scip lint` error of a reference to a symbol of another package or of
-/// a library file. The indexer writes no external symbols yet, and neither
-/// does scip-typescript 0.6.2. CTX-1830 adds them and removes this exception.
-const NO_EXTERNAL_SYMBOL: &str =
-    "but there is no matching SymbolInformation in external symbols or any document";
+/// The `scip lint` error of a local symbol that has references and no
+/// definition in its document, for example the import of a module that
+/// TypeScript 7 does not resolve (known difference 6). As 0.6.2, the indexer
+/// writes the `SymbolInformation` of a symbol at its definition. Each global
+/// symbol has its information in a document or in the external symbols
+/// (ADR-077, decision 9), so this message for a global symbol fails the test.
+const LOCAL_WITHOUT_DEFINITION: (&str, &str) = (
+    "for symbol local ",
+    "but there is no matching SymbolInformation in external symbols or any document",
+);
 /// The `scip lint` error of a relationship to a symbol that the lint did not
-/// see yet. It has two causes: the target is an external symbol (see above),
-/// or a later document defines it. The lint reads the documents in order and
+/// see yet: a later document defines it, or it is an external symbol, which
+/// the index has after the documents. The lint reads the documents in order and
 /// checks a relationship only against the documents before it, so the order
 /// of the files of the program changes the result.
 const NO_EARLIER_RELATIONSHIP_TARGET: &str =
@@ -96,6 +101,7 @@ fn snapshots_match_scip_typescript() {
                 fs::write(file, &obtained).unwrap();
             }
         }
+        additions.extend(external_symbol_additions(&name, &index));
         // A 0.6.2 output with no scip-tsrs document: each line is missing.
         for file in expected_files {
             let expected = fs::read_to_string(expected_root.join(&file)).unwrap();
@@ -158,6 +164,33 @@ fn snapshots_match_scip_typescript() {
     );
 }
 
+/// The external symbols of an index (ADR-077, decision 9), which 0.6.2 does
+/// not write: one addition line for each field, as
+/// `<fixture> external <symbol> | <field> <value>`. A documentation entry is
+/// a JSON string, so that it is on one line.
+fn external_symbol_additions(name: &str, index: &Index) -> Vec<String> {
+    let mut lines = Vec::new();
+    for info in &index.external_symbols {
+        let prefix = format!(
+            "{name} external {} |",
+            info.symbol.trim_start_matches(STRIP_INDEXER_PREFIX)
+        );
+        let kind = info
+            .kind
+            .enum_value()
+            .map_or_else(|value| value.to_string(), |kind| format!("{kind:?}"));
+        lines.push(format!("{prefix} kind {kind}"));
+        lines.push(format!("{prefix} display_name {}", info.display_name));
+        for entry in &info.documentation {
+            lines.push(format!(
+                "{prefix} documentation {}",
+                serde_json::to_string(entry).unwrap()
+            ));
+        }
+    }
+    lines
+}
+
 /// Removes the addition lines from a snapshot. Returns the snapshot that the
 /// test compares with 0.6.2, and each addition line, with its prefix
 /// removed, after the occurrence line that it belongs to.
@@ -189,8 +222,8 @@ fn split_additions(snapshot: &str) -> (String, Vec<String>) {
 /// Indexes one input project with the scip-tsrs binary and checks the index
 /// with `scip lint`. The flags come from the fixture, as in `main.test.ts` of
 /// scip-typescript 0.6.2: `--infer-tsconfig` when it has no `tsconfig.json`,
-/// and the pnpm or npm flag of its `package.json`. The `pnpm` of
-/// `tests/snapshots/bin/` lists the workspaces.
+/// and the Yarn, pnpm or npm flag of its `package.json`. The `yarn` and the
+/// `pnpm` of `tests/snapshots/bin/` list the workspaces.
 fn index_project(project: &Path, name: &str) -> Index {
     let output = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(format!("{name}.scip"));
     link_workspace_packages(project, name);
@@ -200,6 +233,10 @@ fn index_project(project: &Path, name: &str) -> Index {
     let npm = package_manager.starts_with("npm@");
     let flags = [
         ("--infer-tsconfig", !project.join("tsconfig.json").exists()),
+        (
+            "--yarn-workspaces",
+            !manifest["workspaces"].is_null() && !npm,
+        ),
         ("--pnpm-workspaces", package_manager.contains("pnpm")),
         ("--npm-workspaces", npm),
     ];
@@ -237,8 +274,9 @@ fn index_project(project: &Path, name: &str) -> Index {
         })
         .filter(|line| {
             !line.trim().is_empty()
-                && !line.ends_with(NO_EXTERNAL_SYMBOL)
                 && !line.ends_with(NO_EARLIER_RELATIONSHIP_TARGET)
+                && !(line.contains(LOCAL_WITHOUT_DEFINITION.0)
+                    && line.ends_with(LOCAL_WITHOUT_DEFINITION.1))
         })
         .collect();
     assert!(
@@ -251,14 +289,27 @@ fn index_project(project: &Path, name: &str) -> Index {
 
 /// Makes the `node_modules` links of the workspace packages of a fixture.
 /// The `prepare` script of scip-typescript 0.6.2 makes them with
-/// `pnpm install` before its snapshot tests. Git ignores them.
+/// `pnpm install` and `yarn install` before its snapshot tests. Git ignores
+/// them.
 fn link_workspace_packages(project: &Path, name: &str) {
     // The fixture, the link, and the target of the link.
-    const LINKS: [(&str, &str, &str); 1] = [(
-        "pnpm-workspaces",
-        "packages/b/node_modules/@example/a",
-        "../../../a",
-    )];
+    const LINKS: [(&str, &str, &str); 3] = [
+        (
+            "pnpm-workspaces",
+            "packages/b/node_modules/@example/a",
+            "../../../a",
+        ),
+        (
+            "multi-project",
+            "node_modules/@example/a",
+            "../../packages/a",
+        ),
+        (
+            "multi-project",
+            "node_modules/@example/b",
+            "../../packages/b",
+        ),
+    ];
     for (fixture, link, target) in LINKS {
         let link = project.join(link);
         if fixture == name && fs::symlink_metadata(&link).is_err() {

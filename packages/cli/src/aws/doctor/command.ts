@@ -29,6 +29,10 @@ export function addDoctorCommand(aws: Command): void {
       "--stack-name <name>",
       "The CloudFormation stack name (default: Ctxpipe)",
     )
+    .option(
+      "--vpc-id <id>",
+      "The VPC of the user, before init (default: a new VPC)",
+    )
     .option("--json", "Print one JSON object on stdout")
     .action(async (options: DoctorOptions) => {
       await runAwsCommand(

@@ -15,27 +15,35 @@ export class NetworkingConstruct extends Construct {
   ) {
     super(scope, id)
 
-    const vpc = new ec2.Vpc(this, "Vpc", {
-      maxAzs: props.maxAzs,
-      natGateways: props.natGateways,
-      // Same-region S3 traffic (the cold parts of the knowledge store, image
-      // layers) skips the NAT gateway and its per-GB charge.
-      gatewayEndpoints: {
-        S3: { service: ec2.GatewayVpcEndpointAwsService.S3 },
-      },
-      subnetConfiguration: [
-        {
-          name: "public",
-          subnetType: ec2.SubnetType.PUBLIC,
-          cidrMask: 24,
+    const vpc =
+      props.network?.vpc ??
+      new ec2.Vpc(this, "Vpc", {
+        maxAzs: props.maxAzs,
+        natGateways: props.natGateways,
+        // Same-region S3 traffic (the cold parts of the knowledge store, image
+        // layers) skips the NAT gateway and its per-GB charge.
+        gatewayEndpoints: {
+          S3: { service: ec2.GatewayVpcEndpointAwsService.S3 },
         },
-        {
-          name: "private",
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-          cidrMask: 24,
-        },
-      ],
-    })
+        subnetConfiguration: [
+          {
+            name: "public",
+            subnetType: ec2.SubnetType.PUBLIC,
+            cidrMask: 24,
+          },
+          {
+            name: "private",
+            subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+            cidrMask: 24,
+          },
+        ],
+      })
+    const publicSubnets = props.network?.publicSubnets ?? {
+      subnetType: ec2.SubnetType.PUBLIC,
+    }
+    const privateSubnets = props.network?.privateSubnets ?? {
+      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
+    }
 
     const appSecurityGroup = new ec2.SecurityGroup(this, "AppSecurityGroup", {
       vpc,
@@ -84,27 +92,56 @@ export class NetworkingConstruct extends Construct {
       },
     })
 
+    const { allowedCidrs, securityGroup } = props.loadBalancer ?? {}
+    if (allowedCidrs && securityGroup)
+      throw new Error(
+        "loadBalancer: set allowedCidrs or securityGroup, not both. With securityGroup, add the ingress rules to it yourself.",
+      )
+    // The load balancer has IPv4 addresses only. CDK checks each CIDR.
+    const peers = allowedCidrs?.map((cidr) => {
+      if (cidr.includes(":"))
+        throw new Error(
+          `loadBalancer.allowedCidrs: the load balancer has IPv4 addresses only, so give IPv4 CIDRs; got ${JSON.stringify(cidr)}`,
+        )
+      return ec2.Peer.ipv4(cidr)
+    })
+    if (peers && !peers.length)
+      throw new Error(
+        "loadBalancer.allowedCidrs is empty; omit it to admit all addresses",
+      )
+
     const alb = new elbv2.ApplicationLoadBalancer(this, "Alb", {
       vpc,
       internetFacing: true,
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PUBLIC,
-      },
+      vpcSubnets: publicSubnets,
+      securityGroup,
     })
+    // Without allowedCidrs and securityGroup, the listeners admit all
+    // addresses (`open`).
+    const listenersOpen = !peers && !securityGroup
+    for (const peer of peers ?? [])
+      for (const port of [80, 443])
+        alb.connections.allowFrom(
+          peer,
+          ec2.Port.tcp(port),
+          `Allow ${port} from ${peer.uniqueId}`,
+        )
 
     const httpListener = alb.addListener("HttpListener", {
       port: 80,
-      open: true,
+      open: listenersOpen,
     })
 
     this.resources = {
       vpc,
+      privateSubnets,
       appSecurityGroup,
       dbSecurityGroup,
       efsSecurityGroup,
       cluster,
       alb,
       httpListener,
+      listenersOpen,
     }
   }
 }

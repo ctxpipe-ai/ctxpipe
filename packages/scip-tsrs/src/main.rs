@@ -26,9 +26,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context as _, Result, bail};
 use protobuf::{Message, MessageField};
-use scip::types::{Document, Index, Metadata, PositionEncoding, TextEncoding, ToolInfo};
+use scip::types::{
+    Document, Index, Metadata, PositionEncoding, SymbolInformation, TextEncoding, ToolInfo,
+};
 
-use crate::indexer::{FileIndexer, ProjectState};
+use crate::indexer::{ExternalSymbols, FileIndexer, ProjectState};
 use crate::packages::Packages;
 use crate::project::{Discovery, ProjectConfig};
 use crate::tsrs::{Project, SourceFileApi};
@@ -184,6 +186,7 @@ fn run(options: &Options) -> Result<bool> {
     }
 
     let mut output = Output::create(&cwd.join(&options.output), &cwd)?;
+    let mut external = ExternalSymbols::default();
     let mut discovery = Discovery::new(&cwd, options.infer_tsconfig);
     for project in &projects {
         let display_name = if project == "." {
@@ -197,7 +200,7 @@ fn run(options: &Options) -> Result<bool> {
         let display_name = config.display_name.clone();
         // A panic of one project does not stop the other projects.
         let result = panic::catch_unwind(AssertUnwindSafe(|| {
-            index_project(config, options, &cwd, &mut output)
+            index_project(config, options, &cwd, &mut output, &mut external)
         }));
         match result {
             Ok(result) => result?,
@@ -206,7 +209,7 @@ fn run(options: &Options) -> Result<bool> {
     }
 
     if output.documents > 0 {
-        output.finish()?;
+        output.finish(external.into_symbols())?;
         // 0.6.2 writes the output path as the command line gives it.
         println!("done {}", options.output);
         Ok(true)
@@ -229,6 +232,7 @@ fn index_project(
     options: &Options,
     cwd: &Path,
     output: &mut Output,
+    external: &mut ExternalSymbols,
 ) -> Result<()> {
     let start = Instant::now();
     let ProjectConfig {
@@ -256,6 +260,7 @@ fn index_project(
         let mut state = ProjectState::new(
             Packages::new(root.display().to_string()),
             cwd.display().to_string(),
+            external,
         );
         // The files of the loop below, so that each reference has its definition.
         let indexed_files: Vec<_> = files
@@ -289,10 +294,12 @@ fn index_project(
             // 0.6.2 marks a file as indexed only when it wrote a document, so that
             // a later project can index a file with no occurrences.
             if !document.occurrences.is_empty() {
+                state.define(&document);
                 output.write(file_name, document)?;
             }
         }
         progress.finish();
+        state.finish(project.checker());
         Ok(true)
     })?;
     if indexed {
@@ -373,8 +380,14 @@ impl Output {
         Ok(())
     }
 
-    /// Writes the rest of the index and renames it to the output path.
-    fn finish(mut self) -> Result<()> {
+    /// Writes the rest of the index (the external symbols, ADR-077 decision
+    /// 9) and renames it to the output path.
+    fn finish(mut self, external_symbols: Vec<SymbolInformation>) -> Result<()> {
+        // With no external symbols, the message is empty: zero bytes.
+        self.write_index(Index {
+            external_symbols,
+            ..Index::default()
+        })?;
         let writer = self.writer.take().context("the output is closed")?;
         writer.into_inner()?.sync_all()?;
         fs::rename(&self.temporary, &self.path)
