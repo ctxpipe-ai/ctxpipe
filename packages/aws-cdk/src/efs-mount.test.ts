@@ -40,8 +40,8 @@ describe("Codesearch EFS mount", () => {
       RootDirectory: {
         Path: "/codesearch",
         CreationInfo: {
-          OwnerUid: "1000",
-          OwnerGid: "1000",
+          OwnerUid: "0",
+          OwnerGid: "0",
           Permissions: "755",
         },
       },
