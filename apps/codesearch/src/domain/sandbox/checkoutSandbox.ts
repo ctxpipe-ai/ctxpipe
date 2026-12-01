@@ -183,7 +183,11 @@ function startWrapper(
     const statusPipe = child.stdio[4] as NodeJS.ReadableStream
     statusPipe.setEncoding("utf8")
     statusPipe.on("data", (data: string) => (status += data))
-    ;(child.stdio[3] as NodeJS.WritableStream).end(grantsText(job, uid))
+    const grantPipe = child.stdio[3] as NodeJS.WritableStream
+    // A wrapper that ends before it reads the grants closes the pipe; its
+    // missing status line then gives the result.
+    grantPipe.on("error", () => {})
+    grantPipe.end(grantsText(job, uid))
 
     let timedOut = false
     let overMemoryLimit = false
