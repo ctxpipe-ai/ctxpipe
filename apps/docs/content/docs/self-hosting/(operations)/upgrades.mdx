@@ -375,14 +375,19 @@ Do these steps before you deploy:
 
 For source-based Compose deployments, keep your `docker-compose.override.yml`
 (named volumes, extra environment variables, port bindings) in place.
-If the Postgres data of your deployment is on an anonymous volume, first copy
-it to `postgres_data`: see
-[Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
-Then run:
+Check out the target release:
 
 ```bash
 git fetch origin
 git checkout <target-ref>
+```
+
+If the Postgres data of your deployment is on an anonymous volume, copy it to
+`postgres_data` now, before you start the stack: see
+[Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
+Then build the images and start the stack:
+
+```bash
 docker compose --profile deploy build
 docker compose --profile deploy up -d
 ```

@@ -64,6 +64,13 @@ x-agent-vault-limits: &agent-vault-limits
   AGENT_VAULT_RATELIMIT_LOCK: "true"
   AGENT_VAULT_TELEMETRY: "false"
 
+# The timing of the health checks of the app services.
+x-app-healthcheck: &app-healthcheck
+  interval: 10s
+  timeout: 5s
+  retries: 6
+  start_period: 30s
+
 x-dind-image: &dind-image docker:29.9.3-dind@sha256:7bf70dcb85c822e3fa6f2d332143e474b99147b9d7b39102b0cfe8b04a7dd61b
 
 services:
@@ -450,11 +457,8 @@ services:
         ipv4_address: 172.30.99.10
         aliases: [backend.sandbox.ctxpipe.internal]
     healthcheck:
+      <<: *app-healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/.status"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
     # Not `dind`, `chat-sandbox-image` or `agent-vault`: without them only
     # chat fails (503).
     depends_on:
@@ -521,11 +525,8 @@ services:
     # The worker serves no HTTP. It is healthy while the OpenWorkflow worker,
     # the child of its supervisor, runs.
     healthcheck:
+      <<: *app-healthcheck
       test: ["CMD", "pgrep", "-f", "openworkflow/cli"]
-      interval: 10s
-      timeout: 5s
-      retries: 3
-      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -556,11 +557,8 @@ services:
       - "127.0.0.1:${CTXPIPE_UI_HOST_PORT:-3002}:3002"
     # A static file: no page render and no call to the backend.
     healthcheck:
+      <<: *app-healthcheck
       test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/robots.txt"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
-      start_period: 30s
 
   codesearch:
     profiles: [deploy]
@@ -590,10 +588,8 @@ services:
     # fetch fails only when nothing listens on its port. The start can clean
     # a large cache first.
     healthcheck:
+      <<: *app-healthcheck
       test: ["CMD", "bun", "-e", "await Promise.all([fetch('http://127.0.0.1:3001/'), fetch('http://127.0.0.1:6070/')])"]
-      interval: 10s
-      timeout: 5s
-      retries: 6
       start_period: 120s
     depends_on:
       migrate:

@@ -1,6 +1,6 @@
 # ADR-015: Docker Compose profiles and small-scale container deploy
 
-**Status:** Accepted (amended 2026-11-28, [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): ClickHouse replaces FalkorDB in both profiles) | **Date:** 2026-03-23 | **Tags:** dev, docker, compose, deploy
+**Status:** Accepted (amended 2026-11-28, [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): ClickHouse replaces FalkorDB in both profiles; amended 2026-12-01, [CTX-1740](https://linear.app/ctxpipe/issue/CTX-1740): Postgres named volume, settings, health checks) | **Date:** 2026-03-23 | **Tags:** dev, docker, compose, deploy
 
 ## Context
 
