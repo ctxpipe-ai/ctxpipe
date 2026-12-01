@@ -404,6 +404,9 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     expect(instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
       "ctxpipe serves the default branch; do not use it for your current repository",
     )
+    expect(instructions).toContain(
+      "\n\nAnswers:\nRead a result with read_file before you cite it.\n",
+    )
     expect(instructions).toContain(`\n- ${seed.orgSlug}: payments, platform`)
     expect(instructions).not.toContain(otherOrgs[0]?.slug)
     expect(instructions).not.toContain("secret-plans")
