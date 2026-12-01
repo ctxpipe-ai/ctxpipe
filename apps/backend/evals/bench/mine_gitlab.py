@@ -19,10 +19,11 @@ Each request is cached under DIR/raw/http, so a second run makes no request.
 `closure` pulls each item of a scoped project or of the epic group that a
 pulled item references and the pull did not get (one hop: the label filter
 and the window leave such items out).
-`visibility` asks gitlab.com, with no token and a cache of its own, which
-namespace of the pulled items the public sees: DIR/visibility.json. The freeze
-keeps only the items of a public namespace, so a token never adds text that
-the public cannot read.
+`visibility` asks gitlab.com, with no token and a cache of its own, what the
+public sees of each namespace of the pulled items (the visibility, and the
+access level of the issues and the merge requests of a project):
+DIR/visibility.json. The freeze and the miner keep only the items that an
+anonymous reader sees, so a token never adds text that the public cannot read.
 `authors` gives the GitLab login of each handbook commit that the translation
 names (DIR/notes/handbook-commits.json): DIR/handbook-authors.json.
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
@@ -317,18 +318,41 @@ HANDBOOK_PROJECT = "gitlab-com/content-sites/handbook"
 
 
 def pull_visibility(out, budget):
-    """The visibility of each namespace of the pulled items, as an anonymous reader sees it."""
+    """What an anonymous reader sees of each namespace of the pulled items: the
+    visibility of the project or group, and for a project the access level of
+    its issues and of its merge requests (a public project can keep them for
+    its members)."""
     client = Client(Path(out) / "raw" / "http-anonymous", budget, anonymous=True)
     homes = sorted({path.parent.name.replace("__", "/") for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
-    visibility = {}
-    for start in range(0, len(homes), 20):
-        batch = homes[start : start + 20]
-        fields = " ".join(f'p{i}: project(fullPath: {json.dumps(h)}) {{ visibility }} g{i}: group(fullPath: {json.dumps(h)}) {{ visibility }}' for i, h in enumerate(batch))
-        data = client.graphql(f"{{ {fields} }}")["data"]
+    seen = {}
+    for start in range(0, len(homes), 10):
+        batch = homes[start : start + 10]
+        fields = " ".join(
+            f"p{i}: project(fullPath: {json.dumps(h)}) {{ visibility issuesAccessLevel {{ stringValue }} mergeRequestsAccessLevel {{ stringValue }} }}"
+            f" g{i}: group(fullPath: {json.dumps(h)}) {{ visibility }}"
+            for i, h in enumerate(batch)
+        )
+        body = client.graphql(f"{{ {fields} }}")
+        if body.get("errors"):
+            raise RuntimeError(json.dumps(body["errors"])[:500])
         for i, home in enumerate(batch):
-            node = data.get(f"p{i}") or data.get(f"g{i}") or {}
-            visibility[home] = node.get("visibility")
-    return visibility
+            project, group = body["data"].get(f"p{i}"), body["data"].get(f"g{i}")
+            if project:
+                seen[home] = {
+                    "visibility": project["visibility"],
+                    "work_items": (project.get("issuesAccessLevel") or {}).get("stringValue"),
+                    "merge_requests": (project.get("mergeRequestsAccessLevel") or {}).get("stringValue"),
+                }
+            elif group:
+                seen[home] = {"visibility": group["visibility"], "epics": "PUBLIC"}
+    return seen
+
+
+def public(visibility, home, folder):
+    """True when an anonymous reader sees the items of `folder` (work_items,
+    merge_requests or epics) of the namespace `home` (DIR/visibility.json)."""
+    seen = visibility.get(home) or {}
+    return seen.get("visibility") == "public" and seen.get(folder) in ("ENABLED", "PUBLIC")
 
 
 def pull_authors(puller, out):
@@ -608,8 +632,8 @@ def freeze(out, T, names):
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         home = path.parent.name.replace("__", "/")
-        if visibility.get(home) != "public":
-            counts["items of a namespace that is not public (left out)"] += 1
+        if not public(visibility, home, kind):
+            counts["items that an anonymous reader does not see (left out)"] += 1
             continue
         item = json.loads(path.read_text())
         frozen = freeze_item(item, kind, home, T, names, counts)

@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import login, notes_of, widget_of
+from mine_gitlab import login, notes_of, public, widget_of
 from translate_gitlab import BOT
 
 # The words of a text that points at an earlier decision.
@@ -138,7 +138,7 @@ def post_t_items(twin):
     visibility = json.loads((twin.base / "visibility.json").read_text())
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
-        if visibility.get(path.parent.name.replace("__", "/")) != "public":
+        if not public(visibility, path.parent.name.replace("__", "/"), kind):
             continue
         item = json.loads(path.read_text())
         if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)) or item.get("confidential"):
