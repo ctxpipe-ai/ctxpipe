@@ -319,7 +319,10 @@ def pull_visibility(out, budget):
     visibility of the project or group, and for a project the access level of
     its issues and of its merge requests (a public project can keep them for
     its members)."""
-    client = Client(Path(out) / "raw" / "http-anonymous", budget, anonymous=True)
+    # Access can change, so each run asks again: a cache of its own, emptied first.
+    cache = Path(out) / "raw" / "http-visibility"
+    shutil.rmtree(cache, ignore_errors=True)
+    client = Client(cache, budget, anonymous=True)
     homes = sorted({home_of(json.loads(path.read_text())) for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
     seen = {}
     for start in range(0, len(homes), 10):
@@ -547,7 +550,7 @@ def freeze_item(item, kind, home, T, names, counts):
             if note.get("internal"):
                 counts["internal notes (left out)"] += 1
                 continue
-            if not note["system"] and note["updatedAt"] > T and note["updatedAt"][:16] != note["createdAt"][:16]:
+            if not note["system"] and note["updatedAt"] > T:
                 # The body may have changed after T; GitLab keeps no note history.
                 counts["comments edited after T (dropped)"] += 1
                 continue
@@ -669,21 +672,13 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
-    def write(name, make):
-        """Write DIR/<name> from make(); exit 75 when the budget stops it."""
-        try:
-            (out / name).write_text(json.dumps(make(), indent=1))
-        except BudgetExhausted:
-            return 75
-        return 0
-
     if args.command == "visibility":
-        return write("visibility.json", lambda: pull_visibility(out, args.budget))
+        return write_json(out / "visibility.json", lambda: pull_visibility(out, args.budget))
     puller = Puller(args.out, args.budget)
     if args.command == "authors":
-        return write("handbook-authors.json", lambda: pull_authors(puller, out))
+        return write_json(out / "handbook-authors.json", lambda: pull_authors(puller, out))
     if args.command == "labels":
-        return write("labels.json", lambda: pull_labels(puller, scope))
+        return write_json(out / "labels.json", lambda: pull_labels(puller, scope))
     if args.command == "closure":
         jobs, run = pull_closure(puller, scope)
         with ThreadPoolExecutor(args.workers) as pool:
@@ -692,6 +687,15 @@ def main():
     with ThreadPoolExecutor(args.workers) as pool:
         list(pool.map(lambda job: puller.run_list(job, scope["since"], scope["until"]), jobs_of(scope)))
     return finish(puller)
+
+
+def write_json(path, make):
+    """Write make() to path; exit 75 when the budget stops it."""
+    try:
+        path.write_text(json.dumps(make(), indent=1))
+    except BudgetExhausted:
+        return 75
+    return 0
 
 
 def finish(puller):
