@@ -1316,13 +1316,9 @@ function GraphUnavailable({
 }) {
   return (
     <div className="w-full max-w-sm text-left">
-      {message ? (
-        <InlineAlert variant="error" title={title}>
-          {message}
-        </InlineAlert>
-      ) : (
-        <InlineAlert variant="error">{title}</InlineAlert>
-      )}
+      <InlineAlert variant="error" title={message ? title : undefined}>
+        {message ?? title}
+      </InlineAlert>
     </div>
   )
 }

@@ -113,7 +113,8 @@ export function DangerCard(props: {
               >
                 Delete Workspace?
               </Heading>
-              <div className="absolute right-6 top-6 size-6 text-destructive">
+              {/* The icon centers on the cap height of the trimmed title. */}
+              <div className="absolute right-6 top-4.5 size-6 text-destructive">
                 <IconAlertCircle aria-hidden className="size-6 stroke-2" />
               </div>
               <p className="mt-3 text-sm text-muted-foreground">
