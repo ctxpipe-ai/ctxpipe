@@ -12,8 +12,8 @@
 # 3. It always removes its project, with its volumes and its images.
 #
 # No step calls a model, so the stack has no model provider. Each run has its
-# own project name, ports and `sandbox` subnet, so it touches no other run and
-# no other stack on the host.
+# own project name, ports and `sandbox` subnet, and it removes only its own
+# project.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
@@ -21,8 +21,16 @@ project="ctxpipe-compose-boot-$$"
 work="$(mktemp -d)"
 # The Compose file of the checkout with a `sandbox` subnet of this run. The
 # file fixes 172.30.99.0/24 and the addresses in it, and two networks of a
-# Docker host cannot share a subnet.
-sed "s/172\.30\.99\./172.30.$((100 + $$ % 100))./g" docker-compose.yml >"$work/compose.yml"
+# Docker host cannot share a subnet. The run takes the first 172.30.<n>.0/24
+# (n from 100 to 254) that no network of the host uses. It starts at an
+# offset from its pid, so that two runs that start at the same time usually
+# take different subnets.
+used=" $(docker network ls --quiet | xargs docker network inspect --format '{{range .IPAM.Config}}{{.Subnet}} {{end}}' | tr '\n' ' ') "
+for i in $(seq 0 154); do
+  n=$((100 + ($$ + i) % 155))
+  case "$used" in *" 172.30.$n.0/24 "*) ;; *) break ;; esac
+done
+sed "s/172\.30\.99\./172.30.$n./g" docker-compose.yml >"$work/compose.yml"
 port="$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close() })')"
 base="http://127.0.0.1:$port"
 # The UI and codesearch get a free port from Docker; only the backend's port

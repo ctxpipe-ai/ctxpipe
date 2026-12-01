@@ -612,7 +612,7 @@ const definitions = () => [
     lane: "compose-boot",
     file: "docker-compose.yml",
     root: "",
-    timeoutMinutes: 20,
+    timeoutMinutes: 12,
     inputs: [
       "docker-compose.yml",
       ".dockerignore",
