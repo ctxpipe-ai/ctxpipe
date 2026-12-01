@@ -560,7 +560,7 @@ impl Checker {
         text
     }
 
-    /// The text of `type_to_string`, made again.
+    /// Prints the text of a type, without the `type_texts` cache.
     fn print_type(&mut self, ty: P<Type>) -> String {
         // `DEFAULT_MAXIMUM_TRUNCATION_LENGTH` and
         // `NO_TRUNCATION_MAXIMUM_TRUNCATION_LENGTH` of tsrs.

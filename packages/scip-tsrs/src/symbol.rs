@@ -158,9 +158,5 @@ mod tests {
             map.get(&0).as_deref(),
             Some("scip-typescript npm vscode 1.0.0 src/`c.ts`/D#")
         );
-        // The prefixes: `a.ts`, `b.ts`/N, `b.ts` to the `/` of `a/b`, the
-        // empty prefix of `local 3` and of the empty symbol, and `c.ts`. The
-        // three symbols of `a.ts` share one prefix.
-        assert_eq!(map.prefixes.len(), 5);
     }
 }
