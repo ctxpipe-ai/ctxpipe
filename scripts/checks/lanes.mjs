@@ -92,6 +92,11 @@ const codesearchInputs = [
   "apps/codesearch/start.sh",
   "apps/codesearch/scripts/**",
   "apps/codesearch/src/**",
+  // The image builds the checkout-sandbox wrapper (ADR-079).
+  "packages/checkout-sandbox/Cargo.toml",
+  "packages/checkout-sandbox/Cargo.lock",
+  "packages/checkout-sandbox/rust-toolchain.toml",
+  "packages/checkout-sandbox/src/**",
   "patches/**",
   "scripts/checks/lanes.mjs",
   "scripts/ci/check-test-report.mjs",

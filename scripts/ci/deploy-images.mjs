@@ -112,6 +112,11 @@ export const images = [
       "apps/codesearch/start.sh",
       "apps/codesearch/release-assets.txt",
       "apps/backend/certs/rds-global-bundle.pem",
+      // The `checkout-sandbox` stage builds the wrapper (ADR-079).
+      "packages/checkout-sandbox/Cargo.toml",
+      "packages/checkout-sandbox/Cargo.lock",
+      "packages/checkout-sandbox/rust-toolchain.toml",
+      "packages/checkout-sandbox/src",
     ],
   },
   // Workspace chat sandboxes.

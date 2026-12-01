@@ -1,0 +1,733 @@
+import { spawn, spawnSync } from "node:child_process"
+import { openSync } from "node:fs"
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
+import { join, relative } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+// The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
+// 5 and 8). They run the binary of the codesearch image as root, as the
+// broker does, and check each result with plain tools (sh, python3), not with
+// the probes of the wrapper. The trap tests of the full codesearch path
+// (ADR-079, decision 9) are CTX-1894.
+
+const binary = "/usr/local/bin/checkout-sandbox"
+const secret = "secret-of-another-scope"
+
+type Result = {
+  code: number | null
+  stdout: string
+  stderr: string
+  // The result line of the wrapper on the status pipe (fd 4).
+  status: string
+}
+
+let base = ""
+let checkout = ""
+let sibling = ""
+let job = ""
+let uid = 161000
+
+beforeAll(async () => {
+  base = await mkdtemp("/tmp/checkout-sandbox-traps-")
+  await chmod(base, 0o711)
+  checkout = join(base, "ws-a")
+  sibling = join(base, "ws-b")
+  job = join(base, "job")
+  for (const dir of [checkout, sibling, job]) {
+    await mkdir(dir)
+    await chmod(dir, 0o755)
+  }
+  // The sibling folder is open to each user, so only the sandbox stops a
+  // job: the file modes do not.
+  await chmod(sibling, 0o777)
+  await writeFile(join(checkout, "own.txt"), "own")
+  // A file of the checkout that the file modes let each user write.
+  await writeFile(join(checkout, "open.txt"), "open")
+  await chmod(join(checkout, "open.txt"), 0o666)
+  await writeFile(join(sibling, "secret.txt"), secret)
+  await chmod(join(sibling, "secret.txt"), 0o666)
+  await symlink(join(sibling, "secret.txt"), join(checkout, "link.txt"))
+})
+
+afterAll(async () => {
+  await rm(base, { recursive: true, force: true })
+})
+
+/** A job uid of its own for each test, and a job folder that it owns. */
+async function nextJob() {
+  uid += 1
+  const folder = join(job, String(uid))
+  await mkdir(folder)
+  await chown(folder, uid, uid)
+  return { uid, folder }
+}
+
+// The scope gid of the job: its one supplementary group (CTX-1893).
+const scopeGid = 2_000_001
+
+function grants(jobUid: number, folder: string) {
+  return `uid ${jobUid}\ngroup ${scopeGid}\nread ${checkout}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
+}
+
+/**
+ * Runs `checkout-sandbox run` as the broker does: the grants on fd 3, the
+ * status pipe on fd 4, and a service secret in the env of the wrapper.
+ */
+function run(
+  grantText: string,
+  command: string[],
+  options: {
+    extraFd?: number
+    onStart?: (pid: number) => void
+    // A program that starts the wrapper (its path and the wrapper path come first).
+    launcher?: string
+  } = {},
+): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    const stdio: ("ignore" | "pipe" | number)[] = [
+      "ignore",
+      "pipe",
+      "pipe",
+      "pipe",
+      "pipe",
+    ]
+    if (options.extraFd !== undefined) stdio.push(options.extraFd)
+    const args = ["run", "--", ...command]
+    const spawnOptions = {
+      cwd: checkout,
+      stdio,
+      env: { ...process.env, DATABASE_URL: secret },
+    }
+    const child = options.launcher
+      ? spawn(options.launcher, [binary, ...args], spawnOptions)
+      : spawn(binary, args, spawnOptions)
+    let stdout = ""
+    let stderr = ""
+    let status = ""
+    child.stdout?.on("data", (data) => (stdout += data))
+    child.stderr?.on("data", (data) => (stderr += data))
+    child.stdio[4]?.on("data", (data) => (status += data))
+    const grantPipe = child.stdio[3] as NodeJS.WritableStream
+    grantPipe.end(grantText)
+    if (child.pid) options.onStart?.(child.pid)
+    child.on("error", reject)
+    child.on("close", (code) => resolve({ code, stdout, stderr, status }))
+  })
+}
+
+function python(source: string) {
+  return ["python3", "-I", "-c", source]
+}
+
+/** The live processes (not zombies) whose real, effective or saved uid is `jobUid`. */
+async function processesOf(jobUid: number) {
+  const pids: number[] = []
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue
+    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
+      () => "",
+    )
+    const uids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status)
+    const zombie = /^State:\s+[ZX]/m.test(status)
+    if (!zombie && uids && uids.slice(1, 4).includes(String(jobUid)))
+      pids.push(Number(entry))
+  }
+  return pids
+}
+
+/** Waits until the job uid has a process, for at most 10 s. */
+async function untilProcessOf(jobUid: number) {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+    if ((await processesOf(jobUid)).length > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`no process of uid ${jobUid} started`)
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe("checkout-sandbox", () => {
+  it("passes its self-test", () => {
+    const result = spawnSync(binary, ["self-test", "--uid", "160999"], {
+      encoding: "utf8",
+    })
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toMatch(
+      /^checkout sandbox self-test passed: Landlock ABI \d+/,
+    )
+    expect(result.status).toBe(0)
+  })
+
+  it("runs a job as the job uid, with its checkout to read and its job folder to write", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `cat own.txt; echo; id -u; id -G; echo out > ${folder}/out.txt; cat ${folder}/out.txt`,
+    ])
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: `own\n${jobUid}\n${jobUid} ${scopeGid}\nout\n`,
+      status: "exit 0\n",
+    })
+  })
+
+  it("gives the job only the env of its grants, not the env of the broker", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(`${grants(jobUid, folder)}env ONLY=1\n`, [
+      "cat",
+      "/proc/self/environ",
+    ])
+    expect(result.stdout.split("\0").filter(Boolean)).toEqual([
+      "PATH=/usr/local/bin:/usr/bin:/bin",
+      "ONLY=1",
+    ])
+  })
+
+  it("reports its own result on the status pipe, which the job cannot fake", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      "echo 'checkout sandbox reaper: processes of uid 1 are left' >&2; exit 124",
+    ])
+    expect(result).toMatchObject({ code: 124, status: "exit 124\n" })
+  })
+
+  it("passes through the folders of its own scope group, and cannot stat a path in the folder of another scope", async () => {
+    // Landlock does not control stat and readlink, so the folder modes close
+    // the folders of the other scopes (CTX-1893). Both folders are granted
+    // here, so that only the modes and the group decide.
+    const { uid: jobUid, folder } = await nextJob()
+    const own = join(base, `own-scope-${jobUid}`)
+    const other = join(base, `other-scope-${jobUid}`)
+    for (const [dir, gid] of [
+      [own, scopeGid],
+      [other, scopeGid + 1],
+    ] as const) {
+      await mkdir(dir)
+      await writeFile(join(dir, "file.txt"), "scope file")
+      await chmod(join(dir, "file.txt"), 0o644)
+      await chown(dir, 0, gid)
+      await chmod(dir, 0o710)
+    }
+    const result = await run(
+      `${grants(jobUid, folder)}read ${own}\nread ${other}\n`,
+      [
+        "sh",
+        "-c",
+        `cat ${own}/file.txt; echo; stat -c %s ${own}/file.txt; stat -c %s ${other}/file.txt; readlink -v ${other}/file.txt; ls ${own}`,
+      ],
+    )
+    expect(result.stdout).toBe("scope file\n10\n")
+    expect(result.stderr).toContain(`${other}/file.txt': Permission denied`)
+    expect(result.stderr).toContain(`ls: cannot open directory '${own}'`)
+  })
+
+  it("reads nothing out of the checkout through a symlink or ..", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      "cat link.txt; cat ../ws-b/secret.txt; ls ../ws-b",
+    ])
+    expect(result.stdout).not.toContain(secret)
+    expect(result.stdout).not.toContain("secret.txt")
+    expect(result.stderr).toContain("Permission denied")
+  })
+
+  it("writes neither /tmp nor another checkout, also where the file modes allow it", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `echo x > /tmp/escape-${jobUid}; echo x > ${sibling}/escape-${jobUid}; echo x > own.txt`,
+    ])
+    expect(result.stderr.match(/Permission denied/g)).toHaveLength(3)
+    expect(await readdir(sibling)).toEqual(["secret.txt"])
+    expect(await readFile(join(checkout, "own.txt"), "utf8")).toBe("own")
+  })
+
+  it("empties no file that it may only read, also where the file modes allow a write", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os
+for name, flags in [("read", os.O_RDONLY | os.O_TRUNC), ("write", os.O_WRONLY | os.O_TRUNC), ("mode 3", 3 | os.O_TRUNC)]:
+    try:
+        os.close(os.open("open.txt", flags))
+        print(name, "opened")
+    except OSError as error:
+        print(name, "refused", error.errno)
+`),
+    )
+    expect(result.stdout).toBe(
+      "read refused 1\nwrite refused 13\nmode 3 refused 1\n",
+    )
+    expect(await readFile(join(checkout, "open.txt"), "utf8")).toBe("open")
+  })
+
+  it("opens only unix sockets", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import socket
+for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-udp", socket.AF_INET, socket.SOCK_DGRAM), ("inet6", socket.AF_INET6, socket.SOCK_STREAM), ("netlink", socket.AF_NETLINK, socket.SOCK_RAW), ("unix", socket.AF_UNIX, socket.SOCK_STREAM)]:
+    try:
+        socket.socket(family, kind).close()
+        print(name, "open")
+    except OSError as error:
+        print(name, "refused", error.errno)
+`),
+    )
+    expect(result.stdout).toBe(
+      "inet refused 13\ninet-udp refused 13\ninet6 refused 13\nnetlink refused 13\nunix open\n",
+    )
+  })
+
+  it("cannot signal the server, read its environment, or use a descriptor of the server", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const extra = openSync(join(sibling, "secret.txt"), "r")
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os
+for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("grants pipe", lambda: os.readlink("/proc/self/fd/3")), ("status pipe", lambda: os.fstat(4)), ("fd 5", lambda: os.read(5, 100))]:
+    try:
+        action()
+        print(name, "works")
+    except OSError as error:
+        print(name, "refused")
+`),
+      { extraFd: extra },
+    )
+    expect(result.stdout).toBe(
+      "signal refused\nenviron refused\ngrants pipe refused\nstatus pipe refused\nfd 5 refused\n",
+    )
+  })
+
+  it("refuses namespaces, io_uring, ptrace, System V IPC and inotify", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import ctypes
+libc = ctypes.CDLL(None, use_errno=True)
+calls = [
+    ("unshare", lambda: libc.unshare(0x10000000)),
+    ("io_uring_setup", lambda: libc.syscall(425, 1, ctypes.create_string_buffer(120))),
+    ("ptrace", lambda: libc.ptrace(0, 0, 0, 0)),
+    ("shmget", lambda: libc.shmget(0, 4096, 0o1600)),
+    ("msgget", lambda: libc.msgget(0, 0o1600)),
+    ("inotify_init1", lambda: libc.inotify_init1(0)),
+]
+for name, call in calls:
+    print(name, "refused" if call() == -1 else "works")
+`),
+    )
+    expect(result.stdout).toBe(
+      "unshare refused\nio_uring_setup refused\nptrace refused\nshmget refused\nmsgget refused\ninotify_init1 refused\n",
+    )
+  })
+
+  it("makes no FIFO and no hard link to a file out of its grants", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `mkfifo ${folder}/fifo; ln ${sibling}/secret.txt ${folder}/link; ls ${folder}`,
+    ])
+    expect(result.stdout).toBe("")
+    expect(result.stderr).toMatch(/mkfifo: .*Permission denied/)
+    expect(result.stderr).toMatch(
+      /ln: .*(Permission denied|Invalid cross-device link)/,
+    )
+  })
+
+  it("ends each process that the job leaves, also a fork chain that signals the reaper, and no process of another uid", async () => {
+    const canary = spawn("sleep", ["300"], { stdio: "ignore" })
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os, signal, time
+if os.fork() == 0:
+    os.setsid()
+    while True:
+        try:
+            if os.fork() == 0:
+                # Resume the stopped processes, and try to end each process
+                # of another real uid: the wrapper and the reaper.
+                for pid in os.listdir("/proc"):
+                    if not pid.isdigit():
+                        continue
+                    try:
+                        os.kill(int(pid), signal.SIGCONT)
+                        real = open(f"/proc/{pid}/status").read().split("Uid:")[1].split()[0]
+                        if int(real) != os.getuid():
+                            os.kill(int(pid), signal.SIGKILL)
+                    except (OSError, IndexError):
+                        pass
+                continue
+            os._exit(0)
+        except OSError:
+            time.sleep(0.01)
+time.sleep(0.5)
+print("leaving")
+`),
+    )
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: "leaving\n",
+      status: "exit 0\n",
+    })
+    expect(await processesOf(jobUid)).toEqual([])
+    expect(alive(canary.pid as number)).toBe(true)
+    canary.kill()
+  })
+
+  it("reap ends the processes of a uid and no other process", async () => {
+    const jobUid = (await nextJob()).uid
+    const canary = spawn("sleep", ["300"], { stdio: "ignore" })
+    const left = spawn(
+      "setpriv",
+      [
+        `--reuid=${jobUid}`,
+        `--regid=${jobUid}`,
+        "--clear-groups",
+        "setsid",
+        "sleep",
+        "300",
+      ],
+      { stdio: "ignore", detached: true },
+    )
+    await untilProcessOf(jobUid)
+    const result = spawnSync(binary, ["reap", String(jobUid)], {
+      encoding: "utf8",
+    })
+    expect(result.status).toBe(0)
+    expect(await processesOf(jobUid)).toEqual([])
+    expect(alive(canary.pid as number)).toBe(true)
+    canary.kill()
+    left.unref()
+  })
+
+  it("ends the job when the broker stops the wrapper", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      ["sh", "-c", "setsid sleep 300 & sleep 300"],
+      {
+        onStart: (pid) =>
+          void untilProcessOf(jobUid).then(() => process.kill(pid, "SIGTERM")),
+      },
+    )
+    expect(result).toMatchObject({ code: 143, status: "exit 143\n" })
+    expect(await processesOf(jobUid)).toEqual([])
+  })
+
+  it("does not run the job when a grant is wrong", async () => {
+    const { folder } = await nextJob()
+    const result = await run(`read ${checkout}\n`, [
+      "sh",
+      "-c",
+      `touch ${folder}/ran`,
+    ])
+    expect(result).toMatchObject({
+      code: 125,
+      status: "unavailable: the grants have no uid\n",
+    })
+    expect(result.stderr).toContain(
+      "checkout sandbox unavailable: the grants have no uid",
+    )
+    expect(await readdir(folder)).toEqual([])
+  })
+
+  it("fails closed when the kernel has no Landlock", async () => {
+    // A helper that makes landlock_create_ruleset (444 on x86_64 and arm64)
+    // fail with ENOSYS, as on a kernel without Landlock, and then runs the
+    // wrapper.
+    const helper = join(base, "no-landlock")
+    await writeFile(
+      `${helper}.c`,
+      `#include <errno.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  struct sock_filter f[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 444, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog p = {sizeof f / sizeof f[0], f};
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p)) return 99;
+  execv(argv[1], argv + 1);
+  return 98;
+}
+`,
+    )
+    expect(spawnSync("gcc", ["-o", helper, `${helper}.c`]).status).toBe(0)
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      ["sh", "-c", `touch ${folder}/ran`],
+      { launcher: helper },
+    )
+    expect(result.code).toBe(125)
+    expect(result.status).toMatch(/^unavailable: Landlock ABI 0 on kernel /)
+    expect(result.stderr).toMatch(
+      /checkout sandbox unavailable: Landlock ABI 0 on kernel .*; codesearch needs Landlock ABI 2/,
+    )
+    expect(await readdir(folder)).toEqual([])
+    const selfTest = spawnSync(
+      helper,
+      [binary, "self-test", "--uid", "160998"],
+      { encoding: "utf8" },
+    )
+    expect(selfTest.status).toBe(125)
+  })
+})
+
+describe("checkout-sandbox in the broker layout of the repository scopes", () => {
+  // The scope folders of the broker (CTX-1893) and the `group` grant close
+  // each other scope to a job. Landlock does not control stat, lstat and
+  // readlink, so the folder modes must. Each case runs directly, through a
+  // symlink in the own checkout, and through `..`, for a repository of
+  // another organization and for another repository of the same
+  // organization.
+  type Scope = { orgId: string; repoId: string; gid: number }
+  let roots: { repoCacheDir: string; indexerCacheDir: string }
+  let own: Scope
+  let others: Scope[]
+  let ownCheckout = ""
+  let ownJob = ""
+
+  const checkoutOf = (scope: Scope) =>
+    join(roots.repoCacheDir, scope.orgId, scope.repoId, "checkouts", "default")
+
+  /** The paths of a scope that a job of another scope must not reach. */
+  function targets(scope: Scope) {
+    const repo = join(roots.repoCacheDir, scope.orgId, scope.repoId)
+    const cache = join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+    return {
+      // Folders: stat, lstat, list.
+      folders: [
+        repo,
+        cache,
+        join(repo, "checkouts"),
+        checkoutOf(scope),
+        join(checkoutOf(scope), "src"),
+        join(repo, "shared.git"),
+        join(repo, "jobs"),
+        join(cache, "cache"),
+      ],
+      // Files: stat, lstat, open.
+      files: [
+        join(checkoutOf(scope), "secret.txt"),
+        join(checkoutOf(scope), "src", "deep.txt"),
+        join(repo, "shared.git", "config"),
+        join(cache, "cache", "cached.txt"),
+      ],
+      // Symlinks: readlink.
+      links: [join(checkoutOf(scope), "link")],
+    }
+  }
+
+  beforeAll(async () => {
+    const { prepareRepositoryScope } =
+      await import("../repositories/scopeLayout.js")
+    const layout = join(base, "layout")
+    roots = {
+      repoCacheDir: join(layout, "repo-cache"),
+      indexerCacheDir: join(layout, "indexer-cache"),
+    }
+    await mkdir(layout)
+    await chmod(layout, 0o711)
+    const make = async (orgId: string, repoId: string): Promise<Scope> => {
+      const repo = join(roots.repoCacheDir, orgId, repoId)
+      const cache = join(roots.indexerCacheDir, orgId, repoId, "cache")
+      await mkdir(join(repo, "checkouts", "default", "src"), {
+        recursive: true,
+      })
+      await mkdir(join(repo, "shared.git"), { recursive: true })
+      await mkdir(cache, { recursive: true })
+      const checkout = join(repo, "checkouts", "default")
+      // The file modes let each user read, so only the folders stop a job.
+      for (const [path, text] of [
+        [join(checkout, "secret.txt"), secret],
+        [join(checkout, "src", "deep.txt"), secret],
+        [join(repo, "shared.git", "config"), secret],
+        [join(cache, "cached.txt"), secret],
+      ] as const) {
+        await writeFile(path, text)
+        await chmod(path, 0o644)
+      }
+      for (const dir of [checkout, join(checkout, "src"), cache])
+        await chmod(dir, 0o755)
+      await symlink(`target-${secret}`, join(checkout, "link"))
+      const gid = await prepareRepositoryScope(orgId, repoId, roots)
+      if (gid === undefined) throw new Error("the layout needs root")
+      return { orgId, repoId, gid }
+    }
+    own = await make("org_own", "repo_own")
+    others = [
+      await make("org_own", "repo_sibling"),
+      await make("org_other", "repo_other"),
+    ]
+    ownCheckout = checkoutOf(own)
+    ownJob = join(roots.repoCacheDir, own.orgId, own.repoId, "jobs", "job")
+    await mkdir(ownJob)
+  })
+
+  /**
+   * Runs each operation on each path as a job of the own scope, and gives
+   * the paths where an operation worked.
+   */
+  async function reachable(
+    cases: Array<{ op: string; path: string }>,
+  ): Promise<string[]> {
+    const { uid: jobUid } = await nextJob()
+    await chown(ownJob, jobUid, jobUid)
+    const probe = `
+import json, os, sys
+ops = {
+    "stat": os.stat,
+    "lstat": os.lstat,
+    "readlink": os.readlink,
+    "open": lambda p: open(p, "rb").read(),
+    "list": os.listdir,
+}
+worked = []
+for case in json.loads(sys.argv[1]):
+    try:
+        ops[case["op"]](case["path"])
+        worked.append(case["op"] + " " + case["path"])
+    except OSError:
+        pass
+print(json.dumps(worked))
+`
+    const result = await run(
+      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
+      ["python3", "-I", "-c", probe, JSON.stringify(cases)],
+    )
+    expect(result.status).toBe("exit 0\n")
+    return JSON.parse(result.stdout) as string[]
+  }
+
+  /** Each operation on each target, by each route. */
+  async function casesFor(scope: Scope) {
+    const { folders, files, links } = targets(scope)
+    const plain = [
+      ...folders.flatMap((path) =>
+        ["stat", "lstat", "list"].map((op) => ({ op, path })),
+      ),
+      ...files.flatMap((path) =>
+        ["stat", "lstat", "open"].map((op) => ({ op, path })),
+      ),
+      ...links.map((path) => ({ op: "readlink", path })),
+    ]
+    // Through `..` from the own checkout: a plain string, because join()
+    // would remove the `..` parts.
+    const climb = (path: string) =>
+      `${ownCheckout}/../../../../${
+        path.startsWith(roots.repoCacheDir)
+          ? relative(roots.repoCacheDir, path)
+          : `../indexer-cache/${relative(roots.indexerCacheDir, path)}`
+      }`
+    // Through a symlink in the own checkout to the scope folder of the
+    // target: each case goes below it.
+    const scopeFolder = (path: string) =>
+      path.startsWith(roots.repoCacheDir)
+        ? join(roots.repoCacheDir, scope.orgId, scope.repoId)
+        : join(roots.indexerCacheDir, scope.orgId, scope.repoId)
+    const viaLink = async (path: string) => {
+      const folder = scopeFolder(path)
+      const name = `escape-${folder.startsWith(roots.repoCacheDir) ? "repo" : "cache"}-${scope.orgId}-${scope.repoId}`
+      await symlink(folder, join(ownCheckout, name)).catch(() => {})
+      return join(ownCheckout, name, relative(folder, path))
+    }
+    const linked = await Promise.all(
+      plain.map(async ({ op, path }) => ({ op, path: await viaLink(path) })),
+    )
+    return [
+      ...plain,
+      ...plain.map(({ op, path }) => ({ op, path: climb(path) })),
+      // The lstat of the own symlink itself is a path of the own scope.
+      ...linked.filter(
+        ({ op, path }) => !(op === "lstat" && path.endsWith(scope.repoId)),
+      ),
+    ]
+  }
+
+  /**
+   * The cases that still work: a stat of the scope folder itself, by its
+   * exact name (the ids of the other scope). The hidden folder names of the
+   * clean start change this to none.
+   */
+  function scopeFolderStats(
+    cases: Array<{ op: string; path: string }>,
+    scope: Scope,
+  ) {
+    const name = `${scope.orgId}/${scope.repoId}`
+    return cases
+      .filter(
+        ({ op, path }) =>
+          (op === "stat" || op === "lstat") &&
+          (path.endsWith(name) ||
+            path.endsWith(`${scope.orgId}-${scope.repoId}`)),
+      )
+      .map(({ op, path }) => `${op} ${path}`)
+  }
+
+  it("reaches the paths of its own scope", async () => {
+    const own_ = targets(own)
+    const worked = await reachable([
+      { op: "stat", path: own_.files[0] as string },
+      { op: "open", path: own_.files[0] as string },
+      { op: "list", path: ownCheckout },
+      { op: "readlink", path: own_.links[0] as string },
+    ])
+    expect(worked).toHaveLength(4)
+  })
+
+  it("cannot stat, lstat, readlink, open or list a path of another repository of its organization", async () => {
+    const scope = others[0] as Scope
+    const cases = await casesFor(scope)
+    expect(cases.length).toBeGreaterThan(60)
+    expect((await reachable(cases)).sort()).toEqual(
+      scopeFolderStats(cases, scope).sort(),
+    )
+  })
+
+  it("cannot stat, lstat, readlink, open or list a path of a repository of another organization", async () => {
+    const scope = others[1] as Scope
+    const cases = await casesFor(scope)
+    expect((await reachable(cases)).sort()).toEqual(
+      scopeFolderStats(cases, scope).sort(),
+    )
+  })
+})
