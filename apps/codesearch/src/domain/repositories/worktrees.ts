@@ -133,13 +133,17 @@ async function realpathOrSelf(path: string): Promise<string> {
 /**
  * Makes `checkoutPath` a detached worktree of the shared clone at `sha`.
  * A worktree that exists is moved to `sha`; otherwise a new worktree is
- * added at the path. Call it inside `withSharedClone`.
+ * added at the path. Call it inside `withSharedClone`. A checkout writes
+ * files through the filters of the config, so the config of the clone is
+ * written again here too ({@link resetSharedCloneConfig}), also when a
+ * caller skips `withSharedClone`.
  */
 export async function ensureCheckoutWorktree(input: {
   sharedPath: string
   checkoutPath: string
   sha: string
 }): Promise<void> {
+  await resetSharedCloneConfig(input.sharedPath)
   const gitDir = await worktreeGitDir(input.sharedPath, input.checkoutPath)
   if (gitDir) {
     await git(["checkout", "--force", "--detach", input.sha], {

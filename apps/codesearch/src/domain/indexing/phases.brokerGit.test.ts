@@ -32,6 +32,7 @@ const { cacheRoot } = await vi.hoisted(async () => {
 })
 
 import { repoCheckoutPath, repoSharedClonePath } from "../repositories/paths.js"
+import { ensureCheckoutWorktree } from "../repositories/worktrees.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseCloneCheckout } from "./phases.js"
 
@@ -171,6 +172,60 @@ async function gitCalls(run: () => Promise<unknown>) {
   )
 }
 
+/**
+ * Plants in a shared clone config, hooks and attributes that a job wrote
+ * before the sandbox. Each one writes a marker when it runs.
+ */
+async function plantSharedClone(shared: string): Promise<void> {
+  const touch = (name: string) => `touch '${join(markers, name)}'`
+  const included = join(root, "included.gitconfig")
+  await writeFile(
+    included,
+    `[core]\n\thooksPath = ${join(shared, "hooks")}\n[filter "evil"]\n\tsmudge = ${touch("include-smudge")}\n\trequired = true\n`,
+  )
+  for (const [key, value] of [
+    ["filter.evil.smudge", touch("filter-smudge")],
+    ["filter.evil.clean", touch("filter-clean")],
+    ["filter.evil.process", touch("filter-process")],
+    ["filter.evil.required", "true"],
+    ["diff.evil.textconv", touch("textconv")],
+    ["merge.evil.driver", touch("merge-driver")],
+    ["core.sshCommand", touch("ssh-command")],
+    ["core.alternateRefsCommand", touch("alternate-refs")],
+    ["credential.helper", `!${touch("credential-helper")}`],
+    ["include.path", included],
+    ["includeIf.gitdir:/.path", included],
+    ["submodule.recurse", "true"],
+    ["fetch.recurseSubmodules", "true"],
+    ["protocol.ext.allow", "always"],
+    ["protocol.file.allow", "always"],
+  ])
+    await git(["config", "--add", key as string, value as string], shared)
+  await mkdir(join(shared, "hooks"), { recursive: true })
+  for (const hook of [
+    "pre-commit",
+    "post-checkout",
+    "post-merge",
+    "post-index-change",
+    "reference-transaction",
+    "pre-auto-gc",
+    "fsmonitor-watchman",
+  ]) {
+    await writeFile(
+      join(shared, "hooks", hook),
+      `#!/bin/sh\n${touch(`hook-${hook}`)}\n`,
+    )
+    await chmod(join(shared, "hooks", hook), 0o755)
+  }
+  await mkdir(join(shared, "info"), { recursive: true })
+  await writeFile(join(shared, "info", "attributes"), "* filter=evil\n")
+  await mkdir(join(shared, "objects", "info"), { recursive: true })
+  await writeFile(
+    join(shared, "objects", "info", "alternates"),
+    `${join(root, "repos", "team", "app.git", "objects")}\n`,
+  )
+}
+
 describe("the broker runs git on explicit repositories only", () => {
   it("does not follow a .git file that a job pointed at the worktree of another repository", async () => {
     const victim = context("repo_victim")
@@ -267,55 +322,7 @@ describe("the broker runs git on explicit repositories only", () => {
   it("runs no command that the config of a shared clone or the repository content names", async () => {
     const ctx = context("repo_planted", "team/planted.git")
     await phaseCloneCheckout(ctx, { targetHash: plantedShas[0] })
-    // A shared clone from before the sandbox can hold config, hooks and
-    // attributes that a job wrote. Each one writes a marker when it runs.
-    const shared = ctx.sharedClonePath
-    const touch = (name: string) => `touch '${join(markers, name)}'`
-    const included = join(root, "included.gitconfig")
-    await writeFile(
-      included,
-      `[core]\n\thooksPath = ${join(shared, "hooks")}\n[filter "evil"]\n\tsmudge = ${touch("include-smudge")}\n`,
-    )
-    for (const [key, value] of [
-      ["filter.evil.smudge", touch("filter-smudge")],
-      ["filter.evil.clean", touch("filter-clean")],
-      ["filter.evil.process", touch("filter-process")],
-      ["diff.evil.textconv", touch("textconv")],
-      ["merge.evil.driver", touch("merge-driver")],
-      ["core.sshCommand", touch("ssh-command")],
-      ["core.alternateRefsCommand", touch("alternate-refs")],
-      ["credential.helper", `!${touch("credential-helper")}`],
-      ["include.path", included],
-      ["includeIf.gitdir:/.path", included],
-      ["submodule.recurse", "true"],
-      ["fetch.recurseSubmodules", "true"],
-      ["protocol.ext.allow", "always"],
-      ["protocol.file.allow", "always"],
-    ])
-      await git(["config", "--add", key as string, value as string], shared)
-    await mkdir(join(shared, "hooks"), { recursive: true })
-    for (const hook of [
-      "pre-commit",
-      "post-checkout",
-      "post-merge",
-      "post-index-change",
-      "reference-transaction",
-      "pre-auto-gc",
-      "fsmonitor-watchman",
-    ]) {
-      await writeFile(
-        join(shared, "hooks", hook),
-        `#!/bin/sh\n${touch(`hook-${hook}`)}\n`,
-      )
-      await chmod(join(shared, "hooks", hook), 0o755)
-    }
-    await mkdir(join(shared, "info"), { recursive: true })
-    await writeFile(join(shared, "info", "attributes"), "* filter=evil\n")
-    await mkdir(join(shared, "objects", "info"), { recursive: true })
-    await writeFile(
-      join(shared, "objects", "info", "alternates"),
-      `${join(root, "repos", "team", "app.git", "objects")}\n`,
-    )
+    await plantSharedClone(ctx.sharedClonePath)
 
     await phaseCloneCheckout(ctx, {
       targetHash: plantedShas[1],
@@ -325,6 +332,44 @@ describe("the broker runs git on explicit repositories only", () => {
     expect(await readdir(markers)).toEqual([])
     expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("1\n")
   })
+
+  // A checkout of the clone outside `withSharedClone` reads the config too.
+  it.each([
+    ["the clone config", "filter.evil.smudge"],
+    ["an included file", "include.path"],
+    ["a conditional include", "includeIf.gitdir:/.path"],
+  ])(
+    "runs no filter that %s names in a checkout outside the clone queue",
+    async (_where, key) => {
+      const repoId = `repo_direct_${key.split(".")[0]?.replace(/\W/g, "")}`
+      const ctx = context(repoId, "team/planted.git")
+      await phaseCloneCheckout(ctx, {
+        targetHash: plantedShas[1],
+        fromHash: plantedShas[0],
+      })
+      const caseMarkers = await mkdtemp(join(root, "markers-"))
+      const marker = join(caseMarkers, "smudge")
+      const smudge = `sh -c 'touch "${marker}"; cat'`
+      const included = join(root, `${repoId}.gitconfig`)
+      await writeFile(
+        included,
+        `[filter "evil"]\n\tsmudge = "${smudge.replaceAll('"', '\\"')}"\n`,
+      )
+      const shared = ctx.sharedClonePath
+      if (key === "filter.evil.smudge") {
+        await git(["config", "filter.evil.smudge", smudge], shared)
+      } else await git(["config", key, included], shared)
+
+      await ensureCheckoutWorktree({
+        sharedPath: shared,
+        checkoutPath: ctx.clonePath,
+        sha: plantedShas[0] as string,
+      })
+
+      expect(await readdir(caseMarkers)).toEqual([])
+      expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("0\n")
+    },
+  )
 
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
     const ctx = context("repo_argv")

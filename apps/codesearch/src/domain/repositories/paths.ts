@@ -200,7 +200,8 @@ export async function resolveSafeReadableFilePath(
  * without following a symlink at its last component. On Linux, the real path
  * of the open descriptor is checked again, so a path that a checkout changes
  * after the first check is not read. Other platforms have only the first
- * check.
+ * check. A regular file with more than one hard link is refused like a
+ * missing path.
  *
  * With `root`, a repo-relative folder, `relativePath` is relative to that
  * folder, and the real path of the file must be below the real checkout path
@@ -257,6 +258,9 @@ export async function readContainedFile(
     if (!stats.isFile()) {
       throw new Error("Not a file")
     }
+    // A second hard link can name a file of another folder, so the read
+    // refuses it like a missing path.
+    if (stats.nlink > 1) throw notFound()
     if (maxBytes !== undefined && stats.size > maxBytes) {
       return { size: stats.size, tooLarge: true }
     }
@@ -348,7 +352,8 @@ export async function readCheckoutText(
  * Opens a file that a job wrote, such as an output shard. A job can put a
  * symlink or a FIFO at that path, so the open never follows a symlink and
  * never blocks, and only a regular file stays open (ADR-079, decision 4). A
- * symlink fails with ELOOP, and each other kind of file with ENOTREG. Read
+ * symlink fails with ELOOP, and each other kind of file with ENOTREG, as does
+ * a regular file with a second hard link (another name of the same file). Read
  * and check only through the returned descriptor.
  */
 export async function openJobOutputFile(path: string): Promise<FileHandle> {
@@ -357,7 +362,8 @@ export async function openJobOutputFile(path: string): Promise<FileHandle> {
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   )
   try {
-    if (!(await handle.stat()).isFile())
+    const stats = await handle.stat()
+    if (!stats.isFile() || stats.nlink > 1)
       throw Object.assign(new Error(`${path} is not a regular file`), {
         code: "ENOTREG",
       })
