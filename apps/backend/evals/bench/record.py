@@ -289,11 +289,16 @@ def result_text(block):
     return content if isinstance(content, str) else " ".join(c.get("text", "") for c in content or [] if isinstance(c, dict))
 
 
+def refused_input(text):
+    """Whether a tool result refuses the input of the call: the MCP SDK (`-32602`) or Claude Code (`InputValidationError`)."""
+    return bool(re.search(r"-32602|Invalid arguments|InputValidationError", text))
+
+
 def result_code(block):
     """The error code of an MCP error result: the code of a tool error, or `schema` for bad arguments."""
     text = result_text(block)
     # The MCP SDK refuses bad arguments before the tool runs: no span, only this text.
-    if "-32602" in text or "Invalid arguments" in text:
+    if refused_input(text):
         return "schema"
     # A tool error, as JSON or as indented text (`code: unknown_ref`).
     match = re.search(r'"?\bcode"?\s*:\s*"?([a-z_]+)', text)
@@ -317,10 +322,13 @@ def empty_result(name, block):
 
 
 def transcript(stream_path):
-    """The result event, the tool calls, the MCP error codes, the served snapshots, the tool text, the session tools and the empty results of a Claude Code transcript."""
-    result, tools, names, errors, text, served, init_tools, empty = {}, collections.Counter(), {}, [], [], collections.Counter(), [], 0
+    """The result event, the tool call counts, the MCP error codes, the served snapshots, the calls, the session tools and the empty results of a Claude Code transcript.
+
+    Each call has its name, its input, its result text and its error flag, in the order of the transcript.
+    """
+    result, tools, names, errors, calls, served, init_tools, empty = {}, collections.Counter(), {}, [], {}, collections.Counter(), [], 0
     if not stream_path.is_file():
-        return result, tools, errors, served, "", init_tools, None
+        return result, tools, errors, served, [], init_tools, None
     for line in stream_path.read_text(errors="replace").splitlines():
         if not line.startswith("{"):
             continue
@@ -337,15 +345,16 @@ def transcript(stream_path):
             if block.get("type") == "tool_use":
                 tools[block["name"]] += 1
                 names[block["id"]] = block["name"]
-                text.append(json.dumps(block.get("input")))
+                calls[block["id"]] = {"name": block["name"], "input": block.get("input") or {}, "result": "", "error": False}
             if block.get("type") == "tool_result":
-                text.append(json.dumps(block.get("content")))
+                if call := calls.get(block.get("tool_use_id")):
+                    call["result"], call["error"] = result_text(block), bool(block.get("is_error"))
                 if names.get(block.get("tool_use_id"), "").startswith("mcp__"):
                     if block.get("is_error"):
                         errors.append(result_code(block))
                     empty += empty_result(names[block["tool_use_id"]], block)
                     served.update(f"{branch}@{sha}" for branch, sha in SERVED.findall(result_text(block)))
-    return result, tools, errors, served, "\n".join(text), init_tools, empty
+    return result, tools, errors, served, list(calls.values()), init_tools, empty
 
 
 def tree_hash(folder):
@@ -389,34 +398,180 @@ def workspace_snapshot(mcp_url, key, org, workspace):
     return f"{match.group(1)}@{match.group(2)}" if match else "error: no served field"
 
 
-def gold_seen(task_dir, tool_text, sources=False):
-    """The gold files that a tool call named or returned (the path, or the path in its repository).
+def gold_items(task_dir):
+    """The gold sources of a task, each with the patterns that name it in a tool call or a tool result.
 
-    With `sources` (the arm tools), a gold issue, pull request or chat topic
-    is also seen when a tool call named or returned its source record: the
-    GitHub URL of the issue or pull request (`gold_urls`), or the id of the
-    first message of the topic.
+    A file of a repository (`repos/<repo>/<path>`) is named by its path in the
+    repository. An issue, a pull request or a chat topic of the context repo
+    is named by its path in the mirror (`github/issues/zulip/zulip/24044`), by
+    its GitHub URL (`gold_urls`), or, for a topic, by the id of its first
+    message (the id that the Zulip API of the source twin gives it).
     """
     meta = task_config(task_dir).get("metadata", {})
     urls = dict(zip(meta.get("gold_context", []), meta.get("gold_urls", [])))
-    seen = []
+    items = []
     for ref in meta.get("gold_context", []):
         path = ref.split("#")[0]
-        inner = path.split("/", 2)[2] if path.startswith("repos/") else path
-        if inner in tool_text or (sources and source_seen(path, urls.get(ref, ""), tool_text)):
-            seen.append(ref)
-    return seen, len(meta.get("gold_context", []))
+        item = {"ref": ref, "github": None}
+        if path.startswith("repos/"):
+            _, repo, inner = path.split("/", 2)
+            item["patterns"] = [re.compile(rf"(?<![\w.-]){re.escape(inner)}(?![\w.-])")]
+            item["github"] = ("zulip/" + repo, None, inner)
+        else:
+            key = re.sub(r"(--\d+)?\.md$", "", path)
+            item["patterns"] = [re.compile(rf"{re.escape(key)}(?![\d])")]
+            if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
+                item["patterns"].append(re.compile(rf"(?<!\d){match.group(1)}(?!\d)"))
+            if match := GITHUB_RECORD.fullmatch(urls.get(ref, "")):
+                item["patterns"].append(re.compile(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)"))
+                item["github"] = (match.group(1), int(match.group(2)), None)
+        items.append(item)
+    return items
 
 
-def source_seen(path, url, tool_text):
-    """Whether the source record of a gold file of the context repo is in the tool text of the arm tools."""
-    if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
-        # The twin gives the first message of the topic its real id.
-        return re.search(rf"(?<!\d){match.group(1)}(?!\d)", tool_text) is not None
-    if match := re.fullmatch(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", url):
-        # The html_url of the record (an issue URL can also name a pull request).
-        return re.search(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)", tool_text) is not None
+# The URL of a GitHub issue or pull request of the org.
+GITHUB_RECORD = re.compile(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)")
+
+
+def named(item, text):
+    return any(p.search(text) for p in item["patterns"])
+
+
+# The GitHub MCP tools that read one issue, pull request or file.
+GITHUB_READ = re.compile(r"mcp__github__(issue_read|pull_request_read|get_issue|get_pull_request|get_file_contents)$")
+FOLLOW_TOOLS = ("follow_links", "get_related")
+
+
+def github_target(arguments):
+    """The `owner/repo`, the number and the path that a GitHub MCP read names."""
+    number = next((arguments[k] for k in ("issue_number", "pullNumber", "pull_number", "number") if k in arguments), None)
+    repo = f"{arguments.get('owner', '')}/{arguments.get('repo', '')}"
+    return repo, int(number) if str(number or "").isdigit() else None, arguments.get("path")
+
+
+def read_content(call):
+    """The text that names what a call read, when the call returned content; else None.
+
+    `Read` and `read_file` name it in their input, and a Bash command that
+    prints a file (`cat`, `sed`, `grep` with no `-l`, ...) or fetches a GitHub
+    API record in its command. A failed call, an empty result or a result
+    with an error code read nothing.
+    """
+    name, arguments, result = call["name"], call["input"], call["result"]
+    if call["error"] or not result.strip() or re.match(r'\s*\{\s*"code"\s*:|File does not exist', result):
+        return None
+    if name == "Read" or name.endswith("__read_file"):
+        return json.dumps(arguments)
+    if name == "Bash":
+        command = str(arguments.get("command", ""))
+        prints = re.search(r"(^|[|;&(]\s*)(cat|sed|head|tail|less|more|awk|nl|bat|grep(?![^|;&]*\s-\w*[lLc]))\b", command)
+        return command if prints or re.search(r"/repos/[\w.-]+/[\w.-]+/(issues|pulls)/\d+", command) else None
+    return None
+
+
+def opens(item, call):
+    """Whether a tool call read the content of the gold `item`, not a list that names it."""
+    name, arguments, result = call["name"], call["input"], call["result"]
+    if call["error"]:
+        return False
+    # A Zulip messages request reads a thread when its answer holds the first message.
+    if name == "Bash" and "/api/v1/messages" in str(arguments.get("command", "")) and item["ref"].startswith("chat/"):
+        return named(item, result)
+    if (text := read_content(call)) is not None:
+        return named(item, text)
+    if GITHUB_READ.search(name) and item["github"] and result.strip():
+        repo, number, path = github_target(arguments)
+        want_repo, want_number, want_path = item["github"]
+        return repo == want_repo and (number == want_number if want_number is not None else path == want_path)
     return False
+
+
+def result_refs(text, key):
+    """The refs of the entries of the list `key` of a JSON tool result (the hits of a search), and the refs of their linked items."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return set(), set()
+    if not isinstance(data, dict):
+        return set(), set()
+    entries = (data.get(key) or []) if key else []
+    refs = {e.get("ref") or e.get("path") for e in entries if isinstance(e, dict)} - {None}
+    linked = {
+        link.get("ref")
+        for holder in [data, *[e for e in entries if isinstance(e, dict)]]
+        for link in holder.get("linked") or []
+        if isinstance(link, dict)
+    } - {None}
+    return refs, linked
+
+
+def process_facts(calls, task_dir):
+    """The process facts of a run, from the calls of its transcript ([CTX-1901](https://linear.app/ctxpipe/issue/CTX-1901)).
+
+    - `goldOpened`: the gold sources whose content a read returned (see
+      `opens`); a failed read or a file list does not count.
+    - `goldListed`: the gold sources that a tool result named (a search hit,
+      a list, a link in a record), or that the run opened.
+    - `searches`: for each search (ctxpipe; GitHub search), its tool, the
+      distinct refs that it returned, and those of them that the run read
+      after it (`read_file`, a GitHub MCP read, `Read` or a Bash read that
+      names the ref). Each read counts only when it returned content.
+    - `linkedOpened`: the refs that the run read after a result gave them as
+      a linked item (`linked`, or a result of `follow_links` or `get_related`).
+    - `followLinksCalls`, `toolSearchCalls`, `inputErrors` (a tool input that
+      the tool or the MCP server refused as invalid).
+    """
+    items = gold_items(task_dir)
+    opened = [i["ref"] for i in items if any(opens(i, c) for c in calls)]
+    listed = [i["ref"] for i in items if i["ref"] in opened or any(not c["error"] and named(i, c["result"]) for c in calls)]
+    searches, linked, reads, texts = [], {}, {}, []
+    for index, call in enumerate(calls):
+        short = call["name"].split("__")[-1]
+        if call["error"]:
+            continue
+        content = read_content(call)
+        if content is not None:
+            texts.append((index, content))
+        if short in FOLLOW_TOOLS:
+            for ref in result_refs(call["result"], "items")[0]:
+                linked.setdefault(ref, index)
+        elif short in HIT_LISTS and call["name"].startswith("mcp__ctxpipe__"):
+            refs, more = result_refs(call["result"], HIT_LISTS[short])
+            searches.append((index, short, refs))
+            for ref in more:
+                linked.setdefault(ref, index)
+        elif short == "read_file" and content is not None:
+            for ref in result_refs(call["result"], None)[1]:
+                linked.setdefault(ref, index)
+            arguments = call["input"]
+            for ref in [arguments.get("ref"), arguments.get("path"), *(arguments.get("refs") or [])]:
+                if isinstance(ref, str):
+                    reads.setdefault(ref, []).append(index)
+        elif re.search(r"mcp__github__(search_issues|search_pull_requests|list_issues|list_pull_requests)$", call["name"]):
+            found = {f"{repo}#{n}" for repo, n in GITHUB_RECORD.findall(call["result"])}
+            searches.append((index, short, found))
+        elif GITHUB_READ.search(call["name"]) and call["result"].strip():
+            repo, number, _ = github_target(call["input"])
+            if number is not None:
+                reads.setdefault(f"{repo}#{number}", []).append(index)
+
+    def read_after(ref, index):
+        if any(i > index for i in reads.get(ref, [])):
+            return True
+        # A GitHub record as `owner/repo#n` is in a path or URL as `owner/repo/issues/n`.
+        pattern = re.escape(ref).replace("\\#", r"/(?:issues|pulls?)/") + r"(?![\w.-])" if "#" in ref else re.escape(ref)
+        return any(i > index and re.search(pattern, text) for i, text in texts)
+
+    return {
+        "goldListed": listed,
+        "goldOpened": opened,
+        "goldCount": len(items),
+        "searches": [{"tool": tool, "refs": sorted(refs), "opened": sorted(ref for ref in refs if read_after(ref, index))} for index, tool, refs in searches],
+        "linkedOpened": sum(read_after(ref, index) for ref, index in linked.items()),
+        "followLinksCalls": sum(c["name"].split("__")[-1] in FOLLOW_TOOLS for c in calls),
+        "toolSearchCalls": sum(c["name"] == "ToolSearch" for c in calls),
+        "inputErrors": sum(c["error"] and refused_input(c["result"]) for c in calls),
+    }
 
 
 def read_json(path):
@@ -447,7 +602,7 @@ def server_refusal(proxy, mcp_calls):
 def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
-    result, tools, mcp_errors, served, tool_text, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
+    result, tools, mcp_errors, served, calls, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
@@ -510,7 +665,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         else:
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
-    seen, gold_count = gold_seen(task_dir, tool_text, sources)
+    # With no transcript, the run has no process facts (not zero).
+    stream = trial_dir / "agent" / "claude-code.txt"
+    facts_of_process = process_facts(calls, task_dir) if stream.is_file() else dict.fromkeys(("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors"))
     return {
         "runId": run_id,
         "model": model,
@@ -557,8 +714,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "ownServiceErrors": own_service,
         # The MCP searches and lists that returned no hit.
         "emptyResults": empty,
-        "goldSeen": seen,
-        "goldCount": gold_count,
+        # The gold sources that the run listed and opened, and the other
+        # process facts of its transcript (process_facts).
+        **facts_of_process,
         # The snapshot that the CTX arm read: `branch@sha` of each served hit
         # or file (the Workspace branch, or the pinned commit of a repository).
         "served": dict(served),
