@@ -73,8 +73,7 @@ export function GraphCard(props: {
       part="graph"
       needsYou={graphStatus(workspace, hydrate).needsYou}
     >
-      {/* Block boxes, so that the cap trim of the card reaches the last line. */}
-      <div className="space-y-3">
+      <div className="flex flex-col gap-related">
         {failed ? (
           // The amber edge of the card marks the block: no second frame.
           <InlineAlert
@@ -106,7 +105,7 @@ export function GraphCard(props: {
             />
           </InlineAlert>
         ) : (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             <span
               aria-hidden
               className={cn(
@@ -118,7 +117,7 @@ export function GraphCard(props: {
           </p>
         )}
         {hydrate ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             <span
               aria-hidden
               className="ctx-status-pulse mr-2 inline-block size-1.5 rounded-full bg-teal-400 align-middle"
@@ -130,7 +129,7 @@ export function GraphCard(props: {
           </p>
         ) : null}
         {projectionLag ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             Answers still come from{" "}
             <code className="font-mono text-xs text-foreground">
               {projectionLag}
@@ -139,20 +138,20 @@ export function GraphCard(props: {
           </p>
         ) : null}
         {skipped.length ? (
-          <div className="mt-1 border-t border-white/[0.06] pt-3">
-            <div role="alert">
-              <h3 className="text-sm text-foreground">
+          <div className="border-t border-white/[0.06] pt-related">
+            <div role="alert" className="flex flex-col gap-pair">
+              <h3 className="type-label text-foreground">
                 ctxpipe skipped {skipped.length}{" "}
                 {skipped.length === 1 ? "file" : "files"}
               </h3>
-              <p className="mt-0.5 max-w-prose text-xs text-muted-foreground">
+              <p className="max-w-prose type-meta text-muted-foreground">
                 Chat, MCP, search, and the graph do not use these files.
                 {skipped.some((file) => file.source !== "legacy-overlay")
                   ? " Fix each file that is in Git and push the change to the default branch."
                   : ""}
               </p>
             </div>
-            <ul className="mt-2 flex flex-col divide-y divide-white/[0.06]">
+            <ul className="mt-pair flex flex-col divide-y divide-white/[0.06]">
               {skipped.map((file) => (
                 <li
                   key={file.path}
@@ -161,18 +160,18 @@ export function GraphCard(props: {
                   <div className="min-w-0">
                     {/* A legacy overlay path is not in Git, so the Files pane cannot open it. */}
                     {file.source === "legacy-overlay" ? (
-                      <span className="block truncate font-mono text-xs text-foreground">
+                      <span className="block truncate font-mono type-meta trim-none text-foreground">
                         {file.path}
                       </span>
                     ) : (
                       <TextLink
                         onPress={() => props.onOpenFile(file.path)}
-                        className="block cursor-pointer truncate font-mono text-xs"
+                        className="block cursor-pointer truncate font-mono type-meta trim-none"
                       >
                         {file.path}
                       </TextLink>
                     )}
-                    <p className="text-xs text-muted-foreground">
+                    <p className="type-meta trim-none text-muted-foreground">
                       {skippedFileCopy(file)}
                     </p>
                   </div>

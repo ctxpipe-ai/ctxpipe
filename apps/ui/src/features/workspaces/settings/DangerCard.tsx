@@ -77,9 +77,9 @@ export function DangerCard(props: {
   return (
     <SettingsCard part="danger" danger>
       <section className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h3 className="text-sm text-foreground">Delete this Workspace</h3>
-          <p className="mt-0.5 text-xs text-muted-foreground">
+        <div className="flex flex-col gap-pair">
+          <h3 className="type-label text-foreground">Delete this Workspace</h3>
+          <p className="type-meta text-muted-foreground">
             Deletes this Workspace and its conversations. Your GitHub repository
             and its files stay.
           </p>
@@ -142,7 +142,7 @@ export function DangerCard(props: {
                   onChange={setConfirmName}
                   autoFocus
                 />
-                <div className="mt-6 flex justify-end gap-2">
+                <div className="mt-group flex justify-end gap-2">
                   <Button
                     type="button"
                     variant="quiet"

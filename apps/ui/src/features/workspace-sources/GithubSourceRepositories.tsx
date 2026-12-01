@@ -3,7 +3,6 @@ import { IconExternalLink, IconPlus, IconUnlink } from "@tabler/icons-react"
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useNavigate } from "@tanstack/react-router"
 import { useId, useState } from "react"
-import { Heading } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
@@ -14,6 +13,7 @@ import { Link } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
 import { SearchField } from "@/components/ui/SearchField"
 import { Tab, TabList, TabPanel, Tabs } from "@/components/ui/Tabs"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   Tooltip,
   TooltipContent,
@@ -316,8 +316,8 @@ export function GithubSourceRepositories(props: {
     <>
       {rows.length === 0 ? (
         props.showEmptyAction ? (
-          <div className="flex flex-col items-start gap-3 border-t border-white/[0.06] px-3 py-3">
-            <p className="text-sm text-muted-foreground">
+          <div className="flex flex-col items-start gap-related border-t border-white/[0.06] p-3">
+            <p className="type-body text-muted-foreground">
               Add the code repositories of this Workspace. ctxpipe reads them to
               answer questions.
             </p>
@@ -327,7 +327,7 @@ export function GithubSourceRepositories(props: {
             </Button>
           </div>
         ) : (
-          <p className="border-t border-white/[0.06] px-3 py-2 text-sm text-muted-foreground">
+          <p className="border-t border-white/[0.06] p-3 type-body text-muted-foreground">
             No GitHub repositories in this Workspace.
           </p>
         )
@@ -352,7 +352,7 @@ export function GithubSourceRepositories(props: {
             )}
           >
             {filtered.length === 0 ? (
-              <li className="px-3 py-2 text-sm text-muted-foreground">
+              <li className="p-3 type-body text-muted-foreground">
                 No repositories match that filter.
               </li>
             ) : (
@@ -545,10 +545,11 @@ export function GithubSourceRepositories(props: {
             )}
           </ul>
           {!filtering && rows.length > 5 ? (
-            <div className="border-t border-white/[0.06] px-1 py-1">
+            <div className="border-t border-white/[0.06] px-3 py-1">
               <Button
                 variant="quiet"
                 size="sm"
+                edge="start"
                 className="tabular-nums"
                 aria-expanded={expanded}
                 aria-controls={listId}
@@ -780,34 +781,34 @@ export function WorkspaceAddRepositoriesDialog(props: {
       size="wide"
     >
       <Dialog>
-        <Heading
-          slot="title"
-          className="my-0 text-lg font-medium leading-6 text-foreground"
-        >
-          Add repositories
-        </Heading>
-        <div className="mt-1 max-w-prose space-y-1 text-sm text-muted-foreground">
-          <p>
-            ctxpipe reads the default branch of each repository. It uses the
-            code to answer questions and to keep this Workspace current.
-          </p>
-          {/* Only the picker has the Open a pull request button. */}
-          {showPicker ? (
-            <p>
-              <strong className="font-medium text-foreground">
-                Open a pull request
-              </strong>{" "}
-              adds one file for each repository under{" "}
-              <code className="font-mono text-xs">sources/</code> in the
-              Workspace repository. Each repository becomes active when you
-              merge the pull request that adds it.
-            </p>
-          ) : null}
-        </div>
+        <TitleBlock
+          size="dialog"
+          title="Add repositories"
+          description={
+            <div className="flex flex-col gap-related">
+              <p className="type-body">
+                ctxpipe reads the default branch of each repository. It uses the
+                code to answer questions and to keep this Workspace current.
+              </p>
+              {/* Only the picker has the Open a pull request button. */}
+              {showPicker ? (
+                <p className="type-body">
+                  <strong className="font-medium text-foreground">
+                    Open a pull request
+                  </strong>{" "}
+                  adds one file for each repository under{" "}
+                  <code className="font-mono text-xs">sources/</code> in the
+                  Workspace repository. Each repository becomes active when you
+                  merge the pull request that adds it.
+                </p>
+              ) : null}
+            </div>
+          }
+        />
 
-        <div className="mt-5 space-y-3">
+        <div className="mt-group flex flex-col gap-related">
           {isAdmin === false ? (
-            <p className="text-sm text-muted-foreground">
+            <p className="type-body text-muted-foreground">
               Ask an admin to add repositories. Only an owner or admin can list
               the GitHub repositories.
             </p>
@@ -1001,9 +1002,11 @@ export function WorkspaceAddRepositoriesDialog(props: {
 
         {/* The Paste URL form has its own buttons. */}
         {showPicker && mode === "paste" ? null : (
-          <div className="mt-6 flex justify-end gap-2">
+          <div className="mt-group flex justify-end gap-2">
             <Button
               variant="quiet"
+              // Alone in the row, the button sits on the end edge.
+              edge={showPicker && connectionIds.length > 0 ? undefined : "end"}
               isDisabled={addMutation.isPending}
               onPress={close}
             >

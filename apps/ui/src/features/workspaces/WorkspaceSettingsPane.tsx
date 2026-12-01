@@ -2,7 +2,8 @@ import { IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react"
 import { useLocation } from "@tanstack/react-router"
 import { Link } from "react-aria-components"
 
-import { SkeletonText, useSkeletonHold } from "@/components/ui/Skeleton"
+import { Skeleton, useSkeletonHold } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { WORKSPACE_UPGRADES_HASH } from "@/features/workspace-upgrades/queries"
 import {
   useUpgradesStatus,
@@ -70,15 +71,21 @@ export function WorkspaceSettingsPane(props: {
       className="@container min-h-0 flex-1 overflow-auto"
     >
       <div className="mx-auto flex max-w-6xl flex-col gap-4 px-6 py-6">
-        <header className="flex flex-col gap-1.5">
-          <h1 className="text-lg font-medium tracking-tight">
-            Workspace settings
-          </h1>
-          {summaryLoading ? (
-            <SkeletonText className="text-sm" boneClassName="w-72" />
-          ) : (
-            <SettingsSummary needs={needs} running={running} />
-          )}
+        <header>
+          <TitleBlock
+            size="page"
+            title="Workspace settings"
+            description={
+              summaryLoading ? (
+                // A bone in a trimmed line: the box of one summary line.
+                <p>
+                  <Skeleton className="inline-block h-3 w-72" />
+                </p>
+              ) : (
+                <SettingsSummary needs={needs} running={running} />
+              )
+            }
+          />
         </header>
 
         <WorkspaceUpgrades
@@ -124,34 +131,36 @@ function SettingsSummary(props: {
   ) : null
   if (needs.length === 0 && running.length === 0)
     return (
-      <p className="flex items-center gap-2 text-sm text-muted-foreground">
-        <IconCircleCheck className="size-4 text-teal-300" aria-hidden />
-        Everything is up to date.
+      <p className="flex items-start gap-2">
+        <IconCircleCheck className="cap-icon text-teal-300" aria-hidden />
+        <span className="type-body">Everything is up to date.</span>
       </p>
     )
   if (needs.length === 0)
     return (
-      <p className="flex items-center gap-2 text-sm">
-        <span
-          aria-hidden
-          className="ctx-status-pulse size-1.5 shrink-0 rounded-full bg-teal-400"
-        />
-        {runningLine}
+      <p className="flex items-start gap-2">
+        <span aria-hidden className="cap-icon flex items-center justify-center">
+          <span className="ctx-status-pulse size-1.5 rounded-full bg-teal-400" />
+        </span>
+        <span className="type-body">{runningLine}</span>
       </p>
     )
   return (
-    <div className="flex flex-col gap-0.5 text-sm">
-      <p className="flex items-center gap-2 text-foreground">
-        <IconAlertTriangle
-          className="size-4 shrink-0 text-amber-300"
-          aria-hidden
-        />
-        <span>
+    <div className="flex flex-col gap-pair">
+      <p className="flex items-start gap-2 text-foreground">
+        <IconAlertTriangle className="cap-icon text-amber-300" aria-hidden />
+        <span className="type-body">
           {needs.length} {needs.length === 1 ? "part needs" : "parts need"} you:{" "}
           <PartLinks parts={needs} tone="attention" />
         </span>
       </p>
-      {runningLine ? <p className="pl-6 text-xs">{runningLine}</p> : null}
+      {runningLine ? (
+        // The empty icon box puts the line on the text edge of the line above.
+        <p className="flex items-start gap-2">
+          <span aria-hidden className="cap-icon" />
+          <span className="type-meta">{runningLine}</span>
+        </p>
+      ) : null}
     </div>
   )
 }

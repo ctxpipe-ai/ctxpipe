@@ -137,13 +137,13 @@ export function WorkspaceRepositoryPicker(props: {
   return (
     <div>
       {error ? (
-        <div className="mb-4">
+        <div className="mb-related">
           <InlineAlert variant="error" title="Could not save">
             {error}
           </InlineAlert>
         </div>
       ) : null}
-      <div className="mb-4">
+      <div className="mb-related">
         <WorkspaceRootFolderField
           value={rootFolder}
           onChange={setRootFolder}
@@ -270,7 +270,7 @@ function ModeTabList() {
 export function WorkspaceRepositoryPickerSkeleton() {
   return (
     <div>
-      <div className="mb-4">
+      <div className="mb-related">
         <WorkspaceRootFolderField value="" onChange={() => {}} isDisabled />
       </div>
       <Tabs selectedKey="select" className="gap-3">
@@ -323,12 +323,12 @@ function SelectGitHubPanel(props: {
 
   if (props.isAdmin === false) {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">
+      <div className="flex flex-col items-start gap-related">
+        <p className="type-body text-muted-foreground">
           Ask an admin to pick a GitHub repository, or paste a git URL. Only an
           owner or admin can list the repositories of the GitHub App.
         </p>
-        <Button variant="quiet" onPress={props.onPasteInstead}>
+        <Button variant="quiet" edge="start" onPress={props.onPasteInstead}>
           Paste a git URL
         </Button>
       </div>
@@ -358,8 +358,8 @@ function SelectGitHubPanel(props: {
 
   if (props.eligibleCount === 0) {
     return (
-      <div className="space-y-3">
-        <p className="text-sm text-muted-foreground">
+      <div className="space-y-related">
+        <p className="type-body text-muted-foreground">
           No repository is free to use. Give the GitHub App access to one more
           repository, or paste a git URL.
         </p>
@@ -369,7 +369,7 @@ function SelectGitHubPanel(props: {
   }
 
   return (
-    <div className="space-y-3">
+    <div className="space-y-related">
       <div className="flex flex-col gap-3 sm:flex-row">
         <SearchField
           value={props.searchQuery}
@@ -384,7 +384,9 @@ function SelectGitHubPanel(props: {
         />
       </div>
       {props.filteredRepos.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No repositories match.</p>
+        <p className="type-body text-muted-foreground">
+          No repositories match.
+        </p>
       ) : (
         <GithubRepoPickerList
           repos={props.filteredRepos}
@@ -432,13 +434,15 @@ function ConnectGithubEmpty(props: {
       <span className="ctx-node size-10 shrink-0 rounded-md" aria-hidden>
         <IconBrandGithub className="size-5 text-foreground" />
       </span>
-      <div className="min-w-0">
-        <h3 className="text-sm font-medium text-foreground">Connect GitHub</h3>
-        <p className="mt-1 text-sm text-muted-foreground">
-          Connect the GitHub App to pick a repository here. You stay in this
-          dialog.
-        </p>
-        <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className="flex min-w-0 flex-col gap-related">
+        <div className="flex flex-col gap-pair">
+          <h3 className="type-label text-foreground">Connect GitHub</h3>
+          <p className="type-body text-muted-foreground">
+            Connect the GitHub App to pick a repository here. You stay in this
+            dialog.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="primary"
             isPending={connect.busy}
@@ -620,7 +624,7 @@ function GithubAppAccessLine(props: {
   }
 
   return (
-    <p className="text-sm text-muted-foreground">
+    <p className="type-body text-muted-foreground">
       ctxpipe has access to{" "}
       {props.repositorySelection === "all" ? (
         <strong className="font-medium text-foreground">

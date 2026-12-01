@@ -14,11 +14,12 @@ import {
   type SourceStatus,
 } from "backend/domain/workspace-sources/sources-file"
 import { type ComponentType, type ReactNode, useMemo, useState } from "react"
-import { Heading, Link } from "react-aria-components"
+import { Link } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
+import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
@@ -27,6 +28,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 import { workspaceNeedsFormatUpgrade } from "@/features/workspace-upgrades/format-gate"
 import { FormatUpgradeNotice } from "@/features/workspace-upgrades/FormatUpgradeNotice"
@@ -732,23 +734,16 @@ export function WorkspaceSources(props: {
           />
         </div>
       ) : isEmpty ? (
-        <div className="flex flex-col gap-3">
-          <p className="text-sm text-muted-foreground">
-            No sources yet. Connect a tool under Connectors, then add it to this
-            Workspace.
-          </p>
-          <div>
-            <Link
-              href={`/${orgSlug}/connectors`}
-              className={cn(
-                "inline-flex h-9 items-center rounded-md bg-primary px-3.5 text-sm text-primary-foreground transition-colors hover:bg-primary/90",
-                focusVisibleClassName,
-              )}
-            >
+        <EmptyState
+          align="start"
+          title="No sources yet"
+          description="Connect a tool under Connectors, then add it to this Workspace."
+          actions={
+            <Button variant="primary" href={`/${orgSlug}/connectors`}>
               Add connection
-            </Link>
-          </div>
-        </div>
+            </Button>
+          }
+        />
       ) : (
         <>
           {needsUpgrade ? (
@@ -878,6 +873,7 @@ export function WorkspaceSources(props: {
                 ) : (
                   <Button
                     variant="quiet"
+                    edge="end"
                     aria-label={add.label}
                     onPress={add.onPress}
                   >
@@ -1067,17 +1063,12 @@ export function WorkspaceSources(props: {
         <Dialog role="alertdialog">
           {({ close }) => (
             <>
-              <Heading
-                slot="title"
-                className="my-0 text-lg font-medium leading-6 text-foreground"
-              >
-                Remove {removing?.path ?? "source"}?
-              </Heading>
-              <p className="mt-3 text-sm text-muted-foreground">
-                The change deletes the source file. After it lands, the sync
-                deletes the files that the source wrote. Git history keeps them.
-              </p>
-              <div className="mt-6 flex justify-end gap-2">
+              <TitleBlock
+                size="dialog"
+                title={<>Remove {removing?.path ?? "source"}?</>}
+                description="The change deletes the source file. After it lands, the sync deletes the files that the source wrote. Git history keeps them."
+              />
+              <div className="mt-related flex justify-end gap-2">
                 <Button variant="quiet" onPress={close}>
                   Cancel
                 </Button>

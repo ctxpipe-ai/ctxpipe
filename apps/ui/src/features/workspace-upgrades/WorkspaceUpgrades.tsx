@@ -512,26 +512,26 @@ function UpgradeItemCard(props: {
   return (
     <li className="px-5 py-4" aria-label={item.title}>
       <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <h3 className="flex items-center gap-2 text-sm text-foreground">
+        <div className="flex min-w-0 flex-col gap-pair">
+          <h3 className="flex items-center gap-2 text-foreground">
             <span
               aria-hidden
               className={cn("size-1.5 shrink-0 rounded-full", dot.className)}
             />
             <span className="sr-only">{dot.label}: </span>
-            {item.title}
+            <span className="type-label">{item.title}</span>
           </h3>
-          <div className="pl-3.5">
-            <p className="mt-1 max-w-prose text-xs text-muted-foreground">
+          <div className="flex flex-col gap-pair pl-3.5">
+            <p className="max-w-prose type-meta text-muted-foreground">
               {upgradeDescription(item)}
             </p>
             {meta.length ? (
-              <p className="mt-1.5 max-w-prose text-xs text-muted-foreground">
+              <p className="max-w-prose type-meta text-muted-foreground">
                 <FactLine facts={meta} />
               </p>
             ) : null}
             {item.pullRequest ? (
-              <p className="mt-1.5">
+              <p>
                 <PullRequestLink pullRequest={item.pullRequest} />
               </p>
             ) : null}

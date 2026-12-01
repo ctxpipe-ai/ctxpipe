@@ -1,12 +1,12 @@
 import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
-import { Heading } from "react-aria-components"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import {
   renameWorkspaceSource,
@@ -59,17 +59,12 @@ export function RenameSourceDialog(props: {
       placement="top"
     >
       <Dialog>
-        <Heading
-          slot="title"
-          className="my-0 text-lg font-medium leading-6 text-foreground"
-        >
-          Rename {path}
-        </Heading>
-        <p className="mt-1 text-sm text-muted-foreground">
-          The change moves the file. Each file that lists this path in its
-          sources gets the new path in the same change.
-        </p>
-        <div className="mt-5">
+        <TitleBlock
+          size="dialog"
+          title={<>Rename {path}</>}
+          description="The change moves the file. Each file that lists this path in its sources gets the new path in the same change."
+        />
+        <div className="mt-group">
           <TextField
             label="File name"
             value={name}
@@ -80,7 +75,7 @@ export function RenameSourceDialog(props: {
             autoFocus
           />
         </div>
-        <div className="mt-6 flex justify-end gap-2">
+        <div className="mt-group flex justify-end gap-2">
           <Button variant="quiet" onPress={onClose}>
             Cancel
           </Button>
