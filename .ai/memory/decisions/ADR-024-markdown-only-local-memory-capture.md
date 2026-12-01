@@ -97,7 +97,7 @@ Observe appends one JSON line for each candidate to `.ai/memory/events/candidate
 
 **Measure.** On all 17,505 replayed prompts (the 2,412 of the baseline window and the 15,093 messages between agents), capture keeps 82, and none is a message between agents (was 118). Precision is 60% (was 25%), and recall on the 61 rule statements of the person stays 80%. On the 105 messages of the fixture, capture keeps 0 (was 104).
 
-**Consequences.** An orchestrator that sends a message as plain text, with no tag, looks the same as a person to the hook. Capture can save a rule cue in such a message. A person who pastes an agent's message with its closing tag gets no candidate from that prompt.
+**Consequences.** An orchestrator that sends a message as plain text, with no tag, looks the same as a person to the hook. Capture can save a rule cue in such a message. An envelope that wraps the message (`<x-message …>…</x-message>`) after other text is not skipped either; no replayed message has this form. A person who pastes an agent's message with its closing tag gets no candidate from that prompt.
 
 ## Alternatives considered
 

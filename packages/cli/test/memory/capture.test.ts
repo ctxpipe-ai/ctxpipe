@@ -125,6 +125,7 @@ describe("memory/capture", () => {
       // Paseo puts its envelope after the text of the message.
       `${rule}\n\n<paseo-message kind="agent-message" message-id="00000000-0000-4000-8000-000000000001" source-agent-id="00000000-0000-4000-8000-000000000002" length="33"/>`,
       `${rule}\n<acme-notification kind="schedule"/>\n`,
+      `${rule}\n\n<paseo-message kind="agent-message" source-agent-title="Lead -> Builder" length="33"/>`,
       `<cross-session-message from="lead">\n${rule}\n</cross-session-message>`,
     ]) {
       expect(

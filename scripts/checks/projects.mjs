@@ -380,8 +380,16 @@ const definitions = () => [
             "ci-visual-container": ["apps/ui/package.json"],
             // The test runs the changeset config and the ci:version script.
             "release-changelog": [".changeset/config.json", "package.json"],
+            // `score.mjs --replay` runs the capture code with Bun.
+            "memory-score": ["packages/cli/src/memory/**"],
           }[stem] ?? []),
         ],
+        // The key of a Bun test holds the Bun version; `.node-version` is an
+        // input of each lane.
+        ...(stem === "memory-score" && {
+          runtime: "bun",
+          prerequisites: ["bun"],
+        }),
         commands: [
           name.endsWith(".sh") ? ["bash", file] : node("--test", file),
         ],
