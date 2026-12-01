@@ -48,6 +48,12 @@ services:
       READ_ONLY_MODE: "true"
       # Over HTTP the server takes the credentials of its environment only with this flag.
       ALLOW_GLOBAL_CRED_FALLBACK: "true"
+      # Over HTTP a client can name another site in the X-Atlassian-Jira-Url
+      # and X-Atlassian-Confluence-Url headers. The only allowed domain is a
+      # reserved name that never resolves, so each such site is refused, and
+      # the server reaches only the twin of JIRA_URL and CONFLUENCE_URL
+      # (mcp-atlassian 0.24.8: utils/urls.py, validate_url_for_ssrf).
+      MCP_ALLOWED_URL_DOMAINS: snapshot.invalid
       TOOLSETS: all
       # The read tools whose data the store holds. Agile boards, sprints,
       # service desks, forms, worklogs, attachments, page comments and page
