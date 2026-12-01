@@ -1,11 +1,23 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, rename, rm, stat, statfs, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  chown,
+  mkdir,
+  rename,
+  rm,
+  stat,
+  statfs,
+  writeFile,
+} from "node:fs/promises"
 import { basename, dirname, join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
 
 import type { CheckedPlainGitRemote } from "../../../../../shared/plain-git.js"
-import { repositoryJobsDir } from "../../config/paths.js"
+import {
+  ZOEKT_INDEX_DIR,
+  zoektStagingDirFromIndexDir,
+} from "../../config/paths.js"
 import {
   assertNotInOrgDbContext,
   type Db,
@@ -494,14 +506,20 @@ async function indexRepository(params: {
   const { orgId, repoId } = params.address
   const scopeGid = await prepareRepositoryScope(orgId, repoId)
   // `zoekt-index` runs in the checkout sandbox (ADR-079): it reads the
-  // checkout and writes its shards to a job folder. The job cannot replace
-  // the job folder, because the jobs folder is root's. The metadata file is
-  // beside it, for the job to read only.
-  const jobDir = join(repositoryJobsDir(orgId, repoId), randomUUID())
+  // checkout and writes its shards to a job folder in the staging folder of
+  // the cold volume, so the install is a rename. The staging folder is
+  // root's and cannot be listed, so the job cannot replace its job folder or
+  // find another one. The metadata file is beside it, for the jobs of this
+  // repository to read only.
+  const stagingRoot = zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR)
+  await mkdir(stagingRoot, { recursive: true })
+  await chmod(stagingRoot, 0o711)
+  const jobDir = join(stagingRoot, randomUUID())
   const metaPath = `${jobDir}.meta.json`
   await mkdir(jobDir)
   try {
-    await writeFile(metaPath, JSON.stringify(metadata), { mode: 0o644 })
+    await writeFile(metaPath, JSON.stringify(metadata), { mode: 0o640 })
+    if (scopeGid !== undefined) await chown(metaPath, 0, scopeGid)
     // zoekt-index reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
       withIndexerProcessSlot(() =>
