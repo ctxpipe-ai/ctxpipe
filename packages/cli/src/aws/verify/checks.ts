@@ -505,7 +505,12 @@ async function checkDkim(
     )
     status = found.DkimAttributes?.Status
   } catch (error) {
-    if (errorName(error) !== "NotFoundException") throw error
+    if (errorName(error) !== "NotFoundException")
+      return {
+        id,
+        status: "fail",
+        detail: `The check could not run: ${errorText(error)}`,
+      }
     return {
       id,
       status: "fail",

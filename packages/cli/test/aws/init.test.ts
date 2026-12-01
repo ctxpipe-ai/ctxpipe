@@ -511,6 +511,45 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     },
   )
 
+  it("writes nothing when a private subnet of --private-subnet-ids holds a network interface of another app, and passes for the interfaces of the stack", async () => {
+    world.vpcs.push(userVpc())
+    // Agent Vault on the sandbox host may connect to each address in the
+    // private subnets: the CLI tests the answer to question 8.
+    world.interfaces = [
+      {
+        id: "eni-0own",
+        subnet: "subnet-0a2",
+        description: "ECS task of ctxpipe",
+        group: "sg-0own",
+        stack: "Ctxpipe",
+      },
+      {
+        id: "eni-0other",
+        subnet: "subnet-0b2",
+        description: "billing database",
+        group: "sg-0billing",
+        stack: "Billing",
+      },
+    ]
+    const flags = {
+      ...byo,
+      vpcId: VPC_ID,
+      privateSubnetIds: "subnet-0a2,subnet-0b2",
+      certificateArn: CERT_ARN,
+    }
+    const out = await initApp(flags, () => {}, work)
+    const network = out.checks.find((c) => c.id === "network.vpc")
+    expect(network?.status).toBe("fail")
+    expect(network?.detail).toContain("eni-0other (billing database)")
+    expect(network?.detail).not.toContain("eni-0own")
+    expect(network?.fix?.say).toContain("Ask the person question 8")
+    expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
+
+    world.interfaces = world.interfaces.filter((i) => i.id === "eni-0own")
+    const again = await initApp(flags, () => {}, work)
+    expect(statuses(again.checks)["network.vpc"]).toBe("pass")
+  })
+
   it("writes nothing when the VPC of --vpc-id cannot hold the stack", async () => {
     const vpc = userVpc()
     vpc.routeTables = vpc.routeTables.filter((t) => t.id !== "rtb-0b0b")

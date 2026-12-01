@@ -648,6 +648,26 @@ describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
     expect(world.calls).toContain("email:GetEmailIdentity localhost")
   })
 
+  it("fails ses.dkim, not dns.resolve, when the SES read is denied", async () => {
+    externalDns("localhost", "SUCCESS")
+    server.use(...fakeOrigin("https://localhost", { apiKey: API_KEY }).handlers)
+    edit(world, "email:GetEmailIdentity localhost", () =>
+      jsonError(
+        "AccessDeniedException",
+        "not authorized: ses:GetEmailIdentity",
+      ),
+    )
+    const output = await verify()
+    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
+    expect(byId["dns.resolve"]?.status).toBe("pass")
+    expect(byId["ses.dkim"]).toMatchObject({
+      status: "fail",
+      detail: expect.stringContaining("not authorized: ses:GetEmailIdentity"),
+    })
+    expect(byId["target.status"]?.status).toBe("pass")
+    expect(exitCodeOf(output.checks)).toBe(1)
+  })
+
   it("asks the DNS admin for the records while the domain does not resolve and DKIM is pending", async () => {
     externalDns("ctxpipe.invalid", "PENDING")
     const output = await verify()

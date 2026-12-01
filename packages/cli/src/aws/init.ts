@@ -159,12 +159,15 @@ export async function initApp(
   let network: AwsAppConfig["network"]
   if (flags.vpcId) {
     progress(`Reading the VPC ${flags.vpcId} and its subnets.`)
-    const read = await networkOfVpc(aws, flags.vpcId, privateSubnetIds).catch(
-      (err: unknown) => ({
-        check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
-        network: undefined,
-      }),
-    )
+    const read = await networkOfVpc(
+      aws,
+      flags.vpcId,
+      privateSubnetIds,
+      stackName,
+    ).catch((err: unknown) => ({
+      check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
+      network: undefined,
+    }))
     checks.push(read.check)
     if (!read.network) return { checks }
     network = read.network

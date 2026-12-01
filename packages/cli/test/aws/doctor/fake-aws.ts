@@ -58,6 +58,8 @@ export interface World {
   /** The access key id that signed each Route 53 zone list. */
   zoneListKeys: string[]
   vpcs: FakeVpc[]
+  /** The network interfaces of each VPC. */
+  interfaces: FakeInterface[]
   certificates: FakeCertificate[]
 }
 
@@ -80,6 +82,16 @@ export interface FakeVpc {
     /** The Cloud Map namespace that the zone is of, as `LinkedService` names it. */
     namespace?: string
   }[]
+}
+
+export interface FakeInterface {
+  id: string
+  subnet: string
+  description: string
+  /** The security group of the interface. */
+  group: string
+  /** The stack that made the security group (its tag aws:cloudformation:stack-name). */
+  stack?: string
 }
 
 export interface FakeCertificate {
@@ -173,6 +185,7 @@ export function healthyWorld(): World {
         privateZones: [],
       },
     ],
+    interfaces: [],
     certificates: [],
   }
 }
@@ -491,6 +504,43 @@ export function awsHandlers(world: World) {
         xml(
           `<${action}Response xmlns="http://ec2.amazonaws.com/doc/2016-11-15/"><requestId>1</requestId>${body}</${action}Response>`,
         )
+      const filter = (name: string): string[] => {
+        for (let n = 1; params.has(`Filter.${n}.Name`); n++) {
+          if (params.get(`Filter.${n}.Name`) !== name) continue
+          const values: string[] = []
+          for (let i = 1; params.has(`Filter.${n}.Value.${i}`); i++)
+            values.push(params.get(`Filter.${n}.Value.${i}`) ?? "")
+          return values
+        }
+        return []
+      }
+      if (action === "DescribeNetworkInterfaces")
+        return ec2Xml(
+          `<networkInterfaceSet>${world.interfaces
+            .filter((i) => filter("subnet-id").includes(i.subnet))
+            .map(
+              (i) =>
+                `<item><networkInterfaceId>${i.id}</networkInterfaceId><subnetId>${i.subnet}</subnetId><description>${i.description}</description><interfaceType>interface</interfaceType><groupSet><item><groupId>${i.group}</groupId><groupName>${i.group}</groupName></item></groupSet></item>`,
+            )
+            .join("")}</networkInterfaceSet>`,
+        )
+      if (action === "DescribeSecurityGroups") {
+        const stacks = filter("tag:aws:cloudformation:stack-name")
+        const groups = world.interfaces.filter(
+          (i) =>
+            filter("group-id").includes(i.group) &&
+            i.stack !== undefined &&
+            stacks.includes(i.stack),
+        )
+        return ec2Xml(
+          `<securityGroupInfo>${[...new Set(groups.map((i) => i.group))]
+            .map(
+              (group) =>
+                `<item><groupId>${group}</groupId><groupName>${group}</groupName></item>`,
+            )
+            .join("")}</securityGroupInfo>`,
+        )
+      }
       if (action === "DescribeVpcs") {
         const wanted = params.get("VpcId.1")
         const vpcs = wanted

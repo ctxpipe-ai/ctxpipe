@@ -794,6 +794,50 @@ describe("ctxpipe aws doctor", () => {
       expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
     })
 
+    it("after init, fails when a private subnet of ctxpipe.aws.json holds a network interface that is not of the stack", async () => {
+      const subnet = (id: string, zone: string, table: string) => ({
+        id,
+        availabilityZone: zone,
+        routeTableId: table,
+        cidr: "10.20.0.0/24",
+      })
+      writeApp(appDir, {
+        network: {
+          vpcId: VPC_ID,
+          vpcCidr: "10.20.0.0/16",
+          publicSubnets: [
+            subnet("subnet-0a1", "us-east-1a", "rtb-0b0b"),
+            subnet("subnet-0b1", "us-east-1b", "rtb-0b0b"),
+          ],
+          privateSubnets: [
+            subnet("subnet-0a2", "us-east-1a", "rtb-0c0c"),
+            subnet("subnet-0b2", "us-east-1b", "rtb-0c0c"),
+          ],
+        },
+      })
+      world.interfaces = [
+        {
+          id: "eni-0own",
+          subnet: "subnet-0a2",
+          description: "ECS task of ctxpipe",
+          group: "sg-0own",
+          stack: "Ctxpipe",
+        },
+      ]
+      expect((await check("network.vpc")).status).toBe("pass")
+      world.interfaces.push({
+        id: "eni-0other",
+        subnet: "subnet-0b2",
+        description: "web server",
+        group: "sg-0web",
+      })
+      const result = await check("network.vpc")
+      expect(result.status).toBe("fail")
+      expect(result.detail).toContain("eni-0other (web server)")
+      expect(result.fix?.say).toContain("question 8")
+      expect(result.fix?.say).toContain(`--vpc-id ${VPC_ID}`)
+    })
+
     it("quotas.compute gives the VPC of ctxpipe.aws.json to deploymentNeeds, which leaves out the quotas of a new VPC", async () => {
       world.quotas["L-F678F1CE"] = { value: 5, use: 5 }
       expect((await check("quotas.compute")).status).toBe("needs_person")

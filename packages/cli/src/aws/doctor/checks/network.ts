@@ -2,7 +2,9 @@
 // 2.2). `init` reads the same VPC to write its subnets into ctxpipe.aws.json.
 
 import {
+  DescribeNetworkInterfacesCommand,
   DescribeRouteTablesCommand,
+  DescribeSecurityGroupsCommand,
   DescribeSubnetsCommand,
   DescribeVpcsCommand,
   EC2Client,
@@ -144,6 +146,73 @@ function problemsOf(
 }
 
 /**
+ * The network interfaces in the private subnets that are not of the stack:
+ * no security group of the interface has the stack in its tag
+ * `aws:cloudformation:stack-name`. Agent Vault on the sandbox host may
+ * connect to each address in the private subnets, so they must hold only
+ * ctxpipe (question 8).
+ */
+async function foreignInterfaces(
+  aws: AwsConfig,
+  subnetIds: string[],
+  stackName: string,
+): Promise<string[]> {
+  const ec2 = new EC2Client(aws)
+  const { NetworkInterfaces = [] } = await ec2.send(
+    new DescribeNetworkInterfacesCommand({
+      Filters: [{ Name: "subnet-id", Values: subnetIds }],
+    }),
+  )
+  const groupIds = [
+    ...new Set(
+      NetworkInterfaces.flatMap((i) => i.Groups ?? []).flatMap(
+        (g) => g.GroupId ?? [],
+      ),
+    ),
+  ]
+  const own = new Set<string>()
+  if (groupIds.length > 0) {
+    const { SecurityGroups = [] } = await ec2.send(
+      new DescribeSecurityGroupsCommand({
+        Filters: [
+          { Name: "group-id", Values: groupIds },
+          { Name: "tag:aws:cloudformation:stack-name", Values: [stackName] },
+        ],
+      }),
+    )
+    for (const group of SecurityGroups)
+      if (group.GroupId) own.add(group.GroupId)
+  }
+  return NetworkInterfaces.filter(
+    (i) => !i.Groups?.some((g) => g.GroupId && own.has(g.GroupId)),
+  ).map(
+    (i) =>
+      `${i.NetworkInterfaceId} (${i.Description || i.InterfaceType || "no description"})`,
+  )
+}
+
+function notOnlyCtxpipe(
+  subnetIds: string[],
+  foreign: string[],
+  stackName: string,
+  say: string,
+): CheckResult {
+  const shown =
+    foreign.length > 5
+      ? `${foreign.slice(0, 5).join(", ")} and ${foreign.length - 5} more`
+      : foreign.join(", ")
+  return {
+    id: "network.vpc",
+    status: "fail",
+    detail: `The private subnets ${subnetIds.join(", ")} hold network interfaces that are not of the stack ${stackName}: ${shown}. Agent Vault on the sandbox host may connect to each address in these subnets, so they must hold only ctxpipe.`,
+    fix: { say },
+  }
+}
+
+/** Question 8, for the private subnets that only ctxpipe uses. */
+const askQuestion8 = `Ask the person question 8: ${allowedQuestions.find((q) => q.id === "vpc")?.question}`
+
+/**
  * What `init` writes for `--vpc-id` and `--private-subnet-ids`, or the check
  * that tells why it cannot. The user selects the private subnets: Agent
  * Vault on the sandbox host may connect to each address in them.
@@ -152,6 +221,7 @@ export async function networkOfVpc(
   aws: AwsConfig,
   vpcId: string,
   privateSubnetIds: string[] | undefined,
+  stackName: string,
 ): Promise<{ check: CheckResult; network?: AppNetwork }> {
   const read = await readNetwork(aws, vpcId)
   if (!read) return { check: noVpc(vpcId, aws.region) }
@@ -159,7 +229,7 @@ export async function networkOfVpc(
     .map((s) => `${s.id} (${s.availabilityZone}, ${s.cidr})`)
     .join(", ")
   // Question 8: the person selects the subnets, not the agent.
-  const select = `Ask the person question 8: ${allowedQuestions.find((q) => q.id === "vpc")?.question} Give the answer to --private-subnet-ids.`
+  const select = `${askQuestion8} Give the answer to --private-subnet-ids.`
   if (!privateSubnetIds)
     return {
       check: {
@@ -184,6 +254,11 @@ export async function networkOfVpc(
   const selected = read.private.filter((s) => privateSubnetIds.includes(s.id))
   const problems = problemsOf({ public: read.public, private: selected })
   if (problems.length > 0) return { check: missing(vpcId, problems) }
+  const foreign = await foreignInterfaces(aws, privateSubnetIds, stackName)
+  if (foreign.length > 0)
+    return {
+      check: notOnlyCtxpipe(privateSubnetIds, foreign, stackName, select),
+    }
   const strip = (s: ReadSubnet): AppSubnet => ({
     id: s.id,
     availabilityZone: s.availabilityZone,
@@ -269,6 +344,19 @@ export async function checkNetwork(
   }
   const problems = problemsOf(subnets)
   if (problems.length > 0) return missing(vpcId, problems)
+  if (configured) {
+    // Before init, the person has not selected the private subnets yet.
+    const ids = configured.privateSubnets.map((s) => s.id)
+    const { stackName } = context.settings
+    const foreign = await foreignInterfaces(aws, ids, stackName)
+    if (foreign.length > 0)
+      return notOnlyCtxpipe(
+        ids,
+        foreign,
+        stackName,
+        `${askQuestion8} Then run \`ctxpipe aws init --vpc-id ${vpcId} --private-subnet-ids <the answer>\` again.`,
+      )
+  }
 
   const namespaces = await namespacesIn(context, vpcId)
   if (namespaces === undefined)
