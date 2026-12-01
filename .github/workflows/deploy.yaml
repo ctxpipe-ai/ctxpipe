@@ -439,11 +439,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # A self-hosted stack pulls the chat sandbox image with no credentials.
-      # A new GHCR package is private until an organization owner makes it
-      # public, so stop the release before it ships a stack that cannot chat.
-      - name: Check that the chat sandbox image pulls without credentials
-        run: bash scripts/ci/check-image-public.sh ctxpipe-ai/chat-sandbox "$GITHUB_SHA"
+      # A self-hosted stack pulls each image of the package with no
+      # credentials. A new GHCR package is private until an organization owner
+      # makes it public, so stop the release before it ships a stack that
+      # cannot pull an image.
+      - name: Check that the images pull without credentials
+        run: bash scripts/ci/check-images-public.sh "$GITHUB_SHA"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
@@ -645,14 +646,10 @@ jobs:
       - name: Refuse a commit that is not on main
         run: git merge-base --is-ancestor HEAD origin/main
 
-      # Each image that the package pins to HEAD, from the construct. A
-      # self-hosted stack pulls them with no credentials.
+      # The package pins each image to HEAD. A self-hosted stack pulls them
+      # with no credentials.
       - name: Check that the images of HEAD pull without credentials
-        run: |
-          images="$(grep -o 'ghcr\.io/ctxpipe-ai/[a-z-]*' packages/aws-cdk/src/internal/task-definitions-construct.ts | sort -u)"
-          for image in $images; do
-            bash scripts/ci/check-image-public.sh "${image#ghcr.io/}" "$(git rev-parse HEAD)"
-          done
+        run: bash scripts/ci/check-images-public.sh "$(git rev-parse HEAD)"
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
 
