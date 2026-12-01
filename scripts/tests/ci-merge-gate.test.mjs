@@ -6,6 +6,7 @@ import {
   mkdtempSync,
   readdirSync,
   readFileSync,
+  realpathSync,
   writeFileSync,
 } from "node:fs"
 import { tmpdir } from "node:os"
@@ -382,7 +383,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     assert.ok(at(file), file)
   // The Storybook config that buildIndex loads decides which stories exist,
   // so a change to it is a definition of checks. A committed package folder,
-  // or a link with that name, gives a full run.
+  // or a link with that name, in a folder that the listing loads a package
+  // through gives a full run.
   assert.deepEqual(
     decideMode({
       config: pinned,
@@ -437,6 +439,70 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     jobs["merge-gate-llm"].if,
     /needs\.merge-gate-manifest\.outputs\.definitions != 'true'/,
   )
+})
+
+test("a committed node_modules folder gives a full run only in a folder that a gate step can load a package through", () => {
+  // Node loads a bare import only from the node_modules folder of the folder
+  // of the importing file and of each parent folder, by the real path of the
+  // file. Thus a node_modules folder changes only what the code below its
+  // parent folder loads. When that code is not a gate input, a PR can change
+  // it directly, and that is a lane input too. So only the folders of the
+  // gate inputs and their parents matter. The code that a gate step runs from
+  // the checkout is in them: the listing (a test above keeps its files gate
+  // inputs), toolchain.mjs and the local actions. The gate code of the base
+  // revision runs from $RUNNER_TEMP, outside the checkout.
+  const tracked = spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
+    .stdout.split("\n")
+    .filter((file) => file && !/(?:^|\/)node_modules(?:\/|$)/.test(file))
+  const mode = (path) =>
+    decideMode({ config: pinned, event: "pull_request", fork: false, changed: [path] })
+  const gateInput = (path) => {
+    if (path === ciYaml) return true
+    const decided = mode(path)
+    return (
+      decided.mode === "full" ||
+      [decided.gateInputs, decided.runner, decided.definitions].some((list) =>
+        list?.includes(path),
+      )
+    )
+  }
+  const inputs = tracked.filter(gateInput)
+  assert.ok(inputs.includes("scripts/checks/list.mjs"), "the walk finds the gate inputs")
+  // The folders of these files and their parents.
+  const folders = (files) => {
+    const out = new Set()
+    for (const file of files) {
+      const parts = file.split("/").slice(0, -1)
+      for (let i = parts.length; i >= 0; i--) out.add(parts.slice(0, i).join("/"))
+    }
+    return out
+  }
+  const gate = folders(inputs)
+  // No link is on the path of a gate input, so its real folders are these. A
+  // PR that puts a link there changes the path of a gate input, and that
+  // gives a full run.
+  const real = realpathSync(root)
+  for (const file of inputs)
+    assert.equal(realpathSync(join(root, file)), join(real, file), file)
+  // In each folder of the tree, a committed package folder, or a link with
+  // that name, gives a full run exactly when a gate step can load a package
+  // through it. Elsewhere it is a lane input: the selector selects the checks
+  // whose key holds it.
+  for (const folder of folders(tracked)) {
+    const at = folder ? `${folder}/node_modules` : "node_modules"
+    for (const path of [at, `${at}/x/index.js`, `${at}/x/node_modules/y/index.js`])
+      assert.equal(mode(path).mode, gate.has(folder) ? "full" : "select", path)
+  }
+  // The committed test fixtures of scip-tsrs are such a folder. A link named
+  // node_modules that points out of its folder, also to a folder of the gate
+  // or out of the checkout, is the same: it changes only what the code of its
+  // own folder loads, and no gate step runs that code. Git writes no file
+  // through a link, so a PR cannot add a file below it.
+  for (const path of [
+    "packages/scip-tsrs/tests/snapshots/node_modules/@types/node/index.d.ts",
+    "packages/scip-tsrs/tests/snapshots/node_modules",
+  ])
+    assert.deepEqual(mode(path), { mode: "select", reason: "shadow" }, path)
 })
 
 test("a data file that only its own check reads is a lane input; one that the listing or a runner reads gives a full run", async () => {

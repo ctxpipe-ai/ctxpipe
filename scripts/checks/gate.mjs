@@ -206,10 +206,17 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
       /^\.npmrc$/,
       /^patches\//,
-      // A committed package folder, or a link with that name: Node loads a
-      // package from the nearest node_modules, also in the steps that must
-      // not run PR code.
-      /(?:^|\/)node_modules(?:\/|$)/,
+      // A committed package folder, or a link with that name, in a folder
+      // that a gate step can load a package through. Node loads a bare import
+      // only from the node_modules folder of the folder of the importing file
+      // and of each parent folder. The gate steps run code of the checkout
+      // only from the folders that hold a gate input: the listing of the
+      // manifest job (the plan trusts it when no definition changed),
+      // toolchain.mjs, the workflow guards and the local actions. Thus the
+      // rule holds those folders and their parents (a test derives them from
+      // the tree). A node_modules folder elsewhere, such as a test fixture,
+      // is a lane input: no gate step loads a package through it.
+      /^(?:(?:\.github(?:\/workflows|\/actions(?:\/[^/]+)*)?|scripts(?:\/checks(?:\/schema|\/prerequisites)?|\/ci)?|patches(?:\/[^/]+)*|apps(?:\/ui(?:\/\.storybook)?|\/codesearch(?:\/scripts)?)?)\/)?node_modules(?:\/|$)/,
       /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
       /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
     ].some((input) => input.test(path)),

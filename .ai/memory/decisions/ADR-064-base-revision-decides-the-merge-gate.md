@@ -133,3 +133,19 @@ The CTO approved this on 2026-11-30 ([CTX-1824](https://linear.app/ctxpipe/issue
 - `postgres` and `migrations` run in two processes. When `postgres` makes a missing database, `migrations` runs the migrate once more (some seconds, only for a new database).
 - A new prerequisite needs a module and an entry in the map. A test keeps the modules and the map equal.
 - A data file that a prerequisite module reads (for example `scripts/ci/service-pins.json`) stays a gate input, as before.
+
+## Revision 2026-12-02: a node_modules folder outside the gate folders is a lane input
+
+This revision is [CTX-1924](https://linear.app/ctxpipe/issue/CTX-1924). From November 30 to December 1, the lead sweep found that 9 of 13 full PR runs (37 of 53 full-run runner hours) had committed test fixtures under `packages/scip-tsrs/tests/snapshots/node_modules/` in their gate inputs. The rule made each path with a `node_modules` part a gate input, because Node loads a package from a `node_modules` folder.
+
+Node loads a bare import only from the `node_modules` folder of the folder of the importing file and of each parent folder, by the real path of the file. Thus a `node_modules` folder changes only what the code below its parent folder loads. When that code is not a gate input, a PR can change it directly, and that is a lane input too. The gate code of the base revision runs from `$RUNNER_TEMP`, outside the checkout. The base listing removes each committed `node_modules` path before it installs. The code that a gate step runs from the checkout (the listing of the manifest job, `toolchain.mjs`, the local actions) is in the gate inputs.
+
+- **A `node_modules` path is a gate input only in a gate folder.** A gate folder holds a gate input, or it is a parent of such a folder: the root, `.github` and its workflow and action folders, `scripts`, `scripts/checks`, `scripts/checks/schema`, `scripts/checks/prerequisites`, `scripts/ci`, `patches`, `apps`, `apps/ui`, `apps/ui/.storybook`, `apps/codesearch` and `apps/codesearch/scripts`. A path whose first `node_modules` part is in a gate folder gives the full run, as before.
+- **Elsewhere it is a lane input.** The selector selects the checks whose key holds it.
+- **A test derives the gate folders from the tree.** For each folder of the tracked tree, a `node_modules` path gives the full run exactly when the folder is a gate folder. A new gate input in a new folder fails the test until the rule holds that folder. The test also keeps each gate input free of links on its path, so that its real folders are the same.
+- **A link with that name is the same.** A link named `node_modules` that points out of its folder, also to a gate folder or out of the checkout, changes only what the code of its own folder loads. Git writes no file through a link, so a PR cannot add a file below it. A link on the path of a gate input changes the path of that gate input, which gives the full run.
+
+### Consequences of the node_modules revision
+
+- A replay through `decideMode` of the CI runs of the two scip-tsrs PRs gives the selector for the 4 runs of #1263, where the fixtures were the only reason. The 5 runs of #1258 stay full: that PR also changed `ci.yaml` outside the steps of check jobs, and `families.mjs`.
+- The CI runners are Linux, where the file system is case-sensitive. A folder named `Node_Modules` is no `node_modules` folder there.
