@@ -105,7 +105,7 @@ function UpgradeToast(props: {
       title={title}
       description={
         <>
-          <p>
+          <p className="type-meta">
             {saving
               ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
               : saveFailed
@@ -116,11 +116,11 @@ function UpgradeToast(props: {
           </p>
           {/* The cause is raw error text: the house block for machine detail. */}
           {saveFailed && job.data?.failureReason ? (
-            <TechnicalDetail className="mt-1.5">
-              {job.data.failureReason}
-            </TechnicalDetail>
+            <TechnicalDetail>{job.data.failureReason}</TechnicalDetail>
           ) : null}
-          {isAdmin === false ? <p>{MEMBER_ASK_ADMIN}</p> : null}
+          {isAdmin === false ? (
+            <p className="type-meta">{MEMBER_ASK_ADMIN}</p>
+          ) : null}
         </>
       }
     >
@@ -176,7 +176,8 @@ function UpgradeToast(props: {
  * actions (the children). The title and the description have their roles with
  * the cap trim and the `pair` space between them. The icon centers on the
  * title (`cap-icon`), so the space around the text is the padding of the
- * toast. The description can hold more than one paragraph.
+ * toast. The description can hold more than one paragraph: each paragraph
+ * has its role, and two paragraphs are `related`.
  */
 function NoticeToast(props: {
   icon: TablerIcon
@@ -198,7 +199,7 @@ function NoticeToast(props: {
         <div className="flex min-w-0 grow flex-col gap-pair">
           <p className="type-label">{props.title}</p>
           {props.description ? (
-            <div className="type-meta text-muted-foreground">
+            <div className="flex flex-col gap-related text-xs text-muted-foreground">
               {props.description}
             </div>
           ) : null}
@@ -250,7 +251,7 @@ function FailedUpgradeToast(props: {
       iconClassName="text-red-300"
       title={`${workspace.displayName} upgrade failed`}
       description={
-        <p className="break-words">
+        <p className="type-meta break-words">
           {cause}
           {item.failure
             ? ` Details: ${item.failure.summary.replace(/[.!?]?$/, ".")}`
@@ -318,7 +319,7 @@ function HydrateProblemToast(props: {
       description={
         <>
           {first ? (
-            <p>
+            <p className="type-meta">
               <span className="font-mono break-all">{first.path}</span>:{" "}
               {skippedFileCopy(first)}
               {more > 0
@@ -329,7 +330,7 @@ function HydrateProblemToast(props: {
             </p>
           ) : null}
           {overlay && overlay !== first ? (
-            <p>
+            <p className="type-meta">
               <span className="font-mono break-all">{overlay.path}</span>:{" "}
               {skippedFileCopy(overlay)}
             </p>
