@@ -146,6 +146,14 @@ Examples (non-interactive):
           "--no-memory",
           "Skip local memory setup even if interactive selection would suggest it",
         )
+        .option(
+          "--keep-host-memory",
+          "With --memory: keep Claude Code auto memory and Codex memories on in this repo",
+        )
+        .option(
+          "--keep-claude-instruction-files",
+          "With --memory at user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is",
+        )
         .addHelpText(
           "after",
           `
@@ -169,6 +177,8 @@ MCP auth:
       json: boolean
       mcp: boolean
       memory?: boolean
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       auth?: string
     }
     const agents = [
@@ -186,6 +196,8 @@ MCP auth:
       nonInteractive: resolveNonInteractive(rawOpts),
       mcp: opts.mcp,
       memory: opts.memory,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       auth: opts.auth,
     })
   })
@@ -418,6 +430,14 @@ MCP auth:
         "--capture-script <path>",
         "A script of the repository that runs the CLI for the hooks and the capture commands (for example to pin its version); stored in .ctxpipe/config.json",
       )
+      .option(
+        "--keep-host-memory",
+        "Keep Claude Code auto memory and Codex memories on in this repo (by default init turns them off, so that .ai/memory is the one agent memory)",
+      )
+      .option(
+        "--keep-claude-instruction-files",
+        "At user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is (by default init sets it in ~/.claude/settings.json)",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -430,6 +450,8 @@ MCP auth:
       baseUrl: string
       scope?: string
       captureScript?: string
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       agents: string[]
       agent: string[]
       client: string[]
@@ -446,6 +468,8 @@ MCP auth:
       org: opts.org,
       scope: opts.scope,
       captureScript: opts.captureScript,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,
@@ -486,16 +510,12 @@ MCP auth:
   capture
     .command("finalize")
     .description(
-      "Stop hook: observe stdin JSON, then print {} so that the turn ends.",
+      "Retired Stop hook of an older memory init: prints {} so that the turn ends.",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
-    .option("--event <type>", "Host event type", "Stop")
-    .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as { host: string; event: string }
-      await runMemoryCaptureFinalize({ host: opts.host, event: opts.event })
+    .option("--host <name>", "Ignored")
+    .option("--event <type>", "Ignored")
+    .action(async () => {
+      await runMemoryCaptureFinalize()
     })
 
   capture

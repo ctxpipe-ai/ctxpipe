@@ -20,68 +20,57 @@ export type CaptureHost =
   | "vscode"
   | "unknown"
 
-type ClassificationKind = "lesson" | "decision" | "requirement" | "glossary"
+type ClassificationKind = "lesson" | "decision" | "glossary"
 
 type Classification = {
   kind: ClassificationKind
   destination: string
-  action: string
-  confidence: "high" | "medium"
+  /** Only the sentences of the text that hold a cue of this kind. */
+  excerpt: string
 }
 
+/**
+ * Cues of a person who states a lasting rule or corrects an agent. They are
+ * tuned on the hand-labeled prompts of the CTX-1852 baseline; the second
+ * 2026-12-01 amendment of ADR-024 gives the measure.
+ */
 const CLASSIFIERS: Array<{
   kind: ClassificationKind
   destination: string
-  action: string
   patterns: RegExp[]
 }> = [
   {
     kind: "lesson",
     destination: ".ai/memory/lessons-learned.md",
-    action: "Append a lesson with Rule / Category / Date / Source",
     patterns: [
       /\bfrom now on\b/i,
       /\bmake sure you\b/i,
-      /\bstop doing\b/i,
-      /\bnever\b.{0,80}\b(commit|use|do)\b/i,
-      /\balways\b.{0,80}\b(use|prefer|pass|colocate)\b/i,
       /\bprefer\b.{0,80}\binstead of\b/i,
+      /\b(always|never) (give|use|run|merge|ask|put|store|pin|commit|colocate|prefer|pass)\b/i,
+      /\b(don'?t|do not|never|stop)\b[^.!?\n]{0,60}\b(again|ask(ing)?|use|using|run|pin|add|commit|push|store|deploy|wait|put|give|list|flag|invent|over\w+)\b/i,
+      /\bwe (don'?t|do not|never) (want|use|need|rely|pay|store|deploy|run)\b/i,
+      /\b(should never|must never|shouldn'?t (be|have|need|exist|even))\b/i,
+      /\byou should (have|be able|commit|ask|remove|fix|use|merge)\b/i,
+      /\bI('ve| have)? (already )?(told|said|gave|asked) you\b|\bas I said\b|\bI already (told|said|gave|approved)\b/i,
+      /\bI didn'?t ask for\b/i,
+      /\bwhy (did|do|are) you (ask|add|stop|need)/i,
+      /\b(it'?s|that'?s) (a bug|wrong|nonsense|an old instruction|the wrong)\b/i,
+      /\b(keep (working|iterating)|just (merge|do))\b/i,
     ],
   },
   {
     kind: "decision",
     destination: ".ai/memory/decisions/",
-    action:
-      "Capture via capture-adr or capture-decision skill; update decisions/index.md",
-    patterns: [
-      /\b(we (decided|chose|picked)|decision:|out of scope)\b/i,
-      /\b(going with|will use|won't use)\b/i,
-    ],
-  },
-  {
-    kind: "requirement",
-    destination: ".ai/memory/PRDs/",
-    action: "Update or create a PRD; update PRDs/index.md",
-    patterns: [
-      /\b(acceptance criteria|must |edge case|non-goal|requirement)\b/i,
-    ],
+    patterns: [/\b(we (decided|chose|picked)|decision:)/i],
   },
   {
     kind: "glossary",
     destination: ".ai/memory/glossary.md",
-    action: "Add a glossary term; keep glossary.md in sync",
     patterns: [
       /\b(we call (this|that)|means in this (project|repo))\b/i,
       /\b(add|put|record)\b[^.\n]{0,60}\b(to|in) the glossary\b/i,
     ],
   },
-]
-
-/** Broader durable-fact signals beyond strict decision/lesson phrasing. */
-const FACT_PATTERNS: RegExp[] = [
-  /\b(runs on|listens on|binds to)\s+(port\s+)?\d{2,5}\b/i,
-  /\b(base url|endpoint|database|postgres|redis|falkordb)\b.+\b(is|are|uses|at)\b/i,
-  /\b(the canonical|source of truth|must live in|belongs in)\b/i,
 ]
 
 const SECRET_PATTERNS: Array<[RegExp, string]> = [
@@ -107,28 +96,7 @@ const SECRET_PATTERNS: Array<[RegExp, string]> = [
   ],
 ]
 
-const DENY_PATH_FRAGMENTS = [
-  ".env",
-  "credentials",
-  "secrets",
-  "keychain",
-  "node_modules",
-  ".git/",
-]
-
-/** The text that `memory capture summary` prints; an agent may echo it. */
-const FOLLOWUP_PROMPT_RE = /Memory candidates \(/i
-
-const SELF_CAPTURE_RE =
-  /memory capture|memory-capture|capture\.ts|capture-adr|capture-lesson|capture-glossary|capture-decision/i
-
-const TOOL_DUMP_RE =
-  /error TS\d+|Cannot find module|vitest run|FAIL\s+|^\s*✓\s+/m
-
-const MEMORY_PATH_RE = /(?:^|[\\/])\.ai[\\/]memory(?:[\\/]|$)/i
-
 const MAX_TEXT = 2000
-const MAX_EXCERPT = 700
 
 function memoryRoot(repoRoot: string): string {
   return join(repoRoot, ".ai", "memory")
@@ -150,168 +118,80 @@ export function redactText(input: string): { text: string; redacted: boolean } {
   return { text, redacted }
 }
 
-function filterFiles(files: unknown): string[] {
-  if (!Array.isArray(files)) return []
-  return files
-    .filter((f): f is string => typeof f === "string")
-    .filter(
-      (f) =>
-        !DENY_PATH_FRAGMENTS.some((frag) => f.toLowerCase().includes(frag)),
+/**
+ * Classify a person's statement as one kind: the first kind whose cue matches.
+ * One statement gives one candidate, and its excerpt keeps only the sentences
+ * that hold a cue, not the task text around them.
+ */
+export function classifyText(text: string): Classification | undefined {
+  // A cue matches the text as the person typed it. A cue that runs over a line
+  // break made more false candidates than rules on the replay (ADR-024).
+  const c = CLASSIFIERS.find((k) => k.patterns.some((p) => p.test(text)))
+  if (!c) return undefined
+  // A blank line or a list item starts a new part; a line break inside a part
+  // only wraps a sentence. A sentence ends at ".", "!" or "?" before a space
+  // and a character that is not a lowercase letter, but not after "e.g." or a
+  // similar abbreviation.
+  const sentences = text
+    .split(/\n\s*\n|\n(?=\s*(?:[-*•]|\d+[.)])\s)/)
+    .flatMap((part) =>
+      part
+        .replace(/\s+/g, " ")
+        .split(/(?<=[.!?])(?<!\b(?:e\.g|i\.e|etc|vs|cf)\.)\s+(?=[^a-z])/),
     )
-    .slice(0, 20)
-}
-
-export function classifyText(text: string): Classification[] {
-  const hits: Classification[] = []
-  for (const c of CLASSIFIERS) {
-    if (c.patterns.some((p) => p.test(text))) {
-      hits.push({
-        kind: c.kind,
-        destination: c.destination,
-        action: c.action,
-        confidence: "medium",
-      })
-    }
+    .map((sentence) => sentence.trim())
+    .filter(Boolean)
+  const hit = (t: string) => c.patterns.some((p) => p.test(t))
+  // A cued line that ends with ":" introduces the list items after it.
+  const isItem = (t: string) => /^(?:[-*•]|\d+[.)])\s/.test(t)
+  let cued: string[] = []
+  let lead = ""
+  for (const s of sentences) {
+    if (!isItem(s)) lead = s
+    if (hit(s) || (isItem(s) && lead.endsWith(":") && hit(lead))) cued.push(s)
   }
-  if (hits.length === 0 && FACT_PATTERNS.some((p) => p.test(text))) {
-    hits.push({
-      kind: "lesson",
-      destination: ".ai/memory/lessons-learned.md",
-      action:
-        "Append a durable fact/lesson with Rule / Category / Date / Source",
-      confidence: "medium",
-    })
+  if (cued.length === 0) {
+    // The cue spans a sentence end: keep the first two sentences that hold it.
+    const i = sentences.findIndex((s, j) =>
+      hit(`${s} ${sentences[j + 1] ?? ""}`),
+    )
+    cued = i >= 0 ? sentences.slice(i, i + 2) : sentences
   }
-  return hits
-}
-
-function asString(value: unknown): string {
-  if (typeof value === "string") return value
-  if (value == null) return ""
-  if (typeof value === "number" || typeof value === "boolean")
-    return String(value)
-  try {
-    return JSON.stringify(value)
-  } catch {
-    return ""
+  return {
+    kind: c.kind,
+    destination: c.destination,
+    excerpt: cued.join(" ").slice(0, 700),
   }
 }
 
-function extractWorkspaceRoots(payload: Record<string, unknown>): string[] {
-  const roots: string[] = []
-  const add = (v: unknown) => {
-    if (typeof v === "string" && v.trim()) roots.push(v.trim())
-    else if (Array.isArray(v)) {
-      for (const item of v) {
-        if (typeof item === "string" && item.trim()) roots.push(item.trim())
-      }
-    }
-  }
-  add(payload.workspace_roots)
-  add(payload.workspaceRoots)
-  add(payload.workspaceRoot)
-  add(payload.workspace_root)
-  add(payload.cwd)
-  add(payload.project_dir)
-  add(payload.projectDir)
-  add(payload.root)
-  return roots
-}
-
+/** The first workspace root that a host payload names. */
 export function extractWorkspaceCwd(
   payload: Record<string, unknown>,
-  filePath?: string,
 ): string | undefined {
-  const roots = extractWorkspaceRoots(payload)
-  if (filePath && roots.length > 0) {
-    const match = roots
-      .filter(
-        (r) =>
-          filePath === r || filePath.startsWith(r.endsWith("/") ? r : `${r}/`),
-      )
-      .sort((a, b) => b.length - a.length)[0]
-    if (match) return match
-  }
-  return roots[0]
-}
-
-function isDeniedPath(path: string): boolean {
-  const lower = path.toLowerCase()
-  return DENY_PATH_FRAGMENTS.some((frag) => lower.includes(frag))
-}
-
-function extractEdits(payload: Record<string, unknown>): {
-  files: string[]
-  editText: string
-} {
-  const files: string[] = []
-  const chunks: string[] = []
-  const filePath =
-    (typeof payload.file_path === "string" && payload.file_path) ||
-    (typeof payload.filePath === "string" && payload.filePath) ||
-    ""
-  if (filePath) files.push(filePath)
-  const primaryDenied = Boolean(filePath && isDeniedPath(filePath))
-
-  const edits = payload.edits
-  if (Array.isArray(edits) && !primaryDenied) {
-    for (const edit of edits.slice(0, 20)) {
-      if (!edit || typeof edit !== "object") continue
-      const e = edit as Record<string, unknown>
-      const editPath =
-        (typeof e.path === "string" && e.path) ||
-        (typeof e.file_path === "string" && e.file_path) ||
-        (typeof e.filePath === "string" && e.filePath) ||
-        ""
-      if (editPath && isDeniedPath(editPath)) continue
-      // Prefer added/updated text; skip pure deletions (empty new_string).
-      const newS = asString(e.new_string ?? e.newString)
-      if (newS) chunks.push(newS)
+  for (const key of [
+    "workspace_roots",
+    "workspaceRoots",
+    "workspaceRoot",
+    "workspace_root",
+    "cwd",
+    "project_dir",
+    "projectDir",
+    "root",
+  ]) {
+    const value = payload[key]
+    for (const v of Array.isArray(value) ? value : [value]) {
+      if (typeof v === "string" && v.trim()) return v.trim()
     }
   }
-  // Claude / generic path lists
-  for (const key of ["paths", "files", "file_paths"]) {
-    const v = payload[key]
-    if (Array.isArray(v)) {
-      for (const item of v) {
-        if (typeof item === "string") files.push(item)
-        else if (item && typeof item === "object") {
-          const p = (item as Record<string, unknown>).path
-          if (typeof p === "string") files.push(p)
-        }
-      }
-    }
-  }
-  return { files: filterFiles(files), editText: chunks.join("\n") }
-}
-
-function extractAssistant(payload: Record<string, unknown>): string {
-  const keys = [
-    "last_assistant_message",
-    "lastAssistantMessage",
-    "assistant_message",
-    "assistantMessage",
-    "response",
-    "completion",
-  ]
-  for (const k of keys) {
-    const v = payload[k]
-    if (typeof v === "string" && v.trim()) return v
-  }
-  return ""
+  return undefined
 }
 
 function ensureEventsDir(repoRoot: string): string {
   const root = eventsRoot(repoRoot)
-  const daily = join(root, "events")
-  mkdirSync(daily, { recursive: true })
+  mkdirSync(root, { recursive: true })
   const keep = join(root, ".gitkeep")
   if (!existsSync(keep)) writeFileSync(keep, "")
   return root
-}
-
-function dayStamp(d = new Date()): string {
-  return d.toISOString().slice(0, 10)
 }
 
 function extractPrompt(payload: Record<string, unknown>): string {
@@ -352,121 +232,17 @@ function extractTextish(value: unknown, depth = 0): string {
   return ""
 }
 
-const DENIED_PATH_IN_TEXT_RE =
-  /(?:^|[\s"'`=,:{[\\/])(?:[\w.-]+[\\/])*?(?:\.env(?:\.[A-Za-z0-9._-]*)?|credentials|secrets|keychain)(?:[\\/][\w.-]+)*/i
-
-function textContainsDeniedPath(text: string): boolean {
-  if (!text) return false
-  if (isDeniedPath(text)) return true
-  return DENIED_PATH_IN_TEXT_RE.test(text)
-}
-
-function collectPathHints(value: unknown, out: string[], depth = 0): void {
-  if (depth > 5 || out.length >= 40) return
-  if (typeof value === "string") {
-    if (textContainsDeniedPath(value)) out.push(value)
-    return
-  }
-  if (Array.isArray(value)) {
-    for (const item of value.slice(0, 20))
-      collectPathHints(item, out, depth + 1)
-    return
-  }
-  if (value && typeof value === "object") {
-    for (const [key, nested] of Object.entries(
-      value as Record<string, unknown>,
-    )) {
-      if (/path|file/i.test(key) && typeof nested === "string") out.push(nested)
-      else collectPathHints(nested, out, depth + 1)
-    }
-  }
-}
-
-function extractToolBits(payload: Record<string, unknown>): {
-  toolName: string
-  toolInput: string
-  toolOutput: string
-} {
-  const toolName =
-    (typeof payload.toolName === "string" && payload.toolName) ||
-    (typeof payload.tool_name === "string" && payload.tool_name) ||
-    (typeof payload.name === "string" && payload.name) ||
-    ""
-  const inputRaw = payload.toolInput ?? payload.tool_input ?? payload.input
-  const outputRaw =
-    payload.toolOutput ??
-    payload.tool_output ??
-    payload.output ??
-    payload.result ??
-    payload.tool_response
-  const pathHints: string[] = []
-  collectPathHints(inputRaw, pathHints)
-  collectPathHints(outputRaw, pathHints)
-  const input =
-    typeof inputRaw === "string"
-      ? inputRaw
-      : inputRaw != null
-        ? asString(inputRaw)
-        : ""
-  const output =
-    typeof outputRaw === "string"
-      ? outputRaw
-      : outputRaw != null
-        ? asString(outputRaw)
-        : ""
-  if (
-    pathHints.some((p) => isDeniedPath(p) || textContainsDeniedPath(p)) ||
-    textContainsDeniedPath(input) ||
-    textContainsDeniedPath(output)
-  ) {
-    return { toolName, toolInput: "", toolOutput: "" }
-  }
-  return { toolName, toolInput: input, toolOutput: output }
-}
-
-function isSelfCapture(
-  payload: Record<string, unknown>,
-  text: string,
-): boolean {
-  const { toolName, toolInput } = extractToolBits(payload)
-  const blob = `${toolName}\n${toolInput}\n${text}`
-  return SELF_CAPTURE_RE.test(blob) || FOLLOWUP_PROMPT_RE.test(blob)
-}
-
 function isUserPromptEvent(eventType: string): boolean {
   return /^(beforeSubmitPrompt|UserPromptSubmit)$/i.test(eventType.trim())
 }
 
-function isToolSourcedEvent(eventType: string): boolean {
-  return /^(PostToolUse|PostToolUseFailure|afterFileEdit|postToolUse)$/i.test(
-    eventType.trim(),
-  )
-}
-
-function isMemoryDurablePath(path: string): boolean {
-  return MEMORY_PATH_RE.test(path.replace(/\\/g, "/"))
-}
-
-function isToolDumpNoise(
-  toolName: string,
-  toolInput: string,
-  toolOutput: string,
-): boolean {
-  const blob = `${toolName}\n${toolInput}\n${toolOutput}`
-  if (TOOL_DUMP_RE.test(blob)) return true
-  if (
-    /\b(rg|grep|ripgrep)\b/i.test(`${toolName} ${toolInput}`) &&
-    MEMORY_PATH_RE.test(blob)
-  ) {
-    return true
-  }
-  if (
-    /["']pattern["']\s*:/.test(toolInput) &&
-    /lessons-learned|\.ai\/memory|SELF_CAPTURE|isSelfCapture/.test(toolInput)
-  ) {
-    return true
-  }
-  return false
+/**
+ * Only a candidate from a person's prompt counts. The Stop and tool hooks of an
+ * older init wrote assistant text and tool dumps: the review hides them, and
+ * they must not hide the same rule when a person states it.
+ */
+function isPromptCandidate(c: Record<string, unknown>): boolean {
+  return isUserPromptEvent(String(c.sourceEventType ?? ""))
 }
 
 function excerptDedupKey(kind: string, excerpt: string): string {
@@ -480,6 +256,7 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
   const keys = new Set<string>()
   const { candidates } = readCandidates(repoRoot)
   for (const c of candidates) {
+    if (!isPromptCandidate(c)) continue
     const kind = String(c.kind ?? "")
     const excerpt = String(c.excerpt ?? "")
     if (kind && excerpt) keys.add(excerptDedupKey(kind, excerpt))
@@ -487,162 +264,77 @@ function existingExcerptKeys(repoRoot: string): Set<string> {
   return keys
 }
 
-type ObserveResult = {
-  ok: true
-  wrote: boolean
-  candidateCount: number
-  eventId?: string
+type ObserveResult = { wrote: boolean }
+
+/** Text of a person's prompt that no capture takes: an envelope, or memory upkeep. */
+function isMachineText(prompt: string): boolean {
+  return (
+    // An orchestrator or harness envelope (`<paseo-system …>`,
+    // `<task-notification>`, `<system-reminder>`, slash-command output) starts
+    // with a tag; a person's prompt does not. Envelopes were 33% of all
+    // candidates in the CTX-1852 baseline.
+    /^\s*<[A-Za-z][\w-]*[\s/>]/.test(prompt) ||
+    // Claude Code sends a subagent's final report as a prompt, also after other text.
+    /^<agent-message\b/m.test(prompt) ||
+    // The text that `memory capture summary` prints; an agent may echo it.
+    /Memory candidates \(/i.test(prompt) ||
+    // A capture command or a capture skill call; a rule about capture is not upkeep.
+    /\bmemory capture (promote|dismiss|summary|observe|finalize)\b|memory-capture\.sh|\/capture-(adr|lesson|glossary|decision)\b/i.test(
+      prompt,
+    )
+  )
 }
 
-function pickMatchingExcerpt(parts: string[]): string {
-  for (const part of parts) {
-    if (part.trim() && classifyText(part).length > 0) return part
-  }
-  return parts.find((p) => p.trim()) ?? ""
-}
-
+/**
+ * Record a candidate when a person's prompt states a rule or a correction.
+ * Every other event writes nothing: in the CTX-1852 baseline, the assistant's
+ * Stop text alone was 45% of the candidates (ADR-024).
+ */
 export function observeCapture(opts: {
   host: CaptureHost
   eventType: string
   payload: Record<string, unknown>
   cwd?: string
 }): ObserveResult {
-  const promptRaw = isUserPromptEvent(opts.eventType)
-    ? extractPrompt(opts.payload)
-    : ""
-  const { toolName, toolInput, toolOutput } = extractToolBits(opts.payload)
-  const assistantRaw = extractAssistant(opts.payload)
-  const { files: editFiles, editText } = extractEdits(opts.payload)
-  const payloadCwd = extractWorkspaceCwd(opts.payload, editFiles[0])
-  const repoRoot = resolveRepoRoot(opts.cwd ?? payloadCwd ?? process.cwd())
-  const files = filterFiles([
-    ...editFiles,
-    ...(Array.isArray(opts.payload.files) ? opts.payload.files : []),
-    ...(Array.isArray(opts.payload.file_paths) ? opts.payload.file_paths : []),
-  ])
+  const none: ObserveResult = { wrote: false }
+  if (!isUserPromptEvent(opts.eventType)) return none
+  const prompt = extractPrompt(opts.payload)
+  if (!prompt.trim() || isMachineText(prompt)) return none
 
-  let payloadBlob = ""
-  try {
-    payloadBlob = JSON.stringify(opts.payload)
-  } catch {
-    payloadBlob = ""
-  }
-  if (
-    FOLLOWUP_PROMPT_RE.test(promptRaw) ||
-    // Claude Code submits subagent reports as prompts, framed as not from the user.
-    /^<agent-message\b/m.test(promptRaw) ||
-    FOLLOWUP_PROMPT_RE.test(assistantRaw) ||
-    FOLLOWUP_PROMPT_RE.test(payloadBlob)
-  ) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
+  const redacted = redactText(prompt)
+  const c = classifyText(redacted.text)
+  if (!c) return none
 
-  if (files.some(isMemoryDurablePath) || editFiles.some(isMemoryDurablePath)) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
-
-  if (isToolDumpNoise(toolName, toolInput, toolOutput)) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
-
-  const selfText = [promptRaw, assistantRaw, toolName, toolInput].join("\n")
-  if (!selfText.trim() || isSelfCapture(opts.payload, selfText)) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
-
-  const redactedPrompt = redactText(promptRaw)
-  const redactedInput = redactText(toolInput)
-  const redactedOutput = redactText(toolOutput)
-  const redactedAssistant = redactText(assistantRaw)
-  const redactedEdits = redactText(editText)
-  // Tool dumps and file edits may be logged, but only prompt/assistant mint candidates.
-  const classifySource = [redactedPrompt.text, redactedAssistant.text]
-    .filter((t) => t.trim())
-    .join("\n")
-  if (!classifySource.trim()) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
-  const classifications = classifyText(classifySource)
-  if (classifications.length === 0) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
-
-  const excerpt = pickMatchingExcerpt([
-    redactedAssistant.text,
-    redactedPrompt.text,
-  ]).slice(0, MAX_EXCERPT)
-  const seen = existingExcerptKeys(repoRoot)
-  const unique = classifications.filter((c) => {
-    const key = excerptDedupKey(c.kind, excerpt)
-    if (seen.has(key)) return false
-    seen.add(key)
-    return true
-  })
-  if (unique.length === 0) {
-    return { ok: true, wrote: false, candidateCount: 0 }
-  }
+  const repoRoot = resolveRepoRoot(
+    opts.cwd ?? extractWorkspaceCwd(opts.payload) ?? process.cwd(),
+  )
+  if (existingExcerptKeys(repoRoot).has(excerptDedupKey(c.kind, c.excerpt)))
+    return none
 
   const eventsDir = ensureEventsDir(repoRoot)
   const sessionId =
     (typeof opts.payload.sessionId === "string" && opts.payload.sessionId) ||
     (typeof opts.payload.session_id === "string" && opts.payload.session_id) ||
     "unknown"
-  const eventId = randomUUID()
-  const timestamp = new Date().toISOString()
-
-  const event = {
+  const candidate = {
     schemaVersion: 1,
-    eventId,
+    candidateId: randomUUID().replace(/-/g, "").slice(0, 16),
     sessionId,
+    kind: c.kind,
+    destination: c.destination,
+    excerpt: c.excerpt,
+    redactionStatus: redacted.redacted ? "redacted" : "clean",
+    createdAt: new Date().toISOString(),
     sourceHost: opts.host,
     sourceEventType: opts.eventType,
-    timestamp,
-    toolName,
-    promptExcerpt: redactedPrompt.text.slice(0, MAX_EXCERPT),
-    toolInputSummary: redactedInput.text.slice(0, 400),
-    toolOutputSummary: redactedOutput.text.slice(0, 400),
-    assistantExcerpt: redactedAssistant.text.slice(0, 400),
-    editExcerpt: redactedEdits.text.slice(0, 400),
-    files,
-    redactionStatus:
-      redactedPrompt.redacted ||
-      redactedInput.redacted ||
-      redactedOutput.redacted ||
-      redactedAssistant.redacted ||
-      redactedEdits.redacted
-        ? "redacted"
-        : "clean",
-    classifications: unique,
   }
+  appendFileSync(
+    join(eventsDir, "candidates.jsonl"),
+    `${JSON.stringify(candidate)}\n`,
+    "utf8",
+  )
 
-  const dayFile = join(eventsDir, "events", `${dayStamp()}.jsonl`)
-  appendFileSync(dayFile, `${JSON.stringify(event)}\n`, "utf8")
-
-  const candidatesPath = join(eventsDir, "candidates.jsonl")
-  let candidateCount = 0
-  for (const c of unique) {
-    const candidate = {
-      schemaVersion: 1,
-      candidateId: createHash("sha256")
-        .update(`${eventId}:${c.kind}`)
-        .digest("hex")
-        .slice(0, 16),
-      eventId,
-      sessionId,
-      kind: c.kind,
-      destination: c.destination,
-      action: c.action,
-      excerpt,
-      files,
-      createdAt: timestamp,
-      sourceHost: opts.host,
-      sourceEventType: opts.eventType,
-    }
-    appendFileSync(candidatesPath, `${JSON.stringify(candidate)}\n`, "utf8")
-    candidateCount += 1
-  }
-
-  return { ok: true, wrote: true, candidateCount, eventId }
+  return { wrote: true }
 }
 
 type SummaryCandidate = {
@@ -656,7 +348,7 @@ type CaptureSummary = {
   message: string
   /** The first SUMMARY_BATCH open candidates. */
   candidates: SummaryCandidate[]
-  /** All open candidates: not promoted, not dismissed, not from a tool event. */
+  /** All open candidates: not promoted, not dismissed, from a person's prompt. */
   open: number
   parseErrors: number
 }
@@ -753,9 +445,8 @@ export function markDismissed(
 }
 
 /**
- * Open candidates of the inbox. A candidate from a tool event (an older hook
- * set installed PostToolUse and afterFileEdit) is a tool dump, not a rule, so
- * it never counts as open.
+ * Open candidates of the inbox: not promoted, not dismissed, and from a
+ * person's prompt.
  */
 export function openCandidates(repoRoot: string): {
   candidates: Array<Record<string, unknown>>
@@ -767,11 +458,7 @@ export function openCandidates(repoRoot: string): {
   return {
     candidates: candidates.filter((c) => {
       const id = typeof c.candidateId === "string" ? c.candidateId : ""
-      return (
-        id &&
-        !closed.has(id) &&
-        !isToolSourcedEvent(String(c.sourceEventType ?? ""))
-      )
+      return id && !closed.has(id) && isPromptCandidate(c)
     }),
     parseErrors,
   }

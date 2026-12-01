@@ -28,6 +28,8 @@ async function fixture() {
   const bin = join(directory, "bin")
   await mkdir(checkoutPath)
   await mkdir(bin)
+  // scip-dotnet runs only for a solution or project file.
+  await writeFile(join(checkoutPath, "App.csproj"), "<Project />")
   const env = { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` }
   return {
     directory,
@@ -54,7 +56,7 @@ it(
       // TypeScript runs per discovered project and merges shards, so this
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
-        ["scip-go", "go"],
+        ["scip-dotnet", "dotnet"],
         ["scip-python", "python"],
         ["scip-ruby", "ruby"],
       ] as const) {
@@ -66,7 +68,7 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["go", "python", "ruby"] as const)
+      for (const indexerId of ["dotnet", "python", "ruby"] as const)
         runs.push(
           runScipIndexer({
             indexerId,
@@ -95,7 +97,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["go", "python", "ruby"])
+      for (const name of ["dotnet", "python", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()
@@ -188,16 +190,16 @@ it.each([
   async ({ command, message, absent }) => {
     const f = await fixture()
     try {
-      await f.command("scip-go", command)
+      await f.command("scip-dotnet", command)
       await expect(
         runScipIndexer({
-          indexerId: "go",
+          indexerId: "dotnet",
           checkoutPath: f.checkoutPath,
-          shardPath: f.shard("go"),
+          shardPath: f.shard("dotnet"),
           env: f.env,
         }),
       ).rejects.toThrow(message)
-      if (absent) expect(await exists(f.shard("go"))).toBe(false)
+      if (absent) expect(await exists(f.shard("dotnet"))).toBe(false)
     } finally {
       await f.cleanup()
     }

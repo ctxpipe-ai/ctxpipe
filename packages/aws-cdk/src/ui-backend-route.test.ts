@@ -3,6 +3,7 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 
 function synth(): Template {
   const app = new cdk.App()
@@ -10,14 +11,12 @@ function synth(): Template {
     env: { account: "123456789012", region: "us-east-1" },
   })
   new CtxPipe(stack, "CtxPipe", {
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
   })
   return Template.fromStack(stack)
 }

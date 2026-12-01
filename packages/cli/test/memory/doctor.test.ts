@@ -63,7 +63,7 @@ describe("memory doctor", () => {
     expect(before.candidates).toEqual({
       name: "candidates",
       status: "warn",
-      detail: "1 open — review with `npx ctxpipe memory capture summary`",
+      detail: "1 open — review with `npx -y ctxpipe memory capture summary`",
     })
     expect(before.uncommitted).toEqual({
       name: "uncommitted",
@@ -79,5 +79,32 @@ describe("memory doctor", () => {
     const after = doctorChecks(cwd)
     expect(after.candidates?.status).toBe("ok")
     expect(after.uncommitted?.status).toBe("ok")
+  })
+
+  it("names the capture script of the repository in its advice", () => {
+    // An agent follows the advice; the script runs the CLI version it pins.
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-doctor-script-"))
+    git(cwd, "init", "-q")
+    mkdirSync(join(cwd, ".ctxpipe"))
+    writeFileSync(
+      join(cwd, ".ctxpipe", "config.json"),
+      JSON.stringify({
+        memoryCaptureScript: ".agents/hooks/memory-capture.sh",
+      }),
+    )
+    const events = join(cwd, ".ai", "memory", "events")
+    mkdirSync(events, { recursive: true })
+    writeFileSync(
+      join(events, "candidates.jsonl"),
+      `${JSON.stringify({ candidateId: "open000000000002", kind: "lesson", excerpt: "x", sourceEventType: "UserPromptSubmit" })}\n`,
+    )
+
+    const checks = doctorChecks(cwd)
+    expect(checks.candidates?.detail).toBe(
+      "1 open — review with `bash .agents/hooks/memory-capture.sh memory capture summary`",
+    )
+    expect(checks["capture-hooks"]?.detail).toBe(
+      "no agent host has a memory capture hook — run `bash .agents/hooks/memory-capture.sh memory init`",
+    )
   })
 })

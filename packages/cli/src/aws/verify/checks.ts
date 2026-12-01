@@ -1,6 +1,8 @@
 // The AWS checks of `ctxpipe aws verify`: the caller, the stack, the ECS
-// services, the two EC2 hosts and the SES identity of the admin address.
-// Each makes read calls only.
+// services, the two EC2 hosts, the SES identity of the admin address, and
+// the records of external DNS. Each makes read calls only.
+
+import { lookup } from "node:dns/promises"
 
 import {
   AutoScalingClient,
@@ -26,10 +28,16 @@ import { GetCallerIdentityCommand, STSClient } from "@aws-sdk/client-sts"
 import { readAppConfig } from "../app-config.js"
 import { noCredentials } from "../doctor/checks/account.js"
 import {
+  type DnsRecord,
+  parseDnsRecords,
+  recordLines,
+} from "../doctor/checks/dns.js"
+import {
   awsCommand,
   describeStack,
   type DoctorContext,
   errorName,
+  errorText,
   profileArgs,
   shellCommand,
 } from "../doctor/context.js"
@@ -418,6 +426,113 @@ export async function checkAdminIdentity(
       ),
       say: `Open the mail from Amazon Web Services at ${adminEmail} and click the verification link. The link is valid for 24 hours; the command sends a new one. Then tell me when you are done.`,
       wait: "minutes",
+    },
+  }
+}
+
+/**
+ * External DNS (ADR-076 decision 7.2): the stack gives the output
+ * `DnsRecords` only for the records that are not in a Route 53 zone. Then
+ * the domain resolves, and the DKIM records of the SES domain identity are
+ * in DNS. With a zone, the stack writes the records itself: no check.
+ */
+export async function checkExternalDns(
+  context: DoctorContext,
+  stack: Stack,
+  domain: string,
+): Promise<CheckResult[]> {
+  const value = stackOutput(stack, "DnsRecords")
+  if (value === undefined) return []
+  const records = parseDnsRecords(value)
+  const dkim = records.filter((r) => r.name.includes("._domainkey."))
+  return [
+    await checkResolves(
+      domain,
+      records.filter((r) => r.name.replace(/\.$/, "") === domain),
+    ),
+    ...(dkim.length > 0 ? [await checkDkim(context, dkim)] : []),
+  ]
+}
+
+/** `dns.resolve`: the resolver of this host gives an address of the domain. */
+async function checkResolves(
+  domain: string,
+  records: DnsRecord[],
+): Promise<CheckResult> {
+  const id = "dns.resolve"
+  try {
+    const addresses = await lookup(domain, { all: true })
+    return {
+      id,
+      status: "pass",
+      detail: `${domain} resolves to ${addresses.map((a) => a.address).join(", ")}.`,
+    }
+  } catch (error) {
+    const code = (error as { code?: string } | undefined)?.code ?? ""
+    if (!["ENOTFOUND", "ENODATA"].includes(code))
+      return {
+        id,
+        status: "fail",
+        detail: `The DNS lookup of ${domain} failed: ${errorText(error)}`,
+      }
+    return {
+      id,
+      status: "needs_person",
+      detail: `${domain} does not resolve.`,
+      fix: {
+        say: `Ask your DNS admin to add ${records.length > 0 ? `this record: ${recordLines(records)}` : `a record of ${domain} that points to the load balancer of the stack (the output AlbDnsName)`}. A proxy in front (for example Cloudflare) must admit the load balancer as its origin. Then tell me when it is done, and I run verify again.`,
+        wait: "minutes, up to the TTL of the DNS provider",
+      },
+    }
+  }
+}
+
+/** `ses.dkim`: SES finds the DKIM records of the domain identity of the sender, so it can send mail from it. */
+async function checkDkim(
+  context: DoctorContext,
+  records: DnsRecord[],
+): Promise<CheckResult> {
+  const id = "ses.dkim"
+  const identity = (records[0]?.name ?? "")
+    .split("._domainkey.")[1]
+    ?.replace(/\.$/, "")
+  if (!identity)
+    return { id, status: "fail", detail: "DnsRecords has no DKIM domain." }
+  let status: string | undefined
+  try {
+    const found = await new SESv2Client(context.aws()).send(
+      new GetEmailIdentityCommand({ EmailIdentity: identity }),
+    )
+    status = found.DkimAttributes?.Status
+  } catch (error) {
+    if (errorName(error) !== "NotFoundException")
+      return {
+        id,
+        status: "fail",
+        detail: `The check could not run: ${errorText(error)}`,
+      }
+    return {
+      id,
+      status: "fail",
+      detail: `${identity} is not an SES identity in ${context.settings.region}, but the stack makes it.`,
+      fix: {
+        say: "Deploy the stack again with `npx ctxpipe@latest aws deploy --yes` in the app folder.",
+      },
+    }
+  }
+  if (status === "SUCCESS")
+    return {
+      id,
+      status: "pass",
+      detail: `SES found the DKIM records of ${identity}: the DKIM status is SUCCESS.`,
+    }
+  return {
+    id,
+    status: "needs_person",
+    detail: `The DKIM status of the SES identity ${identity} is ${status ?? "not known"}: SES cannot send mail from it yet.`,
+    fix: {
+      say: `Ask your DNS admin to add these records (DNS only, not proxied): ${recordLines(records)}. SES finds them some minutes after they are in DNS. Then tell me when it is done, and I run verify again.`,
+      wait: "minutes, up to 72 hours",
     },
   }
 }

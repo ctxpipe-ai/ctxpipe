@@ -1,8 +1,9 @@
 //! The cases that the fixtures of scip-typescript 0.6.2 do not show: the
 //! additions of ADR-077, decision 9 (the documentation of a base member, and
 //! the relationships to the bases that only the checker resolves), and a
-//! JavaScript prototype member that a read uses before its write. The test
-//! indexes a small project with the scip-tsrs binary and reads the index.
+//! JavaScript prototype member that a read uses before its write, and the
+//! external symbols of a run with two projects. The test indexes small
+//! projects with the scip-tsrs binary and reads the index.
 
 use std::fs;
 use std::path::PathBuf;
@@ -186,4 +187,91 @@ fn a_read_before_the_prototype_write_references_the_member() {
         .collect();
     // The read on line 3 and the definition on line 6 (0-based).
     assert_eq!(roles, [(3, 0), (6, 1)]);
+}
+
+/// Indexes the projects `app` and `lib` in the order of `projects`. `app`
+/// imports `lib/lib.ts`, which only `lib` indexes, and `extra.ts`, which no
+/// project indexes. Each project has its own `package.json`, so that a file
+/// has the same symbols in each project (`Packages.ts` of 0.6.2).
+fn index_two_projects(name: &str, projects: [&str; 2]) -> Index {
+    let root = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join(name);
+    for (file, text) in [
+        ("package.json", r#"{"name": "two", "version": "1.0.0"}"#),
+        ("app/package.json", r#"{"name": "app", "version": "1.0.0"}"#),
+        ("lib/package.json", r#"{"name": "lib", "version": "1.0.0"}"#),
+        (
+            "app/app.ts",
+            "import { helper } from '../lib/lib'\nimport { extra } from '../extra'\n\
+             export const list: number[] = []\nlist.push(helper(extra))\n",
+        ),
+        ("app/tsconfig.json", r#"{"files": ["app.ts"]}"#),
+        (
+            "lib/lib.ts",
+            "/** Doubles a number. */\nexport function helper(value: number): number {\n  return value * 2\n}\n",
+        ),
+        ("lib/tsconfig.json", r#"{"files": ["lib.ts"]}"#),
+        (
+            "extra.ts",
+            "/** A value that no project indexes. */\nexport const extra = 1\n",
+        ),
+    ] {
+        let path = root.join(file);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    let output = root.join("index.scip");
+    let run = Command::new(env!("CARGO_BIN_EXE_scip-tsrs"))
+        .args(["index", projects[0], projects[1], "--output"])
+        .arg(&output)
+        .current_dir(&root)
+        .output()
+        .unwrap();
+    assert!(
+        run.status.success(),
+        "scip-tsrs failed: {}",
+        String::from_utf8_lossy(&run.stderr)
+    );
+    Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap()
+}
+
+#[test]
+fn the_external_symbols_are_the_references_that_no_document_defines() {
+    let index = index_two_projects("external-app-first", ["app", "lib"]);
+    let external: Vec<&str> = index
+        .external_symbols
+        .iter()
+        .map(|info| info.symbol.as_str())
+        .collect();
+    // `lib` defines `helper` after `app` refers to it, so it is not external.
+    assert!(!external.iter().any(|symbol| symbol.contains("helper")));
+    let extra = index
+        .external_symbols
+        .iter()
+        .find(|info| info.symbol == "scip-typescript npm two 1.0.0 `extra.ts`/extra.")
+        .expect("the symbol of a file that no project indexes is external");
+    assert_eq!(extra.display_name, "extra");
+    assert_eq!(
+        extra.documentation,
+        [
+            "```ts\nvar extra: 1\n```",
+            "A value that no project indexes."
+        ]
+    );
+    let push = index
+        .external_symbols
+        .iter()
+        .find(|info| info.symbol.ends_with("/Array#push()."))
+        .expect("a symbol of a library file is external");
+    assert_eq!(push.display_name, "push");
+    assert_eq!(
+        push.documentation[0],
+        "```ts\n(method) push(...items: T[]): number\n```"
+    );
+    // The symbols are in symbol order, so the order of the projects does not
+    // change them.
+    let mut sorted = external.clone();
+    sorted.sort();
+    assert_eq!(external, sorted);
+    let lib_first = index_two_projects("external-lib-first", ["lib", "app"]);
+    assert_eq!(index.external_symbols, lib_first.external_symbols);
 }

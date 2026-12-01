@@ -50,8 +50,8 @@ export function captureRunner(script: string | null, host?: Client): string {
 /** The commands that the written text gives to agents, with the runner of the repository. */
 export function withCaptureRunner(text: string, script: string | null): string {
   return text.replaceAll(
-    "npx -y ctxpipe memory capture",
-    `${captureRunner(script)} memory capture`,
+    "npx -y ctxpipe memory ",
+    `${captureRunner(script)} memory `,
   )
 }
 

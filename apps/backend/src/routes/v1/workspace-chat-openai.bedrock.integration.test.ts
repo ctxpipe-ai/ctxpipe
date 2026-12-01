@@ -11,9 +11,14 @@ import {
 } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
+import { recordSpans } from "../../../test/spans.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { closeDb, initDb } from "../../db/client.js"
+import {
+  beginWorkspaceChatTurn,
+  finishWorkspaceChatTurn,
+} from "../../domain/workspaces/workspace-chat-otel.js"
 import {
   contextStorage,
   withTestRequestLogger,
@@ -30,6 +35,7 @@ const BEDROCK_CHAT_URL =
 const MODEL = "openai.gpt-oss-120b-1:0"
 
 const server = useMswServer()
+const spans = recordSpans()
 
 type Seen = { body: Record<string, unknown>; headers: Headers }
 
@@ -104,7 +110,10 @@ afterAll(async () => {
 
 afterEach(() => vi.unstubAllEnvs())
 
-async function chatTurn(body: Record<string, unknown>): Promise<Response> {
+async function chatTurn(
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!chat) throw new Error("seedChatCapability did not run")
   return app().request(
     "/acme/api/v1/workspace-chat/openai/v1/chat/completions",
@@ -115,8 +124,13 @@ async function chatTurn(body: Record<string, unknown>): Promise<Response> {
         authorization: `Bearer ${await chat.mint()}`,
       },
       body: JSON.stringify(body),
+      signal,
     },
   )
+}
+
+function sseOf(chunks: unknown[]): string {
+  return `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`
 }
 
 function stubTaskRoleCredentials() {
@@ -167,7 +181,7 @@ describe("workspace chat model proxy on Bedrock", () => {
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       },
     ]
-    const sse = `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`
+    const sse = sseOf(chunks)
     const { seen } = bedrockAnswers(
       () =>
         new HttpResponse(sse, {
@@ -209,6 +223,183 @@ describe("workspace chat model proxy on Bedrock", () => {
     expect(JSON.stringify([...(call?.headers.entries() ?? [])])).not.toContain(
       "Bearer",
     )
+  })
+
+  // gpt-oss on Bedrock: in about 1 of 20 generations, the model announces a
+  // tool call in its hidden reasoning, and Bedrock gives no tool call and no
+  // text, only empty deltas and `stop` (CTX-1866).
+  const lostGeneration = sseOf([
+    { choices: [{ index: 0, delta: { role: "assistant", content: "" } }] },
+    ...Array.from({ length: 20 }, () => ({
+      choices: [{ index: 0, delta: {}, finish_reason: null }],
+    })),
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    {
+      choices: [],
+      usage: {
+        prompt_tokens: 12269,
+        completion_tokens: 73,
+        total_tokens: 12342,
+      },
+    },
+  ])
+  const toolCallGeneration = sseOf([
+    {
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_1",
+                type: "function",
+                function: { name: "read", arguments: '{"path":"AGENTS.md"}' },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    },
+    { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+  ])
+
+  it("asks Bedrock again when a generation ends with no text and no tool call, and streams the next generation", async () => {
+    stubTaskRoleCredentials()
+    const answers = [lostGeneration, toolCallGeneration]
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(answers.shift() ?? "", {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(toolCallGeneration)
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.body).toEqual(seen[0]?.body)
+  })
+
+  it("gives back the last generation with no answer after three tries", async () => {
+    stubTaskRoleCredentials()
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(lostGeneration, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(lostGeneration)
+    expect(seen).toHaveLength(3)
+  })
+
+  it("records each generation that the proxy asked for, with its own span and usage", async () => {
+    if (!chat) throw new Error("seedChatCapability did not run")
+    stubTaskRoleCredentials()
+    const answers = [lostGeneration, toolCallGeneration]
+    bedrockAnswers(
+      () =>
+        new HttpResponse(answers.shift() ?? "", {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+    beginWorkspaceChatTurn(chat.conversationId)
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+    await res.text()
+
+    const summary = finishWorkspaceChatTurn(chat.conversationId)
+    expect(
+      summary?.generations.map(({ finishReason, tools, deltaKinds }) => ({
+        finishReason,
+        tools,
+        deltaKinds,
+      })),
+    ).toEqual([
+      { finishReason: "stop", tools: [], deltaKinds: { empty: 22 } },
+      {
+        finishReason: "tool_calls",
+        tools: ["read"],
+        deltaKinds: { tool_calls: 1, empty: 1 },
+      },
+    ])
+    const generations = spans
+      .finishedSpans()
+      .filter((span) => span.name.startsWith("generation #"))
+    expect(
+      generations.map((span) => [
+        span.name,
+        span.attributes["gen_ai.response.finish_reasons"],
+        span.attributes["gen_ai.usage.output_tokens"],
+      ]),
+    ).toEqual([
+      ["generation #0", "stop", 73],
+      ["generation #1", "tool_calls", undefined],
+    ])
+  })
+
+  it("asks no more when the client goes away while the proxy holds a generation", async () => {
+    stubTaskRoleCredentials()
+    let cancelled = false
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              // Hidden reasoning, then no more bytes.
+              controller.enqueue(
+                new TextEncoder().encode(
+                  sseOf([
+                    { choices: [{ index: 0, delta: {}, finish_reason: null }] },
+                  ]).replace("data: [DONE]\n\n", ""),
+                ),
+              )
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    )
+    const client = new AbortController()
+    const res = chatTurn(
+      {
+        model: "ctxpipe/anything",
+        stream: true,
+        messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+        tools,
+      },
+      client.signal,
+    )
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    client.abort()
+    await res.then((response) => response.body?.cancel()).catch(() => {})
+
+    await vi.waitFor(() => expect(cancelled).toBe(true))
+    expect(seen).toHaveLength(1)
   })
 
   it("gives back the tool calls of an answer that is not streamed", async () => {

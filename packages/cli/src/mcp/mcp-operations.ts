@@ -1,4 +1,4 @@
-import { realpathSync } from "node:fs"
+import { lstatSync, readdirSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
@@ -19,7 +19,10 @@ import {
   MEMORY_INDEX_SEED,
   MEMORY_README_SEED,
   MEMORY_RULE_PATH,
+  MEMORY_INDEX_SEED_0_3,
+  MEMORY_README_SEED_0_3,
   mergeGitignoreForMemory,
+  SESSIONS_INDEX_SEED_0_3,
   PRDS_INDEX_SEED,
   PRODUCT_CONTEXT_SEED,
   SESSIONS_INDEX_SEED,
@@ -73,6 +76,8 @@ export type RemovePathOperation = {
   type: "remove-path"
   path: string
   description: string
+  /** Checked as the removal runs; false leaves the path. */
+  onlyIf?: () => boolean
 }
 
 /** A relative symlink at `path` that points to `target`. */
@@ -193,17 +198,23 @@ export function buildMemoryConfigOperation({
   }
 }
 
+/**
+ * A seed file: written when it is absent, or when it still holds the seed of
+ * an older CLI (`olderSeeds`) with no change. A file that a person changed
+ * stays.
+ */
 function seedText(
   path: string,
   cwd: string,
   content: string,
+  olderSeeds: string[] = [],
 ): WriteTextOperation {
   return {
     type: "write-text",
     path,
-    description: `seed ${relativePath(path, cwd)} (only if absent)`,
-    skipIfExists: true,
-    content: () => content,
+    description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
+    content: (existing) =>
+      existing == null || olderSeeds.includes(existing) ? content : existing,
   }
 }
 
@@ -230,8 +241,15 @@ export function buildMemoryArtifactOperations({
     { type: "mkdir", path: sessions, description: "create sessions/" },
     { type: "mkdir", path: prds, description: "create PRDs/" },
     { type: "mkdir", path: events, description: "create events/" },
-    seedText(resolve(memoryRoot, "README.md"), context.cwd, MEMORY_README_SEED),
-    seedText(resolve(memoryRoot, "index.md"), context.cwd, MEMORY_INDEX_SEED),
+    seedText(
+      resolve(memoryRoot, "README.md"),
+      context.cwd,
+      MEMORY_README_SEED,
+      [MEMORY_README_SEED_0_3],
+    ),
+    seedText(resolve(memoryRoot, "index.md"), context.cwd, MEMORY_INDEX_SEED, [
+      MEMORY_INDEX_SEED_0_3,
+    ]),
     seedText(
       resolve(memoryRoot, "lessons-learned.md"),
       context.cwd,
@@ -244,7 +262,9 @@ export function buildMemoryArtifactOperations({
       PRODUCT_CONTEXT_SEED,
     ),
     seedText(resolve(decisions, "index.md"), context.cwd, DECISIONS_INDEX_SEED),
-    seedText(resolve(sessions, "index.md"), context.cwd, SESSIONS_INDEX_SEED),
+    seedText(resolve(sessions, "index.md"), context.cwd, SESSIONS_INDEX_SEED, [
+      SESSIONS_INDEX_SEED_0_3,
+    ]),
     seedText(resolve(prds, "index.md"), context.cwd, PRDS_INDEX_SEED),
     {
       type: "write-text",
@@ -268,7 +288,8 @@ export function buildMemoryArtifactOperations({
       type: "write-text",
       path: resolve(context.cwd, MEMORY_RULE_PATH),
       description: `install the memory instructions at ${MEMORY_RULE_PATH}`,
-      content: () => AI_MEMORY_RULE_BODY,
+      content: () =>
+        withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
     },
     {
       type: "write-text",
@@ -303,13 +324,26 @@ export function buildHostSkillOperations(
   context: OperationContext,
 ): Operation[] {
   const shared = sharedSkillsRoot(context)
-  if (!entryExists(hostSkills)) {
+  if (sameFolder(hostSkills, shared)) return []
+  // A folder from an older CLI that holds only the memory skills becomes the
+  // link too; a folder with any other skill keeps copies.
+  const onlyMemorySkills = holdsOnlyMemorySkills(hostSkills)
+  if (!entryExists(hostSkills) || onlyMemorySkills) {
     // A Windows symlink needs extra rights, so Windows keeps copies.
     if (process.platform === "win32") {
       return buildMemorySkillOperations(hostSkills, context)
     }
     const target = relative(dirname(hostSkills), shared)
     return [
+      ...(onlyMemorySkills
+        ? [
+            {
+              type: "remove-path",
+              path: hostSkills,
+              description: `remove the memory skill copies in ${relativePath(hostSkills, context.cwd)}`,
+            } satisfies Operation,
+          ]
+        : []),
       {
         type: "symlink",
         path: hostSkills,
@@ -318,8 +352,31 @@ export function buildHostSkillOperations(
       },
     ]
   }
-  if (sameFolder(hostSkills, shared)) return []
   return buildMemorySkillOperations(hostSkills, context)
+}
+
+/** The memory skills, by folder name. */
+const MEMORY_SKILLS: Array<[string, string]> = [
+  ["capture-adr", SKILL_CAPTURE_ADR],
+  ["capture-lesson", SKILL_CAPTURE_LESSON],
+  ["capture-glossary", SKILL_CAPTURE_GLOSSARY],
+  ["capture-decision", SKILL_CAPTURE_DECISION],
+  ["memory-search", SKILL_MEMORY_SEARCH],
+]
+
+/** A real folder whose entries are only memory skill folders, each with only its SKILL.md. */
+function holdsOnlyMemorySkills(dir: string): boolean {
+  try {
+    if (!lstatSync(dir).isDirectory()) return false
+    return readdirSync(dir).every(
+      (name) =>
+        MEMORY_SKILLS.some(([skill]) => skill === name) &&
+        lstatSync(join(dir, name)).isDirectory() &&
+        readdirSync(join(dir, name)).join() === "SKILL.md",
+    )
+  } catch {
+    return false
+  }
 }
 
 function sameFolder(a: string, b: string): boolean {
@@ -335,14 +392,7 @@ export function buildMemorySkillOperations(
   skillsRoot: string,
   context: OperationContext,
 ): WriteTextOperation[] {
-  const skills: Array<[string, string]> = [
-    ["capture-adr", SKILL_CAPTURE_ADR],
-    ["capture-lesson", SKILL_CAPTURE_LESSON],
-    ["capture-glossary", SKILL_CAPTURE_GLOSSARY],
-    ["capture-decision", SKILL_CAPTURE_DECISION],
-    ["memory-search", SKILL_MEMORY_SEARCH],
-  ]
-  return skills.map(([name, content]) => {
+  return MEMORY_SKILLS.map(([name, content]) => {
     const path = resolve(skillsRoot, name, "SKILL.md")
     return {
       type: "write-text",

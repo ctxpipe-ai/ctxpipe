@@ -1,30 +1,21 @@
-import { execFileSync } from "node:child_process"
 import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { ctxpipe, doctorCheck, freshRepo, plannedChanges } from "./cli.js"
+
 // Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
 
-const BIN = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "bin",
-  "ctxpipe.js",
-)
 const SKILLS = [
   "capture-adr",
   "capture-lesson",
@@ -32,45 +23,6 @@ const SKILLS = [
   "capture-decision",
   "memory-search",
 ]
-
-function freshRepo(name: string): { cwd: string; home: string } {
-  const cwd = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-`))
-  execFileSync("git", ["init", "-q"], { cwd })
-  const home = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-home-`))
-  return { cwd, home }
-}
-
-function ctxpipe(cwd: string, home: string, args: string[]): string {
-  return execFileSync(process.execPath, [BIN, ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, HOME: home, CTXPIPE_ORG_SLUG: "", CTXPIPE_ORG: "" },
-  })
-}
-
-function plannedChanges(cwd: string, home: string, agents: string): string[] {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      agents,
-      "--non-interactive",
-      "--dry-run",
-      "--json",
-    ]),
-  ) as { operations: string[] }
-  return out.operations
-}
-
-function doctorCheck(cwd: string, home: string, name: string) {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, ["memory", "doctor", "--json"]),
-  ) as {
-    checks: Array<{ name: string; status: string; detail: string }>
-  }
-  return out.checks.find((check) => check.name === name)
-}
 
 describe("memory init lists only the changes it makes", () => {
   it("plans no legacy cleanup in a new repository, also when home files exist", () => {
@@ -423,6 +375,8 @@ command = "${wrapper("codex", "finalize", "Stop")}"
       "--agents",
       "claude,cursor,codex",
       "--non-interactive",
+      // The off settings of the hosts' own memory are not capture hooks.
+      "--keep-host-memory",
     ])
 
     for (const file of [
@@ -435,6 +389,61 @@ command = "${wrapper("codex", "finalize", "Stop")}"
       expect(text, file).not.toContain("npx -y ctxpipe memory capture")
     }
     expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toBe(codex)
+  })
+
+  it("removes our retired Stop hook also when another capture hook stays", () => {
+    const { cwd, home } = freshRepo("wrapper-retired")
+    const wrapper =
+      "bash .agents/hooks/memory-capture.sh memory capture observe --host claude --event UserPromptSubmit"
+    const ourStop =
+      "npx -y ctxpipe memory capture finalize --host claude --event Stop"
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          UserPromptSubmit: [
+            { hooks: [{ type: "command", command: wrapper }] },
+          ],
+          Stop: [{ hooks: [{ type: "command", command: ourStop }] }],
+        },
+      }),
+    )
+    mkdirSync(join(cwd, ".cursor"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "hooks.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          beforeSubmitPrompt: [{ command: wrapper }],
+          stop: [
+            {
+              command:
+                "npx -y ctxpipe memory capture finalize --host cursor --event stop",
+            },
+          ],
+        },
+      }),
+    )
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor",
+      "--non-interactive",
+    ])
+
+    const claude = JSON.parse(
+      readFileSync(join(cwd, ".claude", "settings.json"), "utf8"),
+    ) as { hooks: Record<string, unknown> }
+    expect(claude.hooks).toEqual({
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: wrapper }] }],
+    })
+    const cursor = JSON.parse(
+      readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8"),
+    ) as { hooks: Record<string, unknown> }
+    expect(cursor.hooks).toEqual({ beforeSubmitPrompt: [{ command: wrapper }] })
   })
 })
 
@@ -509,13 +518,13 @@ describe("memory init with a capture script of the repository", () => {
 
     const claude = readFileSync(join(cwd, ".claude", "settings.json"), "utf8")
     expect(claude).toContain(
-      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture finalize --host claude --event Stop`,
+      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture observe --host claude --event UserPromptSubmit`,
     )
     expect(readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8")).toContain(
-      `bash ${script} memory capture finalize --host cursor --event stop`,
+      `bash ${script} memory capture observe --host cursor --event beforeSubmitPrompt`,
     )
     expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toContain(
-      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture finalize --host codex --event Stop"`,
+      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture observe --host codex --event UserPromptSubmit"`,
     )
     const skill = readFileSync(
       join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),
@@ -530,6 +539,37 @@ describe("memory init with a capture script of the repository", () => {
     ]) {
       expect(readFileSync(join(cwd, file), "utf8"), file).not.toContain(
         "npx -y ctxpipe",
+      )
+    }
+  })
+
+  it("names the script, not npx, in every command of the written instructions", () => {
+    // An agent that follows the rule must run the CLI version that the script
+    // pins, not the latest one from npm.
+    const { cwd, home } = repoWithScript("script-instructions")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex,opencode",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+
+    const rule = readFileSync(
+      join(cwd, ".agents", "rules", "ai-memory.md"),
+      "utf8",
+    )
+    expect(rule).toContain(`bash ${script} memory capture summary`)
+    expect(rule).toContain(`bash ${script} memory doctor`)
+    const written = readdirSync(cwd, { recursive: true, encoding: "utf8" })
+      .filter((file) => !file.startsWith(".git/"))
+      .filter((file) => lstatSync(join(cwd, file)).isFile())
+    for (const file of written) {
+      expect(readFileSync(join(cwd, file), "utf8"), file).not.toMatch(
+        /npx (-y )?ctxpipe memory/,
       )
     }
   })

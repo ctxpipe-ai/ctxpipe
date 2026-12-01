@@ -5,6 +5,7 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
@@ -106,8 +107,16 @@ export function operationChanges(op: Operation): boolean {
   }
   if (op.type === "mkdir") return !existsSync(op.path)
   if (op.type === "remove-path") return existsSync(op.path)
-  if (op.type === "symlink") return !entryExists(op.path)
+  if (op.type === "symlink") return !isLinkTo(op.path, op.target)
   return true
+}
+
+function isLinkTo(path: string, target: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink() && readlinkSync(path) === target
+  } catch {
+    return false
+  }
 }
 
 export function applyOperation(op: Operation): ApplyOperationResult {
@@ -128,7 +137,7 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (!existsSync(op.path)) {
+    if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
     }
     rmSync(op.path, { recursive: true, force: true })

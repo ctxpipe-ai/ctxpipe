@@ -53,70 +53,90 @@ describe("memory/capture", () => {
     expect(text).toContain("[REDACTED_CONNECTION_STRING]")
   })
 
-  it("does not capture edit text from denied secret paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-env-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: "apps/billing/.env",
-        edits: [
-          {
-            old_string: "",
-            new_string:
-              "We decided DATABASE_URL=postgres://user:hunter2@localhost/db",
-          },
-        ],
-      },
-    })
-    expect(result.wrote).toBe(false)
+  it("records only a person's prompt, not assistant text, tool output, or edits", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-sources-"))
+    const rule = "From now on always use pnpm, never npm."
+    for (const [eventType, payload] of [
+      ["Stop", { last_assistant_message: rule }],
+      [
+        "PostToolUse",
+        { tool_name: "Bash", tool_input: rule, tool_output: rule },
+      ],
+      [
+        "afterFileEdit",
+        { file_path: "README.md", edits: [{ new_string: rule }] },
+      ],
+    ] as const) {
+      expect(
+        observeCapture({ host: "claude", eventType, cwd, payload }).wrote,
+      ).toBe(false)
+    }
     expect(
-      existsSync(join(cwd, ".ai", "memory", "events", "candidates.jsonl")),
-    ).toBe(false)
+      observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd,
+        payload: { prompt: rule },
+      }).wrote,
+    ).toBe(true)
   })
 
-  it("does not capture tool_input contents for denied secret paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-tool-env-"))
-    const result = observeCapture({
-      host: "claude",
-      eventType: "PostToolUse",
-      cwd,
-      payload: {
-        tool_name: "Edit",
-        tool_input: {
-          file_path: "apps/billing/.env",
-          new_string:
-            "We decided DATABASE_URL=postgres://user:hunter2@localhost/db",
+  it("records a person's rule about memory capture itself", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-about-capture-"))
+    expect(
+      observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd,
+        payload: {
+          prompt: "From now on, memory capture must skip orchestrator text.",
         },
-      },
-    })
-    expect(result.wrote).toBe(false)
-    expect(
-      existsSync(join(cwd, ".ai", "memory", "events", "candidates.jsonl")),
-    ).toBe(false)
+      }).wrote,
+    ).toBe(true)
   })
 
-  it("does not capture long serialized tool_input mentioning .env paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-long-env-"))
-    const padding = "x".repeat(600)
-    const result = observeCapture({
-      host: "claude",
-      eventType: "PostToolUse",
-      cwd,
-      payload: {
-        tool_name: "Edit",
-        tool_input: `${padding} path=apps/billing/.env We decided secret=opaquevalue`,
-      },
-    })
-    expect(result.wrote).toBe(false)
+  it("does not record a program's envelope or memory upkeep as a prompt", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-envelope-"))
+    const rule = "We don't want count limits in ingest; never add one again."
+    for (const prompt of [
+      `<paseo-system version="1" kind="agent-message">\n${rule}\n</paseo-system>`,
+      `<task-notification>\n<result>${rule}</result>\n</task-notification>`,
+      `<system-reminder>${rule}</system-reminder>`,
+      `<command-name>/review</command-name>\n${rule}`,
+      `Memory candidates (2 open). ${rule}`,
+      `Run npx ctxpipe memory capture dismiss abc. ${rule}`,
+      `/capture-lesson ${rule}`,
+    ]) {
+      expect(
+        observeCapture({
+          host: "claude",
+          eventType: "UserPromptSubmit",
+          cwd,
+          payload: { prompt },
+        }).wrote,
+      ).toBe(false)
+    }
   })
 
-  it("classifies lesson-shaped prompts", () => {
-    const hits = classifyText(
-      "From now on always use Zod schemas collocated with routes",
-    )
-    expect(hits.some((h) => h.kind === "lesson")).toBe(true)
+  it("classifies a person's rule or correction, not a task, a retry, or a question", () => {
+    for (const rule of [
+      "From now on always colocate Zod with routes",
+      "We don't use that hosting provider anymore, remove those steps",
+      "I've told you before: you should be able to merge it yourself",
+      "Why did you ask me to run that? Don't ask me for ids again",
+      "That's wrong, preview stacks should never be in the core account",
+      "I didn't ask for an auto-connect timer",
+    ]) {
+      expect(classifyText(rule)?.kind).toBe("lesson")
+    }
+    for (const task of [
+      "Try again, the key is set now",
+      "Can you check the CI run of the last commit?",
+      "Add a retry to the webhook handler and open a PR",
+      "Use the second account for the reviewer this time",
+    ]) {
+      expect(classifyText(task)).toBeUndefined()
+    }
   })
 
   it("writes candidates for decision-shaped observe events", () => {
@@ -132,7 +152,6 @@ describe("memory/capture", () => {
       },
     })
     expect(result.wrote).toBe(true)
-    expect(result.candidateCount).toBeGreaterThan(0)
     const candidates = join(cwd, ".ai", "memory", "events", "candidates.jsonl")
     expect(existsSync(candidates)).toBe(true)
     const line = readFileSync(candidates, "utf8").trim().split("\n")[0]
@@ -143,15 +162,71 @@ describe("memory/capture", () => {
     expect(parsed.destination).toContain("decisions")
   })
 
+  it("records one candidate with only the rule sentence, and the summary shows it for promotion", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-one-rule-"))
+    const result = observeCapture({
+      host: "claude",
+      eventType: "UserPromptSubmit",
+      cwd,
+      payload: {
+        prompt:
+          "Look at the failing build first.\nFrom now on, we decided that every package release goes through a changeset. Reply OK only.",
+      },
+    })
+    expect(result.wrote).toBe(true)
+    const summary = summarizeCapture({ cwd })
+    expect(summary.candidates).toEqual([
+      expect.objectContaining({
+        kind: "lesson",
+        excerpt:
+          "From now on, we decided that every package release goes through a changeset.",
+      }),
+    ])
+  })
+
+  it("keeps a rule that runs over more than one line, and splits list items", () => {
+    expect(
+      classifyText("From now on, use\npnpm instead of npm. Reply OK only.")
+        ?.excerpt,
+    ).toBe("From now on, use pnpm instead of npm.")
+    expect(
+      classifyText("From now on:\nUse pnpm for every package install.")
+        ?.excerpt,
+    ).toBe("From now on: Use pnpm for every package install.")
+    expect(
+      classifyText(
+        "From now on:\n- Use pnpm for all installs.\n- Pin each version.\n\nThen fix the build.",
+      )?.excerpt,
+    ).toBe("From now on: - Use pnpm for all installs. - Pin each version.")
+    expect(
+      classifyText(
+        "1. yes, raise the cap\n2. we don't want a manual approval step\n3. ok",
+      )?.excerpt,
+    ).toBe("2. we don't want a manual approval step")
+    expect(
+      classifyText(
+        "From now on, pin dependencies (e.g. React) to exact versions. Reply OK only.",
+      )?.excerpt,
+    ).toBe("From now on, pin dependencies (e.g. React) to exact versions.")
+    // A "don't" cue stops at a sentence end, so this task is not a rule.
+    expect(
+      classifyText("Don't worry. Use the staging key. Then open the PR."),
+    ).toBeUndefined()
+    // A cue that spans a sentence end keeps the two sentences that hold it.
+    expect(
+      classifyText(
+        "Prefer small PRs. Open three of them instead of one big PR. Then merge.",
+      )?.excerpt,
+    ).toBe("Prefer small PRs. Open three of them instead of one big PR.")
+  })
+
   it("classifies decisions, not pull request approvals", () => {
     expect(
       classifyText("Christian approved #8, but it still can't be merged."),
-    ).toEqual([])
-    expect(
-      classifyText("We decided to use Zod for route schemas.").map(
-        (h) => h.kind,
-      ),
-    ).toContain("decision")
+    ).toBeUndefined()
+    expect(classifyText("We decided to use Zod for route schemas.")?.kind).toBe(
+      "decision",
+    )
   })
 
   it("does not observe subagent reports that Claude Code sends as prompts", () => {
@@ -247,107 +322,36 @@ describe("memory/capture", () => {
     expect(after.message).toBe("No open memory candidates.")
   })
 
-  it("summary leaves out candidates that a tool event wrote", () => {
+  it("summary leaves out candidates that a Stop or tool event of an older init wrote", () => {
     const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-tool-src-"))
     mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
     writeFileSync(
       join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
-      ["postToolUse", "PostToolUse", "afterFileEdit"]
+      ["postToolUse", "PostToolUse", "afterFileEdit", "Stop", "stop"]
         .map((sourceEventType, i) =>
           JSON.stringify({
             schemaVersion: 1,
             candidateId: `toolsrc00000000${i}`,
             kind: "lesson",
             destination: ".ai/memory/lessons-learned.md",
-            action: "Append a lesson",
             excerpt: "From now on always use a fake tool-sourced fact",
             sourceEventType,
           }),
         )
-        .join("\n"),
+        .map((line) => `${line}\n`)
+        .join(""),
       "utf8",
     )
     expect(summarizeCapture({ cwd }).open).toBe(0)
-  })
-
-  it("does not mint candidates from afterFileEdit bodies", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-edit-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: `${cwd}/apps/backend/src/server.ts`,
-        edits: [
-          {
-            old_string: "listen(3000)",
-            new_string: "// billing service runs on port 4000\nlisten(4000)",
-          },
-        ],
-        cwd,
-      },
-    })
-    expect(result.wrote).toBe(false)
-    expect(result.candidateCount).toBe(0)
-  })
-
-  it("captures Claude Stop with last_assistant_message facts", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-claude-"))
-    const result = observeCapture({
+    // The hidden candidate does not stop the same rule from a person's prompt.
+    const fromPerson = observeCapture({
       host: "claude",
-      eventType: "Stop",
+      eventType: "UserPromptSubmit",
       cwd,
-      payload: {
-        last_assistant_message:
-          "Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth.",
-        cwd,
-      },
+      payload: { prompt: "From now on always use a fake tool-sourced fact" },
     })
-    expect(result.wrote).toBe(true)
-    const firstLine = readFileSync(
-      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
-      "utf8",
-    )
-      .trim()
-      .split("\n")[0]
-    expect(firstLine).toBeTruthy()
-    if (!firstLine) throw new Error("expected candidate line")
-    const candidate = JSON.parse(firstLine) as { excerpt: string }
-    expect(candidate.excerpt).toContain(".ai/memory/decisions/")
-  })
-
-  it("does not capture pure deletion edits as facts", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-del-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: `${cwd}/apps/backend/src/server.ts`,
-        edits: [
-          {
-            old_string: "billing service runs on port 4000",
-            new_string: "",
-          },
-        ],
-        cwd,
-      },
-    })
-    expect(result.wrote).toBe(false)
-  })
-
-  it("skips self-capture loops", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-self-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "postToolUse",
-      cwd,
-      payload: {
-        toolName: "Shell",
-        toolInput: "npx ctxpipe memory capture observe --host cursor",
-      },
-    })
-    expect(result.wrote).toBe(false)
+    expect(fromPerson.wrote).toBe(true)
+    expect(summarizeCapture({ cwd }).open).toBe(1)
   })
 
   it("does not classify docs, compiler dumps, Stop follow-ups, or grep payloads", () => {
@@ -355,27 +359,27 @@ describe("memory/capture", () => {
       classifyText(
         "Use `@pierre/trees` for FileTree when composing search, flatten, and git status.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Use React Aria Tabs when composing a keyboard-accessible tab strip.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "src/foo.ts(12,5): error TS2307: Cannot find module '@pierre/trees'",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "src/foo.ts(12,5): error TS2307: Cannot find module 'react-aria-components'",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Memory candidates (2 pending). Promote via skills/rules — do not auto-write ADRs from hooks.\nThen mark ids promoted/dismissed.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         JSON.stringify({
@@ -383,7 +387,7 @@ describe("memory/capture", () => {
           path: ".ai/memory/lessons-learned.md",
         }),
       ),
-    ).toEqual([])
+    ).toBeUndefined()
   })
 
   it("classifies glossary requests, not mentions of the glossary", () => {
@@ -391,63 +395,12 @@ describe("memory/capture", () => {
       classifyText(
         "The top-level index.md is a map of the memory sections: lessons, glossary, PRDs, decisions, sessions.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Add 'context repository' to the glossary: the GitHub repo a connector mirrors into.",
-      ).map((h) => h.kind),
-    ).toContain("glossary")
-  })
-
-  it("still classifies user-preference lessons", () => {
-    const hits = classifyText("From now on always colocate Zod with routes")
-    expect(hits.some((h) => h.kind === "lesson")).toBe(true)
-  })
-
-  it("does not observe Stop follow-up prompts, memory-file edits, or tsc dumps", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-noise-"))
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "beforeSubmitPrompt",
-        cwd,
-        payload: {
-          prompt:
-            "Memory candidates (2 pending). Promote via skills/rules — do not auto-write ADRs from hooks.",
-        },
-      }).wrote,
-    ).toBe(false)
-
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "afterFileEdit",
-        cwd,
-        payload: {
-          file_path: join(cwd, ".ai", "memory", "lessons-learned.md"),
-          edits: [
-            {
-              old_string: "",
-              new_string:
-                "### Example\n- **Rule:** From now on always use Zod schemas collocated with routes\n",
-            },
-          ],
-        },
-      }).wrote,
-    ).toBe(false)
-
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "postToolUse",
-        cwd,
-        payload: {
-          toolName: "Shell",
-          toolOutput:
-            "src/foo.ts(12,5): error TS2307: Cannot find module '@pierre/trees'",
-        },
-      }).wrote,
-    ).toBe(false)
+      )?.kind,
+    ).toBe("glossary")
   })
 
   it("writes a lesson candidate for a user-preference prompt and dedups the same excerpt", () => {
@@ -463,7 +416,6 @@ describe("memory/capture", () => {
       payload,
     })
     expect(first.wrote).toBe(true)
-    expect(first.candidateCount).toBeGreaterThan(0)
     const second = observeCapture({
       host: "cursor",
       eventType: "beforeSubmitPrompt",
@@ -471,7 +423,6 @@ describe("memory/capture", () => {
       payload,
     })
     expect(second.wrote).toBe(false)
-    expect(second.candidateCount).toBe(0)
     const lines = readFileSync(
       join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
       "utf8",

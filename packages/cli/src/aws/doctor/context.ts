@@ -21,14 +21,17 @@ export interface Zone {
   name: string
 }
 
+/** The config of an AWS SDK client: a region and the credentials. */
+export interface AwsConfig {
+  region: string
+  credentials: Credentials
+}
+
 export interface DoctorContext {
   settings: DoctorSettings
   credentials: Credentials
   /** The config of an AWS SDK client: the region of the run, or `region`. */
-  aws(region?: string): {
-    region: string
-    credentials: Credentials
-  }
+  aws(region?: string): AwsConfig
   /** The resources of the stack, or [] when no stack has the name. */
   stackResources(): Promise<StackResourceSummary[]>
 }
