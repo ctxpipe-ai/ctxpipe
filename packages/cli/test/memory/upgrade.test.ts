@@ -228,6 +228,22 @@ describe("memory doctor finds no older setup in a current one", () => {
     expect(setup).toBeUndefined()
   })
 
+  it("a fresh repo-scope install when the repository is the home directory", () => {
+    const { home } = freshRoots("home-repo-scope")
+    git(home, "init", "-q")
+    init(home, home, "repo")
+    commitAll(home, "memory")
+
+    expect(
+      doctorChecks(home, home).find((check) => check.name === "setup"),
+    ).toEqual({
+      name: "setup",
+      status: "ok",
+      detail:
+        "skipped: this repository is your home folder, so repo and home files are the same files",
+    })
+  })
+
   it("a current user-scope install when the repository is the home directory", () => {
     const { home } = freshRoots("home-repo")
     git(home, "init", "-q")

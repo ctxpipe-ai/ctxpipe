@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join, resolve } from "node:path"
 
@@ -181,6 +181,16 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   if (!existsSync(resolve(cwd, ".ai", "memory"))) return []
   const context = createOperationContext({ cwd, commandExists })
+  if (realpathSync(cwd) === realpathSync(context.homeDir)) {
+    return [
+      {
+        name: "setup",
+        status: "ok",
+        detail:
+          "skipped: this repository is your home folder, so repo and home files are the same files",
+      },
+    ]
+  }
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
