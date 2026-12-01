@@ -280,7 +280,7 @@ function upsertMarkedText(
   const endIdx = prev.indexOf(end)
   if (startIdx >= 0 && endIdx > startIdx) {
     const before = prev.slice(0, startIdx).trimEnd()
-    const after = prev.slice(endIdx + end.length).trimStart()
+    const after = prev.slice(endIdx + end.length).trim()
     return `${[before, block.trim(), after].filter(Boolean).join("\n\n")}\n`
   }
   if (!prev.trim()) return `${block.trim()}\n`

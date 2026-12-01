@@ -19,6 +19,7 @@ import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
 } from "./hooks.js"
+import { planHostMemory } from "./host-memory.js"
 import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
 
@@ -27,6 +28,8 @@ type MemoryInitRunOpts = {
   org?: string
   scope?: string
   captureScript?: string
+  /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
+  keepHostMemory?: boolean
   agents: string[]
   dryRun: boolean
   json: boolean
@@ -89,6 +92,13 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     scope,
     context,
   })
+  const hostMemory = await planHostMemory({
+    interactive,
+    keepHostMemory: opts.keepHostMemory,
+    clients: agents,
+    scope,
+    context,
+  })
   const records = buildLegacyRecordMove(context)
   const operations = [
     configOp,
@@ -106,6 +116,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
         ]
       : []),
     ...hookOps,
+    ...hostMemory.operations,
     ...codexHookApprovalOperations(hookOps),
   ]
 
@@ -128,6 +139,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
       scopeLabel(scope),
       `Agents ${agents.map((a) => CLIENT_LABELS[a]).join(", ")}`,
       modeLine,
+      ...hostMemory.summary,
     ],
     successMessage: "Local memory is configured",
     outroMessage:

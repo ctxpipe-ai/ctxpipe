@@ -423,6 +423,8 @@ command = "${wrapper("codex", "finalize", "Stop")}"
       "--agents",
       "claude,cursor,codex",
       "--non-interactive",
+      // The off settings of the hosts' own memory are not capture hooks.
+      "--keep-host-memory",
     ])
 
     for (const file of [

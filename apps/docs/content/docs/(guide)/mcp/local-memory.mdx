@@ -104,6 +104,15 @@ each choice of agents.
   prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
   `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
+- **The agent's own memory.** Claude Code auto memory and Codex memories keep
+  notes outside the repository. Other agents and your team cannot see these
+  notes. So `memory init` turns them off in the repository:
+  `"autoMemoryEnabled": false` in `.claude/settings.json`, and
+  `memories = false` under `[features]` in `.codex/config.toml`. The wizard
+  asks first. To keep them on, use `--keep-host-memory`. `memory init` does
+  not delete the notes that the agent already has, and it does not change
+  your home settings. Codex reads the project setting only in a trusted
+  project.
 
 ## Install
 
@@ -167,6 +176,8 @@ The installed `memory-search` skill describes the full procedure.
   `memory doctor` also names each agent host that has an active capture hook,
   in the repository or in your home directory. It warns when no host has one.
   It cannot see whether you approved the Codex hooks in `/hooks`.
+  It warns when Claude Code auto memory or Codex memories are on in the
+  repository for a host with a capture hook.
 - `memory init` lists only the changes that it makes. When the setup is
   current, it changes nothing.
 - By default, the hooks call `npx -y ctxpipe memory capture`, with no version.
