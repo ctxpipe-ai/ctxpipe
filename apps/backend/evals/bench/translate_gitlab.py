@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import login
+from mine_gitlab import in_group, label_change, login, notes_of, ref_kind, widget_of
 
 JIRA = "https://jira.gitlab-twin.example"
 WIKI = "https://wiki.gitlab-twin.example"
@@ -89,23 +89,22 @@ class Store:
         self.base = Path(base)
         self.frozen = self.base / "raw" / "frozen"
         self.out = self.base / "store"
-        self.handbook = Path(handbook)
+        self.handbook = Path(handbook).resolve()
         self.T = scope["T"]
         self.projects = {p["path"]: p for p in scope["projects"]}
         self.epic_group = scope["epic_group"]
         self.counts = collections.Counter()
-        self.epic_group = scope["epic_group"]
         self.items = {}  # (kind, path, iid) -> frozen item
         for path in sorted(self.frozen.glob("*/*/*.json")):
             kind = path.parent.parent.name
             item = json.loads(path.read_text())
             home = path.parent.name.replace("__", "/")
-            ref_kind = {"merge_requests": "mr", "epics": "epic"}.get(kind, "issue")
-            in_scope = home == self.epic_group or home.startswith(self.epic_group + "/") if ref_kind == "epic" else home in self.projects
+            kind = ref_kind(kind)
+            in_scope = in_group(home, self.epic_group) if kind == "epic" else home in self.projects
             if not in_scope:
                 self.counts["items outside the scope (left out)"] += 1
                 continue
-            self.items[(ref_kind, home, int(item["iid"]))] = item
+            self.items[(kind, home, int(item["iid"]))] = item
         # Each group with epics has its own number space, so its own Jira project.
         self.epic_keys = epic_jira_keys(self.epic_group, sorted({path for kind, path, _ in self.items if kind == "epic"}))
         names_file = self.base / "labels.json"
@@ -188,9 +187,12 @@ class Store:
             return page
         if self.pages_fixed:
             return None
+        root = (self.handbook / "content" / "handbook").resolve()
         for candidate in (f"{page}.md", f"{page}/_index.md", f"{page}/index.md"):
-            if (self.handbook / "content" / "handbook" / candidate).exists():
-                self.pages[page] = self.handbook / "content" / "handbook" / candidate
+            path = (root / candidate).resolve()
+            # A URL of an item text (`../../x`) must not reach a file outside the handbook pages.
+            if path.is_relative_to(root) and path.is_file():
+                self.pages[page] = path
                 return page
         for old, new, splat in self.redirects if hops < 3 else []:
             if page == old or (splat and page.startswith(old + "/")):
@@ -217,19 +219,6 @@ def clean_markdown(text):
     return re.sub(r"\[\[_TOC_\]\]", "", text)
 
 
-def notes(item):
-    if "discussions" in item:
-        return item["discussions"]["nodes"]
-    for widget in item.get("widgets", []):
-        if widget["type"] == "NOTES" and "discussions" in widget:
-            return widget["discussions"]["nodes"]
-    return []
-
-
-def widget(item, kind):
-    return next((w for w in item.get("widgets", []) if w["type"] == kind), None) or {}
-
-
 def action(note):
     return (note.get("systemNoteMetadata") or {}).get("action")
 
@@ -239,7 +228,7 @@ def milestone_at(item, current):
     if "milestone_changed_after_T" not in item["twin"]["flags"]:
         return current
     last = None
-    for discussion in notes(item):
+    for discussion in notes_of(item)["nodes"]:
         for note in discussion["notes"]["nodes"]:
             if action(note) == "milestone":
                 match = re.search(r'%"([^"]+)"', note["body"]) or re.search(r"%(\S+)", note["body"])
@@ -261,6 +250,7 @@ def main():
     write_github(store)
     write_confluence(store)
     write_manifest(store, scope)
+    (store.base / "notes").mkdir(exist_ok=True)
     (store.base / "notes" / "translate-report.json").write_text(json.dumps(dict(sorted(store.counts.items())), indent=1))
     print(json.dumps(dict(sorted(store.counts.items())), indent=1))
 
@@ -277,20 +267,15 @@ def write_jira(store):
     bodies, slots = [], []
     for key, item in work_items:
         in_group = key[0] == "epic"
-        bodies.append(store.rewrite(widget(item, "DESCRIPTION").get("description"), key[1], in_group))
+        bodies.append(store.rewrite((widget_of(item, "DESCRIPTION") or {}).get("description"), key[1], in_group))
         slots.append((key, None))
-        for discussion in notes(item):
+        for discussion in notes_of(item)["nodes"]:
             for note in discussion["notes"]["nodes"]:
                 if not note["system"]:
                     bodies.append(store.rewrite(note["body"], key[1], in_group))
                     slots.append((key, note["id"]))
     converted = dict(zip(slots, pandoc(bodies, "jira")))
     by_key = dict(work_items)
-    children = collections.defaultdict(list)
-    for key, item in work_items:
-        parent = widget(item, "HIERARCHY").get("parent")
-        if parent:
-            children[parent["webUrl"]].append(key)
     versions = collections.defaultdict(dict)
     components = collections.defaultdict(set)
     for key, item in work_items:
@@ -328,9 +313,9 @@ def write_jira(store):
 
 def jira_issue(store, key, item, converted, by_key):
     kind, path, number = key
-    labels = [label["title"] for label in widget(item, "LABELS").get("labels", {}).get("nodes", [])]
+    labels = [label["title"] for label in (widget_of(item, "LABELS") or {}).get("labels", {}).get("nodes", [])]
     type_name = item["workItemType"]["name"]
-    parent = widget(item, "HIERARCHY").get("parent")
+    parent = (widget_of(item, "HIERARCHY") or {}).get("parent")
     if type_name == "Epic":
         issuetype = "Epic"
     elif type_name == "Task" and parent and parent["workItemType"]["name"] != "Epic":
@@ -346,12 +331,12 @@ def jira_issue(store, key, item, converted, by_key):
         status = {"name": "In Progress", "statusCategory": {"key": "indeterminate"}}
     else:
         status = {"name": "Open", "statusCategory": {"key": "new"}}
-    milestone = milestone_at(item, (widget(item, "MILESTONE").get("milestone") or {}).get("title"))
+    milestone = milestone_at(item, ((widget_of(item, "MILESTONE") or {}).get("milestone") or {}).get("title"))
     jira_key = store.jira_key(key)
     project_key = jira_key.rsplit("-", 1)[0]
-    assignees = [a["username"] for a in widget(item, "ASSIGNEES").get("assignees", {}).get("nodes", [])]
+    assignees = [a["username"] for a in (widget_of(item, "ASSIGNEES") or {}).get("assignees", {}).get("nodes", [])]
     comments = []
-    for discussion in notes(item):
+    for discussion in notes_of(item)["nodes"]:
         for note in discussion["notes"]["nodes"]:
             if note["system"]:
                 continue
@@ -399,7 +384,7 @@ def jira_issue(store, key, item, converted, by_key):
                 fields["parent"] = {"key": store.jira_key(parent_key)}
             else:
                 fields["issuelinks"].append(link(store, "Hierarchy", "is child of", "is parent of", parent_key, by_key, outward=False))
-    for child in widget(item, "HIERARCHY").get("children", {}).get("nodes", []):
+    for child in (widget_of(item, "HIERARCHY") or {}).get("children", {}).get("nodes", []):
         child_key = key_of_url(store, child["webUrl"])
         if child_key not in by_key:
             continue
@@ -408,13 +393,13 @@ def jira_issue(store, key, item, converted, by_key):
             fields["subtasks"].append({"key": store.jira_key(child_key), "fields": {"summary": child_item["title"], "status": {"name": "Closed" if child_item["state"] == "CLOSED" else "Open"}, "issuetype": {"name": "Sub-task", "subtask": True}}})
         elif issuetype == "Epic" and child["workItemType"]["name"] == "Epic":
             fields["issuelinks"].append(link(store, "Hierarchy", "is child of", "is parent of", child_key, by_key, outward=True))
-    related_after_t = "links_changed_after_T" in item["twin"]["flags"]
-    for linked in widget(item, "LINKED_ITEMS").get("linkedItems", {}).get("nodes", []):
+    for linked in (widget_of(item, "LINKED_ITEMS") or {}).get("linkedItems", {}).get("nodes", []):
         other = key_of_url(store, linked["workItem"]["webUrl"])
-        if other not in by_key or (related_after_t and not linked_before_t(item, other, store)):
+        if other not in by_key:
             continue
-        name = {"blocks": ("Blocks", "is blocked by", "blocks", True), "is_blocked_by": ("Blocks", "is blocked by", "blocks", False)}.get(linked["linkType"], ("Relates", "relates to", "relates to", True))
-        fields["issuelinks"].append(link(store, name[0], name[1], name[2], other, by_key, outward=name[3]))
+        # A blocked item holds its blocker as the inward issue.
+        name, inward, outward_text = ("Blocks", "is blocked by", "blocks") if linked["linkType"] in ("blocks", "is_blocked_by") else ("Relates", "relates to", "relates to")
+        fields["issuelinks"].append(link(store, name, inward, outward_text, other, by_key, outward=linked["linkType"] != "is_blocked_by"))
     return {
         "id": numeric_id(item["id"]),
         "key": jira_key,
@@ -428,17 +413,6 @@ def jira_issue(store, key, item, converted, by_key):
 def key_of_url(store, url):
     found = gitlab_refs.refs(url, store.epic_group)
     return found[0][1] if found else None
-
-
-def linked_before_t(item, other, store):
-    """True when a relate note at or before T names the other item."""
-    for discussion in notes(item):
-        for note in discussion["notes"]["nodes"]:
-            if action(note) == "relate":
-                for _, key, *_ in gitlab_refs.refs(note["body"], other[1]):
-                    if key[2] == other[2]:
-                        return True
-    return False
 
 
 def link(store, name, inward, outward_text, other, by_key, outward=True):
@@ -455,18 +429,19 @@ def changelog(item, names):
     A label entry holds the label set before and after the change, as Jira does."""
     histories = []
     entries = []
-    for discussion in notes(item):
+    for discussion in notes_of(item)["nodes"]:
         for note in discussion["notes"]["nodes"]:
             if action(note) in ("closed", "opened", "label"):
                 entries.append(note)
     entries.sort(key=lambda n: n["createdAt"])
     # The label set at T, undone change by change back to the first change.
-    labels = set(l["title"].replace(" ", "_") for l in (widget(item, "LABELS").get("labels") or {}).get("nodes", []))
+    labels = set(l["title"].replace(" ", "_") for l in ((widget_of(item, "LABELS") or {}).get("labels") or {}).get("nodes", []))
     sets = {}
     for note in reversed(entries):
         if action(note) != "label":
             continue
-        added, removed = label_change(note["body"], names)
+        # A Jira label has no space.
+        added, removed = ({label.replace(" ", "_") for label in titles} for titles in label_change(note["body"], names))
         after = sorted(labels)
         labels = (labels - added) | removed
         sets[note["id"]] = (sorted(labels), after)
@@ -481,22 +456,10 @@ def changelog(item, names):
     return histories
 
 
-def label_change(body, names):
-    """The labels that a label system note added and removed (names with `_` for spaces)."""
-    added, _, removed = body.partition(" and removed ")
-    if added.startswith("removed "):
-        added, removed = "", added
-
-    def of(text):
-        return {names.get(i, f"~{i}").replace(" ", "_") for i in re.findall(r"~(\d+)", text)}
-
-    return of(added), of(removed)
-
-
 def remotelinks(store, key, item):
     """The merge requests that mention the issue, as Jira remote links (the dev panel of a GitHub integration)."""
     links, seen = [], set()
-    for discussion in notes(item):
+    for discussion in notes_of(item)["nodes"]:
         for note in discussion["notes"]["nodes"]:
             if action(note) != "cross_reference":
                 continue
@@ -519,7 +482,7 @@ def write_github(store):
         merged = item["state"] == "merged"
         closed_at = item.get("mergedAt") if merged else (item.get("closedAt") if item["state"] == "closed" else None)
         comments, reviews, review_comments = [], [], []
-        for discussion in notes(item):
+        for discussion in notes_of(item)["nodes"]:
             first = None
             for note in discussion["notes"]["nodes"]:
                 kind = action(note)
@@ -668,8 +631,8 @@ def write_confluence(store):
                 "status": "current",
                 "title": record["title"],
                 "space": {"key": SPACE, "name": "GitLab Handbook"},
-                "version": {"number": len(log) or 1, "when": utc(when), "by": {"username": author, "displayName": author}},
-                "history": {"createdDate": utc(created), "createdBy": {"username": creator, "displayName": creator}},
+                "version": {"number": len(log) or 1, "when": utc(when), "by": {"username": None, "displayName": author}},
+                "history": {"createdDate": utc(created), "createdBy": {"username": None, "displayName": creator}},
                 "ancestors": ancestors,
                 "body": {"storage": {"value": body, "representation": "storage"}},
                 "metadata": {"labels": {"results": [{"name": l} for l in labels_of(record["meta"])]}},

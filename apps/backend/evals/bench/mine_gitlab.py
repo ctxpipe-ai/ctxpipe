@@ -20,7 +20,7 @@ and the window leave such items out).
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
 `freeze` writes the view at T of each item created at or before T to
 DIR/raw/frozen/ in the same shape, and DIR/raw/frozen/report.json with the
-counts. `translate.py` writes the store (the vendor shapes of the store spec)
+counts. `translate_gitlab.py` writes the store (the vendor shapes of the store spec)
 from it.
 """
 
@@ -61,6 +61,9 @@ WORK_ITEM = f"""id iid title state createdAt updatedAt closedAt webUrl confident
     ... on WorkItemWidgetNotes {{ discussions(first: 30) {{ {DISCUSSIONS} }} }}
   }}"""
 
+# The query text is part of the cache key of each page: a change of it pulls
+# each page again. Thus `approvedBy` stays, though the freeze reads the
+# approvals from the system notes.
 MERGE_REQUEST = f"""id iid title description state draft createdAt updatedAt mergedAt closedAt webUrl
   sourceBranch targetBranch mergeCommitSha
   author {{ username }} mergeUser {{ username }}
@@ -213,16 +216,16 @@ def texts_of(node):
     for widget in node.get("widgets", []):
         if widget.get("description"):
             yield widget["description"]
-        for field in ("parent",):
-            if widget.get(field):
-                yield widget[field]["webUrl"]
+        if widget.get("parent"):
+            yield widget["parent"]["webUrl"]
         for child in (widget.get("children") or {}).get("nodes", []):
             yield child["webUrl"]
         for linked in (widget.get("linkedItems") or {}).get("nodes", []):
             yield linked["workItem"]["webUrl"]
     for discussion in notes_of(node)["nodes"]:
         for note in discussion["notes"]["nodes"]:
-            yield note["body"]
+            if not note.get("internal"):
+                yield note["body"]
 
 
 def missing_references(out, scope):
@@ -234,7 +237,7 @@ def missing_references(out, scope):
     have = set()
     texts = []
     for path in items.glob("*/*/*.json"):
-        kind = {"merge_requests": "mr", "epics": "epic"}.get(path.parent.parent.name, "issue")
+        kind = ref_kind(path.parent.parent.name)
         home = path.parent.name.replace("__", "/")
         node = json.loads(path.read_text())
         have.add((kind, home, int(node["iid"])))
@@ -246,7 +249,7 @@ def missing_references(out, scope):
             kind, path, number = key
             if key in have:
                 continue
-            if (kind in ("issue", "mr") and path in scoped) or (kind == "epic" and (path == scope["epic_group"] or path.startswith(scope["epic_group"] + "/"))):
+            if (kind in ("issue", "mr") and path in scoped) or (kind == "epic" and in_group(path, scope["epic_group"])):
                 wanted[(kind, path)].add(number)
     return wanted
 
@@ -304,6 +307,16 @@ def pull_labels(puller, scope):
     return labels
 
 
+def ref_kind(folder):
+    """The reference kind (`gitlab_refs`) of the items of a folder of raw/items."""
+    return {"merge_requests": "mr", "epics": "epic"}.get(folder, "issue")
+
+
+def in_group(path, root):
+    """True for the group `root` and each of its subgroups."""
+    return path == root or path.startswith(root + "/")
+
+
 # The view at T. The pull holds the live item; the twin may hold only what a
 # reader saw at T. The system notes tell what changed after T.
 LABEL_IDS = re.compile(r"~(\d+)")
@@ -343,25 +356,104 @@ def title_at(item, after):
     return item["title"]
 
 
+def label_change(body, names):
+    """The label titles that a label system note added and removed."""
+    added, _, removed = body.partition(" and removed ")
+    if added.startswith("removed "):
+        added, removed = "", added
+
+    def titles(text):
+        return {names.get(label_id, f"~{label_id}") for label_id in LABEL_IDS.findall(text)}
+
+    return titles(added), titles(removed)
+
+
 def labels_at(current, after, names):
     """The labels at T: the current labels with each label change after T undone."""
     labels = set(current)
     for note in reversed(after):
-        if note["systemNoteMetadata"]["action"] != "label":
-            continue
-        added, _, removed = note["body"].partition(" and removed ")
-        if added.startswith("removed "):
-            added, removed = "", added
-        for label_id in LABEL_IDS.findall(added):
-            labels.discard(names.get(label_id, f"~{label_id}"))
-        for label_id in LABEL_IDS.findall(removed):
-            labels.add(names.get(label_id, f"~{label_id}"))
+        if note["systemNoteMetadata"]["action"] == "label":
+            added, removed = label_change(note["body"], names)
+            labels = (labels - added) | removed
     return sorted(labels)
 
 
-def freeze_item(item, kind, T, names, counts):
-    """The item as a reader saw it at T, or None when it did not exist at T."""
+def people_at(current, after, action):
+    """The people (assignees or reviewers) at T: the current ones with each
+    change after T undone. `action` is the system note action (`assignee` or
+    `reviewer`). A note that names no person (`removed assignee`) makes the
+    value at T unknown: None."""
+    people = list(current)
+    for note in reversed(after):
+        if note["systemNoteMetadata"]["action"] != action:
+            continue
+        added, removed = [], []
+        # `assigned to @a and unassigned @b`, `requested review from @a and removed review request for @b`
+        for part in re.split(r"\band (?=unassigned|removed review request)", note["body"]):
+            names = re.findall(r"@([\w.-]+)", part)
+            if part.startswith(("assigned to", "requested review from")):
+                added += names
+            elif part.startswith(("unassigned", "removed review request for")):
+                removed += names
+        if not added and not removed:
+            return None
+        people = [p for p in people if p not in added] + [p for p in removed if p not in people]
+    return people
+
+
+def relations_at(frozen, home, in_group_text, after):
+    """Undo each change of the hierarchy and of the linked items after T.
+
+    The notes name the other item (`added #12 as parent issue`, `removed child
+    epic gitlab-org&5`, `marked as related to #9`). A removed parent, child or
+    link comes back with the type that the note names."""
+    from gitlab_refs import refs
+
+    hierarchy = widget_of(frozen, "HIERARCHY")
+    linked = widget_of(frozen, "LINKED_ITEMS")
+
+    def key_of(url):
+        found = refs(url, home, in_group_text)
+        return found[0][1] if found else None
+
+    def url_of(key):
+        kind, path, number = key
+        return f"https://gitlab.com/groups/{path}/-/epics/{number}" if kind == "epic" else f"https://gitlab.com/{path}/-/work_items/{number}"
+
+    def named(note):
+        found = refs(note["body"], home, in_group_text)
+        return found[0][1] if found else None
+
+    for note in reversed(after):
+        action = note["systemNoteMetadata"]["action"]
+        key = named(note)
+        if key is None or action not in ("relate_to_parent", "unrelate_from_parent", "relate_to_child", "unrelate_from_child", "relate", "unrelate"):
+            continue
+        type_name = "Epic" if (" epic" in note["body"] or key[0] == "epic") else ("Task" if " task" in note["body"] else "Issue")
+        if action == "relate_to_parent" and hierarchy and hierarchy.get("parent") and key_of(hierarchy["parent"]["webUrl"]) == key:
+            hierarchy["parent"] = None
+        elif action == "unrelate_from_parent" and hierarchy is not None:
+            hierarchy["parent"] = {"iid": str(key[2]), "webUrl": url_of(key), "workItemType": {"name": type_name}}
+        elif action == "relate_to_child" and hierarchy:
+            nodes = hierarchy.get("children", {}).get("nodes", [])
+            hierarchy.setdefault("children", {})["nodes"] = [c for c in nodes if key_of(c["webUrl"]) != key]
+        elif action == "unrelate_from_child" and hierarchy is not None:
+            hierarchy.setdefault("children", {"nodes": []})["nodes"].append({"iid": str(key[2]), "webUrl": url_of(key), "workItemType": {"name": type_name}})
+        elif action == "relate" and linked:
+            nodes = linked.get("linkedItems", {}).get("nodes", [])
+            linked["linkedItems"]["nodes"] = [n for n in nodes if key_of(n["workItem"]["webUrl"]) != key]
+        elif action == "unrelate" and linked is not None:
+            linked.setdefault("linkedItems", {"nodes": []})["nodes"].append({"linkType": "relates_to", "workItem": {"iid": str(key[2]), "webUrl": url_of(key)}})
+
+
+def freeze_item(item, kind, home, T, names, counts):
+    """The item as a reader saw it at T, or None when it did not exist at T or
+    is not public. `home` is its project (or group) path."""
     if item["createdAt"] > T:
+        return None
+    if item.get("confidential"):
+        # A token can see confidential items: they never enter the store.
+        counts["confidential items (left out)"] += 1
         return None
     frozen = json.loads(json.dumps(item))
     discussions = notes_of(frozen)
@@ -375,6 +467,9 @@ def freeze_item(item, kind, T, names, counts):
         nodes = []
         for note in discussion["notes"]["nodes"]:
             if note["createdAt"] > T:
+                continue
+            if note.get("internal"):
+                counts["internal notes (left out)"] += 1
                 continue
             if not note["system"] and note["updatedAt"] > T and note["updatedAt"][:16] != note["createdAt"][:16]:
                 # The body may have changed after T; GitLab keeps no note history.
@@ -396,7 +491,7 @@ def freeze_item(item, kind, T, names, counts):
             # The first edit was after T: GitLab gives no note for the original text.
             text = None
             flags.append("description_unknown_at_T")
-            counts["descriptions unknown at T (dropped)"] += 1
+            counts["descriptions unknown at T (empty body)"] += 1
         if kind == "merge_requests":
             frozen["description"] = text
         else:
@@ -422,14 +517,11 @@ def freeze_item(item, kind, T, names, counts):
             frozen["mergedAt"] = frozen["mergeUser"] = frozen["mergeCommitSha"] = None
         if (item.get("closedAt") or "") > T:
             frozen["closedAt"] = None
-        approvers = []
-        for note in before:
-            action = (note.get("systemNoteMetadata") or {}).get("action")
-            if action == "approved" and login(note) not in approvers:
-                approvers.append(login(note))
-            elif action in ("unapproved", "approvals_reset"):
-                approvers = [] if action == "approvals_reset" else [a for a in approvers if a != login(note)]
-        frozen["approvedBy"] = {"nodes": [{"username": a} for a in approvers]}
+        for field, action in (("assignees", "assignee"), ("reviewers", "reviewer")):
+            people = people_at([p["username"] for p in item[field]["nodes"]], after, action)
+            if people is None:
+                flags.append(f"{field}_unknown_at_T")
+            frozen[field] = {"nodes": [{"username": p} for p in people or []]}
         if any(n["systemNoteMetadata"]["action"] == "commit" for n in after):
             frozen["diffStats"] = None
             flags.append("diff_changed_after_T")
@@ -443,10 +535,13 @@ def freeze_item(item, kind, T, names, counts):
         if widget:
             current_labels = [label["title"] for label in widget["labels"]["nodes"]]
             widget["labels"]["nodes"] = [{"title": t} for t in labels_at(current_labels, after, names)]
-        if any(n["systemNoteMetadata"]["action"] in ("relate", "unrelate", "relate_to_child", "relate_to_parent", "unrelate_from_child", "unrelate_from_parent") for n in after):
-            # The hierarchy and the links have no history in the API: keep the
-            # links that a note at or before T made, and flag the item.
-            flags.append("links_changed_after_T")
+        widget = widget_of(frozen, "ASSIGNEES")
+        if widget:
+            people = people_at([p["username"] for p in widget["assignees"]["nodes"]], after, "assignee")
+            if people is None:
+                flags.append("assignees_unknown_at_T")
+            widget["assignees"]["nodes"] = [{"username": p} for p in people or []]
+        relations_at(frozen, home, kind == "epics", after)
     if any(n["systemNoteMetadata"]["action"] == "milestone" for n in after):
         flags.append("milestone_changed_after_T")
     frozen["updatedAt"] = max([item["createdAt"]] + [n["createdAt"] for n in before])
@@ -463,7 +558,7 @@ def freeze(out, T, names):
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
-        frozen = freeze_item(item, kind, T, names, counts)
+        frozen = freeze_item(item, kind, path.parent.name.replace("__", "/"), T, names, counts)
         counts[f"{kind}: pulled"] += 1
         if frozen is None:
             counts[f"{kind}: created after T"] += 1

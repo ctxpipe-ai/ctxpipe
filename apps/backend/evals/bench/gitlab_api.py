@@ -6,7 +6,8 @@ response to one file under CACHE (named by the hash of the URL), so a second run
 makes no request. A token in GITLAB_TOKEN (scope `read_api`) is optional: the
 anonymous quota of gitlab.com is a few hundred requests an hour for each IP.
 The cache key does not hold the token, so a run with a token reuses the
-anonymous reads.
+anonymous reads. A token can also read confidential items and internal notes:
+the freeze (`mine_gitlab.py`) and the miner (`mine_gitlab_tasks.py`) leave them out.
 """
 
 import hashlib
@@ -85,9 +86,7 @@ class Client:
                 "url": url,
                 "status": status,
                 "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
-                "next_page": headers.get("x-next-page") or "",
                 "total": headers.get("x-total") or "",
-                "link": headers.get("link") or "",
                 "body": json.loads(body) if body else None,
             }
             body_json = record["body"]
@@ -104,38 +103,7 @@ class Client:
         query = urllib.parse.urlencode(params, doseq=True)
         return self._fetch(f"{API}{path}" + (f"?{query}" if query else ""))
 
-    def pages(self, path, **params):
-        """All items of a paged REST list, in order (offset paging)."""
-        params.setdefault("per_page", 100)
-        page = 1
-        while True:
-            record = self.get(path, page=page, **params)
-            if record["status"] != 200:
-                return
-            yield from record["body"]
-            if not record["next_page"]:
-                return
-            page = int(record["next_page"])
-
-    def keyset(self, path, **params):
-        """All items of a REST list with keyset paging (for lists over 50,000)."""
-        params.setdefault("per_page", 100)
-        params["pagination"] = "keyset"
-        url = f"{API}{path}?" + urllib.parse.urlencode(params, doseq=True)
-        while url:
-            record = self._fetch(url)
-            if record["status"] != 200:
-                return
-            yield from record["body"]
-            url = ""
-            for part in record["link"].split(","):
-                if 'rel="next"' in part:
-                    url = part[part.index("<") + 1 : part.index(">")]
-
     def graphql(self, query, **variables):
         record = self._fetch(GRAPHQL, json.dumps({"query": query, "variables": variables}, sort_keys=True))
         return record["body"]
 
-
-def project_path(path):
-    return urllib.parse.quote(path, safe="")

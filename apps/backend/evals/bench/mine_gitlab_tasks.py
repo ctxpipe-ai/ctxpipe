@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import login
+from mine_gitlab import login, notes_of, widget_of
 from translate_gitlab import BOT
 
 # The words of a text that points at an earlier decision.
@@ -49,6 +49,8 @@ class Twin:
         self.jira_projects = manifest["jira"]["projects"]
         # The vendor URLs of the records: the sites of the store (the judge sees these).
         self.sites = manifest["sites"]
+        self.jira_paths = manifest["gitlab"]["projects"]
+        self.github_paths = {p["github"]: path for path, p in self.projects.items()}
         self.pages = {}
         for path in (self.store / "confluence" / "pages").glob("*.json"):
             page = json.loads(path.read_text())
@@ -101,12 +103,24 @@ class Twin:
         url = f"{self.sites['confluence']}/pages/viewpage.action?pageId={record['id']}"
         return {"ref": ref, "kind": "wiki", "url": url, "text": f"{record['title']}\n\n{body}"}
 
+    def project_of(self, ref):
+        """The GitLab project path of a Jira or GitHub record, or None (an
+        epic or a handbook page, which is no repository)."""
+        system, name = ref.split(":", 1)
+        if system == "jira":
+            return self.jira_paths.get(name.rsplit("-", 1)[0])
+        if system == "github":
+            return self.github_paths.get(name.split("#")[0])
+        return None
+
     def links(self, ref):
         """The store refs that a store record links (one hop), from its own text."""
         record = json.loads(self.record_path(ref).read_text())
         text = json.dumps(record)
         found = []
-        for match in re.finditer(r"jira\.gitlab-twin\.example/browse/([A-Z]+-\d+)|\b((?:%s)-\d+)\b" % "|".join(self.jira_projects), text):
+        jira = re.escape(self.sites["jira"].split("://", 1)[1])
+        keys = "|".join(self.jira_projects)
+        for match in re.finditer(rf"{jira}/browse/([A-Z][A-Z0-9]*-\d+)|\b((?:{keys})-\d+)\b", text):
             key = match.group(1) or match.group(2)
             found.append(f"jira:{key}")
         for match in re.finditer(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)", text):
@@ -117,19 +131,20 @@ class Twin:
 
 
 def post_t_items(twin):
-    """Each live item of the scope created in (T, END], with its text and its project."""
+    """Each public live item of the scope created in (T, END], with its text and its project."""
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
         item = json.loads(path.read_text())
-        if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)):
+        if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)) or item.get("confidential"):
             continue
         home = path.parent.name.replace("__", "/")
-        description = item.get("description")
-        discussions = item.get("discussions", {}).get("nodes", [])
-        for widget in item.get("widgets", []):
-            description = widget.get("description", description)
-            discussions = widget.get("discussions", {}).get("nodes", discussions)
-        notes = [n for d in discussions for n in d["notes"]["nodes"] if not n["system"] and not BOT.search(login(n))]
+        description = item.get("description") if kind == "merge_requests" else (widget_of(item, "DESCRIPTION") or {}).get("description")
+        notes = [
+            n
+            for d in notes_of(item)["nodes"]
+            for n in d["notes"]["nodes"]
+            if not n["system"] and not n.get("internal") and not BOT.search(login(n))
+        ]
         text = "\n\n".join([description or ""] + [f"{login(n)}: {n['body']}" for n in notes])
         yield kind, home, item, text
 
@@ -178,8 +193,15 @@ def main():
         trail = list(records)
         for ref in records:
             trail += [hop for hop in twin.links(ref) if hop not in trail]
+        if paths is not None:
+            # Spec v2: the gold names context paths. A record with no path (a
+            # merge request open at T, which the mirror leaves out) leaves the
+            # trail, before the trail rule.
+            stats["trail records with no context path (left out)"] += sum(ref not in paths for ref in trail)
+            trail = [ref for ref in trail if ref in paths]
+        trail = trail[:12]
         systems = {ref.split(":")[0] for ref in trail}
-        projects = {ref.split(":")[1].rsplit("-", 1)[0].split("#")[0] for ref in trail if not ref.startswith("confluence:")}
+        projects = {twin.project_of(ref) for ref in trail} - {None}
         if len(systems) < 2 and len(projects) < 2:
             continue
         # As for Flink: a merge request and the issue that it fixes is a fix,
@@ -196,12 +218,12 @@ def main():
         # The repositories of the question (their checkouts are mounted): the
         # project of the event and the projects of the pull requests of the trail.
         repos = [twin.projects[home]["github"].split("/")[1]] if home in twin.projects else []
-        repos += [r.split(":", 1)[1].split("#")[0].split("/")[1] for r in trail[:12] if r.startswith("github:")]
-        add("T5", key, item, text, trail[:12], {"records": trail[:12], "repos": list(dict.fromkeys(repos))})
+        repos += [r.split(":", 1)[1].split("#")[0].split("/")[1] for r in trail if r.startswith("github:")]
+        add("T5", key, item, text, trail, {"records": trail, "repos": list(dict.fromkeys(repos))})
 
     for ref, changes in sorted(impact.items()):
         projects = sorted({project for project, _ in changes})
-        if len(projects) < 2:
+        if len(projects) < 2 or (paths is not None and ref not in paths):
             continue
         stats["T8a groups (one pre-T issue, post-T MRs in 2+ projects)"] += 1
         record = twin.evidence(ref)
@@ -219,15 +241,11 @@ def main():
         )
 
     if paths is not None:
-        # Spec v2: the gold names context paths. A record with no path (a merge
-        # request open at T, which the mirror leaves out) leaves the gold.
+        # Each record of a candidate has a context path now.
         for candidate in candidates:
-            records = candidate["gold"].get("records", [])
-            kept = [paths[ref] for ref in records if ref in paths]
-            stats["gold records with no context path (left out)"] += len(records) - len(kept)
-            candidate["gold"]["records"] = kept
+            candidate["gold"]["records"] = [paths[ref] for ref in candidate["gold"]["records"]]
             for evidence in candidate["evidence"]:
-                evidence["ref"] = paths.get(evidence["ref"], evidence["ref"])
+                evidence["ref"] = paths[evidence["ref"]]
     Path(args.out).write_text(json.dumps({"T": twin.T, "end": twin.end, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))
 

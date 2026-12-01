@@ -35,7 +35,7 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-from gitlab_api import BudgetExhausted, Client, project_path
+from gitlab_api import BudgetExhausted, Client
 
 # (project, words, labels): about two queries for each scoped project. The
 # main project holds only the items of the scoped groups, so its queries take
@@ -75,7 +75,7 @@ def real(client, path, kind, words, labels, since, until, iids=None):
         params["labels"] = labels
     if iids is not None:
         params["iids[]"] = iids
-    record = client.get(f"/projects/{project_path(path)}/{kind}", **params)
+    record = client.get(f"/projects/{urllib.parse.quote(path, safe='')}/{kind}", **params)
     if record["status"] != 200:
         raise RuntimeError(f"gitlab {record['status']}")
     total = int(record.get("total") or len(record["body"]))
