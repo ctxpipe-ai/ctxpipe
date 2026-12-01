@@ -62,18 +62,12 @@ describe("the spawn sites of codesearch", () => {
       )
         spawning.push(relative(src, join(src, file)))
     }
-    expect(spawning.sort()).toEqual([
-      // The checkout-sandbox wrapper, with its grant and status pipes.
-      "domain/sandbox/checkoutSandbox.ts",
-      // `flock` holds the volume lock of the sandbox.
-      "domain/sandbox/volumeLock.ts",
-      "utils/brokerSpawn.ts",
-    ])
+    expect(spawning).toEqual(["utils/brokerSpawn.ts"])
   })
 
   // ADR-079: each SCIP indexer, each `zoekt-index` run and each `ast-grep`
   // search starts with `runInCheckoutSandbox`. A broker command runs only
-  // git, `tar`, `chmod` or `du`. A new file with a broker command fails this
+  // git, `tar`, `chmod`, `du`, `flock` or the wrapper. A new file with a broker command fails this
   // test until it is reviewed.
   it("start no indexer, zoekt-index or ast-grep outside the checkout sandbox", async () => {
     const src = join(import.meta.dirname, "..")
@@ -87,7 +81,11 @@ describe("the spawn sites of codesearch", () => {
     const commands: string[] = []
     for (const file of files) {
       const text = await readFile(join(src, file), "utf8")
-      if (/\b(spawnBroker|spawnBrokerStreams|runBrokerCommand)\(/.test(text))
+      if (
+        /\b(spawnBroker|spawnBrokerStreams|spawnBrokerChild|runBrokerCommand)\(/.test(
+          text,
+        )
+      )
         commands.push(file)
     }
     expect(commands.sort()).toEqual([
@@ -100,6 +98,10 @@ describe("the spawn sites of codesearch", () => {
       "domain/repositories/resolveRef.ts",
       "domain/repositories/sharedCloneConfig.ts",
       "domain/repositories/worktrees.ts",
+      // The checkout-sandbox wrapper, and its `reap` and `self-test`.
+      "domain/sandbox/checkoutSandbox.ts",
+      // `flock` holds the volume lock of the sandbox.
+      "domain/sandbox/volumeLock.ts",
     ])
   })
 })

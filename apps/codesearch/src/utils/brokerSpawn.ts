@@ -1,4 +1,10 @@
-import { type ChildProcessByStdio, execFile, spawn } from "node:child_process"
+import {
+  type ChildProcess,
+  type ChildProcessByStdio,
+  execFile,
+  spawn,
+  type SpawnOptions,
+} from "node:child_process"
 import { sep } from "node:path"
 import type { Readable, Writable } from "node:stream"
 import { promisify } from "node:util"
@@ -59,6 +65,20 @@ export function spawnBrokerStreams(
   assertBrokerArgv(argv)
   const [command, ...args] = argv
   return spawn(command, args, { cwd, stdio: ["pipe", "pipe", "pipe"] })
+}
+
+/**
+ * A Node child with its own stdio, after {@link assertBrokerArgv}: the
+ * checkout-sandbox wrapper with its grant and status pipes, its `reap` and
+ * `self-test` commands, and the holder of the volume lock.
+ */
+export function spawnBrokerChild(
+  argv: [string, ...string[]],
+  options: SpawnOptions,
+): ChildProcess {
+  assertBrokerArgv(argv)
+  const [command, ...args] = argv
+  return spawn(command, args, options)
 }
 
 /**
