@@ -10,9 +10,6 @@ import { fileURLToPath } from "node:url"
 const targetFile = resolve(
   fileURLToPath(new URL("../lib/pinned-service-image-tag.js", import.meta.url)),
 )
-const tagArgPrefix = "--tag="
-const tagArg = process.argv.find((arg) => arg.startsWith(tagArgPrefix))
-const dryRun = process.argv.includes("--dry-run")
 
 function resolveMainShaFallback() {
   for (const ref of ["origin/main", "main"]) {
@@ -33,16 +30,7 @@ function resolveMainShaFallback() {
 }
 
 const imageTag =
-  tagArg?.slice(tagArgPrefix.length) ||
-  process.env.IMAGE_TAG ||
-  process.env.GITHUB_SHA ||
-  resolveMainShaFallback()
-
-if (!imageTag) {
-  throw new Error(
-    "Missing image tag. Pass --tag=<tag> or set IMAGE_TAG/GITHUB_SHA.",
-  )
-}
+  process.env.IMAGE_TAG || process.env.GITHUB_SHA || resolveMainShaFallback()
 
 if (!/^[A-Za-z0-9][A-Za-z0-9._-]*$/.test(imageTag)) {
   throw new Error(`Invalid image tag: ${imageTag}`)
@@ -56,17 +44,5 @@ if (!currentTag) {
     `${targetFile} has no PINNED_SERVICE_IMAGE_TAG. Run tsc before this script.`,
   )
 }
-if (currentTag === imageTag) {
-  console.log(`PINNED_SERVICE_IMAGE_TAG already set to ${imageTag}`)
-  process.exit(0)
-}
-
-if (dryRun) {
-  console.log(
-    `Dry run: would set PINNED_SERVICE_IMAGE_TAG from ${currentTag} to ${imageTag}`,
-  )
-  process.exit(0)
-}
-
 await writeFile(targetFile, file.replace(pattern, `$1"${imageTag}"`))
 console.log(`Set PINNED_SERVICE_IMAGE_TAG from ${currentTag} to ${imageTag}`)
