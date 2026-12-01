@@ -206,6 +206,10 @@ ENV CARGO_HOME=/usr/local/cargo \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/dotnet-tools:/opt/pub-cache/bin:${PATH}"
 
 ARG SCIP_PHP_VERSION=0.0.2
+# scip-php reads its own dependencies from `<its package>/vendor`. A global
+# install puts them in the global vendor folder, so a link gives scip-php that
+# folder (CTX-1904). The image build installs them: an index run downloads
+# nothing.
 # v0.0.2 is scip-php's newest release and still constrains google/protobuf to
 # <4.33.6, which is affected by the known CVE-2026-6409 audit. Keep PHP matrix
 # coverage until upstream ships a release that can consume the fixed major.
@@ -220,6 +224,8 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     --prefer-dist \
     "davidrjenni/scip-php:${SCIP_PHP_VERSION}" \
   && ln -s /opt/composer/vendor/bin/scip-php /usr/local/bin/scip-php \
+  && ln -s /opt/composer/vendor /opt/composer/vendor/davidrjenni/scip-php/vendor \
+  && test -f /opt/composer/vendor/davidrjenni/scip-php/vendor/autoload.php \
   && composer clear-cache \
   && for binary in \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \

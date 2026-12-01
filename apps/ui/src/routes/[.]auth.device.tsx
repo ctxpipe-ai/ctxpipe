@@ -169,7 +169,7 @@ export function DeviceAuthorizationPage() {
                     (GHSA-q84f-53jg-9ppm), so the page never approves by
                     itself: the person compares the code with their terminal
                     and presses Approve. */}
-                <div className="rounded-md border border-zinc-800 bg-zinc-950 px-3 py-2 text-sm">
+                <div className="rounded-md border border-zinc-800 bg-zinc-950 p-3 text-sm trim-cap">
                   <p className="text-zinc-400">Request code</p>
                   <p className="font-mono text-zinc-100">{submittedCode}</p>
                 </div>

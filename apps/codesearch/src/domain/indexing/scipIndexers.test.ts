@@ -164,11 +164,15 @@ describe("runScipIndexer", () => {
     try {
       await Promise.all([
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "debian",
           checkoutPath,
           shardPath: debianShard,
         }),
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "typescript",
           checkoutPath,
           shardPath: typescriptShard,
@@ -237,6 +241,8 @@ describe("runScipIndexer", () => {
           ["typescript", svelteCheckoutPath],
         ] as const) {
           await runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId,
             checkoutPath: path,
             shardPath: join(directory, "shards", `${indexerId}.scip`),
@@ -301,7 +307,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "typescript", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       // The root project runs scip-tsrs: its only Svelte file is in the
       // nested project packages/web.
@@ -341,7 +353,13 @@ describe("runScipIndexer", () => {
     vi.stubGlobal("Bun", { spawn })
 
     try {
-      await runScipIndexer({ indexerId: "python", checkoutPath, shardPath })
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "python",
+        checkoutPath,
+        shardPath,
+      })
       const [argv, options] = spawn.mock.calls[0] as [
         string[],
         { cwd: string; env: Record<string, string> },
@@ -350,7 +368,7 @@ describe("runScipIndexer", () => {
         "pyrefly",
         "check",
         "--config",
-        expect.stringMatching(/\/runs\/[^/]+\/pyrefly\.toml$/),
+        expect.stringMatching(/\/repo_test\/jobs\/[^/]+\/tmp\/pyrefly\.toml$/),
         "--report-scip",
         resolve(shardPath),
         "--skip-interpreter-query",
@@ -406,7 +424,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "python", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "python",
+          checkoutPath,
+          shardPath,
+        }),
       ).rejects.toThrow(
         "Python code intelligence was not indexed: the repository has symlinks to paths outside it (app/link.py)",
       )
@@ -444,12 +468,16 @@ describe("runScipIndexer", () => {
 
     try {
       const typescript = runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "typescript",
         checkoutPath,
         shardPath: join(directory, "shards", "typescript.scip"),
       })
       await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
       const python = runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "python",
         checkoutPath,
         shardPath: join(directory, "shards", "python.scip"),
@@ -477,7 +505,8 @@ describe("runScipIndexer", () => {
     // scip-php runs only with the vendor folder of the checkout.
     writeFiles(checkoutPath, {
       "vendor/autoload.php": "<?php\n",
-      "vendor/composer/installed.php": "<?php\n",
+      "vendor/composer/installed.php":
+        "<?php return array('root' => array('reference' => 'abc'));\n",
     })
     writeFileSync(generatedPath, "stale")
 
@@ -497,11 +526,15 @@ describe("runScipIndexer", () => {
 
     try {
       const first = runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "php",
         checkoutPath,
         shardPath: firstShard,
       })
       const second = runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "php",
         checkoutPath,
         shardPath: secondShard,
@@ -538,6 +571,8 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "debian",
           checkoutPath,
           shardPath,
@@ -568,7 +603,13 @@ describe("runScipIndexer", () => {
 
       try {
         await expect(
-          runScipIndexer({ indexerId, checkoutPath, shardPath }),
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId,
+            checkoutPath,
+            shardPath,
+          }),
         ).rejects.toThrow("failed with exit code 100")
       } finally {
         await rm(directory, { recursive: true, force: true })
@@ -592,6 +633,8 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "debian",
           checkoutPath,
           shardPath,
@@ -619,6 +662,8 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "debian",
           checkoutPath,
           shardPath,
@@ -681,6 +726,8 @@ describe("runScipIndexer", () => {
 
     try {
       const result = await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "typescript",
         checkoutPath,
         shardPath,
@@ -767,7 +814,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "typescript", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(standalone).toEqual({
         include: ["src"],
@@ -792,7 +845,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "typescript", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath,
+          shardPath,
+        }),
       ).rejects.toThrow('SCIP indexer "typescript" failed with exit code 1')
       expect(existsSync(shardPath)).toBe(false)
     } finally {
@@ -815,7 +874,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "typescript", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
         documents: [],
@@ -881,6 +946,8 @@ describe("runScipIndexer", () => {
 
     try {
       const result = await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "rust",
         checkoutPath,
         shardPath,
@@ -966,6 +1033,8 @@ describe("runScipIndexer", () => {
 
     try {
       const result = await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "go",
         checkoutPath,
         shardPath,
@@ -1006,7 +1075,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "go", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "go",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(spawn).not.toHaveBeenCalled()
       expect(decodeScipIndex(readFileSync(shardPath)).documents ?? []).toEqual(
@@ -1030,7 +1105,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "rust", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "rust",
+          checkoutPath,
+          shardPath,
+        }),
       ).rejects.toThrow("Codebase didn't fit available memory")
       expect(existsSync(shardPath)).toBe(false)
     } finally {
@@ -1074,6 +1155,8 @@ describe("runScipIndexer", () => {
 
     try {
       const result = await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "java",
         checkoutPath,
         shardPath,
@@ -1144,7 +1227,13 @@ describe("runScipIndexer", () => {
         writeFiles(checkoutPath, files)
         const shardPath = join(directory, "shards", `${reason}.scip`)
         await expect(
-          runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "java",
+            checkoutPath,
+            shardPath,
+          }),
         ).resolves.toEqual({})
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1176,7 +1265,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "java",
+          checkoutPath,
+          shardPath,
+        }),
       ).rejects.toThrow("Codebase didn't fit available memory")
       expect(existsSync(shardPath)).toBe(false)
     } finally {
@@ -1210,6 +1305,8 @@ describe("runScipIndexer", () => {
 
     try {
       const result = await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "dart",
         checkoutPath,
         shardPath,
@@ -1267,7 +1364,13 @@ describe("runScipIndexer", () => {
 
       try {
         await expect(
-          runScipIndexer({ indexerId, checkoutPath, shardPath }),
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId,
+            checkoutPath,
+            shardPath,
+          }),
         ).rejects.toThrow(`SCIP indexer "${indexerId}" failed to start`)
         expect(existsSync(shardPath)).toBe(false)
       } finally {
@@ -1313,7 +1416,13 @@ describe("runScipIndexer", () => {
         writeFiles(checkoutPath, files)
         const shardPath = join(directory, "shards", "dart.scip")
         await expect(
-          runScipIndexer({ indexerId: "dart", checkoutPath, shardPath }),
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "dart",
+            checkoutPath,
+            shardPath,
+          }),
         ).resolves.toEqual({})
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
           documents: [],
@@ -1340,7 +1449,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "clang", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "clang",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(spawn).not.toHaveBeenCalled()
       expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
@@ -1360,15 +1475,113 @@ describe("runScipIndexer", () => {
     }
   })
 
+  const installed = (rootReference: string, packages = "") =>
+    `<?php return array(
+    'root' => array(
+        'name' => 'acme/app',
+        'pretty_version' => '1.0.0',
+        'reference' => ${rootReference},
+        'dev' => false,
+    ),
+    'versions' => array(${packages}
+    ),
+);
+`
+  const phpParser = (version: string) => `
+        'nikic/php-parser' => array(
+            'pretty_version' => '${version}',
+            'version' => '${version.replace(/^v/, "")}.0',
+            'reference' => 'abc',
+            'dev_requirement' => false,
+        ),`
+
   it.each([
-    ["no vendor folder", {}],
+    ["no vendor folder", {}, "no_vendor_directory"],
     [
       "a vendor folder with no installed packages list",
       { "vendor/autoload.php": "<?php\n" },
+      "no_vendor_directory",
+    ],
+    [
+      "a vendor folder installed with no root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed("null"),
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "nikic/php-parser 5 in its vendor folder",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          phpParser("v5.10.0"),
+        ),
+      },
+      "php_parser_conflict",
+    ],
+    [
+      "nikic/php-parser from a branch with a 5.x alias",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          `
+        'nikic/php-parser' => array(
+            'pretty_version' => 'dev-master',
+            'version' => '9999999-dev',
+            'reference' => 'abc',
+            'aliases' => array(
+                0 => '5.x-dev',
+            ),
+        ),`,
+        ),
+      },
+      "php_parser_conflict",
+    ],
+    [
+      "an installed.php of Composer 2.0, with NULL as the root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array (
+  'root' => 
+  array (
+    'pretty_version' => 'dev-main',
+    'version' => 'dev-main',
+    'aliases' => 
+    array (
+    ),
+    'reference' => NULL,
+    'name' => 'acme/app',
+  ),
+  'versions' => 
+  array (
+  ),
+);
+`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php whose root array does not close",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array(${"'root' => array(".repeat(200_000)}`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php larger than 4 MiB",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `${installed("'abc'")}// ${"x".repeat(4 * 1024 * 1024)}\n`,
+      },
+      "no_vendor_directory",
     ],
   ])(
     "skips scip-php cleanly when the checkout has %s",
-    async (_, vendor: Record<string, string>) => {
+    async (_, vendor: Record<string, string>, reason) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", "php.scip")
@@ -1385,7 +1598,13 @@ describe("runScipIndexer", () => {
 
       try {
         await expect(
-          runScipIndexer({ indexerId: "php", checkoutPath, shardPath }),
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId: "php",
+            checkoutPath,
+            shardPath,
+          }),
         ).resolves.toEqual({})
         expect(spawn).not.toHaveBeenCalled()
         expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
@@ -1396,7 +1615,7 @@ describe("runScipIndexer", () => {
           expect.objectContaining({
             step: "codesearch.index.scip.skipped",
             indexerId: "php",
-            reason: "no_vendor_directory",
+            reason,
           }),
         )
       } finally {
@@ -1405,6 +1624,40 @@ describe("runScipIndexer", () => {
       }
     },
   )
+
+  it("starts scip-php for a vendor folder with a root reference and nikic/php-parser 4", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "php.scip")
+    writeFiles(checkoutPath, {
+      "composer.json": '{ "name": "acme/app" }',
+      "vendor/autoload.php": "<?php\n",
+      "vendor/composer/installed.php": installed("'abc'", phpParser("v4.19.5")),
+    })
+    const spawn = vi.fn((_argv: string[]) => {
+      writeFileSync(
+        join(checkoutPath, "index.scip"),
+        encodeScipIndex({ documents: [{ relativePath: "src/App.php" }] }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "php",
+          checkoutPath,
+          shardPath,
+        }),
+      ).resolves.toEqual({})
+      expect(spawn).toHaveBeenCalledOnce()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it("runs scip-dotnet for each solution or project in its folder, and skips a checkout with none", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
@@ -1433,7 +1686,13 @@ describe("runScipIndexer", () => {
 
     try {
       await expect(
-        runScipIndexer({ indexerId: "dotnet", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "dotnet",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(
         spawn.mock.calls.map(([argv, options]) => [
@@ -1479,7 +1738,13 @@ describe("runScipIndexer", () => {
       writeFiles(checkoutPath, { "scripts/build.cs": "class A {}" })
       spawn.mockClear()
       await expect(
-        runScipIndexer({ indexerId: "dotnet", checkoutPath, shardPath }),
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "dotnet",
+          checkoutPath,
+          shardPath,
+        }),
       ).resolves.toEqual({})
       expect(spawn).not.toHaveBeenCalled()
       expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
@@ -1511,6 +1776,8 @@ describe("runScipIndexer", () => {
 
     try {
       await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "debian",
         checkoutPath,
         shardPath: join(directory, "shards", "debian.scip"),

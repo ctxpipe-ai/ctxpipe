@@ -2,6 +2,7 @@ import HyperDX from "@hyperdx/browser"
 import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 
+import { AuthPanel } from "@/features/auth/AuthPanel"
 import { OAuthOrganizationSelector } from "@/features/auth/OAuthOrganizationSelector"
 import { authClient, useListOrganizations } from "@/lib/auth-client"
 import { getOAuthRedirectUri } from "@/lib/auth-continuation"
@@ -55,17 +56,14 @@ export function OAuthOrganizationSelectionRoutePage() {
   if (isPending) {
     return (
       <main className="mx-auto max-w-xl px-6 py-16">
-        <section
-          aria-label="Loading organizations"
-          className="space-y-6 rounded-md border border-border bg-card/80 p-6"
-        >
+        <AuthPanel aria-label="Loading organizations">
           <div className="h-4 w-32 animate-pulse bg-muted" />
           <div className="h-8 w-64 animate-pulse bg-muted" />
           <div className="space-y-2">
             <div className="h-16 animate-pulse bg-muted" />
             <div className="h-16 animate-pulse bg-muted" />
           </div>
-        </section>
+        </AuthPanel>
       </main>
     )
   }

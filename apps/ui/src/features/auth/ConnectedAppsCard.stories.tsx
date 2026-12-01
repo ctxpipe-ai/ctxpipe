@@ -65,12 +65,16 @@ export const SkeletonRowMatchesLoadedRow = meta.story({
     await document.fonts.ready
     const rect = (element: Element) => {
       const { x, y, width, height } = element.getBoundingClientRect()
-      return {
-        x: Math.round(x),
-        y: Math.round(y),
-        width: Math.round(width),
-        height: Math.round(height),
-      }
+      return { x, y, width, height }
+    }
+    // Trimmed text gives fractional sizes, so a rounded pixel can flip. Two
+    // boxes match when each edge is less than 1 px apart.
+    const expectSameBox = (
+      actual: ReturnType<typeof rect>,
+      expected: ReturnType<typeof rect>,
+    ) => {
+      for (const key of ["x", "y", "width", "height"] as const)
+        expect(Math.abs(actual[key] - expected[key])).toBeLessThan(1)
     }
     const skeletonRow = canvasElement.querySelector("div[aria-hidden] > div")
     if (!skeletonRow) throw new Error("No skeleton row")
@@ -90,6 +94,11 @@ export const SkeletonRowMatchesLoadedRow = meta.story({
       actions: within(loadedRow).getAllByRole("button").map(rect),
     }
     expect(loaded.actions).toHaveLength(2)
-    expect(skeleton).toEqual(loaded)
+    expectSameBox(skeleton.row, loaded.row)
+    skeleton.actions.forEach((action, index) => {
+      const loadedAction = loaded.actions[index]
+      if (!loadedAction) throw new Error("The loaded row has fewer actions")
+      expectSameBox(action, loadedAction)
+    })
   },
 })

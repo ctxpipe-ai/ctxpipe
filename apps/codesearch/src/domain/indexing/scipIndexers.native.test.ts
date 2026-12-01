@@ -71,6 +71,8 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       for (const indexerId of ["dotnet", "debian", "ruby"] as const)
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId,
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(indexerId),
@@ -120,7 +122,7 @@ it(
       await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
       await writeFile(
         join(f.checkoutPath, "vendor/composer/installed.php"),
-        "<?php\n",
+        "<?php return array('root' => array('reference' => 'abc'));\n",
       )
       await f.command(
         "scip-php",
@@ -132,6 +134,8 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(f.direct
       for (const name of ["first", "second"])
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId: "php",
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(name),
@@ -200,6 +204,8 @@ it.each([
       await f.command("scip-dotnet", command)
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "dotnet",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("dotnet"),
@@ -244,6 +250,8 @@ it(
       }
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "typescript",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("typescript"),
@@ -269,6 +277,8 @@ it(
       await writeFile(join(f.checkoutPath, "tsconfig.json"), "{}")
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "typescript",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("typescript"),

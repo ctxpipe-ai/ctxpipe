@@ -75,8 +75,8 @@ def failure_class(run, arm):
 
 
 def source_calls(run):
-    """The calls of a run of the arm tools to its source tools: the GitHub MCP calls and the Zulip requests."""
-    return run["mcpCalls"] + sum((run.get("sources") or {}).get("zulip", {}).values())
+    """The calls of a run of the arm tools to its source tools: the MCP calls (GitHub, Atlassian), and the requests to the Zulip API and the list archive (curl)."""
+    return run["mcpCalls"] + sum(sum((run.get("sources") or {}).get(service, {}).values()) for service in ("zulip", "mail"))
 
 
 def bootstrap_ci(values, rounds=10000, seed=0):

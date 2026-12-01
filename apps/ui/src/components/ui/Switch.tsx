@@ -4,9 +4,9 @@ import {
   type SwitchProps,
   composeRenderProps,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const switchStyles = tv({
   base: "group flex w-fit items-center gap-2.5 font-sans text-sm transition [-webkit-tap-highlight-color:transparent]",

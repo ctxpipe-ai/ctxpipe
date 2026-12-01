@@ -946,7 +946,7 @@ export function WorkspaceUpgrades(props: {
         // line, and the format line, which wraps under them on a narrow card
         // (DESIGN.md Loading, Match).
         <div
-          className="-mx-5 -mb-4 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-white/[0.06] px-5 py-3"
+          className="-mx-5 -mb-5 flex flex-wrap items-start justify-between gap-x-8 gap-y-3 border-t border-white/[0.06] px-5 py-3"
           aria-busy
         >
           <span className="sr-only">Loading upgrades</span>
@@ -974,7 +974,7 @@ export function WorkspaceUpgrades(props: {
         </InlineAlert>
       ) : data ? (
         // Full-width hairlines between the parts, not boxes.
-        <div className="-mx-5 -mb-4 divide-y divide-white/[0.06] border-t border-white/[0.06]">
+        <div className="-mx-5 -mb-5 divide-y divide-white/[0.06] border-t border-white/[0.06]">
           <LegacyKnowledgeNotice
             files={data.legacyKnowledgeFiles}
             formatVersion={data.formatVersion}

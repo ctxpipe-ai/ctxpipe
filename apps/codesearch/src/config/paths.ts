@@ -17,10 +17,43 @@ export const REPO_CACHE_DIR =
   process.env["REPO_CACHE_DIR"] ?? "/data/repo-cache"
 
 /**
- * Caches and per-run temp directories of the SCIP indexers: sibling
+ * The caches of the SCIP indexers, one folder for each repository: sibling
  * `indexer-cache` of the repository cache, so it is on the data volume.
  */
 export const INDEXER_CACHE_DIR = join(dirname(REPO_CACHE_DIR), "indexer-cache")
+
+/**
+ * The job folders of the indexer runs of a repository, beside its checkouts
+ * (ADR-079, decisions 6 and 7). A path from a checkout to a job folder
+ * (`../../jobs/<job id>/…`) then holds no org or repository id.
+ */
+export function repositoryJobsDir(
+  orgId: string,
+  repoId: string,
+  repoCacheDir = REPO_CACHE_DIR,
+): string {
+  return join(repoCacheDir, orgId, repoId, "jobs")
+}
+
+/**
+ * The indexer folder of a repository: its cache (`cache/`). The job folders
+ * of its runs are beside its checkouts (`repositoryJobsDir`).
+ */
+export function indexerScopeDir(
+  orgId: string,
+  repoId: string,
+  indexerCacheDir = INDEXER_CACHE_DIR,
+): string {
+  return join(indexerCacheDir, orgId, repoId)
+}
+
+/** The indexer cache of a repository: the caches and the home of its runs. */
+export function repositoryIndexerCacheDir(
+  orgId: string,
+  repoId: string,
+): string {
+  return join(indexerScopeDir(orgId, repoId), "cache")
+}
 
 /**
  * The cache layout version file, in the repository cache: Docker Compose
