@@ -88,7 +88,7 @@ All three use the default Docker capability set, with no `CAP_SYS_ADMIN`. Fargat
 | Read the argv of the server process | **allowed** (the URL is visible) | **allowed** |
 | Connect to an abstract AF_UNIX socket of another sandboxed job | — | **connected**, data received |
 | Connect to a path AF_UNIX socket outside the Landlock grants | — | **connected** |
-| Kill all processes of the job uid at the end (`kill(-1)` as the job uid; decision 2 keeps the real uid of the reaper at root) | — | a left-behind process ended; the server and the other job lived |
+| Kill all processes of the job uid at the end (`kill(-1)` as the job uid; decision 2 gives the reaper its own real uid) | — | a left-behind process ended; the server and the other job lived |
 
 The seccomp allow-list filter of decision 5 loaded as a job uid. It refused `socket()` for AF_INET, AF_INET6, AF_PACKET, AF_NETLINK, AF_VSOCK and AF_TIPC, `io_uring_setup`, `ptrace` and `truncate`. It allowed `socket(AF_UNIX)` and `socketpair(AF_UNIX)`. Its bad-arch action was KILL.
 
@@ -162,10 +162,10 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
   6. load the seccomp filter of decision 5;
   7. `exec` the command.
 - **The reaper.** The parent waits for the child. Then a reaper process ends each process of the job uid:
-  1. It sets its real and saved uid to root and its effective uid to the job uid (`setresuid(0, job uid, 0)`). A job process can signal only a process whose real or saved uid is the job uid, so it cannot signal the reaper. The reaper can signal only the processes of the job uid.
-  2. It sends `kill(-1, SIGKILL)`. The kernel sends the signal to each process of the job uid in one step, and a `fork` cannot complete during that step. Thus no process can escape by a fork or by `SIGCONT`.
-  3. It reads `/proc` and repeats step 2 until no process of the job uid is left, apart from zombies.
-  - Probed in the codesearch image: a job with a fork chain (each process forks and exits) and a `SIGCONT` loop ended after 4 sweeps, and the job could not signal the reaper.
+  1. Each job uid has its own reaper uid, which no other process uses. The reaper sets its real and saved uid to the reaper uid and its effective uid to the job uid (`setresuid(reaper uid, job uid, reaper uid)`), with no capability. The kernel lets a signal through when the real or effective uid of the sender is the real or saved uid of the target. Thus the reaper can signal only the processes of the job uid, and a job process cannot signal the reaper. Root processes keep their uid, so the reaper cannot signal them.
+  2. It sends `kill(-1, SIGKILL)`.
+  3. It reads `/proc` and repeats step 2 until no process of the job uid is left, apart from zombies. The repeated sweeps and the time limit below end a job that forks during a sweep.
+  - Probed in the codesearch image: a job with a fork chain (each process forks and exits) and a `SIGCONT` loop ended after 8 sweeps. A root process lived, and the job could not signal root.
 - **A time limit.** When the reaper does not end within a time limit, the broker marks the phase of that repository as failed, so that no restart runs it again before a new commit. Then the codesearch process exits. The runtime restarts the container, which ends each process in it. Thus a job can never keep a uid or the SCIP slot.
 - **Timeouts and crashes.** The job child is a new session (`setsid`), so the wrapper is not in its process group. The broker never kills the process group of the wrapper. At a timeout, it sends `SIGTERM` to the wrapper, and the wrapper runs the reaper. When the wrapper itself is gone, the broker runs the reaper of the wrapper binary (`checkout-sandbox reap <uid>`) before it frees the SCIP slot or the uid.
 - The broker starts an ownership walk and gives a uid back to the pool only after a scan found no process of that uid. The parent returns the exit code of the child.
@@ -257,7 +257,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
   - open a TCP, UDP, IPv6, VSOCK and netlink socket, an i386 `socketcall` on x86_64, and an `io_uring`;
   - watch a folder of another scope with inotify;
   - leave a folder of mode 000 that the ownership walk back must get through;
-  - signal the reaper, start new processes in a loop while the reaper runs, kill its own stopped processes to free slots, and leave a process in a new session at a timeout;
+  - signal the reaper, fork in a chain and send `SIGCONT` while the reaper runs (the job must end, and the server and a concurrent root git process must live), kill its own stopped processes to free slots, and leave a process in a new session at a timeout;
   - leave a process, an abstract AF_UNIX listener, a System V shared memory segment and a message queue behind for the next job of another scope.
 
   A test fails when one of these works. A marker in the job folder is allowed.
