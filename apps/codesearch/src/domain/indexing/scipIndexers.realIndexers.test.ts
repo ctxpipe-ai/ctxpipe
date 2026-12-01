@@ -17,8 +17,8 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip_dart and scip-go of the codesearch image
-// (release-assets.txt pins them for amd64 and arm64). The image has the
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go, scip_dart and scip-dotnet of the codesearch
+// image (release-assets.txt pins the first four for amd64 and arm64, the Dockerfile ARGs the others). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.

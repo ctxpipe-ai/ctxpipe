@@ -48,6 +48,46 @@ describe("relaxDotnetSdkPin", () => {
   })
 
   it.each([
+    [
+      "comments, a trailing comma and a byte order mark",
+      '\uFEFF{\n  // the SDK of CI\n  "sdk": { "version": "8.0.100", /* pinned */ },\n}\n',
+    ],
+  ])("reads a global.json with %s, as .NET does", async (_, original) => {
+    const root = checkout(original)
+
+    const restore = await relaxDotnetSdkPin(root)
+    expect(JSON.parse(readFileSync(join(root, "global.json"), "utf8"))).toEqual(
+      {
+        sdk: { version: "8.0.100", rollForward: "latestMajor" },
+      },
+    )
+
+    await restore()
+    expect(readFileSync(join(root, "global.json"))).toEqual(
+      Buffer.from(original),
+    )
+  })
+
+  it("relaxes a nested global.json beside a sub-solution too", async () => {
+    const root = checkout()
+    mkdirSync(join(root, "tools"))
+    writeFileSync(
+      join(root, "tools/global.json"),
+      '{ "sdk": { "version": "9.0.100" } }',
+    )
+
+    const restore = await relaxDotnetSdkPin(root)
+    expect(
+      JSON.parse(readFileSync(join(root, "tools/global.json"), "utf8")).sdk
+        .rollForward,
+    ).toBe("latestMajor")
+    await restore()
+    expect(readFileSync(join(root, "tools/global.json"), "utf8")).toBe(
+      '{ "sdk": { "version": "9.0.100" } }',
+    )
+  })
+
+  it.each([
     ["no global.json", undefined],
     ["a global.json with no SDK version", '{ "msbuild-sdks": {} }'],
     ["a global.json that does not parse", '{ "sdk": { "version": "8.0.100" '],
@@ -69,7 +109,6 @@ describe("relaxDotnetSdkPin", () => {
     const target = join(outside, "global.json")
     writeFileSync(target, '{ "sdk": { "version": "8.0.100" } }')
     const root = checkout()
-    mkdirSync(join(root, "sub"))
     symlinkSync(target, join(root, "global.json"))
 
     const restore = await relaxDotnetSdkPin(root)
