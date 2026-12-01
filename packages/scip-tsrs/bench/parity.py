@@ -81,11 +81,11 @@ LINT_CLASSES = {
         "the whole index (\"No target\")."
     ),
     "local without a definition": (
-        "A reference to a local symbol that has no definition in its document (classes 2 and 5). "
+        "A reference to a local symbol that has no definition in its document (classes 2, 3 and 5). "
         "Each index writes the `SymbolInformation` of a local at its definition."
     ),
     "local with a descriptor": (
-        "scip-typescript 0.6.2 writes `local <N>`<constructor>`().` for the constructor of a class "
+        "scip-typescript 0.6.2 writes `` local <N>`<constructor>`(). `` for the constructor of a class "
         "that is a local. scip-tsrs writes the same symbol (decision 3). The message does not name "
         "the symbol, so compare the counts of the two indexers."
     ),
@@ -443,6 +443,10 @@ def main():
     out.append("| --- | --- | " + " | ".join("---:" for _ in kinds) + " | ---: |")
     for name, indexer, k, unresolved in lint_rows:
         out.append(f"| {name} | {indexer} | " + " | ".join(f"{k.get(kind, 0):,}" for kind in kinds) + f" | {unresolved:,} |")
+
+    out.append("\nThe known lint classes:\n")
+    for kind, cause in LINT_CLASSES.items():
+        out.append(f"- **{kind}.** {cause}")
 
     out.append("\n## Classes of differences\n")
     out.append(
