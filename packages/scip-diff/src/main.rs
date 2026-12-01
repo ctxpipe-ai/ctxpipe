@@ -36,12 +36,16 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use protobuf::Message;
 use scip::types::{Document, Index, PositionEncoding};
 
-type Key = (String, Vec<i32>, i32);
+/// The document path, the range and the role of an occurrence. The keys of
+/// one document share one path, so the memory stays in proportion to the
+/// size of the index, also when an untrusted index has a long path.
+type Key = (Rc<str>, Vec<i32>, i32);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Causes {
@@ -149,6 +153,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
     let mut total = 0;
     let mut fallback_locals = 0;
     for document in &index.documents {
+        let path: Rc<str> = Rc::from(document.relative_path.as_str());
         let unit = unit_of(document);
         let text = match characters {
             Some(root) if unit != Unit::Utf32 => read_lines(root, &document.relative_path)?,
@@ -189,7 +194,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
             let range = single_line(in_characters(&occurrence.range));
             let role = occurrence.symbol_roles & 1;
             occurrences
-                .entry((document.relative_path.clone(), range, role))
+                .entry((Rc::clone(&path), range, role))
                 .or_default()
                 .insert(symbol);
         }
@@ -510,7 +515,7 @@ fn main() -> Result<()> {
             .wrapping_add(1442695040888963407);
         (state >> 33) as usize
     };
-    let mut lines: HashMap<String, Vec<String>> = HashMap::new();
+    let mut lines: HashMap<Rc<str>, Vec<String>> = HashMap::new();
     for _ in 0..20.min(differences.len()) {
         let index = next() % differences.len();
         let Difference {
@@ -948,6 +953,22 @@ mod tests {
         // The project symbols match; the standard library keeps its version.
         assert_eq!(comparison.all.same, 2);
         assert_eq!(comparison.all.different, 1);
+    }
+
+    #[test]
+    fn the_keys_of_a_document_share_one_path() {
+        // An untrusted index can give a long path and many occurrences. A
+        // copy of the path in each key would multiply the memory.
+        let path = "a/".repeat(1 << 16) + "b.py";
+        let occurrences = (0..1000)
+            .map(|line| occurrence(&[line, 0, 1], "local 1", 0))
+            .collect();
+        let loaded = load(&index(&path, UTF32, occurrences), None).unwrap();
+        assert_eq!(loaded.occurrences.len(), 1000);
+        // `load` keeps no other copy, so 1000 counts show that each key
+        // holds the same path.
+        let key = loaded.occurrences.keys().next().unwrap();
+        assert_eq!(Rc::strong_count(&key.0), 1000);
     }
 
     #[test]

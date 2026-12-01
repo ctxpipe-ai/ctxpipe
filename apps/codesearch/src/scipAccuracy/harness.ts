@@ -52,6 +52,7 @@ import {
   parseDiff,
   type RepositoryResult,
   renderReport,
+  succeeded,
   type Run,
   type Version,
 } from "./report.js"
@@ -476,11 +477,7 @@ async function main() {
         configDir,
         binDir,
       })
-      if (
-        reference.run.exitCode !== 0 ||
-        result.exitCode !== 0 ||
-        result.indexBytes === 0
-      )
+      if (!succeeded(reference.run) || !succeeded(result))
         return { label: pin.label, run: result, shard }
       // The adjustments of ADR-078 decision 7. The two indexers can read
       // another project name or version (class 5): scip-python takes the
@@ -540,7 +537,7 @@ async function main() {
       pinnedPin && pinnedBin ? await index(pinnedPin, pinnedBin) : undefined
     const candidate = await index(candidatePin, candidateBin)
     const bothIndexed =
-      pinned && pinned.run.indexBytes > 0 && candidate.run.indexBytes > 0
+      pinned && succeeded(pinned.run) && succeeded(candidate.run)
     results.push({
       ...repository,
       oracle: reference.run,

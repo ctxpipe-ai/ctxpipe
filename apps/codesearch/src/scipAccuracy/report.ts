@@ -142,7 +142,8 @@ export function share(part: number, of: Counts): number {
   return total === 0 ? 0 : (100 * part) / total
 }
 
-const succeeded = (run: Run) => run.exitCode === 0 && run.indexBytes > 0
+/** A run that exited 0 and wrote a non-empty index. */
+export const succeeded = (run: Run) => run.exitCode === 0 && run.indexBytes > 0
 
 /**
  * The bar of ADR-078 decision 6. Without a pinned version (the first
@@ -184,22 +185,20 @@ export function evaluate(results: RepositoryResult[]): string[] {
       )
       continue
     }
-    if (candidate.diff) {
-      const sameDrop =
-        share(pinned.diff.named.same, pinned.diff.named) -
-        share(candidate.diff.named.same, candidate.diff.named)
-      if (sameDrop > 0.5)
-        fail(
-          `named same share is ${sameDrop.toFixed(2)} points below ${pinned.label}`,
-        )
-      const missingRise =
-        share(candidate.diff.named.missing, candidate.diff.named) -
-        share(pinned.diff.named.missing, pinned.diff.named)
-      if (missingRise > 0.5)
-        fail(
-          `named missing share is ${missingRise.toFixed(2)} points above ${pinned.label}`,
-        )
-    }
+    const sameDrop =
+      share(pinned.diff.named.same, pinned.diff.named) -
+      share(candidate.diff.named.same, candidate.diff.named)
+    if (sameDrop > 0.5)
+      fail(
+        `named same share is ${sameDrop.toFixed(2)} points below ${pinned.label}`,
+      )
+    const missingRise =
+      share(candidate.diff.named.missing, candidate.diff.named) -
+      share(pinned.diff.named.missing, pinned.diff.named)
+    if (missingRise > 0.5)
+      fail(
+        `named missing share is ${missingRise.toFixed(2)} points above ${pinned.label}`,
+      )
     if (candidate.run.peakRssKiB > 1.25 * pinned.run.peakRssKiB)
       fail(
         `peak RSS ${mib(candidate.run.peakRssKiB)} MiB is more than 25% above ${mib(pinned.run.peakRssKiB)} MiB of ${pinned.label}`,
