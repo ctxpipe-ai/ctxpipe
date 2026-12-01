@@ -33,6 +33,7 @@ import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
 } from "../graph/scipProto.js"
+import { withCheckoutLock } from "../repositories/checkoutLock.js"
 import {
   findSymlinksOutsideCheckout,
   openJobOutputFile,
@@ -134,8 +135,6 @@ export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
   debian: "-o",
 }
 
-const checkoutMutexes = new Map<string, Promise<void>>()
-
 function isErrorWithCode(error: unknown, code: string): boolean {
   return (
     typeof error === "object" &&
@@ -179,30 +178,6 @@ async function moveIndexerOutput(
       await Promise.all([source.close(), target.close()])
     }
     await rm(generatedPath)
-  }
-}
-
-async function withCheckoutMutex<Result>(
-  checkoutPath: string,
-  operation: () => Promise<Result>,
-): Promise<Result> {
-  const key = resolve(checkoutPath)
-  const previous = checkoutMutexes.get(key) ?? Promise.resolve()
-  let release: () => void = () => undefined
-  const current = new Promise<void>((resolveCurrent) => {
-    release = resolveCurrent
-  })
-  const tail = previous.then(() => current)
-  checkoutMutexes.set(key, tail)
-
-  await previous
-  try {
-    return await operation()
-  } finally {
-    release()
-    if (checkoutMutexes.get(key) === tail) {
-      checkoutMutexes.delete(key)
-    }
   }
 }
 
@@ -454,12 +429,15 @@ async function verifyShard(
  * to the files of another scope. So `runScipIndexer` skips each indexer for
  * a checkout with a symlink to a path outside it, and writes an empty shard.
  * Zoekt still indexes that checkout: zoekt-index does not follow symlinks.
- * The checkout mutex holds from the scan to the end of the run, so no other
- * run on the checkout (its TypeScript workspace links, or a job that writes
- * the checkout) adds a link between them. The runs on one checkout start
- * in the order they were requested.
+ * The lock of the checkout (`withCheckoutLock`) holds from the scan until
+ * each process of the run has ended, so no other run on the checkout (its
+ * TypeScript workspace links, or a job that writes the checkout) adds a link
+ * between them, and no broker git command changes the checkout while the
+ * indexer can write it. It also locks the checkout against a second task
+ * on the same volume. The runs on one checkout start in the order they were
+ * requested.
  */
-export async function runScipIndexer(input: {
+export function runScipIndexer(input: {
   indexerId: ScipIndexerId
   orgId: string
   repoId: string
@@ -469,7 +447,7 @@ export async function runScipIndexer(input: {
   /** The start path of the job: `startSandboxJob`, or a test stand-in. */
   sandbox?: SandboxRunner
 }): Promise<{ issue?: string }> {
-  return withCheckoutMutex(input.checkoutPath, () =>
+  return withCheckoutLock(input.checkoutPath, () =>
     runScipIndexerInCheckout(input),
   )
 }
