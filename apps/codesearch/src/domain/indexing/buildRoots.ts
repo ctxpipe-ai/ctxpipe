@@ -121,9 +121,10 @@ const DOTNET_PROJECT = /\.(cs|vb)proj$/
 /**
  * The checkout-relative paths of the files that scip-dotnet must index, one
  * by one: each solution (`.sln`, `.slnx`), and each C# or Visual Basic
- * project that no solution lists. scip-dotnet indexes only the projects of
- * the solution or project that it gets, and it finds none when its folder has
- * no solution or project file. `bin` and `obj` hold build output.
+ * project that no solution in its folder or a folder above lists. scip-dotnet
+ * indexes only the projects of the solution or project that it gets, it
+ * leaves out the files outside its folder, and it finds no project when its
+ * folder has no solution or project file. `bin` and `obj` hold build output.
  */
 export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
   const files = await findBuildFiles(
@@ -135,14 +136,16 @@ export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
   const listed = new Set<string>()
   for (const { dir, name } of solutions) {
     const text = await readFile(join(checkoutPath, dir, name), "utf8")
-    // The path of a project in a `.slnx` (`<Project Path="path" />`) or a
-    // `.sln` (`Project("{type}") = "Name", "path", "{id}"`).
-    for (const match of text.matchAll(
-      name.endsWith(".slnx")
-        ? /<Project\s[^>]*\bPath="([^"]+)"/g
-        : /^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm,
-    )) {
-      listed.add(posix.join(dir, (match[1] as string).replaceAll("\\", "/")))
+    // The path of a project in a `.slnx` (`<Project Path="path" />`, not in
+    // an XML comment) or a `.sln` (`Project("{type}") = "Name", "path",
+    // "{id}"`).
+    for (const match of name.endsWith(".slnx")
+      ? text
+          .replaceAll(/<!--[\s\S]*?-->/g, "")
+          .matchAll(/<Project\s[^>]*\bPath="([^"]+)"/g)
+      : text.matchAll(/^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm)) {
+      const path = posix.join(dir, (match[1] as string).replaceAll("\\", "/"))
+      if (dir === "" || path.startsWith(`${dir}/`)) listed.add(path)
     }
   }
   return files

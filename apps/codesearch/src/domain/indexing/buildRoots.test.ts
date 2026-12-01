@@ -128,15 +128,18 @@ const sln = (...projects: string[]) =>
     .join("")}Global\nEndGlobal\n`
 
 describe("findDotnetRoots", () => {
-  it("gives each solution, and each project that no solution lists", async () => {
+  // scip-dotnet leaves out the files outside its folder, so a project that
+  // a solution lists from a sibling folder (`..\shared`) is a root too.
+  it("gives each solution, and each project that no solution at or above it lists", async () => {
     const root = checkout({
       "README.md": "C# only in subfolders",
       "src/App.sln": sln("App\\App.csproj", "..\\shared\\Shared.csproj"),
       "src/App/App.csproj": "<Project/>",
       "shared/Shared.csproj": "<Project/>",
       "tools/Tools.slnx":
-        '<Solution>\n  <Project Path="Gen/Gen.vbproj" />\n</Solution>\n',
+        '<Solution>\n  <Project Path="Gen/Gen.vbproj" />\n  <!-- <Project Path="Old/Old.csproj" /> -->\n</Solution>\n',
       "tools/Gen/Gen.vbproj": "<Project/>",
+      "tools/Old/Old.csproj": "<Project/>",
       "tests/fixtures/Broken/Broken.csproj": "<Project/>",
       "tests/fixtures/Other/Other.vbproj": "<Project/>",
       "lib/Lib.fsproj": "<Project/>",
@@ -145,9 +148,11 @@ describe("findDotnetRoots", () => {
     })
 
     expect(await findDotnetRoots(root)).toEqual([
+      "shared/Shared.csproj",
       "src/App.sln",
       "tests/fixtures/Broken/Broken.csproj",
       "tests/fixtures/Other/Other.vbproj",
+      "tools/Old/Old.csproj",
       "tools/Tools.slnx",
     ])
   })
