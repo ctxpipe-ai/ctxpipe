@@ -88,6 +88,7 @@ type Dependencies = { pool: JobUidPool; binary: string }
 
 export function createCheckoutSandbox({ pool, binary }: Dependencies) {
   return async function run(job: SandboxJob): Promise<SandboxResult> {
+    refuseControlCharacters(job)
     const uid = await pool.take(job.kind, job.orgId)
     const result = await runJob(binary, job, uid).catch(
       (error: unknown) => error as Error,
@@ -139,6 +140,26 @@ async function runJob(
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error)
+}
+
+/**
+ * The wrapper reads one grant on each line. A path or an env value can come
+ * from repository content (a folder name), so a newline, a carriage return
+ * or a NUL byte in one could add a grant. Refuse the job.
+ */
+function refuseControlCharacters(job: SandboxJob): void {
+  const values = [
+    ...job.read,
+    ...job.write,
+    job.sockets ?? "",
+    job.cwd,
+    ...Object.entries(job.env).flatMap(([name, value]) => [name, value ?? ""]),
+  ]
+  const bad = values.find((value) => /[\n\r\0]/.test(value))
+  if (bad !== undefined)
+    throw new Error(
+      `the sandbox job has a control character in a path or an env value: ${JSON.stringify(bad)}`,
+    )
 }
 
 function grantsText(job: SandboxJob, uid: number): string {
