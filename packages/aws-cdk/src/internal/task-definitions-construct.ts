@@ -180,6 +180,10 @@ export class TaskDefinitionsConstruct extends Construct {
         SANDBOX_CHAT_IMAGE: chatSandboxImage,
         EMAIL_TRANSPORT: "ses",
         EMAIL_FROM_ADDRESS: props.email.fromAddress,
+        // Only the backend makes the install links of the GitHub App.
+        ...(props.githubAppSlug?.trim() && {
+          GITHUB_APP_SLUG: props.githubAppSlug.trim(),
+        }),
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,

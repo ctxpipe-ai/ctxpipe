@@ -15,6 +15,7 @@ import {
   assertCaptureScriptStaysInRepository,
   validateCaptureScript,
 } from "./capture-runner.js"
+import { planClaudeInstructionFiles } from "./claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
@@ -30,6 +31,7 @@ type MemoryInitRunOpts = {
   captureScript?: string
   /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
   keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
   agents: string[]
   dryRun: boolean
   json: boolean
@@ -91,12 +93,21 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     clients: agents,
     scope,
     cwd: context.cwd,
+    homeDir: context.homeDir,
   })
-  // The host memory step is not part of the kit plan: doctor reports it in a check of its own.
+  // The host memory steps are not part of the kit plan: doctor reports each in a check of its own.
   const operations = [
     configOp,
     ...planMemoryKit({ agents, scope, context }),
     ...hostMemory.operations,
+    ...(await planClaudeInstructionFiles({
+      interactive,
+      keep: opts.keepClaudeInstructionFiles,
+      clients: agents,
+      scope,
+      cwd: context.cwd,
+      homeDir: context.homeDir,
+    })),
   ]
 
   const orgLine = answers.org

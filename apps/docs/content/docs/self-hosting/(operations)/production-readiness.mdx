@@ -73,7 +73,7 @@ Register callback and webhook URLs against your public origin.
 ## Persistence
 
 Do not treat the reference Compose volumes as disposable in production. On
-Compose, mount a named volume for Postgres before the first start.
+Compose, Postgres keeps its data on the `postgres_data` volume.
 See [Docker: Persistent state](/docs/self-hosting/deployment/docker#persistent-state).
 
 | State | Production expectation |

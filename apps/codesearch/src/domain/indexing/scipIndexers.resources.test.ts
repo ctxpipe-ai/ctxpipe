@@ -28,12 +28,12 @@ afterAll(async () => {
 it("records peak memory and CPU time of each indexer process on a span", async () => {
   const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
   const checkoutPath = join(directory, "checkout")
-  const shardPath = join(directory, "shards", "dotnet.scip")
+  const shardPath = join(directory, "shards", "debian.scip")
   await mkdir(checkoutPath)
   await mkdir(join(directory, "shards"))
   vi.stubGlobal("Bun", {
     spawn: vi.fn((argv: string[]) => {
-      writeFileSync(argv[argv.indexOf("--output") + 1] as string, "index")
+      writeFileSync(argv.at(-1) as string, "index")
       return {
         exited: Promise.resolve(0),
         stdout: null,
@@ -51,12 +51,12 @@ it("records peak memory and CPU time of each indexer process on a span", async (
     }),
   })
   try {
-    await runScipIndexer({ indexerId: "dotnet", checkoutPath, shardPath })
+    await runScipIndexer({ indexerId: "debian", checkoutPath, shardPath })
     const span = exporter
       .getFinishedSpans()
       .find((s) => s.name === "scip.indexer.process")
     expect(span?.attributes).toMatchObject({
-      "scip.indexer": "dotnet",
+      "scip.indexer": "debian",
       "process.exit.code": 0,
       "scip.process.max_rss_mb": 3072,
       "scip.process.cpu_ms": 100_000,
@@ -79,9 +79,9 @@ async function processSpanOf(spawn: () => unknown) {
   try {
     await expect(
       runScipIndexer({
-        indexerId: "dotnet",
+        indexerId: "debian",
         checkoutPath,
-        shardPath: join(directory, "dotnet.scip"),
+        shardPath: join(directory, "debian.scip"),
       }),
     ).rejects.toThrow()
     return exporter
@@ -106,7 +106,7 @@ it("marks the process span as an error when the indexer runs out of memory", asy
 
 it("marks the process span as an error when the indexer does not start", async () => {
   const span = await processSpanOf(() => {
-    throw new Error("ENOENT: scip-dotnet")
+    throw new Error("ENOENT: debian-lsp")
   })
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.events.map((event) => event.name)).toContain("exception")

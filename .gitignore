@@ -33,7 +33,7 @@ examples/aws-cdk-self-host/release-test-report.json
 examples/**/.cdk.staging
 packages/aws-cdk/src/pinned-service-image-tag.ts
 
-# ctxpipe local memory candidate inbox (ADR-024)
+# ctxpipe local memory candidate inbox
 .ai/memory/events/**
 !.ai/memory/events/.gitkeep
 
