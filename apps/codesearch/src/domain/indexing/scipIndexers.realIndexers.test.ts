@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createSocket, type Socket } from "node:dgram"
-import { readdirSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import {
   chmod,
   cp,
@@ -870,8 +870,15 @@ describe("each real indexer with no network and a dependency that is not on disk
     sink.close()
   })
 
-  it("runs in a lane with no network: only the loopback interface", () => {
-    expect(readdirSync("/sys/class/net")).toEqual(["lo"])
+  it("runs in a lane with no network: only the loopback interface is up", () => {
+    // A kernel with tunnel modules lists their fallback devices (sit0, gre0,
+    // ...) in each new network namespace too. They are down, so only the
+    // interfaces that are up count (IFF_UP, bit 0 of the flags).
+    const up = readdirSync("/sys/class/net").filter(
+      (name) =>
+        Number(readFileSync(`/sys/class/net/${name}/flags`, "utf8").trim()) & 1,
+    )
+    expect(up).toEqual(["lo"])
   })
 
   it.each<{
