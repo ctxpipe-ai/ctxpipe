@@ -18,6 +18,10 @@ The links that the miner follows:
 - a lists.apache.org thread URL: the dev@ thread (Slack shape);
 - a github.com/apache/REPO/pull/N or issues/N URL: the pull request or issue.
 
+The gold comes only from the scope of the store (flink_freeze.py keeps a
+part of Jira FLINK): each record of a trail must be a record of the refs
+map and a file of the context repo, else the miner stops.
+
 The script reads only local files (raw/, store/ and the context repo), and it
 makes no request. Its output stays local: it holds the raw text of the
 events. The real public logins stay (CTO decision, 2026-12-01); each mail
@@ -285,7 +289,14 @@ def main():
                 "evidence": evidence,
                 "gold": {"records": found, "direct": records, "kinds": sorted(kinds), "repos": sorted(repos)},
             })
-    args.out.write_text(json.dumps({"T": T, "end": END, "candidates": candidates}, indent=1))
+    # The gold of a task must be in the scope of the store, which the mocks
+    # and the context repo serve.
+    scoped = set(json.loads(args.refs.read_text()).values())
+    outside = sorted({ref for c in candidates for ref in c["gold"]["records"] if ref not in scoped or not (args.context / ref).is_file()})
+    if outside:
+        raise SystemExit(f"{len(outside)} gold records are outside the scope of the store, for example {outside[:3]}")
+    scope = json.loads((args.root / "store" / "manifest.json").read_text())["jira"].get("scope")
+    args.out.write_text(json.dumps({"T": T, "end": END, "jiraScope": scope, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))
     trail_sizes = collections.Counter(min(len(c["gold"]["records"]), 10) for c in candidates)
     print(json.dumps({"candidates": len(candidates), "trailSize": dict(sorted(trail_sizes.items()))}))

@@ -22,7 +22,8 @@ of the two sidecars):
   ANTHROPIC_AUTH_TOKEN  the model key of `factory eval`. Only the model gateway gets it.
   ANTHROPIC_BASE_URL    the Anthropic-compatible endpoint of that key
   CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate or --kept the org
-                        key of the bench stack (the keychain item orgbench-local-api-key). Only the MCP proxy gets it.
+                        key of the bench stack (the keychain item orgbench-local-api-key, or orgbench-local-api-key-<org> for a twin
+                        of another org). Only the MCP proxy gets it.
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
                         the recorder reads the server spans of the CTX arm from HyperDX;
@@ -421,20 +422,21 @@ def remove_dead_trials():
         print(f"removed {len(dead)} stopped trials of earlier invocations", flush=True)
 
 
-def start_builds(builds, started):
+def start_builds(builds, started, twin):
     """One backend of the bench stack for each build of a generation (`stack.sh backend start --name`).
 
     `builds` maps a name to a git ref. Each backend runs the checkout of its
     ref on its own port and its own copy of the database of the knowledge
     plane of its projection (`stack.sh plane`), and its spans have their own
-    environment (`local-bench-<name>`). `started` gets the name of each
+    environment (`local-bench-<name>`). Each backend reads the plane of the
+    twin `twin`. `started` gets the name of each
     backend that this call started, so that only those stop at the end.
     """
     endpoints = {}
     for index, (name, ref) in enumerate(builds.items()):
         checkout = stack("checkout", ref)
         # The first build of a generation takes port 3670, each next one the next port.
-        backend = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
+        backend = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index), "--twin", twin))
         started.append(name)
         endpoints[name] = {"url": backend["mcpUrl"], "telemetry": backend["telemetryEnv"], "ref": ref, "sha": Path(checkout).name, "plane": backend["plane"]}
         print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {backend['mcpUrl']} on the plane {backend['plane']} (spans {backend['telemetryEnv']})", flush=True)
@@ -730,7 +732,7 @@ def main():
     try:
         remove_dead_trials()
         if builds:
-            endpoints = start_builds(builds, started_backends)
+            endpoints = start_builds(builds, started_backends, args.twin)
         invocation = args.out / "invocation.json"
         builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
         new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"], "plane": e["plane"]} for name, e in endpoints.items()} if builds else None
