@@ -358,11 +358,11 @@ export function SkeletonText(props: {
  */
 export function SkeletonCapLine(props: {
   className: string
-  boneClassName?: string
+  boneClassName: string
 }) {
   return (
     <span className={cn("block", props.className)}>
-      <Skeleton className={cn("h-[1cap] w-2/3", props.boneClassName)} />
+      <Skeleton className={cn("h-[1cap]", props.boneClassName)} />
     </span>
   )
 }

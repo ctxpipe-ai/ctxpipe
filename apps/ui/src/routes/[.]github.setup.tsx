@@ -7,7 +7,7 @@ import { AppShell } from "@/components/AppShell"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
-import { Spinner } from "@/components/ui/spinner"
+import { SpinnerLine } from "@/components/ui/spinner"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { GithubOwnAppNotice } from "@/features/connectors/components/GithubOwnAppNotice"
 import { resolveGithubSetupOrganization } from "@/features/connectors/githubConnectFlow"
@@ -296,12 +296,9 @@ export function ConnectGithubView({
             </InlineAlert>
           </div>
         ) : (
-          <div className="mt-section flex max-w-md items-start gap-2">
-            <span className="cap-icon text-sm text-zinc-400">
-              <Spinner className="size-full" />
-            </span>
-            <p className="type-body text-zinc-300">Registering installation…</p>
-          </div>
+          <SpinnerLine className="mt-section max-w-md">
+            Registering installation…
+          </SpinnerLine>
         )}
       </GithubSetupMain>
     </AppShell>

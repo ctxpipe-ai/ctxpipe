@@ -11,8 +11,8 @@ import {
   RadioGroup as RACRadioGroup,
 } from "react-aria-components"
 
-import { OptionLabel } from "@/components/ui/Checkbox"
 import { Description, FieldError, Label } from "@/components/ui/Field"
+import { OptionLabel } from "@/components/ui/OptionLabel"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
 import { tv } from "@/lib/utils"
 

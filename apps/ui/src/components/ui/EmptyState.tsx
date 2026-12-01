@@ -9,8 +9,9 @@ import { cn } from "@/lib/utils"
  * next, and the actions that fill it. The title and the sentence have the
  * `pair` space, and the actions have the `related` space below them. Use
  * `align="start"` in a card or a list, where the text edge is on the left;
- * the default centers the state in its region. Give at most one primary
- * action.
+ * the default centers the state in its region. In a card or a section that
+ * has its own title, give `size="step"`, so that the title of the card leads.
+ * Give at most one primary action.
  */
 export function EmptyState(props: {
   title: ReactNode
@@ -18,6 +19,8 @@ export function EmptyState(props: {
   actions?: ReactNode
   /** @default "center" */
   align?: "center" | "start"
+  /** The size of the title (see `TitleBlock`). @default "section" */
+  size?: "section" | "step"
   /** The heading level of the title (see `TitleBlock`). */
   level?: 2 | 3 | 4
   className?: string
@@ -32,7 +35,7 @@ export function EmptyState(props: {
       )}
     >
       <TitleBlock
-        size="section"
+        size={props.size ?? "section"}
         level={props.level}
         title={props.title}
         description={props.description}

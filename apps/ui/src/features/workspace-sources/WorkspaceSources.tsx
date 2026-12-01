@@ -17,8 +17,8 @@ import { type ComponentType, type ReactNode, useMemo, useState } from "react"
 import { Link } from "react-aria-components"
 import { toast } from "sonner"
 
+import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
-import { Dialog } from "@/components/ui/Dialog"
 import { EmptyState } from "@/components/ui/EmptyState"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
@@ -29,7 +29,6 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
-import { TitleBlock } from "@/components/ui/TitleBlock"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 import { workspaceNeedsFormatUpgrade } from "@/features/workspace-upgrades/format-gate"
 import { FormatUpgradeNotice } from "@/features/workspace-upgrades/FormatUpgradeNotice"
@@ -738,7 +737,7 @@ export function WorkspaceSources(props: {
       ) : isEmpty ? (
         <EmptyState
           align="start"
-          level={3}
+          size="step"
           title="No sources yet"
           description="Connect a tool under Connectors, then add it to this Workspace."
           actions={
@@ -881,7 +880,9 @@ export function WorkspaceSources(props: {
                     onPress={add.onPress}
                   >
                     <IconPlus aria-hidden />
-                    {add.text}
+                    {/* An element, so that the end edge (flush-e) sees the
+                        label, not the icon, as the last child. */}
+                    <span>{add.text}</span>
                   </Button>
                 )
                 const body =
@@ -1063,32 +1064,17 @@ export function WorkspaceSources(props: {
         }}
         isDismissable
       >
-        <Dialog role="alertdialog">
-          {({ close }) => (
-            <>
-              <TitleBlock
-                size="dialog"
-                title={<>Remove {removing?.path ?? "source"}?</>}
-                description="The change deletes the source file. After it lands, the sync deletes the files that the source wrote. Git history keeps them."
-              />
-              <div className="mt-related flex justify-end gap-2">
-                <Button variant="quiet" onPress={close}>
-                  Cancel
-                </Button>
-                <Button
-                  variant="destructive"
-                  autoFocus
-                  onPress={() => {
-                    if (removing) removeMutation.mutate(removing.path)
-                    close()
-                  }}
-                >
-                  Open a pull request
-                </Button>
-              </div>
-            </>
-          )}
-        </Dialog>
+        <AlertDialog
+          variant="destructive"
+          title={`Remove ${removing?.path ?? "source"}?`}
+          actionLabel="Open a pull request"
+          onAction={() => {
+            if (removing) removeMutation.mutate(removing.path)
+          }}
+        >
+          The change deletes the source file. After it lands, the sync deletes
+          the files that the source wrote. Git history keeps them.
+        </AlertDialog>
       </Modal>
     </section>
   )

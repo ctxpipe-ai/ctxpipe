@@ -12,6 +12,8 @@ export function AtlassianAccountClaimModalContent({
   onCancel,
   onConfirm,
 }: AtlassianAccountClaimModalContentProps) {
+  // Not `AlertDialog`: its Cancel only closes, and this Cancel must run the
+  // async `onCancel` that drops the pending claim.
   return (
     <Dialog>
       <div className="space-y-related">

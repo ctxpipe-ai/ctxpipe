@@ -181,11 +181,11 @@ function MergeStepItem(props: {
   const done = merged.every(Boolean)
   return (
     <li
-      className="-mx-3 mt-3 flex gap-3 rounded-md bg-muted/40 p-3 ring-1 ring-border ring-inset"
+      className="-mx-3 mt-3 flex items-start gap-3 rounded-md bg-muted/40 p-3 ring-1 ring-border ring-inset"
       data-state={done ? "done" : "current"}
       aria-current={done ? undefined : "step"}
     >
-      <span className="mt-0.75 shrink-0">
+      <span className="shrink-0">
         <StepMarker state={done ? "done" : "current"} number={props.number} />
       </span>
       <PullRequestsToMerge

@@ -10,7 +10,7 @@ import {
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
-import { Spinner } from "@/components/ui/spinner"
+import { SpinnerLine } from "@/components/ui/spinner"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
 import { TextField } from "@/components/ui/TextField"
 import { TitleBlock } from "@/components/ui/TitleBlock"
@@ -308,14 +308,9 @@ export function InstallForgeStep({
       />
 
       {capabilitiesLoading ? (
-        <div className="flex items-start gap-3 rounded-md border border-border p-3">
-          <span className="cap-icon text-sm text-muted-foreground">
-            <Spinner className="size-full" />
-          </span>
-          <p className="type-body text-muted-foreground">
-            Loading install options…
-          </p>
-        </div>
+        <SpinnerLine className="gap-3 rounded-md border border-border p-3">
+          Loading install options…
+        </SpinnerLine>
       ) : null}
 
       {provisionSuccessVisible ? (

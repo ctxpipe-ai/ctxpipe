@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { TextField } from "@/components/ui/TextField"
 
@@ -14,7 +15,6 @@ import {
   saveOrgAtlassianOauth,
 } from "../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "./AtlassianOauthAppSavedSection"
-import { CopyableUrl } from "./CopyableUrl"
 import { SetupInstructions } from "./SetupInstructions"
 
 type OrgAtlassianOauthPanelProps = {
@@ -61,7 +61,11 @@ function AtlassianThreeLoSetupGuide({
             → <strong className="font-medium text-foreground">Add</strong>.
             Paste this callback URL, then save.
           </p>
-          <CopyableUrl url={oauthCallbackUrl} label="callback URL" />
+          <CopyableBlock
+            value={oauthCallbackUrl}
+            copyAriaLabel="Copy callback URL"
+            copiedAriaLabel="Callback URL copied"
+          />
         </li>
         <li className="space-y-pair">
           <p className="type-body">

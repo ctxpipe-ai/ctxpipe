@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
@@ -29,7 +30,6 @@ import { orgConnectionsKeys } from "../queries/org-connections"
 import { BuildkiteMark } from "./BuildkiteMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
-import { CopyableUrl } from "./CopyableUrl"
 import { SetupInstructions } from "./SetupInstructions"
 
 type BuildkiteSetupDialogProps = {
@@ -306,7 +306,11 @@ function WebhookStep(props: {
             <strong className="font-medium text-foreground">Webhook URL</strong>
             : paste this URL.
           </p>
-          <CopyableUrl url={props.status.webhookUrl} label="webhook URL" />
+          <CopyableBlock
+            value={props.status.webhookUrl}
+            copyAriaLabel="Copy webhook URL"
+            copiedAriaLabel="Webhook URL copied"
+          />
         </li>
         <li>
           <strong className="font-medium text-foreground">Token</strong>: select

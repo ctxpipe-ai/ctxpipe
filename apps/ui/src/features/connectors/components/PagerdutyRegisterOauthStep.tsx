@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
@@ -14,7 +15,6 @@ import {
   pagerdutyConnectorKeys,
   savePagerdutyOAuthApp,
 } from "../queries/pagerduty-connector"
-import { CopyableUrl } from "./CopyableUrl"
 import { SetupInstructions } from "./SetupInstructions"
 
 type PagerdutyRegisterOauthStepProps = {
@@ -90,7 +90,12 @@ export function PagerdutyRegisterOauthStep({
             </strong>{" "}
             and register this redirect URL exactly:
           </p>
-          <CopyableUrl label="Redirect URL" url={callbackUrl} showLabel />
+          <CopyableBlock
+            value={callbackUrl}
+            label="Redirect URL"
+            copyAriaLabel="Copy redirect URL"
+            copiedAriaLabel="Redirect URL copied"
+          />
         </li>
         <li className="space-y-pair">
           <p className="type-body">Grant only these permission scopes:</p>

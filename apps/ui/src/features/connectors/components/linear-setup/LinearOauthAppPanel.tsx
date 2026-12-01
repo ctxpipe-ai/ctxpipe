@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
@@ -14,7 +15,6 @@ import {
   linearConnectorKeys,
   saveLinearOauthApp,
 } from "../../queries/linear-connector"
-import { CopyableUrl } from "../CopyableUrl"
 import { SetupInstructions } from "../SetupInstructions"
 
 type LinearOauthAppPanelProps = {
@@ -101,7 +101,12 @@ export function LinearOauthAppPanel({
                 </strong>
                 .
               </p>
-              <CopyableUrl label="Redirect URIs" url={callbackUrl} showLabel />
+              <CopyableBlock
+                value={callbackUrl}
+                label="Redirect URIs"
+                copyAriaLabel="Copy redirect URIs"
+                copiedAriaLabel="Redirect URIs copied"
+              />
             </li>
             <li className="space-y-pair">
               <p className="type-body">
@@ -119,7 +124,12 @@ export function LinearOauthAppPanel({
                 </strong>{" "}
                 from that same form — Linear fills it in before you create.
               </p>
-              <CopyableUrl label="Webhook URL" url={webhookUrl} showLabel />
+              <CopyableBlock
+                value={webhookUrl}
+                label="Webhook URL"
+                copyAriaLabel="Copy webhook URL"
+                copiedAriaLabel="Webhook URL copied"
+              />
               <p className="type-body">
                 Under{" "}
                 <strong className="font-medium text-foreground">

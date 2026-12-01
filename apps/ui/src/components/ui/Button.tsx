@@ -19,6 +19,8 @@ interface ButtonProps extends Omit<RACButtonProps, "size"> {
    * The edge of its block that a `quiet` button sits on. The button goes out
    * by its own padding, so that its label (or its icon) lines up with the
    * text edge above or below it, and only the hover wash goes past the edge.
+   * Put a label after an icon in a `span`: CSS does not see a text node, so
+   * the end edge would take the icon as the last child.
    */
   edge?: "start" | "end"
   ref?: Ref<HTMLButtonElement>

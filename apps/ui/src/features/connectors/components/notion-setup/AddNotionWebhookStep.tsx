@@ -3,8 +3,9 @@
 import { useQuery } from "@tanstack/react-query"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import { Spinner } from "@/components/ui/spinner"
+import { SpinnerLine } from "@/components/ui/spinner"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { displayOAuthCallbackUrl } from "../../lib/display-oauth-callback-url"
@@ -12,7 +13,6 @@ import {
   fetchNotionOauthApp,
   notionConnectorKeys,
 } from "../../queries/notion-connector"
-import { CopyableUrl } from "../CopyableUrl"
 
 type AddNotionWebhookStepProps = {
   orgSlug: string
@@ -60,7 +60,11 @@ export function AddNotionWebhookStep({
             </>
           }
         />
-        <CopyableUrl url={webhookUrl} label="event URL" />
+        <CopyableBlock
+          value={webhookUrl}
+          copyAriaLabel="Copy event URL"
+          copiedAriaLabel="Event URL copied"
+        />
       </div>
       {verificationToken ? (
         <div className="space-y-pair">
@@ -79,21 +83,18 @@ export function AddNotionWebhookStep({
             </strong>
             .
           </p>
-          <CopyableUrl url={verificationToken} label="verification token" />
+          <CopyableBlock
+            value={verificationToken}
+            copyAriaLabel="Copy verification token"
+            copiedAriaLabel="Verification token copied"
+          />
         </div>
       ) : (
-        <div className="flex items-start gap-3">
-          {/* The spinner centers on the axis of the step markers (18 px)
-              and on the first line of the text. */}
-          <span className="flex w-4.5 shrink-0 justify-center">
-            <span className="cap-icon text-sm text-muted-foreground">
-              <Spinner className="size-full" />
-            </span>
-          </span>
-          <p className="type-body text-muted-foreground">
-            Waiting for Notion to send a verification token to that URL...
-          </p>
-        </div>
+        // `pl-1` puts the spinner on the axis of the 18 px step markers, and
+        // `gap-4` puts the text on the text edge of the step labels.
+        <SpinnerLine className="gap-4 pl-1">
+          Waiting for Notion to send a verification token to that URL...
+        </SpinnerLine>
       )}
       {meta.isError ? (
         <InlineAlert variant="error" title="Could not load webhook settings">

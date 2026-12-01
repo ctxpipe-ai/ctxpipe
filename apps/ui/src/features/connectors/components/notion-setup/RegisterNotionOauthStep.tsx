@@ -4,6 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
+import { CopyableBlock } from "@/components/ui/CopyableBlock"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
@@ -15,7 +16,6 @@ import {
   notionConnectorKeys,
   saveNotionOauthApp,
 } from "../../queries/notion-connector"
-import { CopyableUrl } from "../CopyableUrl"
 import { SetupInstructions } from "../SetupInstructions"
 
 type RegisterNotionOauthStepProps = {
@@ -94,7 +94,11 @@ export function RegisterNotionOauthStep({
             </strong>{" "}
             into the app&apos;s OAuth / redirect URI field:
           </p>
-          <CopyableUrl url={callbackUrl} label="callback URL" />
+          <CopyableBlock
+            value={callbackUrl}
+            copyAriaLabel="Copy callback URL"
+            copiedAriaLabel="Callback URL copied"
+          />
         </li>
         <li>
           Copy the{" "}
