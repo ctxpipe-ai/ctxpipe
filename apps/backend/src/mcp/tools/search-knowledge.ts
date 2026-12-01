@@ -9,6 +9,7 @@ import {
 import {
   planeKnowledgeReader,
   queryWords,
+  wordStart,
 } from "../../knowledge-reader/plane-reader.js"
 import {
   knowledgeViewKey,
@@ -77,19 +78,14 @@ function snippetOf(text: string, words: readonly string[]): string {
   // The first query word at the start of a word of the text.
   const first = Math.min(
     ...words.map((word) => {
-      for (
-        let at = lower.indexOf(word);
-        at >= 0;
-        at = lower.indexOf(word, at + 1)
-      )
-        if (at === 0 || !/[\p{L}\p{N}]/u.test(lower.charAt(at - 1))) return at
-      return Number.POSITIVE_INFINITY
+      const at = wordStart(lower, word)
+      return at >= 0 ? at : Number.POSITIVE_INFINITY
     }),
   )
   // Some text before the match, from the start of a word, and never past
   // the match.
   let start = Number.isFinite(first) ? Math.max(0, first - 80) : 0
-  if (start > 0) start = text.slice(start).search(/\s/) + start + 1 || start
+  if (start > 0) start += text.slice(start).search(/\s/) + 1
   if (Number.isFinite(first)) start = Math.min(start, first)
   start = Math.min(start, text.length - (SNIPPET_CHARS - 1))
   const lead = start > 0 ? "…" : ""

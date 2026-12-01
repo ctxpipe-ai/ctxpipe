@@ -237,8 +237,11 @@ export const readFileInputShape = {
 /** Refs that one `read_file` call reads (ADR-051 section 12). */
 const MAX_READ_REFS = 8
 
-/** The token budget of one `read_file` result (ADR-051 section 5). */
-const READ_TOKENS = 6_000
+/**
+ * The budget of one `read_file` result: 6,000 tokens (ADR-051 section 5),
+ * and the character cap of each tool result.
+ */
+const READ_BUDGET: PartBudget = { maxTokens: 6_000, maxChars: HARD_CAP_CHARS }
 
 const readFileOutputSchema = z.object({
   ref: z.string(),
@@ -248,7 +251,7 @@ const readFileOutputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "The front matter is too large to show here. Use get_related for the claims of this unit.",
+      "The front matter is too large to show here, or this file's share of a read of several refs has no room for it. Read only this ref, or use get_related for the claims of this unit.",
     ),
   linked: linkedSchema
     .optional()
@@ -343,16 +346,6 @@ function unknownRef(ref: string, notices: KnowledgeNotice[]): McpToolError {
     ),
     notices,
   )
-}
-
-/** A `startLine` and `endLine` that are not in order fail before any read. */
-function checkRange(input: { startLine?: number; endLine?: number }): void {
-  if (input.endLine !== undefined && input.endLine < (input.startLine ?? 1)) {
-    throw new McpToolError(
-      "invalid_argument",
-      "endLine must not be before startLine.",
-    )
-  }
 }
 
 /**
@@ -459,15 +452,22 @@ export async function readFileByRef(
   org: CallOrg,
   input: ReadFileInput,
 ): Promise<ReadFileOutput> {
-  checkRange(input)
+  // A `startLine` and `endLine` that are not in order fail before any read.
+  if (input.endLine !== undefined && input.endLine < (input.startLine ?? 1)) {
+    throw new McpToolError(
+      "invalid_argument",
+      "endLine must not be before startLine.",
+    )
+  }
   // Each read has a Workspace. With no workspace, it is the only Workspace
   // of the org.
   const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
   const handles = await loadWorkspaceHandles(org, workspace.id)
-  return pageOfFile(await loadFile(org, workspace, handles, input), input, {
-    maxTokens: READ_TOKENS,
-    maxChars: HARD_CAP_CHARS,
-  })
+  return pageOfFile(
+    await loadFile(org, workspace, handles, input),
+    input,
+    READ_BUDGET,
+  )
 }
 
 const fileErrorSchema = z.object({
@@ -597,19 +597,19 @@ export const readFileTool = defineMcpReadTool({
     )
     // Each file gets its share of the budget of one read. A call with more
     // than one ref has no line range, so a page never fails.
-    const full: PartBudget = {
-      maxTokens: READ_TOKENS,
-      maxChars: HARD_CAP_CHARS,
-    }
     const budgets = splitBudget(
       parts.map((part) =>
-        measureResult("error" in part ? part : pageOfFile(part, {}, full)),
+        measureResult(
+          "error" in part ? part : pageOfFile(part, {}, READ_BUDGET),
+        ),
       ),
-      READ_TOKENS,
+      READ_BUDGET.maxTokens,
     )
     return {
       files: parts.map((part, index) =>
-        "error" in part ? part : pageOfFile(part, {}, budgets[index] ?? full),
+        "error" in part
+          ? part
+          : pageOfFile(part, {}, budgets[index] ?? READ_BUDGET),
       ),
     }
   },

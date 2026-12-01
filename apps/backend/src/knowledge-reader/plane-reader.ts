@@ -338,7 +338,7 @@ async function search(
   const titleShare = (title: string | null) => {
     const text = title?.toLowerCase() ?? ""
     return words.length
-      ? words.filter((word) => text.includes(word)).length / words.length
+      ? words.filter((word) => wordStart(text, word) >= 0).length / words.length
       : 0
   }
   return {
@@ -375,6 +375,16 @@ export function queryWords(query: string): string[] {
         .filter((word) => word.length > 1 && !stop.has(word)),
     ),
   ]
+}
+
+/**
+ * The first index in `lower` (text in lower case) where `word` starts a
+ * word of the text, else -1. `ci` is in "CI runs", not in "Decision".
+ */
+export function wordStart(lower: string, word: string): number {
+  for (let at = lower.indexOf(word); at >= 0; at = lower.indexOf(word, at + 1))
+    if (at === 0 || !/[\p{L}\p{N}]/u.test(lower.charAt(at - 1))) return at
+  return -1
 }
 
 type SearchHits = Awaited<ReturnType<KnowledgeStore["search"]>>
