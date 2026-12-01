@@ -4,7 +4,11 @@ import { createFileRoute } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { AuthLogoBadge, authLogoCardPaddingTop } from "@/components/Logo/Logo"
+import {
+  AuthLogoBadge,
+  AuthLogoCard,
+  authLogoCardPaddingTop,
+} from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -29,7 +33,6 @@ import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
 import { safeAuthRedirectPath } from "@/lib/safe-auth-redirect"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
-import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/.auth/$authView")({
   ssr: false,
@@ -360,31 +363,23 @@ function EmailVerificationSent() {
   return (
     <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
       <div className="mx-auto max-w-md px-6 py-16">
-        <div className="relative mx-auto max-w-sm">
-          <AuthLogoBadge />
-          <div
-            className={cn(
-              "ctx-border ctx-surface shadow-none px-6 pb-6 text-center",
-              authLogoCardPaddingTop,
-            )}
+        <AuthLogoCard className="text-center">
+          <h2 className="type-heading text-teal-400">
+            Email verification sent
+          </h2>
+          <p className="mt-pair type-body text-muted-foreground">
+            Check your email inbox and click the verification link to continue.
+            It works for one hour; if it has expired or never arrived, sign in
+            and we will send a new one.
+          </p>
+          <a
+            // Same redirectTo as the sign-up, so a new link returns there too.
+            href={`/.auth/sign-in${window.location.search}`}
+            className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
           >
-            <h2 className="type-heading text-teal-400">
-              Email verification sent
-            </h2>
-            <p className="mt-pair type-body text-muted-foreground">
-              Check your email inbox and click the verification link to
-              continue. It works for one hour; if it has expired or never
-              arrived, sign in and we will send a new one.
-            </p>
-            <a
-              // Same redirectTo as the sign-up, so a new link returns there too.
-              href={`/.auth/sign-in${window.location.search}`}
-              className="mt-related inline-block type-body text-teal-400 hover:text-teal-300 hover:underline"
-            >
-              Back to sign in
-            </a>
-          </div>
-        </div>
+            Back to sign in
+          </a>
+        </AuthLogoCard>
       </div>
     </main>
   )
@@ -481,20 +476,12 @@ function AuthViewRoute() {
     return (
       <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
         <div className="mx-auto max-w-md px-6 py-16">
-          <div className="relative mx-auto max-w-sm">
-            <AuthLogoBadge />
-            <div
-              className={cn(
-                "ctx-border ctx-surface shadow-none px-6 pb-6",
-                authLogoCardPaddingTop,
-              )}
-            >
-              <h2 className="mb-related type-heading text-zinc-100">
-                Accept invitation
-              </h2>
-              <InviteAcceptSignUp />
-            </div>
-          </div>
+          <AuthLogoCard>
+            <h2 className="mb-related type-heading text-zinc-100">
+              Accept invitation
+            </h2>
+            <InviteAcceptSignUp />
+          </AuthLogoCard>
         </div>
       </main>
     )
@@ -503,24 +490,16 @@ function AuthViewRoute() {
     return (
       <main className="hero-gradient min-h-screen bg-zinc-950 text-foreground">
         <div className="mx-auto max-w-md px-6 py-16">
-          <div className="relative mx-auto max-w-sm">
-            <AuthLogoBadge />
-            <div
-              className={cn(
-                "ctx-border ctx-surface shadow-none px-6 pb-6",
-                authLogoCardPaddingTop,
-              )}
-            >
-              <h2 className="mb-related type-heading text-zinc-100">
-                Join organization
-              </h2>
-              <InviteAcceptSignUp
-                invitationId={inviteFromRedirect.invitationId}
-                invitationEmail={inviteFromRedirect.inviteEmail}
-                redirectTo="/onboarding"
-              />
-            </div>
-          </div>
+          <AuthLogoCard>
+            <h2 className="mb-related type-heading text-zinc-100">
+              Join organization
+            </h2>
+            <InviteAcceptSignUp
+              invitationId={inviteFromRedirect.invitationId}
+              invitationEmail={inviteFromRedirect.inviteEmail}
+              redirectTo="/onboarding"
+            />
+          </AuthLogoCard>
         </div>
       </main>
     )

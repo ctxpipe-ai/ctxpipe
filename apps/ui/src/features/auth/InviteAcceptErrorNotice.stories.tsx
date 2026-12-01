@@ -22,7 +22,7 @@ const meta = preview.meta({
   decorators: [
     (Story) => (
       <div className="ctx-border ctx-surface w-[22rem] p-6">
-        <h2 className="mb-related trim-cap text-lg font-medium text-zinc-100">
+        <h2 className="mb-related type-heading text-zinc-100">
           Accept invitation
         </h2>
         <Story />
