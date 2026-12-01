@@ -73,3 +73,64 @@ it("does not search a src that is a symlink or a file", async () => {
   await writeFile(join(checkout, "src"), "")
   expect(await searchPath()).toBe(`search-path = ["${checkout}"]`)
 })
+
+async function writeFiles(files: Record<string, string>) {
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(join(checkout, path, ".."), { recursive: true })
+    await writeFile(join(checkout, path), content)
+  }
+}
+
+/** The search path, with each entry relative to the checkout. */
+async function relativeSearchPath(): Promise<string[]> {
+  const line = (await searchPath()) ?? ""
+  return (JSON.parse(line.slice("search-path = ".length)) as string[]).map(
+    (path) => (path === checkout ? "." : path.slice(checkout.length + 1)),
+  )
+}
+
+it("searches each project folder and its src, deepest first, then the checkout", async () => {
+  await writeFiles({
+    // A repository with several packages, each in its own folder.
+    "pkgs/alpha/setup.py": "",
+    "pkgs/alpha/alpha/__init__.py": "",
+    "beta/pyproject.toml": "",
+    "beta/src/beta/__init__.py": "",
+    "gamma/setup.cfg": "",
+    "src/top/__init__.py": "",
+  })
+  expect(await relativeSearchPath()).toEqual([
+    "beta/src",
+    "pkgs/alpha",
+    "beta",
+    "gamma",
+    "src",
+    ".",
+  ])
+})
+
+it("does not search a project folder that is a package", async () => {
+  await writeFiles({
+    "pkg/setup.py": "",
+    "pkg/__init__.py": "",
+    "stubs/pyproject.toml": "",
+    "stubs/__init__.pyi": "",
+  })
+  expect(await relativeSearchPath()).toEqual(["."])
+})
+
+it("does not search a symlinked folder, an excluded folder, or below 4 levels", async () => {
+  await mkdir(join(directory, "outside"))
+  await writeFile(join(directory, "outside", "setup.py"), "")
+  await writeFiles({
+    "node_modules/x/setup.py": "",
+    "venv/setup.py": "",
+    "__pycache__/setup.py": "",
+    ".hidden/setup.py": "",
+    "a/b/c/d/setup.py": "",
+    "a/b/c/d/e/setup.py": "",
+  })
+  await symlink(join(directory, "outside"), join(checkout, "linked"))
+  await symlink(join(checkout, "a/b/c/d"), join(checkout, "alias"))
+  expect(await relativeSearchPath()).toEqual(["a/b/c/d", "."])
+})

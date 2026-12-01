@@ -142,3 +142,24 @@ it(
     expect(occurrences.filter((symbol) => symbol.includes("`src."))).toEqual([])
   },
 )
+
+it(
+  "gives a module of a repository with several packages one name",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols, occurrences } = await indexFixture(
+      "scip-python-multi",
+      "python",
+    )
+    expect(paths).toEqual(
+      expect.arrayContaining(["bots/bots/lib.py", "api/api/client.py"]),
+    )
+    // The definition in bots/ and the import from api/ have one symbol.
+    const helper = "scip-python python . . `bots.lib`/helper()."
+    expect(symbols).toContain(helper)
+    expect(occurrences.filter((symbol) => symbol === helper).length).toBe(3)
+    expect(
+      occurrences.filter((symbol) => symbol.includes("`bots.bots.")),
+    ).toEqual([])
+  },
+)

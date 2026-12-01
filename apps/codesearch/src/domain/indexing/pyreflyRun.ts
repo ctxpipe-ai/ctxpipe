@@ -5,8 +5,8 @@
  * the same way. This module uses only Node APIs, so that the harness can
  * run it on a host.
  */
-import { lstat, realpath, writeFile } from "node:fs/promises"
-import { join } from "node:path"
+import { lstat, readdir, realpath, writeFile } from "node:fs/promises"
+import { join, relative, sep } from "node:path"
 
 /**
  * The Python version of the analysis. It sets the version in the standard
@@ -32,9 +32,9 @@ function escapeGlob(path: string): string {
  *   checkout cannot name an interpreter, a discovery command, a build-system
  *   command or a script command.
  * - `--skip-interpreter-query` with `--python-version`: no interpreter runs.
- * - The search path is the checkout only, with no site-packages path and no
- *   search path heuristics, so no import resolves to a file outside the
- *   checkout.
+ * - The search path is the import roots in the checkout (`importRoots`) and
+ *   the checkout, with no site-packages path and no search path heuristics,
+ *   so no import resolves to a file outside the checkout.
  * - The preset `off` silences all type errors, so exit 0 means success.
  */
 export async function preparePyreflyRun(input: {
@@ -48,17 +48,6 @@ export async function preparePyreflyRun(input: {
   // pyrefly matches the includes against real paths.
   const checkout = await realpath(input.checkoutPath)
   const root = escapeGlob(checkout)
-  // pyright's rule for a `src/` layout: `<checkout>/src` comes first, so
-  // that a module under it has one name, its import name (`pkg.mod`). With
-  // the checkout first, the definitions get `src.pkg.mod` and the
-  // references `pkg.mod`. A `src` with an `__init__.py` (or `.pyi`) is a
-  // package that the code imports as `src.x`, so it is not a root then. A
-  // symlink does not count, so the search path stays inside the checkout.
-  const srcPath = join(checkout, "src")
-  const srcRoot =
-    (await isDirectory(srcPath)) &&
-    !(await exists(join(srcPath, "__init__.py"))) &&
-    !(await exists(join(srcPath, "__init__.pyi")))
   // The excludes that pyrefly applies by default: its required excludes,
   // and each hidden file or directory. pyrefly anchors the hidden-directory
   // filter at the folder of the config, which is outside the checkout. Then
@@ -76,7 +65,7 @@ export async function preparePyreflyRun(input: {
     "project-includes": [root],
     "project-excludes": excludes.map((glob) => `${root}/${glob}`),
     "disable-project-excludes-heuristics": true,
-    "search-path": srcRoot ? [srcPath, checkout] : [checkout],
+    "search-path": [...(await importRoots(checkout)), checkout],
     "site-package-path": [],
     "disable-search-path-heuristics": true,
     preset: "off",
@@ -100,6 +89,61 @@ export async function preparePyreflyRun(input: {
     "--progress-bar",
     "no",
   ]
+}
+
+/**
+ * The import roots that pyright finds in the checkout, deepest first (then
+ * by path), without the checkout itself:
+ *
+ * - a project folder: a folder with `setup.py`, `setup.cfg` or
+ *   `pyproject.toml` that is not a package (no `__init__.py` or
+ *   `__init__.pyi`). A repository with several packages, each in its own
+ *   folder, imports them by their names (`zulip_bots.lib`);
+ * - the `src` folder of a project folder or of the checkout, when it is not
+ *   a package.
+ *
+ * A root comes before the folders above it, so that a module has one name,
+ * its import name (`pkg.mod`). With the checkout first, the definitions get
+ * `src.pkg.mod` and the references `pkg.mod`. The walk skips the excluded
+ * folders of the run config and does not follow symlinks, so each root is
+ * inside the checkout. It reads at most 4 levels below the checkout, so that
+ * a large repository stays cheap; project folders are near the top.
+ */
+async function importRoots(checkout: string): Promise<string[]> {
+  const isPackage = async (dir: string) =>
+    (await exists(join(dir, "__init__.py"))) ||
+    (await exists(join(dir, "__init__.pyi")))
+  const srcRoot = async (dir: string) => {
+    const src = join(dir, "src")
+    return (await isDirectory(src)) && !(await isPackage(src)) ? [src] : []
+  }
+  const roots = new Set(await srcRoot(checkout))
+  const pending: Array<[string, number]> = [[checkout, 0]]
+  for (let next = pending.pop(); next !== undefined; next = pending.pop()) {
+    const [dir, depth] = next
+    if (depth === 4) continue
+    const entries = await readdir(dir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      // A Dirent of a symlink is not a directory.
+      if (!entry.isDirectory()) continue
+      if (/^(\.|node_modules$|__pycache__$|venv$)/.test(entry.name)) continue
+      const path = join(dir, entry.name)
+      pending.push([path, depth + 1])
+      const metadata = await Promise.all(
+        ["setup.py", "setup.cfg", "pyproject.toml"].map((name) =>
+          exists(join(path, name)),
+        ),
+      )
+      if (metadata.some(Boolean) && !(await isPackage(path))) {
+        roots.add(path)
+        for (const src of await srcRoot(path)) roots.add(src)
+      }
+    }
+  }
+  const depth = (path: string) => relative(checkout, path).split(sep).length
+  return [...roots].sort(
+    (a, b) => depth(b) - depth(a) || (a < b ? -1 : a > b ? 1 : 0),
+  )
 }
 
 /** True for a directory; false for a symlink, another file, or nothing. */
