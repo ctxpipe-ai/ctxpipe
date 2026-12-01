@@ -1,5 +1,5 @@
 import { HttpResponse, http } from "msw"
-import { expect, within } from "storybook/test"
+import { expect, waitFor, within } from "storybook/test"
 
 import { responseGate } from "@/components/ui/skeletonMatchStory"
 
@@ -87,7 +87,7 @@ export const SkeletonRowMatchesLoadedRow = meta.story({
     expect(skeleton.actions).toHaveLength(2)
 
     await gate.release()
-    const loadedRow = (await within(canvasElement).findAllByRole("listitem"))[0]
+    await within(canvasElement).findAllByRole("listitem")
     await document.fonts.ready
     const loaded = {
       row: rect(loadedRow),
