@@ -166,13 +166,28 @@ it(
 )
 
 it(
-  // The fixture's toolchain and Cargo config files name a toolchain and
-  // programs that the run must not use.
+  // The fixture's toolchain file and the Cargo config file of `prepare` name
+  // a toolchain and programs that the run must not use.
   "indexes each Cargo workspace root with the toolchain of the image and runs no repository program",
   { timeout: 120_000 },
   async () => {
     const { result, checkoutFiles, paths, symbols, references } =
-      await indexFixture("scip-rust", "rust")
+      await indexFixture("scip-rust", "rust", async (checkoutPath) => {
+        // The test writes the Cargo config file: the repository tracks no
+        // `.cargo/config.toml` (scripts/ci/check-cargo-lock-age.mjs).
+        await mkdir(join(checkoutPath, ".cargo"))
+        await writeFile(
+          join(checkoutPath, ".cargo/config.toml"),
+          [
+            "# The indexer must not use these programs: each one leaves a marker file.",
+            "[build]",
+            'rustc = "trap/ran.sh"',
+            'rustc-wrapper = "trap/ran.sh"',
+            'rustc-workspace-wrapper = "trap/ran.sh"',
+            "",
+          ].join("\n"),
+        )
+      })
     expect(result).toEqual({})
     expect(paths).toEqual(
       expect.arrayContaining([
