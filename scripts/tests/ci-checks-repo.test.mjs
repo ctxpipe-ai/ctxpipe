@@ -1956,3 +1956,84 @@ test("a planned job traces its checks when TRACE names a folder", () => {
     rmSync(directory, { recursive: true, force: true })
   }
 })
+
+// The order in which the runner starts and ends the commands of the checks,
+// with stand-ins of `pnpm` and `docker` first on PATH. Each stand-in writes
+// "start <command>" to one log, waits, and writes "end <command>", so the
+// order of the lines shows which commands ran at the same time.
+function commandOrder(ids, env) {
+  const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
+  try {
+    const bin = join(directory, "bin")
+    mkdirSync(bin)
+    const log = join(directory, "order.log")
+    for (const name of ["pnpm", "docker"])
+      writeFileSync(
+        join(bin, name),
+        `#!/bin/sh
+[ "$1" = info ] && exit 0
+echo "start ${name} $1" >> "${log}"
+sleep 1
+echo "end ${name} $1" >> "${log}"
+`,
+        { mode: 0o755 },
+      )
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts/checks/run.mjs"), "--logs", join(directory, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${ids.join("\n")}\n`,
+        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      },
+    )
+    assert.equal(result.status, 0, result.stdout + result.stderr)
+    return readFileSync(log, "utf8").trim().split("\n")
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+const orderIds = [
+  "build:package-cli:packages/cli/package.json",
+  "build:image-backend:apps/backend/Dockerfile",
+  "lint:oxlint:.oxlintrc.json",
+  "lint:format:.oxfmtrc.json",
+]
+
+test("with a host cap of workers, the runner runs a package build first and alone, then the other checks of all families at the same time", () => {
+  // factory check sets VITEST_MAX_WORKERS to the CPUs of a host slot. A
+  // package build writes its output into the checkout, so no other check
+  // runs beside it. The image build and the lint checks only read the
+  // checkout.
+  const order = commandOrder(orderIds, {
+    ...process.env,
+    VITEST_MAX_WORKERS: "4",
+  })
+  assert.deepEqual(order.slice(0, 2), [
+    "start pnpm --filter",
+    "end pnpm --filter",
+  ])
+  assert.deepEqual(
+    order
+      .slice(2, 5)
+      .map((line) => line.split(" ")[0])
+      .sort(),
+    ["start", "start", "start"],
+    order.join("\n"),
+  )
+  assert.equal(order.length, 8)
+})
+
+test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
+  const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
+  const order = commandOrder(orderIds, env)
+  assert.equal(order.length, 8)
+  for (let index = 0; index < order.length; index += 2)
+    assert.equal(
+      order[index + 1],
+      order[index].replace("start", "end"),
+      order.join("\n"),
+    )
+})

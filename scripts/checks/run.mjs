@@ -5,6 +5,7 @@ import { hostPins } from "../ci/vitest-launch.mjs"
 import { listChecks, runners } from "./families.mjs"
 import { setLogDirectory } from "./log.mjs"
 import { prepare } from "./prerequisites.mjs"
+import { hostWorkers, writesCheckout } from "./projects.mjs"
 import { writeTrace } from "./trace.mjs"
 
 // Runs the given check ids and writes one result record per id
@@ -22,6 +23,11 @@ import { writeTrace } from "./trace.mjs"
 // a result; a portable check (manifest.v1.schema.json) depends on it.
 // It first makes or verifies the prerequisites of the checks
 // (prerequisites.mjs). A check whose prerequisite fails does not run.
+// With a host cap of workers (VITEST_MAX_WORKERS, which factory check sets),
+// it first runs the checks that write the checkout (`writesCheckout`), and then
+// the other families at the same time: an image build, a policy test and a
+// Vitest lane wait on different resources. Without it, as in CI, it runs one
+// family after another.
 // This is the subset path. It does not compare the executed files with the
 // full CI inventory or the failure baseline; test-suite.mjs still does that.
 Object.assign(process.env, hostPins)
@@ -79,6 +85,7 @@ try {
   const missing = await prepare(
     selected.flatMap((check) => check.prerequisites ?? []),
   )
+  // The checks that write the checkout make their own groups, which run first.
   const groups = new Map()
   for (const check of selected) {
     const need = (check.prerequisites ?? []).find((name) => missing.has(name))
@@ -88,28 +95,36 @@ try {
         `Prerequisite ${need} failed: ${missing.get(need)}`,
         "prerequisite",
       )
-    else groups.set(check.family, [...(groups.get(check.family) ?? []), check])
+    else {
+      const key = `${writesCheckout(check) ? "first" : "then"} ${check.family}`
+      groups.set(key, [...(groups.get(key) ?? []), check])
+    }
   }
-  const traced = []
-  // The time of each check that ran but has no trace record.
-  const durations = {}
-  let traceFailed = false
-  for (const [family, checks] of groups) {
-    let result
+  const results = []
+  const runGroup = async ([key, checks]) => {
+    const family = key.split(" ")[1]
     try {
-      result = await runners[family](checks, trace)
+      const result = await runners[family](checks, trace)
+      for (const record of result.records) emit(record)
+      results.push(result)
     } catch (error) {
       for (const { id } of checks)
         unrun(id, `The ${family} run failed: ${error.message}`, "runner")
-      continue
     }
-    for (const record of result.records) emit(record)
-    traced.push(...(result.traced ?? []))
-    if (result.traceFailed) traceFailed = true
-    const tracedIds = new Set(traced.map(({ id }) => id))
-    for (const { id, status, durationMs } of result.records)
-      if (status !== "error" && !tracedIds.has(id)) durations[id] = durationMs
   }
+  const part = (name) => [...groups].filter(([key]) => key.startsWith(name))
+  for (const group of part("first ")) await runGroup(group)
+  if (hostWorkers() > 1) await Promise.all(part("then ").map(runGroup))
+  else for (const group of part("then ")) await runGroup(group)
+  const traced = results.flatMap((result) => result.traced ?? [])
+  const traceFailed = results.some((result) => result.traceFailed)
+  // The time of each check that ran but has no trace record.
+  const tracedIds = new Set(traced.map(({ id }) => id))
+  const durations = {}
+  for (const { id, status, durationMs } of results.flatMap(
+    (result) => result.records,
+  ))
+    if (status !== "error" && !tracedIds.has(id)) durations[id] = durationMs
   // A partial trace would hide the cases of the failed lane, so write none.
   if (trace && !traceFailed)
     try {

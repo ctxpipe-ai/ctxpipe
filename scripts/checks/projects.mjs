@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url"
 import { parse as parseYaml } from "yaml"
 
 import { manifests } from "../ci/check-pins.mjs"
-import { logFile, logged } from "./log.mjs"
+import { logFile, loggedAsync } from "./log.mjs"
 import { uiBundledImports } from "./ui-bundled-imports.mjs"
 
 // The project-level checks: typecheck (one for each project of
@@ -671,11 +671,24 @@ export const projectCommands = () =>
     ]),
   )
 
+// The number of checks that a runner may run at the same time: the CPUs of
+// one host slot (VITEST_MAX_WORKERS, which factory check sets), else 1, as in
+// CI.
+export const hostWorkers = () =>
+  Math.max(Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10) || 1, 1)
+
+// A package build and the release test write into the checkout (the output of
+// the package, the stamped image tag), and other checks read these files. So
+// the runner runs them first, one at a time, before the other checks start.
+export const writesCheckout = ({ family, lane }) =>
+  family === "build" && !lane.startsWith("image-")
+
 // Runs each check's commands in order, in the repo root or in its `cwd`, with
 // the environment of the runner or only the names of its `environment`; the
 // check fails at the first command that fails, or at its limit (30 minutes,
-// or its `timeoutMinutes`).
-export function runProjects(checks) {
+// or its `timeoutMinutes`). It runs `hostWorkers()` checks at the same time,
+// and a check that writes the checkout alone (`writesCheckout`).
+export async function runProjects(checks) {
   const commands = projectCommands()
   const definitionOf = new Map(
     definitions().map((check) => [
@@ -683,13 +696,13 @@ export function runProjects(checks) {
       check,
     ]),
   )
-  const records = checks.map(({ id, family, lane }) => {
+  const runOne = async ({ id, family, lane }) => {
     const log = logFile(`${family}-${lane}`)
     const started = performance.now()
     let failure
     const { cwd = "", environment, timeoutMinutes = 30 } = definitionOf.get(id)
     for (const [command, ...args] of commands.get(id)) {
-      const run = logged(log.path, command, args, {
+      const run = await loggedAsync(log.path, command, args, {
         cwd: join(root, cwd),
         ...(environment && {
           env: Object.fromEntries(
@@ -721,6 +734,17 @@ export function runProjects(checks) {
       ],
       log: log.relative,
     }
-  })
+  }
+  const records = []
+  for (const check of checks.filter(writesCheckout))
+    records.push(await runOne(check))
+  const others = checks.filter((check) => !writesCheckout(check))
+  let next = 0
+  const worker = async () => {
+    while (next < others.length) records.push(await runOne(others[next++]))
+  }
+  await Promise.all(
+    Array.from({ length: Math.min(hostWorkers(), others.length) }, worker),
+  )
   return { records }
 }
