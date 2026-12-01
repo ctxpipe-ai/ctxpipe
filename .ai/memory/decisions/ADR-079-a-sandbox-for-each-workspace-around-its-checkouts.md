@@ -6,7 +6,7 @@ Ticket: [CTX-1864](https://linear.app/ctxpipe/issue/CTX-1864). Epic: [CTX-1858](
 
 On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around its checkouts. This ADR selects how to build it. No build starts before the CTO accepts it.
 
-On 2026-12-01, the CTO decided two more points:
+On 2026-12-01, the CTO decided these points:
 
 - **No stopgap.** All SCIP languages stay on, and nothing is turned off. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
