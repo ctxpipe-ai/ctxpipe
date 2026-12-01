@@ -29,7 +29,7 @@ use scip::types::{
 };
 
 use crate::packages::Packages;
-use crate::symbol::{self, Suffix};
+use crate::symbol::{self, Suffix, SymbolMap};
 use crate::tsrs::{
     self, Checker, Kind, Node, NodeApi, NodeFlags, P, SourceFile, SourceFileApi, Symbol, SymbolApi,
     SymbolFlags, TypeApi, text_of_node,
@@ -103,9 +103,13 @@ pub struct ProjectState<'r> {
     /// so that the text does not depend on the machine.
     cwd: String,
     /// The global symbols of declaration nodes, in all files.
-    global_symbols: HashMap<P<Node>, String>,
-    /// The `@deprecated` message of each referenced symbol, or `None`.
-    deprecations: HashMap<P<Symbol>, Option<String>>,
+    global_symbols: SymbolMap<P<Node>>,
+    /// The referenced symbols whose `@deprecated` message the checker gave.
+    /// Few symbols have a message, so only these have an entry in
+    /// `deprecations` (vscode `src`: 188 of 1.6 million).
+    checked_deprecations: HashSet<P<Symbol>>,
+    /// The `@deprecated` message of each referenced symbol that has one.
+    deprecations: HashMap<P<Symbol>, String>,
     /// The global symbols of the JavaScript prototype members that only the
     /// syntax declares (`visit_undeclared_prototype_member`).
     prototype_members: HashSet<String>,
@@ -121,7 +125,8 @@ impl<'r> ProjectState<'r> {
         ProjectState {
             packages,
             cwd,
-            global_symbols: HashMap::new(),
+            global_symbols: SymbolMap::default(),
+            checked_deprecations: HashSet::new(),
             deprecations: HashMap::new(),
             prototype_members: HashSet::new(),
             external,
@@ -546,20 +551,19 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
     /// `diagnosticsFor` of scip-typescript: a reference to a symbol with a
     /// `@deprecated` tag gets a diagnostic.
     fn diagnostics_for(&mut self, symbol: P<Symbol>) -> Vec<Diagnostic> {
-        let message = match self.state.deprecations.get(&symbol) {
-            Some(message) => message.clone(),
-            None => {
-                let message = self.checker.deprecated_message(symbol);
-                self.state.deprecations.insert(symbol, message.clone());
-                message
-            }
-        };
-        message
+        if self.state.checked_deprecations.insert(symbol)
+            && let Some(message) = self.checker.deprecated_message(symbol)
+        {
+            self.state.deprecations.insert(symbol, message);
+        }
+        self.state
+            .deprecations
+            .get(&symbol)
             .map(|message| {
                 vec![Diagnostic {
                     severity: EnumOrUnknown::new(Severity::Information),
                     code: "DEPRECATED".to_owned(),
-                    message,
+                    message: message.clone(),
                     tags: vec![EnumOrUnknown::new(DiagnosticTag::Deprecated)],
                     ..Diagnostic::default()
                 }]
@@ -832,7 +836,7 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
     /// does not change a cache.
     fn counter_free_symbol(&mut self, node: P<Node>) -> Option<String> {
         if let Some(cached) = self.state.global_symbols.get(&node) {
-            return (!symbol::is_local(cached)).then(|| cached.clone());
+            return (!symbol::is_local(&cached)).then_some(cached);
         }
         if self.local_symbols.contains_key(&node) {
             return None;
@@ -894,9 +898,9 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
                 .state
                 .global_symbols
                 .get(&node)
-                .or_else(|| self.local_symbols.get(&node))
+                .or_else(|| self.local_symbols.get(&node).cloned())
             {
-                return symbol.clone();
+                return symbol;
             }
             ancestor = node.parent_node();
         }
@@ -1032,9 +1036,9 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
             .state
             .global_symbols
             .get(&node)
-            .or_else(|| self.local_symbols.get(&node))
+            .or_else(|| self.local_symbols.get(&node).cloned())
         {
-            return cached.clone();
+            return cached;
         }
         match node.node_kind() {
             Kind::Block => return String::new(),
@@ -1138,7 +1142,7 @@ impl<'a, 'r> FileIndexer<'a, 'r> {
     }
 
     fn cached(&mut self, node: P<Node>, symbol: String) -> String {
-        self.state.global_symbols.insert(node, symbol.clone());
+        self.state.global_symbols.insert(node, &symbol);
         symbol
     }
 
