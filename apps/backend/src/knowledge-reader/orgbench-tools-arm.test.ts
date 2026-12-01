@@ -668,7 +668,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.
       writeFileSync(join(dir, "claude-code.txt"), transcript(calls))
       return JSON.parse(
         python(
-          "import record; from pathlib import Path; print(json.dumps(record.process_facts(Path(sys.argv[2]) / 'claude-code.txt', Path(sys.argv[2]))))",
+          "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[4], Path(sys.argv[2]))))",
           dir,
         ),
       )

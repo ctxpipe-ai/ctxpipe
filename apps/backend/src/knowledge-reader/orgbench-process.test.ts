@@ -154,6 +154,13 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
           result: "MCP error -32602: Input validation error",
           isError: true,
         },
+        // A read that failed does not open the file.
+        {
+          name: "Read",
+          input: { file_path: "/app/org/repos/zulip/web/src/drafts.ts" },
+          result: "File does not exist.",
+          isError: true,
+        },
         // A search in the checkout lists the gold file; it does not open it.
         {
           name: "Bash",
@@ -176,7 +183,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
     )
     const facts = JSON.parse(
       python(
-        "import record; from pathlib import Path; print(json.dumps(record.process_facts(Path(sys.argv[2]) / 'claude-code.txt', Path(sys.argv[2]))))",
+        "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[4], Path(sys.argv[2]))))",
         dir,
       ),
     )
@@ -189,7 +196,9 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
       ],
       goldOpened: [issue, chat, "github/pulls/zulip/zulip/77--1.md"],
       goldCount: 4,
-      // Two ctxpipe hits and one GitHub result; the issue and the pull request opened.
+      // Two ctxpipe hits and one GitHub result; the issue and the pull
+      // request opened after their search.
+      searches: 2,
       hitRefs: 3,
       hitRefsOpened: 2,
       linkedOpened: 1,

@@ -60,7 +60,7 @@ def failure_class(run, arm):
         return "tool not used"
     if arm.get("sourceTools") and not source_calls(run):
         return "tool not used"
-    if run.get("goldOpened", run.get("goldSeen")) or arm["goldContext"]:
+    if run["goldOpened"] or arm["goldContext"]:
         return "reasoning with gold opened"
     if run["argErrors"]:
         return "bad args"
@@ -274,7 +274,8 @@ def with_facts(run, tasks_dir):
     """The run with its process facts; a record of an earlier recorder reads them from its transcript and its task."""
     if "goldOpened" in run:
         return run
-    return {**run, **process_facts(Path(run.get("trialDir", "")) / "agent" / "claude-code.txt", Path(tasks_dir) / run["task"])}
+    calls = transcript(Path(run.get("trialDir", "")) / "agent" / "claude-code.txt")[4]
+    return {**run, **process_facts(calls, Path(tasks_dir) / run["task"])}
 
 
 def share(part, whole):
@@ -303,15 +304,15 @@ PROCESS_METRICS = {
 }
 
 
-def process_metrics(by_arm, tasks_dir):
-    """The process metrics of each arm, and the delta of each arm against the kept build, paired by task.
+def process_metrics(by_arm):
+    """The process metrics of each arm, and, when the kept build ran, the delta of each other arm against it, paired by task.
 
     A delta is the mean over the paired tasks of (mean of the arm's trials -
     mean of the kept trials), with a 95% bootstrap interval over the tasks. A
     run with no value (a task with no gold source, a run with no transcript)
     is left out.
     """
-    values = {arm: [(r["task"], {m: f(with_facts(r, tasks_dir)) for m, f in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
+    values = {arm: [(r["task"], {m: f(r) for m, f in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
 
     def per_task(arm, metric):
         tasks = collections.defaultdict(list)
@@ -323,7 +324,7 @@ def process_metrics(by_arm, tasks_dir):
     # The kept build first: the row that each delta compares with.
     arms = {arm: {m: mean(v[m] for _, v in values[arm]) for m in PROCESS_METRICS} for arm in sorted(by_arm, key=lambda a: (a != KEPT, a))}
     paired = {}
-    for arm in sorted(a for a in by_arm if a != KEPT):
+    for arm in sorted(a for a in by_arm if a != KEPT and KEPT in by_arm):
         paired[arm] = {}
         for metric in PROCESS_METRICS:
             other, kept = per_task(arm, metric), per_task(KEPT, metric)
@@ -395,7 +396,8 @@ def analyze(folder, pass_at, l0_wins=()):
         latest[run_key(r)] = r
     invalid = [r for r in latest.values() if not r["valid"]]
     infra = [r for r in latest.values() if r["valid"] and r["errorClass"] == "infra"]
-    counted = [r for r in latest.values() if r["valid"] and r["errorClass"] != "infra"]
+    # Each counted run with its process facts (a record of an earlier recorder reads them from its transcript).
+    counted = [with_facts(r, invocation["tasksDir"]) for r in latest.values() if r["valid"] and r["errorClass"] != "infra"]
     tasks_meta = {t: task_metadata(invocation["tasksDir"], t) for t in {r["task"] for r in records}}
     report = {
         "twin": invocation["twin"],
@@ -428,14 +430,13 @@ def analyze(folder, pass_at, l0_wins=()):
             "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
-                | {"goldOpened": with_facts(r, invocation["tasksDir"])["goldOpened"]}
+                | {"goldOpened": r["goldOpened"]}
                 | {"usd": round(run_cost(r), 4), "workspaceShas": workspace_shas(r)}
                 | {"failure": failure_class(r, arm_config(config, r["arm"])) if r["score"] < pass_at else None}
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
             ],
         }
-        if KEPT in by_arm:
-            entry["processMetrics"] = process_metrics(by_arm, invocation["tasksDir"])
+        entry["processMetrics"] = process_metrics(by_arm)
         candidates = [name for name in invocation.get("builds") or {} if name != build_of(KEPT)]
         if KEPT in by_arm and (candidates or len([a for a in by_arm if a.startswith("ctx:")]) > 1):
             entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))

@@ -325,7 +325,7 @@ The score of one run has much noise. One full dev run (30 tasks, 2 trials) has a
 - **A bug fix** (a small change to one mechanism): judge it by the process metrics of the report, not by the score. Ship it as a bug fix when its process metrics improve and its score shows no large loss.
 - **A big bet** (a change that can move the score by much more than 0.06): run a score run of the full dev split with 4 or more trials (`run.py --tier dev --trials 4 --kept REF --candidate REF`), and read the keep rule (see [The keep rule](#the-keep-rule)).
 
-**The process metrics.** For each run with the kept build (`ctx:kept`), `report.md` has a table below the score table, and `report.json` has `processMetrics` in each group. For each arm, it gives the mean of a run, and the delta of the arm against `ctx:kept`, paired by task, with a 95% bootstrap interval over the tasks:
+**The process metrics.** `report.md` has a table below the score table, and `report.json` has `processMetrics` in each group. For each arm, it gives the mean of a run; with the kept build (`ctx:kept`), also the delta of each arm against `ctx:kept`, paired by task, with a 95% bootstrap interval over the tasks:
 
 | Metric | What it is | Better |
 | --- | --- | --- |
