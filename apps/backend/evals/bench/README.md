@@ -18,7 +18,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
 | `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
-| `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T: all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
+| `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T (with the Jira scope, see [The freeze rules](#the-freeze-rules)): all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
 | `analyze.py` | The analyzer: `runs.jsonl` to `report.json` and `report.md`, with the keep rule of each candidate of a generation. |
@@ -30,6 +30,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
 | `mine_zulip.py` | The miner of the candidate tasks of the Zulip twin. |
+| `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. |
 | `taskset.ts` | The steps from the candidates to the task folders: draft, label, probe, build, and the judge of the claims rubric. |
 | `grade.py` | The verifier of a twin task. The build copies it into each task. |
 
@@ -173,7 +174,7 @@ The CTO (2026-12-01): "the ideal baseline we would want to compare would be repo
 
 ## The vendor-JSON store
 
-The twins after Zulip (Apache Flink, GitLab; [ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-02) keep one store for each org. The store holds what the vendor APIs return, frozen at T. Only two kinds of readers read it: the mocks of the arm `tools`, and the converters into the ctxpipe mirror shapes. The raw pulls stay beside it, and only the freeze step and the task miner read them. Thus a leak after T can come only from the freeze step, and `store_check.py` checks its output.
+This is version 2 of the store spec (2026-12-02). The twins after Zulip (Apache Flink, GitLab; [ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-02) keep one store for each org. The store holds what the vendor APIs return, frozen at T. Only two kinds of readers read it: the mocks of the arm `tools`, and the converters into the ctxpipe mirror shapes. The raw pulls stay beside it, and only the freeze step and the task miner read them. Thus a leak after T can come only from the freeze step, and `store_check.py` checks its output.
 
 ### The layout
 
@@ -182,7 +183,7 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | Path | What it holds |
 | --- | --- |
 | `raw/` | The pulls from the origin system, in its own shape, as they are now. Only the freeze step and the miner read it. |
-| `store/manifest.json` | `org`, `about`, `snapshotT`, `sites` (the web bases of `github`, `jira`, `confluence` and `mail` that the bodies use), `jira.projects`, `jira.epicLinkField`, `jira.epicNameField`, `confluence.spaces`, `mail.lists` and `counts`. |
+| `store/manifest.json` | `org`, `about`, `snapshotT`, `sites` (the web bases of `github`, `jira`, `confluence` and `mail` that the bodies use), `jira.projects`, `confluence.spaces`, `mail.lists` and `counts`. |
 | `store/repos.json` | `[{fullName, url, commit, defaultBranch}]`: the last commit at or before T. |
 | `store/github/<owner>/<repo>/<number>.json` | One issue or pull request: `{issue, pull, comments, reviews, review_comments, files, ctxpipe: {closedBy}}`, as GitHub REST returns each part. `pull` is null for an issue. |
 | `store/jira/fields.json`, `store/jira/projects/<KEY>.json` | `GET /rest/api/2/field` and `GET /rest/api/2/project/<KEY>`. |
@@ -199,7 +200,7 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | GitHub `issue` | `id`, `number`, `title`, `body`, `state`, `state_reason`, `user {login, type}`, `labels [{name}]`, `assignees [{login}]`, `created_at`, `updated_at`, `closed_at`, `html_url`, and `pull_request {html_url}` on a pull request |
 | GitHub `pull` | `id`, `number`, `state`, `merged`, `merged_at`, `draft`, `base {ref, sha}`, `head {ref, sha}`, `requested_reviewers`, `html_url` |
 | GitHub comment, review, review comment, file | `id`, `user`, `body`, `created_at`; review `state`, `submitted_at`; review comment `pull_request_review_id`, `in_reply_to_id`, `path`, `line`, `original_line`; file `filename`, `status`, `previous_filename`, `additions`, `deletions` |
-| Jira `fields` | `summary`, `description` (wiki markup), `issuetype`, `status {name, statusCategory}`, `resolution`, `priority`, `project`, `components`, `fixVersions`, `versions`, `labels`, `reporter`, `assignee`, `created`, `updated`, `resolutiondate`, `parent` (a sub-task), `subtasks`, `issuelinks`, `comment {comments}`, and the epic link field when `manifest.jira.epicLinkField` is set |
+| Jira `fields` | `summary`, `description` (wiki markup), `issuetype`, `status {name, statusCategory}`, `resolution`, `priority`, `project`, `components`, `fixVersions`, `versions`, `labels`, `reporter`, `assignee`, `created`, `updated`, `resolutiondate`, `parent` (a sub-task), `subtasks`, `issuelinks`, `comment {comments}`, and the fields `Epic Link` and `Epic Name` (a reader finds their ids by name in `jira/fields.json`) |
 | Confluence page | `id` (digits), `type`, `status`, `title` (unique in its space), `space {key, name}`, `version {number, when, by}`, `history {createdDate, createdBy}`, `ancestors [{id, title}]`, `body.storage.value`, `_links.webui` |
 | Pony Mail message | `id`, `message-id`, `in-reply-to`, `references`, `subject`, `from`, `epoch`, `body` |
 
@@ -216,6 +217,7 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 - When GraphQL cut a list of an item (comments, reviews, review comments or files), the pull takes the full list from GitHub REST.
 - The Jira `changelog` keeps only the entries at or before T. A remote link stays only when it names an item of the store.
 - A translated org (GitLab) rewrites each cross-reference to the form of the target system, with the bases of `manifest.sites`.
+- **The Jira scope of the Flink twin** (ADR-075): the freeze keeps each issue updated at or after 2025-03-15 at T (`--jira-since`), and each older issue that one of those issues or a GitHub item of the store links (an issue link, a sub-task, a parent, an epic link, or the key in the text). The freeze of 2026-12-02: 5,474 and 2,293, so 7,767 of the 40,606 issues. `manifest.jira.scope` holds the counts. A link to an issue outside the scope stays in its record, but the mock and the context repository do not serve that issue. `store_fidelity.py` keeps only the keys of the store in the real Jira results, and `mine_flink.py` takes no gold record outside the scope (it stops when its refs map is not of the store).
 
 ### The converters
 
@@ -224,13 +226,26 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 | Store | Mirror | Path |
 | --- | --- | --- |
 | GitHub | GitHub issue and pull request mirrors, with the `sources` stamp of the repository. Open pull requests are left out, as in the product mirror. | `github/issues/…`, `github/pulls/…` |
-| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task or an epic child gets its `parent`. An outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
+| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task, an epic child (`Epic Link`) or an epic under an epic (the inward side of a `Hierarchy` link) gets its `parent`. Each other outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
 | Confluence | The Confluence mirror. | `confluence/<SPACE>/…` |
 | Mail | The Slack mirror: one channel for each list, one thread for each mail thread. The subject starts the first message, and the quoted text of a reply is left out. | `slack/channels/<name>--<id>/threads/…` |
 
 The converters rewrite each link between sources into the form that the ctxpipe link resolver reads: a Jira browse URL to the Linear issue URL, a Confluence page URL (by id, title or path) to a `pageId` URL, and a list thread URL to the Slack permalink of the thread. A link to an item that is not in the store stays as it is.
 
 The mocks of the arm `tools` read the store directly, so the baseline gets the vendor forms and the open pull requests.
+
+`--refs FILE` also writes the context path of each record, keyed by its store ref: `jira:<KEY>`, `confluence:<pageId>`, `github:<owner>/<repo>#<number>`, and `mail:<list>/<id>` (each message of a thread gives the path of the thread file). The miners of both orgs write the gold as context paths through this map. Thus a gold written as a store ref and a gold written as a path name the same record. An open pull request has no path, because the mirror leaves it out.
+
+### The mappings of a translated org (spec v2)
+
+A translated org (GitLab) writes its records in the shapes above. The readers (the mocks, the converters and `store_check.py`) need no code for each org:
+
+1. **Epics.** An epic is an issue of the type `Epic` in an epic project. A store can have one or more epic projects, and `jira.projects` of the manifest lists each of them: each group has its own epic numbers, so `gitlab-org&25165` becomes `EPIC-25165`, and `gitlab-org/build&17` becomes `EBUILD-17`. A translated org can name the origin of each epic project in an extra field of the manifest (for example `gitlab.epicGroups`). No reader expects one epic project or the key prefix `EPIC`. A child issue holds the key of its epic in the field `Epic Link`, and the epic holds its name in the field `Epic Name`. Each Jira site has its own ids for these fields (Apache Jira: `customfield_12311120` and `customfield_12311121`; the GitLab store: `customfield_10100` and `customfield_10101`). Each reader finds the ids by the field name in `store/jira/fields.json`, so `fields.json` must list both fields. An epic under an epic is an issue link of the type `Hierarchy`, with `inward: "is child of"` and `outward: "is parent of"`: the child holds the parent as `inwardIssue`. The converter gives the child its Linear `parent`, and it makes no relation from a `Hierarchy` link.
+2. **Sub-tasks and scoped labels.** A sub-task has `parent {key}`. A scoped label becomes a Jira field: `group::x` a component, `type::x` the issue type, `priority::x` the priority, `workflow::x` the status. Each label also stays in `labels`.
+3. **Merge request reviews.** An approval is a GitHub review with the state `APPROVED`, and a request for changes one with `CHANGES_REQUESTED`. A diff thread is a `COMMENTED` review with its review comments: each reply has `in_reply_to_id`, the `id` of the first comment of its thread. The GitHub mock serves the thread of each reply (REST `in_reply_to_id`, GraphQL `reviewThreads`).
+4. **A merge request that names an issue.** The issue gets a Jira remote link to the URL of the GitHub pull request, as the GitHub development panel of Jira shows it. The converter writes it as a GitHub reference of the Linear issue (its front matter), as the product Linear mirror does. The knowledge plane makes link edges from the body of a file only. Thus the edge between the two comes from the text of the pull request, which names the issue: the translation rewrites `#123` of an issue to its Jira key, and the converter rewrites the key to the Linear form.
+5. **Nested repository paths** become one name: `gitlab-org/charts/gitlab` becomes `gitlab-org/charts-gitlab`, in `repos.json`, in the store paths and in each rewritten link.
+6. **Extra fields.** A reader ignores a field that it does not know, for example `ctxpipe.source` of a Confluence page and `gitlab` of `repos.json`.
 
 ### The store twin
 
@@ -351,13 +366,20 @@ The CTX arm of a smoke run or of a candidate must read the tools of a checkout, 
 ```sh
 apps/backend/evals/bench/stack.sh up [TWIN] [--reindex]  # once: the stores, the hydrate of TWIN (default zulip-v2, as run.py), the code index, the org key
 apps/backend/evals/bench/stack.sh status [TWIN]           # exit 0 when the stack is up, serves TWIN and has its repositories indexed
-apps/backend/evals/bench/stack.sh backend start CHECKOUT [--name NAME --port PORT]  # the backend of CHECKOUT on the knowledge plane of its projection
+apps/backend/evals/bench/stack.sh backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN]  # the backend of CHECKOUT on the knowledge plane of its projection
 apps/backend/evals/bench/stack.sh plane CHECKOUT          # the knowledge plane of the projection of CHECKOUT
 apps/backend/evals/bench/stack.sh backend stop [--name NAME]
 apps/backend/evals/bench/stack.sh checkout REF            # a checkout of the commit of REF with its packages; prints its folder
 apps/backend/evals/bench/stack.sh down                    # the volumes stay
 ```
 
+- **The twin of another org.** The org of the default twin (Zulip) has the databases `ctxpipe`, the codesearch of the project `ctxpipe-bench`, the state keys of the stack and the keychain item `orgbench-local-api-key`. A twin of another org (Flink) has its own parts, so that it does not touch the default twin. In these names, `<org>` is `ctxOrg` less `orgbench-` (`flink`):
+  - its Postgres and ClickHouse databases `twin_<org>`;
+  - its planes `plane_<org>_<id>` (for example `plane_flink_17_d2645fac7`), made from those databases;
+  - its codesearch: the service `codesearch-twin` of `stack.yaml` in the Compose project `ctxpipe-bench-<org>`, with its own volumes, on the port `codesearchPort` of its twin in `arms.json` (Flink: 7690). It runs the image of the bench codesearch and reads `twin_<org>` through the host port of Postgres;
+  - its state keys, with the suffix `_<ctxOrg>` (for example `hydrated_orgbench-flink`), and its keychain items `orgbench-local-api-key-<ctxOrg>` and `orgbench-local-user-key-<ctxOrg>-1` to `-N` (the personal agent keys).
+
+  `up TWIN` hydrates, indexes and makes the key of each twin in its own parts. `backend start --twin TWIN` reads the planes and the codesearch of that twin, and `run.py` gives its `--twin`. `up` starts a missing store, and it does not recreate a running one (`--no-recreate`): its configuration names files of the checkout that started it, and a restart would stop the runs of other checkouts. A new image pin needs `down`, then `up`. `down` also stops the codesearch of each twin.
 - **The stores** (`stack.yaml`, the Compose project `ctxpipe-bench`): Postgres (`127.0.0.1:5660`), ClickHouse (`127.0.0.1:8660`), a read-only Git server of the mirror of the context repo (`127.0.0.1:9660`), codesearch (`127.0.0.1:7660`), and an OpenTelemetry collector (`127.0.0.1:4360`). Postgres, ClickHouse, codesearch and the collector extend the services of the root `docker-compose.yml`, so that their image pins and builds stay in one file. The project, the ports and the volumes are not those of `pnpm dev:infra`.
 - **The telemetry stays on the host.** The collector writes the spans and logs of the backend and of codesearch to `~/.cache/ctxpipe-bench/stack/otel/` (`traces.jsonl`, `logs.jsonl`: one OTLP JSON message on each line; a file above 200 MB moves to a backup beside it, and four backups stay). The recorder reads the runs of the environment `local-bench` (and `local-bench-NAME`, a named backend) from these files, with the same check as in HyperDX: one `mcp.tool` span for each answered call. No token is necessary, and no span goes to HyperDX.
 - **The hydrate.** `up` hydrates the context repo of the twin at `workspaceSha` of `arms.json` (the SHA that the production bench Workspace serves) into the org `ctxOrg` and the Workspace `ctxWorkspace`, through the hydrate of `../knowledge` (`hydrate-twin.ts`), with a spend cap of $6 over all its attempts. The data stays in the volumes, so the next `up` makes no model call. A new volume of Postgres or ClickHouse needs a new hydrate: `status` fails, and `up` hydrates again. `stack.sh up TWIN` with another twin moves the Workspace to the context repo and the SHA of that twin, and hydrates it again: the switch is one command. A stopped hydrate continues from the stored state at the next `up`, with the rest of the cap: each attempt keeps its spend (`hydrate.json`) in `~/.cache/ctxpipe-bench/stack/hydrate/`, and an attempt that stopped with no record counts as its full cap. When the attempts spent the cap, `up` refuses to hydrate.

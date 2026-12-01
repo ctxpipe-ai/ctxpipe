@@ -2,11 +2,13 @@
 
 The search of a mock decides how strong the baseline of the arm `tools`
 looks. This script sends the same searches to the real public API, limited
-to the items that the store can hold (made before T, in the pull window), and
+to the items that the store can hold (made before T, in the pull window, and
+for Jira the key set of the store: the freeze keeps only a scope of the
+issues, flink_freeze.py), and
 to the store twin (store_twin.py), and it reports for each query the overlap
 of the top 10 and the ratio of the totals. It writes the report as JSON.
 
-  python store_fidelity.py --twin http://localhost:18931 --out REPORT.json
+  python store_fidelity.py --twin http://localhost:18931 --out REPORT.json [--store DIR]
 
 The real APIs are anonymous and get one call each second, with a
 descriptive User-Agent.
@@ -14,6 +16,7 @@ descriptive User-Agent.
 
 import argparse
 import json
+from pathlib import Path
 import subprocess
 import time
 import urllib.parse
@@ -21,6 +24,10 @@ import urllib.request
 
 # The GitHub search API needs a token for 30 searches a minute (`gh auth token`).
 GITHUB_TOKEN = [None]
+# The Jira keys of the store. The real search pages through its first
+# JIRA_DEPTH hits and keeps only these keys, in its own order.
+JIRA_KEYS = set()
+JIRA_DEPTH = 1000
 USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (benchmark research; public data)"
 T = "2026-09-15"
 SINCE = "2025-03-15"
@@ -61,8 +68,17 @@ def get(url, pace=1.0, token=None):
 def jira(base, words, real, pace):
     window = f' AND created < "{T}"' if real else ""
     jql = f'project = FLINK AND text ~ "{words}"{window}'
-    data = get(f"{base}/rest/api/2/search?" + urllib.parse.urlencode({"jql": jql, "fields": "key", "maxResults": 10}), pace)
-    return data["total"], [issue["key"] for issue in data["issues"]]
+    if not real:
+        data = get(f"{base}/rest/api/2/search?" + urllib.parse.urlencode({"jql": jql, "fields": "key", "maxResults": 10}), pace)
+        return data["total"], [issue["key"] for issue in data["issues"]]
+    keys, start, total = [], 0, 1
+    while start < min(total, JIRA_DEPTH):
+        data = get(f"{base}/rest/api/2/search?" + urllib.parse.urlencode({"jql": jql, "fields": "key", "maxResults": 100, "startAt": start}), pace)
+        total = data["total"]
+        keys += [issue["key"] for issue in data["issues"] if issue["key"] in JIRA_KEYS]
+        start += 100
+    # A total above the depth counts only the kept keys of the first pages.
+    return len(keys), keys[:10]
 
 
 def confluence(base, words, real, pace):
@@ -98,7 +114,9 @@ def main():
     parser.add_argument("--twin", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--services", default="jira,confluence,mail,github")
+    parser.add_argument("--store", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink/store")
     args = parser.parse_args()
+    JIRA_KEYS.update(path.stem for path in (args.store / "jira" / "issues").glob("*/*.json"))
     GITHUB_TOKEN[0] = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
     report = {}
     for name in args.services.split(","):

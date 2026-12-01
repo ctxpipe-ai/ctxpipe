@@ -560,7 +560,10 @@ class GitHub:
         }
 
     def review_comment(self, record, comment, index):
-        cid = stable_id("review-comment", record["path"], index) % 10**10
+        # A store record has the vendor ids, so a reply names its thread
+        # (`in_reply_to_id`); a Markdown record gets a stable id.
+        cid = comment.get("id") or stable_id("review-comment", record["path"], index) % 10**10
+        reply = {"in_reply_to_id": comment["inReplyTo"]} if comment.get("inReplyTo") else {}
         return {
             "id": cid,
             "node_id": f"PRRC_{cid}",
@@ -575,6 +578,7 @@ class GitHub:
             "updated_at": comment["at"],
             "author_association": "NONE",
             "body": comment["body"],
+            **reply,
         }
 
     def review(self, record, review, index):
@@ -721,18 +725,29 @@ class GitHub:
             record = self.snapshot.items.get((*key, variables.get("prNum")))
             if not record or record["kind"] != "pull":
                 return {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": f"Could not resolve to a PullRequest with the number of {variables.get('prNum')}."}]}
-            threads = []
+            # A reply (`inReplyTo`, a store record) joins the thread of the
+            # comment that it answers; each other comment starts a thread.
+            # The replies of a first comment that the freeze left out (it
+            # was edited after T) still share one thread.
+            threads, thread_of = [], {}
             for index, comment in enumerate(record["reviewComments"]):
-                cid = stable_id("review-comment", record["path"], index) % 10**10
-                threads.append({
-                    "id": f"PRRT_{cid}", "isResolved": False, "isOutdated": False, "isCollapsed": False,
-                    "comments": {"nodes": [{
-                        "id": f"PRRC_{cid}", "body": comment["body"], "path": comment["path"], "line": comment["line"],
-                        "originalLine": comment["line"], "startLine": None, "originalStartLine": None,
-                        "author": {"login": comment["login"]}, "createdAt": comment["at"], "updatedAt": comment["at"],
-                        "url": f"{GITHUB_WEB}/{record['owner']}/{record['repo']}/pull/{record['number']}#discussion_r{cid}",
-                    }], "totalCount": 1},
-                })
+                cid = comment.get("id") or stable_id("review-comment", record["path"], index) % 10**10
+                node = {
+                    "id": f"PRRC_{cid}", "body": comment["body"], "path": comment["path"], "line": comment["line"],
+                    "originalLine": comment["line"], "startLine": None, "originalStartLine": None,
+                    "author": {"login": comment["login"]}, "createdAt": comment["at"], "updatedAt": comment["at"],
+                    "url": f"{GITHUB_WEB}/{record['owner']}/{record['repo']}/pull/{record['number']}#discussion_r{cid}",
+                }
+                root = comment.get("inReplyTo")
+                thread = thread_of.get(root)
+                if thread is None:
+                    thread = {"id": f"PRRT_{cid}", "isResolved": False, "isOutdated": False, "isCollapsed": False, "comments": {"nodes": [], "totalCount": 0}}
+                    threads.append(thread)
+                    if root:
+                        thread_of[root] = thread
+                thread["comments"]["nodes"].append(node)
+                thread["comments"]["totalCount"] += 1
+                thread_of[cid] = thread
             page, info = self.cursor_page(threads, variables)
             return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": page, "pageInfo": info, "totalCount": len(threads)}}}}}
         if re.search(r"\bissues\(", query):
