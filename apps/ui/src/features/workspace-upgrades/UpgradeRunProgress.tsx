@@ -19,14 +19,13 @@ export function UpgradeRunProgress(props: {
   const now = useNow(progress.since !== null)
   return (
     <section
-      className="mt-3 flex flex-col gap-2 rounded-md bg-white/[0.03] p-3"
+      className="mt-related flex flex-col gap-pair rounded-md bg-white/[0.03] p-3"
       aria-label={`Progress of ${props.title}`}
     >
-      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-xs">
-        {/* The box is a flex column, so each edge line has its own trim. */}
-        <p className="trim-cap-start text-foreground">{progress.label}</p>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-pair">
+        <p className="type-meta text-foreground">{progress.label}</p>
         {progress.count ? (
-          <p className="trim-cap-start text-muted-foreground tabular-nums">
+          <p className="type-meta text-muted-foreground tabular-nums">
             {progress.count}
           </p>
         ) : null}
@@ -48,11 +47,11 @@ export function UpgradeRunProgress(props: {
         )}
       </ProgressBar>
       {progress.detail ? (
-        <p className="text-xs break-words text-muted-foreground">
+        <p className="type-meta break-words text-muted-foreground">
           {progress.detail}
         </p>
       ) : null}
-      <p className="trim-cap-end text-xs text-muted-foreground">
+      <p className="type-meta text-muted-foreground">
         {progress.since ? (
           <>
             Time so far:{" "}

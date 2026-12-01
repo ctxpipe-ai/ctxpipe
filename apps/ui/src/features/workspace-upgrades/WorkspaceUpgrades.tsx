@@ -201,9 +201,10 @@ function ItemProblem(props: {
   actions?: ReactNode
 }) {
   return (
-    <div className="mt-3 flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
-      <div className="min-w-0 flex-1 basis-64 max-w-prose text-xs">
-        <p className="text-foreground">
+    <div className="mt-related flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      {/* Each line has the meta role; flex boxes do not pass a trim down. */}
+      <div className="flex min-w-0 flex-1 basis-64 max-w-prose flex-col gap-pair">
+        <p className="type-meta text-foreground">
           {props.status ? (
             <>
               <span className="text-muted-foreground">{props.status}</span>
@@ -214,7 +215,7 @@ function ItemProblem(props: {
           ) : null}
           <span>{props.title}</span>
         </p>
-        <div className="mt-0.5 break-words text-muted-foreground">
+        <div className="flex flex-col gap-pair break-words text-muted-foreground *:type-meta">
           {props.children}
         </div>
       </div>
@@ -263,13 +264,13 @@ function UpgradeDetail(props: {
 
       {item.steps.length > 0 ? (
         <ol
-          className="mt-3 flex flex-col gap-1"
+          className="mt-related flex flex-col gap-pair"
           aria-label={`Steps of ${item.title}`}
         >
           {item.steps.map((step, index) => (
             <li
               key={step.format}
-              className="flex items-baseline gap-2 text-xs text-muted-foreground"
+              className="flex items-baseline gap-2 text-muted-foreground *:type-meta"
             >
               <span className="w-3 shrink-0 tabular-nums">{index + 1}</span>
               <span>{step.title}</span>
@@ -287,7 +288,7 @@ function UpgradeDetail(props: {
 
       {notices.length > 0 ? (
         <ul
-          className="mt-3 flex flex-col gap-1.5 text-xs"
+          className="mt-related flex flex-col gap-pair text-xs"
           aria-label={`Notes of ${item.title}`}
         >
           {notices.map((notice) => (
@@ -297,21 +298,22 @@ function UpgradeDetail(props: {
             >
               {notice.kind === "action" ? (
                 <IconArrowRight
-                  className="mt-px size-3.5 shrink-0 text-foreground"
+                  className="cap-icon text-foreground"
                   aria-hidden
                 />
               ) : (
                 <IconAlertTriangle
-                  className="mt-px size-3.5 shrink-0 text-amber-300"
+                  className="cap-icon text-amber-300"
                   aria-hidden
                 />
               )}
               <span
-                className={
+                className={cn(
+                  "type-meta",
                   notice.kind === "action"
                     ? "text-foreground"
-                    : "text-muted-foreground"
-                }
+                    : "text-muted-foreground",
+                )}
               >
                 <span className="sr-only">
                   {notice.kind === "action" ? "Action: " : "Risk: "}
@@ -593,13 +595,11 @@ function UpgradeFailureDetail(props: {
       }
     >
       {copy.step ? <p>Failed step: {copy.step}.</p> : null}
-      <p className={copy.step ? "mt-1" : undefined}>{copy.reason}</p>
-      <p className="mt-1 break-words">Details: {failure.summary}</p>
-      <p className="mt-1">{copy.action}</p>
+      <p>{copy.reason}</p>
+      <p className="break-words">Details: {failure.summary}</p>
+      <p>{copy.action}</p>
       {item.autoRetried ? (
-        <p className="mt-1">
-          ctxpipe already started this upgrade again once by itself.
-        </p>
+        <p>ctxpipe already started this upgrade again once by itself.</p>
       ) : null}
     </ItemProblem>
   )
