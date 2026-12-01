@@ -31,7 +31,8 @@ Do the steps in this order. A step for one deployment path names the path.
 
 The migrations delete the rows that have no organization (see
 [What the SQL changes](/docs/self-hosting/upgrades#what-the-sql-changes)).
-Only the database snapshot of step 2 holds them.
+Only the database snapshot of step 2 of
+[Before you upgrade](#before-you-upgrade) holds them.
 
 Version 3.2.0 has no Workspaces. The knowledge of 3.2.0 is in the graph
 database, which 4.0.0 removes. After the upgrade, each organization creates
@@ -176,7 +177,9 @@ for the next try.
 
 ## Upgrade on Docker Compose
 
-1. Get the release:
+1. Check out the git tag of the release. Each release tags the repository
+   with `<package>@<version>`, for example `@ctxpipe/aws-cdk@3.2.0` (see
+   `git tag -l '@ctxpipe/aws-cdk@*'`):
 
    ```bash
    git fetch --tags origin
@@ -251,7 +254,7 @@ To roll back to 3.2.0, follow
 These limits apply:
 
 - The rows that the migrations deleted (rows with no organization) come back
-  only from the snapshot of step 2.
+  only from the snapshot of step 2 of [Before you upgrade](#before-you-upgrade).
 - The 3.2.0 graph database starts empty. On AWS, its old data is only in the
   final Neptune snapshot.
 - On AWS, CloudFormation cannot move the Aurora cluster back to 16.4.
