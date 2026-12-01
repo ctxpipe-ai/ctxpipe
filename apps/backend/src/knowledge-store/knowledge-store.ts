@@ -1996,7 +1996,8 @@ async function rarestTerms(
   )
   const found = new Map(rows.map((row) => [row.word, Number(row.found)]))
   const rank = (term: string) => found.get(term) || Number.POSITIVE_INFINITY
-  // A stable sort: of two terms with the same count, the first in the query.
+  // A stable sort: of two terms with the same count, the longer one, then
+  // the first in the query.
   return [...terms]
     .sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
     .slice(0, keep)
