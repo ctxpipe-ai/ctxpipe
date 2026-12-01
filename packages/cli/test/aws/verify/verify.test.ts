@@ -631,11 +631,11 @@ describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
         }
       }),
     )
-    server.use(...fakeOrigin(`https://${domain}`, { apiKey: API_KEY }).handlers)
   }
 
   it("passes when the domain resolves and SES found the DKIM records", async () => {
     externalDns("localhost", "SUCCESS")
+    server.use(...fakeOrigin("https://localhost", { apiKey: API_KEY }).handlers)
     const output = await verify()
     const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
     expect(byId["dns.resolve"]?.status).toBe("pass")
@@ -670,6 +670,10 @@ describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
         ),
       },
     })
+    // No fake origin: a request to ctxpipe.invalid fails its DNS lookup.
+    expect(output.checks.filter((c) => c.id.startsWith("target"))).toEqual([
+      { id: "target", status: "skip", detail: "Needs dns.resolve." },
+    ])
     expect(exitCodeOf(output.checks)).toBe(2)
   })
 

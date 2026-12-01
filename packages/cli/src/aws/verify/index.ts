@@ -86,8 +86,15 @@ export async function runVerify(
         )
       : []
   let targets: CheckResult[]
-  const login = origin && (await loginHost(origin))
-  if (origin && login) {
+  const unresolved = dns.some(
+    (c) => c.id === "dns.resolve" && c.status !== "pass",
+  )
+  const login = origin && !unresolved && (await loginHost(origin))
+  if (unresolved) {
+    // The target checks need the domain to resolve. Their fetch errors would
+    // hide the person step of dns.resolve.
+    targets = [skip("target", "Needs dns.resolve.")]
+  } else if (origin && login) {
     // A proxy in front of the origin (for example Cloudflare Access) sends
     // this host to its login. A device that passes the proxy (for example
     // with the WARP client of the organization) gets no redirect.
