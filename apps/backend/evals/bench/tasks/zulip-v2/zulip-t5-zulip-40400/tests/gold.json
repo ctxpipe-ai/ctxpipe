@@ -1,0 +1,38 @@
+{
+  "task": "zulip-t5-zulip-40400",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/31029",
+      "aliases": ["gh:zulip#31029"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/issues/24200",
+      "aliases": ["gh:zulip#24200"]
+    }
+  ],
+  "claims": [
+    "The earlier feature spec plans a personal, per-channel setting that demotes resolved topics in the left sidebar: resolved topics are listed below unresolved ones, and otherwise stay in recency order.",
+    "The spec says inbox, recent conversations, the channel's topic list view and the topic typeahead keep their current ordering, and that applying the option there can be a follow-up.",
+    "The spec models the per-channel override on a subscription property like push_notifications and the other per-channel notification overrides, with a personal default user setting alongside it.",
+    "The older issue about filtering topics by resolved/unresolved state in the \"more topics\" view took a different approach: a typeahead offering resolved/unresolved suggestions that insert an is:resolved or -is:resolved pill. That is filtering, not sorting, and is why the other views are handled by a filter instead.",
+    "The spec calls for documenting the feature on the Resolve a topic and Left sidebar help pages, which currently cover resolving topics (and the is:resolved / -is:resolved search filters) and how to adjust the left sidebar."
+  ],
+  "reference": "The setting is left-sidebar-only because the spec in github/issues/zulip/zulip/31029.md scopes the first version to a per-channel demotion of resolved topics in the left sidebar, with resolved topics below unresolved ones and recency order otherwise. It keeps inbox, recent conversations, the channel topic list and the typeahead in their current order, leaving those as a possible follow-up, and models the per-channel override on subscription properties like push_notifications. Resolved-state handling for the other topic views is covered by the filter approach in github/issues/zulip/zulip/24200.md (a typeahead that inserts is:resolved / -is:resolved pills). The help pages starlight_help/src/content/docs/left-sidebar.mdx and starlight_help/src/content/docs/resolve-a-topic.mdx are where the feature is to be documented, and they currently describe the left sidebar's adjustable display and the is:resolved search filters.",
+  "calibration": {
+    "gold": "The setting is left-sidebar-only because the spec in github/issues/zulip/zulip/31029.md scopes the first version to a per-channel demotion of resolved topics in the left sidebar, with resolved topics below unresolved ones and recency order otherwise. It keeps inbox, recent conversations, the channel topic list and the typeahead in their current order, leaving those as a possible follow-up, and models the per-channel override on subscription properties like push_notifications. Resolved-state handling for the other topic views is covered by the filter approach in github/issues/zulip/zulip/24200.md (a typeahead that inserts is:resolved / -is:resolved pills). The help pages starlight_help/src/content/docs/left-sidebar.mdx and starlight_help/src/content/docs/resolve-a-topic.mdx are where the feature is to be documented, and they currently describe the left sidebar's adjustable display and the is:resolved search filters.\n\n- The earlier feature spec plans a personal, per-channel setting that demotes resolved topics in the left sidebar: resolved topics are listed below unresolved ones, and otherwise stay in recency order.\n- The spec says inbox, recent conversations, the channel's topic list view and the topic typeahead keep their current ordering, and that applying the option there can be a follow-up.\n- The spec models the per-channel override on a subscription property like push_notifications and the other per-channel notification overrides, with a personal default user setting alongside it.\n- The older issue about filtering topics by resolved/unresolved state in the \"more topics\" view took a different approach: a typeahead offering resolved/unresolved suggestions that insert an is:resolved or -is:resolved pill. That is filtering, not sorting, and is why the other views are handled by a filter instead.\n- The spec calls for documenting the feature on the Resolve a topic and Left sidebar help pages, which currently cover resolving topics (and the is:resolved / -is:resolved search filters) and how to adjust the left sidebar.\n\nSources: https://github.com/zulip/zulip/issues/31029, https://github.com/zulip/zulip/issues/24200, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/left-sidebar.mdx, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/resolve-a-topic.mdx",
+    "dump": "about adjust adjustable alongside applying approach because below calls channel content conversations cover covered current currently default demotes demotion describe different display documented documenting earlier feature filter filtering filters first follow-up github handled handling inbox insert inserts instead issue issues keeps leaving left-sidebar left-sidebar-only listed models notification offering older option order ordering other otherwise override overrides pages per-channel personal pills plans possible properties property push_notifications recency recent resolve resolve-a-topic resolved resolved-state resolving scopes search setting sidebar sorting starlight_help state subscription suggestions their there those topic topics typeahead unresolved version views where which zulip\n\nhttps://github.com/zulip/zulip/issues/31029\nhttps://github.com/zulip/zulip/issues/24200\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/left-sidebar.mdx\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/resolve-a-topic.mdx\nhttps://github.com/zulip/zulip/issues/31029\nhttps://github.com/zulip/zulip/pull/38596\nhttps://github.com/zulip/zulip/pull/39406\nhttps://github.com/zulip/zulip/pull/39257"
+  }
+}

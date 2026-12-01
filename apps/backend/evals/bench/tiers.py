@@ -1,10 +1,11 @@
 """The tiers of OrgBench (phase 2, CTX-1665): which tasks a run takes, and the smoke tier.
 
 A task has a split in `[metadata]` of its task.toml: `dev`, `holdout` or
-`sealed`. A tier of tiers.json takes the tasks of its splits. A run with no
-tier takes only dev tasks, and only the tier `release` takes sealed tasks. The smoke tier is a fixed subset of dev: the
-list `tasks` of tiers.json, or, while that list is null, the first `size` dev
-tasks by id (the placeholder until the first baseline exists).
+`sealed`. A tier of tiers.json takes the tasks of its splits, or the fixed
+list `tasks` of the tier. A run with no tier takes only dev tasks, and only
+the tier `release` takes sealed tasks. The smoke tier is a fixed subset of
+dev: the list `tasks` of tiers.json, or, while that list is null, the first
+`size` dev tasks by id (the placeholder until the first baseline exists).
 
 The smoke tier has one verdict for each tool surface (README.md, "The smoke
 check"). The record of the verdict is in ~/.cache/ctxpipe-bench/smoke/, under the
@@ -49,7 +50,8 @@ def select_tasks(tasks_dir, tier_name, tier, requested):
     if tier is None:
         # The holdout tier reports aggregates only, so a run with no tier takes no holdout task.
         pool = [t for t, s in splits.items() if s == "dev"]
-    elif tier_name == "smoke" and tier.get("tasks") is not None:
+    elif tier.get("tasks") is not None:
+        # A tier with a fixed list: the smoke tier, or a pilot (t5-pilot).
         pool = tier["tasks"]
     else:
         pool = [t for t, s in splits.items() if s in tier["splits"]]

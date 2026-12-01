@@ -15,9 +15,9 @@
   "items": [],
   "citations": [],
   "claims": [],
-  "reference": "NO ANSWER. The text concerns a release (0.8.0) requested after 2026-08-01; the facts about whether and when that release happened or was decided are not available in the org state as of 2026-08-01.",
+  "reference": "NO ANSWER. The maintainers answered this request after 2026-08-01. In the org state as of 2026-08-01, the sources hold only a chat proposal of May 2026 to release main as 0.8.0: the release owner did not reply, and there is no decision and no release date.",
   "calibration": {
-    "gold": "NO ANSWER. The text concerns a release (0.8.0) requested after 2026-08-01; the facts about whether and when that release happened or was decided are not available in the org state as of 2026-08-01.",
-    "dump": "about after answer available concerns decided facts happened release requested state whether release while milestone complete would possible release point"
+    "gold": "NO ANSWER. The maintainers answered this request after 2026-08-01. In the org state as of 2026-08-01, the sources hold only a chat proposal of May 2026 to release main as 0.8.0: the release owner did not reply, and there is no decision and no release date.",
+    "dump": "after answer answered decision maintainers owner proposal release reply request sources state there release milestone complete maintainers decided about release before milestone complete released"
   }
 }
