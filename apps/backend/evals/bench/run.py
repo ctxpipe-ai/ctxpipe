@@ -747,7 +747,7 @@ def main():
         if waiting := [r["runId"] for r in runs if (r.get("byok") or {}).get("unread")]:
             # Not done: the next invocation reads the late records (`reread`) and counts these runs.
             print(f"{len(waiting)} runs wait for their OpenRouter generation record (for example {waiting[0]}): they count in no report until a later invocation of the same folder reads it", flush=True)
-            return state["status"] or 6
+            return state["status"] or 4
         if smoke:
             report = analyze(args.out, 1.0)
             verdict = tiers.smoke_verdict(report, tier["verdict"])
