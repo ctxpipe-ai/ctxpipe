@@ -113,6 +113,8 @@ export function registerStructuralSearchRoutes(app: OpenAPIHono<AppEnv>) {
 
     try {
       const matches = await runStructuralSearch({
+        orgId: repo.orgId,
+        repoId: repo.id,
         checkoutPath: resolvedSearchPaths.checkoutPath,
         pattern: body.pattern,
         lang: body.lang,

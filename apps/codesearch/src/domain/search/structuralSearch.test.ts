@@ -1,11 +1,6 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
-import {
-  closeSync,
-  mkdtempSync,
-  openSync,
-  rmSync,
-  writeFileSync,
-} from "node:fs"
+import { randomUUID } from "node:crypto"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -21,39 +16,67 @@ import { Readable } from "node:stream"
 import { describe, expect, it, vi } from "vitest"
 
 import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
+import { repoCheckoutPath } from "../repositories/paths.js"
 import {
   buildAstGrepArgv,
   resolveStructuralSearchPaths,
   runStructuralSearch,
 } from "./structuralSearch.js"
 
-// Vitest runs in Node, so give runStructuralSearch a Bun.spawn that starts
-// the real ast-grep binary. It records the argv of each call. Bun gives a
-// child its stdin bytes as a file (a memfd), which `/dev/stdin` can open;
-// Node gives a socket, which it cannot. So the stub gives a file too.
-function stubBunSpawnWithNode(): string[][] {
+// config/paths.js reads REPO_CACHE_DIR when it loads: the job folders of
+// these tests are in a temp root.
+await vi.hoisted(async () => {
+  const { mkdtempSync, realpathSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = realpathSync(
+    mkdtempSync(join(tmpdir(), "structural-search-cache-")),
+  )
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+})
+
+// The default sandbox takes the volume lock of the data volume and needs
+// root: the search jobs of these tests run directly.
+vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  runInCheckoutSandbox: vi.fn(
+    (await import("../../test/directSandbox.js")).runDirect,
+  ),
+}))
+
+const repo = { orgId: "org_search", repoId: "repo_search" }
+
+/**
+ * A new checkout path of `owner` in the repository cache (not made): the
+ * job folder of a search is beside it, and the argv of the job names it
+ * relative to the checkout.
+ */
+function newCheckout(owner = repo): string {
+  const checkoutPath = repoCheckoutPath(owner.orgId, owner.repoId, randomUUID())
+  mkdirSync(dirname(checkoutPath), { recursive: true })
+  return checkoutPath
+}
+
+// Vitest runs in Node, so give the job runner a Bun.spawn that starts the
+// real job with Node. It records the argv of each call. The job has an
+// empty env, and its shell finds ast-grep in its default PATH in the image;
+// the PATH of the test runner goes after `path`, for a fake ast-grep.
+function stubBunSpawnWithNode(path?: string): string[][] {
   const calls: string[][] = []
   vi.stubGlobal("Bun", {
     spawn: (
       argv: string[],
-      options: { cwd: string; stdin?: Uint8Array | "ignore" },
+      options: { cwd: string; env: Record<string, string> },
     ) => {
       calls.push(argv)
-      const input = join(
-        mkdtempSync(join(tmpdir(), "structural-search-stdin-")),
-        "stdin",
-      )
-      writeFileSync(
-        input,
-        options.stdin instanceof Uint8Array ? options.stdin : new Uint8Array(),
-      )
-      const stdin = openSync(input, "r")
       const child = spawn(argv[0] as string, argv.slice(1), {
         cwd: options.cwd,
-        stdio: [stdin, "pipe", "pipe"],
+        env: {
+          ...options.env,
+          PATH: [path, process.env.PATH].filter(Boolean).join(":"),
+        },
+        stdio: ["ignore", "pipe", "pipe"],
       })
-      closeSync(stdin)
-      rmSync(dirname(input), { recursive: true, force: true })
       return {
         stdout: Readable.toWeb(child.stdout as Readable),
         stderr: Readable.toWeb(child.stderr as Readable),
@@ -64,6 +87,24 @@ function stubBunSpawnWithNode(): string[][] {
   return calls
 }
 
+// A job that writes `matches` as its match file: argv is
+// `sh -c <script> sh <job folder> ...`.
+function stubSearchOutput(matches: string): void {
+  vi.stubGlobal("Bun", {
+    spawn: vi.fn((argv: string[], options: { cwd: string }) => {
+      writeFileSync(
+        join(options.cwd, argv[4] as string, "matches.json"),
+        matches,
+      )
+      return {
+        stdout: new Response("").body,
+        stderr: new Response("").body,
+        exited: Promise.resolve(0),
+      }
+    }),
+  })
+}
+
 describe("buildAstGrepArgv", () => {
   it("builds an ast-grep argv without shell interpretation", () => {
     const argv = buildAstGrepArgv({
@@ -71,6 +112,7 @@ describe("buildAstGrepArgv", () => {
       lang: "typescript",
       globs: ["src/**/*.ts", "!**/*.test.ts"],
       paths: ["src", "packages/api"],
+      rules: "rules.yml",
     })
 
     expect(argv).toEqual([
@@ -79,7 +121,7 @@ describe("buildAstGrepArgv", () => {
       "--config",
       "/dev/null",
       "--rule",
-      "/dev/stdin",
+      "rules.yml",
       "--json=stream",
       "--globs",
       "src/**/*.ts",
@@ -99,9 +141,8 @@ describe("runStructuralSearch", () => {
   // git gives the remote URL to its HTTPS helper in argv, and a search reads
   // repository files like a job (ADR-079, decision 7).
   it("starts ast-grep only when no git network command runs", async () => {
-    const checkoutPath = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-lock-")),
-    )
+    const checkoutPath = newCheckout()
+    await mkdir(checkoutPath)
     await writeFile(join(checkoutPath, "a.py"), "call(1)\n")
     const calls = stubBunSpawnWithNode()
     let endFetch!: () => void
@@ -110,6 +151,7 @@ describe("runStructuralSearch", () => {
     )
     try {
       const search = runStructuralSearch({
+        ...repo,
         checkoutPath,
         pattern: "call($A)",
         lang: "python",
@@ -134,13 +176,8 @@ describe("runStructuralSearch", () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "structural-search-")),
     )
-    const checkoutPath = join(
-      root,
-      "org_argvtrap",
-      "repo_argvtrap",
-      "checkouts",
-      "default",
-    )
+    const trap = { orgId: "org_argvtrap", repoId: "repo_argvtrap" }
+    const checkoutPath = newCheckout(trap)
     await mkdir(join(checkoutPath, "src"), { recursive: true })
     await writeFile(join(checkoutPath, "src", "a.py"), "secret_call(1)\n")
     const calls = stubBunSpawnWithNode()
@@ -148,6 +185,7 @@ describe("runStructuralSearch", () => {
     try {
       for (const lang of ["python", undefined]) {
         const matches = await runStructuralSearch({
+          ...trap,
           checkoutPath,
           pattern: "secret_call($A)",
           lang,
@@ -160,7 +198,9 @@ describe("runStructuralSearch", () => {
           String(lang),
         ).toEqual(["src/a.py"])
       }
-      expect(calls.length).toBeGreaterThan(2)
+      // One sandbox job for each search: the checks without a language run
+      // inside it.
+      expect(calls).toHaveLength(2)
       for (const part of calls.flat()) {
         expect(part).not.toContain("secret_call")
         expect(part).not.toContain("org_argvtrap")
@@ -176,7 +216,7 @@ describe("runStructuralSearch", () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "structural-search-")),
     )
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     await writeFile(join(checkoutPath, "main.py"), "def a(x):\n    print(x)\n")
     await writeFile(join(checkoutPath, "main.js"), "function a(x) {}\n")
@@ -186,6 +226,7 @@ describe("runStructuralSearch", () => {
     try {
       // The pattern parses in Python only; in JavaScript it is two nodes.
       const matches = await runStructuralSearch({
+        ...repo,
         checkoutPath,
         pattern: "def a($X): $$$B",
         paths: [checkoutPath],
@@ -214,25 +255,27 @@ describe("runStructuralSearch", () => {
 describe("the pattern check without a language", () => {
   it("fails the search when a check fails for another reason than a pattern that does not parse", async () => {
     // A check that ast-grep cannot run, for example after a kill.
-    vi.stubGlobal("Bun", {
-      spawn: vi.fn(() => ({
-        stdout: new Response("").body,
-        stderr: new Response("killed").body,
-        exited: Promise.resolve(137),
-      })),
+    const bin = mkdtempSync(join(tmpdir(), "structural-search-bin-"))
+    writeFileSync(join(bin, "ast-grep"), "#!/bin/sh\nexit 137\n", {
+      mode: 0o755,
     })
+    stubBunSpawnWithNode(bin)
+    const checkoutPath = newCheckout()
+    await mkdir(checkoutPath)
 
     try {
       await expect(
         runStructuralSearch({
-          checkoutPath: tmpdir(),
+          ...repo,
+          checkoutPath,
           pattern: "f($A)",
-          paths: [tmpdir()],
+          paths: [checkoutPath],
           limit: 10,
         }),
-      ).rejects.toThrow(/exit code 137 when it checked the pattern/)
+      ).rejects.toThrow(/exit code 137 when it checked the pattern for bash/)
     } finally {
       vi.unstubAllGlobals()
+      rmSync(bin, { recursive: true, force: true })
     }
   })
 })
@@ -339,7 +382,7 @@ describe("runStructuralSearch and ast-grep run", () => {
       const root = await realpath(
         await mkdtemp(join(tmpdir(), "structural-search-")),
       )
-      const checkoutPath = join(root, "checkout")
+      const checkoutPath = newCheckout()
       await mkdir(join(checkoutPath, "bin"), { recursive: true })
       await writeFile(
         join(checkoutPath, "bin", "script"),
@@ -374,6 +417,7 @@ describe("runStructuralSearch and ast-grep run", () => {
 
       try {
         const matches = await runStructuralSearch({
+          ...repo,
           checkoutPath,
           pattern,
           lang,
@@ -397,7 +441,7 @@ describe("runStructuralSearch and ast-grep run", () => {
 describe("structural search path containment", () => {
   it("rejects a requested path whose symlink target escapes the checkout", async () => {
     const root = await mkdtemp(join(tmpdir(), "structural-search-"))
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     const outsidePath = join(root, "outside.ts")
     await mkdir(checkoutPath)
     await writeFile(outsidePath, "outside()")
@@ -418,7 +462,7 @@ describe("structural search path containment", () => {
   // would print .git/config and its clone token.
   it("refuses a requested path inside .git", async () => {
     const root = await mkdtemp(join(tmpdir(), "structural-search-"))
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, ".git"), { recursive: true })
     await writeFile(join(checkoutPath, ".git", "config"), "token\n")
 
@@ -435,24 +479,18 @@ describe("structural search path containment", () => {
 
   it("rejects an ast-grep result whose file resolves outside the checkout", async () => {
     const root = await mkdtemp(join(tmpdir(), "structural-search-"))
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     const outsidePath = join(root, "outside.ts")
     const escapePath = join(checkoutPath, "escape.ts")
     await mkdir(checkoutPath)
     await writeFile(outsidePath, "outside()")
     await symlink(outsidePath, escapePath)
-    vi.stubGlobal("Bun", {
-      spawn: vi.fn(() => ({
-        stdout: new Response(`${JSON.stringify({ file: escapePath })}\n`).body,
-        stderr: new Response("").body,
-        exited: Promise.resolve(0),
-        kill: vi.fn(),
-      })),
-    })
+    stubSearchOutput(`${JSON.stringify({ file: escapePath })}\n`)
 
     try {
       await expect(
         runStructuralSearch({
+          ...repo,
           checkoutPath,
           pattern: "$F()",
           paths: [checkoutPath],
@@ -469,7 +507,7 @@ describe("structural search path containment", () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "structural-search-")),
     )
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     await writeFile(
       join(checkoutPath, "sgconfig.yml"),
@@ -481,6 +519,7 @@ describe("structural search path containment", () => {
 
     try {
       const matches = await runStructuralSearch({
+        ...repo,
         checkoutPath,
         pattern: "print($A)",
         lang: "python",
@@ -503,7 +542,7 @@ describe("structural search path containment", () => {
   // the glob "*" would print .git/config and its clone token.
   it("returns no match from .git when a user glob matches every file", async () => {
     const root = await mkdtemp(join(tmpdir(), "structural-search-"))
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     const git = (...args: string[]) =>
       execFileSync("git", args, { cwd: checkoutPath, stdio: "ignore" })
@@ -533,6 +572,7 @@ describe("structural search path containment", () => {
 
     try {
       const matches = await runStructuralSearch({
+        ...repo,
         checkoutPath,
         pattern: "echo $A",
         lang: "bash",
@@ -557,7 +597,7 @@ describe("structural search path containment", () => {
     const root = await realpath(
       await mkdtemp(join(tmpdir(), "structural-search-")),
     )
-    const checkoutPath = join(root, "checkout")
+    const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, ".git", "hooks"), { recursive: true })
     await mkdir(join(checkoutPath, "sub", ".GIT"), { recursive: true })
     await writeFile(join(checkoutPath, ".git", "config"), "[core]\n")
@@ -571,6 +611,7 @@ describe("structural search path containment", () => {
 
     try {
       const matches = await runStructuralSearch({
+        ...repo,
         checkoutPath,
         pattern: "echo $A",
         lang: "bash",

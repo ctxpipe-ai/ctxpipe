@@ -300,7 +300,10 @@ const DATA_DIR = dirname(REPO_CACHE_DIR)
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
 
-/** The one start path of each indexer, `zoekt-index` and `ast-grep`. */
+/**
+ * The one start path of each indexer, `zoekt-index` and `ast-grep`. When
+ * processes or files of a job uid can be left, codesearch exits.
+ */
 export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
   defaultSandbox ??= createCheckoutSandbox({
     binary: CHECKOUT_SANDBOX_BINARY,
@@ -314,7 +317,10 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
       ),
     ),
   })
-  return defaultSandbox(job)
+  return defaultSandbox(job).catch((error: unknown) => {
+    if (error instanceof SandboxFatalError) void exitOnSandboxFatal(error)
+    throw error
+  })
 }
 
 /**
