@@ -3,7 +3,11 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
-import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
+import {
+  backendEnvironment,
+  TEST_DECISION_MODEL,
+  testDomain,
+} from "./test-fixtures"
 import type { CtxPipeConnectorSecretsProps, CtxPipeProps } from "./types"
 
 const BEDROCK: Pick<CtxPipeProps, "modelProvider" | "decisionModel"> = {
@@ -428,5 +432,18 @@ describe("SecretsConstruct connector secrets", () => {
         ]),
       })
     }
+  })
+})
+
+describe("the GitHub App slug of the backend", () => {
+  it("is a plain variable from connectorSecrets.githubAppSlug, so that install links open the operator's app", () => {
+    expect(
+      backendEnvironment(synthCtxPipe({ githubAppSlug: "example-ctxpipe" }))
+        .GITHUB_APP_SLUG,
+    ).toBe("example-ctxpipe")
+    // Without it, the backend uses the slug of the hosted app.
+    expect(backendEnvironment(synthCtxPipe())).not.toHaveProperty(
+      "GITHUB_APP_SLUG",
+    )
   })
 })

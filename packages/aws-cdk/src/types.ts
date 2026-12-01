@@ -206,6 +206,14 @@ export interface CtxPipeConnectorSecretsProps {
   readonly githubWebhookSecret?: cdk.SecretValue
   readonly githubClientId?: cdk.SecretValue
   readonly githubClientSecret?: cdk.SecretValue
+  /**
+   * The slug of your GitHub App (`GITHUB_APP_SLUG`): the last part of its
+   * public page, `https://github.com/apps/<slug>`. The install links of
+   * ctxpipe open this app. Not a secret: the backend gets it as a plain
+   * variable. Default: `ctxpipe-agent`, the app of hosted ctxpipe, so set it
+   * when you give your own app in `githubAppId`.
+   */
+  readonly githubAppSlug?: string
   readonly atlassianClientId?: cdk.SecretValue
   readonly atlassianClientSecret?: cdk.SecretValue
   readonly slackClientId?: cdk.SecretValue
