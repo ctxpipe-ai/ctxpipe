@@ -1,4 +1,5 @@
 import { execFileSync, spawnSync } from "node:child_process"
+import { createHash } from "node:crypto"
 import { createSocket, type Socket } from "node:dgram"
 import { readdirSync, readFileSync } from "node:fs"
 import {
@@ -18,6 +19,7 @@ import { fileURLToPath } from "node:url"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { repositoryIndexerCacheDir } from "../../config/paths.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
@@ -443,6 +445,93 @@ it(
     expect(symbols).toContainEqual(expect.stringContaining("Fixture/Names#"))
   },
 )
+
+describe("the Maven wrapper (CTX-1921)", () => {
+  // The wrapper installs Maven in the home of the indexer run: the indexer
+  // cache of the repository of indexFixture.
+  const dists = join(
+    repositoryIndexerCacheDir("org_test", "repo_test"),
+    "home",
+    ".m2",
+    "wrapper",
+    "dists",
+  )
+
+  const sha256 = (file: string) =>
+    createHash("sha256").update(readFileSync(file)).digest("hex")
+
+  it(
+    "installs a distribution with a pinned hash",
+    { timeout: 300_000 },
+    async () => {
+      await rm(dists, { recursive: true, force: true })
+      await indexFixture("scip-java-mvnw", "java", async (checkoutPath) => {
+        // The Maven of the image as `apache-maven-<version>-bin.zip` and
+        // `-bin.tar.gz` at a file URL, with the hash of the zip pinned, as a
+        // repository does. Without unzip, the wrapper gets the tar.gz, and
+        // its hash does not agree.
+        const directory = dirname(checkoutPath)
+        const version = readdirSync("/usr/share/maven/lib")
+          .map((file) => /^maven-core-(.+)\.jar$/.exec(file)?.[1])
+          .find(Boolean)
+        if (!version)
+          throw new Error("No maven-core jar in /usr/share/maven/lib")
+        const name = `apache-maven-${version}`
+        execFileSync("cp", ["-a", "/usr/share/maven", join(directory, name)])
+        const zip = join(directory, `${name}-bin.zip`)
+        execFileSync("python3", ["-m", "zipfile", "-c", zip, name], {
+          cwd: directory,
+        })
+        execFileSync("tar", ["-czf", `${name}-bin.tar.gz`, name], {
+          cwd: directory,
+        })
+        const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+        await mkdir(wrapperDirectory, { recursive: true })
+        await writeFile(
+          join(wrapperDirectory, "maven-wrapper.properties"),
+          `distributionUrl=file://${zip}\ndistributionSha256Sum=${sha256(zip)}\n`,
+        )
+      })
+      // With no network, Maven then cannot resolve its plugins, and the
+      // indexer skips. The installed distribution shows that the hash check
+      // passed.
+      const installed = await readdir(dists, { recursive: true })
+      expect(installed).toContainEqual(expect.stringMatching(/\/bin\/mvn$/))
+    },
+  )
+
+  it(
+    "downloads the wrapper jar of a repository that does not commit it, with a pinned hash",
+    { timeout: 300_000 },
+    async () => {
+      const jar = join(tmpdir(), `ctxpipe-maven-wrapper-${process.pid}.jar`)
+      // Any file: the download and the hash check do not read it. Java then
+      // cannot start it, and the indexer skips.
+      await writeFile(jar, "not a real jar\n")
+      try {
+        const { checkoutFiles } = await indexFixture(
+          "scip-java-mvnw",
+          "java",
+          async (checkoutPath) => {
+            await cp(
+              join(checkoutPath, "wrapper-script-type", "mvnw"),
+              join(checkoutPath, "mvnw"),
+            )
+            const wrapperDirectory = join(checkoutPath, ".mvn", "wrapper")
+            await mkdir(wrapperDirectory, { recursive: true })
+            await writeFile(
+              join(wrapperDirectory, "maven-wrapper.properties"),
+              `wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
+            )
+          },
+        )
+        expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
+      } finally {
+        await rm(jar, { force: true })
+      }
+    },
+  )
+})
 
 /** The global symbols of the fixture package in the occurrences, sorted. */
 const fixtureSymbols = (references: string[]) =>
