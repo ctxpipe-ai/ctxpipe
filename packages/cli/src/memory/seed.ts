@@ -154,7 +154,7 @@ rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'
 
 ## Commit and share
 
-- Memory is shared with teammates (and the ctxpipe graph) only once it merges. Include \`.ai/memory/\` changes in the commit for the work they came from, on that work's branch — not a separate memory branch. No hook reminds you; \`npx ctxpipe memory doctor\` lists uncommitted memory.
+- Memory is shared with teammates (and the ctxpipe graph) only once it merges. Include \`.ai/memory/\` changes in the commit for the work they came from, on that work's branch — not a separate memory branch. No hook reminds you; \`npx -y ctxpipe memory doctor\` lists uncommitted memory.
 - Summarize the work in the pull request description: what changed, why, what was tried and ruled out, follow-ups. Use \`sessions/\` only for work with no PR.
 - Describe people by role, not by name or email address.
 

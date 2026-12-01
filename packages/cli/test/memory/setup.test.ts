@@ -534,6 +534,37 @@ describe("memory init with a capture script of the repository", () => {
     }
   })
 
+  it("names the script, not npx, in every command of the written instructions", () => {
+    // An agent that follows the rule must run the CLI version that the script
+    // pins, not the latest one from npm.
+    const { cwd, home } = repoWithScript("script-instructions")
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor,codex,opencode",
+      "--capture-script",
+      script,
+      "--non-interactive",
+    ])
+
+    const rule = readFileSync(
+      join(cwd, ".agents", "rules", "ai-memory.md"),
+      "utf8",
+    )
+    expect(rule).toContain(`bash ${script} memory capture summary`)
+    expect(rule).toContain(`bash ${script} memory doctor`)
+    const written = readdirSync(cwd, { recursive: true, encoding: "utf8" })
+      .filter((file) => !file.startsWith(".git/"))
+      .filter((file) => lstatSync(join(cwd, file)).isFile())
+    for (const file of written) {
+      expect(readFileSync(join(cwd, file), "utf8"), file).not.toMatch(
+        /npx (-y )?ctxpipe memory/,
+      )
+    }
+  })
+
   it("keeps the script of the config when init runs again without the option", () => {
     const { cwd, home } = repoWithScript("script-rerun")
     ctxpipe(cwd, home, [
