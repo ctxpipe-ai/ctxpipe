@@ -32,12 +32,6 @@
       "count": 1
     },
     {
-      "file": "src/components/ui/Checkbox.tsx",
-      "code": 6133,
-      "message": "'React' is declared but its value is never read.",
-      "count": 1
-    },
-    {
       "file": "src/components/ui/Form.tsx",
       "code": 6133,
       "message": "'React' is declared but its value is never read.",

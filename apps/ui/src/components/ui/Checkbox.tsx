@@ -1,6 +1,6 @@
 "use client"
 import { IconCheck, IconMinus } from "@tabler/icons-react"
-import React from "react"
+import { Children, type ReactNode } from "react"
 import {
   Checkbox as AriaCheckbox,
   type CheckboxProps,
@@ -40,6 +40,26 @@ const boxStyles = tv({
 
 const iconStyles =
   "w-3.5 h-3.5 text-white group-disabled:text-neutral-400 dark:text-neutral-900 dark:group-disabled:text-neutral-600 forced-colors:text-[HighlightText] pointer-events-none"
+
+/**
+ * The label of a checkbox or a radio option. A text label gets the cap trim
+ * (a flex row does not pass it down), so that the row is as high as its box
+ * and the `pair` space above the first option of a group is the visible gap.
+ * A label that is an element puts a text role on its own text.
+ */
+export function OptionLabel(props: { children: ReactNode }) {
+  const parts = Children.toArray(props.children)
+  const isText =
+    parts.length > 0 &&
+    parts.every(
+      (child) => typeof child === "string" || typeof child === "number",
+    )
+  return isText ? (
+    <span className="trim-cap">{props.children}</span>
+  ) : (
+    props.children
+  )
+}
 
 /**
  * A checkbox with its label as children: a yes or no choice in a form, or one
