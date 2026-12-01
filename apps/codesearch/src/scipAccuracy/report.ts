@@ -166,13 +166,15 @@ export function evaluate(results: RepositoryResult[]): string[] {
       )
       continue
     }
-    if (candidate.diff) {
-      const same = share(candidate.diff.named.same, candidate.diff.named)
-      if (same < 95)
-        fail(
-          `named same share ${same.toFixed(2)}% against scip-python is below 95%`,
-        )
+    if (!candidate.diff) {
+      fail(`${candidate.label} has no comparison with scip-python`)
+      continue
     }
+    const same = share(candidate.diff.named.same, candidate.diff.named)
+    if (same < 95)
+      fail(
+        `named same share ${same.toFixed(2)}% against scip-python is below 95%`,
+      )
     if (!pinned) continue
     // A bump compares with the pinned version: without its index or its
     // shares, the bar cannot apply, so the candidate fails.

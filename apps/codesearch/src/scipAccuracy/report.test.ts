@@ -175,6 +175,15 @@ describe("evaluate", () => {
     ])
   })
 
+  it("fails a run with no comparison with scip-python", () => {
+    const failures = evaluate([
+      result({ candidate: { label: "pyrefly 1.6.0", run: run() } }),
+    ])
+    expect(failures).toEqual([
+      "zulip: pyrefly 1.6.0 has no comparison with scip-python",
+    ])
+  })
+
   it("fails a bump when the pinned version gives no baseline", () => {
     const failures = evaluate([
       result({
