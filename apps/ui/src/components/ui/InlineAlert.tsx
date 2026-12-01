@@ -68,8 +68,10 @@ export function InlineAlert({
     <>
       {title ? <p className="text-sm font-medium">{title}</p> : null}
       <div
-        className={`text-sm leading-snug ${
-          framed ? "opacity-95" : title ? "text-muted-foreground" : ""
+        className={`text-sm ${
+          framed
+            ? "leading-normal opacity-95"
+            : `leading-snug ${title ? "text-muted-foreground" : ""}`
         }`}
       >
         {children}
@@ -83,7 +85,7 @@ export function InlineAlert({
       // A long URL or id wraps inside the slab.
       className={`flex gap-3 wrap-anywhere ${
         framed
-          ? `rounded-md border p-3 text-sm ${variantClass[variant]}`
+          ? `rounded-md border p-4 text-sm ${variantClass[variant]}`
           : "text-foreground"
       }`}
     >

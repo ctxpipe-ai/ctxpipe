@@ -186,13 +186,16 @@ function NoticeToast(props: {
 }) {
   const Icon = props.icon
   return (
-    <div className="flex flex-wrap items-center gap-3 p-3">
-      <Icon
-        className={`cap-icon text-sm ${props.iconClassName}`}
-        stroke={1.75}
-        aria-hidden
-      />
-      <div className="min-w-0 grow basis-64 trim-cap">{props.text}</div>
+    <div className="flex flex-wrap items-center gap-x-3 gap-y-4 p-4">
+      {/* The icon stays on the first line when the text wraps. */}
+      <div className="flex min-w-0 grow basis-64 items-start gap-3">
+        <Icon
+          className={`cap-icon text-sm ${props.iconClassName}`}
+          stroke={1.75}
+          aria-hidden
+        />
+        <div className="min-w-0 grow trim-cap">{props.text}</div>
+      </div>
       {props.children}
     </div>
   )
