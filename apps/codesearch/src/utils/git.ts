@@ -1,8 +1,30 @@
+import { devNull } from "node:os"
+
 import {
   type CheckedPlainGitRemote,
   plainGitRemoteEnvironment,
   plainGitRemoteFault,
 } from "../../../../shared/plain-git.js"
+
+/**
+ * `env` with git hooks and the fsmonitor command off. Config from the
+ * environment (`GIT_CONFIG_COUNT`) wins over the config of the repository,
+ * so a hook or an fsmonitor command that a shared clone holds never runs in
+ * the broker. Each git command of the broker gets this env.
+ */
+export function gitEnvWithoutHooks(
+  env: Record<string, string | undefined> = process.env,
+): Record<string, string | undefined> {
+  const count = Number(env["GIT_CONFIG_COUNT"] ?? "0")
+  return {
+    ...env,
+    [`GIT_CONFIG_KEY_${count}`]: "core.hooksPath",
+    [`GIT_CONFIG_VALUE_${count}`]: devNull,
+    [`GIT_CONFIG_KEY_${count + 1}`]: "core.fsmonitor",
+    [`GIT_CONFIG_VALUE_${count + 1}`]: "false",
+    GIT_CONFIG_COUNT: String(count + 2),
+  }
+}
 
 function isGitHubUrl(gitUrl: string): boolean {
   if (gitUrl.startsWith("git@github.com:")) return true

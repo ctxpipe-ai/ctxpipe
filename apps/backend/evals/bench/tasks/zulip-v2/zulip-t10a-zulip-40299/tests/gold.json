@@ -15,6 +15,7 @@
   "items": ["docs/contributing/continuing-unfinished-work.md"],
   "related": [
     "docs/contributing/code-reviewing.md",
+    "docs/contributing/presenting-visual-changes.md",
     "docs/contributing/commit-discipline.md",
     "docs/contributing/reviewable-prs.md"
   ],

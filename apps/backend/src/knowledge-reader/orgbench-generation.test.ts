@@ -329,6 +329,38 @@ describe("a generation", () => {
     ])
   })
 
+  it("gives each agent at a time its own bench key, and refuses more than four agents on one key", () => {
+    const keys = (value: string, concurrency: number) =>
+      execFileSync(
+        "python3",
+        [
+          "-c",
+          "import json, sys; sys.path.insert(0, sys.argv[1]); import run\ntry:\n  print(json.dumps(run.agent_keys(sys.argv[2], int(sys.argv[3]))))\nexcept SystemExit as stop:\n  print(json.dumps(str(stop)))",
+          BENCH,
+          value,
+          String(concurrency),
+        ],
+        { encoding: "utf8" },
+      )
+    // One key: each agent uses it, up to four agents.
+    expect(JSON.parse(keys("org-key", 4))).toEqual([
+      "org-key",
+      "org-key",
+      "org-key",
+      "org-key",
+    ])
+    expect(JSON.parse(keys("org-key", 8))).toMatch(
+      /8 agents at a time need one key for each agent/,
+    )
+    expect(JSON.parse(keys("", 2))).toMatch(/CTXPIPE_API_KEY is not set/)
+    // A list: one key for each agent, also for eight agents.
+    const eight = Array.from({ length: 8 }, (_, i) => `user-key-${i + 1}`)
+    expect(JSON.parse(keys(eight.join(","), 8))).toEqual(eight)
+    expect(JSON.parse(keys("user-key-1,user-key-2", 3))).toMatch(
+      /has 2 keys for 3 agents at a time/,
+    )
+  })
+
   it("reports one row for each candidate with its keep rule, and names the top candidates", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-generation-"))
     const tasks = join(dir, "tasks")
@@ -383,7 +415,6 @@ describe("a generation", () => {
         toolCalls: { mcp__ctxpipe__search_knowledge: calls },
         mcpCalls: calls,
         argErrors: 0,
-        goldSeen: [],
         tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
         gatewayCostUsd: 0.01,
         runCapUsd: 0.3,

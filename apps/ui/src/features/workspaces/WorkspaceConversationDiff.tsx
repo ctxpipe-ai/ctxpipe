@@ -364,7 +364,7 @@ function ConversationDiffRow(props: {
       <DisclosurePanel className="px-1 pb-2">
         {props.expanded ? (
           file.omitted ? (
-            <p className="rounded-md border border-white/[0.06] px-3 py-2 text-xs text-muted-foreground">
+            <p className="rounded-md border border-white/[0.06] p-4 text-xs trim-cap text-muted-foreground">
               {OMITTED_LABEL[file.omitted]}
             </p>
           ) : (

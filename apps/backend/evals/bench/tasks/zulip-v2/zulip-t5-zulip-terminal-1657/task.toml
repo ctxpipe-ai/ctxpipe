@@ -12,6 +12,7 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 1
+one_tracker = true
 repos = ["zulip/zulip-terminal"]
 gold_context = [
   "github/issues/zulip/zulip-terminal/1049.md",

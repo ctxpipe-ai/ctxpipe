@@ -1,0 +1,51 @@
+# The differences of the last reviewed parity report (PARITY.md), from the
+# end of parity.md. Other differences fail the parity harness.
+# repository	class	cause	count	digest
+next.js	1	another library declaration	13	51a6d4c7b656
+next.js	2	a reference to a local of another file	48	c9fe7f5fe0a7
+next.js	3	another `typeLiteral<N>:` or `<name><N>:` number	717	09476652bbd4
+next.js	3	another number of a local with no definition	191	1bfe769e22a8
+next.js	5	a declaration that only TypeScript 7 resolves	2	df53d9120ba6
+next.js	5	a declaration that the walk does not visit	13	6d96e175e4a6
+next.js	5	another declaration of the same name	4	ed6509ebf14a
+preact	1	another library declaration	43	0c0224626415
+preact	2	a reference to a local of another file	411	41bcf855aa1a
+preact	3	another number of a local with no definition	1067	22c03a762dd9
+preact	4	CommonJS `exports` or `module`	1	ec871d34f0e0
+preact	4	a CommonJS export assignment	1	56a142e223a4
+preact	4	a member access	7	6af406c48912
+preact	4	a name that `require` binds	4	2fac2d2dd812
+preact	4	a prototype member	65	2d323966e4f6
+preact	4	the module string of `require`	6	e134ac7ae0b3
+preact	5	a declaration that only TypeScript 7 resolves	7	69d4bde98c2a
+tanstack-query	1	a library declaration that only one library has	22	b2cad4ea6300
+tanstack-query	1	another library declaration	6	c62f299057b6
+tanstack-query	2	a reference to a local of another file	105	950873748bf0
+tanstack-query	3	another `typeLiteral<N>:` or `<name><N>:` number	29	03c99bc8dab2
+tanstack-query	3	another number of a local with no definition	719	92a3f4b564fa
+tanstack-query	5	a declaration that only TypeScript 6 resolves	2	0c8aa07cbd6b
+tanstack-query	5	another declaration of the same name	4	d5db1e32e24d
+tanstack-query	7	a `.svelte` document	2259	555ed5068199
+tanstack-query	7	a reference to a Svelte component or to the `svelte` package	330	910847f5c512
+typescript	3	another number of a local with no definition	8	9440479f11a6
+typescript	5	a declaration that only TypeScript 6 resolves	3	3486ba8ea14c
+typescript	5	a declaration that the walk does not visit	3	ba70f13edd77
+vscode	1	a library declaration that only one library has	60	d6089eafadb5
+vscode	1	another library declaration	2796	97e90a6bbe2c
+vscode	2	a reference to a local of another file	8749	4b1bc6ca40a2
+vscode	3	another `typeLiteral<N>:` or `<name><N>:` number	8347	b014e250a634
+vscode	3	another number of a local with no definition	9288	9c6cefcbe643
+vscode	5	a declaration that only TypeScript 6 resolves	48	44beb0b0081d
+vscode	5	a declaration that only TypeScript 7 resolves	10	5a5bbf0fbbff
+vscode	5	a declaration that the walk does not visit	418	b4db405bd369
+vscode	5	another declaration of the same name	34	c5054805e768
+webpack	2	a reference to a local of another file	29725	a2c3027dd269
+webpack	3	another `typeLiteral<N>:` or `<name><N>:` number	120	a6cd050c0629
+webpack	3	another number of a local with no definition	95829	f08cba3e8e45
+webpack	4	a CommonJS export assignment	1135	c2fdd159e663
+webpack	4	a member access	16906	0be626513a69
+webpack	4	a name that `require` binds	12814	de66a33ea8dd
+webpack	4	a property of a destructuring	2	66644e38804b
+webpack	4	the module string of `require`	926	adac28cb7193
+webpack	5	a declaration that the walk does not visit	1	d52301d77f4f
+webpack	5	another declaration of the same name	10	e4c7bd99f54b

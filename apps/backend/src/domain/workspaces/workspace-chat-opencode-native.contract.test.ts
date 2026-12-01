@@ -1,5 +1,5 @@
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -30,12 +30,15 @@ import {
 import { localProcessSandbox } from "@tanstack/ai-sandbox-local-process"
 import { expect, it, vi } from "vitest"
 
+import { WORKSPACE_CHAT_THREAD_SETUP } from "./chat-runtime.js"
 import { createWorkspaceChatPermissionHandler } from "./chat-sandbox-policy.js"
+import { OPENCODE_WARMUP_COMMAND } from "./opencode-warmup.js"
 import { timedSandboxProvider } from "./sandbox-lifecycle-timing.js"
 import { withOpencodeServeRetry } from "./sandbox-process-guards.js"
 import { turnAgentPassword } from "./sandbox-provider.js"
 import { conversationSandboxProvider } from "./tanstack-workspace-chat.js"
 import {
+  WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES,
   WORKSPACE_CHAT_OPENCODE_START_ENV,
   workspaceChatOpenCodeConfig,
 } from "./workspace-chat-opencode-contract.js"
@@ -867,6 +870,134 @@ it.each([
   },
 )
 
+/**
+ * A stand-in npm registry that records the request paths and answers 404.
+ * OpenCode's npm reads its registry from `npm_config_registry`.
+ */
+async function recordingNpmRegistry() {
+  const requests: string[] = []
+  const server = createServer((request, response) => {
+    requests.push(request.url ?? "")
+    response.writeHead(404, { "content-type": "application/json" })
+    response.end("{}")
+  })
+  await new Promise<void>((resolve) =>
+    server.listen(0, "127.0.0.1", () => resolve()),
+  )
+  const address = server.address()
+  if (!address || typeof address === "string")
+    throw new Error("registry fixture did not bind")
+  return {
+    requests,
+    url: `http://127.0.0.1:${address.port}/`,
+    close: () => {
+      server.closeAllConnections()
+      server.close()
+    },
+  }
+}
+
+it(
+  "starts the chat's OpenCode after the chat setup with no npm install of its plugin package (CTX-1903)",
+  { timeout: 60_000 },
+  async () => {
+    // At start, OpenCode npm-installs @opencode-ai/plugin into a config
+    // folder that has no node_modules. With network access and the new home
+    // of a conversation, OpenCode then does not answer for 25 s or more. The
+    // chat setup step writes the config folder files, so OpenCode must send
+    // no request to the npm registry.
+    const directory = await realpath(
+      await mkdtemp(join(tmpdir(), "ctxpipe-opencode-plugin-")),
+    )
+    const home = join(directory, "home")
+    const registry = await recordingNpmRegistry()
+    const model = syntheticModelServer(
+      [
+        completionChunk({ role: "assistant", content: "done" }),
+        completionChunk({}, "stop"),
+      ],
+      () => undefined,
+    )
+    const sandbox = await localProcessSandbox({
+      dir: directory,
+      removeOnDestroy: true,
+    }).create({ id: directory, workspace: { source: { type: "none" } } })
+    try {
+      await new Promise<void>((resolve) =>
+        model.listen(0, "127.0.0.1", () => resolve()),
+      )
+      const address = model.address()
+      if (!address || typeof address === "string")
+        throw new Error("model fixture did not bind")
+      const homeEnv = { HOME: home, XDG_CONFIG_HOME: join(home, "config") }
+      execFileSync("sh", ["-c", WORKSPACE_CHAT_THREAD_SETUP[1]], {
+        env: { PATH: process.env.PATH, ...homeEnv },
+      })
+      await sandbox.env.set({
+        ...syntheticOpencodeEnv(
+          directory,
+          `http://127.0.0.1:${address.port}/model/v1`,
+        ),
+        // The config folder of the chat setup, not of the test helper.
+        ...homeEnv,
+        npm_config_registry: registry.url,
+      })
+      const server = await startOpencodeServerInSandbox(sandbox, {
+        port: await freeLoopbackPort(),
+        hostname: "127.0.0.1",
+        cwd: ".",
+      })
+      let session: Awaited<ReturnType<typeof startOpencodeSession>> | undefined
+      try {
+        session = await startOpencodeSession({
+          baseUrl: server.baseUrl,
+          providerID: "synthetic",
+          modelID: "probe",
+          onEvent: () => undefined,
+          onPermissionRequest: () => "reject",
+        })
+        await session.prompt("Say done.")
+        // Without the files, OpenCode asks the registry at its instance
+        // start, before the first model call. Give it time to ask.
+        await new Promise((resolve) => setTimeout(resolve, 2_000))
+      } finally {
+        await session?.dispose()
+        await server.dispose()
+      }
+      expect(registry.requests).toEqual([])
+    } finally {
+      registry.close()
+      model.closeAllConnections()
+      model.close()
+      await sandbox.destroy()
+      await rm(directory, { recursive: true, force: true })
+    }
+  },
+)
+
+it(
+  "warms OpenCode with no npm install of its plugin package (CTX-1903)",
+  { timeout: 60_000 },
+  async () => {
+    const registry = await recordingNpmRegistry()
+    try {
+      const exitCode = await new Promise<number | null>((resolve, reject) => {
+        const warmup = spawn("sh", ["-c", OPENCODE_WARMUP_COMMAND], {
+          env: { ...process.env, npm_config_registry: registry.url },
+          stdio: "ignore",
+        })
+        warmup.once("error", reject)
+        warmup.once("exit", (code) => resolve(code))
+      })
+      // 0: the warm-up's prompt reached its stand-in model.
+      expect(exitCode).toBe(0)
+      expect(registry.requests).toEqual([])
+    } finally {
+      registry.close()
+    }
+  },
+)
+
 it(
   "starts the chat's first model call with no OpenCode copy of the repository, and its tools still find files (CTX-848)",
   { timeout: 60_000 },
@@ -1005,13 +1136,26 @@ function freeLoopbackPort(): Promise<number> {
   })
 }
 
-/** OpenCode env for one OpenAI-compatible model `synthetic/probe`. */
+/**
+ * OpenCode env for one OpenAI-compatible model `synthetic/probe`. It also
+ * writes the chat's config folder files (`<directory>/config/opencode`), so
+ * OpenCode does not npm-install its plugin package at start. That install
+ * stops OpenCode for about 50 s with the empty npm cache of CI (CTX-1886).
+ * The writes are synchronous because each caller uses the env in an
+ * expression.
+ */
 function syntheticOpencodeEnv(
   directory: string,
   baseURL: string,
   permission?: Record<string, unknown>,
   extra?: Record<string, unknown>,
 ): Record<string, string> {
+  const config = join(directory, "config", "opencode")
+  mkdirSync(join(config, "node_modules"), { recursive: true })
+  for (const [name, text] of Object.entries(
+    WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES,
+  ))
+    writeFileSync(join(config, name), text)
   return {
     XDG_CONFIG_HOME: join(directory, "config"),
     XDG_DATA_HOME: join(directory, "data"),

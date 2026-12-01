@@ -3,4 +3,7 @@
     <TargetFramework>net11.0</TargetFramework>
     <Nullable>enable</Nullable>
   </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../Names/Names.csproj" />
+  </ItemGroup>
 </Project>

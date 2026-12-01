@@ -56,7 +56,7 @@ const pinned = {
 // that a `json("x")` call spawns.
 function closureOf(starts) {
   // Only a tracked file can change in a pull request. A generated file that
-  // git ignores (such as the stamped aws-cdk image tag) is not a definition.
+  // git ignores is not a definition.
   const tracked = new Set(
     spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
       .stdout.split("\n")
@@ -97,8 +97,6 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
   const keyed = new Set([
     // An input of each lane whose runner checks its report with it.
     "scripts/ci/check-test-report.mjs",
-    // An input of each aws-cdk check that needs the image tag.
-    "packages/aws-cdk/scripts/stamp-image-tag.mjs",
     // The deployed code that the key of the release check holds; that key
     // also holds the file itself (examples/aws-cdk-self-host/**).
     "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",

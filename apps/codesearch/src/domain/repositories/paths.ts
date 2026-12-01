@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 
@@ -108,6 +108,67 @@ export async function resolveContainedRealPath(
   }
   if (hasGitSegment(relative(base, resolved))) throw notFound()
   return resolved
+}
+
+/**
+ * Finds each symlink in the checkout whose target is outside the checkout,
+ * with the rule of `resolveContainedRealPath`. A symlink whose target does
+ * not exist is checked with its target as the kernel would resolve it: each
+ * existing part of the path gets its real path before a `..` applies, so
+ * `d/../x` after a symlink `d` is not read as `x`. A `..` after a part that
+ * does not exist counts as outside: a link that appears later (for example
+ * a workspace link of the TypeScript run) can decide where it goes. The
+ * caller holds the checkout mutex, so no other indexer changes the checkout
+ * between this scan and its run. The walk does not follow
+ * symlinks and skips the `.git` folder. The result holds repo-relative
+ * paths, sorted.
+ */
+export async function findSymlinksOutsideCheckout(
+  checkoutPath: string,
+): Promise<string[]> {
+  const base = await realpath(checkoutPath)
+  const contained = (path: string | undefined) =>
+    path !== undefined && (path === base || path.startsWith(`${base}${sep}`))
+  const outside: string[] = []
+  const pending = [base]
+  for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
+    for (const entry of await readdir(dir, { withFileTypes: true })) {
+      // Only `.git` itself: a name such as `pkg\.git\x` is a normal folder
+      // on Linux, and pyrefly reads it.
+      if (entry.name.toLowerCase() === ".git") continue
+      const path = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        pending.push(path)
+      } else if (entry.isSymbolicLink()) {
+        const target = await realpath(path).catch(async () =>
+          physicalPath(dir, await readlink(path)),
+        )
+        if (!contained(target)) outside.push(relative(base, path))
+      }
+    }
+  }
+  return outside.sort()
+}
+
+/**
+ * The path that `target` names from `dir`, resolved part by part as the
+ * kernel does: the existing prefix gets its real path before each `..`.
+ * Undefined when a `..` follows a part that does not exist: then the path
+ * depends on a file that is not there yet.
+ */
+async function physicalPath(
+  dir: string,
+  target: string,
+): Promise<string | undefined> {
+  let current = isAbsolute(target) ? sep : dir
+  for (const part of target.split(sep)) {
+    if (part === "" || part === ".") continue
+    const real = await realpath(current).catch(() => undefined)
+    if (real === undefined && part === "..") return undefined
+    current = real ?? current
+    current = part === ".." ? dirname(current) : join(current, part)
+  }
+  return (await realpath(current).catch(() => undefined)) ?? current
 }
 
 /** Resolves a repo-relative path to the real path of a regular file inside the checkout. */

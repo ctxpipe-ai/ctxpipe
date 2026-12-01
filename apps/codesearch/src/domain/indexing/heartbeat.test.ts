@@ -12,6 +12,8 @@ describe("SCIP indexer heartbeat", () => {
   let tmpDir: string
 
   beforeEach(async () => {
+    // The fake indexers have made-up pids: no signal to a real process group.
+    vi.spyOn(process, "kill").mockImplementation(() => true)
     tmpDir = await mkdtemp(join(tmpdir(), "heartbeat-test-"))
   })
 
@@ -63,6 +65,8 @@ describe("SCIP indexer heartbeat", () => {
 
     // Start the indexer (does not await — subprocess never exits until resolveExit).
     const indexerPromise = runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
       indexerId: "debian",
       checkoutPath,
       shardPath,
@@ -129,7 +133,13 @@ describe("SCIP indexer heartbeat", () => {
       }),
     })
 
-    await runScipIndexer({ indexerId: "debian", checkoutPath, shardPath })
+    await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
 
     // clearInterval must have been called for the heartbeat timer.
     expect(registeredIds).toHaveLength(1)

@@ -5,13 +5,9 @@ import { useRouter } from "@tanstack/react-router"
 import { useId, useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Dialog } from "@/components/ui/Dialog"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient } from "@/lib/auth-client"
 import { useUserPreferences } from "@/lib/user-preferences"
 import { cn } from "@/lib/utils"
@@ -133,12 +129,11 @@ export function SideNavOrganizationCreateDialog({
       <Dialog>
         {({ close }) => (
           <>
-            <DialogHeader>
-              <DialogTitle>Create organization</DialogTitle>
-              <DialogDescription>
-                Set up a new organization workspace for your team.
-              </DialogDescription>
-            </DialogHeader>
+            <TitleBlock
+              size="dialog"
+              title="Create organization"
+              description="Set up a new organization workspace for your team."
+            />
             <label
               className="mb-2 mt-4 block text-sm text-zinc-200"
               htmlFor={orgNameFieldId}

@@ -23,14 +23,6 @@ export function setupSteps(lane, root) {
         cwd,
       },
     ]
-  if (lane.name === "aws-cdk")
-    return [
-      {
-        args: [join(root, "packages/aws-cdk/scripts/stamp-image-tag.mjs")],
-        cwd: root,
-        timeout: 300_000,
-      },
-    ]
   return []
 }
 

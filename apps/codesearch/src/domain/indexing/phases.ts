@@ -24,7 +24,11 @@ import {
 } from "../../db/client.js"
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
-import { type GitRemote, repositoryGitRemote } from "../../utils/git.js"
+import {
+  type GitRemote,
+  gitEnvWithoutHooks,
+  repositoryGitRemote,
+} from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
 import {
   assertScipIndex,
@@ -35,6 +39,7 @@ import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
 import { scipLangShardPath } from "../repositories/paths.js"
 import { resolveRepositoryRef } from "../repositories/resolveRef.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   ensureCheckoutWorktree,
   withSharedClone,
@@ -52,7 +57,7 @@ import {
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withIndexerProcessSlot } from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -158,7 +163,7 @@ async function runCommand(
       : cmd,
     {
       cwd: options?.cwd,
-      env: options?.env,
+      env: gitEnvWithoutHooks(options?.env),
       stdout: "pipe",
       stderr: "pipe",
       // With a time limit, git and its helpers get their own process group,
@@ -227,6 +232,16 @@ async function runCommand(
   }
 }
 
+/** Starts git in `cwd` with hooks off, for a call that reads the exit code. */
+function spawnGit(args: string[], cwd: string) {
+  return Bun.spawn(["git", ...args], {
+    cwd,
+    env: gitEnvWithoutHooks(),
+    stdout: "pipe",
+    stderr: "pipe",
+  })
+}
+
 async function runCommandOutput(
   cmd: string[],
   options?: {
@@ -236,7 +251,7 @@ async function runCommandOutput(
 ): Promise<string> {
   const subprocess = Bun.spawn(cmd, {
     cwd: options?.cwd,
-    env: options?.env,
+    env: gitEnvWithoutHooks(options?.env),
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -362,12 +377,8 @@ async function ensureMergeBaseAvailable(
 ): Promise<void> {
   const maxIterations = 24
   for (let i = 0; i < maxIterations; i++) {
-    const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
-      cwd: clonePath,
-      stdout: "pipe",
-      stderr: "pipe",
-    })
-    const exitCode = await subprocess.exited
+    const exitCode = await spawnGit(["merge-base", fromSha, toSha], clonePath)
+      .exited
     if (exitCode === 0) return
     try {
       await runCommand(["git", "fetch", "origin", "--deepen", "256"], {
@@ -395,13 +406,9 @@ async function isAncestor(
   fromSha: string,
   toSha: string,
 ): Promise<boolean> {
-  const subprocess = Bun.spawn(
-    ["git", "merge-base", "--is-ancestor", fromSha, toSha],
-    {
-      cwd: clonePath,
-      stdout: "pipe",
-      stderr: "pipe",
-    },
+  const subprocess = spawnGit(
+    ["merge-base", "--is-ancestor", fromSha, toSha],
+    clonePath,
   )
   const exitCode = await subprocess.exited
   if (exitCode === 0) return true
@@ -512,7 +519,7 @@ async function indexRepository(params: {
         ],
         {
           outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-          env: withIndexerGoLimits(),
+          env: indexerChildEnv(),
           heartbeat: { indexerId: "zoekt" },
         },
       ),
@@ -563,11 +570,7 @@ async function uploadShards(
 }
 
 async function readGitHead(clonePath: string): Promise<string | null> {
-  const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
-    cwd: clonePath,
-    stdout: "pipe",
-    stderr: "pipe",
-  })
+  const subprocess = spawnGit(["rev-parse", "HEAD"], clonePath)
   const stdout = await new Response(subprocess.stdout).text()
   const exitCode = await subprocess.exited
   if (exitCode !== 0) return null
@@ -698,11 +701,16 @@ export async function phaseCloneCheckout(
     ctx.sharedClonePath,
     async () => {
       const shared = ctx.sharedClonePath
+      // Close the folders of the repository to the jobs of other
+      // repositories before git makes them (ADR-079, decision 6).
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("cloning")
       await withPhase("clone", () =>
         ensureSharedClone({ remote, sharedPath: shared }),
       )
 
+      // git made the shared clone with its own modes.
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("checking_out")
       const resolvedTarget = await withPhase("resolve_commit", () =>
         resolveTargetCommitHash({
@@ -853,6 +861,8 @@ export async function phaseScipLanguage(
   const result = await withPhase(`scip:${params.language}`, () =>
     runScipIndexer({
       indexerId: params.language as ScipIndexerId,
+      orgId: ctx.orgId,
+      repoId: ctx.repoId,
       checkoutPath: ctx.clonePath,
       shardPath,
     }),

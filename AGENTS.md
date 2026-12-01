@@ -7,7 +7,7 @@ This file holds repo-wide rules. In an app or package, also read that folder's `
 - **apps/codesearch**: [apps/codesearch/AGENTS.md](apps/codesearch/AGENTS.md) — Zoekt/SCIP orchestration, read-only DB, OpenAPI + Zod, and the manual Kubernetes ingest memory gate.
 - **apps/ui**: [apps/ui/AGENTS.md](apps/ui/AGENTS.md) — TanStack Start frontend, React Aria, Tailwind, Storybook, Vitest; **[React skill](.agents/skills/react/)** when building or editing components; **[product-ui skill](.agents/skills/product-ui/)** and [DESIGN.md](apps/ui/DESIGN.md) when building or restyling product screens.
 - **apps/docs**: [apps/docs/AGENTS.md](apps/docs/AGENTS.md) — Fumadocs documentation site (Next.js 15, Shiki, forced-dark, deploys to docs.ctxpipe.ai).
-- **packages/scip-tsrs**, **packages/scip-diff**: each has an `AGENTS.md`.
+- **packages/scip-tsrs**, **packages/scip-diff**, **packages/checkout-sandbox**: each has an `AGENTS.md`.
 - **examples/**: runnable consumer examples for ctxpipe packages (manual e2e tests against real infra). See [examples/README.md](examples/README.md).
 - **ops/observability**: [USING.md](ops/observability/USING.md) and `cost-telemetry`. The stack runs on AWS (factory `machines/observability`).
 - **plugins/ctxpipe**: Claude plugin for the hosted product MCP. See [ADR-026](.ai/memory/decisions/ADR-026-claude-plugin-mcp-distribution.md).
@@ -179,7 +179,7 @@ Test through the module's public interface with its real collaborators. Fake the
 - Changes that should ship in **`@ctxpipe/aws-cdk`** must include a new `.changeset/*.md` file created with `pnpm changeset` (patch/minor/major + short summary).
 - Every PR carries a changeset; an internal change gets an empty one. A non-empty one starts its summary with `feature: `, `improvement: ` or `fix: ` ([ADR-020](.ai/memory/decisions/ADR-020-changeset-ci-guard-policy.md), items 5 and 7).
 - Releases use [Changesets](https://github.com/changesets/changesets): merge to `main` opens a **version packages** PR via `.github/workflows/deploy.yaml`; merging that PR publishes to npm.
-- `packages/aws-cdk/src/pinned-service-image-tag.ts` is generated during `@ctxpipe/aws-cdk` build by `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
+- The `@ctxpipe/aws-cdk` build stamps the image tag into `lib/pinned-service-image-tag.js` with `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.
 
 <!-- BEGIN ctxpipe-memory-capture -->

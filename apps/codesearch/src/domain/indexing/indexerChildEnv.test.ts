@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from "vitest"
 
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 
 const envKeysTouchedByTests = [
   "GOMAXPROCS",
@@ -38,11 +38,11 @@ afterEach(() => {
   }
 })
 
-describe("withIndexerGoLimits", () => {
+describe("indexerChildEnv", () => {
   it("defaults GOMAXPROCS=2 and GOGC=50 when unset", () => {
     delete process.env.GOMAXPROCS
     delete process.env.GOGC
-    const env = withIndexerGoLimits()
+    const env = indexerChildEnv()
     expect(env.GOMAXPROCS).toBe("2")
     expect(env.GOGC).toBe("50")
   })
@@ -50,9 +50,9 @@ describe("withIndexerGoLimits", () => {
   it("does not override explicit caller or process values", () => {
     process.env.GOMAXPROCS = "8"
     process.env.GOGC = "100"
-    expect(withIndexerGoLimits().GOMAXPROCS).toBe("8")
-    expect(withIndexerGoLimits({ GOMAXPROCS: "4" }).GOMAXPROCS).toBe("4")
-    expect(withIndexerGoLimits({ GOGC: "25" }).GOGC).toBe("25")
+    expect(indexerChildEnv().GOMAXPROCS).toBe("8")
+    expect(indexerChildEnv({ GOMAXPROCS: "4" }).GOMAXPROCS).toBe("4")
+    expect(indexerChildEnv({ GOGC: "25" }).GOGC).toBe("25")
   })
 
   it("keeps allowlisted toolchain, HOME, and cache roots", () => {
@@ -67,7 +67,7 @@ describe("withIndexerGoLimits", () => {
     process.env.GOPATH = "/explicit/gopath"
     process.env.GOMODCACHE = "/explicit/gomodcache"
 
-    const env = withIndexerGoLimits({
+    const env = indexerChildEnv({
       JAVA_HOME: "/custom/jdk",
       PUB_CACHE: undefined,
       GOMAXPROCS: "4",
@@ -94,7 +94,7 @@ describe("withIndexerGoLimits", () => {
     delete process.env.GOCACHE
     process.env.HOME = "/home/indexer"
 
-    const env = withIndexerGoLimits()
+    const env = indexerChildEnv()
     expect(env.HOME).toBe("/home/indexer")
     expect(env.GOPATH).toBe("/home/indexer/go")
     expect(env.GOMODCACHE).toBe("/home/indexer/go/pkg/mod")
@@ -107,7 +107,7 @@ describe("withIndexerGoLimits", () => {
     delete process.env.GOMODCACHE
     delete process.env.GOCACHE
 
-    const env = withIndexerGoLimits()
+    const env = indexerChildEnv()
     expect(env.GOPATH).toBe("/tmp/ctxpipe-go")
     expect(env.GOMODCACHE).toBe("/tmp/ctxpipe-go/pkg/mod")
     expect(env.GOCACHE).toBe("/tmp/ctxpipe-go/cache")
@@ -124,7 +124,7 @@ describe("withIndexerGoLimits", () => {
     process.env.OPENAI_API_KEY = "sk-secret"
     process.env.UNRELATED_FLAG = "should-not-pass"
 
-    const env = withIndexerGoLimits({
+    const env = indexerChildEnv({
       ...process.env,
       PATH: "/child/bin",
       DATABASE_URL: "postgres://caller:secret@localhost/ctxpipe",

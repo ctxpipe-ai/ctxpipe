@@ -216,9 +216,10 @@ test("the manifest matches its schema and lists each check of each family", asyn
       check.lane === "latency" || check.family === "eval",
       check.id,
     )
+    // release-assets-age reads the current release assets of GitHub.
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-"),
+      !check.lane.startsWith("image-") && check.lane !== "release-assets-age",
       check.id,
     )
   }
@@ -404,10 +405,15 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The checks with the path guard: the only eval check, and the release
-  // test on AWS, which only the changelog of a release selects.
+  // The checks with the path guard: the only eval check, the release test
+  // on AWS, which only the changelog of a release selects, the pyrefly
+  // accuracy harness, which needs Docker and large checkouts on a host,
+  // and the parity harness of scip-tsrs, which only the indexer and its
+  // harness select.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts",
+    "build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
     "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
   ])
@@ -583,6 +589,23 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     { encoding: "utf8" },
   ).stdout.trim()
   symlinkSync(python, join(bin, "python"))
+  // The corpus view of the twin (corpus.py): the CTX arm mounts the
+  // checkouts of each question from it, so the smoke tier fetches no
+  // repository.
+  const view = spawnSync(
+    python,
+    [
+      "-c",
+      "import json, corpus; print(corpus.view_of(json.load(open('arms.json'))['twins']['zulip-v2'])[0])",
+    ],
+    {
+      cwd: join(root, "apps/backend/evals/bench"),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home },
+    },
+  ).stdout.trim()
+  assert.match(view, /\/corpus\/views\/r\d+-[0-9a-f]{16}$/)
+  mkdirSync(view, { recursive: true })
   writeFileSync(join(bin, "harbor"), standInHarbor, { mode: 0o755 })
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
@@ -742,6 +765,12 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     notPortable,
     [
       "build:image",
+      // The pyrefly accuracy harness measures memory and time in a container
+      // of the host.
+      "build:pyrefly",
+      // The parity harness of scip-tsrs runs Linux containers of the CPU of
+      // the host.
+      "build:scip",
       // Cargo builds native code for the host.
       "cargo:test",
       // The files of the denylist: one contracts file, and the backend
@@ -1959,4 +1988,104 @@ test("a planned job traces its checks when TRACE names a folder", () => {
   } finally {
     rmSync(directory, { recursive: true, force: true })
   }
+})
+
+// The order in which the runner starts and ends the commands of the checks,
+// with stand-ins of `pnpm`, `docker` and `bash` (the codesearch lane starts
+// `bash run-vitest-docker.sh`) first on PATH. Each stand-in writes
+// "start <command>" to one log, and "end <command>" when it ends. With
+// `together`, a stand-in (not the package build) ends only when that many
+// commands started since the last end before its own start, or after 20
+// seconds, so the order of the
+// lines shows which commands ran at the same time and does not depend on how
+// fast the host is. The stand-ins write no result, so a check of the
+// codesearch lane does not pass.
+function commandOrder(ids, env, together) {
+  const directory = mkdtempSync(join(tmpdir(), "ctxpipe-order-"))
+  try {
+    const bin = join(directory, "bin")
+    mkdirSync(bin)
+    const log = join(directory, "order.log")
+    const wait = together
+      ? `[ "$1" = --filter ] || for _ in $(seq 200); do
+  [ $(( $(grep -c '^start' "${log}") - ended )) -ge ${together} ] && break
+  sleep 0.1
+done`
+      : ""
+    for (const name of ["pnpm", "docker", "bash"])
+      writeFileSync(
+        join(bin, name),
+        `#!/bin/sh
+[ "$1" = info ] && exit 0
+ended=$(grep -c '^end' "${log}" 2>/dev/null)
+echo "start ${name} \${1##*/}" >> "${log}"
+${wait}
+echo "end ${name} \${1##*/}" >> "${log}"
+`,
+        { mode: 0o755 },
+      )
+    const result = spawnSync(
+      process.execPath,
+      [join(root, "scripts/checks/run.mjs"), "--logs", join(directory, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${ids.join("\n")}\n`,
+        env: { ...env, PATH: `${bin}:${process.env.PATH}` },
+      },
+    )
+    assert.ok(existsSync(log), result.stdout + result.stderr)
+    return readFileSync(log, "utf8").trim().split("\n")
+  } finally {
+    rmSync(directory, { recursive: true, force: true })
+  }
+}
+
+// The Vitest lane comes before the image build: a runner that waits on its
+// command in a blocking call would hold back the families after it.
+const orderIds = [
+  "build:package-cli:packages/cli/package.json",
+  "vitest:codesearch:apps/codesearch/src/auth/jwt.test.ts",
+  "build:image-backend:apps/backend/Dockerfile",
+  "lint:oxlint:.oxlintrc.json",
+  "lint:format:.oxfmtrc.json",
+]
+
+test("with a host cap of workers, the runner runs a package build alone, then the checks of the other families together", () => {
+  // factory check sets VITEST_MAX_WORKERS to the CPUs of a host slot. A
+  // package build writes its output into the checkout, so no other check
+  // runs beside it.
+  const order = commandOrder(
+    orderIds,
+    { ...process.env, VITEST_MAX_WORKERS: "4" },
+    4,
+  )
+  assert.deepEqual(
+    order.slice(0, 2),
+    ["start pnpm --filter", "end pnpm --filter"],
+    order.join("\n"),
+  )
+  assert.deepEqual(
+    order.slice(2, 6).sort(),
+    [
+      "start bash run-vitest-docker.sh",
+      "start docker buildx",
+      "start pnpm format:check",
+      "start pnpm lint",
+    ],
+    order.join("\n"),
+  )
+  assert.equal(order.length, 10)
+})
+
+test("without a host cap of workers, as in CI, the runner runs one check at a time", () => {
+  const { VITEST_MAX_WORKERS: _cap, ...env } = process.env
+  const order = commandOrder(orderIds, env, 0)
+  assert.equal(order.length, 10)
+  for (let index = 0; index < order.length; index += 2)
+    assert.equal(
+      order[index + 1],
+      order[index].replace("start", "end"),
+      order.join("\n"),
+    )
 })

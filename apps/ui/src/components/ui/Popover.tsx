@@ -6,8 +6,8 @@ import {
   composeRenderProps,
   OverlayArrow,
 } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
-import { tv } from "tailwind-variants"
+
+import { tv, twMerge } from "@/lib/utils"
 
 export interface PopoverProps extends Omit<AriaPopoverProps, "children"> {
   showArrow?: boolean

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { parse } from "yaml"
 
 import {
   frontmatterOf,
@@ -54,7 +55,7 @@ The preview cache keys on the URL only.
 
 ### 2026-03-02T10:00:00Z · person-0034
 
-We decided to key the cache on the content type too.
+We decided to key the cache on the content type too, in preview_key.
 
 ### 2026-03-03T10:00:00Z · ci-helper[bot] (bot)
 
@@ -286,7 +287,7 @@ describe("the source twin of the arm tools", () => {
       [
         "person-0034",
         "User",
-        "We decided to key the cache on the content type too.",
+        "We decided to key the cache on the content type too, in preview_key.",
       ],
       ["ci-helper[bot]", "Bot", "Labels updated."],
     ])
@@ -335,42 +336,47 @@ describe("the source twin of the arm tools", () => {
     expect(diff.status).toBe(404)
   })
 
-  it("searches issues with the AND of the stemmed words and the qualifiers, best match first", async () => {
-    const search = async (q: string) =>
-      (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
-        total_count: number
-        items: Array<{ number: number }>
-      }
-    // "caches" and "keyed" match "cache" and "key"; the title weighs more:
-    // both words are in the title of the pull request.
-    expect(
-      (await search("repo:acme/server caches keyed")).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([9, 7])
+  const search = async (q: string) =>
+    (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
+      total_count: number
+      items: Array<{ number: number }>
+    }
+  const numbers = async (q: string) =>
+    (await search(q)).items.map((i) => i.number)
+
+  it("searches issues with the AND of the words and the qualifiers, best match first", async () => {
+    // A base form matches its inflections ("key" matches "keys"); the title
+    // weighs more: both words are in the title of the pull request.
+    expect(await numbers("repo:acme/server key cache")).toEqual([9, 7])
     expect(
       (await search("repo:acme/server cache kubernetes")).total_count,
     ).toBe(0)
-    expect(
-      (await search("repo:acme/server is:pr cache")).items.map((i) => i.number),
-    ).toEqual([9])
-    expect(
-      (await search('repo:acme/server label:"area: previews"')).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([7])
-    expect(
-      (await search("org:acme created:>2026-03-04")).items.map((i) => i.number),
-    ).toEqual([9])
-    expect(
-      (await search("org:acme cache -normalized")).items.map((i) => i.number),
-    ).toEqual([7])
-    expect(
-      (await search('org:acme "upstream server" in:title')).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([7])
+    expect(await numbers("repo:acme/server is:pr cache")).toEqual([9])
+    expect(await numbers('repo:acme/server label:"area: previews"')).toEqual([
+      7,
+    ])
+    expect(await numbers("org:acme created:>2026-03-04")).toEqual([9])
+    expect(await numbers('org:acme "upstream server" in:title')).toEqual([7])
     expect((await get("/api/v3/search/code?q=cache")).status).toBe(422)
+  })
+
+  it("matches the words as real GitHub search does", async () => {
+    // An inflection matches only itself, and a word is no prefix.
+    expect(await numbers("repo:acme/server keys")).toEqual([7])
+    expect(await numbers("repo:acme/server keyed")).toEqual([])
+    expect(await numbers("repo:acme/server previ")).toEqual([])
+    // A word with `_` or `.` is one word, not the AND of its parts.
+    expect(await numbers("repo:acme/server preview_key")).toEqual([7])
+    expect(await numbers("repo:acme/server key_preview")).toEqual([])
+    // A phrase matches across punctuation.
+    expect(await numbers('repo:acme/server "previews key"')).toEqual([9])
+    // A number matches the number of the item.
+    expect(await numbers("repo:acme/server 9")).toEqual([9])
+    expect(await numbers("repo:acme/server #9")).toEqual([9])
+    // `-` negates only a qualifier; NOT negates a word.
+    expect(await numbers("org:acme cache -normalized")).toEqual([9])
+    expect(await numbers("org:acme cache NOT normalized")).toEqual([7])
+    expect(await numbers("org:acme cache -is:pr")).toEqual([7])
   })
 
   it("answers the GraphQL queries of the GitHub MCP server as a server with no issue fields", async () => {
@@ -503,8 +509,78 @@ const python = (code: string, ...args: string[]) =>
     { encoding: "utf8" },
   )
 
+describe("the text search of the store twin", () => {
+  it("keeps a number as a word, and drops a fuzzy or boost suffix", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin
+texts = ["upgrade to java 21", "java 17 only", "the checkpoint timeout"]
+print(json.dumps({query: [store_twin.text_query(query)[0](text) for text in texts] for query in ("java 21", "checkpoint~2 timeout^3")}))`,
+      ),
+    )
+    expect(result["java 21"]).toEqual([true, false, false])
+    expect(result["checkpoint~2 timeout^3"]).toEqual([false, false, true])
+  })
+
+  it("puts a review reply in the thread of the comment that it answers", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin, source_twin, tempfile
+from pathlib import Path
+user = {"login": "alice", "type": "User"}
+record = {
+  "issue": {"id": 11, "number": 5, "title": "t", "body": "b", "state": "closed", "state_reason": None, "user": user, "labels": [], "assignees": [], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "closed_at": "2026-01-02T00:00:00Z", "html_url": "https://github.com/acme/server/pull/5"},
+  "pull": {"id": 99, "state": "closed", "merged": True, "merged_at": "2026-01-02T00:00:00Z", "draft": False, "base": {"ref": "main", "sha": None}, "head": {"ref": "x", "sha": None}, "requested_reviewers": []},
+  "comments": [], "reviews": [], "files": [],
+  "review_comments": [
+    {"id": 101, "user": user, "body": "why?", "created_at": "2026-01-01T01:00:00Z", "path": "a.py", "line": 3},
+    {"id": 102, "user": {"login": "bob", "type": "User"}, "body": "because", "created_at": "2026-01-01T02:00:00Z", "path": "a.py", "line": 3, "in_reply_to_id": 101},
+    {"id": 103, "user": user, "body": "other", "created_at": "2026-01-01T03:00:00Z", "path": "b.py", "line": 1},
+    {"id": 104, "user": user, "body": "first reply", "created_at": "2026-01-01T04:00:00Z", "path": "c.py", "line": 2, "in_reply_to_id": 90},
+    {"id": 105, "user": {"login": "bob", "type": "User"}, "body": "second reply", "created_at": "2026-01-01T05:00:00Z", "path": "c.py", "line": 2, "in_reply_to_id": 90},
+  ],
+}
+store = Path(tempfile.mkdtemp())
+(store / "github" / "acme" / "server").mkdir(parents=True)
+(store / "github" / "acme" / "server" / "5.json").write_text(json.dumps(record))
+snapshot = store_twin.StoreSnapshot(store)
+item = snapshot.items[("acme", "server", 5)]
+github = source_twin.GitHub(snapshot)
+threads = github.graphql({"query": "query { reviewThreads }", "variables": {"owner": "acme", "repo": "server", "prNum": 5}})["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
+rest = [github.review_comment(item, c, i) for i, c in enumerate(item["reviewComments"])]
+print(json.dumps({"threads": [[c["body"] for c in t["comments"]["nodes"]] for t in threads], "replyTo": [c.get("in_reply_to_id") for c in rest]}))`,
+      ),
+    )
+    // The replies of a first comment that the freeze left out (id 90) share one thread.
+    expect(result.threads).toEqual([
+      ["why?", "because"],
+      ["other"],
+      ["first reply", "second reply"],
+    ])
+    expect(result.replyTo).toEqual([null, 101, null, 90, 90])
+  })
+
+  it("ranks a word of a short summary above many hits in a long log", () => {
+    const result = JSON.parse(
+      python(
+        `import store_twin
+log = " ".join(["at org.apache.flink.minicluster.run(minicluster.java:21)"] * 300)
+items = [
+  {"key": "log", "text": {"summary": "a test fails on ci", "description": log}},
+  {"key": "summary", "text": {"summary": "minicluster can deadlock at shut down", "description": "the minicluster waits for itself"}},
+  {"key": "other", "text": {"summary": "a scheduler bug", "description": "nothing to see"}},
+]
+words = [(store_twin.text_query("minicluster")[1], ["summary", "description"])]
+scores = store_twin.rank(items, words, {"summary": 3.0, "description": 1.0})
+print(json.dumps(sorted((i["key"] for i in items if scores.get(id(i))), key=lambda k: -scores[id(next(i for i in items if i["key"] == k))])))`,
+      ),
+    )
+    expect(result).toEqual(["summary", "log"])
+  })
+})
+
 describe("the runner, recorder and analyzer of the arm tools", () => {
-  it("mounts only the repositories, adds the source tools, and keys the cache on the twin", () => {
+  it("mounts only the repositories of the question, adds the source tools, and keys the cache on the twin", () => {
     const result = JSON.parse(
       python(
         `import run
@@ -515,15 +591,15 @@ twin = config["twins"]["zulip-v2"]
 args = SimpleNamespace(out=Path("/runs/x"))
 model = config["models"]["haiku"]
 corpus = Path("/corpus/view")
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t1-python-zulip-api-938"
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 job = run.job_config(args, config, twin, "tools", config["arms"]["tools"], model, task, "r1", corpus)
 import os
 os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
-env = run.harbor_env(args, config, config["arms"]["tools"], model, "r1", None, corpus)
+env = run.harbor_env(args, config, twin, config["arms"]["tools"], model, "r1", None, corpus)
 print(json.dumps({
   "job": job,
   "env": {k: v for k, v in env.items() if k.startswith(("SOURCE_TWIN", "GITHUB_SNAPSHOT", "MCP_PROXY"))},
-  "preamble": run.preamble(config, twin, config["arms"]["tools"]),
+  "preamble": run.preamble(config, twin, config["arms"]["tools"], "tools", run.task_repos(task)),
   # The Harbor of the host is no part of the key that this test checks.
   "keys": [(setattr(run, "version", lambda name: "1.0"), run.cache_key(config, twin, arm, model, task, 1, None))[1] for arm in ("tools", "b1plus")],
 }))`,
@@ -533,8 +609,14 @@ print(json.dumps({
     expect(job.environment.mounts).toEqual([
       {
         type: "bind",
-        source: "/corpus/view/repos",
-        target: "/app/org/repos",
+        source: "/corpus/view/repos/zulip",
+        target: "/app/org/repos/zulip",
+        read_only: true,
+      },
+      {
+        type: "bind",
+        source: "/corpus/view/repos/zulip-terminal",
+        target: "/app/org/repos/zulip-terminal",
         read_only: true,
       },
     ])
@@ -542,7 +624,11 @@ print(json.dumps({
       job.environment.extra_docker_compose.map((f: string) =>
         f.split("/").at(-1),
       ),
-    ).toEqual(["model-gateway.yaml", "source-tools.yaml"])
+    ).toEqual([
+      "model-gateway.yaml",
+      "egress-sidecar.yaml",
+      "source-tools.yaml",
+    ])
     expect(job.agents[0].extra_allowed_hosts).toEqual([
       "ctxpipe-model-gateway",
       "github-snapshot",
@@ -573,42 +659,61 @@ print(json.dumps({
     expect(keys[0]).not.toBe(keys[1])
   })
 
-  it("sees a gold issue or chat topic through its source record, and counts the source calls", () => {
-    const dir = mkdtempSync(join(tmpdir(), "orgbench-tools-record-"))
-    writeFileSync(
-      join(dir, "task.toml"),
-      `[metadata]
-gold_context = ["github/issues/zulip/zulip/24044.md", "chat/zulip/9/2476396.md", "repos/zulip/tools/setup/lang.json"]
-gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.org/#narrow/channel/9/near/2476396", "https://github.com/zulip/zulip/blob/x/tools/setup/lang.json"]
-`,
+  it("gives each build of the arm ctx the sources text of its twin", () => {
+    const result = JSON.parse(
+      python(
+        `import run
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["flink-v1"]
+print(json.dumps([run.preamble(config, twin, config["arms"]["ctx"], name, [("apache/flink", "flink")]) for name in ("ctx", "ctx:kept", "ctx:c1")]))`,
+      ),
     )
-    const seen = (text: string, sources: boolean) =>
-      JSON.parse(
-        python(
-          "import record; from pathlib import Path; print(json.dumps(record.gold_seen(Path(sys.argv[2]), sys.argv[3], sys.argv[4] == '1')))",
-          dir,
-          text,
-          sources ? "1" : "0",
-        ),
+    for (const preamble of result)
+      expect(preamble).toContain("the issues (in the Linear shape)")
+  })
+
+  it("gives the arms checkout, tools and ctx the same checkout, and the same words except the sources", () => {
+    const result = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+args = SimpleNamespace(out=Path("/runs/x"))
+model = config["models"]["haiku"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+print(json.dumps({arm: {
+  "mounts": run.job_config(args, config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["mounts"],
+  "preamble": run.preamble(config, twin, config["arms"][arm], arm, run.task_repos(task)),
+} for arm in ("checkout", "tools", "ctx")}))`,
+      ),
+    )
+    const checkout =
+      "The repositories of the question are checked out at the snapshot commit: https://github.com/zulip/zulip in /app/org/repos/zulip, https://github.com/zulip/zulip-terminal in /app/org/repos/zulip-terminal."
+    for (const arm of ["checkout", "tools", "ctx"]) {
+      expect(result[arm].mounts).toEqual(result.checkout.mounts)
+      expect(result[arm].preamble).toContain(checkout)
+      expect(result[arm].preamble).toMatch(
+        /Use only those sources, not the web\./,
       )
-    const text =
-      '{"html_url":"https://github.com/zulip/zulip/issues/24044"} {"id": 2476396} tools/setup/lang.json'
-    expect(seen(text, true)).toEqual([
-      [
-        "github/issues/zulip/zulip/24044.md",
-        "chat/zulip/9/2476396.md",
-        "repos/zulip/tools/setup/lang.json",
-      ],
-      3,
-    ])
-    // Another arm sees only the path; a longer number is not the message.
-    expect(seen(text, false)).toEqual([
-      ["repos/zulip/tools/setup/lang.json"],
-      3,
-    ])
-    expect(
-      seen('{"id": 24763961} github.com/zulip/zulip/issues/240441', true),
-    ).toEqual([[], 3])
+    }
+    expect(result.checkout.preamble).not.toMatch(
+      /GitHub MCP|ctxpipe|Zulip REST/,
+    )
+    expect(result.ctx.preamble).toContain("ctxpipe MCP tools")
+    expect(result.ctx.preamble).not.toContain("/app is empty")
+    // Only the sentence of the sources differs: the text before and after it is the same.
+    const around = (text: string) => [
+      text.slice(0, text.indexOf(checkout)),
+      text.slice(text.indexOf("Use only those sources")),
+    ]
+    expect(around(result.tools.preamble)).toEqual(
+      around(result.checkout.preamble),
+    )
+    expect(around(result.ctx.preamble)).toEqual(
+      around(result.checkout.preamble),
+    )
   })
 
   it("reports each arm against the arm tools, and a run with no source call as tool not used", () => {
@@ -647,7 +752,6 @@ gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.
         errorClass: null,
         toolCalls: {},
         mcpCalls: 0,
-        goldSeen: [],
         goldCount: 2,
         argErrors: 0,
         tokens: { input: 1, output: 1, cacheRead: 0, cacheWrite: 0 },
@@ -697,5 +801,73 @@ gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.
     expect(markdown).toContain(
       "**b1plus − tools:** mean delta 0.3 over 3 tasks",
     )
+  })
+})
+
+describe("the egress sidecar of each trial", () => {
+  it("gives each arm Harbor's gost config of the pinned Harbor with a read timeout of 300 s", () => {
+    const file = readFileSync(join(BENCH, "egress-sidecar.yaml"), "utf8")
+    // The copy names the Harbor of requirements.in: a bump needs a new copy.
+    const pin = /^harbor==(\S+)$/m.exec(
+      readFileSync(join(BENCH, "requirements.in"), "utf8"),
+    )?.[1]
+    expect(file).toContain(`the gost.yaml of Harbor ${pin} (requirements.in)`)
+    const compose = parse(file)
+    expect(
+      compose.services["harbor-docker-egress-control-sidecar"].configs,
+    ).toEqual([
+      { source: "egress-gost", target: "/opt/egress-sidecar/gost.yaml" },
+    ])
+    const gost = parse(compose.configs["egress-gost"].content)
+    expect(gost.services[0]).toMatchObject({
+      bypass: "allowlist",
+      handler: {
+        type: "red",
+        metadata: { sniffing: true, readTimeout: "300s" },
+      },
+    })
+    expect(gost.bypasses[0]).toMatchObject({
+      name: "allowlist",
+      whitelist: true,
+      file: { path: "/opt/egress-sidecar/allowlist.txt" },
+    })
+    // run.py adds the file to the trial of each arm (an arm with gold
+    // context reads files of a real corpus, so this test leaves it out).
+    const files = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+model = config["models"]["haiku"]
+print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out=Path("/runs/x")), config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["extra_docker_compose"]] for arm in config["arms"] if not config["arms"][arm]["goldContext"]}))`,
+      ),
+    ) as Record<string, string[]>
+    expect(Object.keys(files).length).toBeGreaterThan(0)
+    for (const list of Object.values(files))
+      expect(list).toContain("egress-sidecar.yaml")
+  })
+
+  it("gives a baseline a new cache key when the egress sidecar config changes", () => {
+    // A cached baseline ran with one sidecar config: another config is a new key.
+    const keys = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+model = config["models"]["haiku"]
+run.version = lambda name: "1.0"
+key = lambda: run.cache_key(config, twin, "checkout", model, task, 1, None)
+before = key()
+read = Path.read_bytes
+Path.read_bytes = lambda path: read(path) + (b"# other" if path.name == "egress-sidecar.yaml" else b"")
+print(json.dumps([before, key()]))`,
+      ),
+    ) as string[]
+    expect(keys[0]).not.toBe(keys[1])
   })
 })
