@@ -1,7 +1,8 @@
 //! Compares the occurrences of two SCIP indexes by (document, range, role).
 //!
 //! Usage: `scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]
-//! [--characters] [--fallback-locals] [--causes typescript|python]`
+//! [--characters] [--fallback-locals] [--causes typescript|python]
+//! [--strip-module-prefix <prefix>] [--ignore-project-package]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has
@@ -18,18 +19,33 @@
 //!   with no definition in its document. It also gives the counts of the
 //!   "named" occurrences, without the fallback locals of the reference, and
 //!   the sample then takes only keys where the reference names a symbol.
+//! - `--strip-module-prefix <prefix>` removes the prefix from the module name
+//!   of each reference symbol (`` `src.pkg.mod`/X# `` becomes
+//!   `` `pkg.mod`/X# ``). scip-python names a module by its path from the
+//!   project root, and pyrefly by its import name: in a `src/` layout, the
+//!   prefix is `src.`.
+//! - `--ignore-project-package` writes `. .` as the name and the version of the
+//!   project package of each index: the package of the symbols that the
+//!   index defines. The two indexers can read another project name or
+//!   version (scip-python takes the Git commit when `pyproject.toml` has no
+//!   version, and it reads no name from a file that its TOML parser refuses).
+//!   The other packages, for example the standard library, stay.
 //! - `--causes python` gives the cause classes of Python symbols. The default
 //!   `typescript` gives the classes of TypeScript symbols.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
 
 use anyhow::{Context as _, Result};
 use protobuf::Message;
 use scip::types::{Document, Index, PositionEncoding};
 
-type Key = (String, Vec<i32>, i32);
+/// The document path, the range and the role of an occurrence. The keys of
+/// one document share one path, so the memory stays in proportion to the
+/// size of the index, also when an untrusted index has a long path.
+type Key = (Rc<str>, Vec<i32>, i32);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Causes {
@@ -40,6 +56,9 @@ enum Causes {
 struct Options {
     source_root: Option<PathBuf>,
     characters: bool,
+    /// The prefixes to remove, longest first.
+    strip_module_prefixes: Vec<String>,
+    ignore_project_package: bool,
     fallback_locals: bool,
     causes: Causes,
 }
@@ -91,10 +110,30 @@ fn is_fallback_local(symbol: &str) -> bool {
     symbol.starts_with("local ")
 }
 
-/// Reads the lines of a source file.
+/// Reads the lines of a source file. The document path comes from an index,
+/// and an index can come from an untrusted indexer. Thus the path must be a
+/// relative path to a regular file inside `root`, also after the symbolic
+/// links resolve.
 fn read_lines(root: &Path, path: &str) -> Result<Vec<String>> {
-    let text = fs::read_to_string(root.join(path))
+    let relative = Path::new(path);
+    if relative
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        anyhow::bail!("{path}: not a relative path inside the source root");
+    }
+    let base = root
+        .canonicalize()
+        .with_context(|| format!("read {}", root.display()))?;
+    let full = base
+        .join(relative)
+        .canonicalize()
         .with_context(|| format!("read the source text of {path}"))?;
+    if !full.starts_with(&base) || !fs::metadata(&full)?.is_file() {
+        anyhow::bail!("{path}: not a regular file inside the source root");
+    }
+    let text =
+        fs::read_to_string(&full).with_context(|| format!("read the source text of {path}"))?;
     Ok(text.lines().map(str::to_owned).collect())
 }
 
@@ -114,6 +153,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
     let mut total = 0;
     let mut fallback_locals = 0;
     for document in &index.documents {
+        let path: Rc<str> = Rc::from(document.relative_path.as_str());
         let unit = unit_of(document);
         let text = match characters {
             Some(root) if unit != Unit::Utf32 => read_lines(root, &document.relative_path)?,
@@ -123,7 +163,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
         // else the range as written.
         let in_characters = |range: &[i32]| -> Vec<i32> {
             let mut range = range.to_vec();
-            if characters.is_some() && (range.len() == 3 || range.len() == 4) {
+            if characters.is_some() {
                 let line = |n: i32| text.get(n as usize).map(String::as_str).unwrap_or("");
                 let end_line = if range.len() == 4 { range[2] } else { range[0] };
                 let last = range.len() - 1;
@@ -135,6 +175,20 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
         // Local numbers depend on the visit order. Name a local by the range
         // of its definition in the document instead.
         let mut locals: HashMap<&str, String> = HashMap::new();
+        // SCIP gives a range in 3 or 4 elements. The index can come from an
+        // untrusted indexer, and a local takes its name from the range of
+        // its definition, so a longer range stops the run.
+        if let Some(occurrence) = document
+            .occurrences
+            .iter()
+            .find(|occurrence| !matches!(occurrence.range.len(), 3 | 4))
+        {
+            anyhow::bail!(
+                "{}: a range of {} elements; SCIP gives 3 or 4",
+                document.relative_path.chars().take(200).collect::<String>(),
+                occurrence.range.len()
+            );
+        }
         for occurrence in &document.occurrences {
             if occurrence.symbol.starts_with("local ") && occurrence.symbol_roles & 1 == 1 {
                 locals
@@ -154,7 +208,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
             let range = single_line(in_characters(&occurrence.range));
             let role = occurrence.symbol_roles & 1;
             occurrences
-                .entry((document.relative_path.clone(), range, role))
+                .entry((Rc::clone(&path), range, role))
                 .or_default()
                 .insert(symbol);
         }
@@ -271,6 +325,8 @@ fn parse_options(flags: &[String]) -> Result<Options> {
         characters: false,
         fallback_locals: false,
         causes: Causes::TypeScript,
+        strip_module_prefixes: Vec::new(),
+        ignore_project_package: false,
     };
     let mut rest = flags.iter();
     while let Some(flag) = rest.next() {
@@ -280,6 +336,11 @@ fn parse_options(flags: &[String]) -> Result<Options> {
             "--source-root" => {
                 let value = rest.next().context("--source-root needs a value")?;
                 options.source_root = Some(PathBuf::from(value));
+            }
+            "--ignore-project-package" => options.ignore_project_package = true,
+            "--strip-module-prefix" => {
+                let value = rest.next().context("--strip-module-prefix needs a value")?;
+                options.strip_module_prefixes.push(value.clone());
             }
             "--causes" => {
                 options.causes = match rest.next().map(String::as_str) {
@@ -291,6 +352,10 @@ fn parse_options(flags: &[String]) -> Result<Options> {
             _ => anyhow::bail!("unknown flag {flag}"),
         }
     }
+    // The longest prefix first, so that `a.b.` wins over `a.`.
+    options
+        .strip_module_prefixes
+        .sort_by_key(|prefix| std::cmp::Reverse(prefix.len()));
     if options.characters && options.source_root.is_none() {
         anyhow::bail!("--characters needs --source-root");
     }
@@ -310,7 +375,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         anyhow::bail!(
-            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python]"
+            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python] [--strip-module-prefix <prefix>] [--ignore-project-package]"
         );
     }
     let options = parse_options(&args[2..])?;
@@ -318,8 +383,29 @@ fn main() -> Result<()> {
         .source_root
         .as_deref()
         .filter(|_| options.characters);
-    let reference = load(&read_index(&args[0])?, characters)?;
-    let candidate = load(&read_index(&args[1])?, characters)?;
+    let mut reference = load(&read_index(&args[0])?, characters)?;
+    if !options.strip_module_prefixes.is_empty() {
+        for symbols in reference.occurrences.values_mut() {
+            *symbols = symbols
+                .iter()
+                .map(|symbol| {
+                    options
+                        .strip_module_prefixes
+                        .iter()
+                        .map(|prefix| strip_module_prefix(symbol, prefix))
+                        .find(|stripped| stripped != symbol)
+                        .unwrap_or_else(|| symbol.clone())
+                })
+                .collect();
+        }
+    }
+    let mut candidate = load(&read_index(&args[1])?, characters)?;
+    let project_packages = options.ignore_project_package.then(|| {
+        (
+            ignore_project_package(&mut reference),
+            ignore_project_package(&mut candidate),
+        )
+    });
     let Comparison {
         all: counts,
         by_role,
@@ -344,6 +430,20 @@ fn main() -> Result<()> {
         percent(counts.missing, reference_total),
         counts.extra
     );
+    if let Some((a, b)) = &project_packages {
+        let list = |packages: &BTreeSet<String>| {
+            packages
+                .iter()
+                .map(|p| p.trim_end())
+                .collect::<Vec<_>>()
+                .join("; ")
+        };
+        println!(
+            "project packages: reference {}, candidate {}",
+            list(a),
+            list(b)
+        );
+    }
     for (role, c) in &by_role {
         println!(
             "  {}: same {}, different {}, missing {}, extra {}",
@@ -429,7 +529,7 @@ fn main() -> Result<()> {
             .wrapping_add(1442695040888963407);
         (state >> 33) as usize
     };
-    let mut lines: HashMap<String, Vec<String>> = HashMap::new();
+    let mut lines: HashMap<Rc<str>, Vec<String>> = HashMap::new();
     for _ in 0..20.min(differences.len()) {
         let index = next() % differences.len();
         let Difference {
@@ -455,6 +555,62 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Removes `prefix` from the start of the module name of a symbol, the
+/// first backticked descriptor. A module name that is then one plain
+/// identifier loses its backticks, as SCIP writes it (`` `src.pkg`/X# ``
+/// becomes `pkg/X#`).
+fn strip_module_prefix(symbol: &str, prefix: &str) -> String {
+    let needle = format!("`{prefix}");
+    let Some(start) = symbol.find(&needle) else {
+        return symbol.to_owned();
+    };
+    let rest = &symbol[start + needle.len()..];
+    let Some(end) = rest.find('`') else {
+        return symbol.to_owned();
+    };
+    let module = &rest[..end];
+    let plain = !module.is_empty()
+        && module
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || "_+-$".contains(c));
+    let quote = if plain { "" } else { "`" };
+    format!(
+        "{}{quote}{module}{quote}{}",
+        &symbol[..start],
+        &rest[end + 1..]
+    )
+}
+
+/// Writes `. .` as the name and the version of the project package: the
+/// package of each global symbol that the index defines. Returns those
+/// packages.
+fn ignore_project_package(loaded: &mut Loaded) -> BTreeSet<String> {
+    let package = |symbol: &str| -> Option<String> {
+        let parts: Vec<&str> = symbol.splitn(5, ' ').collect();
+        (parts.len() == 5 && !symbol.starts_with("local"))
+            .then(|| format!("{} {} {} {} ", parts[0], parts[1], parts[2], parts[3]))
+    };
+    let projects: BTreeSet<String> = loaded
+        .occurrences
+        .iter()
+        .filter(|(key, _)| key.2 == 1)
+        .flat_map(|(_, symbols)| symbols.iter().filter_map(|s| package(s)))
+        .collect();
+    for symbols in loaded.occurrences.values_mut() {
+        *symbols = symbols
+            .iter()
+            .map(|symbol| match package(symbol) {
+                Some(prefix) if projects.contains(&prefix) => {
+                    let parts: Vec<&str> = symbol.splitn(3, ' ').collect();
+                    format!("{} {} . . {}", parts[0], parts[1], &symbol[prefix.len()..])
+                }
+                _ => symbol.clone(),
+            })
+            .collect();
+    }
+    projects
 }
 
 /// The language class of a document.
@@ -725,6 +881,24 @@ mod tests {
     }
 
     #[test]
+    fn a_source_path_stays_inside_the_source_root() {
+        let base = std::env::temp_dir().join(format!("scip-diff-root-{}", std::process::id()));
+        let root = base.join("checkout");
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/a.py"), "x = 1\n").unwrap();
+        fs::write(base.join("secret"), "token\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("secret"), root.join("link.py")).unwrap();
+        assert_eq!(read_lines(&root, "pkg/a.py").unwrap(), ["x = 1"]);
+        for path in ["../secret", "/etc/hosts", "/dev/zero", "pkg"] {
+            assert!(read_lines(&root, path).is_err(), "{path}");
+        }
+        #[cfg(unix)]
+        assert!(read_lines(&root, "link.py").is_err());
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
     fn python_causes_name_the_known_classes() {
         let p = "scip-python python p 1 ";
         let cause = |a: &str, b: &str| python_cause(&format!("{p}{a}"), &format!("{p}{b}"));
@@ -748,6 +922,83 @@ mod tests {
     }
 
     #[test]
+    fn a_module_prefix_goes_away() {
+        let p = "scip-python python p 1 ";
+        let strip = |s: &str| strip_module_prefix(&format!("{p}{s}"), "src.");
+        assert_eq!(strip("`src.pkg.mod`/X#"), format!("{p}`pkg.mod`/X#"));
+        assert_eq!(strip("`src.pkg`/X#f()."), format!("{p}pkg/X#f()."));
+        assert_eq!(strip("`pkg.mod`/X#"), format!("{p}`pkg.mod`/X#"));
+        assert_eq!(strip("src/__init__:"), format!("{p}src/__init__:"));
+        assert_eq!(strip_module_prefix("local 3", "src."), "local 3");
+    }
+
+    #[test]
+    fn the_project_package_is_dot_dot_on_both_sides() {
+        let stdlib = "scip-python python python-stdlib 3.11 builtins/str#";
+        let reference = index(
+            "a.py",
+            UNSPECIFIED,
+            vec![
+                occurrence(&[0, 0, 1], "scip-python python . . `a`/f().", 1),
+                occurrence(&[1, 0, 1], "scip-python python . . `a`/f().", 0),
+                occurrence(&[2, 0, 3], stdlib, 0),
+            ],
+        );
+        let candidate = index(
+            "a.py",
+            UTF32,
+            vec![
+                occurrence(&[0, 0, 1], "scip-python python app 1.0 `a`/f().", 1),
+                occurrence(&[1, 0, 1], "scip-python python app 1.0 `a`/f().", 0),
+                occurrence(&[2, 0, 3], stdlib.replace("3.11", "3.13").as_str(), 0),
+            ],
+        );
+        let mut a = load(&reference, None).unwrap();
+        let mut b = load(&candidate, None).unwrap();
+        assert_eq!(compare(&a, &b).all.same, 0);
+        assert_eq!(
+            ignore_project_package(&mut a)
+                .into_iter()
+                .collect::<Vec<_>>(),
+            ["scip-python python . . "]
+        );
+        ignore_project_package(&mut b);
+        let comparison = compare(&a, &b);
+        // The project symbols match; the standard library keeps its version.
+        assert_eq!(comparison.all.same, 2);
+        assert_eq!(comparison.all.different, 1);
+    }
+
+    #[test]
+    fn the_keys_of_a_document_share_one_path() {
+        // An untrusted index can give a long path and many occurrences. A
+        // copy of the path in each key would multiply the memory.
+        let path = "a/".repeat(1 << 16) + "b.py";
+        let occurrences = (0..1000)
+            .map(|line| occurrence(&[line, 0, 1], "local 1", 0))
+            .collect();
+        let loaded = load(&index(&path, UTF32, occurrences), None).unwrap();
+        assert_eq!(loaded.occurrences.len(), 1000);
+        // `load` keeps no other copy, so 1000 counts show that each key
+        // holds the same path.
+        let key = loaded.occurrences.keys().next().unwrap();
+        assert_eq!(Rc::strong_count(&key.0), 1000);
+    }
+
+    #[test]
+    fn a_range_of_another_length_stops_the_run() {
+        for range in [&[0, 1][..], &[0; 5][..]] {
+            let error = load(
+                &index("a.py", UTF32, vec![occurrence(range, "local 1", 1)]),
+                None,
+            )
+            .err()
+            .unwrap();
+            assert!(error.to_string().contains("SCIP gives 3 or 4"));
+        }
+    }
+
+    #[test]
     fn options_are_opt_in() {
         let flags = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
         let defaults = parse_options(&flags("--source-root /tmp")).unwrap();
@@ -759,6 +1010,19 @@ mod tests {
         .unwrap();
         assert!(python.characters && python.fallback_locals);
         assert!(python.causes == Causes::Python);
+        assert!(python.strip_module_prefixes.is_empty() && !python.ignore_project_package);
+        assert!(
+            parse_options(&flags("--ignore-project-package"))
+                .unwrap()
+                .ignore_project_package
+        );
+        let strip = parse_options(&flags("--strip-module-prefix src.")).unwrap();
+        assert_eq!(strip.strip_module_prefixes, ["src."]);
+        let two = parse_options(&flags(
+            "--strip-module-prefix zulip. --strip-module-prefix zulip_bots.",
+        ))
+        .unwrap();
+        assert_eq!(two.strip_module_prefixes, ["zulip_bots.", "zulip."]);
         assert!(parse_options(&flags("--characters")).is_err());
         assert!(parse_options(&flags("--causes go")).is_err());
     }
