@@ -1,6 +1,6 @@
 # Contributing to scip-tsrs
 
-Thank you for your help. This file gives the commands and the rules of the package. The design is [ADR-077](../../.ai/memory/decisions/ADR-077-scip-tsrs-typescript-indexer-in-rust.md). Agents read [`AGENTS.md`](AGENTS.md), which has the same rules.
+Thank you for your help. This file gives the commands and the rules of the package. The design is [ADR-077](../../.ai/memory/decisions/ADR-077-scip-tsrs-typescript-indexer-in-rust.md). The rules of this file come from [`AGENTS.md`](AGENTS.md), which agents read, and from ADR-077. If this file and `AGENTS.md` differ, `AGENTS.md` is correct. The rules of the whole repository are in the root [`CONTRIBUTING.md`](../../CONTRIBUTING.md) and [`AGENTS.md`](../../AGENTS.md).
 
 ## Set up
 
@@ -38,7 +38,7 @@ When you need a tsrs function that is `pub(crate)`, use its public `_exported` w
 
 ### Pins and the age of crates
 
-- Each tsrs crate has the same exact pin (`=<version>`). An upgrade changes all pins in one pull request. That pull request also runs the snapshot tests and the parity report, and the review reads each change of a snapshot or of the parity baseline.
+- Each tsrs crate has the same exact pin (`=<version>`). An upgrade changes all pins in one pull request.
 - `Cargo.lock` is committed. Build with `--locked`.
 - A crate version that a pull request adds must be on crates.io for at least 7 days. A crate from a git source or another registry is not permitted. CI checks this (`scripts/ci/check-cargo-lock-age.mjs` in the repository root).
 
@@ -58,7 +58,7 @@ When you need a tsrs function that is `pub(crate)`, use its public `_exported` w
 
 ## Pull requests
 
-The package is part of the [ctxpipe](https://github.com/ctxpipe-ai/ctxpipe) repository. Open a pull request against `main`. Each pull request carries a changeset (`pnpm changeset`); a change of this package gets an empty one, because the package is not published. Do not put a name, an id or a repository of a customer or a user in code, tests, commits or the pull request text.
+The package is part of the [ctxpipe](https://github.com/ctxpipe-ai/ctxpipe) repository. Open a pull request against `main`. Each pull request carries a changeset (`pnpm changeset`); a change of this package gets an empty one, because the package is not published. The repository is public. Keep the names, the ids and the repositories of customers and users out of code, tests, commits and pull request text.
 
 ## Security problems
 

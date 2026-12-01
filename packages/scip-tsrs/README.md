@@ -1,6 +1,6 @@
 # scip-tsrs
 
-scip-tsrs is a [SCIP](https://github.com/scip-code/scip) indexer for TypeScript and JavaScript. It is written in Rust on the compiler crates of [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript 7 compiler. It writes the symbol strings of [scip-typescript](https://github.com/sourcegraph/scip-typescript) 0.6.2, so a consumer of scip-typescript indexes can read its indexes.
+scip-tsrs is a [SCIP](https://github.com/scip-code/scip) indexer for TypeScript and JavaScript. We wrote it in Rust on the compiler crates of [tsrs](https://github.com/oxc-project/tsrs), a Rust port of the TypeScript 7 compiler. It writes the symbol strings of [scip-typescript](https://github.com/sourcegraph/scip-typescript) 0.6.2, so a consumer of scip-typescript indexes can read its indexes.
 
 The checker runs in the same process as the indexer, and the binary embeds the `lib.*.d.ts` files. Thus the indexer needs no Node and no `typescript` package. On the largest project of the benchmarks (vscode `src`), it uses about a quarter of the memory and a sixth of the wall time of scip-typescript.
 
@@ -72,7 +72,7 @@ The output is not identical to scip-typescript 0.6.2, because scip-typescript ru
 
 ## Benchmarks
 
-The values are from [`BENCHMARKS.md`](BENCHMARKS.md), which gives the method, the machine and all runs. Each run is one indexer in a Linux container with a memory limit (2, 4, 8 and 32 GB), with the command line of the code search of ctxpipe. scip-typescript gets the Node heap of that code search. The ranges include the two runs at each limit that pass.
+The values are from [`BENCHMARKS.md`](BENCHMARKS.md), which gives the method, the machine and all runs. Each run is one indexer in a Linux container with a memory limit (2, 4, 8 and 32 GB), with the command line of the code search of ctxpipe. scip-typescript gets the Node heap of that code search. The ranges include the two runs at each limit that pass. For scip-typescript on vscode, `/` separates the two runs at 32 GB, because no smaller limit passes.
 
 | Repository | Indexer | Smallest limit that passes | Peak RSS (MB) | Wall time (s) |
 | --- | --- | --- | ---: | ---: |
@@ -91,7 +91,7 @@ Read [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
 ## License and prior art
 
-This package is licensed under the Apache License, Version 2.0 ([`LICENSE`](LICENSE)). The rest of the ctxpipe repository is MIT.
+The license of this package is the Apache License, Version 2.0 ([`LICENSE`](LICENSE)). The rest of the ctxpipe repository is MIT.
 
 [`NOTICE`](NOTICE) names the projects that this package uses code or fixtures from:
 
