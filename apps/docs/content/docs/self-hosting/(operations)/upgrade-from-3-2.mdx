@@ -58,7 +58,7 @@ passes.
 
    - Docker Compose: write the dump to a private folder outside the
      repository checkout. It holds the users, the sessions and the encrypted
-     connection secrets of each organization.
+     connection secrets of each organization. Run the commands as root.
 
      ```bash
      BACKUP_DIR=/var/backups/ctxpipe
@@ -144,7 +144,8 @@ passes.
 
 3. Remove each use of `smtpSecret` and of the output `SmtpSecretArn`. You can
    also remove `orgSlug`.
-4. **Bedrock installs: add `decisionModel`**, with the secret of step 5.
+4. **Bedrock installs: add `decisionModel`**, with the secret of step 5 of
+   [Before you upgrade](#before-you-upgrade).
    Without it, `cdk synth` fails with "The model settings cannot serve the
    knowledge plane (no-decision-key)". An `openai-like` install whose
    `baseUrl` is not on `openrouter.ai` must add it too:

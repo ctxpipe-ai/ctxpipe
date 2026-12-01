@@ -31,7 +31,8 @@ root.
 ### Back up
 
 Write the backup to a folder outside the repository checkout, and keep it
-private: it holds the Workspace content of each organization.
+private: it holds the Workspace content of each organization. Run the
+commands as root: the folder and the backup belong to root.
 
 ```bash
 BACKUP_DIR=/var/backups/ctxpipe
@@ -49,6 +50,10 @@ keep the ClickHouse password volumes: the restore steps set the passwords
 again.
 
 ### Restore
+
+Run the commands as root, from the repository root. First set `BACKUP_DIR`
+to the folder that holds `clickhouse-data.tar.gz`, for example
+`BACKUP_DIR=/var/backups/ctxpipe`.
 
 1. Put the backup in place of the data on the volume:
 
