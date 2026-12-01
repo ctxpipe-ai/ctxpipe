@@ -4,11 +4,12 @@ import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
 
+import { drizzle } from "drizzle-orm/node-postgres"
+import { migrate } from "drizzle-orm/node-postgres/migrator"
 import pg from "pg"
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { ownerUrlForMigrate } from "./owner-migrate-url.js"
-import { runMigrations } from "./run-migrations.js"
 import {
   dropTestDatabase,
   ensureTestDatabase,
@@ -40,14 +41,15 @@ async function asApp<T extends pg.QueryResultRow>(url: string, sql: string) {
   }
 }
 
-/** Runs a query as the owner on the `postgres` database of `url`. */
+/** Runs a query as the owner on the database of `url`, or on `postgres`. */
 async function asOwner<T extends pg.QueryResultRow>(
   url: string,
   sql: string,
   values: unknown[] = [],
+  database = "postgres",
 ) {
   const owner = new URL(ownerUrlForMigrate(url))
-  owner.pathname = "/postgres"
+  owner.pathname = `/${database}`
   const client = new pg.Client({ connectionString: owner.toString() })
   await client.connect()
   try {
@@ -162,27 +164,26 @@ describe("the database of a test shard (Postgres)", () => {
       for (const entry of all.slice(0, -1))
         cpSync(join(folder, entry), join(behind, entry), { recursive: true })
       await asOwner(url, `CREATE DATABASE "${name}"`)
-      await runMigrations({
-        connectionString: ownerUrlForMigrate(url),
-        appRolePassword: undefined,
-        migrationsFolder: behind,
-      })
+      // Only the Drizzle step: the backfills and grants of runMigrations
+      // expect the newest schema.
+      const pool = new pg.Pool({ connectionString: ownerUrlForMigrate(url) })
+      try {
+        await migrate(drizzle({ client: pool }), { migrationsFolder: behind })
+      } finally {
+        await pool.end()
+      }
     } finally {
       rmSync(behind, { recursive: true, force: true })
     }
-    const applied = async () => {
-      const owner = new pg.Client({ connectionString: ownerUrlForMigrate(url) })
-      await owner.connect()
-      try {
-        return (
-          await owner.query<{ n: number }>(
-            "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
-          )
-        ).rows[0]?.n
-      } finally {
-        await owner.end()
-      }
-    }
+    const applied = async () =>
+      (
+        await asOwner<{ n: number }>(
+          url,
+          "SELECT count(*)::int AS n FROM drizzle.__drizzle_migrations",
+          [],
+          name,
+        )
+      )[0]?.n
     expect(await applied()).toBe(all.length - 1)
     const result = spawnSync(process.execPath, [prerequisites, "migrations"], {
       encoding: "utf8",

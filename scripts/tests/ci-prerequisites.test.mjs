@@ -306,7 +306,8 @@ test("postgres: with no Postgres at the address, the error names pnpm dev:infra"
 
 test("postgres: without DATABASE_URL, the database is the one of this checkout on the shared Postgres", async () => {
   const { databaseUrl } = await import("../checks/prerequisites.mjs")
-  const { mkdtempSync, rmSync } = await import("node:fs")
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } =
+    await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const dir = mkdtempSync(join(tmpdir(), "prerequisite-database-"))
@@ -335,6 +336,23 @@ test("postgres: without DATABASE_URL, the database is the one of this checkout o
     assert.equal(
       databaseUrl({ DATABASE_URL: "postgresql://set/here" }, main),
       "postgresql://set/here",
+    )
+    // A .env.local copied from the main checkout gives the server and the
+    // user; the database stays the one of the linked worktree.
+    for (const checkout of [main, join(dir, "linked")]) {
+      mkdirSync(join(checkout, "apps/backend"), { recursive: true })
+      writeFileSync(
+        join(checkout, "apps/backend/.env.local"),
+        'DATABASE_URL="postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe" # host dev\n',
+      )
+    }
+    assert.equal(
+      databaseUrl({}, main),
+      "postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe",
+    )
+    assert.equal(
+      databaseUrl({}, join(dir, "linked")),
+      "postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe_feature_fast_check",
     )
   } finally {
     rmSync(dir, { recursive: true, force: true })

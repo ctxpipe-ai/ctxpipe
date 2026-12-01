@@ -101,20 +101,29 @@ const pgQuery = async (sql) => {
   }
 }
 
-// The database of the checks when DATABASE_URL is not set: the DATABASE_URL
-// of apps/backend/.env.local, else the database of this checkout on the
-// shared Postgres of the host, with the name and the defaults of
-// scripts/worktree-db.sh (`ctxpipe_<branch>` in a linked worktree, `ctxpipe`
-// in the main checkout). The user is the app role ctxpipe_app: the shard
-// databases of a serial lane need it (lanes.mjs). The name rule is a copy of
-// the one in scripts/worktree-db.sh: when you change one, change the other.
+// The database of the checks when DATABASE_URL is not set. The server and
+// the user come from the DATABASE_URL of apps/backend/.env.local, else from
+// the shared Postgres of the host with the defaults of scripts/worktree-db.sh
+// (app role ctxpipe_app: the shard databases of a serial lane need it,
+// lanes.mjs). In a linked worktree, the database is always the one of the
+// worktree, `ctxpipe_<branch>`, also when .env.local was copied from the
+// main checkout: the migrations prerequisite applies the migrations of the
+// branch to it (ADR-014). In the main checkout, it is the database of
+// .env.local, else `ctxpipe`. The name rule is a copy of the one in
+// scripts/worktree-db.sh: when you change one, change the other.
 export function databaseUrl(env = process.env, cwd = root) {
   if (env.DATABASE_URL) return env.DATABASE_URL
+  let url = new URL("postgresql://localhost/ctxpipe")
+  url.username = "ctxpipe_app"
+  // The password of the shared app role on the host (scripts/db-migrate.sh).
+  url.password = "ctxpipe"
+  url.hostname = env.PGHOST || "localhost"
+  url.port = env.PGPORT || env.CTXPIPE_POSTGRES_HOST_PORT || "5433"
   try {
     const { DATABASE_URL } = parseEnv(
       readFileSync(join(cwd, "apps/backend/.env.local"), "utf8"),
     )
-    if (DATABASE_URL) return DATABASE_URL
+    if (DATABASE_URL) url = new URL(DATABASE_URL)
   } catch {
     // No .env.local: a new worktree.
   }
@@ -126,21 +135,13 @@ export function databaseUrl(env = process.env, cwd = root) {
     "--git-dir",
     "--git-common-dir",
   ).split("\n")
-  let name = "ctxpipe"
   if (gitDir !== commonDir) {
     const branch = git("rev-parse", "--abbrev-ref", "HEAD")
       .toLowerCase()
       .replace(/[^a-z0-9_-]/g, "_")
       .slice(0, 48)
-    name = `ctxpipe_${branch && branch !== "_" ? branch : "worktree"}`
+    url.pathname = `/ctxpipe_${branch && branch !== "_" ? branch : "worktree"}`
   }
-  const url = new URL("postgresql://localhost")
-  url.username = "ctxpipe_app"
-  // The password of the shared app role on the host (scripts/db-migrate.sh).
-  url.password = "ctxpipe"
-  url.hostname = env.PGHOST || "localhost"
-  url.port = env.PGPORT || env.CTXPIPE_POSTGRES_HOST_PORT || "5433"
-  url.pathname = `/${name}`
   return url.toString()
 }
 
