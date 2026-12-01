@@ -11,8 +11,6 @@ import {
 } from "../config/paths.js"
 import { assertBrokerArgv, spawnBroker } from "./brokerSpawn.js"
 
-const scope = { orgId: "org_argvguard", repoId: "repo_argvguard" }
-
 describe("assertBrokerArgv", () => {
   it.each([
     ["the repository cache", join(REPO_CACHE_DIR, "a", "b", "checkouts")],
@@ -24,19 +22,15 @@ describe("assertBrokerArgv", () => {
     expect(() => assertBrokerArgv(["tool", part])).toThrow(/data path/)
   })
 
-  it.each([
-    ["the org id", `x-${scope.orgId}`],
-    ["the repository id", `refs/${scope.repoId}`],
-  ])("refuses %s of the scope", (_, part) => {
-    expect(() => assertBrokerArgv(["tool", part], scope)).toThrow(/tenant id/)
-  })
-
   it("accepts a relative path, a data folder itself, and a commit", () => {
     expect(() =>
-      assertBrokerArgv(
-        ["git", "-C", REPO_CACHE_DIR, "../../jobs/x", "4b825dc6"],
-        scope,
-      ),
+      assertBrokerArgv([
+        "git",
+        "-C",
+        REPO_CACHE_DIR,
+        "../../jobs/x",
+        "4b825dc6",
+      ]),
     ).not.toThrow()
   })
 

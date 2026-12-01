@@ -12,7 +12,7 @@ On 2026-12-01, the CTO decided these points:
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
 - **No rotation.** The clean start (item 9 of decision 11) rebuilds the data, and it does not rotate the secrets of the service.
 - **No dependency download, for each language.** The CTO chose one rule for all languages: either each indexer gets its dependencies, or none does. The CTO chose "none" after the dependency table and the risk of a download step: "none, it's not worth it, the time, the volume, the surface, it's just not worth it". No language gets a special case. The loss of each language is the accepted cost (decision 5).
-- **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
+- **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and SCIP jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
 
 On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/issue/CTX-1890)) added detail to decisions 2, 3, 5 and 8:
 
@@ -256,8 +256,9 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
 
 - The argv of each process is readable by each other process (probed), and only a PID namespace hides it. No unprivileged PID namespace is possible on Fargate.
 - Thus the broker keeps tenant data out of the argv of each child: it gives a path through the cwd, and a URL, a search pattern or a rule through a file in the job folder, stdin or the env (the env is closed, decision 3).
-- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a job (a SCIP indexer, `zoekt-index` or ast-grep) do not run at the same time in a container. The CTO accepted this rule on 2026-12-01.
-- Each child of codesearch starts through one guard (`spawnBroker` and its siblings in `brokerSpawn.ts`). It refuses an argv with a path below a data folder or an org or repository id of the scope. A path below a data folder becomes relative to the cwd of the child (`childArgv`). A test fails when another file of codesearch starts a process.
+- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a SCIP job do not run at the same time in a container. The CTO accepted this rule on 2026-12-01.
+- On 2026-12-02 the rule grew to each job in the sandbox: `zoekt-index` and ast-grep also read repository files, so they wait for a git network command too (`withSandboxJob`).
+- Each child of codesearch starts through one guard (`spawnBroker` and its siblings in `brokerSpawn.ts`). It refuses an argv with a path below a data folder. A path below a data folder becomes relative to the cwd of the child, and an org or repository id is refused (`childArgv`). A test fails when another file of codesearch starts a process.
 
 ### 8. Fail closed
 

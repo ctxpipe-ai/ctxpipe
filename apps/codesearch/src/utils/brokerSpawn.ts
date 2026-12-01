@@ -18,23 +18,16 @@ export function brokerDataRoots(): string[] {
 /**
  * Each process in the container can read the argv of each other process,
  * also a job in the sandbox (ADR-079, decision 7). So the argv of a child of
- * codesearch holds no path below a data folder (the folder names there name
- * a scope) and no org or repository id of `scope`. The child starts in the
- * folder, with relative paths (`childArgv`). Throws for the first element
- * that breaks the rule.
+ * codesearch holds no path below a data folder: the folder names there name
+ * a scope. The child starts in the folder, with relative paths
+ * (`childArgv`, which also refuses an org or repository id). Throws for the
+ * first element that breaks the rule.
  */
-export function assertBrokerArgv(
-  argv: readonly string[],
-  scope?: { orgId: string; repoId: string },
-): void {
+export function assertBrokerArgv(argv: readonly string[]): void {
   argv.forEach((part, index) => {
     if (brokerDataRoots().some((root) => part.includes(`${root}${sep}`)))
       throw new Error(
         `Argument ${index} of ${argv[0]} holds a data path (ADR-079, decision 7)`,
-      )
-    if (scope && (part.includes(scope.orgId) || part.includes(scope.repoId)))
-      throw new Error(
-        `Argument ${index} of ${argv[0]} holds a tenant id (ADR-079, decision 7)`,
       )
   })
 }
@@ -50,9 +43,8 @@ export function spawnBroker<
 >(
   argv: string[],
   options: Bun.SpawnOptions.SpawnOptions<In, Out, Err>,
-  scope?: { orgId: string; repoId: string },
 ): Bun.Subprocess<In, Out, Err> {
-  assertBrokerArgv(argv, scope)
+  assertBrokerArgv(argv)
   return Bun.spawn(argv, options)
 }
 

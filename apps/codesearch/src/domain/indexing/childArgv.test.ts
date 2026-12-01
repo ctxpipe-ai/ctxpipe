@@ -54,7 +54,7 @@ describe("childArgv", () => {
     )
     expect(argv[2]).toBe(relative(checkout, staging))
     expect(argv[4]).toBe(relative(checkout, `${staging}.meta.json`))
-    expect(() => assertBrokerArgv(argv, ids)).not.toThrow()
+    expect(() => assertBrokerArgv(argv)).not.toThrow()
   })
 
   it("refuses an argv that still holds the org id or the repository id", () => {
