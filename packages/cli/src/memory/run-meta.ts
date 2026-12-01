@@ -11,12 +11,15 @@ import { createOperationContext } from "../mcp/mcp-operations.js"
 import { commandExists, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
+import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
 import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
 import {
   type CommittedSetting,
   HOST_MEMORY,
   type MemoryHost,
 } from "./host-memory.js"
+import { instructionSizeCheck } from "./instruction-size.js"
+import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
@@ -131,7 +134,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
   }
 }
 
-type DoctorCheck = {
+export type DoctorCheck = {
   name: string
   status: "ok" | "warn" | "error"
   detail: string
@@ -164,9 +167,14 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     },
     captureHooksCheck(status.captureHosts, runner),
     hostMemoryCheck(status.hostMemory, runner),
+    ...claudeAgentsMdCheck(status.cwd, homedir(), runner),
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
+    instructionSizeCheck(status.cwd),
+    ...(status.memoryRootExists
+      ? [lessonHeadingsCheck(status.memoryRoot)]
+      : []),
     {
       name: "candidates",
       status: status.openCandidates === 0 ? "ok" : "warn",

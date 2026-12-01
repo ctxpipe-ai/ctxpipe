@@ -32,7 +32,7 @@ examples/**/cdk.out
 examples/aws-cdk-self-host/release-test-report.json
 examples/**/.cdk.staging
 
-# ctxpipe local memory candidate inbox (ADR-024)
+# ctxpipe local memory candidate inbox
 .ai/memory/events/**
 !.ai/memory/events/.gitkeep
 

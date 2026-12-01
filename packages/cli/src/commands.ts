@@ -32,6 +32,7 @@ import {
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
 import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js"
+import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
@@ -70,6 +71,7 @@ type InitRunOpts = {
   memory?: boolean
   /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
   keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
 }
 
 type McpAddRunOpts = {
@@ -184,6 +186,16 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
     ...memoryOps,
     ...hookOps,
     ...hostMemory.operations,
+    ...(memoryEnabled
+      ? await planClaudeInstructionFiles({
+          interactive,
+          keep: opts.keepClaudeInstructionFiles,
+          clients: agents,
+          scope,
+          cwd: context.cwd,
+          homeDir: context.homeDir,
+        })
+      : []),
     ...codexHookApprovalOperations(hookOps),
   ]
 

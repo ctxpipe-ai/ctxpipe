@@ -32,7 +32,7 @@ For Storybook conventions and tools, read [.agents/skills/storybook/SKILL.md](.a
 
 **Dev servers:** on your own machine, follow the host dev runbook under [Local development](#local-development). On a headless or remote VM (any harness, Claude Code on the web), do **not** use `pnpm dev` (portless needs HTTPS on port 443 and a local CA); follow [`.ai/agents/remote-environments.md`](.ai/agents/remote-environments.md).
 
-**Feedback that should become a long-term instruction**: put repo-wide rules in this file. Put rules for one app or package in that folder's `AGENTS.md`; create the file if it does not exist, and add it to the list above.
+**Feedback that should become a long-term instruction**: use the `capture-lesson` skill. A rule for the whole repository goes to `.ai/memory/lessons-learned.md`, with a heading that states the rule. A rule for one app or package goes to a doc in that folder that its `AGENTS.md` links: each session loads every `AGENTS.md` on its path, and Codex reads only 32 KiB of them.
 
 ## Language
 
@@ -148,19 +148,6 @@ Use one shared Postgres on the host (port 5433) and one database per linked work
 - If you are on `main` and need isolated work, then create a feature branch from `main`.
 - **GitHub identity**: Paseo agents on the Mac Studio push as `ctxpipe-factory[bot]`, `.github/workflows` changes included; agents use no other login.
 
-## Local agent memory
-
-Durable agent memory is **Markdown-only** under **[.ai/memory/](.ai/memory/)** ([ADR-024](.ai/memory/decisions/ADR-024-markdown-only-local-memory-capture.md)): no embeddings, no memory MCP.
-
-- **Read order** (non-trivial task): [`README.md`](.ai/memory/README.md), [`index.md`](.ai/memory/index.md), [`lessons-learned.md`](.ai/memory/lessons-learned.md) when conventions apply, [`decisions/index.md`](.ai/memory/decisions/index.md) and then **one** ADR if needed, and [`product-context.md`](.ai/memory/product-context.md) only for the part you need. Do not load the full tree.
-- **Recall**: start at `index.md`. Else search with `rg -i "keyword" .ai/memory --glob '*.md' --glob '!events/**'` and open **one** match. The `memory-search` skill has the full procedure.
-- **Candidates**: the hook [`.agents/hooks/memory-capture.sh`](.agents/hooks/memory-capture.sh) appends candidates to gitignored `.ai/memory/events/`. No hook asks you to review them: review them only when the user asks. Promote a candidate with a capture skill (`capture-lesson`, `capture-adr`, `capture-glossary`, `capture-decision`) only when it is a lasting convention that the user would still want months later. Dismiss library or API docs, compiler or test output, search output, and echoes of Markdown you just wrote. Put work on the current PR in the PR or an ADR, not in `lessons-learned.md`.
-- **Rules**: never commit secrets; never write an ADR from a hook candidate alone; **always update the matching `index.md`** when you add or rename an entry; describe people by role, not by name or email.
-- **Commit and share**: include `.ai/memory/` changes in the commit for the work they came from, on that branch; summarize the work in the PR description (what changed, why, what you ruled out, follow-ups). Use `sessions/` only for work with no PR. `memory doctor` lists uncommitted memory. Merged lessons become graph instructions ([ADR-037](.ai/memory/decisions/ADR-037-committed-memory-reaches-the-graph.md)).
-- **CLI**: `npx ctxpipe memory init --agents <list>` seeds the layout, the always-apply rule, the capture skills, and the host hooks (no remote ctxpipe MCP, no local memory MCP). For a full init with memory, run `npx ctxpipe init --memory`. `npx ctxpipe memory status|doctor` checks the setup.
-- **Close candidates**: run `bash .agents/hooks/memory-capture.sh memory capture promote <id>` or `... dismiss <id>`. Run `bash .agents/hooks/memory-capture.sh memory capture summary` to list the open candidates.
-- **User reply**: after you close candidates, name only what you learned in one short sentence. Omit dismissals, candidate ids, and unchanged files or stores. If you promoted nothing, say nothing about memory.
-
 ## Customer privacy
 
 This repository is public. **Never** put the name, slug, email, username, id (`org_*`, `user_*`, `repo_*`, `con_*`, …), repository name, or any other identifier of a user or organization into anything others can see: code, tests, fixtures, comments, commit messages, branch names, PR titles and descriptions, PR/issue comments, changesets, docs, ADRs, or `.ai/memory/`. This applies even when production logs or traces name them. Do not reveal which customer motivated a change either: keep their product or repository names out of branch names, PR titles and descriptions, commit messages, changesets, and code comments, and describe the case generically ("a large pnpm monorepo", "the affected org"). Tests may use public upstream projects as fixtures; otherwise use made-up names and ids. Before pushing or publishing, search the diff, commit messages, and PR text for identifiers you saw while debugging. GitHub keeps edited PR description revisions, so a leak needs its revision deleted, not just edited out.
@@ -194,3 +181,12 @@ Test through the module's public interface with its real collaborators. Fake the
 - Releases use [Changesets](https://github.com/changesets/changesets): merge to `main` opens a **version packages** PR via `.github/workflows/deploy.yaml`; merging that PR publishes to npm.
 - The `@ctxpipe/aws-cdk` build stamps the image tag into `lib/pinned-service-image-tag.js` with `packages/aws-cdk/scripts/stamp-image-tag.mjs` (`IMAGE_TAG`, `GITHUB_SHA`, the `main` SHA, then `latest`).
 - Keep package changes buildable with `pnpm turbo build --filter @ctxpipe/aws-cdk`.
+
+<!-- BEGIN ctxpipe-memory-capture -->
+## Local memory (ctxpipe)
+
+Before a non-trivial task, list the rules of this repository with
+`grep '^### ' .ai/memory/lessons-learned.md`, and read each rule whose heading fits the task.
+Read `.agents/rules/ai-memory.md` before you look up a fact in `.ai/memory`, and before you capture,
+promote, or dismiss a memory candidate. It holds the memory instructions of this repository.
+<!-- END ctxpipe-memory-capture -->

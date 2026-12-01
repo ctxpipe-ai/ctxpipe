@@ -150,6 +150,10 @@ Examples (non-interactive):
           "--keep-host-memory",
           "With --memory: keep Claude Code auto memory and Codex memories on in this repo",
         )
+        .option(
+          "--keep-claude-instruction-files",
+          "With --memory at user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is",
+        )
         .addHelpText(
           "after",
           `
@@ -174,6 +178,7 @@ MCP auth:
       mcp: boolean
       memory?: boolean
       keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       auth?: string
     }
     const agents = [
@@ -192,6 +197,7 @@ MCP auth:
       mcp: opts.mcp,
       memory: opts.memory,
       keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       auth: opts.auth,
     })
   })
@@ -428,6 +434,10 @@ MCP auth:
         "--keep-host-memory",
         "Keep Claude Code auto memory and Codex memories on in this repo (by default init turns them off, so that .ai/memory is the one agent memory)",
       )
+      .option(
+        "--keep-claude-instruction-files",
+        "At user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is (by default init sets it in ~/.claude/settings.json)",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -441,6 +451,7 @@ MCP auth:
       scope?: string
       captureScript?: string
       keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       agents: string[]
       agent: string[]
       client: string[]
@@ -458,6 +469,7 @@ MCP auth:
       scope: opts.scope,
       captureScript: opts.captureScript,
       keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,
