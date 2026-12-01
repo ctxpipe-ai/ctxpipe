@@ -5,7 +5,7 @@ import { cn } from "@/lib/utils"
 /**
  * The numbered instructions of a setup step. Each item is a paragraph with
  * the body role, and the items have the `related` space. An item that holds
- * a block after its text (a `CopyableUrl`) puts its text in a `type-body`
+ * a block after its text (a `CopyableBlock`) puts its text in a `type-body`
  * paragraph and the block `pair` below it.
  */
 export function SetupInstructions(props: {

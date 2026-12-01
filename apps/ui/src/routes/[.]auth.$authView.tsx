@@ -4,7 +4,7 @@ import { createFileRoute } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useEffect, useMemo, useRef, useState } from "react"
 
-import { AuthLogoBadge } from "@/components/Logo/Logo"
+import { AuthLogoBadge, authLogoCardPaddingTop } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
@@ -29,6 +29,7 @@ import { authClient, useSession } from "@/lib/auth-client"
 import { getAuthContinuationProps } from "@/lib/auth-continuation"
 import { safeAuthRedirectPath } from "@/lib/safe-auth-redirect"
 import { useGetAuthConfig } from "@/lib/useGetAuthConfig"
+import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/.auth/$authView")({
   ssr: false,
@@ -361,8 +362,13 @@ function EmailVerificationSent() {
       <div className="mx-auto max-w-md px-6 py-16">
         <div className="relative mx-auto max-w-sm">
           <AuthLogoBadge />
-          <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6 text-center">
-            <h2 className="trim-cap text-lg font-medium text-teal-400">
+          <div
+            className={cn(
+              "ctx-border ctx-surface shadow-none px-6 pb-6 text-center",
+              authLogoCardPaddingTop,
+            )}
+          >
+            <h2 className="type-heading text-teal-400">
               Email verification sent
             </h2>
             <p className="mt-pair type-body text-muted-foreground">
@@ -477,8 +483,13 @@ function AuthViewRoute() {
         <div className="mx-auto max-w-md px-6 py-16">
           <div className="relative mx-auto max-w-sm">
             <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6">
-              <h2 className="mb-related trim-cap text-lg font-medium text-zinc-100">
+            <div
+              className={cn(
+                "ctx-border ctx-surface shadow-none px-6 pb-6",
+                authLogoCardPaddingTop,
+              )}
+            >
+              <h2 className="mb-related type-heading text-zinc-100">
                 Accept invitation
               </h2>
               <InviteAcceptSignUp />
@@ -494,8 +505,13 @@ function AuthViewRoute() {
         <div className="mx-auto max-w-md px-6 py-16">
           <div className="relative mx-auto max-w-sm">
             <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6">
-              <h2 className="mb-related trim-cap text-lg font-medium text-zinc-100">
+            <div
+              className={cn(
+                "ctx-border ctx-surface shadow-none px-6 pb-6",
+                authLogoCardPaddingTop,
+              )}
+            >
+              <h2 className="mb-related type-heading text-zinc-100">
                 Join organization
               </h2>
               <InviteAcceptSignUp
@@ -523,7 +539,7 @@ function AuthViewRoute() {
               redirectTo={continuation?.redirectTo ?? "/onboarding"}
               // The verification link sent at sign-up returns here too.
               callbackURL={continuation?.redirectTo}
-              className={showBranding ? "pt-21" : undefined}
+              className={showBranding ? authLogoCardPaddingTop : undefined}
               classNames={betterAuthAuthViewClassNames}
               localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
             />

@@ -3,12 +3,13 @@ import { createFileRoute } from "@tanstack/react-router"
 import type { FormEvent } from "react"
 import { useState } from "react"
 
-import { AuthLogoBadge } from "@/components/Logo/Logo"
+import { AuthLogoBadge, authLogoCardPaddingTop } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import { Spinner } from "@/components/ui/spinner"
+import { SpinnerLine } from "@/components/ui/spinner"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient, useSession } from "@/lib/auth-client"
+import { cn } from "@/lib/utils"
 
 export const Route = createFileRoute("/.auth/device")({
   validateSearch: (raw: Record<string, unknown>) => ({
@@ -103,7 +104,12 @@ export function DeviceAuthorizationPage() {
       <div className="mx-auto flex min-h-screen max-w-md items-center px-6 py-16">
         <div className="relative mx-auto w-full max-w-sm">
           <AuthLogoBadge />
-          <section className="ctx-border ctx-surface px-6 pt-21 pb-6 shadow-none">
+          <section
+            className={cn(
+              "ctx-border ctx-surface px-6 pb-6 shadow-none",
+              authLogoCardPaddingTop,
+            )}
+          >
             <div className="flex flex-col gap-related text-center">
               <TitleBlock
                 size="page"
@@ -151,10 +157,9 @@ export function DeviceAuthorizationPage() {
             )}
 
             {submittedCode && codeQuery.isPending ? (
-              <div className="mt-group flex items-center justify-center gap-2 text-zinc-400">
-                <Spinner className="h-4 w-4" />
-                <span className="type-body">Checking request...</span>
-              </div>
+              <SpinnerLine className="mt-group justify-center">
+                Checking request...
+              </SpinnerLine>
             ) : null}
 
             {codeQuery.error ? (
@@ -181,10 +186,9 @@ export function DeviceAuthorizationPage() {
                 </InlineAlert>
 
                 {sessionPending ? (
-                  <div className="flex items-center justify-center gap-2 text-zinc-400">
-                    <Spinner className="h-4 w-4" />
-                    <span className="type-body">Checking sign-in...</span>
-                  </div>
+                  <SpinnerLine className="justify-center">
+                    Checking sign-in...
+                  </SpinnerLine>
                 ) : session ? (
                   approveMutation.isSuccess || deviceStatus === "approved" ? (
                     <p className="type-body text-teal-400">

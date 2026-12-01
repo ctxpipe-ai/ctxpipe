@@ -13,6 +13,8 @@ export function Logo(props: ImgHTMLAttributes<HTMLImageElement>) {
 /**
  * The large logo at the top center of an auth card. `top-3` puts the ink of
  * the logo 24 px below the top edge of the card, the padding of its sides.
+ * Give the card `authLogoCardPaddingTop`, so that its text starts below the
+ * logo.
  */
 export function AuthLogoBadge() {
   return (
@@ -21,3 +23,9 @@ export function AuthLogoBadge() {
     </div>
   )
 }
+
+/**
+ * The top padding of a card under `AuthLogoBadge`: the logo and the 24 px
+ * inset below it. Change it with the `top-3` of the badge.
+ */
+export const authLogoCardPaddingTop = "pt-21"
