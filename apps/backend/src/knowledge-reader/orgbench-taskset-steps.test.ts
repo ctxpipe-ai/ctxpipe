@@ -150,6 +150,19 @@ describe("the org rule of the label step", () => {
           task("control", "T12", [], {
             files: ["zulip/zulip:web/src/drafts.ts"],
           }),
+          // T8a: the gold files must lie in a repository other than the
+          // repository of the task text.
+          task("impact-one-repo", "T8a", [], {
+            files: ["zulip/zulip:zerver/lib/events.py"],
+            repos: ["zulip"],
+          }),
+          task("impact-two-repos", "T8a", [], {
+            files: [
+              "zulip/zulip:zerver/lib/events.py",
+              "zulip/zulip-flutter:lib/api/model/events.dart",
+            ],
+            repos: ["zulip", "zulip-flutter"],
+          }),
         ],
         dropped: [],
         spentUsd: {},
@@ -169,11 +182,13 @@ describe("the org rule of the label step", () => {
     const labeled = step("labeled.json")
     expect(labeled.dropped).toEqual([
       expect.objectContaining({ id: "local-code", filter: "org-rule" }),
+      expect.objectContaining({ id: "impact-one-repo", filter: "org-rule" }),
     ])
     expect(labeled.tasks.map((item) => item.id)).toEqual([
       "chat-record",
       "doc-page",
       "control",
+      "impact-two-repos",
     ])
   })
 })
@@ -248,6 +263,61 @@ describe("the decision trail question of the label step (T5)", () => {
 })
 
 describe("the memorization probe", () => {
+  it("scores the gold files of a T8a task, not its repositories (CTX-1665)", async () => {
+    const files = [
+      "zulip/zulip:zerver/lib/events.py",
+      "zulip/zulip:zerver/openapi/zulip.yaml",
+      "zulip/zulip-flutter:lib/api/model/events.dart",
+      "zulip/zulip-flutter:lib/model/store.dart",
+    ]
+    const labeled = join(dir, "labeled.json")
+    writeFileSync(
+      labeled,
+      JSON.stringify({
+        tasks: [
+          task("repos-only", "T8a", files, {
+            files,
+            repos: ["zulip", "zulip-flutter"],
+          }),
+          task("one-file", "T8a", files, {
+            files,
+            repos: ["zulip", "zulip-flutter"],
+          }),
+        ],
+        dropped: [],
+        spentUsd: {},
+      }),
+    )
+    // The old gold of T8a was the repositories: an answer of the obvious
+    // pair named all of it.
+    probeAnswers.set(
+      "The task text of repos-only.",
+      "The server and the Flutter app change.\n\n## Files\n\nzulip\nzulip-flutter",
+    )
+    probeAnswers.set(
+      "The task text of one-file.",
+      "## Files\n\nzulip-flutter:lib/api/model/events.dart\nzulip:zerver/lib/other.py",
+    )
+    await expect(
+      orgbenchTasks([
+        "probe",
+        "--labeled",
+        labeled,
+        "--out",
+        join(dir, "probed.json"),
+      ]),
+    ).resolves.toBe(0)
+    expect(
+      step("probed.json").tasks.map((item) => [
+        item.id,
+        item.probe?.recall.toFixed(2),
+      ]),
+    ).toEqual([
+      ["repos-only", "0.00"],
+      ["one-file", "0.25"],
+    ])
+  })
+
   it("drops a task at a recall of 0.5 or more, and keeps a lower recall with its tag", async () => {
     const files = [
       "zulip/zulip:web/src/drafts.ts",
@@ -495,5 +565,61 @@ describe("the decision trail of the miner (T5)", () => {
       "github/pulls/zulip/zulip/101--55.md",
     ])
     expect(out.kinds).toEqual(["chat", "issues", "pulls"])
+  })
+})
+
+describe("the impact groups of the miner (T8a)", () => {
+  it("joins the changes of two repositories by a link, a closed issue or a feature level, and keeps no group of one repository", () => {
+    const script = [
+      "import json",
+      "from mine_zulip import added_levels, impact_groups",
+      "nodes = {",
+      // A client issue names the feature level that a server change adds,
+      // and a client pull request closes it.
+      "    ('zulip/zulip-flutter', 10): {'text': 'The server sends a new flag, new in FL 510.'},",
+      "    ('zulip/zulip-flutter', 11): {'text': 'api: Read the flag.\\n\\nFixes: #10', 'change': True, 'closes': [10]},",
+      "    ('zulip/zulip', 500): {'text': 'api: Add the flag.', 'change': True, 'added': added_levels([",
+      "        {'filename': 'api_docs/changelog.md', 'patch': '@@ -20,0 +20,3 @@\\n+**Feature level 510**\\n+\\n+* A flag.'},",
+      "    ])},",
+      // A follow-up names the upstream change with a short reference.
+      "    ('zulip/docker-zulip', 7): {'text': 'Follow zulip/zulip#600 in the image.', 'change': True},",
+      "    ('zulip/zulip', 600): {'text': 'Add a setting.', 'change': True},",
+      // One repository only, also with a short reference of its own repository.
+      "    ('zulip/zulip', 700): {'text': 'Fixes zulip#701.', 'change': True, 'closes': [701]},",
+      "    ('zulip/zulip', 701): {'text': 'A bug.'},",
+      // A client change links a server issue, and a server change closes it.
+      "    ('zulip/python-zulip-api', 3): {'text': 'Needs https://github.com/zulip/zulip/issues/901', 'change': True},",
+      "    ('zulip/zulip', 901): {'text': 'An API change.'},",
+      "    ('zulip/zulip', 902): {'text': 'Fixes #901.', 'change': True, 'closes': [901]},",
+      // A feature level that no change after T adds joins nothing.
+      "    ('zulip/zulip-terminal', 8): {'text': 'Use the type of FL 174.', 'change': True},",
+      // A link to a server issue that no change closes.
+      "    ('zulip/zulip-desktop', 9): {'text': 'See https://github.com/zulip/zulip/issues/801', 'change': True},",
+      "    ('zulip/zulip', 801): {'text': 'An open issue.'},",
+      "}",
+      "print(json.dumps(impact_groups(nodes)))",
+    ].join("\n")
+    const groups = JSON.parse(
+      execFileSync("python3", ["-c", script], {
+        cwd: new URL("../../evals/bench/", import.meta.url).pathname,
+        encoding: "utf8",
+      }),
+    ) as [string, number][][]
+    expect(groups).toEqual([
+      [
+        ["zulip/docker-zulip", 7],
+        ["zulip/zulip", 600],
+      ],
+      [
+        ["zulip/python-zulip-api", 3],
+        ["zulip/zulip", 901],
+        ["zulip/zulip", 902],
+      ],
+      [
+        ["zulip/zulip", 500],
+        ["zulip/zulip-flutter", 10],
+        ["zulip/zulip-flutter", 11],
+      ],
+    ])
   })
 })

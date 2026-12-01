@@ -61,45 +61,14 @@ MEMBERS = {"MEMBER", "OWNER", "COLLABORATOR"}
 DECISION = re.compile(r"\b(discuss|decid|decision|consensus|agreed|design|approv)", re.I)
 FAMILIES = ("T1", "T12", "T3", "T5", "T8a", "T10a", "T11", "chat")
 
-# The upstream changes of the impact family (T8a), read by hand from the
-# post-T events: the event whose text asks the question, and each repository
-# that a post-T follow-up changed or named as needing a change, with that
-# follow-up. Code cannot find these: the follow-ups rarely link the upstream
-# change in a form that a pattern can read.
-IMPACT_SEEDS = [
-    {
-        "id": "fcm-fid",
-        "question": ["https://github.com/zulip/zulip-flutter/issues/2516"],
-        "repos": {
-            "zulip-flutter": "https://github.com/zulip/zulip-flutter/issues/2516",
-            "zulip": "https://chat.zulip.org/#narrow/channel/378/near/2549438",
-        },
-    },
-    {
-        "id": "postgresql-14-eol",
-        "question": ["https://github.com/zulip/docker-zulip/issues/719"],
-        "repos": {
-            "docker-zulip": "https://github.com/zulip/docker-zulip/issues/719",
-            "zulip": "https://github.com/zulip/docker-zulip/issues/719",
-        },
-    },
-    {
-        "id": "mobile-link-previews-docs",
-        "question": ["https://github.com/zulip/zulip/pull/40645"],
-        "repos": {
-            "zulip-flutter": "https://github.com/zulip/zulip-flutter/issues/2449",
-            "zulip": "https://github.com/zulip/zulip/pull/40645",
-        },
-    },
-    {
-        "id": "server-maintenance-release",
-        "question": ["https://github.com/zulip/docker-zulip/issues/721"],
-        "repos": {
-            "zulip": "https://github.com/zulip/zulip/pull/40713",
-            "docker-zulip": "https://github.com/zulip/docker-zulip/pull/720",
-        },
-    },
-]
+# T8a: a change with more source files at T than this, in all its
+# repositories, is a rewrite, not an impact task.
+MAX_IMPACT_FILES = 12
+# T8a: a group of more changes than this is a tracking issue and its many
+# changes, not one change and its follow-ups.
+MAX_IMPACT_CHANGES = 6
+# An API feature level in a text: "feature level 510", "FL 510", "FL-510".
+LEVEL = re.compile(r"\b(?:feature[ -]level|FL)[ -]?(\d{3})\b", re.I)
 
 # Post-T events whose answer exists only after T: the releases after T and
 # their contents. The drafter writes the no-answer task (T11) from each one.
@@ -285,6 +254,73 @@ def decision_trail(corpus, records):
     return trail
 
 
+def cross_refs(text, repo):
+    """The issues and pull requests of the other repositories of the twin
+    that `text` names: a link, `zulip/name#N` or `name#N` (T8a)."""
+    names = "|".join(sorted((source.split("/")[1] for source in SHAS), key=len, reverse=True))
+    found = set()
+    for match in re.finditer(
+        rf"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)|(?<![\w/-])(?:zulip/)?({names})#(\d+)\b", text
+    ):
+        target = f"zulip/{match.group(1) or match.group(3)}"
+        if target != repo and target in SHAS:
+            found.add((target, int(match.group(2) or match.group(4))))
+    return found
+
+
+def added_levels(files):
+    """The API feature levels that a change of the server adds: the
+    `**Feature level N**` lines that it adds to the API changelog."""
+    return {
+        int(level)
+        for file in files if file["filename"] == "api_docs/changelog.md"
+        for level in re.findall(r"^\+\s*\*\*Feature level (\d+)\*\*", file.get("patch") or "", re.M)
+    }
+
+
+def impact_groups(nodes):
+    """The groups of post-T items that one change joins across repositories
+    (T8a). `nodes` maps each item `(repo, number)` to its `text`, and for a
+    pull request that is a change also `change`, the issues that it
+    `closes` and the feature levels that it `added`. Two items are joined
+    when a text names the other item of another repository, when a pull
+    request closes an issue, or when a client names a feature level that a
+    server change adds. Returns each group whose changes lie in two
+    repositories or more, as a sorted list of items."""
+    parent = {ref: ref for ref in nodes}
+
+    def root(ref):
+        while parent[ref] != ref:
+            parent[ref] = parent[parent[ref]]
+            ref = parent[ref]
+        return ref
+
+    def join(one, other):
+        if other in parent:
+            parent[root(one)] = root(other)
+
+    servers = {}
+    for ref, node in nodes.items():
+        for level in node.get("added", ()):
+            servers.setdefault(level, []).append(ref)
+    for (repo, number), node in nodes.items():
+        for issue in node.get("closes", ()):
+            join((repo, number), (repo, issue))
+        for other in cross_refs(node["text"], repo):
+            join((repo, number), other)
+        if repo != "zulip/zulip":
+            for level in {int(level) for level in LEVEL.findall(node["text"])}:
+                for server in servers.get(level, ()):
+                    join((repo, number), server)
+    groups = {}
+    for ref in nodes:
+        groups.setdefault(root(ref), []).append(ref)
+    return sorted(
+        sorted(refs) for refs in groups.values()
+        if len({ref[0] for ref in refs if nodes[ref].get("change")}) >= 2
+    )
+
+
 def frontmatter(text: str) -> dict:
     head = text.split("---")[1]
     fields = dict(re.findall(r"^(\w+): (.*)$", head, re.M))
@@ -446,42 +482,70 @@ def main():
             {"files": gold, "siblings": siblings(gold, corpus), "fixMerged": merged, "fix": f"{body}\n\n{messages}"},
         )
 
-    # T8a, impact: the hand-read upstream changes of IMPACT_SEEDS, and each
-    # post-T item that post-T items of other repositories link (an upstream
-    # change and its follow-ups). The panel removes a link that is no impact.
-    links = {}
-    for item in items if "T8a" in families else []:
-        if not in_window(item["created_at"]):
-            continue
-        notes = [c.get("body") or "" for c in comments.get((item["repo"], item["number"]), [])]
-        text = "\n".join([body_of(item), *notes])
-        for target, number in re.findall(r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)", text):
-            upstream = (f"zulip/{target}", int(number))
-            if upstream[0] != item["repo"] and upstream in by_ref and in_window(by_ref[upstream]["created_at"]):
-                links.setdefault(upstream, {})[item["repo"].split("/")[1]] = item["html_url"]
-    seeds = list(IMPACT_SEEDS)
-    known = {url for seed in seeds for url in seed["question"]}
-    for (repo, number), followers in sorted(links.items()):
-        url = by_ref[(repo, number)]["html_url"]
-        if url not in known:
-            seeds.append({"id": f"{repo.split('/')[1]}-{number}", "question": [url], "repos": {repo.split("/")[1]: url, **followers}})
-    for seed in seeds if "T8a" in families else []:
-        asked = [issue(*github_ref(url)) for url in seed["question"]]
-        # The question must be a post-T text, as each task text is.
-        if not all(in_window(item["created_at"]) for item in asked):
-            continue
-        texts = [body_of(item) for item in asked]
-        evidence = {ref for item in asked for ref in corpus.links(body_of(item), item["repo"])}
-        # The files at T that each follow-up pull request changed.
-        for url in seed["repos"].values():
-            if "/pull/" in url:
-                repo, number = github_ref(url)
+    # T8a, impact across repositories: a post-T change whose pull requests
+    # lie in two repositories or more (`impact_groups`). A change is a pull
+    # request that was merged in the window, or one that was opened in the
+    # window and is still open: a follow-up that the window did not finish.
+    # The text of the task is the first post-T issue of the group, else its
+    # first post-T pull request. The gold is each file at T that the changes
+    # of the group change, in each repository.
+    impact = {"groups": 0, "tooManyChanges": 0, "fileLimit": 0, "oneRepoAtT": 0, "noPostTText": 0, "candidates": 0, "pairs": {}}
+    if "T8a" in families:
+        nodes, changes = {}, {}
+        for item in items:
+            repo, number = item["repo"], item["number"]
+            notes = [c.get("body") or "" for c in comments.get((repo, number), [])]
+            node = {"text": "\n".join([item["title"], body_of(item), *notes])}
+            pull = item.get("pull_request")
+            if pull and (in_window(pull.get("merged_at")) or item["state"] == "open" and in_window(item["created_at"])):
                 files = github.get(f"repos/{repo}/pulls/{number}/files?per_page=100", paginate=True) or []
-                evidence.update(source_files(files, repo, corpus))
-        add(
-            "T8a", seed["id"], asked[0]["created_at"], seed["question"], [item["title"] for item in asked],
-            "\n\n".join(texts), sorted(evidence), {"repos": sorted(seed["repos"]), "followUps": seed["repos"]},
-        )
+                commits = github.get(f"repos/{repo}/pulls/{number}/commits?per_page=100", paginate=True) or []
+                messages = "\n".join(c["commit"]["message"] for c in commits)
+                node.update(
+                    text=f"{node['text']}\n{messages}", change=True,
+                    closes=closing_issues(f"{body_of(item)}\n{messages}"), added=added_levels(files),
+                )
+                changes[(repo, number)] = {"files": files, "fix": f"{body_of(item)}\n\n{messages}"}
+            nodes[(repo, number)] = node
+        for refs in impact_groups(nodes):
+            impact["groups"] += 1
+            done = [ref for ref in refs if ref in changes]
+            if len(done) > MAX_IMPACT_CHANGES:
+                impact["tooManyChanges"] += 1
+                continue
+            sources = [file for ref in done for file in source_files(changes[ref]["files"], ref[0], corpus)]
+            if not 1 <= len(sources) <= MAX_IMPACT_FILES:
+                impact["fileLimit"] += 1
+                continue
+            repos = sorted({file.split(":")[0].split("/")[1] for file in sources})
+            if len(repos) < 2:
+                impact["oneRepoAtT"] += 1
+                continue
+            asked = sorted(
+                (by_ref[ref] for ref in refs if in_window(by_ref[ref]["created_at"])),
+                key=lambda item: ("pull_request" in item, item["created_at"]),
+            )
+            if not asked:
+                impact["noPostTText"] += 1
+                continue
+            question = asked[0]
+            pair = "+".join(repos)
+            impact["candidates"] += 1
+            impact["pairs"][pair] = impact["pairs"].get(pair, 0) + 1
+            gold = sorted({file for ref in done for file in source_files(changes[ref]["files"], ref[0], corpus, tests=True)})
+            kind = "Pull request" if "pull_request" in question else "Issue"
+            add(
+                "T8a", f"{question['repo'].split('/')[1]}-{question['number']}", question["created_at"],
+                [question["html_url"], *(by_ref[ref]["html_url"] for ref in refs if by_ref[ref] is not question)],
+                [by_ref[ref]["title"] for ref in refs], f"{kind}:\n{body_of(question)}",
+                sorted({*corpus.links(body_of(question), question["repo"]), *gold}),
+                {
+                    "files": gold, "siblings": siblings(gold, corpus), "repos": repos,
+                    "fixMerged": all(by_ref[ref]["pull_request"].get("merged_at") for ref in done),
+                    "followUps": {f"{ref[0].split('/')[1]}#{ref[1]}": by_ref[ref]["html_url"] for ref in done},
+                    "fix": "\n\n".join(changes[ref]["fix"] for ref in done),
+                },
+            )
 
     # T10a, review prediction: a post-T pull request whose reviewers cited a
     # contributor guideline. The gold is each cited page that exists at T and
@@ -574,6 +638,9 @@ def main():
     for candidate in candidates:
         counts[candidate["family"]] = counts.get(candidate["family"], 0) + 1
     print(json.dumps(counts))
+    if "T8a" in families:
+        # The yield of T8a with no model call: the groups of changes across repositories.
+        print(json.dumps({"T8a": impact}))
     if "T5" in families:
         # The yield of T5 with no model call: the trails of two source kinds or more.
         print(json.dumps({"T5": trails}))

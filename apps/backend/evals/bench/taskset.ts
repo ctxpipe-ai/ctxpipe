@@ -128,7 +128,7 @@ const DRAFTS: Record<Family | "chat", number> = {
 const GRADERS: Record<Family, string> = {
   T1: "file-set-f1",
   T12: "file-set-f1",
-  T8a: "repo-set-f1",
+  T8a: "file-set-f1",
   T10a: "rule-set-f1",
   T3: "citations-and-claims",
   T4: "claims",
@@ -159,7 +159,6 @@ const NO_ANSWER =
   "If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing."
 const FOOTERS = {
   "file-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Files\` that lists each file that the change needs, one on each line, as \`<repository>:<path>\` (the name of the repository and the path from its root). ${NO_ANSWER}`,
-  "repo-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Repositories\` that lists each repository of the organization that must change, one on each line. ${NO_ANSWER}`,
   "rule-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Rules\` that lists each contributor guideline that the reviewers will point to, one on each line, as the path of its page in the \`zulip\` repository (\`docs/…/….md\`). ${NO_ANSWER}`,
   prose: `Write your answer to \`/app/answer.md\`, in a few short paragraphs. Cite each source that you used, as a link or a path. ${NO_ANSWER}`,
 }
@@ -348,8 +347,8 @@ function unlinkedHops(
  * repository, an issue, a pull request, a chat topic or a documentation
  * page. One decision record, guideline page or chat topic is enough. The
  * repository of a task is the repository of its post-T event; a chat topic
- * has none. Returns the refs of that evidence (for T8a: the gold
- * repositories other than the asked one).
+ * has none. Returns the refs of that evidence (for T8a: the gold files of
+ * the repositories other than the asked one).
  */
 function orgEvidence(
   task: Pick<Task, "goldContext" | "gold" | "events" | "family">,
@@ -358,7 +357,7 @@ function orgEvidence(
     task.events[0] ?? "",
   )?.[1]
   if (task.family === "T8a")
-    return (task.gold.repos ?? []).filter((repo) => repo !== local)
+    return (task.gold.files ?? []).filter((ref) => codeRef(ref)?.name !== local)
   return task.goldContext.filter((ref) => {
     const code = codeRef(ref)
     return !code || code.name !== local || DOCS_PATH.test(code.path)
@@ -373,9 +372,8 @@ const fileItem = (ref: string) => {
 
 /** The gold items of a set grader, in the form of grade.py. */
 function goldItems(task: Task): string[] {
-  if (task.family === "T1" || task.family === "T12")
+  if (task.family === "T1" || task.family === "T12" || task.family === "T8a")
     return (task.gold.files ?? []).map(fileItem)
-  if (task.family === "T8a") return task.gold.repos ?? []
   if (task.family === "T10a")
     return (task.gold.rules ?? []).map((ref) => codeRef(ref)?.path ?? ref)
   return []
@@ -628,7 +626,7 @@ const PROBLEM_ONLY =
 const FAMILY_RULES: Record<Family, string> = {
   T1: `Locate. The text is a problem report that a later fix answered. The task gives the problem and asks which files of the organization's repositories must change to fix it. ${PROBLEM_ONLY}`,
   T12: `Locate, in one repository. The text is a problem report that a later fix answered. The task gives the problem and asks which files must change to fix it. ${PROBLEM_ONLY}`,
-  T8a: "Impact. The text describes an upstream change. The task gives the change and asks which repositories of the organization must change for it. Do not name a repository of the gold, except the repository where the upstream change itself happens.",
+  T8a: `Impact across repositories. The text asks for a change, or describes an upstream change, and the later changes that it needed lie in two repositories or more of the organization. The task gives the change and asks which files of the organization's repositories must change for it, in each repository. Do not name a repository of the gold, except the repository of the text itself. ${PROBLEM_ONLY}`,
   T10a: "Review prediction. The text is a pull request description and its changed files. The task gives them (keep the description and the file list) and asks what the reviewers will ask the author to change before the merge, and which contributor guidelines they will point to.",
   T3: "Why or decision. The text points at an earlier decision record (a chat topic or an issue in the evidence). The task asks why something is as it is, or which earlier discussion decided it, in the words of the text. The claims state what the decision was and why. The reference cites the record.",
   T4: `A question that a chat topic answered. The task is the question of the topic, in the words of the person who asked it. The answer is in material from before ${SNAPSHOT_DAY}: the evidence. The claims state the accepted answer.`,
@@ -1214,7 +1212,9 @@ function probeRecall(
     (item) =>
       matched.has(item) ||
       // The name of a gold file in the prose names it, as in `draftProblems`.
-      ((task.family === "T1" || task.family === "T12") &&
+      ((task.family === "T1" ||
+        task.family === "T12" ||
+        task.family === "T8a") &&
         answer.includes(item.split(/[:/]/).pop() ?? item)),
   )
   return named.length / gold.length
@@ -1223,8 +1223,8 @@ function probeRecall(
 /**
  * The memorization probe (ADR-075 decision 4): the model of phase 1 answers
  * from the task text alone. Its recall of the gold is the share of the gold
- * items that it names (T1, T12: a gold file in the list or by its name in
- * the prose; T8a, T10a: the gold set), or for T3 and T4 the larger of its
+ * items that it names (T1, T8a, T12: a gold file in the list or by its name in
+ * the prose; T10a: the gold set), or for T3 and T4 the larger of its
  * citation score and its claims score. A task is out when the recall is 0.5
  * or more; a task with a lower recall above 0 stays, with `probe_hit`, a
  * stratum of the report (the lead, 2026-11-28). T11 has no answer to name.
@@ -1292,7 +1292,6 @@ function triadAnswers(task: Task) {
     refs.map((ref) => evidence.get(ref)?.url).filter(Boolean)
   const section = {
     "file-set-f1": "Files",
-    "repo-set-f1": "Repositories",
     "rule-set-f1": "Rules",
   }[grader]
   const keywords = [
@@ -1307,11 +1306,9 @@ function triadAnswers(task: Task) {
     const gold = goldItems(task)
     // The dump lists the gold with the near candidates of the same kind.
     const dump =
-      grader === "repo-set-f1"
-        ? REPOS
-        : grader === "rule-set-f1"
-          ? [...new Set([...gold, ...RULE_PAGES])]
-          : [...gold, ...(task.gold.siblings ?? []).map(fileItem)]
+      grader === "rule-set-f1"
+        ? [...new Set([...gold, ...RULE_PAGES])]
+        : [...gold, ...(task.gold.siblings ?? []).map(fileItem)]
     return {
       gold: `The answer.\n\n## ${section}\n\n${gold.join("\n")}\n`,
       dump: `## ${section}\n\n${dump.join("\n")}\n`,

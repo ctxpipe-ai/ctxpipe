@@ -134,22 +134,7 @@ describe("the verifier of an OrgBench task", () => {
     ])
   })
 
-  it("scores a repository set and a guideline set", () => {
-    const repos = {
-      grader: "repo-set-f1",
-      repos: REPOS,
-      items: ["zulip", "zulip-flutter"],
-    }
-    expect(
-      grade(repos, "## Repositories\n- zulip/zulip-flutter\n- zulip\n").reward,
-    ).toBe(1)
-    // `zulip` inside `zulip-terminal` is no mention of the server repository.
-    expect(grade(repos, "## Repositories\nzulip-terminal\n").reward).toBe(0)
-    // A listed repository that is not of the org counts against precision.
-    expect(
-      grade(repos, "## Repositories\nzulip\nzulip-flutter\nacme/invalid\n")
-        .reward,
-    ).toBeCloseTo(0.8, 3)
+  it("scores a guideline set", () => {
     const rules = {
       grader: "rule-set-f1",
       repos: REPOS,
@@ -329,11 +314,7 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
       const gold = JSON.parse(
         readFileSync(join(dir, "tests", "gold.json"), "utf8"),
       )
-      if (
-        ["file-set-f1", "repo-set-f1", "rule-set-f1", "abstention"].includes(
-          gold.grader,
-        )
-      ) {
+      if (["file-set-f1", "rule-set-f1", "abstention"].includes(gold.grader)) {
         expect(grade(gold, "").reward).toBeLessThanOrEqual(0.1)
         expect(
           grade(gold, gold.calibration.gold).reward,
