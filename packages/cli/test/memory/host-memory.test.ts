@@ -185,7 +185,7 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
 
   // The repository setting reaches a checkout only once it has the commit; the
   // user setting reaches each new session at once (CTX-1869).
-  it("turns the memory off in the user settings at user or both scope", () => {
+  it("turns the memory off in the user settings at both scope", () => {
     const { cwd, home } = freshRepo("user-scope")
     mkdirSync(join(home, ".claude"), { recursive: true })
     writeFileSync(
@@ -197,7 +197,9 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     init(cwd, home, "claude,codex", "--scope", "both")
 
     expect(
-      planned.filter((line) => line.includes("user settings")),
+      planned.filter(
+        (line) => line.includes("turn off") && line.includes(home),
+      ),
     ).toHaveLength(2)
     expect(readJson(join(home, ".claude", "settings.json"))).toMatchObject({
       theme: "dark",
@@ -235,6 +237,23 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     ).toBeUndefined()
   })
 
+  it("names the manual step for a user settings file that it cannot read", () => {
+    const { cwd, home } = freshRepo("user-unread")
+    mkdirSync(join(home, ".claude"), { recursive: true })
+    writeFileSync(join(home, ".claude", "settings.json"), "{ not json")
+    mkdirSync(join(home, ".codex"), { recursive: true })
+    writeFileSync(join(home, ".codex", "config.toml"), "[features\n")
+
+    const output = init(cwd, home, "claude,codex", "--scope", "user")
+
+    expect(output).toContain(
+      "Claude Code auto memory not changed in your user settings",
+    )
+    expect(output).toContain(
+      "Codex memories not changed in your user settings: turn them off by hand",
+    )
+  })
+
   it("lists nothing to change on a second run", () => {
     const { cwd, home } = freshRepo("rerun")
     init(cwd, home, "claude,codex")
@@ -270,7 +289,7 @@ describe("init --memory turns off the hosts' own memory too", () => {
 
 describe("memory doctor reports the committed host memory setting", () => {
   const override =
-    "A user setting or an environment variable on a machine can still change this."
+    "An environment variable or another settings file on a machine can still change this."
 
   it("warns when the committed config does not set Claude Code auto memory", () => {
     const { cwd, home } = freshRepo("doctor-claude")

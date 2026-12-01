@@ -220,7 +220,7 @@ function hostMemoryCheck(
     }
   }
   const override =
-    "A user setting or an environment variable on a machine can still change this."
+    "An environment variable or another settings file on a machine can still change this."
   // Project settings take precedence: the user setting counts only when the
   // repository sets nothing.
   const notOff = hostMemory.filter(
@@ -232,14 +232,21 @@ function hostMemoryCheck(
       name: "host-memory",
       status: "warn",
       detail: `${notOff
-        .map(({ host, setting, initFixes }) => {
+        .map(({ host, setting, user, initFixes }) => {
           const { label, verb, file, step } = HOST_MEMORY[host]
           if (setting === "unread") return `could not read ${file}: ${step}`
-          const state = setting === true ? "on" : "not set"
+          // init keeps a value that the user set, so only the repository setting can win over it.
+          const userOn = setting === undefined && user === true
+          const state =
+            setting === true
+              ? `on in ${file}`
+              : userOn
+                ? `on in your user settings and not set in ${file}`
+                : `not set in ${file}`
           const fix = initFixes
-            ? `run \`${runner} memory init\` (with --scope both for your user settings too), or ${step}`
+            ? `run \`${runner} memory init\`${userOn ? "" : " (with --scope both for your user settings too)"}, or ${step}`
             : step
-          return `${label} ${verb} ${state} in ${file}: ${fix}`
+          return `${label} ${verb} ${state}: ${fix}`
         })
         .join("; ")}. ${override}`,
     }
@@ -248,19 +255,23 @@ function hostMemoryCheck(
     name: "host-memory",
     status: "ok",
     detail: `${[
-      { place: "the committed config", committed: true },
-      { place: "your user settings", committed: false },
+      offIn(
+        hostMemory.filter(({ setting }) => setting === false),
+        "the committed config",
+      ),
+      offIn(
+        hostMemory.filter(({ setting }) => setting !== false),
+        "your user settings",
+      ),
     ]
-      .map(({ place, committed }) => ({
-        place,
-        labels: hostMemory
-          .filter(({ setting }) => (setting === false) === committed)
-          .map(({ host }) => HOST_MEMORY[host].label),
-      }))
-      .filter(({ labels }) => labels.length > 0)
-      .map(({ place, labels }) => `${labels.join(", ")} off in ${place}`)
+      .filter((line) => line !== "")
       .join("; ")}. ${override}`,
   }
+}
+
+function offIn(items: StatusSnapshot["hostMemory"], place: string): string {
+  if (items.length === 0) return ""
+  return `${items.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in ${place}`
 }
 
 /**

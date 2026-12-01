@@ -35,8 +35,9 @@ type HostMemory = {
   committed: (root: string) => CommittedSetting
 }
 
-const CODEX_STEP =
-  "set `memories = false` under `[features]` in .codex/config.toml"
+function codexStep(file: string): string {
+  return `set \`memories = false\` under \`[features]\` in ${file}`
+}
 
 /**
  * The hosts that keep their own memory beside `.ai/memory`: Claude Code auto
@@ -53,6 +54,14 @@ export const HOST_MEMORY = {
     step: 'set "autoMemoryEnabled": false in .claude/settings.json',
     offOperation(root, cwd) {
       const path = resolve(root, ".claude", "settings.json")
+      // write-json reads a file that is not valid JSON as {}: do not write over it.
+      if (HOST_MEMORY.claude.committed(root) === "unread") {
+        return {
+          type: "manual",
+          description: `turn off Claude Code auto memory by hand: set "autoMemoryEnabled": false in ${relativePath(path, cwd)}`,
+          detail: `memory init does not change a settings file that is not valid JSON: set "autoMemoryEnabled": false in ${relativePath(path, cwd)}.`,
+        }
+      }
       return {
         type: "write-json",
         path,
@@ -79,7 +88,7 @@ export const HOST_MEMORY = {
     verb: "are",
     folder: ".codex",
     file: ".codex/config.toml",
-    step: CODEX_STEP,
+    step: codexStep(".codex/config.toml"),
     offOperation: codexOffOperation,
     committed: (repoRoot) => codexSetting(readCodexConfig(repoRoot)),
   },
@@ -123,7 +132,10 @@ export async function planHostMemory({
       : []),
     ...(scopes.includes("user")
       ? hosts
-          .filter((host) => HOST_MEMORY[host].committed(homeDir) === undefined)
+          // A value that the user set stays; a file that init cannot read gets the manual step.
+          .filter(
+            (host) => typeof HOST_MEMORY[host].committed(homeDir) !== "boolean",
+          )
           .map((host) => ({
             host,
             root: homeDir,
@@ -144,19 +156,10 @@ export async function planHostMemory({
         true,
       )))
   if (keep) return { operations: [], summary: [`${labels} kept on`] }
-  const planned = targets.map((target) => {
-    const operation = HOST_MEMORY[target.host].offOperation(target.root, cwd)
-    return {
-      ...target,
-      operation:
-        operation && target.root === homeDir
-          ? {
-              ...operation,
-              description: `${operation.description} (your user settings)`,
-            }
-          : operation,
-    }
-  })
+  const planned = targets.map((target) => ({
+    ...target,
+    operation: HOST_MEMORY[target.host].offOperation(target.root, cwd),
+  }))
   return {
     operations: planned.flatMap(({ operation }) => operation ?? []),
     // A manual step is not done yet: the plan lists it, and the summary does not claim it.
@@ -226,10 +229,11 @@ function codexOffOperation(root: string, cwd: string): Operation | null {
     toml === "unread" ||
     withCodexMemoriesOff(toml?.text ?? "", toml?.config ?? {}) === null
   ) {
+    const step = codexStep(relativePath(path, cwd))
     return {
       type: "manual",
-      description: `turn off Codex memories by hand: set \`memories = false\` under \`[features]\` in ${relativePath(path, cwd)}`,
-      detail: `memory init changes only a simple [features] table: set \`memories = false\` under \`[features]\` in ${relativePath(path, cwd)}.`,
+      description: `turn off Codex memories by hand: ${step}`,
+      detail: `memory init changes only a simple [features] table: ${step}.`,
     }
   }
   return {
