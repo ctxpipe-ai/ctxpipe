@@ -42,7 +42,7 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
   aws
     .command("init")
     .description(
-      "Write the CDK app of ctxpipe in a new folder, then run npm install and cdk synth. Reads AWS only: the region of the profile and the Route 53 hosted zones.",
+      "Write the CDK app of ctxpipe in a new folder, then run npm install and cdk synth. Reads AWS only: the region of the profile, the Route 53 hosted zones, the ACM certificates and the VPC of --vpc-id.",
     )
     .option(
       "--domain <name>",
@@ -67,6 +67,22 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     )
     .option("--stack-name <name>", "CloudFormation stack name", "Ctxpipe")
     .option("--dir <path>", "Folder of the new CDK app", "ctxpipe-aws")
+    .option(
+      "--vpc-id <id>",
+      "A VPC that you have, with public and private subnets (default: a new VPC)",
+    )
+    .option(
+      "--private-subnet-ids <list>",
+      "With --vpc-id: the private subnets that only ctxpipe uses, separated by commas, in two Availability Zones or more (required with --vpc-id)",
+    )
+    .option(
+      "--certificate-arn <arn>",
+      "An ACM certificate of the domain (default: with external DNS, an issued certificate that covers the domain)",
+    )
+    .option(
+      "--allowed-cidrs <list>",
+      "IPv4 CIDRs that the load balancer admits, separated by commas; the word cloudflare gives the Cloudflare IPv4 ranges, which each Cloudflare account shares, so they do not prove that a request came through your zone (default: all)",
+    )
     .option("--json", "Print one JSON result object on stdout", false)
     .action(async (opts: InitFlags & { json: boolean }) => {
       const { initApp } = await import("./init.js")

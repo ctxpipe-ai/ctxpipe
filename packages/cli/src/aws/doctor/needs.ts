@@ -40,8 +40,20 @@ interface AppProps {
   size: AppSize
   customDomain: {
     domainName: string
-    hostedZone: { zoneName: string }
+    hostedZone?: { zoneName: string }
+    certificate?: { certificateArn: string }
   }
+  network?: {
+    vpc: { vpcId: string }
+    privateSubnets: {
+      subnets: {
+        subnetId: string
+        availabilityZone: string
+        ipv4CidrBlock: string
+      }[]
+    }
+  }
+  loadBalancer?: { allowedCidrs: string[] }
   modelProvider: { kind: "bedrock" }
   decisionModel: { provider: "openrouter" }
 }
@@ -51,8 +63,30 @@ function propsOf(config: AwsAppConfig): AppProps {
     size: config.size,
     customDomain: {
       domainName: config.domain,
-      hostedZone: { zoneName: config.hostedZoneName },
+      ...(config.hostedZoneName
+        ? { hostedZone: { zoneName: config.hostedZoneName } }
+        : {}),
+      ...(config.certificateArn
+        ? { certificate: { certificateArn: config.certificateArn } }
+        : {}),
     },
+    ...(config.network
+      ? {
+          network: {
+            vpc: { vpcId: config.network.vpcId },
+            privateSubnets: {
+              subnets: config.network.privateSubnets.map((subnet) => ({
+                subnetId: subnet.id,
+                availabilityZone: subnet.availabilityZone,
+                ipv4CidrBlock: subnet.cidr,
+              })),
+            },
+          },
+        }
+      : {}),
+    ...(config.allowedCidrs
+      ? { loadBalancer: { allowedCidrs: config.allowedCidrs } }
+      : {}),
     modelProvider: { kind: "bedrock" },
     decisionModel: { provider: "openrouter" },
   }
