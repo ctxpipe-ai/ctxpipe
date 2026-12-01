@@ -32,7 +32,6 @@ RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|d
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node-tools
 RUN npm install --global \
     @ast-grep/cli@0.51.3 \
-    @sourcegraph/scip-python@0.6.8 \
     @sourcegraph/scip-typescript@0.6.2 \
   && npm cache clean --force
 
@@ -95,6 +94,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && cd /tmp/releases \
   && tar -xzf "scip-go-${TARGETARCH}.tar.gz" -C /out scip-go \
   && tar -xzf "scip-${TARGETARCH}.tar.gz" -C /out scip \
+  && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
   && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
@@ -210,11 +210,12 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
   && composer clear-cache \
   && for binary in \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \
-    scip-go scip-typescript scip-python scip-java \
+    scip-go scip-typescript pyrefly scip-java \
     scip-dotnet scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
     scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-clang --version && scip-ruby --version && rustc --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
+  && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
 
