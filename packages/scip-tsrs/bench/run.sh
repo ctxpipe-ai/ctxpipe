@@ -132,14 +132,16 @@ for run in $(seq 1 "$runs"); do
           > "$results/runs/$id.log" 2>&1 || true
         cat "$results/runs/$id.measure.json"; echo
         # The counts of an index of a run that did not complete are not
-        # values of the indexer, so the script counts only exit 0.
+        # values of the indexer, so the script counts only exit 0. Then it
+        # removes all files of the run, also the temporary file of a stopped
+        # scip-tsrs run.
         docker run --rm --network none -v "$out_volume:/out" -v "$results/runs:/results" \
           "$image" sh -ec "
             rm -f /results/$id.counts.json
             if grep -q '\"exitCode\": 0,' /results/$id.measure.json; then
               python3 /usr/local/bin/count.py /out/$id.scip /results/$id.counts.json
             fi
-            rm -f /out/$id.scip"
+            find /out -mindepth 1 -delete"
         printf '{"repo": "%s", "github": "%s", "commit": "%s", "args": "%s", "indexer": "%s", "limitMb": %s, "heapMb": %s, "run": %s, "scipTsrsCommit": "%s"}\n' \
           "$name" "$repo" "$sha" "$args" "$indexer" "$mb" \
           "$([ "$indexer" = scip-typescript ] && echo "$heap" || echo null)" \
