@@ -55,9 +55,7 @@ export class DataPlaneConstruct extends Construct {
         retention: cdk.Duration.days(props.defaults.backupRetentionDays),
       },
       vpc: props.networking.vpc,
-      vpcSubnets: {
-        subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-      },
+      vpcSubnets: props.networking.privateSubnets,
       securityGroups: [props.networking.dbSecurityGroup],
       storageEncrypted: true,
       removalPolicy: cdk.RemovalPolicy.SNAPSHOT,
@@ -65,6 +63,7 @@ export class DataPlaneConstruct extends Construct {
 
     const codesearchFileSystem = new efs.FileSystem(this, "CodesearchEfs", {
       vpc: props.networking.vpc,
+      vpcSubnets: props.networking.privateSubnets,
       encrypted: true,
       securityGroup: props.networking.efsSecurityGroup,
       allowAnonymousAccess: false,

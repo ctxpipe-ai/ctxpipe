@@ -420,7 +420,10 @@ exports.deploymentNeeds = (props, target) => ({
     { serviceCode: "vpc", quotaCode: "L-F678F1CE", name: "VPCs per Region", need: 1 },
     { serviceCode: "ec2", quotaCode: "L-0263D0A3", name: "EC2-VPC Elastic IPs", need: 1 },
   ],
-  ses: { senderDomain: target.hostedZoneName, senderAddress: "ctxpipe-noreply@" + target.hostedZoneName },
+  ses: {
+    senderDomain: props.customDomain.hostedZone.zoneName,
+    senderAddress: "ctxpipe-noreply@" + props.customDomain.hostedZone.zoneName,
+  },
   monthlyCostUsd: { total: 286 },
 })
 `

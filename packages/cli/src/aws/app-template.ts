@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs"
 
 import { CtxPipe } from "@ctxpipe/aws-cdk"
 import * as cdk from "aws-cdk-lib"
+import * as route53 from "aws-cdk-lib/aws-route53"
 
 const config = JSON.parse(
   readFileSync(new URL("../${appConfigFile}", import.meta.url), "utf8"),
@@ -25,7 +26,10 @@ new CtxPipe(stack, "CtxPipe", {
   size: config.size,
   customDomain: {
     domainName: config.domain,
-    hostedZoneId: config.hostedZoneId,
+    hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+      hostedZoneId: config.hostedZoneId,
+      zoneName: config.hostedZoneName,
+    }),
   },
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
