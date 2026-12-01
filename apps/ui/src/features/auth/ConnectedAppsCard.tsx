@@ -7,15 +7,14 @@ import { Card, CardContent, CardEmpty, CardHeader } from "@/components/ui/Card"
 import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
-import {
-  Skeleton,
-  SkeletonButton,
-  SkeletonText,
-  useSkeletonHold,
-} from "@/components/ui/Skeleton"
+import { SkeletonButton, useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+  SkeletonCapLine,
+} from "@/features/auth/OrganizationPicker"
 import { userClient } from "@/lib/api"
 import { readApiJson } from "@/lib/api-result"
 import { useListOrganizations } from "@/lib/auth-client"
@@ -107,7 +106,7 @@ export function ConnectedAppsCard() {
   const apps = appsQuery.data ?? []
 
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-related">
       <Card
         className={cn(
           betterAuthShellClassNames.card?.base,
@@ -118,7 +117,7 @@ export function ConnectedAppsCard() {
           title="Connected apps"
           description="Apps that you connected to ctxpipe with OAuth, for example an MCP client. Each app can reach only the organizations you select."
         />
-        <CardContent className="space-y-4">
+        <CardContent>
           {loading ? (
             // The box of the app list: the same card border, padding and gap.
             <div aria-hidden className="flex flex-col gap-2">
@@ -127,14 +126,14 @@ export function ConnectedAppsCard() {
                   key={row}
                   className="flex flex-col gap-3 rounded-md border border-transparent p-3 sm:flex-row sm:items-center"
                 >
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <SkeletonText
-                      className="text-sm"
-                      boneClassName="w-40 max-w-full"
+                  <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <SkeletonCapLine
+                      textRole="type-label"
+                      boneClassName="h-2.5 w-40 max-w-full"
                     />
-                    <SkeletonText
-                      className="text-xs"
-                      boneClassName="w-56 max-w-full"
+                    <SkeletonCapLine
+                      textRole="type-meta"
+                      boneClassName="h-2 w-56 max-w-full"
                     />
                   </div>
                   {/* The two buttons of a loaded row: Edit organizations, Revoke. */}
@@ -167,9 +166,10 @@ export function ConnectedAppsCard() {
                     key={app.id}
                     className="flex flex-col gap-3 rounded-md border border-border p-3 sm:flex-row sm:items-center"
                   >
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <p className="truncate text-sm font-medium">{name}</p>
-                      <p className="text-xs text-muted-foreground">
+                    <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                      {/* The name wraps, so that it keeps the cap trim. */}
+                      <p className="type-label wrap-anywhere">{name}</p>
+                      <p className="type-meta text-muted-foreground">
                         {scopeSummary(app.scopes)}
                         <span className="mx-1.5 text-zinc-600">·</span>
                         {app.organizations.length > 0 ? (
@@ -185,7 +185,7 @@ export function ConnectedAppsCard() {
                     </div>
                     <div className="flex shrink-0 items-center gap-2">
                       {app.legacy ? (
-                        <p className="max-w-48 text-xs text-muted-foreground">
+                        <p className="max-w-48 type-meta text-muted-foreground">
                           Reconnect to choose more organizations
                         </p>
                       ) : (
@@ -274,7 +274,7 @@ function EditOrganizationsModal(props: {
       }}
     >
       <Dialog>
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-group">
           <TitleBlock
             size="dialog"
             title={<>Organizations for {name}</>}
@@ -282,19 +282,7 @@ function EditOrganizationsModal(props: {
           />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           {organizationsPending ? (
-            // The box of `OrganizationPicker`: a check box and two text lines per row.
-            <div aria-hidden className="flex flex-col gap-2">
-              <SkeletonText className="text-sm" boneClassName="h-3.5 w-24" />
-              {[0, 1].map((row) => (
-                <div key={row} className="flex items-center gap-2">
-                  <Skeleton className="size-4.5 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <SkeletonText className="text-sm" boneClassName="w-40" />
-                    <SkeletonText className="text-xs" boneClassName="w-24" />
-                  </div>
-                </div>
-              ))}
-            </div>
+            <OrganizationPickerSkeleton />
           ) : (
             <OrganizationPicker
               organizations={(organizations ?? []).map(
@@ -350,7 +338,7 @@ function RevokeModal(props: {
       }}
     >
       <Dialog role="alertdialog">
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-group">
           <TitleBlock
             size="dialog"
             title={<>Revoke {name}?</>}

@@ -43,7 +43,10 @@ import {
 import { TextField } from "@/components/ui/TextField"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
-import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
+import {
+  OrganizationPicker,
+  OrganizationPickerSkeleton,
+} from "@/features/auth/OrganizationPicker"
 import {
   organizationApiKeyLocalization,
   personalApiKeyLocalization,
@@ -260,7 +263,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
 
   const keysLoading = useSkeletonHold(keysQuery.isPending)
   return (
-    <div className="flex w-full min-w-0 flex-col gap-4">
+    <div className="flex w-full min-w-0 flex-col gap-related">
       <Card
         className={cn(
           apiKeysCardClassNames?.base,
@@ -304,7 +307,7 @@ function ApiKeysCard(props: ApiKeysCardProps) {
             </div>
           }
         />
-        <CardContent className="space-y-4">
+        <CardContent>
           {keysLoading ? (
             // The box of the key list: the same border, row padding and row height.
             <div
@@ -377,16 +380,16 @@ function ApiKeysCard(props: ApiKeysCardProps) {
                     aria-hidden
                   />
                   <div className="min-w-0 flex-1">
-                    <p className="truncate font-medium text-sm">
+                    <p className="truncate type-label trim-none">
                       {apiKey.name || "Unnamed key"}
                     </p>
-                    <p className="truncate font-mono text-xs tabular-nums text-muted-foreground">
+                    <p className="truncate type-meta trim-none font-mono tabular-nums text-muted-foreground">
                       {apiKey.start ? `${apiKey.start}******` : "Prefix hidden"}
                       <span className="mx-1.5 text-zinc-600">·</span>
                       {formatExpiry(apiKey.expiresAt)}
                     </p>
                     {isOrganization ? null : (
-                      <p className="truncate font-mono text-xs text-muted-foreground">
+                      <p className="truncate type-meta trim-none font-mono text-muted-foreground">
                         {keyOrganizationsSummary(
                           keyOrganizationsQuery.data?.get(apiKey.id),
                         )}
@@ -589,7 +592,7 @@ function CreateApiKeyModal(props: {
     >
       <Dialog>
         <Form
-          className="gap-5 p-0"
+          className="p-0"
           onSubmit={(event) => {
             event.preventDefault()
             setTouched(true)
@@ -711,7 +714,7 @@ function CreatedSecretDialog(props: {
         title="API key created"
         description="Copy the key now. ctxpipe shows it only one time."
       />
-      <div className="mt-4">
+      <div className="mt-group">
         <CopyableBlock
           value={secret}
           copyAriaLabel="Copy API key"
@@ -721,12 +724,12 @@ function CreatedSecretDialog(props: {
           onCopyFailed={onCopyFailed}
         />
       </div>
-      <p className="mt-3 text-sm text-zinc-400">
+      <p className="mt-related type-body text-zinc-400">
         Keep it in a secret manager, or set it as{" "}
         <code className="font-mono text-xs text-zinc-300">CTXPIPE_API_KEY</code>{" "}
         in your environment. Do not commit it to Git.
       </p>
-      <div className="mt-6 flex justify-end">
+      <div className="mt-related flex justify-end">
         <Button variant="primary" onPress={onDone}>
           Done
         </Button>
@@ -749,24 +752,6 @@ function keyOrganizationsSummary(
   if (organizations === null) return "All your organizations"
   if (organizations.length === 0) return "No organizations"
   return organizations.map((org) => org.slug).join(", ")
-}
-
-/** The box of `OrganizationPicker`: a check box and two text lines per row. */
-function OrganizationPickerSkeleton() {
-  return (
-    <div aria-hidden className="flex flex-col gap-2">
-      <SkeletonText className="text-sm" boneClassName="h-3.5 w-24" />
-      {[0, 1].map((row) => (
-        <div key={row} className="flex items-center gap-2">
-          <Skeleton className="size-4.5 shrink-0" />
-          <div className="min-w-0 flex-1">
-            <SkeletonText className="text-sm" boneClassName="w-40" />
-            <SkeletonText className="text-xs" boneClassName="w-24" />
-          </div>
-        </div>
-      ))}
-    </div>
-  )
 }
 
 /**
@@ -795,7 +780,7 @@ function EditKeyOrganizationsModal(props: {
       }}
     >
       <Dialog>
-        <div className="flex flex-col gap-5">
+        <div className="flex flex-col gap-group">
           <TitleBlock
             size="dialog"
             title={<>Organizations for {keyName}</>}
