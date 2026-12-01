@@ -42,6 +42,19 @@ const pom = (...modules: string[]) =>
   `<project><modules>${modules.map((module) => `<module>${module}</module>`).join("")}</modules></project>`
 
 describe("findJavaRoots", () => {
+  it("gives a nested Gradle build with its own settings file as a root of its own", async () => {
+    const root = checkout({
+      "settings.gradle.kts": 'include(":app")\n',
+      "app/build.gradle.kts": "",
+      "samples/demo/settings.gradle": "",
+      "samples/demo/build.gradle": "",
+      "buildSrc/settings.gradle.kts": "",
+      "buildSrc/build.gradle.kts": "",
+    })
+
+    expect(await findJavaRoots(root)).toEqual(["", "samples/demo"])
+  })
+
   it("gives the topmost folder of a Gradle multi-project in a subfolder", async () => {
     const root = checkout({
       "README.md": "a repository with its build in a subfolder",
@@ -66,7 +79,12 @@ describe("findJavaRoots", () => {
       "examples/demo/pom.xml": pom(),
     })
 
-    expect(await findJavaRoots(root)).toEqual(["", "examples/demo", "old"])
+    expect(await findJavaRoots(root)).toEqual([
+      "",
+      "examples/demo",
+      "extra",
+      "old",
+    ])
   })
 
   it("gives nested Maven and Gradle builds as roots of their own", async () => {

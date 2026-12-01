@@ -659,7 +659,7 @@ async function indexTypeScriptProject(input: {
 
 /**
  * The reason codes of `codesearch.index.scip.skipped`. The CTX-1863 alert
- * reads them, and apps/codesearch/AGENTS.md lists them.
+ * reads them; apps/codesearch/AGENTS.md points here.
  */
 type SkipReason =
   | "no_compilation_database"
@@ -837,9 +837,13 @@ async function runDartIndexer(input: {
         shard,
       ],
       // A package that scip_dart cannot index with the packages of the
-      // checkout only. A memory-fit failure stays a failure.
+      // checkout only: it exits with an error. A start failure, a shard
+      // error and a memory-fit failure stay failures.
       skipReason: (error) =>
-        isMemoryFitFailure(error) ? undefined : "index_failed",
+        !isMemoryFitFailure(error) &&
+        /failed with exit code/.test(errorMessage(error))
+          ? "index_failed"
+          : undefined,
     })
   } finally {
     await cleanup()

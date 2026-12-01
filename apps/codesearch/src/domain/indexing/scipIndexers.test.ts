@@ -865,26 +865,32 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("reports a scip-java that does not start as a failure, not a skip", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "java.scip")
-    writeFiles(checkoutPath, { "pom.xml": "<project/>" })
-    vi.stubGlobal("Bun", {
-      spawn: vi.fn(() => {
-        throw new Error("ENOENT: scip-java")
-      }),
-    })
+  it.each(["java", "dart"] as const)(
+    "reports a %s indexer that does not start as a failure, not a skip",
+    async (indexerId) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      writeFiles(checkoutPath, {
+        "pom.xml": "<project/>",
+        "pubspec.yaml": "name: app\n",
+      })
+      vi.stubGlobal("Bun", {
+        spawn: vi.fn(() => {
+          throw new Error("ENOENT: no such file")
+        }),
+      })
 
-    try {
-      await expect(
-        runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
-      ).rejects.toThrow('SCIP indexer "java" failed to start')
-      expect(existsSync(shardPath)).toBe(false)
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+      try {
+        await expect(
+          runScipIndexer({ indexerId, checkoutPath, shardPath }),
+        ).rejects.toThrow(`SCIP indexer "${indexerId}" failed to start`)
+        expect(existsSync(shardPath)).toBe(false)
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("skips a Dart package that scip_dart cannot index, a pubspec that does not parse, and a checkout with no package", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

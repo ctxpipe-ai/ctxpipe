@@ -53,13 +53,15 @@ const GRADLE_FILES = new Set([
  * The checkout-relative folders (`""` is the checkout root) where scip-java
  * must run, one by one:
  *
- * - Gradle: each topmost folder with a Gradle file. Gradle finds the
- *   settings file of a build in the folders above, so a Gradle file below
- *   is part of that build. The `include` lines are not read: a nested
- *   build with its own settings file is indexed only when the build above
- *   includes it.
- * - Maven: each `pom.xml` that no other `pom.xml` lists in its `<modules>`
- *   (also the modules of a profile). A reactor builds its modules.
+ * - Gradle: each folder with a settings file (except `buildSrc`, which is
+ *   part of the build above), and each topmost folder with a Gradle file.
+ *   Gradle finds the settings file of a build in the folders above, so a
+ *   build file below is part of that build. A nested settings file starts
+ *   a build of its own; when the build above includes it, the merge
+ *   removes the duplicate documents.
+ * - Maven: each `pom.xml` that no other `pom.xml` lists in its `<modules>`.
+ *   A reactor builds its modules. The default build turns on no profile, so
+ *   a module that only a profile lists is a root of its own.
  */
 export async function findJavaRoots(checkoutPath: string): Promise<string[]> {
   const files = await findBuildFiles(
@@ -69,9 +71,17 @@ export async function findJavaRoots(checkoutPath: string): Promise<string[]> {
   const gradleDirs = files.flatMap(({ dir, name }) =>
     GRADLE_FILES.has(name) ? [dir] : [],
   )
-  const gradleRoots = gradleDirs.filter(
-    (dir) => !gradleDirs.some((other) => isBelow(dir, other)),
+  const settingsDirs = files.flatMap(({ dir, name }) =>
+    name.startsWith("settings.gradle") && !/(^|\/)buildSrc$/.test(dir)
+      ? [dir]
+      : [],
   )
+  const gradleRoots = [
+    ...settingsDirs,
+    ...gradleDirs.filter(
+      (dir) => !gradleDirs.some((other) => isBelow(dir, other)),
+    ),
+  ]
   const pomDirs = files.flatMap(({ dir, name }) =>
     name === "pom.xml" ? [dir] : [],
   )
@@ -80,6 +90,7 @@ export async function findJavaRoots(checkoutPath: string): Promise<string[]> {
     const pom = await readFile(join(checkoutPath, dir, "pom.xml"), "utf8")
     for (const [, module] of pom
       .replace(/<!--[\s\S]*?-->/g, "")
+      .replace(/<profiles>[\s\S]*?<\/profiles>/g, "")
       .matchAll(/<module>([^<]+)<\/module>/g)) {
       const path = posix
         .join(dir, (module as string).trim())
