@@ -120,9 +120,7 @@ function UpgradeToast(props: {
               {job.data.failureReason}
             </TechnicalDetail>
           ) : null}
-          {isAdmin === false ? (
-            <p>{MEMBER_ASK_ADMIN}</p>
-          ) : null}
+          {isAdmin === false ? <p>{MEMBER_ASK_ADMIN}</p> : null}
         </>
       }
     >
@@ -252,15 +250,13 @@ function FailedUpgradeToast(props: {
       iconClassName="text-red-300"
       title={`${workspace.displayName} upgrade failed`}
       description={
-        <>
-          <p className="break-words">
-            {cause}
-            {item.failure
-              ? ` Details: ${item.failure.summary.replace(/[.!?]?$/, ".")}`
-              : ""}{" "}
-            A new try can fail the same way.
-          </p>
-        </>
+        <p className="break-words">
+          {cause}
+          {item.failure
+            ? ` Details: ${item.failure.summary.replace(/[.!?]?$/, ".")}`
+            : ""}{" "}
+          A new try can fail the same way.
+        </p>
       }
     >
       <div className="flex flex-wrap gap-2 max-sm:w-full">
