@@ -10,7 +10,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { dirname, join, relative, resolve, sep } from "node:path"
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 
@@ -113,7 +113,9 @@ export async function resolveContainedRealPath(
 /**
  * Finds each symlink in the checkout whose target is outside the checkout,
  * with the rule of `resolveContainedRealPath`. A symlink whose target does
- * not exist is checked with its literal target. The walk does not follow
+ * not exist is checked with its target as the kernel would resolve it: each
+ * existing part of the path gets its real path before a `..` applies, so
+ * `d/../x` after a symlink `d` is not read as `x`. The walk does not follow
  * symlinks and skips the `.git` folder. The result holds repo-relative
  * paths, sorted.
  */
@@ -135,13 +137,27 @@ export async function findSymlinksOutsideCheckout(
         pending.push(path)
       } else if (entry.isSymbolicLink()) {
         const target = await realpath(path).catch(async () =>
-          resolve(dir, await readlink(path)),
+          physicalPath(dir, await readlink(path)),
         )
         if (!contained(target)) outside.push(relative(base, path))
       }
     }
   }
   return outside.sort()
+}
+
+/**
+ * The path that `target` names from `dir`, resolved part by part as the
+ * kernel does: the existing prefix gets its real path before each `..`.
+ */
+async function physicalPath(dir: string, target: string): Promise<string> {
+  let current = isAbsolute(target) ? sep : dir
+  for (const part of target.split(sep)) {
+    if (part === "" || part === ".") continue
+    current = (await realpath(current).catch(() => undefined)) ?? current
+    current = part === ".." ? dirname(current) : join(current, part)
+  }
+  return (await realpath(current).catch(() => undefined)) ?? current
 }
 
 /** Resolves a repo-relative path to the real path of a regular file inside the checkout. */

@@ -5,16 +5,16 @@ import { pathToFileURL } from "node:url"
 
 // The age rule of the release pins of codesearch (ADR-078, decision 5), as
 // `minimumReleaseAge` in pnpm-workspace.yaml for npm and
-// check-cargo-lock-age.mjs for crates. For each entry that the change adds
-// to apps/codesearch/release-assets.txt (against the merge base with
-// origin/main), also a known URL with a new checksum, the check reads the
-// GitHub release and the entry of the pinned asset. It fails when the release (`published_at`) or the asset
-// (`updated_at`) is less than 7 days old, because a release asset can be
-// replaced after the release. It also fails when it cannot find the asset,
+// check-cargo-lock-age.mjs for crates. For each entry that the change adds to
+// apps/codesearch/release-assets.txt (against the merge base with origin/main),
+// also a known URL with a new checksum, the check reads the GitHub release and
+// the entry of the pinned asset. It fails when the release (`published_at`) or
+// the asset (`updated_at`) is less than 7 days old, because a release asset can
+// be replaced after the release. It also fails when it cannot find the asset,
 // and for a URL that is not a GitHub release download: such a file has no
-// publish date. The releases of this repository (`codesearch-indexers-*`)
-// are exempt, because the reviewed code of main makes them. A pass stays
-// true: a release only gets older. Usage: check-release-assets-age.mjs
+// publish date. The releases of this repository (`codesearch-indexers-*`) are
+// exempt, because the reviewed code of main makes them. A pass stays true: a
+// release only gets older. Usage: check-release-assets-age.mjs
 
 const days = 7
 const manifest = "apps/codesearch/release-assets.txt"

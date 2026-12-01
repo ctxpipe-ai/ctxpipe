@@ -258,6 +258,11 @@ describe("findSymlinksOutsideCheckout", () => {
       await symlink("../main.py", join(checkout, "src/nested/inside.py"))
       await symlink("missing.py", join(checkout, "src/dangling.py"))
       await symlink(join(directory, "secret.py"), join(checkout, ".git/hook"))
+      // `d` is the checkout root, so the kernel reads `d/../x.py` above the
+      // checkout. The text of the target alone points inside.
+      await mkdir(join(checkout, "a/b"), { recursive: true })
+      await symlink("../..", join(checkout, "a/b/d"))
+      await symlink("d/../later.py", join(checkout, "a/b/e.py"))
       // Only the `.git` folder is skipped, not a name that holds `.git`.
       await mkdir(join(checkout, "pkg\\.git\\assets"))
       await symlink(
@@ -266,6 +271,7 @@ describe("findSymlinksOutsideCheckout", () => {
       )
 
       expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
+        "a/b/e.py",
         "file.py",
         "pkg\\.git\\assets/link.py",
         "src/dir",
