@@ -860,6 +860,31 @@ it.each([
         expect(reply).not.toBe("hung")
       } finally {
         L("cleanup")
+        if (name === "the judge does not answer") {
+          const health = await fetch(`${server.baseUrl}/global/health`, {
+            signal: AbortSignal.timeout(3_000),
+          }).then(
+            (r) => `status ${r.status}`,
+            (e: unknown) => `error ${String(e)}`,
+          )
+          L("health", health)
+          try {
+            L(
+              "ps",
+              "\n" +
+                execFileSync("sh", ["-c", "ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-pcpu | head -25; uptime; free -m"], {
+                  encoding: "utf8",
+                }),
+            )
+          } catch (e) {
+            L("ps failed", String(e))
+          }
+          const logs = join(directory, "data", "opencode", "log")
+          for (const f of await readdir(logs).catch(() => [] as string[]))
+            for (const line of (await readFile(join(logs, f), "utf8")).split("\n"))
+              if (line && !line.includes("duplicate skill"))
+                console.error(`DBG1886 oc ${line.slice(0, 600)}`)
+        }
         await session?.abort()
         L("aborted")
         await session?.dispose()
@@ -888,14 +913,6 @@ it.each([
       model.closeAllConnections()
       model.close()
       L("finally")
-      if (name === "the judge does not answer") {
-        const logs = join(directory, "data", "opencode", "log")
-        for (const f of await readdir(logs).catch(() => [] as string[]))
-          console.error(
-            `DBG1886 opencode log ${f}\n`,
-            await readFile(join(logs, f), "utf8"),
-          )
-      }
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
     }
