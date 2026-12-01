@@ -335,7 +335,7 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 - An encrypted gp3 EBS volume for the new parts and the cache of the old parts. The host attaches it when it boots, so a replacement host keeps the data. A stack delete keeps a snapshot.
 - The volume `cold` is an S3 bucket of the stack (private, encrypted, retained) behind a cache disk on the volume, with `boundary_alignment` 131072. The instance role reaches only the bucket prefix `clickhouse/`.
 - The memory limits of the hosted node: the server may use at most 70% of the host's memory, and the caches are smaller than the ClickHouse defaults, so that ClickHouse refuses a query before the kernel stops the server.
-- A new, empty data volume (for example when a change of the private subnets moves the first one to another Availability Zone) makes migrate run again, so that it makes the tables and the users on the new volume.
+- A new, empty data volume makes migrate run again. This happens, for example, when a change of the private subnets moves the first one to another Availability Zone. Migrate then makes the tables and the users on the new volume.
 - Only the backend, the worker, and the migrate task reach port 8123, at `clickhouse.ctxpipe.local` (Cloud Map, registered by the host). No public listener, no SSH key.
 - Three generated passwords in Secrets Manager. Migrate gets the admin `CLICKHOUSE_URL`, `CLICKHOUSE_READER_PASSWORD`, and `CLICKHOUSE_WRITER_PASSWORD`, and makes the users. The backend gets the `ctxpipe_reader` URL, and the worker the `ctxpipe_writer` URL.
 - Logs go to CloudWatch Logs (14 days). The stack output `KnowledgeStoreAutoScalingGroupName` names the group for a Session Manager shell.

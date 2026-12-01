@@ -107,9 +107,9 @@ Rebuild the knowledge store in place of a restore.
 ### Rebuild on AWS
 
 When ClickHouse starts with an empty data volume, it has no tables and no
-users. The stack can give the knowledge store a new data volume, for example
-when a change of the private subnets moves the first one to another
-Availability Zone. Then the deploy runs the migrate task again after the new
+users. The stack can give the knowledge store a new data volume. This
+happens, for example, when a change of the private subnets moves the first one
+to another Availability Zone. Then the deploy runs the migrate task again after the new
 host starts. The migrate task makes the tables and the users. You do not have
 to do a step.
 
