@@ -105,7 +105,8 @@ const pgQuery = async (sql) => {
 // shared Postgres of the host, with the name and the defaults of
 // scripts/worktree-db.sh (`ctxpipe_<branch>` in a linked worktree, `ctxpipe`
 // in the main checkout). The user is the app role ctxpipe_app: the shard
-// databases of a serial lane need it (lanes.mjs).
+// databases of a serial lane need it (lanes.mjs). The name rule is a copy of
+// the one in scripts/worktree-db.sh: when you change one, change the other.
 export function databaseUrl(env = process.env, cwd = root) {
   if (env.DATABASE_URL) return env.DATABASE_URL
   try {
@@ -187,10 +188,12 @@ const runs = (binaries, env) =>
 
 // The pinned zoekt (scripts/zoekt/go.mod and go.sum). When the PATH has no
 // zoekt, it builds it once for each host into the cache
-// `<cache>/zoekt/<hash of the pin>`, with a lock, so that parallel runs do
-// not build it twice. It copies the build into `bin` (the .tools/bin of the
-// checkout, which factory check puts first on PATH) and puts `bin` first on
-// the PATH of `env`, so that the checks of this run find it.
+// `<cache>/zoekt/<hash>`, with a lock, so that parallel runs do not build it
+// twice. The hash holds the pin, build.sh, the OS and the CPU architecture.
+// It copies the build into `bin` (the .tools/bin of the checkout) and puts
+// `bin` first on the PATH of `env`, so that the checks of this run find it.
+// The copy is necessary: factory check puts .tools/bin first on PATH, and it
+// reads the zoekt version for the keys of the checks from there.
 export function ensureZoekt({
   bin = join(root, ".tools/bin"),
   cache = join(process.env.XDG_CACHE_HOME || join(homedir(), ".cache"), "ctxpipe"),
@@ -202,8 +205,9 @@ export function ensureZoekt({
   const withBin = { ...env, PATH: `${bin}${delimiter}${env.PATH ?? ""}` }
   if (!runs(binaries, withBin)) {
     const pin = createHash("sha256")
-    for (const file of ["go.mod", "go.sum"])
+    for (const file of ["go.mod", "go.sum", "build.sh"])
       pin.update(readFileSync(join(root, "scripts/zoekt", file)))
+    pin.update(`${process.platform}/${process.arch}`)
     const built = join(cache, "zoekt", pin.digest("hex").slice(0, 16))
     const complete = () =>
       binaries.every((binary) => existsSync(join(built, binary)))
@@ -369,8 +373,6 @@ export const prerequisites = {
         )
     },
   },
-  // The key of a check holds the pins file, not the running server, so a
-  // server of another version must fail here.
   // The backend tests seed users, which needs an AUTH_SECRET of 32 or more
   // characters. When it is not set, this sets the test value of the CI jobs
   // (ci.yaml). It is not a secret: it signs only test data, and a result
@@ -380,6 +382,8 @@ export const prerequisites = {
       process.env.AUTH_SECRET ||= "ci-auth-secret-must-be-at-least-32-chars"
     },
   },
+  // The key of a check holds the pins file, not the running server, so a
+  // server of another version must fail here.
   // When DATABASE_URL is not set, it sets it (databaseUrl), so that the
   // checks of this run use the same database. A missing database is made
   // and migrated.
@@ -416,21 +420,20 @@ export const prerequisites = {
   migrations: {
     needs: ["postgres"],
     prepare: async () => {
-      const [row] = await pgQuery(
-        "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
-      )
-      if (!row?.workspaces || !row.workflows) {
-        // A local database with no migrations: apply them. test-database.ts
-        // refuses a URL that is not the local app role.
-        ensureDatabase()
-        const [again] = await pgQuery(
+      const migrated = async () => {
+        const [row] = await pgQuery(
           "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
         )
-        if (!again?.workspaces || !again.workflows)
-          throw new Error(
-            "The database at DATABASE_URL has no migrations. Run pnpm db:migrate.",
-          )
+        return Boolean(row?.workspaces && row.workflows)
       }
+      if (await migrated()) return
+      // A local database with no migrations: apply them. test-database.ts
+      // refuses a URL that is not the local app role.
+      ensureDatabase()
+      if (!(await migrated()))
+        throw new Error(
+          "The database at DATABASE_URL has no migrations. Run pnpm db:migrate.",
+        )
     },
   },
   // Pulls a missing contract image by its pinned digest. The image is only

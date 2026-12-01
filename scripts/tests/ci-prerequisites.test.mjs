@@ -204,8 +204,14 @@ test("the bun prerequisite needs the version of the engines", async () => {
 })
 
 test("zoekt: two parallel runs with no zoekt build it once into the host cache and put it on the PATH", async () => {
-  const { mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } =
-    await import("node:fs")
+  const {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    readdirSync,
+    rmSync,
+    writeFileSync,
+  } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
   const { spawn } = await import("node:child_process")
@@ -214,7 +220,7 @@ test("zoekt: two parallel runs with no zoekt build it once into the host cache a
     const fake = join(dir, "fake")
     const calls = join(dir, "calls")
     writeFileSync(calls, "")
-    await import("node:fs").then(({ mkdirSync }) => mkdirSync(fake))
+    mkdirSync(fake)
     // A slow `go install tool` that writes the two programs into GOBIN.
     writeFileSync(
       join(fake, "go"),
@@ -238,7 +244,9 @@ done
           [
             "--input-type=module",
             "-e",
-            `const { ensureZoekt } = await import(${JSON.stringify(module)})
+            // A static import: check-ci-jobs.mjs refuses an import() with a
+            // computed specifier.
+            `import { ensureZoekt } from ${JSON.stringify(module)}
 const env = { ...process.env }
 ensureZoekt({ bin: ${JSON.stringify(bin)}, cache: ${JSON.stringify(cache)}, env, wait: 50 })
 process.stdout.write(env.PATH.split(":")[0])`,

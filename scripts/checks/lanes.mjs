@@ -97,9 +97,9 @@ const codesearchInputs = [
 const backendTraceInputs = { "apps/backend/migrations/**": "tables" }
 // The named prerequisites (prerequisites.mjs) that the runner makes or
 // verifies before a lane runs. The CI jobs set up the same things.
-const databases = ["postgres", "migrations", "auth-secret"]
+const backendPrerequisites = ["postgres", "migrations", "auth-secret"]
 const nativePrerequisites = [
-  ...databases,
+  ...backendPrerequisites,
   "bun",
   "opencode",
   "zoekt",
@@ -157,7 +157,7 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.latency.config.ts"],
     traceInputs: backendTraceInputs,
     env: backendEnv,
-    prerequisites: databases,
+    prerequisites: backendPrerequisites,
     stochastic: true,
   },
   // The upgrade from the previous release (the CI job
