@@ -16,6 +16,8 @@ Issues, plans, and specs (you may know a spec as a PRD) for this repo live in Li
   - `Waiting for human`: blocked. The ticket cannot continue until a human answers a question or does an action. (This state was named `In Review` before 2026-10-18.)
   - `Done`: complete. All work is landed and nothing is open.
 - **Waiting for human.** Before you move a ticket to this state, write a comment that names the human action and who does it (for example the CTO, or the teammate who retests). A ticket that is merged into a long-lived feature branch, and that still waits for a preview or human check, stays here until that branch merges. When the human acts, a ticket with more agent work goes back to `Todo`.
+- **State of a new issue.** Set the state when you create an issue: `Todo` when it is part of the current goal (for example a follow-up that you found in the work), `Triage` when it is not. Never leave it in the default `Backlog`. A new issue in the Factory project at `Todo` starts an agent of its own (a `linear-ctx-<n>` agent), so check for it before you start a builder.
+- **Archived issues.** An archived issue does not show in `list_issues` without `includeArchived: true`, and `save_issue` cannot add a relation to it. Link it in text, or restore it first.
 - **Triage roles** are the `Agent` labels and the `Triage` state (see [triage-labels.md](triage-labels.md)).
 - **Comments** hold progress, decisions, and evidence, newest last. The final comment (or the description) holds the resolution: what shipped, the commits, the proof, and the follow-up issues.
 - **Ticket notes.** The note that an implementing agent writes (what, why, tests, risks) goes in the issue description or a comment, not in a file in the repo.

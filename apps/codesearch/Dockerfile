@@ -161,6 +161,7 @@ COPY --from=release-tools /out/ /usr/local/bin/
 # the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
 # the rust-tools stage: `rustc --version` below fails the build when they
 # differ. CTX-1864 tracks the isolation of indexer processes.
+# GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
@@ -178,6 +179,7 @@ ENV CARGO_HOME=/usr/local/cargo \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
+    GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/dotnet-tools:/opt/pub-cache/bin:${PATH}"
 
 ARG SCIP_PHP_VERSION=0.0.2

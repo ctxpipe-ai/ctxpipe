@@ -10,6 +10,7 @@ import {
   existingVpc,
   PRIVATE_SUBNETS,
   PUBLIC_SUBNETS,
+  TEST_DECISION_MODEL,
   testZone,
 } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
@@ -33,6 +34,7 @@ function synth(props: (stack: cdk.Stack) => Partial<CtxPipeProps>): {
   const own = props(stack)
   const ctxpipe = new CtxPipe(stack, "CtxPipe", {
     modelProvider: { kind: "bedrock" },
+    decisionModel: TEST_DECISION_MODEL,
     ...own,
     customDomain: own.customDomain ?? {
       domainName: "app.example.com",

@@ -19,10 +19,13 @@ const hostedZone = route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
 new CtxPipe(stack, "CtxPipe", {
   size: "medium",
   customDomain: { domainName: "app.example.com", hostedZone },
-  modelProvider: {
-    baseUrl: "https://api.openai.com/v1",
-    apiKey: cdk.SecretValue.unsafePlainText("replace-model-api-key"),
-    models: { fast: "gpt-4.1-mini" },
+  // The default Bedrock models are models that a new AWS account can call.
+  modelProvider: { kind: "bedrock" },
+  // The decision model of the knowledge plane: Jev on OpenRouter. Bedrock has
+  // none, so synth fails without it.
+  decisionModel: {
+    provider: "openrouter",
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
   },
 });
 ```
@@ -50,6 +53,10 @@ new CtxPipe(stack, "CtxPipe", {
   },
   loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
   modelProvider: { kind: "bedrock" },
+  decisionModel: {
+    provider: "openrouter",
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
+  },
 });
 ```
 
@@ -80,6 +87,8 @@ customDomain: {
 },
 ```
 
+A `bedrock` `modelProvider`, or an `openai-like` one with a `baseUrl` that is not on `openrouter.ai`, now also needs a `decisionModel` (see [Decision model](#decision-model-knowledge-plane)). Without it, `cdk synth` fails, because the knowledge plane cannot run.
+
 The upgrade keeps the certificate, the alias records, the SES identity and its DKIM records. It deletes the hosted zone lookup and its Lambda, the SES SMTP IAM user and its access key, and the secret `SmtpSecret`: the backend now sends mail through the SES API with its task role. The property `smtpSecret` and the output `SmtpSecretArn` are gone.
 
 ### Bedrock (task-role IAM, native SDK)
@@ -99,6 +108,11 @@ new CtxPipe(stack, "CtxPipe", {
       high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
     },
   },
+  // Required with Bedrock: see "Decision model" below.
+  decisionModel: {
+    provider: "openrouter",
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
+  },
 });
 ```
 
@@ -112,15 +126,16 @@ Before deploy, enable each model ID in the [Amazon Bedrock console](https://cons
 
 ### Decision model (knowledge plane)
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Bedrock and another base URL have no decision model, so such an install must set `decisionModel`. `cdk synth` checks that the model settings can serve the knowledge plane, and fails with the props to change when they cannot. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  // ...orgSlug, customDomain, modelProvider (kind: "bedrock")
+  customDomain: { domainName: "app.example.com", hostedZone },
+  modelProvider: { kind: "bedrock" },
   decisionModel: {
-    provider: "gemini", // "openrouter" | "openai" | "gemini"
+    provider: "openrouter", // "openrouter" (Jev) | "openai" | "gemini"
     apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
-    model: "gemini-decision-1", // optional; the default model of the provider
+    // model: optional; the default model of the provider (Jev on OpenRouter)
     // baseUrl: optional, for example of an OpenAI-compatible server
   },
 });
@@ -136,11 +151,11 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 import { deploymentNeeds } from "@ctxpipe/aws-cdk";
 
 const needs = deploymentNeeds(props, { region: "us-east-1" });
-needs.models.bedrockModelIds; // with decisionModel: ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
+needs.models.bedrockModelIds; // ["openai.gpt-oss-120b-1:0", "us.cohere.embed-v4:0", "us.amazon.nova-2-lite-v1:0"]
 needs.monthlyCostUsd.total; // 285 for `small`
 ```
 
-The model ids of the knowledge plane are in `bedrockModelIds` only when the props set `decisionModel`, because the plane of a Bedrock install does not run without it.
+`bedrockModelIds` holds the model ids of the knowledge plane too: its embedding model and its image model.
 
 The cost is for an idle stack in us-east-1 at on-demand prices. It does not include model calls, data transfer, or storage that grows with use.
 
@@ -153,6 +168,21 @@ The cost is for an idle stack in us-east-1 at on-demand prices. It does not incl
 | ------------------------------------------- | ---------------------------------------------- | ---------------------------------- |
 | `openai-like` (default when `kind` omitted) | `MODEL_PROVIDER_API_KEY` in Secrets Manager    | `baseUrl`, `apiKey`, `models.fast` |
 | `bedrock`                                   | ECS task role → native Bedrock Runtime (SigV4) | none                               |
+
+### OpenRouter provider allowlist
+
+On an `openai-like` `modelProvider` with a `baseUrl` on `openrouter.ai`, `providerAllowlist` limits each model call to these OpenRouter providers (`MODEL_PROVIDER_ALLOWLIST`). Each entry is a provider slug of the OpenRouter provider list. With the default decision model (Jev), the list must hold `typesafe`, the provider of Jev. Default: each provider.
+
+```ts
+modelProvider: {
+  baseUrl: "https://openrouter.ai/api/v1",
+  apiKey: cdk.SecretValue.secretsManager("ctxpipe/model-api-key"),
+  models: { fast: "openai/gpt-6-luna" },
+  providerAllowlist: ["azure", "amazon-bedrock", "google-vertex", "typesafe"],
+},
+```
+
+`cdk synth` fails for an empty list, an entry that is not a provider slug, a `baseUrl` that is not on `openrouter.ai`, and a list without `typesafe` while Jev decides.
 
 
 
@@ -212,6 +242,7 @@ modelProvider: {
 ## Required props
 
 - `modelProvider`: model endpoint configuration — OpenAI-compatible HTTP (`openai-like`, default) or Amazon Bedrock via native SDK (`kind: "bedrock"`). See [Model provider](#model-provider) above.
+- `decisionModel`: the decision model of the knowledge plane. Required with a `bedrock` `modelProvider` or a `baseUrl` that is not on `openrouter.ai`. See [Decision model](#decision-model-knowledge-plane) above.
 - `customDomain`: `domainName` sets the public URL to `https://<domainName>`, with an HTTPS listener on the ALB and an HTTP -> HTTPS redirect. Give `hostedZone`, `certificate`, or both:
   - with `hostedZone`: Route53 ALB alias records, and the SES DKIM records when the email domain is in the zone;
   - without `certificate`: an ACM certificate for the domain, DNS validated in `hostedZone`;
@@ -282,7 +313,7 @@ The stack output `SandboxHostAutoScalingGroupName` names the group. Open a shell
 
 ## Knowledge store
 
-`CtxPipe` always deploys ClickHouse 26.10 for the knowledge store (ADR-066). ClickHouse holds all knowledge content. From 4.0.0 there is no Neptune and no other knowledge store. After a deploy, the worker indexes each Workspace in ClickHouse. Until the index of a Workspace is complete, its knowledge tools give `workspace_not_ready`. The knowledge store needs model settings that can serve it: `modelProvider.kind: "openai-like"` with its key, or `modelProvider.kind: "bedrock"` with a `decisionModel`. With other settings, no Workspace becomes ready, and the knowledge tools give `workspace_not_ready` with the cause.
+`CtxPipe` always deploys ClickHouse 26.10 for the knowledge store (ADR-066). ClickHouse holds all knowledge content. From 4.0.0 there is no Neptune and no other knowledge store. After a deploy, the worker indexes each Workspace in ClickHouse. Until the index of a Workspace is complete, its knowledge tools give `workspace_not_ready`. The knowledge store needs model settings that can serve it: an `openai-like` `modelProvider` on OpenRouter, or a `decisionModel`. With other settings, `cdk synth` fails and names the props to change.
 
 - One Graviton EC2 host in an Auto Scaling group of one, in the first private subnet. ClickHouse runs in Docker on the host network, from the same pinned image as Docker Compose.
 - An encrypted gp3 EBS volume for the new parts and the cache of the old parts. The host attaches it when it boots, so a replacement host keeps the data. A stack delete keeps a snapshot.

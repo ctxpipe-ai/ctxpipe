@@ -108,6 +108,8 @@ npx ctxpipe memory capture summary
 
 Observe appends candidates under `.ai/memory/events/` (fail-open). Summary prints promotion candidates; it does **not** write durable ADRs. Agents promote via capture skills and update `index.md` files.
 
+`memory init` also turns off Claude Code auto memory and Codex memories in the repository (`autoMemoryEnabled: false` in `.claude/settings.json`, `memories = false` under `[features]` in `.codex/config.toml`), so that `.ai/memory` is the one agent memory. The wizard asks first; `--keep-host-memory` keeps them on. A `.codex/config.toml` with any other `features` form than a plain `[features]` table stays as it is, and init names the step. `memory doctor` reads the committed setting of each host and warns when it is on, not set, or not readable; a user setting or an environment variable on a machine can still change it.
+
 Interactive `memory init` can optionally store an org slug; local Markdown memory works without login. Non-interactive mode defaults `--scope` to `repo` and does not require `--org`.
 
 Full init with memory add-on (remote MCP + Markdown memory): `npx ctxpipe init --org acme --agents cursor --memory --non-interactive`.

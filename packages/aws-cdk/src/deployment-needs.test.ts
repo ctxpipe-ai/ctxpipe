@@ -8,7 +8,11 @@ import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
 import { deploymentNeeds } from "./deployment-needs"
-import { backendEnvironment, existingVpc } from "./test-fixtures"
+import {
+  backendEnvironment,
+  existingVpc,
+  TEST_DECISION_MODEL,
+} from "./test-fixtures"
 import type { CtxPipeProps, CtxPipeSize } from "./types"
 
 // The vCPUs of the instance types that the sizes use, from the EC2 docs.
@@ -130,6 +134,7 @@ describe("deploymentNeeds", () => {
         size,
         customDomain: domain,
         modelProvider: { kind: "bedrock" },
+        decisionModel: TEST_DECISION_MODEL,
       }
       const { template, bootstrapVersions } = synth(props, "us-east-1")
       const needs = deploymentNeeds(props, {
@@ -203,6 +208,7 @@ describe("deploymentNeeds", () => {
         privateSubnets: { subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS },
       },
       modelProvider: { kind: "bedrock" },
+      decisionModel: TEST_DECISION_MODEL,
     }
     new CtxPipe(stack, "CtxPipe", props)
     const template = Template.fromStack(stack)
@@ -240,6 +246,7 @@ describe("deploymentNeeds", () => {
     const props: CtxPipeProps = {
       customDomain: domain,
       modelProvider: { kind: "bedrock" },
+      decisionModel: TEST_DECISION_MODEL,
     }
     const stack = new cdk.Stack(new cdk.App(), "AgnosticStack")
     new CtxPipe(stack, "CtxPipe", props)
@@ -267,17 +274,12 @@ describe("deploymentNeeds", () => {
       )
   })
 
-  const decisionModel = {
-    provider: "openrouter" as const,
-    apiKey: cdk.SecretValue.unsafePlainText("unused"),
-  }
-
   it("gives the models that a new account can call when the props set none", () => {
     const needs = deploymentNeeds(
       {
         customDomain: domain,
         modelProvider: { kind: "bedrock" },
-        decisionModel,
+        decisionModel: TEST_DECISION_MODEL,
       },
       { region: "eu-central-1" },
     )
@@ -294,7 +296,7 @@ describe("deploymentNeeds", () => {
       {
         customDomain: domain,
         modelProvider: { kind: "bedrock" },
-        decisionModel,
+        decisionModel: TEST_DECISION_MODEL,
       },
       { region: "ap-southeast-2" },
     )
@@ -323,10 +325,10 @@ describe("deploymentNeeds", () => {
       { region: "us-east-1" },
     )
 
-    // No decision model: the plane does not run, so its models are not called.
     expect(needs.models.bedrockModelIds).toEqual([
       "openai.gpt-oss-120b-1:0",
       "us.cohere.embed-v4:0",
+      "us.amazon.nova-2-lite-v1:0",
     ])
   })
 
