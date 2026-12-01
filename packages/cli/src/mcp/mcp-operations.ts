@@ -268,7 +268,8 @@ export function buildMemoryArtifactOperations({
       type: "write-text",
       path: resolve(context.cwd, MEMORY_RULE_PATH),
       description: `install the memory instructions at ${MEMORY_RULE_PATH}`,
-      content: () => AI_MEMORY_RULE_BODY,
+      content: () =>
+        withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
     },
     {
       type: "write-text",
