@@ -164,15 +164,12 @@ async function scopeGidOf(path: string): Promise<number | undefined> {
  * Make the marker of `gid` with `O_EXCL`. True when this call made it, false
  * when the marker was there. The marker is never removed.
  */
-async function markScopeGid(
-  scopeGidDir: string,
-  gid: number,
-): Promise<boolean> {
-  await mkdir(scopeGidDir, { recursive: true, mode: 0o700 })
-  await lchown(scopeGidDir, 0, 0)
-  await chmod(scopeGidDir, 0o700)
+async function markScopeGid(gidDir: string, gid: number): Promise<boolean> {
+  await mkdir(gidDir, { recursive: true, mode: 0o700 })
+  await lchown(gidDir, 0, 0)
+  await chmod(gidDir, 0o700)
   try {
-    await writeFile(join(scopeGidDir, String(gid)), "", {
+    await writeFile(join(gidDir, String(gid)), "", {
       flag: "wx",
       mode: 0o600,
     })
@@ -241,10 +238,10 @@ async function readClaim(claim: string): Promise<number | undefined> {
  * A gid that no scope had before. Its marker is made with `O_EXCL`, so two
  * codesearch tasks on one data volume never give the same gid.
  */
-async function newScopeGid(scopeGidDir: string): Promise<number> {
+async function newScopeGid(gidDir: string): Promise<number> {
   for (let attempt = 0; attempt < 100; attempt++) {
     const gid = randomInt(SCOPE_GID_MIN, SCOPE_GID_MAX + 1)
-    if (await markScopeGid(scopeGidDir, gid)) return gid
+    if (await markScopeGid(gidDir, gid)) return gid
   }
   throw new Error("no free scope gid after 100 attempts")
 }
