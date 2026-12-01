@@ -675,6 +675,10 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       expect(files.slice(1).map((file) => file.error?.code)).toEqual(
         Array.from({ length: 7 }, () => "unknown_ref"),
       )
+      // An error entry keeps the full ref, so the caller knows which failed.
+      expect((files[1] as { ref?: string }).ref).toBe(
+        `knowledge/${"0".repeat(1_000)}.md`,
+      )
     })
 
     it("answers within the time of a call: a ref that is not read by then gives a retryable error, and the other refs come (CTX-1907)", async () => {

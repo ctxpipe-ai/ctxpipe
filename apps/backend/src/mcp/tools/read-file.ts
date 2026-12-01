@@ -592,7 +592,7 @@ function fileError(ref: string, error: unknown): FileError {
     )
   // Short, so that 8 failed refs stay far under the cap of one result.
   return {
-    ref: truncateText(ref, 200),
+    ref,
     error: {
       code: known.code,
       message: truncateText(known.message, 400),
