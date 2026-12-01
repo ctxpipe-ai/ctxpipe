@@ -741,15 +741,16 @@ def main():
                 futures.append(pool.submit(run_job, (model_name, model, arm_name, task, trial, cached, cache_path), reserve))
             for future in futures:
                 future.result()
-        if state["stop"]:
-            print(state["stop"], flush=True)
-        if waiting := [r["runId"] for r in runs if (r.get("byok") or {}).get("unread")]:
-            # Not done, also after a stop at the cap: the next invocation
-            # reads the late records (`reread`) and counts these runs.
-            print(f"{len(waiting)} runs wait for their OpenRouter generation record (for example {waiting[0]}): they count in no report until a later invocation of the same folder reads it", flush=True)
-            return 4
-        if state["stop"]:
-            return state["status"]
+        # A run that waits for its generation record is not done, also after
+        # a stop: exit code 4. The next invocation reads the late records
+        # (`reread`) and counts these runs.
+        waiting = [r["runId"] for r in runs if (r.get("byok") or {}).get("unread")]
+        if state["stop"] or waiting:
+            if state["stop"]:
+                print(state["stop"], flush=True)
+            if waiting:
+                print(f"{len(waiting)} runs wait for their OpenRouter generation record (for example {waiting[0]}): they count in no report until a later invocation of the same folder reads it", flush=True)
+            return 4 if waiting else state["status"]
         if smoke:
             report = analyze(args.out, 1.0)
             verdict = tiers.smoke_verdict(report, tier["verdict"])
