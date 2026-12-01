@@ -765,6 +765,9 @@ print(json.dumps({arm: [Path(f).name for f in run.job_config(SimpleNamespace(out
     expect(Object.keys(files).length).toBeGreaterThan(0)
     for (const list of Object.values(files))
       expect(list).toContain("egress-sidecar.yaml")
+  })
+
+  it("gives a baseline a new cache key when the egress sidecar config changes", () => {
     // A cached baseline ran with one sidecar config: another config is a new key.
     const keys = JSON.parse(
       python(
