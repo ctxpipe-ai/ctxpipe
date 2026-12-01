@@ -70,6 +70,7 @@ import {
   withIndexerProcessSlot,
   withSandboxJob,
 } from "./indexerProcessSemaphore.js"
+import { withJobHeartbeat } from "./jobHeartbeat.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 import { selectTouchedScipIndexers } from "./scipTouchedLanguages.js"
@@ -523,31 +524,33 @@ async function indexRepository(params: {
     // zoekt-index reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
       withIndexerProcessSlot(() =>
-        runInCheckoutSandbox({
-          kind: "zoekt",
-          orgId,
-          scopeGid,
-          read: [params.clonePath, metaPath],
-          write: [jobDir],
-          argv: childArgv(
-            [
-              "zoekt-index",
-              "-index",
-              jobDir,
-              "-parallelism",
-              "1",
-              "-meta",
-              metaPath,
-              // The checkout is the cwd: its path holds the org and repository
-              // ids, and each process can read this argv (ADR-079, decision 7).
-              ".",
-            ],
-            { ...params.address, cwd: params.clonePath },
-          ),
-          cwd: params.clonePath,
-          env: indexerChildEnv(),
-          outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-        }),
+        withJobHeartbeat("zoekt", () =>
+          runInCheckoutSandbox({
+            kind: "zoekt",
+            orgId,
+            scopeGid,
+            read: [params.clonePath, metaPath],
+            write: [jobDir],
+            argv: childArgv(
+              [
+                "zoekt-index",
+                "-index",
+                jobDir,
+                "-parallelism",
+                "1",
+                "-meta",
+                metaPath,
+                // The checkout is the cwd: its path holds the org and repository
+                // ids, and each process can read this argv (ADR-079, decision 7).
+                ".",
+              ],
+              { ...params.address, cwd: params.clonePath },
+            ),
+            cwd: params.clonePath,
+            env: indexerChildEnv(),
+            outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
+          }),
+        ),
       ),
     )
     if (result.exitCode !== 0)

@@ -23,14 +23,18 @@ beforeEach(async () => {
 afterEach(() => rm(root, { recursive: true, force: true }))
 
 describe("redirectOutputs", () => {
-  it("sends each path beside the grants to the job folder, also after a --flag=, and keeps the others", () => {
-    const scope = "/cache/scope"
-    const { argv, outputs } = redirectOutputs(
+  it("sends each missing path beside the grants to the job folder, also after a --flag=, gives each existing one to read, and keeps the others", async () => {
+    const scope = root
+    await mkdir(join(scope, "checkouts"))
+    // An input that the broker wrote beside the shard.
+    await writeFile(join(scope, "checkouts", "main.rust.json"), "{}")
+    const { argv, outputs, inputs } = await redirectOutputs(
       [
         "indexer",
         "--output",
         `${scope}/checkouts/main.go.scip`,
         `--out=${scope}/checkouts/main.rust.scip`,
+        `--config-path=${scope}/checkouts/main.rust.json`,
         `${scope}/checkouts/main/src`,
         `${scope}/jobs/1/tmp/x`,
         "/usr/bin/tool",
@@ -47,6 +51,7 @@ describe("redirectOutputs", () => {
       "--output",
       `${scope}/jobs/1/0-main.go.scip`,
       `--out=${scope}/jobs/1/1-main.rust.scip`,
+      `--config-path=${scope}/checkouts/main.rust.json`,
       `${scope}/checkouts/main/src`,
       `${scope}/jobs/1/tmp/x`,
       "/usr/bin/tool",
@@ -66,6 +71,7 @@ describe("redirectOutputs", () => {
         realPath: `${scope}/checkouts/main-other`,
       },
     ])
+    expect(inputs).toEqual([`${scope}/checkouts/main.rust.json`])
   })
 })
 
