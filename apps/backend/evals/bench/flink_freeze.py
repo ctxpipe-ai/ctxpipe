@@ -13,6 +13,12 @@ ADR-075 (revision 2026-12-02):
   files are left out when it was open at T and changed after T.
 - A Jira remote link stays only when it names an item of the store.
 
+The Jira scope (ADR-075, the Flink twin): the store keeps each issue updated
+at or after `--jira-since` (its `updated` at T), and each older issue that
+one of those issues or a GitHub item of the store links: an issue link, a
+sub-task, a parent, an epic link, or its key in the text. The store, the
+mocks, the context repository and the fidelity replay read this one key set.
+
 It writes `store/freeze.json` with the count of each drop. Then run
 store_check.py on the store.
 
@@ -39,6 +45,7 @@ SITES = {
 }
 EPIC_LINK = "customfield_12311120"
 EPIC_NAME = "customfield_12311121"
+JIRA_KEY = re.compile(r"\bFLINK-\d+\b")
 # The Jira fields that the store keeps. The others (for example the
 # "Development" summary of the linked pull requests, or the date of the last
 # comment) hold the state at the time of the pull, after T.
@@ -55,12 +62,15 @@ def write(path, value):
 
 
 class Freeze:
-    def __init__(self, root, snapshot_t):
+    def __init__(self, root, snapshot_t, jira_since):
         self.raw = root / "raw"
         self.store = root / "store"
         self.t_text = snapshot_t
         self.t = when(snapshot_t)
+        self.jira_since = jira_since
         self.drops = collections.Counter()
+        # The Jira keys that the GitHub items of the store name.
+        self.github_jira_keys = set()
 
     def before(self, value):
         return value is not None and when(value) <= self.t
@@ -87,6 +97,7 @@ class Freeze:
                 self.link_phrases[kind["outward"]] = (kind, "outwardIssue")
                 self.link_phrases[kind["inward"]] = (kind, "inwardIssue")
         frozen = {key: self.jira_issue(issue, categories) for key, issue in issues.items()}
+        scope = self.jira_scope(frozen)
         pulled = {path.stem for path in (self.raw / "jira" / "issues").glob("*.json")}
         # Jira numbers grow with time. An issue that the pull window does not
         # hold had no update after its start, so its state at T is the state
@@ -104,6 +115,9 @@ class Freeze:
         github = self.github_kept
         pages = self.pages_kept
         for key, issue in frozen.items():
+            if key not in scope:
+                self.drops["jira: out of the scope"] += 1
+                continue
             fields = issue["fields"]
             kept = []
             for sub in fields.get("subtasks") or []:
@@ -143,10 +157,28 @@ class Freeze:
         project = json.loads((self.raw / "jira" / "project-FLINK.json").read_text())
         # A version is in the project at T when an issue at T names it, or
         # when it was released by T; its release state is the state at T.
-        named = {v["name"] for issue in frozen.values() for field in ("fixVersions", "versions") for v in issue["fields"][field] or []}
+        named = {v["name"] for key, issue in frozen.items() if key in scope for field in ("fixVersions", "versions") for v in issue["fields"][field] or []}
         project["versions"] = [self.version_at_t(v) for v in project.get("versions", []) if v["name"] in named or (v.get("released") and (v.get("releaseDate") or "9999") <= self.t_text[:10])]
         write(self.store / "jira" / "projects" / "FLINK.json", project)
-        return len(frozen)
+        return len(scope)
+
+    def jira_scope(self, frozen):
+        """The keys of the store: each issue updated since jira_since, and each older issue that one of them or a GitHub item links."""
+        recent = {key for key, issue in frozen.items() if issue["fields"]["updated"][:10] >= self.jira_since}
+        named = set(self.github_jira_keys)
+        for key in recent:
+            fields = frozen[key]["fields"]
+            named.update((link.get("inwardIssue") or link.get("outwardIssue"))["key"] for link in fields.get("issuelinks") or [])
+            named.update(sub["key"] for sub in fields.get("subtasks") or [])
+            if fields.get("parent"):
+                named.add(fields["parent"]["key"])
+            if fields.get(EPIC_LINK):
+                named.add(fields[EPIC_LINK])
+            for text in (fields.get("summary"), fields.get("description"), *(c["body"] for c in fields["comment"]["comments"])):
+                named.update(JIRA_KEY.findall(text or ""))
+        linked = (named & frozen.keys()) - recent
+        self.scope = {"updatedSince": self.jira_since, "updated": len(recent), "linked": len(linked)}
+        return recent | linked
 
     def version_at_t(self, version):
         """A Jira version with its release state at T: a version released after T is not released."""
@@ -417,6 +449,7 @@ class Freeze:
             elif state["closed"]:
                 record["ctxpipe"]["closedBy"] = [n["url"] for n in node["closedByPullRequestsReferences"]["nodes"] if n["url"] in self.github_kept]
             write(self.store / "github" / "apache" / repo / f"{node['number']}.json", record)
+            self.github_jira_keys.update(JIRA_KEY.findall(json.dumps(record, ensure_ascii=False)))
             count += 1
         return count
 
@@ -509,12 +542,12 @@ class Freeze:
             "snapshotT": self.t_text,
             "builtAt": datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sites": SITES,
-            "jira": {"projects": ["FLINK"]},
+            "jira": {"projects": ["FLINK"], "scope": self.scope},
             "confluence": {"spaces": ["FLINK"]},
             "mail": {"lists": ["dev@flink.apache.org"]},
             "counts": counts,
         })
-        write(self.store / "freeze.json", {"counts": counts, "drops": dict(sorted(self.drops.items()))})
+        write(self.store / "freeze.json", {"counts": counts, "jiraScope": self.scope, "drops": dict(sorted(self.drops.items()))})
         return counts
 
 
@@ -522,8 +555,10 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink")
     parser.add_argument("--snapshot-t", default="2026-09-15T00:00:00Z")
+    # 18 months before T: the pull window of the GitHub items and the mail.
+    parser.add_argument("--jira-since", default="2025-03-15")
     args = parser.parse_args()
-    freeze = Freeze(args.root, args.snapshot_t)
+    freeze = Freeze(args.root, args.snapshot_t, args.jira_since)
     print(json.dumps({"counts": freeze.run(), "drops": dict(sorted(freeze.drops.items()))}, indent=1))
 
 

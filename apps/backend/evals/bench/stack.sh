@@ -56,6 +56,22 @@ twin_value() {
 
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
 
+# Where the twin $1 lives on the stack. The org of the default twin keeps the
+# databases `ctxpipe`, the state keys and the keychain item of the stack
+# before CTX-1911. Each other org has its own Postgres and ClickHouse
+# database (`twin_<org>`), state keys with the suffix `_<org>`, and its own
+# keychain item, so that its hydrate does not touch the default twin.
+twin_place() {
+  local org
+  org="$(twin_value "$1" t.ctxOrg)"
+  if [ "$org" = "$(twin_value "$default_twin" t.ctxOrg)" ]; then
+    t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key
+  else
+    t_db="twin_$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org"
+  fi
+  t_ch="$clickhouse_server/$t_db"
+}
+
 # The project name is explicit, and Compose gets no other value of the
 # environment: a COMPOSE_PROJECT_NAME or a value of the root services (for
 # example POSTGRES_PASSWORD of host dev), also from an .env file, must not
@@ -356,18 +372,31 @@ up() {
   git -C "$state/git/$name" cat-file -e "$sha^{commit}" ||
     fail "$source has no commit $sha (workspaceSha of $twin in arms.json)"
 
-  compose up --detach --build --wait postgres clickhouse git otel >&2
+  # A running store stays as it is (--no-recreate): its configuration names
+  # files of the checkout that started it, and a restart would stop the runs
+  # of other checkouts. A new pin of an image needs `down`, then `up`.
+  compose up --detach --no-recreate --build --wait postgres clickhouse git otel >&2
   # Codesearch is built from this checkout only when its image is missing:
   # its indexes stay valid for each checkout.
-  compose up --detach --wait codesearch >&2
+  compose up --detach --no-recreate --wait codesearch >&2
 
   # Only a hydrate migrates the hydrated database, with the checkout of this
   # script: a later `up` from a branch does not change it. Its projection is
   # the plane of this checkout: a build with the same projection reads it.
-  if [ "$(state_get hydrated)" != "$(hydrate_target "$twin" "$twin")" ]; then
-    hydrate hydrated "$twin" "$twin" "$repo" ctxpipe "$clickhouse"
-    state_set plane "$(plane_id "$repo")"
+  twin_place "$twin"
+  if [ "$(state_get "hydrated$t_sfx")" != "$(hydrate_target "$twin" "$twin")" ]; then
+    if [ "$t_db" != ctxpipe ] && [ -z "$(psql_owner -d postgres -c "select 1 from pg_database where datname = '$t_db'")" ]; then
+      psql_owner -d postgres -c "create database $t_db" >/dev/null
+      curl -sSf "$clickhouse_server/" --data-binary "CREATE DATABASE IF NOT EXISTS $t_db" >/dev/null
+    fi
+    hydrate "hydrated$t_sfx" "$twin" "$twin" "$repo" "$t_db" "$t_ch"
+    state_set "plane$t_sfx" "$(plane_id "$repo")"
   fi
+  # Codesearch reads the repository rows of the database ctxpipe only.
+  [ "$t_db" = ctxpipe ] || {
+    echo "stack.sh: hydrated $twin into $t_db; codesearch reads only ctxpipe, so its repositories are not indexed" >&2
+    return 0
+  }
 
   # A repository that serves its pin already is not indexed again, unless
   # codesearch or Postgres has a new volume since the last index. A gap in
