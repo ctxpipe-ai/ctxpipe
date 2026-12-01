@@ -1360,15 +1360,55 @@ describe("runScipIndexer", () => {
     }
   })
 
+  const installed = (rootReference: string, packages = "") =>
+    `<?php return array(
+    'root' => array(
+        'name' => 'acme/app',
+        'pretty_version' => '1.0.0',
+        'reference' => ${rootReference},
+        'dev' => false,
+    ),
+    'versions' => array(${packages}
+    ),
+);
+`
+  const phpParser = (version: string) => `
+        'nikic/php-parser' => array(
+            'pretty_version' => '${version}',
+            'version' => '${version.replace(/^v/, "")}.0',
+            'reference' => 'abc',
+            'dev_requirement' => false,
+        ),`
+
   it.each([
-    ["no vendor folder", {}],
+    ["no vendor folder", {}, "no_vendor_directory"],
     [
       "a vendor folder with no installed packages list",
       { "vendor/autoload.php": "<?php\n" },
+      "no_vendor_directory",
+    ],
+    [
+      "a vendor folder installed with no root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed("null"),
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "nikic/php-parser 5 in its vendor folder",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          phpParser("v5.10.0"),
+        ),
+      },
+      "php_parser_conflict",
     ],
   ])(
     "skips scip-php cleanly when the checkout has %s",
-    async (_, vendor: Record<string, string>) => {
+    async (_, vendor: Record<string, string>, reason) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", "php.scip")
@@ -1396,7 +1436,7 @@ describe("runScipIndexer", () => {
           expect.objectContaining({
             step: "codesearch.index.scip.skipped",
             indexerId: "php",
-            reason: "no_vendor_directory",
+            reason,
           }),
         )
       } finally {
@@ -1405,6 +1445,34 @@ describe("runScipIndexer", () => {
       }
     },
   )
+
+  it("starts scip-php for a vendor folder with a root reference and nikic/php-parser 4", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "php.scip")
+    writeFiles(checkoutPath, {
+      "composer.json": '{ "name": "acme/app" }',
+      "vendor/autoload.php": "<?php\n",
+      "vendor/composer/installed.php": installed("'abc'", phpParser("v4.19.5")),
+    })
+    const spawn = vi.fn((_argv: string[]) => {
+      writeFileSync(
+        join(checkoutPath, "index.scip"),
+        encodeScipIndex({ documents: [{ relativePath: "src/App.php" }] }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "php", checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      expect(spawn).toHaveBeenCalledOnce()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it("runs scip-dotnet for each solution or project in its folder, and skips a checkout with none", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

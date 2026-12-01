@@ -420,24 +420,6 @@ export async function runScipIndexer(input: {
     return {}
   }
 
-  // scip-php reads the dependencies from the vendor folder of the checkout,
-  // and gives no index without it. The indexers download no dependency
-  // (ADR-079), so a checkout without the folder is a clean skip. A checkout
-  // that has the folder still starts scip-php, and the scip-php install of
-  // the image has no vendor folder of its own, so that run fails (CTX-1875).
-  if (
-    input.indexerId === "php" &&
-    !(
-      (await fileExists("vendor/autoload.php")) &&
-      (await fileExists("vendor/composer/installed.php"))
-    )
-  ) {
-    await mkdir(dirname(shardPath), { recursive: true })
-    skipIndexer({ indexerId: "php" }, "no_vendor_directory")
-    await writeEmptyShard(shardPath)
-    return {}
-  }
-
   // The TypeScript run adds workspace links to the checkout while it runs.
   // The mutex keeps them away from the symlink scan and the pyrefly run.
   if (input.indexerId === "python") {
@@ -463,8 +445,20 @@ export async function runScipIndexer(input: {
     return {}
   }
 
+  // In the checkout queue, so runs on one checkout start in the order they
+  // were requested.
   await withCheckoutMutex(input.checkoutPath, async () => {
     await mkdir(dirname(shardPath), { recursive: true })
+    const skipReason =
+      input.indexerId === "php"
+        ? await phpSkipReason(input.checkoutPath, fileExists)
+        : undefined
+    if (skipReason) {
+      skipIndexer({ indexerId: input.indexerId }, skipReason)
+      await rm(shardPath, { force: true })
+      await writeEmptyShard(shardPath)
+      return
+    }
     const generatedPath = join(resolve(input.checkoutPath), "index.scip")
     const temporaryPath = join(
       dirname(shardPath),
@@ -815,6 +809,8 @@ async function indexTypeScriptProject(input: {
 type SkipReason =
   | "no_compilation_database"
   | "no_vendor_directory"
+  | "vendor_without_reference"
+  | "php_parser_conflict"
   | "no_build_root"
   | "build_failed"
   | "no_semanticdb"
@@ -839,6 +835,41 @@ function skipIndexer(
     ...(input.root === undefined ? {} : { root: input.root || "." }),
     ...(error === undefined ? {} : { error: errorMessage(error) }),
   })
+}
+
+/**
+ * Why scip-php 0.0.2 cannot index the checkout, from its vendor folder, or
+ * undefined. The file is read as text: no code of the repository runs.
+ *
+ * - scip-php reads the dependencies from the vendor folder of the checkout,
+ *   and the indexers download no dependency (ADR-079).
+ * - scip-php stops when the root package has no reference (a vendor folder
+ *   installed outside git).
+ * - The autoloader of the repository comes before the one of scip-php, so
+ *   nikic/php-parser 5 replaces the version 4 of scip-php, and it stops.
+ */
+async function phpSkipReason(
+  checkoutPath: string,
+  fileExists: (path: string) => Promise<boolean>,
+): Promise<SkipReason | undefined> {
+  if (
+    !(await fileExists("vendor/autoload.php")) ||
+    !(await fileExists("vendor/composer/installed.php"))
+  )
+    return "no_vendor_directory"
+  const installed = await readFile(
+    join(checkoutPath, "vendor/composer/installed.php"),
+    "utf8",
+  )
+  const root = /'root'\s*=>\s*array\s*\(([\s\S]*?)\)/.exec(installed)?.[1] ?? ""
+  if (/'reference'\s*=>\s*null/.test(root)) return "vendor_without_reference"
+  const phpParser =
+    /'nikic\/php-parser'\s*=>\s*array\s*\(\s*'pretty_version'\s*=>\s*'v?(\d+)/.exec(
+      installed,
+    )?.[1]
+  if (phpParser !== undefined && Number(phpParser) >= 5)
+    return "php_parser_conflict"
+  return undefined
 }
 
 /** An Index holding only empty metadata: valid, and not a 0-byte file. */
