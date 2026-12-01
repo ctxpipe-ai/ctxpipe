@@ -605,6 +605,8 @@ const definitions = () => [
   // change. It needs large checkouts and Docker on the default Colima VM,
   // so only a host runs it (`selectBy`), never CI. It has no `ownInputs`:
   // release-assets.txt must still select the other checks that read it.
+  // The age check of the pins is not an input: it does not change the
+  // accuracy result, and it has its own policy check.
   // A host turn takes some minutes; the oracle indexes come from a cache.
   {
     family: "build",
@@ -616,7 +618,6 @@ const definitions = () => [
       "apps/codesearch/release-assets.txt",
       "apps/codesearch/src/scipAccuracy/**",
       "apps/codesearch/src/domain/indexing/pyreflyRun.ts",
-      "scripts/ci/check-release-assets-age.mjs",
       "packages/scip-diff/src/**",
       "packages/scip-diff/Cargo.toml",
       "packages/scip-diff/Cargo.lock",

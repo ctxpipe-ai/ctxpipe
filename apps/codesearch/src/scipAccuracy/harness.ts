@@ -352,6 +352,11 @@ async function main() {
     pinnedPin = undefined
   else {
     // A new candidate line: the age check of the pins, before any download.
+    // Without the age check in the checkout, the harness fails closed.
+    if (!existsSync(join(root, "scripts/ci/check-release-assets-age.mjs")))
+      throw new Error(
+        "The age check of the pins (scripts/ci/check-release-assets-age.mjs) is missing, so the harness does not run a new candidate.",
+      )
     // The GitHub API limits calls without a token, so the check gets the
     // token of the GitHub CLI when GITHUB_TOKEN is not set.
     const token =
