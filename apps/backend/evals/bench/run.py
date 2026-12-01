@@ -198,7 +198,7 @@ SNAPSHOT_TOKEN = "ghp_orgbench-snapshot"
 def source_tools_hash():
     """The hash of the source twin and its Compose file: a part of the cache key of an arm with source tools."""
     digest = hashlib.sha256()
-    for name in ("source_twin.py", "source-tools.yaml"):
+    for name in ("source_twin.py", "source-tools.yaml", "twin-frontmatter.ts"):
         digest.update(name.encode() + b"\0" + (BENCH / name).read_bytes() + b"\0")
     return digest.hexdigest()
 
@@ -230,6 +230,7 @@ def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
             SOURCE_TWIN_GITHUB=str(corpus_dir / "github"),
             SOURCE_TWIN_CHAT=str(corpus_dir / "chat"),
+            SOURCE_TWIN_FRONTMATTER=str(corpus.twin_frontmatter(corpus_dir, build=False)),
             SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
         )
     if arm["mcp"]:
@@ -561,6 +562,8 @@ def main():
         with lock:
             if state["corpus"] is None:
                 state["corpus"] = corpus.build(twin, args.repos)
+                if any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
+                    corpus.twin_frontmatter(state["corpus"])
             return state["corpus"]
 
     def run_job(job, reserve):

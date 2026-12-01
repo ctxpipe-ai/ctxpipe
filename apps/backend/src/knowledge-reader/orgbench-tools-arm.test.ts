@@ -6,6 +6,11 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import {
+  frontmatterOf,
+  twinFrontmatter,
+} from "../../evals/bench/twin-frontmatter.js"
+
 /*
  * The arm `tools` of OrgBench (ADR-075, revision 2026-12-01): the source
  * twin (`evals/bench/source_twin.py`), run with python3 on a small corpus of
@@ -167,6 +172,11 @@ function writeCorpus(): string {
       ["person-0012", "2026-03-02T00:00:00Z", "The release is out."],
     ]),
   )
+  // The host step of corpus.py: the frontmatter as JSON, for the twin.
+  writeFileSync(
+    join(dir, "frontmatter.json"),
+    JSON.stringify(twinFrontmatter(dir)),
+  )
   return dir
 }
 
@@ -178,6 +188,25 @@ const freePort = () =>
       probe.close(() => resolve(port))
     })
   })
+
+describe("the frontmatter of the twin", () => {
+  it("reads each value as the mirrors wrote it, with the YAML parser of the mirrors", () => {
+    expect(
+      frontmatterOf(
+        "---\ntitle: on\ncreatedAt: 2026-03-01T00:00:00Z\nversion: '1.5'\nnumber: 7\nlabels: []\nmerged: false\nbody: |\n  two\n  lines\n---\n\n# x\n",
+      ),
+    ).toEqual({
+      title: "on",
+      createdAt: "2026-03-01T00:00:00Z",
+      version: "1.5",
+      number: 7,
+      labels: [],
+      merged: false,
+      body: "two\nlines\n",
+    })
+    expect(frontmatterOf("# no frontmatter\n")).toBeNull()
+  })
+})
 
 describe("the source twin of the arm tools", () => {
   let twin: ChildProcess
@@ -533,6 +562,10 @@ print(json.dumps({
       SOURCE_TWIN_SCRIPT: join(BENCH, "source_twin.py"),
       SOURCE_TWIN_GITHUB: "/corpus/view/github",
       SOURCE_TWIN_CHAT: "/corpus/view/chat",
+      // Beside the views, so that no arm sees it (corpus.py).
+      SOURCE_TWIN_FRONTMATTER: expect.stringMatching(
+        /\/\.cache\/ctxpipe-bench\/corpus\/twin\/view-frontmatter\.json$/,
+      ),
       SOURCE_TWIN_OUT: "/runs/x/sources/r1",
     })
     expect(preamble).toContain("GET /api/v1/users/me/{channel_id}/topics")

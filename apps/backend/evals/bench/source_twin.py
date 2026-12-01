@@ -12,9 +12,11 @@ shapes:
 
 It reads the Markdown of the context repo at the SHA of B1+ (`github/` and
 `chat/` of the corpus), so the content is the content of B1+, and only the
-access changes. It makes no outgoing request. It uses only the standard
-library, because it runs in a plain Python image of the trial (see
-source-tools.yaml). Each request is counted in OUT/calls.json.
+access changes. The frontmatter of each file comes from
+CORPUS/frontmatter.json, which twin-frontmatter.ts writes on the host. It
+makes no outgoing request. It uses only the standard library, because it runs
+in a plain Python image of the trial (see source-tools.yaml). Each request is
+counted in OUT/calls.json.
 
   python source_twin.py --data CORPUS --port 80 [--out DIR]
 """
@@ -42,118 +44,16 @@ SCOPES = "repo, read:org, read:user"
 SEARCH_LIMIT = 1000
 
 
-# The frontmatter: the YAML that the production mirrors write (`yaml`
-# stringify): block mappings and sequences, `[]`, and plain, single-quoted
-# and double-quoted scalars that can fold over more lines.
+def without_frontmatter(text):
+    """The Markdown of a file of the context repo after its frontmatter.
 
-ESCAPES = {"0": "\0", "a": "\a", "b": "\b", "t": "\t", "\t": "\t", "n": "\n", "v": "\v", "f": "\f", "r": "\r", "e": "\x1b", " ": " ", '"': '"', "/": "/", "\\": "\\", "N": "\x85", "_": "\xa0", "L": "\u2028", "P": "\u2029"}
-
-
-def double_quoted(text):
-    """A double-quoted scalar (the text between the quotes, its lines folded)."""
-    lines = text.split("\n")
-    folded = ""
-    for index, line in enumerate(lines):
-        # Folding trims the spaces at each line break, not at the ends of the scalar.
-        if len(lines) > 1:
-            line = line.strip() if 0 < index < len(lines) - 1 else line.lstrip() if index else line.rstrip()
-        if index == 0:
-            folded = line
-        elif not line:
-            folded += "\n"
-        elif folded.endswith("\\") and not folded.endswith("\\\\"):
-            folded = folded[:-1] + line
-        else:
-            folded += ("" if folded.endswith("\n") else " ") + line
-    out, i = [], 0
-    while i < len(folded):
-        char = folded[i]
-        if char != "\\":
-            out.append(char)
-            i += 1
-            continue
-        code = folded[i + 1]
-        width = {"x": 2, "u": 4, "U": 8}.get(code)
-        if width:
-            out.append(chr(int(folded[i + 2 : i + 2 + width], 16)))
-            i += 2 + width
-        else:
-            out.append(ESCAPES[code])
-            i += 2
-    return "".join(out)
-
-
-def fold(lines):
-    """A plain or single-quoted scalar of more lines: one space for a line break, a line break for an empty line."""
-    text = ""
-    for line in (line.strip() for line in lines):
-        text += "\n" if not line else ("" if not text or text.endswith("\n") else " ") + line
-    return text
-
-
-def scalar(lines):
-    first = lines[0].strip()
-    if first.startswith('"'):
-        return double_quoted("\n".join(lines).strip()[1:-1])
-    if first.startswith("'"):
-        return fold(lines).strip()[1:-1].replace("''", "'")
-    text = fold(lines)
-    if text in ("null", "~", ""):
-        return None
-    if text in ("true", "false"):
-        return text == "true"
-    if text == "[]":
-        return []
-    if text == "{}":
-        return {}
-    if re.fullmatch(r"-?\d+", text):
-        return int(text)
-    return text
-
-
-def indent_of(line):
-    return len(line) - len(line.lstrip(" "))
-
-
-def block(lines, start, indent):
-    """The mapping or sequence at `indent` from line `start`; returns it and the next line."""
-    if lines[start][indent:].startswith("- "):
-        items, i = [], start
-        while i < len(lines) and indent_of(lines[i]) == indent and lines[i][indent:].startswith("- "):
-            # The item text is a mapping at indent + 2, or a scalar.
-            inner = " " * (indent + 2) + lines[i][indent + 2 :]
-            j = i + 1
-            while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > indent):
-                j += 1
-            item_lines = [inner, *lines[i + 1 : j]]
-            if re.match(r"\s*[\w-]+:(\s|$)", inner) and not inner.strip().startswith(("'", '"')):
-                items.append(block(item_lines, 0, indent + 2)[0])
-            else:
-                items.append(scalar(item_lines))
-            i = j
-        return items, i
-    mapping, i = {}, start
-    while i < len(lines) and lines[i].strip() and indent_of(lines[i]) == indent:
-        key, _, rest = lines[i].strip().partition(":")
-        j = i + 1
-        while j < len(lines) and (not lines[j].strip() or indent_of(lines[j]) > indent):
-            j += 1
-        if rest.strip():
-            mapping[key] = scalar([rest, *lines[i + 1 : j]])
-        elif j > i + 1:
-            mapping[key] = block(lines, i + 1, indent_of(lines[i + 1]))[0]
-        else:
-            mapping[key] = None
-        i = j
-    return mapping, i
-
-
-def frontmatter(text):
-    """The metadata and the rest of a Markdown file of the context repo."""
+    The twin reads the frontmatter from `frontmatter.json` (twin-frontmatter.ts
+    writes it on the host with the YAML parser of the mirrors), so it needs no
+    YAML parser in the plain Python image of the trial.
+    """
     if not text.startswith("---\n"):
-        return {}, text
-    end = text.index("\n---\n", 3)
-    return block(text[4:end].split("\n"), 0, 0)[0], text[end + 5 :]
+        return text
+    return text[text.index("\n---\n", 3) + 5 :]
 
 
 # The Markdown of the mirrors (`renderGithubIssue`, `renderGithubPullRequest`)
@@ -218,9 +118,9 @@ def epoch(value):
     return int(datetime.datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp())
 
 
-def parse_github(path, text):
-    """One issue or pull request of the mirrors, as a record."""
-    meta, rest = frontmatter(text)
+def parse_github(path, text, meta):
+    """One issue or pull request of the mirrors, as a record; `meta` is its frontmatter."""
+    rest = without_frontmatter(text)
     if meta.get("type") not in ("issue", "pull_request"):
         return None
     pull = meta["type"] == "pull_request"
@@ -265,9 +165,9 @@ def parse_github(path, text):
     }
 
 
-def parse_topic(path, text):
-    """One chat topic of the export, as a record with its messages."""
-    meta, rest = frontmatter(text)
+def parse_topic(path, text, meta):
+    """One chat topic of the export, as a record with its messages; `meta` is its frontmatter."""
+    rest = without_frontmatter(text)
     if meta.get("type") != "topic":
         return None
     messages = []
@@ -309,8 +209,10 @@ class Snapshot:
         self.items = {}
         self.topics = []
         self.messages = []
+        metas = json.loads((data / "frontmatter.json").read_text())
         for file in sorted((data / "github").rglob("*.md")):
-            record = parse_github(str(file.relative_to(data)), file.read_text(errors="replace"))
+            path = str(file.relative_to(data))
+            record = parse_github(path, file.read_text(errors="replace"), metas.get(path) or {})
             if record:
                 self.items[(record["owner"].lower(), record["repo"].lower(), record["number"])] = record
         for record in self.items.values():
@@ -321,7 +223,8 @@ class Snapshot:
                 "comments": normal(" ".join(c["body"] for c in record["comments"] + record["reviewComments"]) + " " + " ".join(r["body"] for r in record["reviews"])),
             }
         for file in sorted((data / "chat").rglob("*.md")):
-            topic = parse_topic(str(file.relative_to(data)), file.read_text(errors="replace"))
+            path = str(file.relative_to(data))
+            topic = parse_topic(path, file.read_text(errors="replace"), metas.get(path) or {})
             if topic:
                 self.topics.append(topic)
         self.assign_message_ids()

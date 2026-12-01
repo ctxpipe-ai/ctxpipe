@@ -26,6 +26,7 @@ services:
       - ${SOURCE_TWIN_SCRIPT:?}:/twin.py:ro
       - ${SOURCE_TWIN_GITHUB:?}:/data/github:ro
       - ${SOURCE_TWIN_CHAT:?}:/data/chat:ro
+      - ${SOURCE_TWIN_FRONTMATTER:?}:/data/frontmatter.json:ro
       - ${SOURCE_TWIN_OUT:?}:/out
   ctxpipe-github-mcp:
     image: ghcr.io/github/github-mcp-server:v2.2.0@sha256:040c4e99810076035eb1d9beb4b4a96fcf589c43cefed6ff51a46a553eb4e174
