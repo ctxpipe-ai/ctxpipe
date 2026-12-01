@@ -24,6 +24,8 @@
 
 **Context management for software factories.** Open source, MIT licensed.
 
+To deploy ctxpipe to your own AWS account with an AI coding agent, give the agent the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent).
+
 Your agents can reach everything, but they cannot tell what is true. ctxpipe
 turns your code, tickets, docs, and incidents into one organized, current git
 repository of Markdown that you can inspect. Background jobs keep it current,

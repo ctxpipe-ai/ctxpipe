@@ -3,6 +3,8 @@ title: AWS
 description: Deploy ctxpipe on AWS with the @ctxpipe/aws-cdk CtxPipe construct.
 ---
 
+To deploy with an AI coding agent, give the agent [Deploy ctxpipe to AWS with an agent](/docs/self-hosting/deployment/aws-agent). This page is the reference for people: the construct props, the architecture, the sizes, and the costs. [Deploy](#deploy) tells how to deploy without an agent.
+
 `@ctxpipe/aws-cdk` is the AWS self-hosting path for ctxpipe. It gives you one high-level construct, `CtxPipe`. The construct provisions the required infrastructure and sets the runtime configuration for you.
 
 <Callout type="warn" title="Single-tenant only">
@@ -10,19 +12,18 @@ description: Deploy ctxpipe on AWS with the @ctxpipe/aws-cdk CtxPipe construct.
   per organization.
 </Callout>
 
-## Step-by-step deployment flow
+## Deploy
 
-### 1) Install `@ctxpipe/aws-cdk` in your CDK repo
+You can run the commands of the runbook yourself:
 
-Use an existing CDK repo, or create a new one first.
+- `npx ctxpipe@latest aws init` writes a CDK app with one `CtxPipe`.
+- `npx ctxpipe@latest aws doctor` finds each blocker before the deploy.
+- `npx ctxpipe@latest aws deploy --yes` deploys.
+- `npx ctxpipe@latest aws verify` checks the result.
 
-Then install:
+To add `CtxPipe` to a CDK app of your own, follow the [package README](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md) and the [example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host). Set `customDomain` (see [DNS of your domain](#dns-of-your-domain)), set `modelProvider` (see [Model provider](#model-provider)), run `cdk deploy`, and open `https://<customDomain.domainName>`. Then create the first organization in onboarding.
 
-```bash
-pnpm add @ctxpipe/aws-cdk aws-cdk-lib constructs
-```
-
-### 2) Choose the DNS of your domain
+## DNS of your domain
 
 ctxpipe needs one domain name (example: `app.example.com`). Use one of these
 paths:
@@ -39,14 +40,11 @@ paths:
   output `DnsRecords`. See
   [Use an existing VPC, certificate, and DNS](#use-an-existing-vpc-certificate-and-dns).
 
-### 3) Import `CtxPipe` and configure it
-
-Add the construct to your stack. Follow the same pattern as
-[`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
+## Model provider
 
 `modelProvider` is a union of two variants: **openai-like** (default) and **bedrock**. Both variants set the tiers through the same `models` prop (`fast` is required).
 
-#### OpenAI-compatible provider
+### OpenAI-compatible provider
 
 ```ts
 import * as cdk from "aws-cdk-lib";
@@ -86,7 +84,7 @@ Set `models.embedding` for an OpenAI-compatible provider. Without it, the
 backend uses `openai/text-embedding-3-large`, an OpenRouter model id that other
 providers do not know.
 
-#### Amazon Bedrock (task role)
+### Amazon Bedrock (task role)
 
 For Bedrock, set `kind: "bedrock"` and the tier model IDs only. The construct grants the backend and worker ECS task roles `bedrock:InvokeModel` and `bedrock:InvokeModelWithResponseStream`. It injects `MODEL_PROVIDER=bedrock` and `MODEL_BEDROCK_AWS_REGION`. It does **not** create a `MODEL_PROVIDER_API_KEY` secret. The backend calls Bedrock Runtime with SigV4 credentials from the ECS task role.
 
@@ -115,20 +113,21 @@ new CtxPipe(stack, "CtxPipe", {
       high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
     },
   },
+  // decisionModel: required with Bedrock, see the next section
 });
 ```
 
-#### Decision model of the knowledge plane
+### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`; without it, no Workspace becomes ready. `ctxpipe aws init` sets Jev on OpenRouter, with the key in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key`. A Bedrock install keeps its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  // ...orgSlug, customDomain, modelProvider (kind: "bedrock")
+  // ...customDomain, modelProvider (kind: "bedrock")
   decisionModel: {
-    provider: "gemini", // "openrouter" | "openai" | "gemini"
-    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
-    model: "gemini-decision-1", // optional; the default model of the provider
+    provider: "openrouter", // "openrouter" | "openai" | "gemini"
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/Ctxpipe/decision-model-api-key"),
+    model: "typesafe/jev-1.14", // optional; the default model of the provider
     // baseUrl: optional, for example of an OpenAI-compatible server
   },
 });
@@ -136,45 +135,34 @@ new CtxPipe(stack, "CtxPipe", {
 
 The construct keeps the key in its own Secrets Manager secret. It gives the backend and the worker `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL` and `DECISION_MODEL_API_KEY`. The [model configuration](/docs/self-hosting/models#decision-model) page tells the providers and their default models.
 
-### 4) Run CDK deploy
+## Email and the SES sandbox
 
-**OpenAI-like:**
+The stack sends its mail through Amazon SES, from
+`ctxpipe-noreply@<email domain>`. The email domain is `email.domain`, else the
+name of the hosted zone, else the domain name. SES verifies the email domain
+when it finds its DKIM records: the stack writes them in the hosted zone, and
+with external DNS your DNS admin writes them from `DnsRecords`. Sign-up needs a verified email address,
+so the first user gets a verification mail.
 
-```bash
-cdk synth
-cdk deploy -c modelApiKey="$OPENAI_API_KEY"
-```
+SES in a new AWS account is in the **sandbox**: it sends only to verified
+addresses. In the sandbox, the first user can sign up only when one of these
+is true:
 
-For **Bedrock**, use the example app in
-[`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
-It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `hostedZoneName`, `size`,
-`stackName`, `modelFast`, `modelMedium`, `modelHigh`,
-`modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
-model for the knowledge plane, so give one with `decisionProvider`
-(`openrouter`, `openai`, or `gemini`) and `decisionApiKeySecretArn` (the ARN
-of the Secrets Manager secret that holds its API key). `auroraEngineVersion`
-is only for an older version whose pinned Aurora minor AWS no longer offers
-for a new cluster. The README of the example lists each value:
+- The admin address is in the email domain (for example `admin@example.com`
+  for the email domain `example.com`). SES sends to the address with no extra
+  step after it verifies that domain.
+- The admin address is an SES email identity, and its owner clicked the link
+  in the mail from AWS. `ctxpipe aws deploy` makes this identity for the admin
+  address. The identity stays after you delete the stack, because it is your
+  own address.
 
-```bash
-cdk deploy \
-  -c modelFast="anthropic.claude-sonnet-4-20250514-v1:0" \
-  -c domainName=app.example.com \
-  -c hostedZoneId=Z0123456789ABCDEF \
-  -c hostedZoneName=example.com
-```
+Teammates with other addresses get no mail until the account has SES
+production access. Ask for it on the SES account page of the stack region
+(Amazon SES console, **Account dashboard**, **Request production access**).
+AWS answers in about 24 hours. `ctxpipe aws doctor` shows the state as the
+check `ses.sandbox`.
 
-### 5) Wait for deployment and open your custom domain
-
-After `cdk deploy` completes, open `https://<customDomain.domainName>`.
-
-### 6) Complete onboarding
-
-Create the first organization in onboarding. Since version 4.0.0, the
-`orgSlug` prop is deprecated and has no effect: no resource or setting of the
-stack uses it. You can remove it from your `CtxPipe` props.
-
-### 7) Upgrade an existing stack
+## Upgrade an existing stack
 
 A new `@ctxpipe/aws-cdk` version on npm is the release unit. It pins the backend, worker, UI, codesearch, and migrate images to one git SHA. It also includes the Fargate size profiles of that release. After npm publishes the version:
 
@@ -183,6 +171,8 @@ pnpm update @ctxpipe/aws-cdk
 cdk synth
 cdk deploy
 ```
+
+In an app of `ctxpipe aws init`, the version is pinned exactly. Run `npm install @ctxpipe/aws-cdk@<version>` in the app folder, then `npx ctxpipe@latest aws deploy --yes`.
 
 Before the first deploy of a new version, check the Aurora minor version. See
 [Aurora PostgreSQL minor version](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#aurora-postgresql-minor-version).
@@ -200,6 +190,10 @@ The first upgrade to a version with the [knowledge store](#knowledge-store)
 also adds it with no new required props, and replaces nothing that holds
 data. The deploy waits until ClickHouse answers. Then the migrate task makes
 the ClickHouse tables and users, and the deploy rolls the services.
+
+Since version 4.0.0, the `orgSlug` prop is deprecated and has no effect: no
+resource or setting of the stack uses it. You can remove it from your
+`CtxPipe` props.
 
 Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
 keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse
@@ -405,10 +399,10 @@ through backend routing.
 
 `CtxPipe` deploys ClickHouse 26.10 for the
 [knowledge store](/docs/self-hosting/configuration#knowledge-store). The stack
-has no other graph or knowledge database. The knowledge store needs an
-OpenRouter key: see [Model configuration](/docs/self-hosting/models#the-knowledge-store).
-With `modelProvider.kind: "bedrock"`, no Workspace becomes ready, and the
-knowledge tools give `workspace_not_ready`.
+has no other graph or knowledge database. The knowledge store needs a
+decision model: see [Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane).
+Without one, no Workspace becomes ready, and the knowledge tools give
+`workspace_not_ready`.
 
 ### What it sets up
 
@@ -600,6 +594,16 @@ Signals that you should move up a size:
 - higher p95 response latency during active sync/index windows.
 
 `@ctxpipe/aws-cdk` keeps services in private subnets for every size. You still need NAT, because the backend, worker, and codesearch need outbound access to model providers and to the GitHub, Atlassian, and Linear APIs.
+
+## Delete a stack
+
+`cdk destroy` deletes the stack, but the construct keeps the data on purpose:
+the final Aurora snapshot, the snapshot of the ClickHouse data volume, the
+codesearch EFS file system, and the cold-parts S3 bucket stay and cost
+storage. Secrets Manager keeps the deleted secrets for a recovery window. To
+delete all of it, use the teardown of the
+[example app](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host#teardown).
+It keeps the CDK bootstrap stack and the hosted zone.
 
 ## Related references
 

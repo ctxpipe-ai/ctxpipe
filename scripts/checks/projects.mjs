@@ -104,6 +104,8 @@ const definitions = () => [
             "packages/cli/src/checks/**",
             "packages/cli/package.json",
           ],
+          // The remark plugin of the runbook imports the CLI's questions.
+          docs: ["packages/cli/src/aws/questions.json"],
         }[name] ?? []),
         diagnostics,
         "scripts/ci/projects.json",
@@ -458,7 +460,8 @@ const definitions = () => [
     [
       "docs",
       "apps/docs/Dockerfile",
-      ["apps/docs/**"],
+      // The runbook renders the allowed questions of `ctxpipe aws`.
+      ["apps/docs/**", "packages/cli/src/aws/questions.json"],
       [
         "--cache-from",
         "type=registry,ref=ghcr.io/ctxpipe-ai/ci-cache:production-docs",

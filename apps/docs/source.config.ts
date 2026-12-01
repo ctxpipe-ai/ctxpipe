@@ -4,6 +4,8 @@ import {
   frontmatterSchema,
 } from "fumadocs-mdx/config"
 
+import { remarkAwsQuestions } from "./lib/remark-aws-questions"
+
 export const docs = defineDocs({
   dir: "content/docs",
   docs: {
@@ -17,6 +19,7 @@ export const docs = defineDocs({
 
 export default defineConfig({
   mdxOptions: {
+    remarkPlugins: [remarkAwsQuestions],
     rehypeCodeOptions: {
       themes: {
         light: "github-light",

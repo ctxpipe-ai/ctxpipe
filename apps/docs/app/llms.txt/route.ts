@@ -39,6 +39,8 @@ export function GET() {
     "",
     "> ctxpipe turns your code, tickets, and docs into one organized, current, inspectable repo that your whole agent fleet reads over MCP. Open source.",
     "",
+    `To deploy ctxpipe to AWS, follow the agent runbook: ${docsOrigin}/docs/self-hosting/deployment/aws-agent.mdx`,
+    "",
     "These docs tell you how to set up ctxpipe, connect your tools and your coding agents, and self-host it. Each link opens the page as Markdown. For what ctxpipe is, who it is for, and how it compares, read https://www.ctxpipe.ai/llms.txt.",
     "",
     ...sections,

@@ -1,5 +1,7 @@
 # @ctxpipe/aws-cdk
 
+To deploy ctxpipe to AWS with an AI coding agent, give the agent the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent). It runs `npx ctxpipe@latest aws init`, which writes a CDK app with this construct.
+
 TypeScript AWS CDK library for deploying ctxpipe self-host infrastructure with one high-level construct: `CtxPipe`.
 
 ## Quickstart

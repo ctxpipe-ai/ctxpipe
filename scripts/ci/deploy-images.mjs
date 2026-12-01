@@ -150,7 +150,8 @@ export const images = [
     image: "docs",
     dockerfile: "apps/docs/Dockerfile",
     packages: ["@ctxpipe/docs"],
-    inputs: [...workspace, "apps/docs"],
+    // The runbook renders the allowed questions of `ctxpipe aws`.
+    inputs: [...workspace, "apps/docs", "packages/cli/src/aws/questions.json"],
   },
 ]
 

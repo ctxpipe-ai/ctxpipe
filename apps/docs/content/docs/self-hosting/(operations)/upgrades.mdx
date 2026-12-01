@@ -421,7 +421,7 @@ search, related-item lookups, and the graph stop working. The worker log
 1. Change `customDomain.hostedZoneId` to `customDomain.hostedZone` in your
    app: one line, `HostedZone.fromHostedZoneAttributes(stack, "Zone", {
    hostedZoneId, zoneName })`. Without it, `cdk synth` fails. See
-   [Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
+   [Upgrade an existing stack](/docs/self-hosting/deployment/aws#upgrade-an-existing-stack).
 2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
    and AWS keeps a final snapshot of the cluster. It also deletes the SES SMTP
    IAM user, its access key, and the SMTP secret: the backend sends mail

@@ -1,5 +1,7 @@
 # ctxpipe CLI
 
+To deploy ctxpipe to AWS, use `npx ctxpipe@latest aws` (`init`, `doctor`, `deploy`, `verify`). An AI coding agent follows the runbook [Deploy ctxpipe to AWS with an agent](https://docs.ctxpipe.ai/docs/self-hosting/deployment/aws-agent).
+
 Universal ctxpipe CLI for initializing repositories and agent integrations. Install and run with **`npx ctxpipe`** (no global install required).
 
 ## Human setup

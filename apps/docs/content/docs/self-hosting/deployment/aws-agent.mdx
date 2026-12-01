@@ -1,0 +1,147 @@
+---
+title: Deploy ctxpipe to AWS with an agent
+description: The runbook for an AI coding agent that deploys ctxpipe to the user's AWS account. The questions to ask, the commands in order, and the fix of each known failure.
+---
+
+You are an agent, and the user wants ctxpipe in their own AWS account. Follow this page from top to bottom. It replaces a search, a repository checkout, and a deploy script of your own.
+
+Rules:
+
+- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`, and the `fix.command` of a check when the next section allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
+- Ask only the questions in the table below.
+- Never ask the user to paste a secret (an AWS key, an OpenRouter key) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
+- Get the user's approval of the monthly cost before `aws deploy`.
+- When a check needs a person, tell the user all such steps at once, with the expected wait, and stop until they are done.
+
+`init` writes a CDK app that pins the newest stable `@ctxpipe/aws-cdk` (4.0.0 or later). Each command takes flags only and never prompts.
+
+## The questions you may ask
+
+<AwsAllowedQuestions />
+
+Each other setting has a default. Do not ask about these settings:
+
+- The stack name: `Ctxpipe`.
+- The chat models: `openai.gpt-oss-120b-1:0` on Bedrock. A new AWS account can call it.
+- The embedding model: Cohere Embed v4 on Bedrock, through the inference profile of the geography in a US or EU region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`. Outside the US and EU, the knowledge plane uses Titan Text Embeddings V2.
+- The image model: Amazon Nova 2 Lite on Bedrock in a US or EU region (`us.amazon.nova-2-lite-v1:0`), else GPT-6.1 Terra.
+- The decision model: Jev on OpenRouter.
+- The chat sandbox host: on.
+- OpenTelemetry export: off.
+- Connector secrets: none. The product's setup wizard takes them after the deploy.
+
+## Read each result
+
+Give `--json` to each command. The command prints progress on stderr, and one JSON object on stdout at the end:
+
+```json
+{ "command": "doctor", "exitCode": 2,
+  "checks": [{ "id": "dns.delegation", "status": "needs_person", "detail": "…",
+    "fix": { "say": "…", "url": "…", "wait": "minutes to 48 hours (DNS)" } }] }
+```
+
+| Exit code | Meaning | What you do |
+| --- | --- | --- |
+| `0` | Each check is `pass`, `warn` or `skip` | Go to the next step |
+| `1` | A check is `fail`, or the command stopped on an error | Do the fix of each `fail`, then run the same command again. When no check is `fail`, read `error`: fix its cause, or give it to the user. Do not run the same command again without a change |
+| `2` | A check is `needs_person`, and none is `fail` | Give the user `fix.say` and `fix.wait` of each one, and stop until the user is done |
+| `3` | A usage error, or a required flag is missing | Read `error`. For each entry of `missing` (`flag`, `ask`), ask the user the `ask` text, then give the answer as that flag |
+
+For each check:
+
+- `fix.command`: the command of the fix. You run it only for a `fail` or `warn` check, and only when it does not sign in, ask for a key, or delete a resource. Else the user runs it in a terminal of their own.
+- `fix.say`: the words to tell the user. Give them as they are.
+- `fix.url`: the page where the user does the step.
+- `fix.byDeploy: true`: `aws deploy` does this fix after the approval. Do nothing now.
+- `skip`: read `detail`. The check needs another check first (for example `aws.credentials`): fix that one. Or the check does not apply (for example `dns.zone` with external DNS).
+
+## The commands, in order
+
+### 1. `doctor` before `init`
+
+First, ask the user for the domain name and the admin email address (the two questions with no default). Then run:
+
+```bash
+npx ctxpipe@latest aws doctor --domain ctxpipe.example.com --admin-email admin@example.com \
+  [--profile <name>] [--region <region>] --json
+```
+
+It checks Node.js, the AWS sign-in, the region, the network, the DNS of the domain, and SES before there is an app. Give `--profile` and `--region` (in brackets) only when the user gave them. Give the same two flags to `init`. `init` writes them to `ctxpipe.aws.json`, and the later commands read them from there.
+
+When the `detail` of `network.vpc` names VPCs of the region, ask the VPC question of the table. For a VPC of the user, give `--vpc-id <id> --private-subnet-ids <id>,<id>` to `init`.
+
+### 2. `init`
+
+```bash
+npx ctxpipe@latest aws init --domain ctxpipe.example.com --admin-email admin@example.com \
+  [--profile <name>] [--region <region>] --json
+```
+
+It writes the CDK app to `./ctxpipe-aws` (`ctxpipe.aws.json`, `bin/app.ts`, `cdk.json`, `package.json`), runs `npm install` and `cdk synth`, and makes no AWS resource. It finds the Route 53 hosted zone from the domain, so do not ask for the zone id. When no hosted zone of the account holds the domain, the domain has external DNS (for example Cloudflare): the DNS admin of the user writes its records, and `init` uses an issued ACM certificate of the domain if there is one. The result holds `dir` and `config`. To change a setting later, edit `ctxpipe.aws.json` in the app folder; it holds no secret.
+
+### 3. `doctor` again
+
+```bash
+npx ctxpipe@latest aws doctor --dir ctxpipe-aws --json
+```
+
+Now it runs each check. Fix each `fail` and send each `needs_person` to the user, then run it again until the exit code is `0`. The result holds `monthlyCostUsd`: the cost of the size. Ask the user to approve the deploy at that cost.
+
+### 4. `deploy`, after the approval
+
+```bash
+npx ctxpipe@latest aws deploy --dir ctxpipe-aws --yes --json
+```
+
+Give `--yes` only after the user approved the cost. The command does these steps:
+
+1. It runs `doctor`.
+2. It does each `byDeploy` fix: it copies `OPENROUTER_API_KEY` into Secrets Manager, makes the admin address an SES identity, requests the certificate of an external DNS domain, and runs `cdk bootstrap`.
+3. It runs `doctor` again.
+4. It runs `cdk deploy`.
+
+With external DNS, the exit code is `2` two times: `dns.certificate` before `cdk deploy` (the validation record) and `dns.records` after it (the records of the stack). Give each `fix.say` to the user. After `dns.certificate`, run `deploy` again; after `dns.records`, go to `verify`. A first deploy takes about 45 minutes. When the deploy fails, the result gives the cause from the stack events and the stopped tasks, with the check id of its fix.
+
+### 5. `verify`
+
+```bash
+npx ctxpipe@latest aws verify --dir ctxpipe-aws --json
+```
+
+It checks the stack, the services, the DNS records of an external DNS domain (`dns.resolve`), the public endpoints (status, UI, OAuth, MCP, OpenAPI; `target`) and the SES identity of the admin address (`ses.admin`). Each of these three checks can be `needs_person`: see the table below. When no check is `fail`, the result holds `nextSteps`: give them to the user (open the origin, sign up with the admin address, and connect the GitHub App in the product's setup wizard).
+
+## Steps that need a person
+
+| Step | Check id | Tell the user | Wait |
+| --- | --- | --- | --- |
+| AWS sign-in | `aws.credentials` | "Sign in to AWS in a terminal of your own (`aws sso login --profile …`, or `aws configure` for an access key), then tell me when you are done. Do not type a key in a command that I run." The session must last the deploy. | Minutes |
+| Domain in Route 53 | `dns.zone`, `dns.delegation` | "Set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
+| External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names | Minutes |
+| Decision-model key | `decision.key` | The decision-key question of the table above. Never read or print your environment to find the key | Minutes |
+| SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the email domain of the stack. | Link: minutes. Production access: about 24 hours |
+| Bedrock model access | `bedrock.models` | Normally none: the defaults are models that a new account can call. For an "explicit deny", the admin of the AWS Organization must allow the model. | Minutes to days |
+| Service quotas | `quotas.compute`, `bedrock.quotas` | "Ask AWS for a higher quota in Service Quotas" (the check gives the quota code and the value). | Hours to days |
+| DNS records not resolved yet | `dns.resolve` | `fix.say`: the DNS admin adds the records that it names | Minutes, up to the TTL |
+| Login of a proxy (for example Cloudflare Access) | `target` | `fix.say`: the user signs in at the origin | Minutes |
+| Admin verification link | `ses.admin` | `fix.say`: the user clicks the link in the mail from AWS | Minutes |
+| First sign-up | — (`nextSteps` of `verify`) | "Open the origin, and sign up with the admin address." | Minutes |
+
+## Known failures
+
+| Check id | Cause | Fix |
+| --- | --- | --- |
+| `node` | Node.js older than 22, or no npm | The user installs Node.js 22 or later |
+| `aws.region` | The region has no SES or no Bedrock | Run `init` again with `--region us-east-1` |
+| `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
+| `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
+| `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe | Give the user `fix.say`. Then run `init` again with the answer, or with no `--vpc-id` for a new VPC |
+| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say`, and the `fix.command` when there is one. For `ROLLBACK_COMPLETE`, the user checks that it is the failed ctxpipe stack and deletes it in a terminal of their own. For `DELETE_FAILED`, the user removes the resource that blocks the delete (see the stack events), then deletes the stack again |
+| `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
+| `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` in the app folder |
+| `aurora.version` | The region no longer offers the pinned Aurora version | Install a newer `@ctxpipe/aws-cdk` in the app folder (`npm install @ctxpipe/aws-cdk@<version>`) |
+| `construct.version` | `init` cannot read `@ctxpipe/aws-cdk` from npm, or npm `latest` is older than 4.0.0 | Check the network and run `init` again. For an old version, give the user `fix.say` |
+| `npm.install` | `npm install` failed in the app folder | Read `detail`, then run the `fix.command` |
+| `cdk.synth` | `cdk synth` failed | Read `detail`, and fix the cause. Then run `init` again with the same flags |
+| `cdk.bootstrap` (`warn`) | No CDK bootstrap, or an old one | Nothing: `aws deploy` runs `cdk bootstrap` |
+
+To remove a deploy, follow [Delete a stack](/docs/self-hosting/deployment/aws#delete-a-stack). The [AWS page](/docs/self-hosting/deployment/aws) is the reference for the construct, the architecture, the sizes, and the costs.
