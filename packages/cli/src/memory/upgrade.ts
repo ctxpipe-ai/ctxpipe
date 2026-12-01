@@ -7,7 +7,6 @@ import { isObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
-  WriteJsonOperation,
   WriteTextOperation,
 } from "../mcp/mcp-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
@@ -122,7 +121,14 @@ function stripLegacyMemoryMcp(
   const next = { ...existing }
   for (const key of ["mcpServers", "servers", "mcp"] as const) {
     if (isObject(next[key])) {
-      next[key] = stripServerMap(next[key] as Record<string, unknown>)
+      const servers = next[key] as Record<string, unknown>
+      const kept = stripServerMap(servers)
+      // A server table that held only the memory MCP goes too.
+      if (Object.keys(kept).length === 0 && Object.keys(servers).length > 0) {
+        delete next[key]
+      } else {
+        next[key] = kept
+      }
     }
   }
   if ("memory" in next) {
@@ -131,10 +137,22 @@ function stripLegacyMemoryMcp(
   return next
 }
 
+/** A file that held only the memory MCP is removed; another file keeps the rest. */
 function stripMcpJsonOperation(
   path: string,
   context: OperationContext,
-): WriteJsonOperation {
+): Operation {
+  const existing = readJsonObject(path)
+  if (
+    Object.keys(existing).length > 0 &&
+    Object.keys(stripLegacyMemoryMcp(existing)).length === 0
+  ) {
+    return {
+      type: "remove-path",
+      path,
+      description: `remove ${relativePath(path, context.cwd)}, which held only the legacy ctxpipe-memory MCP`,
+    }
+  }
   return {
     type: "write-json",
     path,

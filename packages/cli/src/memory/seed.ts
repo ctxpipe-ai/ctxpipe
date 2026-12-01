@@ -324,8 +324,18 @@ const GITIGNORE_EVENTS_BLOCK = `
 !.ai/memory/events/.gitkeep
 `
 
+/** The block that CLI 0.3.0 to 0.5.1 wrote; init replaces it with the current one. */
+const GITIGNORE_EVENTS_BLOCK_0_3 = `# ctxpipe local memory candidate inbox (ADR-024)
+.ai/memory/events/**
+!.ai/memory/events/.gitkeep
+.ai/memory/active-context.md
+.ai/memory/progress.md`
+
 export function mergeGitignoreForMemory(existing: string | null): string {
-  const base = existing ?? ""
+  const base = (existing ?? "").replace(
+    GITIGNORE_EVENTS_BLOCK_0_3,
+    GITIGNORE_EVENTS_BLOCK.trim(),
+  )
   if (base.includes(".ai/memory/events/**"))
     return base.endsWith("\n") ? base : `${base}\n`
   const trimmed = base.replace(/\s*$/, "")
