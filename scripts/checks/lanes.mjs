@@ -20,6 +20,7 @@ import {
   loggedAsync,
   withSlot,
 } from "./log.mjs"
+import { prerequisiteInputs } from "./prerequisites.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -49,7 +50,9 @@ const backendInputs = [
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
-  "scripts/checks/prerequisites.mjs",
+  // The global setup of the backend Vitest configs runs the `converter`
+  // prerequisite through prerequisites.mjs.
+  ...prerequisiteInputs(["converter"]),
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared

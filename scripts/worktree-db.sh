@@ -31,7 +31,7 @@ PGUSER="${POSTGRES_USER:-ctxpipe}"
 PGPASSWORD="${POSTGRES_PASSWORD:-ctxpipe}"
 export PGPASSWORD
 
-# databaseUrl in scripts/checks/prerequisites.mjs has a copy of this name
+# databaseUrl in scripts/checks/prerequisites/postgres.mjs has a copy of this name
 # rule: when you change one, change the other.
 branch="$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo unknown)"
 s="$(echo "$branch" | tr '[:upper:]' '[:lower:]' | sed 's/[^a-z0-9_-]/_/g' | cut -c1-48)"

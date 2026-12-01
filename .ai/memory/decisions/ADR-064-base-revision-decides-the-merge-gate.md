@@ -113,3 +113,23 @@ The decision:
 
 - A PR that changes a patch and the lockfile gets a gated run. It selects each check whose key holds a changed file. A lockfile change selects most checks, and CI runs only the checks that the author did not store.
 - A patch change that also changes many check ids in the PR listing gives a full run.
+
+## Revision 2026-12-02: a change to one prerequisite runs the selector
+
+The CTO approved this on 2026-11-30 ([CTX-1824](https://linear.app/ctxpipe/issue/CTX-1824)). From November 26 to 30, 32 of 165 PR runs of `CI` used 44% of the PR runner hours, about 3.9 runner hours for each run. 12 of them were full runs only because the PR changed `scripts/checks/prerequisites.mjs`, about 45 runner hours. The file was a full-run input: the listing imports it, it runs the checks of every family, and the key of a project check did not hold it. Also, each Vitest and Storybook key held the whole file through the import closure of `run.mjs`. Thus a change to one prerequisite missed the stored passes of all those checks.
+
+- **One module for each prerequisite.** The code of each prerequisite is in `scripts/checks/prerequisites/<name>.mjs`. Their helpers are in `prerequisites/shared.mjs`, which each module imports. `prerequisites.mjs` keeps only the names, the prerequisites that each one needs, and the dispatcher.
+- **No code that lists or runs checks imports a module.** The dispatcher starts each module in a process of its own. A resolved `import()` would put each module into the import closure of `run.mjs`, and an unresolved one gives no key. The process writes its result as one JSON line. The line holds each environment variable that the prerequisite set (`DATABASE_URL`, `AUTH_SECRET`, the `PATH` with the zoekt build), and the runner sets them. The process stays until the runner ends, so that a prerequisite can hold a thing until the checks end (the chat sandbox image, [CTX-1723](https://linear.app/ctxpipe/issue/CTX-1723)). A test keeps each source file outside the modules from importing or reading a module.
+- **The key of a check holds its own prerequisites.** The listing adds `prerequisites.mjs`, `shared.mjs` and the module of each prerequisite of a check (with its needs) to the `inputs` of the check. The key also holds the import closure of each input, but a selector selects a project check only by an input that the change matches. Thus `shared.mjs` is an input of its own. A stochastic check has no key, so it gets no such input.
+- **A module is a runner file.** It runs before the checks of each family that need it, and no code that lists checks imports it. A change to one runs the selector with the floor of a runner change (the tests of the CI scripts and a canary in each runner job), which the LLM stage cannot drop, and no comparison of listings. The selector selects the checks whose key holds the module. A change to `shared.mjs` selects each check that has a prerequisite (fail wide).
+- **The Storybook build artifact holds its prerequisite.** The key of the artifact holds the `storybook-build` module and `shared.mjs`, so a change to them builds Storybook again.
+- **`prerequisites.mjs` is a definition of checks.** The listing imports it, and the key of each check that has a prerequisite holds it. A change to it runs the selector, the base listing runs, and the LLM stage does not decide the run.
+- **These inputs keep the full run.** `families.mjs` and `scripts/ci/vitest-launch.mjs` run checks, and the listing imports them. `toolchain.mjs` is part of each key.
+
+### Consequences of the prerequisite revision
+
+- A replay through `decideMode` of the 7 merged PRs of the sweep gives the selector for 5 of them (10 of 13 runs). The other 2 also changed `families.mjs`, so they stay full. Of the later PRs that changed the file, #1322 gets the selector for its 3 runs, and #1309 stays full for `scripts/ci/vitest-launch.mjs`.
+- Each prerequisite costs one Node process start, about 50 ms. A prerequisite process stays until the runner ends.
+- `postgres` and `migrations` run in two processes. When `postgres` makes a missing database, `migrations` runs the migrate once more (some seconds, only for a new database).
+- A new prerequisite needs a module and an entry in the map. A test keeps the modules and the map equal.
+- A data file that a prerequisite module reads (for example `scripts/ci/service-pins.json`) stays a gate input, as before.

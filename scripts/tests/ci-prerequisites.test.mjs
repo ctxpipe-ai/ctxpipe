@@ -236,7 +236,10 @@ done
     )
     const bin = join(dir, "checkout/.tools/bin")
     const cache = join(dir, "cache")
-    const module = new URL("../checks/prerequisites.mjs", import.meta.url).href
+    const module = new URL(
+      "../checks/prerequisites/zoekt.mjs",
+      import.meta.url,
+    ).href
     const run = () =>
       new Promise((resolve) => {
         const child = spawn(
@@ -305,7 +308,7 @@ test("postgres: with no Postgres at the address, the error names pnpm dev:infra"
 })
 
 test("postgres: without DATABASE_URL, the database is the one of this checkout on the shared Postgres", async () => {
-  const { databaseUrl } = await import("../checks/prerequisites.mjs")
+  const { databaseUrl } = await import("../checks/prerequisites/postgres.mjs")
   const { mkdirSync, mkdtempSync, rmSync, writeFileSync } =
     await import("node:fs")
   const { tmpdir } = await import("node:os")
@@ -359,18 +362,18 @@ test("postgres: without DATABASE_URL, the database is the one of this checkout o
   }
 })
 
-test("auth-secret: sets the test AUTH_SECRET of CI when it is not set, and keeps a set one", async () => {
-  const { prerequisites } = await import("../checks/prerequisites.mjs")
+test("auth-secret: the runner gets the test AUTH_SECRET of CI from the process of the prerequisite when it is not set, and keeps a set one", async () => {
+  const { prepare } = await import("../checks/prerequisites.mjs")
   const before = process.env.AUTH_SECRET
   try {
     delete process.env.AUTH_SECRET
-    prerequisites["auth-secret"].prepare()
+    assert.equal((await prepare(["auth-secret"])).size, 0)
     assert.equal(
       process.env.AUTH_SECRET,
       "ci-auth-secret-must-be-at-least-32-chars",
     )
     process.env.AUTH_SECRET = "a-secret-of-this-host-of-32-characters"
-    prerequisites["auth-secret"].prepare()
+    assert.equal((await prepare(["auth-secret"])).size, 0)
     assert.equal(
       process.env.AUTH_SECRET,
       "a-secret-of-this-host-of-32-characters",
