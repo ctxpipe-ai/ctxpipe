@@ -6,9 +6,15 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
-import { entryExists, operationChanges } from "../fs-operations.js"
+import {
+  entryExists,
+  isUnreadableJson,
+  operationChanges,
+  writesOverUnreadableJson,
+} from "../fs-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
-import { commandExists, withoutHomeFiles } from "../system.js"
+import { relativePath } from "../mcp/paths.js"
+import { commandExists, isInside, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
@@ -18,6 +24,8 @@ import {
   HOST_MEMORY,
   type MemoryHost,
 } from "./host-memory.js"
+import { instructionSizeCheck } from "./instruction-size.js"
+import { lessonHeadingsCheck } from "./lesson-headings.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { planMemoryKit } from "./run-init.js"
@@ -90,6 +98,8 @@ type StatusSnapshot = {
   hostMemory: Array<{
     host: MemoryHost
     setting: CommittedSetting
+    /** The setting in the user config of the home directory. */
+    user: CommittedSetting
     /** True when `memory init` can turn the memory off; else only the manual step can. */
     initFixes: boolean
   }>
@@ -126,13 +136,14 @@ function collectStatus(baseUrl: string): StatusSnapshot {
       .map((host) => ({
         host,
         setting: HOST_MEMORY[host].committed(cwd),
-        initFixes: HOST_MEMORY[host].offOperation(cwd)?.type !== "manual",
+        user: HOST_MEMORY[host].committed(homedir()),
+        initFixes: HOST_MEMORY[host].offOperation(cwd, cwd)?.type !== "manual",
       })),
     mode: "markdown-only",
   }
 }
 
-type DoctorCheck = {
+export type DoctorCheck = {
   name: string
   status: "ok" | "warn" | "error"
   detail: string
@@ -169,6 +180,10 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
+    instructionSizeCheck(status.cwd),
+    ...(status.memoryRootExists
+      ? [lessonHeadingsCheck(status.memoryRoot)]
+      : []),
     {
       name: "candidates",
       status: status.openCandidates === 0 ? "ok" : "warn",
@@ -200,10 +215,10 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 }
 
 /**
- * The doctor reads only the committed config of the repository (lead
- * decision, CTX-1851): it does not copy the rules by which each host merges
- * user settings and environment variables, so it says that they can still
- * change the result.
+ * The doctor reads the committed config of the repository and the user
+ * settings, and the committed config takes precedence. It does not copy the
+ * other rules by which each host merges settings and environment variables
+ * (lead decision, CTX-1851), so it says that they can still change the result.
  */
 function hostMemoryCheck(
   hostMemory: StatusSnapshot["hostMemory"],
@@ -217,21 +232,33 @@ function hostMemoryCheck(
     }
   }
   const override =
-    "A user setting or an environment variable on a machine can still change this."
-  const notOff = hostMemory.filter(({ setting }) => setting !== false)
+    "An environment variable or another settings file on a machine can still change this."
+  // Project settings take precedence: the user setting counts only when the
+  // repository sets nothing.
+  const notOff = hostMemory.filter(
+    ({ setting, user }) =>
+      setting !== false && !(setting === undefined && user === false),
+  )
   if (notOff.length > 0) {
     return {
       name: "host-memory",
       status: "warn",
       detail: `${notOff
-        .map(({ host, setting, initFixes }) => {
+        .map(({ host, setting, user, initFixes }) => {
           const { label, verb, file, step } = HOST_MEMORY[host]
           if (setting === "unread") return `could not read ${file}: ${step}`
-          const state = setting === true ? "on" : "not set"
+          // init keeps a value that the user set, so only the repository setting can win over it.
+          const userOn = setting === undefined && user === true
+          const state =
+            setting === true
+              ? `on in ${file}`
+              : userOn
+                ? `on in your user settings and not set in ${file}`
+                : `not set in ${file}`
           const fix = initFixes
-            ? `run \`${runner} memory init\`, or ${step}`
+            ? `run \`${runner} memory init\`${userOn ? "" : " (with --scope both for your user settings too)"}, or ${step}`
             : step
-          return `${label} ${verb} ${state} in ${file}: ${fix}`
+          return `${label} ${verb} ${state}: ${fix}`
         })
         .join("; ")}. ${override}`,
     }
@@ -239,8 +266,24 @@ function hostMemoryCheck(
   return {
     name: "host-memory",
     status: "ok",
-    detail: `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in the committed config. ${override}`,
+    detail: `${[
+      offIn(
+        hostMemory.filter(({ setting }) => setting === false),
+        "the committed config",
+      ),
+      offIn(
+        hostMemory.filter(({ setting }) => setting !== false),
+        "your user settings",
+      ),
+    ]
+      .filter((line) => line !== "")
+      .join("; ")}. ${override}`,
   }
+}
+
+function offIn(items: StatusSnapshot["hostMemory"], place: string): string {
+  if (items.length === 0) return ""
+  return `${items.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in ${place}`
 }
 
 /**
@@ -265,15 +308,33 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  // A JSON hook file that is not valid JSON hides the kit in it: count its host.
+  const hookFiles = captureHookFiles(cwd, context.homeDir)
+  const unreadable = new Set<string>()
   const commands = (["repo", "user"] as const).flatMap((scope) => {
     const agents = CLIENTS.filter(
       (host) =>
         kit[scope].includes(host) ||
-        legacy.some((entry) => entry.scope === scope && entry.host === host),
+        legacy.some((entry) => entry.scope === scope && entry.host === host) ||
+        hookFiles[host].some(
+          (path) =>
+            path.endsWith(".json") &&
+            isInside(cwd, path) === (scope === "repo") &&
+            isUnreadableJson(path),
+        ),
     )
     if (agents.length === 0) return []
-    const older = planMemoryKit({ agents, scope, context }).some(
-      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
+    const plan = planMemoryKit({ agents, scope, context })
+    // A file that is not valid JSON is for the json-files check, not an older install.
+    for (const op of plan.filter(writesOverUnreadableJson)) {
+      if ("path" in op) unreadable.add(relativePath(op.path, cwd))
+    }
+    const older = plan.some(
+      (op) =>
+        "path" in op &&
+        entryExists(op.path) &&
+        !writesOverUnreadableJson(op) &&
+        operationChanges(op),
     )
     return older
       ? [
@@ -281,10 +342,20 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
         ]
       : []
   })
+  const jsonFiles: DoctorCheck[] =
+    unreadable.size === 0
+      ? []
+      : [
+          {
+            name: "json-files",
+            status: "warn",
+            detail: `could not read ${[...unreadable].join(", ")}: not valid JSON, so memory init does not change these files. Fix them, and run memory init again.`,
+          },
+        ]
   if (commands.length === 0) {
     return kit.repo.length + kit.user.length === 0
-      ? []
-      : [{ name: "setup", status: "ok", detail: "current" }]
+      ? jsonFiles
+      : [{ name: "setup", status: "ok", detail: "current" }, ...jsonFiles]
   }
   return [
     {
@@ -292,6 +363,7 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
       status: "warn",
       detail: `older than this CLI — run ${commands.join(" and ")}`,
     },
+    ...jsonFiles,
   ]
 }
 

@@ -107,8 +107,16 @@ Rebuild the knowledge store in place of a restore.
 ### Rebuild on AWS
 
 When ClickHouse starts with an empty data volume, it has no tables and no
-users. The stack runs the migrate task only when the task changes, so run it
-yourself, with the network settings of the backend service:
+users. The stack can give the knowledge store a new data volume. This
+happens, for example, when a change of the private subnets moves the first one
+to another Availability Zone. Then the deploy runs the migrate task again after
+the new host starts. The migrate task makes the tables and the users. You do
+not have to do a step.
+
+The data on the same volume can also be gone, for example when you removed it
+to rebuild. Then the volume does not change, so the deploy does not run the
+migrate task. Only for this case, run the migrate task yourself, with the
+network settings of the backend service:
 
 ```bash
 STACK=<stack name>
@@ -126,7 +134,7 @@ aws ecs run-task --cluster "$CLUSTER" --task-definition "$MIGRATE" \
   --launch-type FARGATE --network-configuration "$NETWORK"
 ```
 
-The task makes the tables and the users. Postgres keeps the heads of the
+In both cases, Postgres keeps the heads of the
 projections, but their rows are gone. The next projection of each Workspace
 sees this and rebuilds in full from Git (the reason `empty_tree`). A new
 commit in the Workspace repository starts that projection. Until it ends, the
