@@ -117,6 +117,19 @@ it("reads a quoted use path that holds // as a path, not as a comment", async ()
   ])
 })
 
+it("reads a use path with a trailing slash, and gives an absolute use path no run", async () => {
+  const root = await checkout({
+    "go.work": "go 1.22\n\nuse (\n\t./app/\n\t/abs/lib\n)\n",
+    "app/go.mod": goMod("app"),
+    "abs/lib/go.mod": goMod("lib"),
+  })
+
+  expect(await findGoRuns(root)).toEqual([
+    { module: "abs/lib" },
+    { module: "app", workspace: "" },
+  ])
+})
+
 it("finds no run in a checkout without go.mod or go.work", async () => {
   const root = await checkout({ "main.go": "package main\n" })
 

@@ -38,8 +38,9 @@ export async function findGoRuns(checkoutPath: string): Promise<GoRun[]> {
     }
     const source = await readFile(join(checkoutPath, dir, name), "utf8")
     for (const use of workspaceUses(source)) {
-      const module = posix.normalize(posix.join(dir || ".", use))
-      if (posix.isAbsolute(module) || module.startsWith("..")) continue
+      if (posix.isAbsolute(use)) continue
+      const module = posix.join(dir || ".", use).replace(/\/+$/, "")
+      if (module === ".." || module.startsWith("../")) continue
       workspaceOf.set(module === "." ? "" : module, dir)
     }
   }
