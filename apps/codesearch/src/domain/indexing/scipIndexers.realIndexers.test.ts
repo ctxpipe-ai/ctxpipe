@@ -17,7 +17,7 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer and scip_dart of the codesearch image
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip_dart and scip-go of the codesearch image
 // (release-assets.txt pins them for amd64 and arm64). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
@@ -58,6 +58,12 @@ async function indexFixture(
       ),
       references: documents.flatMap((document) =>
         (document.occurrences ?? []).map(({ symbol }) => symbol),
+      ),
+      occurrences: Object.fromEntries(
+        documents.map((document) => [
+          document.relativePath,
+          (document.occurrences ?? []).map(({ symbol }) => symbol),
+        ]),
       ),
     }
   } finally {
@@ -231,5 +237,93 @@ it(
     expect(checkoutFiles).not.toContainEqual(
       expect.stringMatching(/(^|\/)\.dart_tool(\/|$)/),
     )
+  },
+)
+
+it(
+  "indexes each module of a go.work in its own run of the real scip-go, with checkout paths",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths, occurrences } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual([
+      "app/main.go",
+      "lib/greet/greet.go",
+      "tools/tool.go",
+    ])
+    expect(occurrences["lib/greet/greet.go"]).toContain(
+      "scip-go gomod example.com/lib . `example.com/lib/greet`/Hello().",
+    )
+    // The known limit of scip-go 0.2.7: a run of one module does not record
+    // a call into another module of the workspace, here app into lib. When
+    // a scip-go upgrade records it, this expectation fails: then assert the
+    // reference, and remove the limit from the comment of `runGoIndexer`.
+    expect(occurrences["app/main.go"]).not.toContainEqual(
+      expect.stringContaining("Hello()."),
+    )
+  },
+)
+
+/** Remove the go.work, and the app module that needs it. */
+async function withoutWorkspace(checkoutPath: string) {
+  await rm(join(checkoutPath, "go.work"))
+  await rm(join(checkoutPath, "app"), { recursive: true })
+}
+
+/** The tools module asks for a newer Go than the image has. */
+async function toolsAskForNewerGo(checkoutPath: string) {
+  await writeFile(
+    join(checkoutPath, "tools/go.mod"),
+    "module example.com/tools\n\ngo 1.99.0\n",
+  )
+}
+
+it(
+  "indexes each go.mod with no go.work in its own run of the real scip-go, with checkout paths",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+      withoutWorkspace,
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual(["lib/greet/greet.go", "tools/tool.go"])
+  },
+)
+
+it(
+  "uses the Go toolchain of the image for a module that asks for a newer Go",
+  { timeout: 120_000 },
+  async () => {
+    await expect(
+      indexFixture("scip-go-workspace", "go", async (checkoutPath) => {
+        await withoutWorkspace(checkoutPath)
+        await rm(join(checkoutPath, "lib"), { recursive: true })
+        await toolsAskForNewerGo(checkoutPath)
+      }),
+    ).rejects.toThrow(/GOTOOLCHAIN=local/)
+  },
+)
+
+it(
+  "gives an issue for a failed Go module, and indexes the other modules",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+      async (checkoutPath) => {
+        await withoutWorkspace(checkoutPath)
+        await toolsAskForNewerGo(checkoutPath)
+      },
+    )
+    expect(result.issue).toBe(
+      "Go code intelligence is incomplete: 1 of 2 Go modules could not be indexed (tools)",
+    )
+    expect(paths).toEqual(["lib/greet/greet.go"])
   },
 )

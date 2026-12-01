@@ -54,7 +54,7 @@ afterEach(() => {
 
 describe("SCIP_INDEXER_ARGV", () => {
   it.each<[ScipIndexerId, readonly string[]]>([
-    ["go", ["scip-go"]],
+    ["go", ["scip-go", "index"]],
     ["typescript", ["scip-typescript", "index"]],
     ["python", ["scip-python", "index", "."]],
     ["java", ["scip-java", "index"]],
@@ -106,7 +106,7 @@ describe("runScipIndexer", () => {
   it("writes each direct-output run to its own shard", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
-    const goShard = join(directory, "shards", "go.scip")
+    const dotnetShard = join(directory, "shards", "dotnet.scip")
     const typescriptShard = join(directory, "shards", "typescript.scip")
     await mkdir(checkoutPath)
     writeFileSync(join(checkoutPath, "tsconfig.json"), "{}")
@@ -120,9 +120,9 @@ describe("runScipIndexer", () => {
     try {
       await Promise.all([
         runScipIndexer({
-          indexerId: "go",
+          indexerId: "dotnet",
           checkoutPath,
-          shardPath: goShard,
+          shardPath: dotnetShard,
         }),
         runScipIndexer({
           indexerId: "typescript",
@@ -132,9 +132,10 @@ describe("runScipIndexer", () => {
       ])
 
       expect(spawn.mock.calls[0]?.[0]).toEqual([
-        "scip-go",
+        "scip-dotnet",
+        "index",
         "--output",
-        resolve(goShard),
+        resolve(dotnetShard),
       ])
       expect(spawn.mock.calls[1]?.[0]).toEqual([
         "scip-typescript",
@@ -144,7 +145,7 @@ describe("runScipIndexer", () => {
         join(checkoutPath, "tsconfig.json"),
       ])
       expect(existsSync(join(checkoutPath, "index.scip"))).toBe(false)
-      expect(readFileSync(goShard, "utf8")).toBe("index-0")
+      expect(readFileSync(dotnetShard, "utf8")).toBe("index-0")
       expect(readFileSync(typescriptShard, "utf8")).toBe("index-1")
     } finally {
       await rm(directory, { recursive: true, force: true })
@@ -260,7 +261,7 @@ describe("runScipIndexer", () => {
   it("maps SIGKILL exit 137 to the memory-fit error", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "go.scip")
+    const shardPath = join(directory, "shards", "dotnet.scip")
     await mkdir(checkoutPath)
 
     vi.stubGlobal("Bun", {
@@ -270,7 +271,7 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
-          indexerId: "go",
+          indexerId: "dotnet",
           checkoutPath,
           shardPath,
         }),
@@ -282,7 +283,7 @@ describe("runScipIndexer", () => {
 
   it.each([
     ["ruby with no shard", "ruby", false],
-    ["another indexer", "go", true],
+    ["another indexer", "dotnet", true],
   ] as const)(
     "rejects exit code 100 from %s",
     async (_, indexerId, writesShard) => {
@@ -311,7 +312,7 @@ describe("runScipIndexer", () => {
   it("rejects and removes an empty final shard", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "go.scip")
+    const shardPath = join(directory, "shards", "dotnet.scip")
     await mkdir(checkoutPath)
 
     vi.stubGlobal("Bun", {
@@ -324,7 +325,7 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
-          indexerId: "go",
+          indexerId: "dotnet",
           checkoutPath,
           shardPath,
         }),
@@ -338,7 +339,7 @@ describe("runScipIndexer", () => {
   it("rejects a final shard that is not a regular file", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "go.scip")
+    const shardPath = join(directory, "shards", "dotnet.scip")
     await mkdir(checkoutPath)
 
     vi.stubGlobal("Bun", {
@@ -351,7 +352,7 @@ describe("runScipIndexer", () => {
     try {
       await expect(
         runScipIndexer({
-          indexerId: "go",
+          indexerId: "dotnet",
           checkoutPath,
           shardPath,
         }),
@@ -628,6 +629,92 @@ describe("runScipIndexer", () => {
           (document) => (document as { relativePath: string }).relativePath,
         ),
       ).toEqual(["server/crates/core/src/lib.rs", "tools/cli/src/main.rs"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("indexes each Go module in its own run and reports the modules that failed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "go.scip")
+    writeFiles(checkoutPath, {
+      "go.work": "go 1.22\n\nuse (\n\t./app\n\t./huge\n)\n",
+      "app/go.mod": "module example.com/app\n",
+      "huge/go.mod": "module example.com/huge\n",
+      "tools/go.mod": "module example.com/tools\n",
+    })
+
+    const documents: Record<string, string> = {
+      "./app/...": "app/main.go",
+      "": "tool.go",
+    }
+    const spawn = vi.fn(
+      (
+        argv: string[],
+        _options: { cwd: string; env: Record<string, string> },
+      ) => {
+        const path =
+          documents[argv.at(-3) === "index" ? "" : (argv.at(-3) as string)]
+        // The kernel stops a module that does not fit with SIGKILL.
+        if (!path) return fakeSubprocess(Promise.resolve(137))
+        writeFileSync(
+          outputOf(argv),
+          encodeScipIndex({ documents: [{ relativePath: path }] }),
+        )
+        return fakeSubprocess(Promise.resolve(0))
+      },
+    )
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const result = await runScipIndexer({
+        indexerId: "go",
+        checkoutPath,
+        shardPath,
+      })
+
+      expect(
+        spawn.mock.calls.map(([argv, { cwd, env }]) => [
+          argv.slice(0, -2),
+          relative(checkoutPath, cwd),
+          env.GOWORK,
+        ]),
+      ).toEqual([
+        [["scip-go", "index", "./app/..."], "", join(checkoutPath, "go.work")],
+        [["scip-go", "index", "./huge/..."], "", join(checkoutPath, "go.work")],
+        [["scip-go", "index"], "tools", "off"],
+      ])
+      expect(result).toEqual({
+        issue:
+          "Go code intelligence is incomplete: 1 of 3 Go modules could not be indexed (huge)",
+      })
+      expect(
+        decodeScipIndex(readFileSync(shardPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["app/main.go", "tools/tool.go"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("writes an empty Go shard and runs no indexer when the checkout has no Go module", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "go.scip")
+    writeFiles(checkoutPath, { "main.go": "package main\n" })
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "go", checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      expect(spawn).not.toHaveBeenCalled()
+      expect(decodeScipIndex(readFileSync(shardPath)).documents ?? []).toEqual(
+        [],
+      )
     } finally {
       await rm(directory, { recursive: true, force: true })
     }
