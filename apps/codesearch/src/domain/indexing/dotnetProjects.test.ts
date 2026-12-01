@@ -11,7 +11,10 @@ import { join } from "node:path"
 
 import { afterEach, describe, expect, it } from "vitest"
 
-import { relaxDotnetSdkPin } from "./dotnetSdkPin.js"
+import {
+  relaxDotnetSdkPin,
+  splitEmptyTargetFrameworks,
+} from "./dotnetProjects.js"
 
 const temporaryDirectories: string[] = []
 
@@ -117,5 +120,45 @@ describe("relaxDotnetSdkPin", () => {
     expect(readFileSync(target, "utf8")).toBe(
       '{ "sdk": { "version": "8.0.100" } }',
     )
+  })
+})
+
+describe("splitEmptyTargetFrameworks", () => {
+  it("splits a TargetFrameworks that starts with a property and a semicolon, and puts the bytes back", async () => {
+    const root = checkout()
+    const project =
+      "﻿<Project Sdk=\"Microsoft.NET.Sdk\">\n  <PropertyGroup>\n    <TargetFrameworks Condition=\" '$(OS)' == 'Windows_NT' \">net48</TargetFrameworks>\n    <TargetFrameworks>$(TargetFrameworks);net10.0;net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
+    const props =
+      "<Project>\n  <PropertyGroup>\n    <TargetFrameworks Condition=\" '$(Lib)' == 'true' \">\n      $(ExtraFrameworks);\n      netstandard2.0\n    </TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
+    mkdirSync(join(root, "src/App"), { recursive: true })
+    writeFileSync(join(root, "src/App/App.csproj"), project)
+    writeFileSync(join(root, "Directory.Build.props"), props)
+
+    const restore = await splitEmptyTargetFrameworks(root)
+    const app = readFileSync(join(root, "src/App/App.csproj"), "utf8")
+    expect(app).toContain(
+      `<TargetFrameworks Condition="'$(TargetFrameworks)' != ''">$(TargetFrameworks);net10.0;net9.0</TargetFrameworks><TargetFrameworks Condition="'$(TargetFrameworks)' == ''">net10.0;net9.0</TargetFrameworks>`,
+    )
+    expect(app.startsWith("﻿")).toBe(true)
+    expect(readFileSync(join(root, "Directory.Build.props"), "utf8")).toContain(
+      `<TargetFrameworks Condition=" '$(Lib)' == 'true'  and '$(ExtraFrameworks)' != ''">$(ExtraFrameworks);\n      netstandard2.0\n    </TargetFrameworks><TargetFrameworks Condition=" '$(Lib)' == 'true'  and '$(ExtraFrameworks)' == ''">\n      netstandard2.0\n    </TargetFrameworks>`,
+    )
+
+    await restore()
+    expect(readFileSync(join(root, "src/App/App.csproj"), "utf8")).toBe(project)
+    expect(readFileSync(join(root, "Directory.Build.props"), "utf8")).toBe(
+      props,
+    )
+  })
+
+  it("leaves a list with no leading property, and a condition in single quotes", async () => {
+    const root = checkout()
+    const project =
+      '<Project>\n  <PropertyGroup>\n    <TargetFrameworks>net8.0;$(TargetFrameworks)</TargetFrameworks>\n    <TargetFrameworks Condition=\'"$(X)" == ""\'>$(TargetFrameworks);net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n'
+    writeFileSync(join(root, "App.fsproj"), project)
+
+    const restore = await splitEmptyTargetFrameworks(root)
+    expect(readFileSync(join(root, "App.fsproj"), "utf8")).toBe(project)
+    await restore()
   })
 })

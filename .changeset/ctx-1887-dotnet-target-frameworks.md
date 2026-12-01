@@ -1,0 +1,5 @@
+---
+"@ctxpipe/aws-cdk": patch
+---
+
+fix: C# code intelligence now indexes projects whose target framework list starts with a property that is empty on Linux, for example `$(TargetFrameworks);net10.0`. The index run splits such a list for the run and puts the files back after it. The .NET SDK in the indexer runs sends no telemetry and does no first-run steps.

@@ -113,5 +113,11 @@ export function withIndexerGoLimits(
     merged.GOGC = "50"
   }
   applyGoCacheDefaults(merged)
+  // No .NET SDK telemetry and no first-run steps (logo, the HTTPS development
+  // certificate): an indexer makes no network call that it does not need.
+  merged.DOTNET_CLI_TELEMETRY_OPTOUT = "1"
+  merged.DOTNET_NOLOGO = "1"
+  merged.DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
+  merged.DOTNET_GENERATE_ASPNET_CERTIFICATE = "false"
   return merged
 }

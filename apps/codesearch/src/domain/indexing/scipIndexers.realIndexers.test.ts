@@ -417,6 +417,7 @@ it(
   // solution or project: src has a solution, and tools a project that only
   // the solution in src lists (scip-dotnet leaves out files outside its
   // folder, so the project is a root of its own).
+  // One project's TargetFrameworks starts with an empty entry.
   "indexes each solution and each other project of a net11.0 checkout with the real scip-dotnet, also when global.json pins an older SDK",
   { timeout: 300_000 },
   async () => {
@@ -429,6 +430,8 @@ it(
       expect.arrayContaining([
         "src/Greeter/Greeter.cs",
         "tools/Stamp/Stamp.cs",
+        // Names.csproj's TargetFrameworks starts with an empty entry on Linux.
+        "src/Names/Names.cs",
       ]),
     )
     expect(symbols).toEqual(
@@ -437,6 +440,7 @@ it(
         expect.stringContaining("Tools/Stamp#Now()."),
       ]),
     )
+    expect(symbols).toContainEqual(expect.stringContaining("Fixture/Names#"))
   },
 )
 

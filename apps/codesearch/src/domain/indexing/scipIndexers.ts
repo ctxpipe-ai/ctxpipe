@@ -37,7 +37,7 @@ import {
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
-import { relaxDotnetSdkPin } from "./dotnetSdkPin.js"
+import { prepareDotnetCheckout } from "./dotnetProjects.js"
 import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
@@ -1094,7 +1094,7 @@ async function runJavaIndexer(input: {
 
 /**
  * Run scip-dotnet in the folder of each solution or project
- * (`findDotnetRoots`), with the SDK pin relaxed (`relaxDotnetSdkPin`). A
+ * (`findDotnetRoots`), in a checkout that `prepareDotnetCheckout` prepares. A
  * checkout with no solution or project is a clean skip. A root that does not
  * restore or build is a failure.
  */
@@ -1112,7 +1112,7 @@ async function runDotnetIndexer(input: {
     await writeEmptyShard(input.shardPath)
     return {}
   }
-  const restoreSdkPin = await relaxDotnetSdkPin(input.checkoutPath)
+  const restoreCheckout = await prepareDotnetCheckout(input.checkoutPath)
   try {
     return await runRootIndexer({
       ...input,
@@ -1129,7 +1129,7 @@ async function runDotnetIndexer(input: {
       ],
     })
   } finally {
-    await restoreSdkPin()
+    await restoreCheckout()
   }
 }
 
