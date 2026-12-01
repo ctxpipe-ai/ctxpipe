@@ -1582,7 +1582,13 @@ async function runSelectIn<T>(
         log.warn({
           step: "knowledge.kill_query",
           queryId,
-          error: error instanceof ClickHouseError ? error.code : String(error),
+          message: "The kill of a search query failed",
+          error:
+            error instanceof ClickHouseError
+              ? error.code
+              : error instanceof Error
+                ? error.name
+                : "unknown",
         })
       })
   }
@@ -1623,11 +1629,12 @@ async function runSelectIn<T>(
       },
       format: "JSONEachRow",
       clickhouse_settings: {
+        // The limits first: they cannot replace the org of the read.
+        ...limits?.settings,
         [ORG_SETTING]: scope.orgId,
         date_time_output_format: "iso",
         // tuple(x AS name, …) gives a JSON object with these names.
         enable_named_columns_in_function_tuple: 1,
-        ...limits?.settings,
       },
     })
     return await result.json<T>()
@@ -1975,7 +1982,9 @@ async function rarestTerms(
   limits: QueryLimits,
 ): Promise<string[]> {
   // A stable sort: of two terms of the same length, the first in the query.
-  const terms = queryTerms.toSorted((a, b) => b.length - a.length).slice(0, 256)
+  const terms = [...queryTerms]
+    .sort((a, b) => b.length - a.length)
+    .slice(0, 256)
   const rows = await selectIn<{ word: string; found: string }>(
     client,
     scope,
@@ -1987,8 +1996,8 @@ async function rarestTerms(
   const found = new Map(rows.map((row) => [row.word, Number(row.found)]))
   const rank = (term: string) => found.get(term) || Number.POSITIVE_INFINITY
   // A stable sort: of two terms with the same count, the first in the query.
-  return terms
-    .toSorted((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
+  return [...terms]
+    .sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
     .slice(0, SEARCH_TERMS)
 }
 
