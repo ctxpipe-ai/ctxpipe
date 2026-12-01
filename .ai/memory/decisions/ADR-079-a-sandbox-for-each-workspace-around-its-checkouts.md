@@ -8,7 +8,7 @@ On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around
 
 On 2026-12-01, the CTO decided these points:
 
-- **No stopgap.** Nothing is turned off before the sandbox is live. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
+- **No stopgap.** Nothing is turned off before the sandbox is live. The sandbox is the fix.
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
 - **No rotation.** The clean start (item 9 of decision 11) rebuilds the data, and it does not rotate the secrets of the service.
 - **One rule for dependencies in all languages.** Either each indexer gets its dependencies, or none does. No language gets a special case. A download, if any, runs inside the sandbox. The choice between "all" and "none" is open (decision 5).
@@ -18,11 +18,9 @@ On 2026-12-01, the CTO decided these points:
 
 ### The problem
 
-codesearch keeps the checkouts of all organizations under one `REPO_CACHE_DIR`. The SCIP indexers, `zoekt-index` and `ast-grep` are child processes of the codesearch Bun server. They run with the rights of the server. They see the full file system of the container, and they have the network.
+codesearch keeps the checkouts of all organizations under one `REPO_CACHE_DIR`. The SCIP indexers, `zoekt-index` and `ast-grep` are child processes of the codesearch Bun server.
 
-Thus an indexer can follow a symlink or a config path out of the checkout. It then reads another checkout and puts its symbols into the index of this repository.
-
-Some indexers run repository code with the rights of the server today. The evidence is in CTX-1864.
+The threat: a process that is not contained has the reach of the server. An indexer that follows a symlink or a config path out of its checkout reads another checkout and puts its symbols into the index of this repository. Repository code that runs in an indexer reaches the same things. The detail and the evidence are in CTX-1864.
 
 The CTO's rule: each process that reads checkouts sees only the checkouts of its own Workspace. A symlink or a config path that climbs out resolves to nothing, by construction. Repository code inside the sandbox reaches only its own Workspace and has no network.
 
@@ -53,7 +51,7 @@ Outside codesearch, no process reads `REPO_CACHE_DIR`. The backend reads code th
 
 The audit role shows these facts (read 2026-12-01):
 
-- **Hosted:** the `codesearch` service of the `hosted` cluster uses the **EC2 launch type**, not Fargate ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md) decisions 9 and 10). Task definition `codesearch:77`: bridge network, no `user`, no `linuxParameters`, a host volume `/data/codesearch` on `/data`, 8192 MiB hard and 5120 MiB soft memory. The host is an `r7g.large` with the AMI `al2023-ami-ecs-hvm-2023.0.20261119-kernel-6.1-arm64`, Docker 25.0.18 and ECS agent 1.108.3.
+- **Hosted:** the `codesearch` service of the `hosted` cluster uses the **EC2 launch type**, not Fargate ([ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md) decisions 9 and 10). Task definition `codesearch:77`: a host volume `/data/codesearch` on `/data`, 8192 MiB hard and 5120 MiB soft memory. The host is an `r7g.large` with the AMI `al2023-ami-ecs-hvm-2023.0.20261119-kernel-6.1-arm64`, Docker 25.0.18 and ECS agent 1.108.3.
 - **AWS CDK self-host** (ADR-076, open PR #1241): codesearch is a `FargateTaskDefinition` with `user: "1000:1000"`, an EFS volume on `/data` through an access point, and no `runtimePlatform` (x86_64).
 - **Docker Compose self-host** ([ADR-015](ADR-015-docker-compose-profiles-and-small-scale-deploy.md)): root, the default Docker seccomp profile, the kernel of the operator's host.
 
@@ -106,7 +104,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 | --- | --- | --- | --- | --- | --- |
 | Go (scip-go) | `cli/cli` | 4.3% (15,442 of 356,517) | `go mod download`, `GOTOOLCHAIN=local`: 53 s, 437 MB | `proxy.golang.org`, `sum.golang.org` | index 24 s → 115 s; 437 MB of cache |
 | Rust (rust-analyzer) | `ripgrep` | 12.9% (9,004 of 69,919) | `cargo fetch --locked`, cwd outside the checkout: 8 s, 75 MB | `index.crates.io`, `static.crates.io` | 75 MB |
-| TypeScript, JavaScript (scip-typescript) | `typestack/class-validator` | 6.7% (348 of 5,179) | `npm ci --ignore-scripts`: 13 s, 177 MB. Not probed: `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`; yarn with `YARN_IGNORE_PATH=1` (decision 5) | `registry.npmjs.org`, `registry.yarnpkg.com` | 177 MB; the image has no pnpm or yarn |
+| TypeScript, JavaScript (scip-typescript) | `typestack/class-validator` | 6.7% (348 of 5,179) | `npm ci --ignore-scripts`: 13 s, 177 MB. Not probed: `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile` (no repository code); yarn with `YARN_IGNORE_PATH=1` (yarn 2 or later still runs the plugins of the repository) | `registry.npmjs.org`, `registry.yarnpkg.com` | 177 MB; the image has no pnpm or yarn |
 | Python (scip-python) | `pallets/flask` | 10.2% (1,358 of 13,268) | `pip install --only-binary=:all: --target` of the dependencies in `pyproject.toml`: 7 s, 23 MB | `pypi.org`, `files.pythonhosted.org` | 23 MB |
 | C# (scip-dotnet) | `khellang/Scrutor` (v5.0.2) | 20.0% (913 of 4,568) | `dotnet restore`, then the index with `--skip-dotnet-restore`: 10 s, 399 MB | `api.nuget.org` | 431 MB |
 | Java (scip-java, Maven) | `jhy/jsoup` | 100%: no index | a pass with the egress proxy: 70 s, 110 MB. Then the offline index step gives the same index as with open network (probed) | `repo.maven.apache.org` | 70 s and 110 MB more per job without a cache |
@@ -119,7 +117,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 - Without dependencies, the indexers still index the own symbols of the repository, except Java, Kotlin, Dart and PHP, which give no index.
 - In some ecosystems, repository code can run during a download, and no flag stops it. The list and the probes are in the CTX-1864 evidence document.
-- The codesearch image has no `rust-src`. With network, rust-analyzer installs it at run time. With no network and no `rust-src`, the Rust run loses 53.6% of its references.
+- The Rust row used an image with `rust-src`, as both options have it (decision 5). Without `rust-src` and with no network, the Rust run loses 53.6% of its references.
 
 **Egress probe** (the download step of decision 5, on Colima kernel 6.8 and on Fargate 1.4.0 kernel 6.1.190, arm64 and x86_64). A static supervisor ran a job as uid 65534 under a seccomp filter that swaps each inet stream socket for an AF_UNIX socket to a `CONNECT` proxy with a host allow-list:
 
@@ -216,7 +214,7 @@ The filter of each job refuses these calls:
 
 - **Same sandbox:** the same wrapper, job uid and Landlock grants as the index step (the checkout, the cache of the repository and the job folder), and the same child env allow-list as the index step (`indexerChildEnv.ts`). Thus the step sees no secret of the service, no other checkout, no `shared.git` and nothing of another scope.
 - **Network only through the proxy:** the filter of the step is the filter of this decision with one change. A `socket` call for an inet stream socket goes to the wrapper (seccomp user notification). The wrapper makes an AF_UNIX socket and puts it into the job in place of the inet socket (`SECCOMP_IOCTL_NOTIF_ADDFD`). At the `connect` of that socket, the wrapper connects it to the egress proxy of the step, whatever address the job gave. A UDP, raw or other inet socket is refused, and each family other than AF_UNIX stays refused. Thus no real inet socket exists in the sandbox, and each TCP connection reaches only the proxy. A socket option at the TCP or IP level returns success with no call.
-- **The egress proxy:** the broker starts one for each download step, on a UNIX socket in a folder that the job cannot reach. It accepts only `CONNECT` to port 443 of the registry hosts of the ecosystem of the step (the dependency table). It ends TLS with a certificate authority that the broker makes for the step. It forwards only a `GET` or `HEAD` request, with no query and no request header of the job other than a fixed list. Where the ecosystem has a lock file (Go, Rust, npm, pnpm, yarn, Dart, PHP, and C# with `packages.lock.json`), the broker reads the lock file as data, and the proxy allows only the paths of the listed dependencies and versions. Elsewhere (Maven, Gradle, Python, C# without a lock file), it allows the artifact and index paths of the registry. The Go module proxy, which fetches an unknown module from its origin, is always bound to the lock file. Thus a job cannot upload to an allowed host, and it cannot put data into a body, a query or a header. It resolves each name itself, and it refuses a private, loopback or link-local address. It logs each decision, has a size limit and a time limit, and stops at the end of the step. The job has no DNS, so a tool that does not use the proxy fails.
+- **The egress proxy:** the broker starts one for each download step, on a UNIX socket in a folder that the job cannot reach. It accepts only `CONNECT` to port 443 of the registry hosts of the ecosystem of the step (the dependency table). It ends TLS with a certificate authority that the broker makes for the step. It forwards only a `GET` or `HEAD` request, with no query and no request header of the job other than a fixed list. Where the ecosystem has a lock file (Go, Rust, npm, pnpm, yarn, Dart, PHP, and C# with `packages.lock.json`), the broker reads the lock file as data from the commit of the job in `shared.git` (git with an explicit `GIT_DIR`, decision 4), not from the checkout, which an earlier job could have changed, and the proxy allows only the paths of the listed dependencies and versions. Elsewhere (Maven, Gradle, Python, C# without a lock file), it allows the artifact and index paths of the registry. The Go module proxy, which fetches an unknown module from its origin, is always bound to the lock file. Thus a job cannot upload to an allowed host, and it cannot put data into a body, a query or a header. It resolves each name itself, and it refuses a private, loopback or link-local address. It logs each decision, has a size limit and a time limit, and stops at the end of the step. The job has no DNS, so a tool that does not use the proxy fails.
 - **The commands:** the broker writes the proxy and the certificate authority into the settings of each tool in the job home: `HTTPS_PROXY` and the certificate file for most tools; the Java system properties (with `user.home` set to the job home) and the Maven settings file for Java, because Maven and the JVM do not read `HTTPS_PROXY` (probed). A build step that needs a host outside the list fails (probed: the Javadoc links), so the download step turns such steps off.
   - Go: `go mod download` with `GOTOOLCHAIN=local`. Rust: `cargo fetch --locked --manifest-path`, with the cwd outside the checkout. Python: `pip install --only-binary=:all: --target` of the declared dependencies. Dart: `dart pub get`. PHP: `composer install --no-scripts --no-plugins --no-dev`. C#: `dotnet restore`, then the index with `--skip-dotnet-restore`.
   - TypeScript and JavaScript, by the lock file: `npm ci --ignore-scripts`; `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`; yarn with `YARN_IGNORE_PATH=1`, so that each version runs the yarn of the image; yarn 1 with `--frozen-lockfile --ignore-scripts`. The plugins of yarn 2 or later in the repository still run.
