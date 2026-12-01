@@ -6,6 +6,8 @@ Ticket: [CTX-1864](https://linear.app/ctxpipe/issue/CTX-1864). Epic: [CTX-1858](
 
 On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around its checkouts. This ADR selects how to build it. The CTO accepted it on 2026-12-01. The build follows in sub-issues of CTX-1864.
 
+On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/issue/CTX-1890)) added detail to decisions 2, 3, 5 and 8: the command line of the wrapper, the status pipe for its result, the env of the job, the system paths, and two rows of the seccomp table. No decision changed.
+
 On 2026-12-01, the CTO decided these points:
 
 - **No stopgap.** Nothing is turned off before the sandbox is live. The sandbox is the fix.
@@ -90,7 +92,7 @@ All three use the default Docker capability set, with no `CAP_SYS_ADMIN`. Fargat
 | Connect to a path AF_UNIX socket outside the Landlock grants | — | **connected** |
 | Kill all processes of the job uid at the end (`kill(-1)` as the job uid; decision 2 gives the reaper its own real uid) | — | a left-behind process ended; the server and the other job lived |
 
-The seccomp allow-list filter of decision 5 loaded as a job uid. It refused `socket()` for AF_INET, AF_INET6, AF_PACKET, AF_NETLINK, AF_VSOCK and AF_TIPC, `io_uring_setup`, `ptrace` and `truncate`. It allowed `socket(AF_UNIX)` and `socketpair(AF_UNIX)`. Its bad-arch action was KILL.
+The seccomp filter of decision 5 loaded as a job uid. It refused `socket()` for AF_INET, AF_INET6, AF_PACKET, AF_NETLINK, AF_VSOCK and AF_TIPC, `io_uring_setup`, `ptrace` and `truncate`. It allowed `socket(AF_UNIX)` and `socketpair(AF_UNIX)`. Its bad-arch action was KILL.
 
 Cost: the Landlock ruleset (12 path rules) plus the seccomp filter took 726 µs median and 971 µs p95 (200 runs). The kernel holds the rules. The process needs no added memory.
 
@@ -132,7 +134,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 | Candidate | Hosted (EC2, Docker 25, 6.1) | Fargate self-host | Compose self-host | Cost per run | Fails closed | Network block | Change to image and task |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| **Landlock + a job uid + a seccomp allow-list** (one exec wrapper) | Works (ABI 2, probed) | Works (ABI 2, both architectures, probed) | Works on Linux 5.19 or later with Landlock in the LSM list (probed ABI 4 on 6.8) | < 1 ms, no memory | Yes: the wrapper stops before `exec` when a step fails; a start self-test | seccomp refuses each socket family except AF_UNIX | One static binary in the image. The CDK task runs as root |
+| **Landlock + a job uid + a seccomp filter** (one exec wrapper) | Works (ABI 2, probed) | Works (ABI 2, both architectures, probed) | Works on Linux 5.19 or later with Landlock in the LSM list (probed ABI 4 on 6.8) | < 1 ms, no memory | Yes: the wrapper stops before `exec` when a step fails; a start self-test | seccomp refuses each socket family except AF_UNIX | One static binary in the image. The CDK task runs as root |
 | User namespaces with bubblewrap | Works only with `seccomp=unconfined` and a bound `/proc` (probed). ECS cannot set either per task | Does not work (probed) | Only with `seccomp=unconfined` | 3.2 to 3.4 ms (probed) | Yes | An empty network namespace | bubblewrap in the image; a privileged task or a host daemon change |
 | gVisor (`runsc`) | Works as a Docker runtime (probed); codesearch must drive the Docker daemon | Does not work: rootless `runsc` needs user namespaces | Only when the operator installs it | 216 to 265 ms (probed) | Yes | `--network=none` | A runtime in the AMI; the Docker socket for codesearch |
 | A container or task for each job | A container per job works (probed); codesearch must drive the Docker daemon | A Fargate task per job, with an EFS access point per repository | A container per job with the Docker socket | EC2: 208 to 281 ms (probed). Fargate: minutes for the 7.5 to 11.5 GB image (estimate) | Yes | `--network none` | A job runner; the Docker socket or a task per job |
@@ -152,21 +154,26 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 ### 2. The mechanism: one exec wrapper, `checkout-sandbox`
 
-- A new static binary in a new Rust crate `packages/checkout-sandbox`. It uses the `landlock` crate (by the Landlock maintainers) and a seccomp BPF filter. The broker gives the job uid and the grants to the wrapper through an inherited pipe, not in argv, because the paths hold the org and repository ids (decision 7). The argv of the wrapper is only `checkout-sandbox -- <argv of the command>`.
+- A new static binary in a new Rust crate `packages/checkout-sandbox`. It uses the `landlock` crate (by the Landlock maintainers) and a seccomp BPF filter. The broker gives the job uid and the grants to the wrapper through an inherited pipe, not in argv, because the paths hold the org and repository ids (decision 7). The broker calls `checkout-sandbox run -- <argv of the command>`, with the grants on file descriptor 3 and a status pipe on file descriptor 4. The binary also has `checkout-sandbox reap <job uid>` (below) and `checkout-sandbox self-test --uid <job uid>` (decision 8).
 - The wrapper starts as root. It forks. The child does these steps in this order, and stops with exit code 125 when one fails:
-  1. read the grants from the pipe, then close each file descriptor above stdin, stdout and stderr (`close_range(3, ~0U)`), so that the job gets no socket or file of the server;
-  2. `setgroups([])`, `setgid` and `setuid` to the job uid, and drop all capabilities;
+  1. read the grants from the pipe, then close each file descriptor above stdin, stdout and stderr (`close_range(3, ~0U)`; the status pipe closes at `exec`), so that the job gets no socket or file of the server;
+  2. `setgroups([])`, `setgid` and `setuid` to the job uid, and drop all capabilities. The job gid is the job uid;
   3. set `RLIMIT_NPROC` for the job uid, so that a job cannot start processes without limit;
   4. set `no_new_privs`;
   5. apply the Landlock ruleset of decision 3;
   6. load the seccomp filter of decision 5;
-  7. `exec` the command.
+  7. `exec` the command with only the env variables of the grants. The wrapper clears the env of the broker, so that no service secret reaches the job.
+- **The result.** The job keeps stderr and sets its own exit code, so the broker cannot trust them for the result of the wrapper. The wrapper writes its own result as one line on the status pipe, which the job does not get:
+  - `exit <code>`: the job ran, and the reaper ended each process of the job uid. A signal that ended the job gives 128 + the signal.
+  - `unavailable: <reason>`: a step before `exec` failed, and the job did not run.
+  - `reaper: <reason>`: processes of the job uid can be left, because the reaper did not end within its time limit or could not start.
+  - The broker reads only this line. No line (the wrapper is gone) counts as `reaper:`. For a person, the wrapper also writes the reason to stderr and exits with 125 (`unavailable`) or 124 (`reaper`).
 - **The reaper.** The parent waits for the child. Then a reaper process ends each process of the job uid:
-  1. Each job uid has its own reaper uid, which no other process uses. The reaper sets its real and saved uid to the reaper uid and its effective uid to the job uid (`setresuid(reaper uid, job uid, reaper uid)`), with no capability. The kernel lets a signal through when the real or effective uid of the sender is the real or saved uid of the target. Thus the reaper can signal only the processes of the job uid, and a job process cannot signal the reaper. Root processes keep their uid, so the reaper cannot signal them.
+  1. Each job uid has its own reaper uid, which no other process uses. A job uid is between 1 and 999999, and its reaper uid is the job uid plus 1000000. Thus no job uid is the reaper uid of another job. The reaper sets its real and saved uid to the reaper uid and its effective uid to the job uid (`setresuid(reaper uid, job uid, reaper uid)`), with no capability. The kernel lets a signal through when the real or effective uid of the sender is the real or saved uid of the target. Thus the reaper can signal only the processes of the job uid, and a job process cannot signal the reaper. Root processes keep their uid, so the reaper cannot signal them.
   2. It sends `kill(-1, SIGKILL)`.
   3. It reads `/proc` and repeats step 2 until no process of the job uid is left, apart from zombies. The repeated sweeps and the time limit below end a job that forks during a sweep.
   - Probed in the codesearch image: a job with a fork chain (each process forks and exits) and a `SIGCONT` loop ended after 8 sweeps. A root process lived, and the job could not signal root.
-- **A time limit.** When the reaper does not end within a time limit, the broker marks the phase of that repository as failed, so that no restart runs it again before a new commit. Then the codesearch process exits. The runtime restarts the container, which ends each process in it. Thus a job can never keep a uid or the SCIP slot.
+- **A time limit.** When the reaper does not end within a time limit (the `reaper:` result), the broker marks the phase of that repository as failed, so that no restart runs it again before a new commit. Then the codesearch process exits. The runtime restarts the container, which ends each process in it. Thus a job can never keep a uid or the SCIP slot.
 - **Timeouts and crashes.** The job child is a new session (`setsid`), so the wrapper is not in its process group. The broker never kills the process group of the wrapper. At a timeout, it sends `SIGTERM` to the wrapper, and the wrapper runs the reaper. When the wrapper itself is gone, the broker runs the reaper of the wrapper binary (`checkout-sandbox reap <uid>`) before it frees the SCIP slot or the uid.
 - The broker starts an ownership walk and gives a uid back to the pool only after a scan found no process of that uid. The parent returns the exit code of the child.
 - **The job uid is exclusive.** Each sandboxed process that runs at the same time has its own uid from a pool: each SCIP job, each `zoekt-index` run and each `ast-grep` request. The pool has three parts, so that one kind of job cannot starve another. The SCIP job has one reserved uid (there is one writer at a time). The `zoekt-index` runs have their own uids. The `ast-grep` requests have their own uids, and each organization can use at most half of them. A structural search that finds no free uid gets HTTP 429. The broker gives a uid back to the pool only after the reaper ran. Thus a signal of a job never reaches a process of another scope.
@@ -179,7 +186,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 ### 3. The file grants
 
-- Read and execute: `/usr`, `/lib`, `/bin`, `/opt`, `/etc`, the toolchain homes (`/usr/local/*`), `/proc`, `/sys`, `/dev/null`, `/dev/zero` and `/dev/urandom`.
+- Read and execute: `/usr`, `/lib`, `/lib64`, `/bin`, `/sbin`, `/opt`, `/etc`, the toolchain homes (`/usr/local/*`), `/proc`, `/sys`, `/dev/null` (also write), `/dev/zero`, `/dev/urandom` and `/dev/random` (the JVM reads it for its seed). A folder that the image does not have is left out.
 - Read and write for a SCIP job: the checkout of the job, its job folder (`indexer-cache/<orgId>/<repoId>/jobs/<job id>/`: the temp folder and the output file), and the indexer cache of its repository (`indexer-cache/<orgId>/<repoId>/cache/`, decision 6). For a reader: read on the checkout, and read and write on its job folder (decision 2).
 - The write grants do not include the right to make a FIFO or a device. Only the temp folder of the job may hold a UNIX socket file. Thus a job cannot put a FIFO where the broker reads (decision 4).
 - Nothing else. No `shared.git`, no other checkout, no other path under `/data`, no shard folder, no `/tmp`.
@@ -195,9 +202,9 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
   - **Writes:** the TypeScript run setup writes into the checkout only through the same helpers.
   - **Zoekt shards:** before the broker installs a shard that `zoekt-index` wrote, it checks that the repository id and the name in the shard metadata are those of the job. It refuses a shard that does not match.
 
-### 5. No network: the seccomp allow-list
+### 5. No network: the seccomp filter
 
-The filter of each job refuses these calls:
+The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses the other calls of this table. Each other call goes on to the seccomp profile of the runtime below it (the Docker default profile, itself an allow-list). The wrapper has no full system call allow-list of its own: the indexer runtimes (JVM, .NET, Node.js, Go, Rust, Ruby, PHP, Python) each use a different set of calls, and Landlock, the job uid and this table hold the boundary. The filter refuses these calls:
 
 | Call | Rule | Result |
 | --- | --- | --- |
@@ -207,6 +214,8 @@ The filter of each job refuses these calls:
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
 | System V IPC (`shmget`, `shmat`, `shmctl`, `msgget`, `msgsnd`, `msgrcv`, `msgctl`, `semget`, `semop`, `semtimedop`, `semctl`) and POSIX message queues (`mq_open`, `mq_unlink`) | always: these objects outlive the job, so a later job of another scope could read them | EPERM |
 | `truncate` | always (Landlock below ABI 3 does not control it; `ftruncate` stays allowed) | EPERM |
+| `open`, `openat` with `O_TRUNC` and an access mode other than `O_WRONLY` or `O_RDWR` | always: below ABI 3, Landlock checks only the access mode, so such an open could empty a file with only the read right (`O_RDONLY`) or with no right (access mode 3) | EPERM |
+| `openat2` | always: its flags are in memory, which the filter cannot read; the C library uses `openat` | ENOSYS |
 | `unshare`, `setns`, `mount`, `umount2`, `pivot_root`, `open_tree`, `move_mount`, `fsopen`, `fsmount`; `clone` with a namespace flag; `clone3` | always, also when the runtime's own seccomp profile allows them (a Compose operator controls that profile) | EPERM (`clone3`: ENOSYS, so that the C library uses `clone`) |
 | `inotify_init`, `inotify_init1`, `fanotify_init` | always: Landlock does not control a watch, so a watch on a folder outside the grants could show the names of the files of another scope | ENOSYS |
 | A call of a foreign architecture (i386 or x32 on x86_64) | always | the process is killed |
@@ -238,7 +247,7 @@ The filter of each job refuses these calls:
 
 - The minimum is **Landlock ABI 2** (Linux 5.19 or later, with `landlock` in the active LSM list). Hosted and Fargate have ABI 2 (probed). ABI 1 refuses each rename across folders, which can break build tools, so it is not accepted.
 - The wrapper asks for each right of ABI 2 as a hard requirement. It adds the rights and scopes of a higher ABI when the kernel has them. It never runs a job with fewer rules than ABI 2 gives.
-- The wrapper exits with code 125 and a message on stderr when a step of decision 2 fails. codesearch treats exit 125 as a failed phase with the issue "sandbox unavailable". It never repeats the job without the wrapper.
+- The wrapper writes `unavailable: <reason>` on its status pipe, a message on stderr, and exits with code 125 when a step of decision 2 fails. codesearch treats this result as a failed phase with the issue "sandbox unavailable". It never repeats the job without the wrapper.
 - At start, codesearch runs the self-test of the wrapper: the traps of the platform probes (a symlink, `..`, `/tmp`, an inet socket, a signal to the server, the env of the server). When the self-test fails, codesearch does not start (the CTO chose this on 2026-12-01; there is no reduced mode). The operator sees the cause in the log of the codesearch container (`docker compose logs codesearch`, or the stopped-task reason and the log of the ECS service): "checkout sandbox unavailable: Landlock ABI <n> on kernel <version>; codesearch needs Landlock ABI 2 (Linux 5.19 or later with landlock in the LSM list)" or the step that failed.
 - No env variable and no config turns the sandbox off.
 
@@ -269,7 +278,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - **Pool starvation:** one organization sends many structural searches. The SCIP jobs and the `zoekt-index` runs of other organizations still start, and the structural searches of another organization still get a uid.
 - **Boundary:** a job of a repository that Workspace A links cannot read a repository that only Workspace B of the same organization links, and it cannot read a repository of another organization. A structural search with a token of Workspace A for a repository that only Workspace B links is refused.
 - **No network, each indexer:** each real indexer in the codesearch image runs with `--network none` on a repository whose dependencies are not on disk. Each gives an index or the skip event of decision 5. A test fails on a failed phase or on a network attempt.
-- **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give exit 125, a failed phase and no index. A start with a failed self-test must stop.
+- **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give the `unavailable` result, a failed phase and no index. A start with a failed self-test must stop.
 - **Runtimes:** the self-test runs on each start: hosted, the AWS CDK release test (Fargate with EFS) and the Compose smoke.
 - A new indexer, a new indexer version or a new argv cannot merge without these tests.
 
@@ -282,7 +291,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 ### 11. The build plan (sub-issues of CTX-1864)
 
 1. `packages/checkout-sandbox`: the wrapper crate, the reaper, its self-test, a release binary for linux x86_64 and arm64 in the codesearch image.
-2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the grants through a pipe; the exclusive job uid pool; writers and readers; the `lchown` walks; the volume lock and the recovery at start; the start self-test; exit 125.
+2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the grants through a pipe; the exclusive job uid pool; writers and readers; the `lchown` walks; the volume lock and the recovery at start; the start self-test; the status pipe of the wrapper.
 3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv; no overlap of git network commands and SCIP jobs; the check of the repository id and the name of each Zoekt shard before install.
 4. codesearch: the indexer cache for each repository, the temp settings of each indexer, the job folder.
 5. The trap tests of decision 9 in the codesearch image lane.
@@ -313,4 +322,4 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - **A sandbox that shows all repositories of the Workspace.** The Workspace is the boundary, but no indexer needs a second repository, and no index phase knows the Workspace. A scope for each repository enforces the boundary more strictly and more simply.
 - **A dependency download for each language ("all").** A download step in the same sandbox, whose only network is a proxy to the registry hosts of its ecosystem, bound to the lock file where one exists. It gave the same index as with network for Go, Rust and Java (probed on Fargate 6.1 and Colima 6.8). The CTO chose "none": the time, the volume and the attack surface are not worth it. Also, repository code runs during some downloads, and in an ecosystem with no lock file that code can send a short secret of its scope out through the artifacts that it requests. It also adds a socket supervisor and a proxy, and a download step for each SCIP job.
 - **A download for Go and Rust only, by the broker.** It gave the same index as with network for both (probed), but the CTO chose one rule for each language.
-- **A Landlock TCP rule on ABI 4 or later as a second network block.** The seccomp allow-list already refuses each inet socket on each ABI. A second rule adds no case that a trap can see.
+- **A Landlock TCP rule on ABI 4 or later as a second network block.** The socket allow-list of the seccomp filter already refuses each inet socket on each ABI. A second rule adds no case that a trap can see.
