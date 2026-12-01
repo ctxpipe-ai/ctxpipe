@@ -4,14 +4,14 @@ import { TitleBlock } from "@/components/ui/TitleBlock"
 import { cn } from "@/lib/utils"
 
 /**
- * The state of a page, a pane or a card that has nothing to show yet: a
+ * The state of a page, a pane or a section that has nothing to show yet: a
  * title that names the state, one sentence that tells why or what comes
  * next, and the actions that fill it. The title and the sentence have the
  * `pair` space, and the actions have the `related` space below them. Use
- * `align="start"` in a card or a list, where the text edge is on the left;
- * the default centers the state in its region. In a card or a section that
- * has its own title, give `size="step"`, so that the title of the card leads.
- * Give at most one primary action.
+ * `align="start"` in a list or a section, where the text edge is on the left;
+ * the default centers the state in its region. In a section that has its own
+ * title, give `size="step"`, so that the title of the section leads. Give at
+ * most one primary action. The empty body of a `Card` uses `CardEmpty`.
  */
 export function EmptyState(props: {
   title: ReactNode

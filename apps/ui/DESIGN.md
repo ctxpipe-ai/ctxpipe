@@ -205,7 +205,7 @@ Each state uses its house pattern. A region wait is a skeleton with the box of t
 <!-- /rubric -->
 
 - **Loading:** pick the kind of wait with the table of product-ui **Plan states**. Skeletons follow **Loading states**.
-- **Empty states:** use [`EmptyState`](src/components/ui/EmptyState.tsx). Hide tabs and filters until there is data. Center only if copy is ≤2 lines; otherwise left-align (`align="start"`, also in a card or a list). No icon tile above the title.
+- **Empty states:** use [`EmptyState`](src/components/ui/EmptyState.tsx) for a page, a pane or a section, and `CardEmpty` of [`Card`](src/components/ui/Card.tsx) for the body of a card. Hide tabs and filters until there is data. Center only if copy is ≤2 lines; otherwise left-align (`align="start"`, also in a list). No icon tile above the title.
 - **Alerts:** [`InlineAlert`](src/components/ui/InlineAlert.tsx) dark slabs. Prefer Tabler icons on new alerts.
 - **Notices that wait for an action** (for example the Home upgrade toasts and Workspace hydrate problem toasts): toasts in a [`ToastStack`](src/components/ui/ToastStack.tsx) in a slot at the top of the Home content column, not a warning slab in the page. An upgrade toast has the upgrade icon; a problem toast has the warning icon. The front toast shows in full; hover or focus opens the stack.
 
