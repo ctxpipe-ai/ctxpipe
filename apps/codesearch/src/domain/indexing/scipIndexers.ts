@@ -21,6 +21,7 @@ import {
 } from "../graph/scipProto.js"
 import {
   findSymlinksOutsideCheckout,
+  indexerScopeDir,
   readContainedFile,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
@@ -170,8 +171,8 @@ async function runIndexerProcess(input: {
   orgId: string
   repoId: string
   checkoutPath: string
-  /** The argv, or a function that makes it in the temp directory of the run. */
-  argv: string[] | ((runDir: string) => Promise<string[]>)
+  /** The argv, or a function that makes it in the temp folder of the job. */
+  argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
@@ -184,8 +185,8 @@ async function runIndexerProcess(input: {
     // sandbox runs the job with this gid as its one supplementary group.
     await prepareRepositoryScope(input.orgId, input.repoId)
     await withIndexerJobDir(
-      join(INDEXER_CACHE_DIR, input.orgId, input.repoId),
-      (tempDir) =>
+      indexerScopeDir(input.orgId, input.repoId),
+      (tempDir, cacheDir) =>
         trace.getTracer("codesearch").startActiveSpan(
           "scip.indexer.process",
           {
@@ -203,7 +204,10 @@ async function runIndexerProcess(input: {
                 typeof input.argv === "function"
                   ? await input.argv(tempDir)
                   : input.argv
-              await runIndexerSubprocess({ ...input, argv, tempDir }, span)
+              await runIndexerSubprocess(
+                { ...input, argv, tempDir, cacheDir },
+                span,
+              )
             } catch (error) {
               const message = errorMessage(error)
               span.recordException(error instanceof Error ? error : message)
@@ -230,7 +234,7 @@ async function boundIndexerCacheBestEffort(): Promise<void> {
       20 * 1024 ** 3,
     )
     if (removed > 0) {
-      tryEmitIndexEvent("codesearch.index.scip.indexer_cache_emptied", {
+      tryEmitIndexEvent("codesearch.index.scip.indexer_caches_evicted", {
         bytes,
         removedRepositoryCaches: removed,
       })
@@ -246,6 +250,7 @@ async function runIndexerSubprocess(
   input: Parameters<typeof runIndexerProcess>[0] & {
     argv: string[]
     tempDir: string
+    cacheDir: string
   },
   span: Span,
 ): Promise<void> {
@@ -255,10 +260,7 @@ async function runIndexerSubprocess(
         cwd: input.checkoutPath,
         env: {
           ...withIndexerGoLimits(input.env),
-          ...indexerCacheEnv(
-            join(INDEXER_CACHE_DIR, input.orgId, input.repoId, "cache"),
-            input.tempDir,
-          ),
+          ...indexerCacheEnv(input.cacheDir, input.tempDir),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
             : {}),

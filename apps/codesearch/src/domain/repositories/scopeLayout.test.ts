@@ -15,7 +15,14 @@ import { promisify } from "node:util"
 
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from "vitest"
 
+import { INDEXER_CACHE_DIR, REPO_CACHE_DIR } from "../../config/paths.js"
 import {
+  indexerScopeDir,
+  repoCheckoutsDir,
+  repoSharedClonePath,
+} from "./paths.js"
+import {
+  closeRepositoryScopes,
   closeZoektDirs,
   prepareRepositoryScope,
   SCOPE_GID_MAX,
@@ -42,7 +49,7 @@ beforeEach(async () => {
   roots = {
     repoCacheDir: join(base, "repo-cache"),
     indexerCacheDir: join(base, "indexer-cache"),
-    scopeGidDir: join(base, ".codesearch-scope-gids"),
+    scopeGidDir: join(base, "indexer-cache", ".scope-gids"),
   }
 })
 
@@ -173,6 +180,26 @@ describe("prepareRepositoryScope", () => {
     })
   })
 
+  it("makes the jobs folder with its owner and mode when it is missing", async () => {
+    await writeRepository("org_a", "repo_a")
+    const jobs = join(roots.indexerCacheDir, "org_a", "repo_a", "jobs")
+    await rm(jobs, { recursive: true })
+
+    const gid = await scopeGid("org_a", "repo_a")
+
+    expect(await owner(jobs)).toEqual({ uid: 0, gid, mode: 0o710 })
+  })
+
+  it("uses the folder names of the repository path helpers", () => {
+    expect(repoSharedClonePath("o", "r")).toBe(
+      join(REPO_CACHE_DIR, "o", "r", "shared.git"),
+    )
+    expect(repoCheckoutsDir("o", "r")).toBe(
+      join(REPO_CACHE_DIR, "o", "r", "checkouts"),
+    )
+    expect(indexerScopeDir("o", "r")).toBe(join(INDEXER_CACHE_DIR, "o", "r"))
+  })
+
   it("never gives a gid again, also after the folders of its repository are removed", async () => {
     await writeRepository("org_a", "repo_a")
     const first = await scopeGid("org_a", "repo_a")
@@ -195,6 +222,39 @@ describe("prepareRepositoryScope", () => {
     await symlink(join(roots.repoCacheDir, "org_a"), checkouts)
 
     await expect(scopeGid("org_a", "repo_a")).rejects.toThrow(/not a folder/)
+  })
+})
+
+describe("closeRepositoryScopes", () => {
+  it("closes each scope on disk at startup, also a scope that never ran an indexer job", async () => {
+    const victim = await writeRepository("org_b", "repo_never_indexed")
+    await writeRepository("org_a", "repo_a")
+    await mkdir(join(roots.indexerCacheDir, "org_c", "repo_cache_only"), {
+      recursive: true,
+    })
+
+    await closeRepositoryScopes(roots)
+
+    const victimGid = (await owner(join(victim, "..", ".."))).gid
+    expect(victimGid).toBeGreaterThanOrEqual(SCOPE_GID_MIN)
+    expect(
+      await owner(join(roots.indexerCacheDir, "org_c", "repo_cache_only")),
+    ).toMatchObject({ uid: 0, mode: 0o710 })
+    const gid = await scopeGid("org_a", "repo_a")
+    expect(gid).not.toBe(victimGid)
+    const result = await runAsJob(gid, ["readlink", "-v", join(victim, "link")])
+    expect(result.ok).toBe(false)
+    expect(result.output).toMatch(/Permission denied/)
+  })
+
+  it("gives back the marker of each gid that a scope folder holds, so a lost marker folder gives no gid twice", async () => {
+    await writeRepository("org_a", "repo_a")
+    const held = await scopeGid("org_a", "repo_a")
+    await rm(roots.scopeGidDir, { recursive: true })
+
+    await closeRepositoryScopes(roots)
+
+    expect(await readdir(roots.scopeGidDir)).toEqual([String(held)])
   })
 })
 

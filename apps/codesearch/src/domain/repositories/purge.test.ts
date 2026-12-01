@@ -77,6 +77,30 @@ describe("purgeRepositoryFromDisk", () => {
     expect(entries).not.toContain("repo_abc")
   })
 
+  it("removes the indexer cache and the job folders of the repository, and keeps those of other repositories", async () => {
+    const indexerCacheDir = join(root, "indexer-cache")
+    await mkdir(join(indexerCacheDir, "org_1", "repo_abc", "cache", "go"), {
+      recursive: true,
+    })
+    await mkdir(join(indexerCacheDir, "org_1", "repo_abc", "jobs", "j"), {
+      recursive: true,
+    })
+    await mkdir(join(indexerCacheDir, "org_1", "repo_other", "cache"), {
+      recursive: true,
+    })
+
+    await purgeRepositoryFromDisk({
+      orgId: "org_1",
+      repoId: "repo_abc",
+      repoName: "owner/repo",
+      zoektRepoId: 42,
+    })
+
+    expect(await readdir(join(indexerCacheDir, "org_1"))).toEqual([
+      "repo_other",
+    ])
+  })
+
   it("deletes shards matching the stable Zoekt identity", async () => {
     const targetPrefix = zoektShardFilePrefix(zoektName())
     const otherPrefix = zoektShardFilePrefix(zoektName("org_2", "repo_abc"))

@@ -63,12 +63,13 @@ export function indexerCacheEnv(
 
 /**
  * Run `fn` with a new job folder of the repository whose indexer folder is
- * `scopeDir`, and give it the empty temp folder of the job. Mark the cache of
- * the repository as used now. Remove the job folder when `fn` ends.
+ * `scopeDir`, and give it the empty temp folder of the job and the cache of
+ * the repository. Mark the cache as used now. Remove the job folder when `fn`
+ * ends.
  */
 export async function withIndexerJobDir<T>(
   scopeDir: string,
-  fn: (tempDir: string) => Promise<T>,
+  fn: (tempDir: string, cacheDir: string) => Promise<T>,
 ): Promise<T> {
   const cacheDir = join(scopeDir, "cache")
   await mkdir(cacheDir, { recursive: true })
@@ -78,7 +79,7 @@ export async function withIndexerJobDir<T>(
   const tempDir = join(jobDir, "tmp")
   await mkdir(tempDir, { recursive: true })
   try {
-    return await fn(tempDir)
+    return await fn(tempDir, cacheDir)
   } finally {
     await removeTree(jobDir)
   }
@@ -88,7 +89,8 @@ export async function withIndexerJobDir<T>(
 async function scopeDirs(cacheRoot: string): Promise<string[]> {
   const scopes: string[] = []
   for (const org of await readdir(cacheRoot, { withFileTypes: true })) {
-    if (!org.isDirectory()) continue
+    // `.scope-gids` holds the markers of the scope gids (scopeLayout.ts).
+    if (!org.isDirectory() || org.name.startsWith(".")) continue
     for (const repo of await readdir(join(cacheRoot, org.name), {
       withFileTypes: true,
     })) {
@@ -105,6 +107,9 @@ async function scopeDirs(cacheRoot: string): Promise<string[]> {
  */
 export async function removeIndexerJobDirs(cacheRoot: string): Promise<void> {
   await mkdir(cacheRoot, { recursive: true })
+  // The folders of the shared layout. No org id has one of these names (an
+  // org id starts with `org_`). Remove this list after the clean start of
+  // ADR-079 (CTX-1898), which empties the data volume.
   for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
     await removeTree(join(cacheRoot, shared))
   }

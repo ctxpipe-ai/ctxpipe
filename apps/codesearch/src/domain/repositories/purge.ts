@@ -8,9 +8,11 @@ import {
 } from "../store/shardStore.js"
 import { purgeZoektShardsForRepo } from "../zoekt/pinManager.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
+import { indexerScopeDir } from "./paths.js"
 
 /**
- * Removes git checkout cache and Zoekt index shards for a repository, and
+ * Removes git checkout cache, the indexer cache and Zoekt index shards for a
+ * repository, and
  * its artifacts in the shard store (fail-closed: an S3 error throws).
  * Hot symlinks/pin state and cold shard files are removed under one lock.
  */
@@ -29,6 +31,9 @@ export async function purgeRepositoryFromDisk(params: {
 
   const repoRoot = join(REPO_CACHE_DIR, orgId, repoId)
   await rm(repoRoot, { recursive: true, force: true })
+  // The caches and job folders of its indexers. The marker of its scope gid
+  // stays, so no other repository gets that gid (scopeLayout.ts).
+  await rm(indexerScopeDir(orgId, repoId), { recursive: true, force: true })
 
   await purgeZoektShardsForRepo({
     zoektRepoId,

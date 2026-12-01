@@ -35,6 +35,7 @@ import type { IndexingStepKey } from "../indexingSteps.js"
 import { trySetRepositoryIndexingStep } from "../indexingSteps.js"
 import { scipLangShardPath } from "../repositories/paths.js"
 import { resolveRepositoryRef } from "../repositories/resolveRef.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   ensureCheckoutWorktree,
   withSharedClone,
@@ -698,6 +699,9 @@ export async function phaseCloneCheckout(
     ctx.sharedClonePath,
     async () => {
       const shared = ctx.sharedClonePath
+      // Close the folders of the repository to the jobs of other
+      // repositories before git makes them (ADR-079, decision 6).
+      await prepareRepositoryScope(ctx.orgId, ctx.repoId)
       await writeStep("cloning")
       await withPhase("clone", () =>
         ensureSharedClone({ remote, sharedPath: shared }),

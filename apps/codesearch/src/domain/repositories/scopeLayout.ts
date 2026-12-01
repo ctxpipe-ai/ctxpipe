@@ -16,11 +16,23 @@
  *
  * Each scope gets a gid that no other scope ever gets, also after its folders
  * are removed: the marker of the gid stays, so no new scope gets the group of
- * files that an old scope left.
+ * files that an old scope left. The markers are in the indexer cache, which
+ * the layout reset keeps, and each preparation gives back the marker of the
+ * gid that its folders hold.
+ *
+ * The broker prepares a scope when the clone phase makes it, before each
+ * indexer job, and for each scope on disk at startup.
  */
 import { randomInt } from "node:crypto"
-import { chmod, lchown, lstat, mkdir, writeFile } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import {
+  chmod,
+  lchown,
+  lstat,
+  mkdir,
+  readdir,
+  writeFile,
+} from "node:fs/promises"
+import { join } from "node:path"
 
 import {
   INDEXER_CACHE_DIR,
@@ -40,14 +52,17 @@ export const SCOPE_GID_MAX = 2_147_483_647
 export type ScopeRoots = {
   repoCacheDir: string
   indexerCacheDir: string
-  /** The markers of the scope gids that were given: `<gid>` files. */
+  /**
+   * The markers of the scope gids that were given: `<gid>` files. No org id
+   * starts with `.`, so no scope uses this name.
+   */
   scopeGidDir: string
 }
 
 const DEFAULT_ROOTS: ScopeRoots = {
   repoCacheDir: REPO_CACHE_DIR,
   indexerCacheDir: INDEXER_CACHE_DIR,
-  scopeGidDir: join(dirname(REPO_CACHE_DIR), ".codesearch-scope-gids"),
+  scopeGidDir: join(INDEXER_CACHE_DIR, ".scope-gids"),
 }
 
 /**
@@ -72,7 +87,8 @@ const scopeQueues = new Map<string, Promise<unknown>>()
  * modes are set, and no job can run in the sandbox.
  *
  * Calls for one scope run one at a time, so that both scope folders get the
- * same gid.
+ * same gid: the clone phase of one checkout key and the indexer job of
+ * another key of the same repository can run at the same time.
  */
 export async function prepareRepositoryScope(
   orgId: string,
@@ -103,10 +119,12 @@ async function prepareScope(
   await mkdir(repoScope, { recursive: true })
   await mkdir(cacheScope, { recursive: true })
 
+  await mkdir(join(cacheScope, "jobs"), { recursive: true })
+
+  const held = (await scopeGidOf(repoScope)) ?? (await scopeGidOf(cacheScope))
+  if (held !== undefined && asRoot) await markScopeGid(roots.scopeGidDir, held)
   const gid = asRoot
-    ? ((await scopeGidOf(repoScope)) ??
-      (await scopeGidOf(cacheScope)) ??
-      (await newScopeGid(roots.scopeGidDir)))
+    ? (held ?? (await newScopeGid(roots.scopeGidDir)))
     : undefined
   const set = async (path: string, mode: number, group = 0) => {
     const stats = await lstat(path).catch((error: NodeJS.ErrnoException) => {
@@ -137,25 +155,70 @@ async function scopeGidOf(path: string): Promise<number | undefined> {
 }
 
 /**
- * A gid that no scope had before: its marker file is made with `O_EXCL`, so
- * two codesearch tasks on one data volume never give the same gid. The
- * marker is never removed.
+ * Make the marker of `gid` with `O_EXCL`. True when this call made it, false
+ * when the marker was there. The marker is never removed.
  */
-async function newScopeGid(scopeGidDir: string): Promise<number> {
+async function markScopeGid(
+  scopeGidDir: string,
+  gid: number,
+): Promise<boolean> {
   await mkdir(scopeGidDir, { recursive: true, mode: 0o700 })
   await lchown(scopeGidDir, 0, 0)
   await chmod(scopeGidDir, 0o700)
+  try {
+    await writeFile(join(scopeGidDir, String(gid)), "", {
+      flag: "wx",
+      mode: 0o600,
+    })
+    return true
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
+    return false
+  }
+}
+
+/**
+ * A gid that no scope had before. Its marker is made with `O_EXCL`, so two
+ * codesearch tasks on one data volume never give the same gid.
+ */
+async function newScopeGid(scopeGidDir: string): Promise<number> {
   for (let attempt = 0; attempt < 100; attempt++) {
     const gid = randomInt(SCOPE_GID_MIN, SCOPE_GID_MAX + 1)
-    try {
-      await writeFile(join(scopeGidDir, String(gid)), "", {
-        flag: "wx",
-        mode: 0o600,
-      })
-      return gid
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error
-    }
+    if (await markScopeGid(scopeGidDir, gid)) return gid
   }
   throw new Error("no free scope gid after 100 attempts")
+}
+
+/**
+ * At startup, before a job runs: prepare each scope on disk. This closes the
+ * scopes from before this layout, and it gives back the marker of each gid
+ * that a scope folder holds.
+ */
+export async function closeRepositoryScopes(
+  roots: ScopeRoots = DEFAULT_ROOTS,
+): Promise<void> {
+  const scopes = new Set<string>()
+  for (const root of [roots.repoCacheDir, roots.indexerCacheDir]) {
+    for (const org of await folders(root)) {
+      for (const repo of await folders(join(root, org)))
+        scopes.add(`${org}/${repo}`)
+    }
+  }
+  for (const scope of [...scopes].sort()) {
+    const [orgId, repoId] = scope.split("/") as [string, string]
+    await prepareRepositoryScope(orgId, repoId, roots)
+  }
+}
+
+/** The folders in `path` whose names do not start with `.`. */
+async function folders(path: string): Promise<string[]> {
+  const entries = await readdir(path, { withFileTypes: true }).catch(
+    (error: NodeJS.ErrnoException) => {
+      if (error.code === "ENOENT") return []
+      throw error
+    },
+  )
+  return entries
+    .filter((entry) => entry.isDirectory() && !entry.name.startsWith("."))
+    .map((entry) => entry.name)
 }
