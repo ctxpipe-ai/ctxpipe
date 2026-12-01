@@ -703,21 +703,7 @@ it.each([
     judged: true,
   },
   {
-    name: "the judge does not answer DBG-both-off",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
-    name: "the judge does not answer DBG-watcher-off",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
-    name: "the judge does not answer DBG-fff-off",
+    name: "the judge does not answer DBG-pure",
     file: "notes.md",
     judge: () => new Promise<"allow">(() => {}),
     answer: "reject",
@@ -738,6 +724,17 @@ it.each([
     const T0 = Date.now()
     const L = (...a: unknown[]) =>
       console.error(`DBG1886 [${name}] ${Date.now() - T0}`, ...a)
+    const dbg = name.startsWith("the judge does not answer")
+    const shim = await mkdtemp(join(tmpdir(), "ctxpipe-dbg-shim-"))
+    const realOpenCode = execFileSync("sh", ["-c", "command -v opencode"], {
+      encoding: "utf8",
+    }).trim()
+    await writeFile(
+      join(shim, "opencode"),
+      `#!/bin/sh\nexec '${realOpenCode}' "$@" --log-level DEBUG${name.endsWith("DBG-pure") ? " --pure" : ""}\n`,
+      { mode: 0o755 },
+    )
+    let sampler: ReturnType<typeof setInterval> | undefined
     // OpenCode asks with `permission.asked` and takes the answer at
     // `POST /permission/{requestID}/reply`. The chat config keeps OpenCode's
     // "ask" for doom_loop: three same calls of one tool in one step. The
@@ -763,7 +760,6 @@ it.each([
         body += chunk
       })
       request.on("end", () => {
-        L("model request", body.includes("call_doom_"))
         if (body.includes("call_doom_")) resultRequests += 1
         const chunks = body.includes("call_doom_")
           ? [
@@ -815,6 +811,7 @@ it.each([
       if (!address || typeof address === "string")
         throw new Error("model fixture did not bind")
       await sandbox.env.set({
+        ...(dbg ? { PATH: `${shim}:${process.env.PATH ?? ""}` } : {}),
         ...syntheticOpencodeEnv(
           directory,
           `http://127.0.0.1:${address.port}/model/v1`,
@@ -823,9 +820,6 @@ it.each([
             proxyAddsCredentials: true,
           }).permission,
         ),
-        ...(name.endsWith("DBG-both-off") ? WORKSPACE_CHAT_OPENCODE_START_ENV : {}),
-        ...(name.endsWith("DBG-watcher-off") ? { OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "1" } : {}),
-        ...(name.endsWith("DBG-fff-off") ? { OPENCODE_DISABLE_FFF: "1" } : {}),
       })
       const server = await startOpencodeServerInSandbox(sandbox, {
         port: await freeLoopbackPort(),
@@ -847,16 +841,39 @@ it.each([
             return "once"
           },
         })
-        L("server", server.baseUrl)
         session = await startOpencodeSession({
           baseUrl: server.baseUrl,
           providerID: "synthetic",
           modelID: "probe",
-          onEvent: (e) => L("event", e.type, JSON.stringify(e).slice(0, 200)),
+          onEvent: () => undefined,
+          onEvent: (e) => L("event", e.type),
           onError: (e: unknown) => L("onError", String(e)),
           onPermissionRequest: async (request) => {
             asks.push(request)
-            L("ask", request.type)
+            L("ask")
+            if (dbg && !sampler) {
+              const port = new URL(server.baseUrl).port
+              const sample = () => {
+                try {
+                  L(
+                    "sample",
+                    "\n" +
+                      execFileSync(
+                        "sh",
+                        [
+                          "-c",
+                          `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo pid $pid $(cat /proc/$pid/comm); grep -E "VmRSS|Threads" /proc/$pid/status; ps -L -o tid,stat,pcpu,time,comm -p $pid | sort -k3 -nr | head -8; cat /proc/$pid/wchan; echo; ls /proc/$pid/fd | wc -l`,
+                        ],
+                        { encoding: "utf8" },
+                      ),
+                  )
+                } catch (e) {
+                  L("sample failed", String(e))
+                }
+              }
+              sample()
+              sampler = setInterval(sample, 3_000)
+            }
             const reply = await handler(request)
             L("answer", reply)
             answers.push(reply)
@@ -866,7 +883,7 @@ it.each([
         const reply = await Promise.race([
           session.prompt(`Read ${target} three times.`).then(
             (r) => {
-              L("prompt resolved", JSON.stringify(r.message).slice(0, 400))
+              L("prompt resolved")
               return r
             },
             (e) => {
@@ -880,39 +897,22 @@ it.each([
         ])
         expect(reply).not.toBe("hung")
       } finally {
+        clearInterval(sampler)
         L("cleanup")
-        if (name.startsWith("the judge does not answer")) {
-          const health = await fetch(`${server.baseUrl}/global/health`, {
-            signal: AbortSignal.timeout(3_000),
-          }).then(
-            (r) => `status ${r.status}`,
-            (e: unknown) => `error ${String(e)}`,
-          )
-          L("health", health)
-          try {
-            L(
-              "ps",
-              "\n" +
-                execFileSync("sh", ["-c", "ps -eo pid,ppid,stat,pcpu,rss,etime,args --sort=-pcpu | head -25; uptime; free -m"], {
-                  encoding: "utf8",
-                }),
-            )
-          } catch (e) {
-            L("ps failed", String(e))
-          }
+        if (dbg) {
           const logs = join(directory, "data", "opencode", "log")
-          for (const f of await readdir(logs).catch(() => [] as string[]))
-            for (const line of (await readFile(join(logs, f), "utf8")).split("\n"))
-              if (line && !line.includes("duplicate skill"))
-                console.error(`DBG1886 oc ${line.slice(0, 600)}`)
+          for (const f of await readdir(logs).catch(() => [] as string[])) {
+            const lines = (await readFile(join(logs, f), "utf8"))
+              .split("\n")
+              .filter((line) => line && !line.includes("duplicate skill"))
+            for (const line of lines.slice(-1500))
+              console.error(`DBG1886 oc ${line.slice(0, 500)}`)
+          }
         }
         await session?.abort()
-        L("aborted")
         await session?.dispose()
         await bystander?.dispose()
-        L("sessions disposed")
         await server.dispose()
-        L("server disposed")
       }
       expect(bystanderAsks).toEqual([])
       expect(asks).toEqual([
@@ -933,9 +933,9 @@ it.each([
       clearTimeout(timer)
       model.closeAllConnections()
       model.close()
-      L("finally")
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
+      await rm(shim, { recursive: true, force: true })
     }
   },
 )
