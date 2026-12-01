@@ -120,7 +120,7 @@ test("fails a missing asset, a missing release and a URL that is not a release d
   try {
     assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
       `${manifest}: ${tool}: the release example/tool 1.0.0 has no asset tool-linux-arm64.tar.gz`,
-      `${manifest}: ${gone}: the release example/gone 0.1.0 was not found (https://api.github.com/repos/example/gone/releases/tags/0.1.0: HTTP 404)`,
+      `${manifest}: ${gone}: the release example/gone 0.1.0 could not be read (https://api.github.com/repos/example/gone/releases/tags/0.1.0: HTTP 404)`,
       `${manifest}: ${plain} is not a GitHub release download, so it has no publish date`,
     ])
   } finally {
@@ -140,6 +140,32 @@ test("checks a known URL again when only its checksum changes", async () => {
   try {
     assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
       `${manifest}: the asset ${tool} was published on ${daysAgo(1)}, 1.0 days ago; it must be on GitHub for 7 days`,
+    ])
+  } finally {
+    repo.done()
+  }
+})
+
+test("reads rows as the downloader does, and rejects a row it cannot read", async () => {
+  // fetch-releases.sh joins repeated tabs and drops tabs at the ends, so it
+  // downloads this asset: the check must see it too.
+  const sha = "2".repeat(64)
+  const repo = repository(
+    "",
+    `\ttool-arm64.tar.gz\t\t${sha}\t\t${tool}\t\n` +
+      "\t# a comment after a tab\n" +
+      "broken\tnot-a-checksum\thttps://example.test/x\n" +
+      `nourl\t${sha}\n`,
+  )
+  onGitHub("example/tool", "1.0.0", daysAgo(2), {
+    "tool-linux-arm64.tar.gz": daysAgo(2),
+  })
+  try {
+    assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
+      `${manifest}: the row "broken\\tnot-a-checksum\\thttps://example.test/x" has no name, SHA-256 and URL`,
+      `${manifest}: the row "nourl\\t${sha}" has no name, SHA-256 and URL`,
+      `${manifest}: the release example/tool 1.0.0 was published on ${daysAgo(2)}, 2.0 days ago; it must be on GitHub for 7 days`,
+      `${manifest}: the asset ${tool} was published on ${daysAgo(2)}, 2.0 days ago; it must be on GitHub for 7 days`,
     ])
   } finally {
     repo.done()
