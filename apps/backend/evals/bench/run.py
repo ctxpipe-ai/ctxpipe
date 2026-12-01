@@ -21,7 +21,7 @@ Environment (run.py gives Harbor only PATH, HOME, DOCKER_HOST and the values
 of the two sidecars):
   ANTHROPIC_AUTH_TOKEN  the model key of `factory eval`. Only the model gateway gets it.
   ANTHROPIC_BASE_URL    the Anthropic-compatible endpoint of that key
-  CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate the org
+  CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate or --kept the org
                         key of the bench stack (the keychain item orgbench-local-api-key). Only the MCP proxy gets it.
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
