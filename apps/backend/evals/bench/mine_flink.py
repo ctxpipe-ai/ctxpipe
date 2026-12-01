@@ -260,8 +260,10 @@ def main():
             anchor_ref = context.jira.get(anchor["own"]) if anchor["own"] else None
             found = trail(context, records, anchor_ref)
             kinds = {kind(ref) for ref in found}
+            # GitHub pull requests and issues are one source.
+            systems = {"github" if k in ("pulls", "issues") else k for k in kinds}
             repos = {repo_of(ref) for ref in found} - {None}
-            if len(kinds) < 2 and len(repos) < 2:
+            if len(systems) < 2 and len(repos) < 2:
                 continue
             # A pull request and the Jira issue that it fixes is a fix, not a
             # decision trail: a pull request needs a wiki page or a thread.
