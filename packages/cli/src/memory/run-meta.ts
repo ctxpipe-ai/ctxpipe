@@ -1,6 +1,6 @@
 import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { join } from "node:path"
 
 import { log, note } from "@clack/prompts"
 
@@ -138,7 +138,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         : "events/ missing — re-run memory init",
     },
     captureHooksCheck(status.captureHosts, runner),
-    ...setupCheck(status.cwd, runner),
+    ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     {
@@ -179,9 +179,8 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
  * of init.
  */
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
-  if (!existsSync(resolve(cwd, ".ai", "memory"))) return []
   const context = createOperationContext({ cwd, commandExists })
-  if (realpathSync(cwd) === realpathSync(context.homeDir)) {
+  if (samePath(cwd, context.homeDir)) {
     return [
       {
         name: "setup",
@@ -222,6 +221,15 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
       detail: `older than this CLI — run ${commands.join(" and ")}`,
     },
   ]
+}
+
+/** False when either path does not exist (a HOME that is missing, in a container for example). */
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
 }
 
 function layoutCheck(

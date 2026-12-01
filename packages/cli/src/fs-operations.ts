@@ -137,7 +137,7 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (!existsSync(op.path)) {
+    if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
     }
     rmSync(op.path, { recursive: true, force: true })

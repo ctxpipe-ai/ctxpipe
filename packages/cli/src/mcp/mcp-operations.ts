@@ -76,6 +76,8 @@ export type RemovePathOperation = {
   type: "remove-path"
   path: string
   description: string
+  /** Checked as the removal runs; false leaves the path. */
+  onlyIf?: () => boolean
 }
 
 /** A relative symlink at `path` that points to `target`. */

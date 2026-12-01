@@ -138,26 +138,15 @@ function stripLegacyMemoryMcp(
 }
 
 /**
- * A file that held only the memory MCP is removed; another file keeps the
- * rest. Not the config file of init, which init writes before this runs.
+ * Strips the memory MCP. A file that held only it is then removed, but only
+ * when it is still empty as the removal runs: another step of the same run
+ * can have added a server. Not the config file of init.
  */
-function stripMcpJsonOperation(
+function stripMcpJsonOperations(
   path: string,
   context: OperationContext,
-): Operation {
-  const existing = readJsonObject(path)
-  if (
-    path !== resolve(context.cwd, ".ctxpipe", "config.json") &&
-    Object.keys(existing).length > 0 &&
-    Object.keys(stripLegacyMemoryMcp(existing)).length === 0
-  ) {
-    return {
-      type: "remove-path",
-      path,
-      description: `remove ${relativePath(path, context.cwd)}, which held only the legacy ctxpipe-memory MCP`,
-    }
-  }
-  return {
+): Operation[] {
+  const strip: Operation = {
     type: "write-json",
     path,
     description: `remove legacy ctxpipe-memory MCP from ${relativePath(path, context.cwd)}`,
@@ -165,6 +154,21 @@ function stripMcpJsonOperation(
       return stripLegacyMemoryMcp(existing)
     },
   }
+  const existing = readJsonObject(path)
+  const onlyMemoryMcp =
+    path !== resolve(context.cwd, ".ctxpipe", "config.json") &&
+    Object.keys(existing).length > 0 &&
+    Object.keys(stripLegacyMemoryMcp(existing)).length === 0
+  if (!onlyMemoryMcp) return [strip]
+  return [
+    strip,
+    {
+      type: "remove-path",
+      path,
+      description: `remove ${relativePath(path, context.cwd)}, which held only the legacy ctxpipe-memory MCP`,
+      onlyIf: () => Object.keys(readJsonObject(path)).length === 0,
+    },
+  ]
 }
 
 function isLegacyMemoryHookCommand(cmd: string): boolean {
@@ -342,7 +346,7 @@ export function buildMemoryUpgradeOperations({
 
   // MCP / config cleanup — only touch files that already exist (do not create empties).
   for (const { path } of mcpFiles) {
-    if (existsSync(path)) ops.push(stripMcpJsonOperation(path, context))
+    if (existsSync(path)) ops.push(...stripMcpJsonOperations(path, context))
   }
 
   // Codex TOML (user + repo): strip ctxpipe-memory MCP tables from `codex mcp add`.

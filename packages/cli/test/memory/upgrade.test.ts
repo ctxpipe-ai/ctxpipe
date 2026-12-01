@@ -16,7 +16,10 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { applyOperation, operationChanges } from "../../src/fs-operations.js"
+import { createOperationContext } from "../../src/mcp/mcp-operations.js"
 import { installedHosts } from "../../src/memory/harness.js"
+import { buildMemoryUpgradeOperations } from "../../src/memory/upgrade.js"
 
 // A user who set up the memory kit with an older CLI runs `memory init` again
 // and gets the current layout (CTX-1869). Each fixture holds the files that a
@@ -284,6 +287,40 @@ describe("the upgrade keeps the current config", () => {
         readFileSync(join(old.cwd, ".ctxpipe", "config.json"), "utf8"),
       ),
     ).toEqual({ memoryCaptureScript: "capture.sh" })
+  })
+})
+
+describe("the removal of a file that held only the 0.2.0 memory MCP", () => {
+  it("leaves the file when an earlier step of the run added a server", () => {
+    const old = setUp("added-server", layoutOf("0.2.0-repo"))
+    const path = join(old.cwd, ".cursor", "mcp.json")
+    const context = createOperationContext({ cwd: old.cwd, homeDir: old.home })
+    const ops = buildMemoryUpgradeOperations({ context }).filter(
+      operationChanges,
+    )
+    // Another step of the same run (for example `ctxpipe init --mcp`)
+    // writes its server before the upgrade steps run.
+    const config = JSON.parse(readFileSync(path, "utf8")) as {
+      mcpServers: Record<string, unknown>
+    }
+    config.mcpServers.ctxpipe = { url: "https://app.ctxpipe.ai/mcp" }
+    writeFileSync(path, JSON.stringify(config))
+
+    for (const op of ops) applyOperation(op)
+
+    expect(JSON.parse(readFileSync(path, "utf8"))).toEqual({
+      mcpServers: { ctxpipe: { url: "https://app.ctxpipe.ai/mcp" } },
+    })
+  })
+})
+
+describe("memory doctor with a home folder that does not exist", () => {
+  it("does not crash", () => {
+    const old = setUp("no-home", layoutOf("0.5.1-repo"))
+
+    const checks = doctorChecks(old.cwd, join(old.root, "missing-home"))
+
+    expect(checks.find((check) => check.name === "setup")?.status).toBe("warn")
   })
 })
 
