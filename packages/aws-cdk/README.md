@@ -72,6 +72,8 @@ The construct has the public read-only properties `vpc`, `loadBalancer` and `clu
 
 ### Upgrading from 3.x
 
+To upgrade from 3.2.0, follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
+
 `customDomain.hostedZoneId` is gone. Change one line of your app:
 
 ```ts
@@ -202,7 +204,19 @@ Configure all tiers under `models` (same shape for openai-like and bedrock). Omi
 
 ### Migrating from older `@ctxpipe/aws-cdk` versions
 
-Breaking changes in the current major release:
+Breaking changes of 4.0.0:
+
+| Removed | Replacement |
+| ------- | ----------- |
+| `customDomain.hostedZoneId` | `customDomain.hostedZone` (see [Upgrading from 3.x](#upgrading-from-3x)) |
+| `smtpSecret`, output `SmtpSecretArn` | None: the backend sends mail through the SES API with its task role |
+| The Neptune cluster | None: ClickHouse holds all knowledge content |
+| `orgSlug` (deprecated, no effect) | None: remove it |
+| An optional `decisionModel` with a `bedrock` `modelProvider`, or with an `openai-like` one whose `baseUrl` is not on `openrouter.ai` | A required `decisionModel`: else `cdk synth` fails (see [Decision model](#decision-model-knowledge-plane)) |
+
+To upgrade from 3.2.0, follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
+
+An earlier major release removed `modelProvider.defaultModel`:
 
 | Removed | Replacement |
 | ------- | ----------- |
@@ -227,7 +241,9 @@ modelProvider: {
     fast: "gpt-4.1-mini",
     embedding: "text-embedding-3-large",
   },
-}
+},
+// From 4.0.0, required with a baseUrl that is not on openrouter.ai
+decisionModel: { provider: "openrouter", apiKey: decisionSecret },
 ```
 
 ### Bedrock console checklist
@@ -256,11 +272,11 @@ modelProvider: {
 - `network`, `email`, `loadBalancer`: see [An existing setup](#an-existing-setup-vpc-certificate-external-dns).
 - `size`: deployment capacity profile (`small`, `medium`, `large`). Defaults to `small` when omitted.
 - `otel`: optional OTLP export to your collector. Omit it and the tasks get no `OTEL_*` environment. The construct does not deploy a collector or ClickStack.
-- `sandboxHost`: optional `instanceType` and `dockerVolumeSizeGiB` for the chat sandbox host, and `agentVaultNetworkAllowlist` for a private git server. The host is always created; see [Chat sandbox host](#chat-sandbox-host).
+- `sandboxHost`: optional `instanceType` and `dockerVolumeSizeGiB` for the chat sandbox host, `agentVaultNetworkAllowlist` for a private git server, and `enabled`. The host is on by default. `enabled: false` creates no host and turns chat off; see [Chat sandbox host](#chat-sandbox-host).
 
 ## Chat sandbox host
 
-Workspace chat runs each conversation's agent in its own Docker container. `CtxPipe` always creates one EC2 host for those containers. There is no opt-out: sandboxing keeps the agent's commands away from the backend and your data stores.
+Workspace chat runs each conversation's agent in its own Docker container. `CtxPipe` creates one EC2 host for those containers by default. The sandbox keeps the agent's commands away from the backend and your data stores. To create no host, set `sandboxHost: { enabled: false }`. Without the host, Workspace chat is off and answers "sandbox unavailable" (503).
 
 | `size` | Instance | vCPU / RAM | Docker volume (gp3) | ~Cost/month (us-east-1) | Running sandboxes (est.) |
 | --- | --- | --- | --- | --- | --- |
@@ -286,13 +302,13 @@ What the construct sets up:
 - A single-instance Auto Scaling group in the private subnets (Amazon Linux 2023 on Graviton). EC2 health checks replace a failed host; `cdk deploy` waits until the host reports ready. New AMIs apply when the host is replaced, not on every deploy.
 - A gp3 volume for `/var/lib/docker`. The volume belongs to the instance: a replaced host starts empty. Conversations keep their work in their git branch, so they continue on the new host.
 - The Docker API on port 2376 with mutual TLS at `sandbox-host.ctxpipe.local` (Cloud Map, registered by the host). The host creates the certificates on first boot and stores them in Secrets Manager; a replacement host reuses them. The CA key is not kept.
-- Security groups: backend and worker reach the Docker API; only the backend reaches the sandboxes' agent ports, and only the backend accepts calls from sandboxes (model proxy on 3000 and per-run tool bridges). Sandboxes also reach Git hosts and the internet through NAT, but not Postgres, ClickHouse, EFS, codesearch, the UI, or the worker.
+- Security groups: backend and worker reach the Docker API; only the backend reaches the sandboxes' agent ports, and only the backend accepts calls from sandboxes (model proxy on 3000 and per-run tool bridges). Sandboxes reach Git hosts, the internet, and the backend only through the Agent Vault proxy on the host (port 14322), and not Postgres, ClickHouse, EFS, codesearch, the UI, or the worker. Agent Vault reaches the internet through NAT.
 - Each agent port needs a per-conversation password. Agent ports are reachable inside the VPC, so the host also blocks sandboxes from each other, from the host itself, and from instance metadata.
 - All sandbox containers run under one systemd slice capped at 85% of memory, and container logs rotate at 3 × 10 MB.
 - The Workspace chat image is `ghcr.io/ctxpipe-ai/chat-sandbox`, published for arm64 and amd64 with the same release tag as the service images. The backend pulls it through the host's Docker daemon on the first chat after a release, so a new chat image never replaces the host.
 - Agent Vault runs on the host at a fixed version and digest (`infisical/agent-vault`). The pin is in the host's boot script, so a release with a new Agent Vault pin replaces the host, and the new host starts an empty Agent Vault. The backend registers again on first use.
 - CloudWatch alarms: Docker volume over 80% full, and memory over 85% for 15 minutes. They have no actions; subscribe them with `ctxPipe.sandboxHostAlarms`.
-- Backend and worker get `SANDBOX_PROVIDER=docker`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY=1`, and `DOCKER_CERT_PATH`. A short init container in each task writes the client certificates there as files; the app containers run their image's own command. Sandboxes call the backend back on its task IP, so they reach the replica that runs their turn.
+- Backend and worker get `SANDBOX_PROVIDER=docker`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY=1`, and `DOCKER_CERT_PATH`. A short init container in each task writes the client certificates there as files; the app containers run their image's own command. They also get `AGENT_VAULT_ADDR`, the `AGENT_VAULT_OWNER_PASSWORD` secret, and `SANDBOX_CALLBACK_DNS_SUFFIX`. Sandboxes call the backend back at the VPC DNS name of its task (`ip-….compute.internal`), because Agent Vault rules take host names. Thus they reach the replica that runs their turn.
 
 ### Private git servers
 
@@ -430,7 +446,7 @@ This keeps the package and service images aligned by default with no extra confi
 
 ## Upgrading an existing stack
 
-Bump the construct, then redeploy. Do not retag ECS services to `:latest` by hand — the package pin is what keeps images, Fargate sizes, and migrations on the same release.
+Bump the construct, then redeploy. Do not retag ECS services to `:latest` by hand — the package pin is what keeps images, Fargate sizes, and migrations on the same release. For a new major version, see the [AWS CDK flow](https://docs.ctxpipe.ai/docs/self-hosting/upgrades#aws-cdk-flow). From 3.2.0, follow [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
 ```bash
 pnpm update @ctxpipe/aws-cdk
@@ -491,7 +507,7 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 
 - `AUTH_BASE_URL` (derived from `customDomain.domainName`; the UI task instead calls the backend on `http://backend.ctxpipe.local:3000` and gets the app URL in `AUTH_ALLOWED_ORIGINS`)
 - Model provider settings from `modelProvider`:
-  - **openai-like**: `MODEL_PROVIDER_URL`, `MODEL_PROVIDER_API_KEY`, and tier names (`MODEL_FAST_NAME`, etc.)
+  - **openai-like**: `MODEL_PROVIDER_URL`, `MODEL_PROVIDER_API_KEY`, tier names (`MODEL_FAST_NAME`, etc.), and `MODEL_PROVIDER_ALLOWLIST` from `providerAllowlist`
   - **bedrock**: `MODEL_PROVIDER=bedrock`, tier names, and `MODEL_BEDROCK_AWS_REGION` — no `MODEL_PROVIDER_URL` or `MODEL_PROVIDER_API_KEY`
 
 
@@ -502,7 +518,11 @@ cluster.engineVersion = "16.15"; // the EngineVersion that `aws rds describe-db-
 - `DATABASE_URL` (Secrets Manager + Aurora endpoint; runtime value is `ctxpipe_app`, migrate keeps the Aurora master)
 - `UI_PROXY_URL` and `CODESEARCH_URL` (internal service DNS)
 - `EMAIL_TRANSPORT=ses` and `EMAIL_FROM_ADDRESS` (the SES API with the task role of the backend)
+- `CLICKHOUSE_URL` for the backend (`ctxpipe_reader`), the worker (`ctxpipe_writer`), and migrate (admin), and `CLICKHOUSE_READER_PASSWORD` and `CLICKHOUSE_WRITER_PASSWORD` for migrate
 - `SANDBOX_PROVIDER`, `SANDBOX_CHAT_IMAGE`, `DOCKER_HOST`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` (sandbox host; certificate files written by an init container)
+- `AGENT_VAULT_ADDR`, `AGENT_VAULT_OWNER_PASSWORD`, and `SANDBOX_CALLBACK_DNS_SUFFIX` (sandbox host)
+- `OPENWORKFLOW_CONCURRENCY`, `CODESEARCH_INDEXER_CONCURRENCY`, and `CODESEARCH_INDEX_PIPELINE_CONCURRENCY` (from `size`)
+- `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, and `DECISION_MODEL_API_KEY` (from `decisionModel`)
 
 ### Optional second deploy (connector onboarding)
 

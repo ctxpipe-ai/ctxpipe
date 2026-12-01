@@ -28,6 +28,7 @@ import {
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
+import { relaxDotnetSdkPin } from "./dotnetSdkPin.js"
 import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
@@ -419,12 +420,18 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
+    const restoreSdkPin =
+      input.indexerId === "dotnet"
+        ? await relaxDotnetSdkPin(input.checkoutPath)
+        : undefined
     try {
       await runIndexerProcess({ ...input, argv })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
       throw error
+    } finally {
+      await restoreSdkPin?.()
     }
     return {}
   }

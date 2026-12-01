@@ -95,10 +95,15 @@ the Slack, Linear, Notion, and PagerDuty connector secrets. Other values in `.en
 reach the services. Add them to the `environment` of `backend` and `worker` in
 a `docker-compose.override.yml`. This applies to:
 
-- email: `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS`. Without them, ctxpipe
-  sends no verification, password reset, or invitation email;
-- social sign-in: `GITHUB_CLIENT_ID`, `GOOGLE_*`, and `MICROSOFT_*`;
-- Atlassian OAuth: `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`.
+- email: `SMTP_CONNECTION_URL`, `EMAIL_FROM_ADDRESS`, and `EMAIL_TRANSPORT`.
+  Without them, ctxpipe sends no verification, password reset, or invitation
+  email;
+- social sign-in: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEB_URL`,
+  `GITHUB_REDIRECT_URI`, `GOOGLE_*`, and `MICROSOFT_*`;
+- Atlassian OAuth: `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`;
+- the image model of the knowledge plane: `MODEL_VISION_NAME`;
+- `AUTH_ISSUER`, `AUTH_TOKEN_AUDIENCE_CODESEARCH` (also on `codesearch`),
+  `GITHUB_APP_SLUG`, and `NODE_OPTIONS`.
 
 ```yaml
 services:
@@ -155,6 +160,8 @@ The GitHub App therefore needs no variable.
 | Secrets | `.env`, or your secret store | Yes |
 
 To back up Postgres, run `docker compose exec postgres pg_dump -U ctxpipe ctxpipe > backup.sql`.
+To back up ClickHouse, see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ### Database passwords
 
@@ -217,13 +224,18 @@ To read a plain git repository on a private git server, see
 
 ## Check the deployment
 
-- `docker compose --profile deploy ps` shows healthy services and a healthy
-  `dind`.
+- `docker compose --profile deploy ps` shows healthy `postgres`,
+  `clickhouse`, and `dind` services. The other services have no health check:
+  they show as running.
+- `docker compose logs migrate` ends with `[migrate] done`, and has no
+  `knowledge_plane.backfill_failed` error.
 - `curl https://<public-origin>/.status` returns `ok`.
 - You can sign in through the public origin.
 - A linked repository reaches **Indexed**.
 - Workspace chat answers, and `docker compose exec dind docker ps` shows its
   sandbox.
+- After the first projection of the Workspace, `search_knowledge` returns
+  results (see [Knowledge plane](/docs/self-hosting/knowledge-plane)).
 - An MCP client reaches `{AUTH_BASE_URL}/mcp`.
 
 See [Operations](/docs/self-hosting/operations#chat-sandboxes-docker-compose)

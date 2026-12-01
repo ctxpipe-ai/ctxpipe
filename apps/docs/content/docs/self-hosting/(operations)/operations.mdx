@@ -12,10 +12,11 @@ keep a running instance healthy and to diagnose component-level failures.
 |---|---|---|
 | Backend status | `GET /.status` | JSON response with `status: "ok"` and `timestamp` |
 | Postgres in Compose | Docker health check uses `pg_isready` | Service is healthy before migrations and app services start |
+| ClickHouse in Compose | Docker health check calls `/ping` on port 8123 | `docker compose --profile deploy ps clickhouse` shows `healthy` |
 | UI through backend | Open `AUTH_BASE_URL` | App loads from the backend origin |
 | MCP route | `npx ctxpipe doctor mcp --url "$AUTH_BASE_URL/mcp"` then an OAuth-capable MCP client | Doctor reports `ready-for-oauth` (or `ready-for-api-key` when `CTXPIPE_API_KEY` is set); client OAuth then succeeds |
 | Codesearch | Add or reindex a repository | Repository reaches indexed state; backend can call `CODESEARCH_URL` |
-| Knowledge store | Open the graph page, or call `search_knowledge` through MCP | The graph loads, and the search returns results. The backend logs no ClickHouse connection errors. |
+| Knowledge store | Open the graph page, or call `search_knowledge` through MCP | The graph loads, and the search returns results, not `workspace_not_ready`. The worker logs no `knowledge_plane.model_settings` error. |
 
 <Callout title="Codesearch health">
   The reference codesearch service does not expose a separate public health
@@ -35,9 +36,18 @@ bun run apps/backend/src/db/migrate.ts
 
 The AWS CDK migrate task and the hosted deploy run the same script,
 `migrate.ts`. It does these steps in this order. It makes the `ctxpipe_app`
-role ready. It applies the Drizzle and OpenWorkflow migrations. It runs every
-data backfill. Then it grants `ctxpipe_app` access to the tables, and makes the
-`ctxpipe_console` role ready.
+role ready. It applies the Drizzle and OpenWorkflow migrations. It applies the
+ClickHouse migrations, which make the knowledge tables and the users
+`ctxpipe_reader` and `ctxpipe_writer`. It runs every data backfill. It grants
+`ctxpipe_app` access to the tables, and makes the `ctxpipe_console` role
+ready. Then it queues the projection of each Workspace that the knowledge
+plane does not serve at its newest commit (the event
+`knowledge_plane.backfill`, see
+[Knowledge plane](/docs/self-hosting/knowledge-plane#the-first-projection)).
+
+When `CLICKHOUSE_URL` is not set, migrate logs
+`[migrate] CLICKHOUSE_URL is not set: no ClickHouse migrations` and skips the
+ClickHouse step. Docker Compose and AWS CDK set it.
 
 `ctxpipe_console` is the role of an operator console (LOGIN, no password; on
 RDS it gets `rds_iam` for IAM database authentication). It owns the schema
@@ -86,8 +96,9 @@ endpoint, logs go to stdout.
 
 | Component | Useful signals |
 |---|---|
-| `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks |
-| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures |
+| `backend` | auth failures, REST errors, MCP requests, knowledge store read failures, connector callbacks, `secret-scrubber.start-failed`, `secret-scrubber.stopped` |
+| `worker` | ingestion jobs, Confluence, Linear, PagerDuty, Buildkite, and Plain sync, Forge provisioning, background workflow failures, `knowledge_plane.model_settings`, `knowledge-projection.step.project-knowledge-plane.attempt_failed`, `secret-scrubber.stopped` |
+| `migrate` | `[migrate] done`, `knowledge_plane.backfill`, `knowledge_plane.backfill_failed` |
 | `codesearch` | clone failures, indexing failures, Zoekt errors |
 | `postgres` | connection limits, slow queries, disk pressure |
 | `clickhouse` | disk use of the hot volume, the count of pending mutations in `system.mutations`, query errors |
@@ -108,7 +119,7 @@ changes.
 | Data | Backup guidance |
 |---|---|
 | Postgres | Required. Use managed database backups or `pg_dump`/physical backups. Test restore regularly. |
-| ClickHouse | Optional. Back up `clickhouse_data` for fast recovery. Without a backup, a full rebuild makes the content again from the Workspace repositories (see [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store)). |
+| ClickHouse | Optional. A backup makes the recovery faster and cheaper. Without a backup, a full rebuild makes the content again from the Workspace repositories. See [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups). |
 | `repo_cache` | Optional but recommended for large/private repositories. Rebuildable by recloning. |
 | `zoekt_index_deploy` | Optional but recommended for large deployments. Rebuildable by reindexing. |
 | Secrets | Export from your secret manager or platform. Keep historical values needed for rollback. |
@@ -250,21 +261,51 @@ clones the repository again while a new base builds.
 ### Chat or MCP returns weak context
 
 - Confirm repositories are indexed.
-- Confirm graph extraction has completed for the repository.
+- Confirm that the knowledge plane serves the Workspace: `search_knowledge`
+  gives no `workspace_not_ready` error.
 - Check model provider credentials and rate limits.
 - Check backend and worker logs around code ingestion and the index runs of
   the knowledge store.
 
-### Knowledge graph fails to load
+### Knowledge tools give workspace_not_ready
 
-- If the graph page shows that the graph is building, wait until the first
-  index run of the Workspace is complete. Until then, `search_knowledge` and
-  `get_related` return a `workspace_not_ready` error for that Workspace.
-- Make sure that `CLICKHOUSE_URL` is set on the backend and the worker, and
-  that each user in it can connect to ClickHouse.
-- Examine the worker logs for failed index runs of the knowledge store.
-- To make the content again, do the steps in
-  [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store).
+Until the knowledge plane serves a Workspace, `search_knowledge` and
+`get_related` give `workspace_not_ready`, and the graph page shows that the
+graph is building. Read the message of the error:
+
+- **"The knowledge of the Workspace is still building."** The first
+  projection did not end. It takes minutes, or longer on Bedrock with the
+  default quotas (see
+  [The first projection](/docs/self-hosting/knowledge-plane#the-first-projection)).
+  A Workspace with no commit gets its first projection after its first
+  hydrate. If nothing changes, read the migrate log for
+  `knowledge_plane.backfill`: it lists the queued Workspaces.
+- **"The knowledge of this install cannot build"**. The model settings
+  cannot serve the knowledge plane. Read the field `problem` of
+  `knowledge_plane.model_settings` in the worker log, and correct the
+  settings (see
+  [The start check of the model settings](/docs/self-hosting/knowledge-plane#the-start-check-of-the-model-settings)).
+  Then restart the worker. A new commit of a Workspace, its next hydrate, or
+  the deploy of a new version queues its projection again. On Docker
+  Compose, `docker compose --profile deploy run --rm migrate` queues the
+  projection of each Workspace at once.
+- **"The knowledge projection of the default branch failed"**. Read
+  `knowledge-projection.step.project-knowledge-plane.attempt_failed` in the
+  worker log. Usual causes:
+  - The model provider refuses the call: a wrong key, a model that the
+    account cannot call (on Bedrock, enable it in the console), or a model
+    with no endpoint in `MODEL_PROVIDER_ALLOWLIST`.
+  - ClickHouse does not answer, or a user cannot sign in. Make sure that
+    `CLICKHOUSE_URL` is set on the backend and the worker, and run migrate
+    again: it sets the passwords of `ctxpipe_reader` and `ctxpipe_writer`.
+  - The secret scrubber cannot run (`secret-scrubber.stopped`). See
+    [Secret scrub](/docs/self-hosting/secret-scrub).
+
+  The projection runs again at its retry, after a new commit, after the
+  next hydrate, and at the next deploy.
+
+To make the content again, see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ### An index run of the knowledge store takes longer than usual
 
@@ -274,8 +315,9 @@ again, so it takes longer. Chat and MCP continue to answer from the index. See
 [Changes and full rebuilds](/docs/workspaces/indexing#changes-and-full-rebuilds).
 The worker log of each run has `knowledgeProjection.mode` (`delta` or
 `full`) and `knowledgeProjection.fullReason`. The span of the run has the same
-reason in `ctxpipe.knowledge.full_reason`: `first_run`, `missing_commit`,
-`projection_version`, `sources_config`, or `attempts`. The linked section
+reason in `ctxpipe.knowledge.full_reason`: `first_run`, `projection_version`,
+`branch`, `missing_commit`, `sources_config`, `empty_tree` (the rows of the
+head are lost), or `rebuild` (an operator asked for it). The linked section
 gives the cause of each.
 
 ### Confluence setup stalls

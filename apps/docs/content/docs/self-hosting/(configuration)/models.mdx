@@ -14,9 +14,47 @@ When you self-host ctxpipe, you set the LLM and embedding models with environmen
 | `azure`        | `api-key` header only      | **required**                   | Set your Azure OpenAI OpenAI-compatible base URL; override model name env vars for deployment IDs. |
 | `bedrock`      | IAM SigV4 (ECS task role)  | not required                   | Native Bedrock Runtime via AWS SDK. Set `MODEL_BEDROCK_AWS_REGION` or rely on `AWS_REGION` / `AWS_DEFAULT_REGION`. No `MODEL_PROVIDER_API_KEY` on AWS CDK deployments. |
 
-If you do not set **`MODEL_PROVIDER`**, it defaults to **`openai-like`**. To keep the **previous** behavior (OpenRouter URL heuristics that added extras whenever the host was OpenRouter), set **`MODEL_PROVIDER=openrouter`**.
+If you do not set **`MODEL_PROVIDER`**, it defaults to **`openai-like`**. A call goes to OpenRouter, with its zero data retention (ZDR) routing, when `MODEL_PROVIDER` is `openrouter` or when the host of `MODEL_PROVIDER_URL` is `openrouter.ai`. Only `openrouter` also adds the fallback models, the prompt cache, and the reasoning flags.
 
 For Vertex and other gateways that expect Bearer and a base URL, use **`openai-like`**. If you route through OpenRouter, use **`openrouter`**.
+
+## Recommended setups
+
+| Deployment path | Chat, embeddings, and images | Decision model of the knowledge plane |
+| --- | --- | --- |
+| AWS CDK | Bedrock, with the task role of the services (`modelProvider.kind: "bedrock"`). The stack keeps no model key. | Jev on OpenRouter, with an OpenRouter key in `decisionModel` |
+| Docker Compose | OpenRouter (`MODEL_PROVIDER=openrouter` and `MODEL_PROVIDER_API_KEY`) | Jev on OpenRouter, with the same key. No extra setting. |
+
+On AWS CDK:
+
+```ts
+new CtxPipe(stack, "CtxPipe", {
+  customDomain: { domainName: "app.example.com", hostedZone },
+  modelProvider: { kind: "bedrock" }, // the defaults: models that a new account can call
+  decisionModel: {
+    provider: "openrouter", // Jev, the default model of this provider
+    apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
+  },
+});
+```
+
+On Docker Compose, add these values to `.env` (see
+[Docker](/docs/self-hosting/deployment/docker#start-the-stack) for the other
+required values):
+
+```bash
+MODEL_PROVIDER=openrouter
+MODEL_PROVIDER_API_KEY=sk-or-v1-...
+```
+
+Another provider works too. Then set a decision model of its own (see
+[Decision model](#decision-model)). See
+[Knowledge plane](/docs/self-hosting/knowledge-plane) for what each model
+gets.
+
+## Bedrock
+
+On Bedrock, the defaults are models that a new AWS account can call. A new account gets the GPT-6 models only after AWS enables them for the account. Each chat tier must be an OpenAI model that the Chat Completions API of Bedrock serves.
 
 <Callout type="info" title="AWS CDK Bedrock deployments">
   When you deploy with [`@ctxpipe/aws-cdk`](/docs/self-hosting/deployment/aws) and `modelProvider.kind: "bedrock"`, the construct does **not** store a static `MODEL_PROVIDER_API_KEY`. Backend and worker tasks receive IAM permissions (`bedrock:InvokeModel`, `bedrock:InvokeModelWithResponseStream`) and call Bedrock Runtime through the AWS SDK. They use the ECS task role (SigV4). Enable your chosen model IDs in the Bedrock console for the stack region before you use them. If the account is in an AWS Organization, also confirm that **service control policies (SCPs)** allow those same foundation-model ARNs. An SCP explicit deny overrides the task role. It shows as `AccessDeniedException` … `explicit deny in a service control policy`.
@@ -27,7 +65,7 @@ For Vertex and other gateways that expect Bearer and a base URL, use **`openai-l
 </Callout>
 
 <Callout type="warn" title="Bedrock embeddings (Cohere only)">
-  When `MODEL_PROVIDER=bedrock`, embeddings use the native Bedrock Runtime API. Only **Cohere** embed models work. Other Bedrock embedding models do not work yet. On AWS CDK, when you do not set `models.embedding`, the default is Cohere Embed v4 through the inference profile of the geography in a US or EU Region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
+  When `MODEL_PROVIDER=bedrock`, the embeddings of the model proxy (`MODEL_EMBEDDING_NAME`, `/v1/embeddings`) use the native Bedrock Runtime API. Only **Cohere** embed models work there. The knowledge plane has its own embedding model (see [The knowledge store](#the-knowledge-store)). On AWS CDK, when you do not set `models.embedding`, the default is Cohere Embed v4 through the inference profile of the geography in a US or EU Region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`. You can also use an inference-profile ID, for example `global.cohere.embed-v4:0`. If an SCP denies a profile ID, the error often names the base `…/foundation-model/cohere.embed-v4:0` ARN.
 </Callout>
 
 ## The knowledge store
@@ -48,7 +86,7 @@ You cannot change the embedding model of the knowledge store:
 provider indexes each Workspace again. `MODEL_VISION_NAME` sets another image
 model of your model provider. It must take image input and a JSON schema.
 
-On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves. A new AWS account can call Nova 2 Lite, but not GPT-6.1 Terra. Nova 2 Lite is not an OpenAI model, so ctxpipe calls it through the Converse API of Bedrock.
+On Bedrock, a geographic inference profile (`us.`, `eu.`, `apac.` or `us-gov.`) can process an image in another Region of the same geography. ctxpipe never uses a global profile by default. In a Region outside these geographies, the default is the model id of the Region (`openai.gpt-6.1-terra`). To keep each image in your Region, set `MODEL_VISION_NAME` to a model that your Region serves. A new AWS account can call Nova 2 Lite. It gets the GPT-6 models, for example GPT-6.1 Terra, only after AWS enables them for the account. Nova 2 Lite is not an OpenAI model, so ctxpipe calls it through the Converse API of Bedrock.
 
 On Bedrock in the US and the EU, the knowledge store embeds with Cohere
 Embed v4, with up to 96 texts in each call. It uses the inference profile of
@@ -97,15 +135,12 @@ in the knowledge store, and it logs the error
 knowledge search, related-item lookups, and the graph do not work. The
 knowledge tools give `workspace_not_ready` with the cause.
 
-## Quick Start (OpenRouter)
+## Secret scrub
 
-The default setup uses OpenRouter. Set your API key and start the stack:
-
-```bash
-MODEL_PROVIDER_API_KEY=sk-or-v1-... docker compose --profile deploy up -d
-```
-
-LLM and embeddings both use OpenRouter by default. You do not need extra configuration.
+Before each model call, ctxpipe replaces each secret in the text with a
+placeholder, for example `[REDACTED:betterleaks.github-pat]`. When the
+scrubber cannot run, the call fails. It has no setting. See
+[Secret scrub](/docs/self-hosting/secret-scrub).
 
 ## Environment Variables
 
@@ -115,12 +150,12 @@ LLM and embeddings both use OpenRouter by default. You do not need extra configu
 | `MODEL_PROVIDER_API_KEY`           | Yes\*     | -                                 | API key for OpenAI-compatible providers. Not used for native Bedrock (`MODEL_PROVIDER=bedrock`). |
 | `MODEL_PROVIDER_URL`               | No\*\*    | OpenRouter base when not `azure` | Base URL for OpenAI-compatible LLM/embeddings HTTP. **Required** for `azure`. Not required for native Bedrock. |
 | `MODEL_BEDROCK_AWS_REGION`         | No        | `AWS_REGION` / stack region     | AWS region for Bedrock Runtime when `MODEL_PROVIDER=bedrock`. |
-| `MODEL_PROVIDER_ALLOWLIST`         | No        | -                                 | OpenRouter provider slugs, separated by commas (for example `openai,anthropic,azure`). When set, each OpenRouter call goes only to these providers. When unset, OpenRouter can use any provider. It needs `MODEL_PROVIDER=openrouter` or a `MODEL_PROVIDER_URL` on `openrouter.ai`. A value that is not a slug list, or other model settings, stop the backend at start. |
+| `MODEL_PROVIDER_ALLOWLIST`         | No        | -                                 | OpenRouter provider slugs, separated by commas (for example `openai,anthropic,azure,amazon-bedrock,google-vertex,google-ai-studio,typesafe`). When set, each OpenRouter call goes only to these providers. When unset, OpenRouter can use any provider. The list must include a provider of each model that you use. When the decision model is Jev, it must include `typesafe`: else Jev has no endpoint, and the worker logs `knowledge_plane.model_settings` (`allowlist-without-jev`). It needs `MODEL_PROVIDER=openrouter` or a `MODEL_PROVIDER_URL` on `openrouter.ai`. A value that is not a slug list, or other model settings, stop the backend at start. On AWS CDK, `modelProvider.providerAllowlist` sets it (only for `openai-like` on `openrouter.ai`), and `cdk synth` fails for a list with no `typesafe` while Jev decides. |
 | `MODEL_FAST_NAME`                  | No        | `openai/gpt-6-luna?reasoning.effort=high`    | LLM model for the fast tier (OpenRouter slash ids).                                |
 | `MODEL_MEDIUM_NAME`                | No        | `openai/gpt-6-luna?reasoning.effort=xhigh`   | LLM model for the medium tier.                                                     |
 | `MODEL_HIGH_NAME`                  | No        | `openai/gpt-6-luna?reasoning.effort=xhigh`   | LLM model for the high tier.                                                       |
 | `MODEL_EMBEDDING_NAME`             | No        | `openai/text-embedding-3-large`            | Embedding model ID.                                                                |
-| `MODEL_VISION_NAME`                | No        | `openai/gpt-6.1-terra`                     | The one OpenRouter model that reads the images of the knowledge plane. It must take image input and have a ZDR endpoint on OpenRouter. A value of only spaces stops the backend at start. |
+| `MODEL_VISION_NAME`                | No        | See [The knowledge store](#the-knowledge-store) | The image model of the knowledge plane, on your model provider. It must take image input and a JSON schema. On OpenRouter, it must have a ZDR endpoint. A value of only spaces stops the backend at start. Docker Compose does not pass it: see [Settings that need an override file](/docs/self-hosting/deployment/docker#settings-that-need-an-override-file). |
 
 \*Required for each provider except `bedrock`. The backend refuses model calls without it. For a provider that needs no key, such as Ollama, set any value that is not empty.
 
@@ -149,7 +184,7 @@ ctxpipe supports three decision providers:
 
 \*When you do not set `DECISION_MODEL_API_KEY`, the decision model is Jev on OpenRouter, with `MODEL_PROVIDER_URL` and `MODEL_PROVIDER_API_KEY`. This works only when `MODEL_PROVIDER` is `openrouter`, or `openai-like` on `openrouter.ai`.
 
-Bedrock has no decision model. With `MODEL_PROVIDER=bedrock`, set a decision provider and its key. Your embedding and image calls stay on Bedrock (see [The knowledge store](#the-knowledge-store)).
+Bedrock has no decision model. With `MODEL_PROVIDER=bedrock`, set a decision provider and its key. Your embedding and image calls stay on Bedrock (see [The knowledge store](#the-knowledge-store)). On AWS CDK, a `bedrock` install, or an `openai-like` one whose `baseUrl` is not on `openrouter.ai`, must set `decisionModel`: else `cdk synth` fails.
 
 ```bash
 MODEL_PROVIDER=bedrock
