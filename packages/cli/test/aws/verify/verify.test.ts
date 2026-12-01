@@ -596,6 +596,7 @@ describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
   // DnsRecords. These tests give the stack the output of a stack with
   // external DNS, at the origin `https://<domain>`. The DNS lookup is real:
   // `localhost` resolves on each host, and `.invalid` never does (RFC 6761).
+  // CTX-1857 records these answers from a live stack with external DNS.
   const dkim = (domain: string) =>
     ["a1", "b2", "c3"].map((token) => ({
       name: `${token}._domainkey.${domain}`,
@@ -675,6 +676,7 @@ describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
   it("makes the target checks a person step when the origin sends to the login of another host", async () => {
     // Hand-written: a proxy in front of the origin (Cloudflare Access) sends
     // a host that has not signed in to its login.
+    // CTX-1857 records this answer.
     const login =
       "https://team.cloudflareaccess.com/cdn-cgi/access/login/ctxpipe.example.com"
     server.use(

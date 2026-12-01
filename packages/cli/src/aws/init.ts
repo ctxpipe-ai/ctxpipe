@@ -14,10 +14,10 @@ import {
   appConfigFile,
   type AwsAppConfig,
   certificateArnPattern,
-  checkVpcId,
   isIpv4Cidr,
   profileName,
   sizes,
+  vpcIdPattern,
   writeAppConfig,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
@@ -94,7 +94,8 @@ export async function initApp(
     throw new UsageError(
       "--stack-name must start with a letter and hold only letters, digits and hyphens",
     )
-  checkVpcId(flags.vpcId)
+  if (flags.vpcId !== undefined && !vpcIdPattern.test(flags.vpcId))
+    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
   const privateSubnetIds = listOf(flags.privateSubnetIds)
   if (
     privateSubnetIds &&

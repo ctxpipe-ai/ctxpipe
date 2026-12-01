@@ -7,9 +7,9 @@ import { loadSharedConfigFiles } from "@smithy/shared-ini-file-loader"
 
 import {
   type AwsAppConfig,
-  checkVpcId,
   profileName,
   readAppConfig,
+  vpcIdPattern,
 } from "../app-config.js"
 import { UsageError } from "../result.js"
 
@@ -66,7 +66,8 @@ export async function resolveSettings(
   const app = findApp(flags.dir)
   const config = app?.config
   const vpcId = flags.vpcId ?? config?.network?.vpcId
-  checkVpcId(vpcId)
+  if (vpcId !== undefined && !vpcIdPattern.test(vpcId))
+    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
   const profile = flags.profile ?? config?.profile ?? process.env.AWS_PROFILE
   const settings: DoctorSettings = {
     domain: normalizeName(flags.domain ?? config?.domain),
