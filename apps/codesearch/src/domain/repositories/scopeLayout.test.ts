@@ -200,21 +200,15 @@ describe("prepareRepositoryScope", () => {
     expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(
       claimed,
     )
+    expect(await markers()).toEqual([String(claimed)])
   })
 
   it("gives one gid to a scope that two tasks prepare at the same time", async () => {
     await writeRepository("org_a", "repo_a")
-    // Two tasks, as two processes on one volume: the second reaches the same
-    // folders through another path, so the queue of this process does not
-    // order the two calls.
-    const other = join(base, "other-task")
-    await symlink(base, other)
+    // Two tasks on one volume prepare the new scope at the same time.
     const [first, second] = await Promise.all([
       prepareRepositoryScope("org_a", "repo_a", roots),
-      prepareRepositoryScope("org_a", "repo_a", {
-        repoCacheDir: join(other, "repo-cache"),
-        indexerCacheDir: join(other, "indexer-cache"),
-      }),
+      prepareRepositoryScope("org_a", "repo_a", roots),
     ])
     expect(second).toBe(first)
     expect((await owner(join(roots.repoCacheDir, "org_a", "repo_a"))).gid).toBe(

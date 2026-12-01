@@ -104,8 +104,8 @@ export async function removeIndexerJobDirs(cacheRoot: string): Promise<void> {
   for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
     await removeTree(join(cacheRoot, shared))
   }
-  for (const scope of await repositoryScopes(cacheRoot)) {
-    await removeTree(join(cacheRoot, scope, "jobs"))
+  for (const { orgId, repoId } of await repositoryScopes(cacheRoot)) {
+    await removeTree(join(cacheRoot, orgId, repoId, "jobs"))
   }
 }
 
@@ -120,8 +120,8 @@ export async function boundIndexerCache(
 ): Promise<{ bytes: number; removed: number }> {
   await mkdir(cacheRoot, { recursive: true })
   const caches: { path: string; bytes: number; usedMs: number }[] = []
-  for (const scope of await repositoryScopes(cacheRoot)) {
-    const path = join(cacheRoot, scope, "cache")
+  for (const { orgId, repoId } of await repositoryScopes(cacheRoot)) {
+    const path = join(cacheRoot, orgId, repoId, "cache")
     const usedMs = await stat(path).then(
       (stats) => stats.mtimeMs,
       () => undefined,

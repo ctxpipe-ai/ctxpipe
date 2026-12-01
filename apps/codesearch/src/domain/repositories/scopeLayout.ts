@@ -177,7 +177,11 @@ async function claimScopeGid(
 ): Promise<number> {
   const claim = join(gidDir, "scopes", orgId, repoId)
   const claimed = await readClaim(claim)
-  if (claimed !== undefined) return claimed
+  if (claimed !== undefined) {
+    // A lost marker comes back, so no new scope gets this gid.
+    await markScopeGid(gidDir, claimed)
+    return claimed
+  }
   let gid = held
   if (gid === undefined) gid = await newScopeGid(gidDir)
   else await markScopeGid(gidDir, gid)
@@ -232,25 +236,31 @@ async function newScopeGid(gidDir: string): Promise<number> {
 export async function closeRepositoryScopes(
   roots: ScopeRoots = DEFAULT_ROOTS,
 ): Promise<void> {
-  const scopes = new Set<string>()
+  const scopes = new Map<string, RepositoryScope>()
   for (const root of [roots.repoCacheDir, roots.indexerCacheDir]) {
-    for (const scope of await repositoryScopes(root)) scopes.add(scope)
+    for (const scope of await repositoryScopes(root))
+      scopes.set(join(scope.orgId, scope.repoId), scope)
   }
-  for (const scope of [...scopes].sort()) {
-    const [orgId, repoId] = scope.split("/") as [string, string]
+  for (const [, { orgId, repoId }] of [...scopes].sort(([a], [b]) =>
+    a.localeCompare(b),
+  ))
     await prepareRepositoryScope(orgId, repoId, roots)
-  }
 }
 
+type RepositoryScope = { orgId: string; repoId: string }
+
 /**
- * The scopes `<orgId>/<repoId>` that have a folder in a cache root. A name that
- * starts with `.` is not an org id: `.scope-gids` holds the gid markers.
+ * The repository scopes that have a folder `<orgId>/<repoId>` in a cache root.
+ * A name that starts with `.` is not an org id: `.scope-gids` holds the gid
+ * markers.
  */
-export async function repositoryScopes(root: string): Promise<string[]> {
-  const scopes: string[] = []
-  for (const org of await folders(root)) {
-    for (const repo of await folders(join(root, org)))
-      scopes.push(`${org}/${repo}`)
+export async function repositoryScopes(
+  root: string,
+): Promise<RepositoryScope[]> {
+  const scopes: RepositoryScope[] = []
+  for (const orgId of await folders(root)) {
+    for (const repoId of await folders(join(root, orgId)))
+      scopes.push({ orgId, repoId })
   }
   return scopes
 }
