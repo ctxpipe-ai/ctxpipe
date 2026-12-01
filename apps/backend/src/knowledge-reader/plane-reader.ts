@@ -275,6 +275,7 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
+  const claimsEnd = new AbortController()
   const [judged, relations] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
@@ -284,14 +285,17 @@ async function search(
       return null
     }),
     // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none.
+    // time left, the hits have none, and the read stops its ClickHouse
+    // queries (CTX-1909).
     beforeDeadline(deadline, () =>
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
         "out",
+        claimsEnd.signal,
       ),
     ).catch((error: unknown) => {
+      claimsEnd.abort()
       if (!isBudgetSpent(error, deadline)) throw error
       return []
     }),

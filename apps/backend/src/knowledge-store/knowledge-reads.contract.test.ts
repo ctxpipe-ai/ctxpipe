@@ -616,7 +616,7 @@ describe("search", () => {
     expect(Number(row?.peak)).toBeLessThan(512 * 1024 * 1024)
   })
 
-  it("stops each ClickHouse query of the search when its signal aborts, and each query has a time limit and a memory limit (CTX-1909)", async () => {
+  it("stops each ClickHouse query of the search when its signal aborts, and each query of a search or of its claims read has a time limit and a memory limit (CTX-1909)", async () => {
     // 60000 chunks of another org have each of 32 terms, so the lexical
     // query of the reader runs for some time.
     const slow = { orgId: "org_read_slow", workspaceId: "ws_slow" }
@@ -639,16 +639,19 @@ describe("search", () => {
       const [row] = await result.json<{ count: string }>()
       return Number(row?.count)
     }
+    const slowScope = {
+      orgId: slow.orgId,
+      heads: [
+        { workspaceId: slow.workspaceId, branch: "main", treeVersion: 1 },
+      ],
+    }
     const end = new AbortController()
-    const pending = store.search(
-      {
-        orgId: slow.orgId,
-        heads: [
-          { workspaceId: slow.workspaceId, branch: "main", treeVersion: 1 },
-        ],
-      },
-      { vector: queryVector, terms, chunksPerDocument: 2, signal: end.signal },
-    )
+    const pending = store.search(slowScope, {
+      vector: queryVector,
+      terms,
+      chunksPerDocument: 2,
+      signal: end.signal,
+    })
     pending.catch(() => {})
     await expect
       .poll(running, { interval: 5, timeout: 10_000 })
@@ -656,10 +659,19 @@ describe("search", () => {
     end.abort()
     await expect(pending).rejects.toThrow()
     await expect.poll(running, { interval: 20, timeout: 3_000 }).toBe(0)
+    // The claims read of the hits of a search (the plane reader gives it a
+    // signal).
+    await store.readFrontier(
+      slowScope,
+      [{ workspaceId: slow.workspaceId, docKey: "s-00000.md" }],
+      "out",
+      new AbortController().signal,
+    )
     await admin.command({ query: "SYSTEM FLUSH LOGS" })
     const queries = await (
       await admin.query({
         query: `SELECT exception_code AS code,
+            position(query, 'relations') > 0 AS relations,
             Settings['max_execution_time'] AS maxTime,
             Settings['max_memory_usage'] AS maxMemory
           FROM system.query_log
@@ -668,9 +680,15 @@ describe("search", () => {
         query_params: slow,
         format: "JSONEachRow",
       })
-    ).json<{ code: number; maxTime: string; maxMemory: string }>()
+    ).json<{
+      code: number
+      relations: number
+      maxTime: string
+      maxMemory: string
+    }>()
     // QUERY_WAS_CANCELLED
     expect(queries.map((query) => query.code)).toContain(394)
+    expect(queries.some((query) => query.relations)).toBe(true)
     for (const query of queries)
       expect(query).toMatchObject({ maxTime: "10", maxMemory: "2147483648" })
   })
