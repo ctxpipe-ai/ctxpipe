@@ -6,7 +6,9 @@ a pull request opened after T. Its trail is each pre-T record that the text
 links, and one more link hop from those records (as the T5 family of the
 Zulip twin). A candidate is kept when its trail holds two sources or more
 (GitHub pull requests and issues are one source), or GitHub records of two
-repositories or more. Each record of the
+repositories or more. A pull request anchor also needs a wiki page or a
+mail thread in its trail, or two repositories: a pull request and the Jira
+issue that it fixes is a fix, not a decision trail. Each record of the
 trail is a path of the context repo, with its text, so that the drafter and
 the judge panel can pick the gold (3 to 4 records) from it.
 
@@ -47,9 +49,10 @@ from flink_pull import github_nodes, is_automatic
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
 T = PLAN["cutoff"]
-# The end of the window of the post-T events: a time after the last pull
-# (2026-12-01T14:45Z), so that no pulled event is after it.
-END = "2026-12-02T00:00:00Z"
+# The end of the window of the post-T events: the end of the day of the
+# last pull (2 Dec in Melbourne). The last pull ended at 2026-12-01T14:45Z,
+# so no pulled event is after it.
+END = "2026-12-03T00:00:00Z"
 LIST = "dev@flink.apache.org"
 # A release vote or its result: each release has one, and it links no decision.
 ROUTINE = re.compile(r"\b(release candidate|\[RESULT\]\s*\[VOTE\]\s*release|\[ANNOUNCE\])", re.I)
@@ -283,7 +286,7 @@ def main():
                 "baseTime": anchor["at"],
                 "events": [anchor["url"]],
                 # The title of the event: the drafter must not copy it.
-                "titles": [anchor["title"]],
+                "titles": [EMAIL.sub("[email]", anchor["title"])],
                 "text": EMAIL.sub("[email]", anchor["text"]),
                 "evidence": evidence,
                 "gold": {"records": found, "direct": records, "kinds": sorted(kinds), "repos": sorted(repos)},
