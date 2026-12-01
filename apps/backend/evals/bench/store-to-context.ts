@@ -215,6 +215,9 @@ const refs: Record<string, string> = {}
 function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
 }
+/** The pattern of a site base that also matches its `http://` form. */
+const sitePattern = (base: string) =>
+  escapeRegExp(base).replace(/^https/, "https?")
 
 function hashId(prefix: string, text: string): string {
   return `${prefix}${createHash("sha1").update(text).digest("hex").slice(0, 10).toUpperCase()}`
@@ -234,8 +237,13 @@ const pages = list(join(store, "confluence", "pages")).map((name) =>
   readJson<ConfluencePage>(join(store, "confluence", "pages", name)),
 )
 const pageIds = new Set(pages.map((page) => page.id))
+// A display URL names its page by the title in any letter case, as
+// Confluence finds it.
 const pageByTitle = new Map(
-  pages.map((page) => [`${page.space.key}/${page.title}`, page.id]),
+  pages.map((page) => [
+    `${page.space.key}/${page.title.toLowerCase()}`,
+    page.id,
+  ]),
 )
 
 type Mail = PonyMessage & { ts: string; root: string; list: string }
@@ -299,7 +307,7 @@ function confluencePageOf(base: string, url: string): string | null {
   const display = /^\/display\/([^/?]+)\/([^?]+)/.exec(rest)
   if (!id && display?.[1] && display[2]) {
     const title = decodeURIComponent(display[2].replaceAll("+", " "))
-    id = pageByTitle.get(`${display[1]}/${title}`) ?? null
+    id = pageByTitle.get(`${display[1]}/${title.toLowerCase()}`) ?? null
   }
   return id && pageIds.has(id) ? id : null
 }
@@ -311,7 +319,7 @@ function rewrite(text: string | null | undefined): string {
   const { jira, confluence, mail } = sites
   if (jira) {
     const browse = new RegExp(
-      `${escapeRegExp(jira)}/browse/([A-Z][A-Z0-9]{0,9}-\\d+)(?:[?#][^\\s)\\]>"'|]*)?`,
+      `${sitePattern(jira)}/browse/([A-Z][A-Z0-9]{0,9}-\\d+)(?:[?#][^\\s)\\]>"'|]*)?`,
       "g",
     )
     result = result.replace(browse, (full, key: string) =>
@@ -319,15 +327,15 @@ function rewrite(text: string | null | undefined): string {
     )
   }
   if (confluence) {
-    const wiki = new RegExp(`${escapeRegExp(confluence)}/[^\\s)\\]>"'|<]+`, "g")
+    const wiki = new RegExp(`${sitePattern(confluence)}/[^\\s)\\]>"'|<]+`, "g")
     result = result.replace(wiki, (full) => {
-      const id = confluencePageOf(confluence, full)
+      const id = confluencePageOf(confluence, full.replace(/^http:/, "https:"))
       return id ? `${confluence}/pages/viewpage.action?pageId=${id}` : full
     })
   }
   if (mail) {
     const thread = new RegExp(
-      `${escapeRegExp(mail)}/thread/([a-z0-9]+)(?:\\?[^\\s)\\]>"'|]*)?`,
+      `${sitePattern(mail)}/thread/([a-z0-9]+)(?:\\?[^\\s)\\]>"'|]*)?`,
       "g",
     )
     result = result.replace(
