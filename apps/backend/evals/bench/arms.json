@@ -159,6 +159,7 @@
           "confluence_get_labels"
         ],
         "publicLogins": true,
+        "drafts": { "T5": 100 },
         "refs": {
           "file": "~/.cache/ctxpipe-bench/flink/refs.json",
           "threadUrl": "https://lists.apache.org/thread/$1"

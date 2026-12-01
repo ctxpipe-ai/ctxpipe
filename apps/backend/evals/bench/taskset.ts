@@ -89,6 +89,11 @@ const twinSchema = z.object({
     /** The dev tasks that a review moved to the holdout. */
     holdoutMoves: z.array(z.string()).default([]),
     /**
+     * The candidates of a family that the draft of this twin reads, in place
+     * of DRAFTS (Flink: T5 is its only family, and it drafts more).
+     */
+    drafts: z.record(z.string(), z.number().int().nonnegative()).default({}),
+    /**
      * The citation forms of grade.py for the sources other than GitHub: a
      * pattern of a cited record and the template of its key. The GitHub
      * forms come from the owner. gold.json holds all of them, because
@@ -1195,10 +1200,14 @@ function corpusIndex(twin: Twin, context: string) {
 
 /**
  * The candidates of the draft, in a fixed order (the hash of the id, a
- * merged fix first: it is the accepted answer): each family up to its
- * DRAFTS, and only the chat topics with three messages or more.
+ * merged fix first: it is the accepted answer): each family up to the
+ * `drafts` of the twin, else its DRAFTS, and only the chat topics with three
+ * messages or more.
  */
-function pickCandidates(candidates: readonly Candidate[]): Candidate[] {
+function pickCandidates(
+  candidates: readonly Candidate[],
+  drafts: Twin["drafts"],
+): Candidate[] {
   const rank = (candidate: Candidate) =>
     `${candidate.gold.fixMerged === false ? 1 : 0}${hash(candidate.id)}`
   const sorted = [...candidates].sort((a, b) => rank(a).localeCompare(rank(b)))
@@ -1210,7 +1219,7 @@ function pickCandidates(candidates: readonly Candidate[]): Candidate[] {
           (family !== "chat" ||
             Number(/^messages: (\d+)$/m.exec(candidate.text)?.[1] ?? 0) >= 3),
       )
-      .slice(0, DRAFTS[family]),
+      .slice(0, drafts[family] ?? DRAFTS[family]),
   )
 }
 
@@ -1267,7 +1276,7 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
   })
   let stopped = false
   await withCalls(values.capUsd, async (calls) => {
-    for (const candidate of pickCandidates(unseen)) {
+    for (const candidate of pickCandidates(unseen, twin.drafts)) {
       // The miner gives the gold context of T1, T8a and T10a, so the org
       // rule of `label` runs here first, with no model call.
       if (["T1", "T8a", "T10a"].includes(candidate.family)) {

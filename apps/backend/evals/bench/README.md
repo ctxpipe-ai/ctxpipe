@@ -129,6 +129,7 @@ Each step except `judge` takes `--twin NAME` (`zulip-v2` when not given). `judge
 - `leak`: a link or a record name that a task text must not hold.
 - `rulePages` (Zulip): the guideline pages, the dump of T10a.
 - `holdoutMoves` (Zulip v2): the dev tasks that the review of 2026-12-01 moved to the holdout.
+- `drafts` (Flink): the count of candidates of a family that the draft reads, in place of the count in `taskset.ts`. Flink drafts 100 T5 candidates (the pilot count is 40).
 - `citations` (Flink): the citation forms of `grade.py` for the sources other than GitHub. Each form is a pattern of a cited record and the template of its key. The GitHub forms come from the owner. A twin with no `citations` uses the Zulip forms of `grade.py`. `grade.py` URL-decodes each group of a form. A gold wiki page also accepts its display URL (`/display/FLINK/Title`). A gold wiki page also accepts the URL of its original page, when its page in the `store` of the twin keeps one (`ctxpipe.source`). Give that URL a form with the key of its path (for example `handbook:$1`). Then the context path and the original URL of the page are aliases of one gold record.
 - `tools` (Flink): the names of the source tools of the twin. The judge does not see them.
 - `publicLogins` (Flink): `true` keeps the real public logins and names of people (the CTO, 2026-12-01). The draft and the panel then reject only a mail address. With `false`, the task and the gold name no person.
