@@ -104,19 +104,19 @@ export function BuildkiteConnectionCard({
       }
     >
       {status?.status === "revoked" ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Buildkite does not accept the saved token. Reconnect with a new token.
         </p>
       ) : null}
       {status?.status === "installed" && !status.webhookConfigured ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Builds sync once a day until you add the webhook.
         </p>
       ) : null}
       {status?.status === "installed" && status.webhookConfigured ? (
         <Button
           variant="quiet"
-          className="self-start rounded-md"
+          edge="start"
           onPress={() => onOpenSetup({ replaceWebhook: true })}
         >
           Replace the webhook token
