@@ -454,7 +454,7 @@ def main():
     parser.add_argument("--candidate", action="append", default=[], metavar="REF", help="a generation: a candidate build (a git ref) against the kept build on the bench stack; give it once for each candidate")
     parser.add_argument("--kept", metavar="REF", help="the kept build of a generation (default: origin/main); alone, the CTX arm runs this build on the bench stack, and the other arms run too")
     parser.add_argument("--no-tool-search-arm", action="store_true", help="a generation also runs the diagnostic arm: the kept build with Claude Code tool search off")
-    parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {MAX_AGENTS} in a generation, else 1; at most {MAX_AGENTS})")
+    parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {AGENTS_PER_KEY} in a generation, else 1; at most {MAX_AGENTS}, more than {AGENTS_PER_KEY} with one key for each agent)")
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a generation: B1+ runs again on the first N tasks (default: tiers.json)")
     parser.add_argument("--no-cache", action="store_true", help="run each baseline arm again and refresh its cache record; run the smoke tier again")
     args = parser.parse_args()

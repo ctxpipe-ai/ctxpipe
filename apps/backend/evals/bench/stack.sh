@@ -257,12 +257,12 @@ base_plane() {
 # The bench users of the personal agent keys (`up`), their memberships and
 # their keys, from the hydrated database to the database $1. A plane
 # database that `up` copied before those keys existed, or before `up` made
-# them again, does not have each row. Each row that $1 does not have (by its
-# id) is added; a row that $1 has stays. The copy takes the columns of the
-# hydrated database.
+# them again, does not have the current rows. Each row is added, or replaces
+# the row of $1 with its id. The copy takes the columns of the hydrated
+# database.
 copy_agent_keys() {
   local keyed="select reference_id from apikeys where config_id = 'default' and name like 'bench-%'"
-  local table where columns
+  local table where columns excluded
   for table in users members apikeys; do
     case "$table" in
       users) where="id in ($keyed)" ;;
@@ -270,9 +270,10 @@ copy_agent_keys() {
       apikeys) where="config_id = 'default' and name like 'bench-%'" ;;
     esac
     columns="$(psql_owner -d ctxpipe -c "select string_agg(quote_ident(column_name), ',' order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = '$table'")"
+    excluded="excluded.${columns//,/,excluded.}"
     psql_owner -d ctxpipe -c "copy (select $columns from $table where $where) to stdout" |
       psql_owner -d "$1" -c "create temp table agent_rows (like $table)" -c "copy agent_rows ($columns) from stdin" \
-        -c "insert into $table ($columns) select $columns from agent_rows on conflict (id) do nothing" >/dev/null
+        -c "insert into $table ($columns) select $columns from agent_rows on conflict (id) do update set ($columns) = row($excluded)" >/dev/null
   done
 }
 
@@ -424,8 +425,11 @@ up() {
   local agent_slots
   agent_slots="$(sed -n 's/^MAX_AGENTS = \([0-9]*\)$/\1/p' "$bench/run.py")"
   [ -n "$agent_slots" ] || fail "no MAX_AGENTS in $bench/run.py"
-  if [ "$(state_get userkeys)" != "$org $(volume_id) $agent_slots" ] || ! keychain "orgbench-local-user-key-$agent_slots" "$USER" >/dev/null; then
-    local i
+  local i ready=1
+  for i in $(seq 1 "$agent_slots"); do
+    keychain "orgbench-local-user-key-$i" "$USER" >/dev/null || ready=
+  done
+  if [ "$(state_get userkeys)" != "$org $(volume_id) $agent_slots" ] || [ -z "$ready" ]; then
     for i in $(seq 1 "$agent_slots"); do
       local file="$state/user-key-$org-$i"
       rm -f "$file"
