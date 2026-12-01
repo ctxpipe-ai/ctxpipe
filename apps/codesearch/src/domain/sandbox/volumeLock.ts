@@ -10,8 +10,10 @@
  * A `flock` child process holds the lock. It ends when its stdin closes, also
  * when codesearch itself ends, and the kernel frees the lock with it.
  */
-import { spawn, type ChildProcess } from "node:child_process"
+import type { ChildProcess } from "node:child_process"
 import { createInterface } from "node:readline"
+
+import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 
 export type VolumeLock = { lock(): Promise<void>; unlock(): Promise<void> }
 
@@ -31,9 +33,15 @@ export function createVolumeLock(
   return {
     async lock() {
       if (holder) throw new Error(`the volume lock ${path} is already held`)
-      const child = spawn(
-        "flock",
-        ["--exclusive", path, "sh", "-c", "echo locked; exec cat >/dev/null"],
+      const child = spawnBrokerChild(
+        [
+          "flock",
+          "--exclusive",
+          path,
+          "sh",
+          "-c",
+          "echo locked; exec cat >/dev/null",
+        ],
         { stdio: ["pipe", "pipe", "pipe"] },
       )
       let stderr = ""

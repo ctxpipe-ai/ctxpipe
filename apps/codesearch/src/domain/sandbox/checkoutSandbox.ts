@@ -20,13 +20,12 @@
  * restart ends each process of the container, and the recovery at the next
  * lock gives each file of a job uid back to root.
  */
-import { spawn } from "node:child_process"
 import { readdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 import { flushEvlog, log } from "../../observability/logger.js"
-import { assertBrokerArgv } from "../../utils/brokerSpawn.js"
+import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
 import {
   createJobUidPool,
   type JobUidPool,
@@ -97,7 +96,6 @@ export function createCheckoutSandbox({ pool, binary }: Dependencies) {
         "the repository has no scope gid: codesearch must run as root",
       )
     refuseControlCharacters(job)
-    assertBrokerArgv(job.argv)
     const uid = await pool.take(job.kind, job.orgId)
     const result = await runJob(binary, job, uid).catch(
       (error: unknown) => error as Error,
@@ -193,7 +191,7 @@ function startWrapper(
 ): Promise<WrapperOutcome> {
   const tailBytes = job.outputTailBytes ?? 64 * 1024
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, ["run", "--", ...job.argv], {
+    const child = spawnBrokerChild([binary, "run", "--", ...job.argv], {
       cwd: job.cwd,
       // The wrapper needs no env, and it clears it for the job.
       env: {},
@@ -284,14 +282,14 @@ export function runCommand(
   args: string[],
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
   return new Promise((resolve, reject) => {
-    const child = spawn(binary, args, {
+    const child = spawnBrokerChild([binary, ...args], {
       env: {},
       stdio: ["ignore", "pipe", "pipe"],
     })
     let stdout = ""
     let stderr = ""
-    child.stdout.on("data", (data) => (stdout += data))
-    child.stderr.on("data", (data) => (stderr += data))
+    child.stdout?.on("data", (data) => (stdout += data))
+    child.stderr?.on("data", (data) => (stderr += data))
     child.on("error", reject)
     child.on("close", (code) => resolve({ code, stdout, stderr }))
   })
