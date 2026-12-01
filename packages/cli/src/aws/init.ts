@@ -48,7 +48,7 @@ export interface InitFlags {
   /** Comma-separated ids of the private subnets of `--vpc-id` that only ctxpipe uses. */
   privateSubnetIds?: string
   certificateArn?: string
-  /** Comma-separated CIDRs; the word `cloudflare` gives the published Cloudflare ranges. */
+  /** Comma-separated IPv4 CIDRs. */
   allowedCidrs?: string
 }
 
@@ -114,13 +114,9 @@ export async function initApp(
       "--certificate-arn must be the ARN of an ACM certificate, for example arn:aws:acm:us-east-1:111122223333:certificate/…",
     )
   const cidrItems = listOf(flags.allowedCidrs)
-  if (
-    cidrItems &&
-    (cidrItems.length === 0 ||
-      !cidrItems.every((item) => item === "cloudflare" || isIpv4Cidr(item)))
-  )
+  if (cidrItems && (cidrItems.length === 0 || !cidrItems.every(isIpv4Cidr)))
     throw new UsageError(
-      "--allowed-cidrs must be IPv4 CIDRs separated by commas (for example 203.0.113.0/24), or the word cloudflare",
+      "--allowed-cidrs must be IPv4 CIDRs separated by commas (for example 203.0.113.0/24)",
     )
   if (
     existsSync(dir) &&
@@ -202,26 +198,6 @@ export async function initApp(
     )
   }
 
-  let allowedCidrs: string[] | undefined
-  if (cidrItems) {
-    const cidrs = await expandCidrs(cidrItems)
-    if (!Array.isArray(cidrs)) {
-      checks.push(cidrs)
-      return { checks }
-    }
-    allowedCidrs = cidrs
-    if (cidrItems.includes("cloudflare"))
-      checks.push({
-        id: "network.cidrs",
-        status: "warn",
-        detail:
-          "The load balancer admits only the Cloudflare IPv4 ranges. Each Cloudflare account shares them, so they do not prove that a request came through your zone: a person with another Cloudflare zone can reach the load balancer without your Cloudflare Access or WAF.",
-        fix: {
-          say: "Keep the sign-in of ctxpipe on. Do not rely on Cloudflare Access as the only lock of the origin.",
-        },
-      })
-  }
-
   progress(`Finding the newest stable ${constructPackage} on npm.`)
   const construct = await newestConstruct()
   checks.push(construct.check)
@@ -239,7 +215,7 @@ export async function initApp(
       : {}),
     ...(certificateArn ? { certificateArn } : {}),
     ...(network ? { network } : {}),
-    ...(allowedCidrs ? { allowedCidrs } : {}),
+    ...(cidrItems ? { allowedCidrs: [...new Set(cidrItems)] } : {}),
   }
   mkdirSync(join(dir, "bin"), { recursive: true })
   writeAppConfig(dir, config)
@@ -363,41 +339,6 @@ function awsErrorCheck(
     fix: {
       say: "Use AWS credentials that can make the read calls of ctxpipe aws init (Route 53, ACM and EC2).",
     },
-  }
-}
-
-/** The published IP ranges of Cloudflare, for an origin that admits only Cloudflare. */
-const cloudflareRanges = "https://api.cloudflare.com/client/v4/ips"
-
-/**
- * The CIDRs of --allowed-cidrs, with the word `cloudflare` replaced by the
- * IPv4 ranges of Cloudflare. The load balancer has IPv4 addresses only, so
- * Cloudflare connects to it over IPv4.
- */
-async function expandCidrs(items: string[]): Promise<string[] | CheckResult> {
-  const cidrs = items.filter((item) => item !== "cloudflare")
-  if (cidrs.length === items.length) return [...new Set(cidrs)]
-  try {
-    const response = await fetch(cloudflareRanges, {
-      signal: AbortSignal.timeout(10_000),
-    })
-    if (!response.ok) throw new Error(`HTTP ${response.status}`)
-    const body = (await response.json()) as {
-      result?: { ipv4_cidrs?: string[] }
-    }
-    const ranges = body.result?.ipv4_cidrs ?? []
-    if (ranges.length === 0 || !ranges.every(isIpv4Cidr))
-      throw new Error("the answer has no list of CIDRs")
-    return [...new Set([...ranges, ...cidrs])]
-  } catch (err) {
-    return {
-      id: "network.cidrs",
-      status: "fail",
-      detail: `Could not read the Cloudflare IP ranges from ${cloudflareRanges}: ${(err as Error).message}`,
-      fix: {
-        say: "Run init again in a minute, or give the IPv4 CIDRs of https://www.cloudflare.com/ips/ to --allowed-cidrs.",
-      },
-    }
   }
 }
 

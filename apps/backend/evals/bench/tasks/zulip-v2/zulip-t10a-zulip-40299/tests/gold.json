@@ -13,6 +13,11 @@
     "zulip-architecture"
   ],
   "items": ["docs/contributing/continuing-unfinished-work.md"],
+  "related": [
+    "docs/contributing/code-reviewing.md",
+    "docs/contributing/commit-discipline.md",
+    "docs/contributing/reviewable-prs.md"
+  ],
   "citations": [],
   "claims": [],
   "reference": "",

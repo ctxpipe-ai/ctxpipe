@@ -6,8 +6,8 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
 
-import { judgeClaims } from "../../evals/bench/taskset.js"
-import { useMswServer } from "../../test/msw.js"
+import { HOLDOUT_MOVES, judgeClaims } from "../../evals/bench/taskset.js"
+import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
  * The task set of the OrgBench Zulip twin (CTX-1664): the committed task
@@ -55,7 +55,12 @@ function grade(gold: unknown, answer: string) {
         encoding: "utf8",
       },
     ),
-  ) as { reward: number; citation?: number; needsPanel?: boolean }
+  ) as {
+    reward: number
+    citation?: number
+    needsPanel?: boolean
+    predicted?: string[]
+  }
 }
 
 const REPOS = ["zulip", "zulip-flutter", "zulip-terminal"]
@@ -115,22 +120,26 @@ describe("the verifier of an OrgBench task", () => {
     expect(grade(plain, "## Files\n- `zulip:docs/THIRDPARTY`\n").reward).toBe(1)
   })
 
-  it("scores a repository set and a guideline set", () => {
-    const repos = {
-      grader: "repo-set-f1",
-      repos: REPOS,
-      items: ["zulip", "zulip-flutter"],
-    }
-    expect(
-      grade(repos, "## Repositories\n- zulip/zulip-flutter\n- zulip\n").reward,
-    ).toBe(1)
-    // `zulip` inside `zulip-terminal` is no mention of the server repository.
-    expect(grade(repos, "## Repositories\nzulip-terminal\n").reward).toBe(0)
-    // A listed repository that is not of the org counts against precision.
-    expect(
-      grade(repos, "## Repositories\nzulip\nzulip-flutter\nacme/invalid\n")
-        .reward,
-    ).toBeCloseTo(0.8, 3)
+  it("ignores a file that a tool generates, as the gold does", () => {
+    // The gold has no generated file (GENERATED of grade.py), so a lock file
+    // or a locale file in the answer costs no precision.
+    const answer = [
+      "## Files",
+      "- zulip:web/src/drafts.ts",
+      "- zulip-flutter:lib/model/katex.dart",
+      "- pnpm-lock.yaml",
+      "- zulip:locale/de/LC_MESSAGES/django.po",
+      "- zulip-flutter:pubspec.lock",
+    ].join("\n")
+    const result = grade(files, answer)
+    expect(result.reward).toBe(1)
+    expect(result.predicted).toEqual([
+      "zulip-flutter:lib/model/katex.dart",
+      "zulip:web/src/drafts.ts",
+    ])
+  })
+
+  it("scores a guideline set", () => {
     const rules = {
       grader: "rule-set-f1",
       repos: REPOS,
@@ -142,6 +151,27 @@ describe("the verifier of an OrgBench task", () => {
         "## Rules\nhttps://zulip.readthedocs.io/en/latest/contributing/commit-discipline.html#commit-messages\n",
       ).reward,
     ).toBe(1)
+    // A page that a gold page links to is neither a hit nor a miss; another
+    // page still counts against the precision.
+    const linked = {
+      ...rules,
+      related: ["docs/contributing/reviewable-prs.md"],
+    }
+    expect(
+      grade(
+        linked,
+        "## Rules\ndocs/contributing/commit-discipline.md\ndocs/contributing/reviewable-prs.md\n",
+      ).reward,
+    ).toBe(1)
+    expect(
+      grade(
+        linked,
+        "## Rules\ndocs/contributing/commit-discipline.md\ndocs/contributing/code-style.md\n",
+      ).reward,
+    ).toBeCloseTo(2 / 3, 3)
+    expect(
+      grade(linked, "## Rules\ndocs/contributing/reviewable-prs.md\n").reward,
+    ).toBe(0)
   })
 
   it("rewards an abstention only on a no-answer task", () => {
@@ -213,6 +243,12 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
     }
   })
 
+  if (twin === "zulip-v2")
+    it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", () => {
+      const splits = new Map(published.map((task) => [task.id, task.split]))
+      for (const id of HOLDOUT_MOVES) expect(splits.get(id)).toBe("holdout")
+    })
+
   const canonical = readFileSync(join(BENCH, "grade.py"), "utf8")
   it.each(published.map((task) => [task.id, task] as const))(
     "%s",
@@ -243,6 +279,10 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
         verifier: Record<string, unknown>
       }
       const fields = toml.metadata
+      expect(fields.split).toBe(task.split)
+      // A decision trail (T5) has the stratum of its unlinked hops.
+      if (task.family === "T5")
+        expect(fields.unlinked_hops).toEqual(expect.any(Number))
       for (const key of [
         "twin",
         "snapshot",
@@ -279,11 +319,7 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
       const gold = JSON.parse(
         readFileSync(join(dir, "tests", "gold.json"), "utf8"),
       )
-      if (
-        ["file-set-f1", "repo-set-f1", "rule-set-f1", "abstention"].includes(
-          gold.grader,
-        )
-      ) {
+      if (["file-set-f1", "rule-set-f1", "abstention"].includes(gold.grader)) {
         expect(grade(gold, "").reward).toBeLessThanOrEqual(0.1)
         expect(
           grade(gold, gold.calibration.gold).reward,
@@ -302,17 +338,22 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
 describe("the claims rubric of the judge panel", () => {
   const BASE = "https://openrouter.example.test/api/v1"
   const bodies: string[] = []
+  const providers: { model: string; provider: unknown }[] = []
   const verdicts: Record<string, string[]> = {
     "anthropic/claude-sonnet-5.5": ["full", "none"],
     "openai/gpt-6.1-terra": ["full", "partial"],
     "google/gemini-3.8-flash": ["partial", "partial"],
   }
+  /** The provider of each Claude answer: Anthropic with the key of the account, unless a test changes it. */
+  let claudeRoute: Record<string, unknown> | null = null
   useMswServer(
     http.post(`${BASE}/chat/completions`, async ({ request }) => {
       const body = (await request.json()) as {
         model: string
         messages: { content: string }[]
+        provider: unknown
       }
+      providers.push({ model: body.model, provider: body.provider })
       bodies.push(body.messages[0]?.content ?? "")
       const support = verdicts[body.model] ?? []
       const claims = support.map((value, index) => ({
@@ -321,7 +362,10 @@ describe("the claims rubric of the judge panel", () => {
       }))
       return HttpResponse.json({
         choices: [{ message: { content: JSON.stringify({ claims }) } }],
-        usage: { cost: 0.001 },
+        ...openRouterRoute(body.model, { cost: 0.001 }),
+        ...(claudeRoute && body.model.startsWith("anthropic/")
+          ? claudeRoute
+          : {}),
       })
     }),
   )
@@ -354,6 +398,30 @@ describe("the claims rubric of the judge panel", () => {
     }
   })
 
+  it("blinds the arm tools: its chat links go to the realm, and its GitHub tools have no names", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    bodies.length = 0
+    await judgeClaims({
+      question: "Which discussion decided the setting?",
+      claims: [
+        "The api design channel decided it.",
+        "It is a channel setting.",
+      ],
+      answer:
+        "search_issues and mcp__github__issue_read on github-snapshot found https://github.com/zulip/zulip/issues/24044, and http://zulip-snapshot/#narrow/channel/378/near/2538271 decided it.",
+    })
+    expect(bodies).toHaveLength(3)
+    for (const body of bodies) {
+      expect(body).toContain(
+        "https://chat.zulip.org/#narrow/channel/378/near/2538271",
+      )
+      expect(body).toContain("https://github.com/zulip/zulip/issues/24044")
+      expect(body).not.toMatch(/snapshot|search_issues|issue_read|mcp__/)
+    }
+  })
+
   it("gives an empty answer no score with no call", async () => {
     bodies.length = 0
     const result = await judgeClaims({
@@ -363,5 +431,69 @@ describe("the claims rubric of the judge panel", () => {
     })
     expect(result).toEqual({ score: 0, perClaim: [0] })
     expect(bodies).toHaveLength(0)
+  })
+
+  it("sends the Claude judge only to Anthropic, and fails a Claude answer that did not use the BYOK key", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")
+    const judge = () =>
+      judgeClaims({
+        question: "Why?",
+        claims: ["A fact."],
+        answer: "It is so.",
+      })
+    providers.length = 0
+    await judge()
+    expect(
+      providers.find((p) => p.model.startsWith("anthropic/"))?.provider,
+    ).toEqual({
+      data_collection: "deny",
+      order: ["anthropic"],
+      allow_fallbacks: false,
+    })
+    expect(
+      providers.find((p) => p.model.startsWith("openai/"))?.provider,
+    ).toEqual({
+      data_collection: "deny",
+      zdr: true,
+      only: ["azure", "google-vertex"],
+    })
+    try {
+      // The account key of OpenRouter answered, or another provider.
+      claudeRoute = { provider: "Anthropic", usage: { is_byok: false } }
+      await expect(judge()).rejects.toThrow(
+        /without the Anthropic key of the account \(BYOK\)/,
+      )
+      claudeRoute = { provider: "Google", usage: { is_byok: true } }
+      await expect(judge()).rejects.toThrow(/answered from Google/)
+    } finally {
+      claudeRoute = null
+      vi.unstubAllEnvs()
+    }
+  })
+})
+
+describe("the image of an OrgBench task", () => {
+  it("ships Claude Code at the version of the harness, so that Harbor does not install it in each trial", () => {
+    const bench = new URL("../../evals/bench/", import.meta.url).pathname
+    const { claudeCodeVersion } = JSON.parse(
+      readFileSync(join(bench, "arms.json"), "utf8"),
+    )
+    for (const twin of ["zulip-v1", "zulip-v2"]) {
+      for (const task of readdirSync(join(bench, "tasks", twin), {
+        withFileTypes: true,
+      })) {
+        if (!task.isDirectory()) continue
+        const dockerfile = readFileSync(
+          join(bench, "tasks", twin, task.name, "environment", "Dockerfile"),
+          "utf8",
+        )
+        expect(dockerfile).toContain(
+          `bootstrap.sh | bash -s -- ${claudeCodeVersion} `,
+        )
+      }
+    }
   })
 })

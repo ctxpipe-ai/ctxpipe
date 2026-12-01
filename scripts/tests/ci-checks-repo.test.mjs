@@ -533,7 +533,11 @@ case "$*" in
 esac
 `,
   curl: `#!/bin/sh
-[ -f "$HOME/backend-up" ]
+case "$*" in
+  # ClickHouse of the stack: the copy of a knowledge plane (stack.sh).
+  *127.0.0.1:8660*) echo "$*" >> "$HOME/clickhouse.log" ;;
+  *) [ -f "$HOME/backend-up" ] ;;
+esac
 `,
   cargo: `#!/bin/sh
 echo "$PWD $*" >> "$HOME/cargo.log"

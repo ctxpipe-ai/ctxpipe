@@ -20,6 +20,7 @@ import subprocess
 import tempfile
 import time
 import tomllib
+import urllib.error
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,9 +41,11 @@ PANEL_GRADERS = {"claims", "citations-and-claims"}
 PANEL_CAP_USD = 0.8
 BACKEND = Path(__file__).resolve().parents[2]
 # The span and log files of the bench stack (stack.yaml, the service otel):
-# the recorder reads the runs of the environment local-bench from them, and
-# the runs of each other environment from HyperDX.
-STACK_TELEMETRY = {"local-bench": Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "otel"}
+# the recorder reads the runs of the environment local-bench (the backend of
+# the smoke check) and local-bench-NAME (a build of a generation) from them,
+# and the runs of each other environment from HyperDX.
+STACK_TELEMETRY = Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "otel"
+STACK_ENV = "local-bench"
 
 
 def panel_problem():
@@ -83,7 +86,10 @@ def panel_judgment(task_dir, facts):
         command += ["--task", str(Path(task_dir).resolve()), "--answer", str(answer), "--out", str(out)]
         command += ["--cap-usd", str(PANEL_CAP_USD)]
         done = subprocess.run(command, cwd=BACKEND, env=env, capture_output=True, text=True, check=False)
-        return read_json(out) if done.returncode == 0 else {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:]}
+        if done.returncode == 0:
+            return read_json(out)
+        # Exit code 4: a Claude answer of the panel did not use the BYOK key (`taskset.ts`).
+        return {"spentUsd": PANEL_CAP_USD, "error": done.stderr[-500:], "notByok": done.returncode == 4}
 
 
 def read_trial_json(path):
@@ -105,36 +111,62 @@ def read_trial_json(path):
     return value if isinstance(value, dict) else {}
 
 
-def openrouter_key_status():
-    """The status of the OpenRouter model key of the run, or None for another endpoint."""
-    base = os.environ.get("ANTHROPIC_BASE_URL", "")
-    token = os.environ.get("ANTHROPIC_AUTH_TOKEN")
-    if "openrouter.ai" not in base or not token:
-        return None
-    request = urllib.request.Request(
-        "https://openrouter.ai/api/v1/key", headers={"Authorization": f"Bearer {token}"}
-    )
-    with urllib.request.urlopen(request, timeout=30) as response:
-        return json.load(response)["data"]
+def byok_check(generations, model_id, *, unidentified=0, api=None, token=None, wait_seconds=120):
+    """The BYOK check of a run: each Claude generation must come from Anthropic with the Anthropic key of the account.
 
-
-def byok_usage():
-    """The upstream spend of the OpenRouter key on the provider key of the account (`byok_usage`).
-
-    The counter lags by up to a minute, so the function reads until two reads
-    20 s apart agree.
+    The CTO requires that each Claude call of OrgBench uses the Anthropic key
+    of the account in OpenRouter (BYOK). The model gateway sends each Claude
+    request only to Anthropic, and keeps the generation id of each answer
+    (`generations` of spend.json). This reads the generation record of each
+    id from OpenRouter (`GET /api/v1/generation`): its `provider_name` and
+    `is_byok`. A record can come some minutes after the answer. An id with
+    no record after `wait_seconds` (also after a 429, a 5xx or a connection
+    error) is in `unread`: it is not shown to be BYOK yet, and the next
+    invocation reads it again. An answer with no generation id
+    (`unidentified`) is not shown to be BYOK, so it fails.
+    A Claude answer through a model host that is not OpenRouter has no
+    record to read, so it fails too. Returns None for a model that is not
+    Claude; else the count of generations, the count read, the failures and
+    the ids with no record yet.
     """
-    status = openrouter_key_status()
-    if status is None:
+    base = os.environ.get("ANTHROPIC_BASE_URL", "").rstrip("/")
+    token = token or os.environ.get("ANTHROPIC_AUTH_TOKEN")
+    # `api`: a stand-in of the generation API in a test.
+    api = api or (f"{base}/v1/generation" if base.startswith("https://openrouter.ai/") else None)
+    if not model_id.startswith("anthropic/"):
         return None
-    last = status["byok_usage"]
-    for _ in range(6):
-        time.sleep(20)
-        now = openrouter_key_status()["byok_usage"]
-        if now == last:
+    answers = len(generations) + unidentified
+    if not token or not api:
+        # No generation record to read: a Claude answer is not shown to be BYOK.
+        failed = [{"id": None, "provider": None, "byok": None, "reason": f"{answers} Claude answers, and the model key is not an OpenRouter key: no generation record to read"}] if answers else []
+        return {"generations": len(generations), "checked": 0, "notByok": failed, "unread": []}
+    found, failed, pending = {}, [], [g for g in generations if isinstance(g, str)]
+    for g in [g for g in pending if not re.fullmatch(r"gen-[A-Za-z0-9-]{1,80}", g)]:
+        failed.append({"id": g[:100], "provider": None, "byok": None, "reason": "not a generation id"})
+        pending.remove(g)
+    deadline = time.time() + wait_seconds
+    while pending:
+        for g in list(pending):
+            request = urllib.request.Request(f"{api}?id={g}", headers={"Authorization": f"Bearer {token}", "User-Agent": "orgbench-runner/1"})
+            try:
+                with urllib.request.urlopen(request, timeout=30) as response:
+                    data = json.load(response)["data"]
+            except urllib.error.HTTPError as error:
+                # No record yet (404), or a limit or an error of OpenRouter: try again until the deadline.
+                if error.code == 404 or error.code == 429 or error.code >= 500:
+                    continue
+                raise
+            except (urllib.error.URLError, TimeoutError):
+                continue
+            found[g] = {"provider": data.get("provider_name"), "byok": data.get("is_byok")}
+            pending.remove(g)
+        if not pending or time.time() > deadline:
             break
-        last = now
-    return last
+        time.sleep(5)
+    failed += [{"id": g, **r} for g, r in found.items() if r["provider"] != "Anthropic" or r["byok"] is not True]
+    if unidentified:
+        failed.append({"id": None, "provider": None, "byok": None, "reason": f"{unidentified} answers with no generation id"})
+    return {"generations": len(generations), "checked": len(found), "notByok": failed, "unread": pending}
 
 
 def hyperdx(tool, arguments):
@@ -214,7 +246,7 @@ def server_spans(conversation_id, *, env, started, ended, expected_calls):
     for value in (conversation_id, env):
         if not re.fullmatch(r"[A-Za-z0-9._-]+", value):
             raise ValueError(f"unsafe value for SQL: {value!r}")
-    folder = STACK_TELEMETRY.get(env)
+    folder = STACK_TELEMETRY if env == STACK_ENV or env.startswith(f"{STACK_ENV}-") else None
     traces = (
         "SELECT DISTINCT TraceId FROM otel.otel_traces WHERE $__timeFilter(Timestamp)"
         f" AND DeploymentEnvironment = '{env}' AND SpanName LIKE 'mcp.tool%'"
@@ -268,11 +300,27 @@ def result_code(block):
     return match.group(1) if match else "other"
 
 
+# The list of hits of a search or list tool: empty when the tool found nothing.
+HIT_LISTS = {"search_code": "files", "search_knowledge": "hits", "list_files": "entries"}
+
+
+def empty_result(name, block):
+    """Whether an MCP result of `search_code`, `search_knowledge` or `list_files` has no hit."""
+    key = HIT_LISTS.get(name.split("__")[-1])
+    if key is None or block.get("is_error"):
+        return False
+    try:
+        data = json.loads(result_text(block))
+    except ValueError:
+        return False
+    return isinstance(data, dict) and data.get(key) == []
+
+
 def transcript(stream_path):
-    """The result event, the tool calls, the MCP error codes, the served snapshots and the tool text of a Claude Code transcript."""
-    result, tools, names, errors, text, served = {}, collections.Counter(), {}, [], [], collections.Counter()
+    """The result event, the tool calls, the MCP error codes, the served snapshots, the tool text, the session tools and the empty results of a Claude Code transcript."""
+    result, tools, names, errors, text, served, init_tools, empty = {}, collections.Counter(), {}, [], [], collections.Counter(), [], 0
     if not stream_path.is_file():
-        return result, tools, errors, served, ""
+        return result, tools, errors, served, "", init_tools, None
     for line in stream_path.read_text(errors="replace").splitlines():
         if not line.startswith("{"):
             continue
@@ -282,6 +330,8 @@ def transcript(stream_path):
             continue
         if event.get("type") == "result":
             result = event
+        if event.get("type") == "system" and event.get("subtype") == "init" and isinstance(event.get("tools"), list):
+            init_tools = event["tools"]
         content = event.get("message", {}).get("content", [])
         for block in content if isinstance(content, list) else []:
             if block.get("type") == "tool_use":
@@ -293,8 +343,9 @@ def transcript(stream_path):
                 if names.get(block.get("tool_use_id"), "").startswith("mcp__"):
                     if block.get("is_error"):
                         errors.append(result_code(block))
+                    empty += empty_result(names[block["tool_use_id"]], block)
                     served.update(f"{branch}@{sha}" for branch, sha in SERVED.findall(result_text(block)))
-    return result, tools, errors, served, "\n".join(text)
+    return result, tools, errors, served, "\n".join(text), init_tools, empty
 
 
 def tree_hash(folder):
@@ -338,31 +389,72 @@ def workspace_snapshot(mcp_url, key, org, workspace):
     return f"{match.group(1)}@{match.group(2)}" if match else "error: no served field"
 
 
-def gold_seen(task_dir, tool_text):
-    """The gold files that a tool call named or returned (the path, or the path in its repository)."""
+def gold_seen(task_dir, tool_text, sources=False):
+    """The gold files that a tool call named or returned (the path, or the path in its repository).
+
+    With `sources` (the arm tools), a gold issue, pull request or chat topic
+    is also seen when a tool call named or returned its source record: the
+    GitHub URL of the issue or pull request (`gold_urls`), or the id of the
+    first message of the topic.
+    """
     meta = task_config(task_dir).get("metadata", {})
+    urls = dict(zip(meta.get("gold_context", []), meta.get("gold_urls", [])))
     seen = []
     for ref in meta.get("gold_context", []):
         path = ref.split("#")[0]
         inner = path.split("/", 2)[2] if path.startswith("repos/") else path
-        if inner in tool_text:
+        if inner in tool_text or (sources and source_seen(path, urls.get(ref, ""), tool_text)):
             seen.append(ref)
     return seen, len(meta.get("gold_context", []))
+
+
+def source_seen(path, url, tool_text):
+    """Whether the source record of a gold file of the context repo is in the tool text of the arm tools."""
+    if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
+        # The twin gives the first message of the topic its real id.
+        return re.search(rf"(?<!\d){match.group(1)}(?!\d)", tool_text) is not None
+    if match := re.fullmatch(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", url):
+        # The html_url of the record (an issue URL can also name a pull request).
+        return re.search(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)", tool_text) is not None
+    return False
 
 
 def read_json(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
-def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot):
+def server_refusal(proxy, mcp_calls):
+    """Why the MCP server refused the run, or None: the bench key, not the build, failed the run.
+
+    The proxy counts the HTTP status of each upstream answer. A 401, 403 or
+    429 of the server refuses the key (an invalid key, or the rate limit of
+    the key), and its tools then go away. A proxy that could not reach the
+    server, with no 2xx answer and no MCP call, gave the agent no tool. Such
+    a run measures no build: it is invalid (README.md). A 5xx, or a timeout
+    after the session started, is an error of the build (own-service).
+    """
+    statuses = proxy.get("statuses", {})
+    refused = {code: n for code, n in sorted(statuses.items()) if code in ("401", "403", "429")}
+    if refused:
+        codes = ", ".join(f"HTTP {code}: {n}" for code, n in refused.items())
+        return f"the MCP server refused {sum(refused.values())} requests ({codes}), so the bench key is rate limited or not accepted; the agent made {mcp_calls} MCP calls"
+    unreached = proxy.get("connectionErrors", 0), proxy.get("timeouts", 0)
+    if mcp_calls == 0 and any(unreached) and not any(code.startswith("2") for code in statuses):
+        return f"the MCP proxy could not reach the MCP server ({unreached[0]} connection errors, {unreached[1]} timeouts), so the agent made no MCP call"
+    return None
+
+
+def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot, sources=False):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
-    result, tools, mcp_errors, served, tool_text = transcript(trial_dir / "agent" / "claude-code.txt")
+    result, tools, mcp_errors, served, tool_text, init_tools, empty = transcript(trial_dir / "agent" / "claude-code.txt")
     usage = result.get("usage", {})
     reward_path = trial_dir / "verifier" / "reward.txt"
     exception = (read_json(trial_dir / "result.json").get("exception_info") or {}).get("exception_type")
     gateway = read_json(out / "gateway" / run_id / "spend.json")
     proxy = read_json(out / "mcp" / run_id / "calls.json") if mcp else {}
+    # The arm tools: the requests that the source twin answered (source_twin.py).
+    twin = read_json(out / "sources" / run_id / "calls.json") if sources else {}
     # Each tool call that the server answered has a span, except a call with
     # bad arguments: the MCP SDK refuses it before the tool runs.
     expected_spans = proxy.get("toolCallsAnswered", 0) - mcp_errors.count("schema")
@@ -370,8 +462,12 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     if mcp:
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     statuses = proxy.get("statuses", {})
+    mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
+    refusal = server_refusal(proxy, mcp_calls) if mcp else None
     own_service = (
-        sum(n for code, n in statuses.items() if code == "429" or code.startswith("5"))
+        sum(n for code, n in statuses.items() if code.startswith("5"))
+        # A 5xx of the source twin is an error of the arm's own service too (decision 7).
+        + sum(n for code, n in (twin.get("statuses") or {}).items() if code.startswith("5"))
         + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
         + sum(code in OWN_SERVICE_CODES for code in mcp_errors)
     )
@@ -385,7 +481,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         or gateway.get("refused")
         or exception == "AgentTimeoutError"
     )
-    if own_service:
+    if refusal:
+        error_class = "refused"
+    elif own_service:
         error_class = "own-service"
     elif limit:
         error_class = None
@@ -396,23 +494,23 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
     panel = None
     facts = read_trial_json(trial_dir / "verifier" / "facts.json")
-    # An own-service error fails the run whatever the answer says, so it needs
-    # no judgment.
-    if raw is not None and error_class != "own-service" and facts.get("needsPanel"):
+    # An own-service error fails the run whatever the answer says, and a
+    # refused run counts in no report, so neither needs a judgment.
+    if raw is not None and error_class not in ("own-service", "refused") and facts.get("needsPanel"):
         panel = panel_judgment(task_dir, facts)
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
             error, error_class, raw = "panel judge failed", "infra", None
         else:
             raw = panel["reward"]
-    invalid = []
+    invalid = [refusal] if refusal else []
     if mcp:
         if "error" in server:
             invalid.append(server["error"])
         else:
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
-    seen, gold_count = gold_seen(task_dir, tool_text)
+    seen, gold_count = gold_seen(task_dir, tool_text, sources)
     return {
         "runId": run_id,
         "model": model,
@@ -422,13 +520,14 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "attempt": attempt,
         "repos": repos,
         # An own-service error fails the run whatever the grader says, and a
-        # run with no reward that is not infrastructure fails the task.
-        "score": 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
+        # run with no reward that is not infrastructure fails the task. A
+        # refused run has no score: it measured no build.
+        "score": None if refusal else 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
         "rawScore": raw,
         "facts": facts.get("facts"),
         # The claims rubric of the judge panel (T3, T4): the score of each
         # claim, and the spend of the judgment.
-        "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error")},
+        "panel": panel and {"claims": panel.get("claims"), "citation": panel.get("citation"), "error": panel.get("error"), "notByok": panel.get("notByok", False)},
         "panelCostUsd": panel and panel.get("spentUsd", 0),
         "tokens": {
             "input": usage.get("input_tokens", 0),
@@ -440,16 +539,24 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "gatewayCostUsd": gateway.get("usd"),
         "gatewayRequests": gateway.get("requests"),
         "gatewayRefused": gateway.get("refused"),
+        # The OpenRouter generation of each answer (the BYOK check of run.py).
+        "generations": gateway.get("generations", []),
+        "unidentifiedAnswers": gateway.get("unidentified", 0),
+        # Claude Code tool search: the tool `ToolSearch` is in the tools of the
+        # session (the init event), and the MCP tools are deferred.
+        "toolSearch": "ToolSearch" in init_tools,
         "runCapUsd": cap_usd,
         "turns": result.get("num_turns"),
         "agentSeconds": round(result.get("duration_ms", 0) / 1000, 1),
         "wallSeconds": round(ended - started, 1),
         "stopReason": result.get("subtype"),
         "toolCalls": dict(tools),
-        "mcpCalls": sum(n for name, n in tools.items() if name.startswith("mcp__")),
+        "mcpCalls": mcp_calls,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),
         "ownServiceErrors": own_service,
+        # The MCP searches and lists that returned no hit.
+        "emptyResults": empty,
         "goldSeen": seen,
         "goldCount": gold_count,
         # The snapshot that the CTX arm read: `branch@sha` of each served hit
@@ -459,6 +566,8 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         # for a run whose results name no snapshot.
         "snapshot": snapshot,
         "proxy": proxy,
+        # The arm tools: the GitHub and Zulip requests of the source twin, by route.
+        "sources": twin and {"github": twin.get("github", {}), "zulip": twin.get("zulip", {}), "statuses": twin.get("statuses", {}), "unknown": twin.get("unknown", [])},
         "server": server,
         "valid": not invalid,
         "invalidReasons": invalid,

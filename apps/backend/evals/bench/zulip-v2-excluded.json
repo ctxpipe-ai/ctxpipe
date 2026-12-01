@@ -54,5 +54,9 @@
   "zulip-t3-zulip-terminal-1657": {
     "filter": "oracle",
     "reason": "The ORACLE arm scored 0 on Haiku (2026-11-28): with the gold context in its prompt, the agent wrote NO ANSWER."
+  },
+  "zulip-t5-zulip-40113": {
+    "filter": "review",
+    "reason": "Its gold records are the gold records of zulip-t5-zulip-39961: two tasks of one trail are not independent."
   }
 }

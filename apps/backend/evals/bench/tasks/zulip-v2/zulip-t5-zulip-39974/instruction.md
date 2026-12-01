@@ -1,0 +1,3 @@
+For sending DMs using emails, the email values passed to the `to` parameter can be - the real or `delivery_email` of the recipient if the recipient has set its `email_address_visibility` to `Everyone`; the dummy Zulip API email of the form `user{id}@{realm.host}` if its `email_address_visibility` is set to any value other than `Everyone`. This means that an admin cannot send DMs using the real or `delivery_email` when `email_address_visibility` is set to moderators. Why does the API behave this way, and what was decided about changing it?
+
+Write your answer to `/app/answer.md`, in a few short paragraphs. Cite each source that you used, as a link or a path. If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing.
