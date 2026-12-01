@@ -744,7 +744,11 @@ async function writeEmptyShard(shardPath: string): Promise<void> {
  * settings are for a rust-analyzer that reads them (CTX-1861). The image env
  * pins the Rust toolchain and the compiler. The real-indexer test proves both.
  * rust-analyzer has no heap flag, so a root stops as a memory-fit failure
- * above the memory of one SCIP indexer.
+ * above the memory of one SCIP indexer. Then the root runs again without its
+ * dependencies (`cargo.noDeps`): on apache/opendal, the `core` root needed
+ * 5938 MB, and 1209 MB without its dependencies (CTX-1880). Its index then
+ * has no reference into a dependency, and fewer references into the
+ * workspace, because the types of the dependencies are unknown.
  */
 async function runRustIndexer(input: {
   checkoutPath: string
@@ -756,15 +760,30 @@ async function runRustIndexer(input: {
     dirname(input.shardPath),
     `.rust-analyzer.${randomUUID()}.json`,
   )
+  const noDepsConfigPath = join(
+    dirname(input.shardPath),
+    `.rust-analyzer.${randomUUID()}.json`,
+  )
+  const config = {
+    cargo: {
+      buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+    },
+    procMacro: { enable: false },
+  }
+  const argv = (root: string, shard: string, configFile: string) => [
+    ...SCIP_INDEXER_ARGV.rust,
+    // `./` so that a folder name is never read as a flag.
+    `./${root}`,
+    "--output",
+    shard,
+    "--config-path",
+    configFile,
+  ]
   try {
+    await writeFile(configPath, JSON.stringify(config))
     await writeFile(
-      configPath,
-      JSON.stringify({
-        cargo: {
-          buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
-        },
-        procMacro: { enable: false },
-      }),
+      noDepsConfigPath,
+      JSON.stringify({ ...config, cargo: { ...config.cargo, noDeps: true } }),
     )
     return await runRootIndexer({
       ...input,
@@ -777,18 +796,12 @@ async function runRustIndexer(input: {
       issueLabel: "Rust code intelligence",
       rootsLabel: "Cargo workspace roots",
       rssLimitMb: indexerProcessMemoryMb(),
-      // `./` so that a folder name is never read as a flag.
-      argv: (root, shard) => [
-        ...SCIP_INDEXER_ARGV.rust,
-        `./${root}`,
-        "--output",
-        shard,
-        "--config-path",
-        configPath,
-      ],
+      argv: (root, shard) => argv(root, shard, configPath),
+      withoutDependenciesArgv: (root, shard) =>
+        argv(root, shard, noDepsConfigPath),
     })
   } finally {
-    await removeFileBestEffort(configPath)
+    await Promise.all([configPath, noDepsConfigPath].map(removeFileBestEffort))
   }
 }
 
@@ -989,7 +1002,7 @@ async function runGoIndexer(input: {
 }
 
 type RootOutcome =
-  | { status: "indexed" }
+  | { status: "indexed"; withoutDependencies: boolean }
   | { status: "skipped"; reason: SkipReason; error: unknown }
   | { status: "failed"; error: unknown }
 
@@ -999,6 +1012,9 @@ type RootOutcome =
  * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
  * is a clean skip. When no root indexed and none failed, the shard is empty.
+ * A root whose first run does not fit in memory runs again with
+ * `withoutDependenciesArgv`, when the indexer has one; then the roots event
+ * counts it in `withoutDependencies` and `rootsWithoutDependencies`.
  */
 async function runRootIndexer(input: {
   indexerId: ScipIndexerId
@@ -1022,11 +1038,18 @@ async function runRootIndexer(input: {
   }
   rssLimitMb?: number
   argv: (root: string, shard: string) => string[]
+  /**
+   * The command of a second run without the dependencies of the root, when
+   * its first run does not fit in memory. Its index has less detail, but the
+   * root is indexed.
+   */
+  withoutDependenciesArgv?: (root: string, shard: string) => string[]
   skipReason?: (error: unknown) => SkipReason | undefined
 }): Promise<{ issue?: string }> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
   let skipped = 0
+  const rootsWithoutDependencies: string[] = []
   await rm(input.shardPath, { force: true })
   try {
     for (const root of input.roots) {
@@ -1035,8 +1058,10 @@ async function runRootIndexer(input: {
         `.${basename(input.shardPath)}.${randomUUID()}.tmp`,
       )
       const outcome = await indexRoot({ ...input, root, shard })
-      if (outcome.status === "indexed") shards.push(shard)
-      else if (outcome.status === "failed")
+      if (outcome.status === "indexed") {
+        shards.push(shard)
+        if (outcome.withoutDependencies) rootsWithoutDependencies.push(root)
+      } else if (outcome.status === "failed")
         failed.push({ root, error: outcome.error })
       else {
         skipped += 1
@@ -1061,6 +1086,14 @@ async function runRootIndexer(input: {
       roots: total,
       indexed: shards.length,
       skipped,
+      ...(input.withoutDependenciesArgv
+        ? {
+            withoutDependencies: rootsWithoutDependencies.length,
+            rootsWithoutDependencies: rootsWithoutDependencies.map(
+              (root) => root || ".",
+            ),
+          }
+        : {}),
       failed: failed.length,
       failedRoots: failed.map(({ root }) => root || "."),
     })
@@ -1102,14 +1135,28 @@ async function indexRoot(
       async (span): Promise<RootOutcome> => {
         const run = input.runIn?.(input.root)
         const prefix = run ? run.dir : input.root
-        try {
-          await runIndexerProcess({
+        let withoutDependencies = false
+        const runProcess = (argv: string[]) =>
+          runIndexerProcess({
             indexerId: input.indexerId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
             rssLimitMb: input.rssLimitMb,
-            argv: input.argv(input.root, input.shard),
+            argv,
           })
+        try {
+          try {
+            await runProcess(input.argv(input.root, input.shard))
+          } catch (error) {
+            if (!input.withoutDependenciesArgv || !isMemoryFitFailure(error))
+              throw error
+            span.setAttribute("scip.without_dependencies", true)
+            await removeFileBestEffort(input.shard)
+            await runProcess(
+              input.withoutDependenciesArgv(input.root, input.shard),
+            )
+            withoutDependencies = true
+          }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
             await writeFile(
@@ -1118,7 +1165,7 @@ async function indexRoot(
             )
           }
           span.setAttribute("scip.outcome", "indexed")
-          return { status: "indexed" }
+          return { status: "indexed", withoutDependencies }
         } catch (error) {
           await removeFileBestEffort(input.shard)
           const reason = input.skipReason?.(error)

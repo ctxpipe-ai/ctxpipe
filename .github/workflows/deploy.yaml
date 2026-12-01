@@ -427,6 +427,12 @@ jobs:
       contents: write
       pull-requests: write
       id-token: write
+    # For version_pr_gate: the number of the version PR when the changesets
+    # action opened or updated it (changesets/action v2 names this output
+    # `pr-number`), and the commit that it pushed.
+    outputs:
+      version-pr: ${{ steps.changesets.outputs.pr-number }}
+      version-commit: ${{ steps.version-commit.outputs.sha }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -457,6 +463,7 @@ jobs:
       # changesets/action v2 pushes the version commit through the GitHub API
       # and takes the token only from `github-token`, not from GITHUB_TOKEN.
       - name: Create Release Pull Request or Publish
+        id: changesets
         uses: changesets/action@ae32849d5ba541f9ae29e40e22a623bc13562f51 # v2.1.2
         with:
           version-script: pnpm ci:version
@@ -466,6 +473,73 @@ jobs:
           github-token: ${{ secrets.GITHUB_TOKEN }}
         env:
           IMAGE_TAG: ${{ github.sha }}
+      - name: Commit of the version PR
+        id: version-commit
+        if: steps.changesets.outputs.pr-number != ''
+        run: |
+          set -euo pipefail
+          sha=$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)
+          [ -n "$sha" ]
+          echo "sha=$sha" >> "$GITHUB_OUTPUT"
+
+  # The Merge gate of the version PR (CTX-1736). The changesets action pushes
+  # it with GITHUB_TOKEN, and GitHub starts no workflow for that push. So this
+  # job checks the commit that the action pushed (scripts/ci/version-pr-gate.mjs:
+  # the diff only releases versions, and the release notes of @ctxpipe/aws-cdk
+  # have the new section) and writes the required `Merge gate` check run on
+  # it. A check run of GITHUB_TOKEN comes from GitHub Actions, the source that
+  # the ruleset requires. The version PR gets no critics. `checks: write`
+  # stays out of the Release job: with its `contents: write` and its packages,
+  # a dependency could write a passing Merge gate on any commit and push it to
+  # main. This job runs only git, gh and the script, and no package. The jobs
+  # before Release can be skipped (no image to build), so the condition names
+  # the result of Release.
+  version_pr_gate:
+    timeout-minutes: 5
+    name: Merge gate of the version PR
+    needs: release
+    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
+    # github-hosted: a short job of git and GitHub API calls, without Docker (ADR-065)
+    runs-on: ubuntu-24.04-arm
+    permissions:
+      checks: write
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check the version PR and write its Merge gate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          # The commit that the changesets action of this run pushed.
+          HEAD_COMMIT: ${{ needs.release.outputs.version-commit }}
+        run: |
+          set -euo pipefail
+          # Only the newest run writes the Merge gate, and only on the commit
+          # that its Release pushed. When main or the branch moved, a newer
+          # run checks the version PR.
+          if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ] ||
+            [ "$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" != "$HEAD_COMMIT" ]; then
+            echo "::notice::main or the version PR moved after this run. A newer run checks the version PR."
+            exit 0
+          fi
+          # The changesets action makes its commit through the GitHub API with
+          # GITHUB_TOKEN, so GitHub signs it. A commit of another writer gets
+          # no Merge gate here.
+          made=$(gh api "repos/$REPO/commits/$HEAD_COMMIT" \
+            --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
+          if [ "$made" != "github-actions[bot] web-flow true" ]; then
+            echo "::error::The version PR head $HEAD_COMMIT is not the signed commit of the changesets action ($made)."
+            exit 1
+          fi
+          git fetch -q origin "$HEAD_COMMIT"
+          node scripts/ci/version-pr-gate.mjs --base "$GITHUB_SHA" --head "$HEAD_COMMIT" \
+            > "$RUNNER_TEMP/check-run.json"
+          jq -r '.output.summary' "$RUNNER_TEMP/check-run.json"
+          gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/check-run.json" \
+            --jq '"Merge gate \(.conclusion) on \(.head_sha): \(.html_url)"'
 
   # A reviewed exception in scripts/ci/check-secret-jobs.mjs (productionJobs):
   # the Forge CLI is a package, and it runs with the Forge token. The job runs

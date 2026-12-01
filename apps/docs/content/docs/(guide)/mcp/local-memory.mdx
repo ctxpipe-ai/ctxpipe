@@ -196,7 +196,15 @@ agent in your organization.
 
 ## Finding things in memory
 
-Agents start from `index.md` and each store's own `index.md`. For anything else
+Before a non-trivial task, agents list the rules of your team with
+`grep '^### ' .ai/memory/lessons-learned.md` and read each rule whose heading
+fits the task. So each heading states its rule, with the words of the task, for
+example "No environment variable for a feature toggle; use a per-organization
+setting". The `capture-lesson` skill writes headings this way. A rule for one
+component goes into a doc of that component that its `AGENTS.md` links, not into
+an `AGENTS.md`: agents load every `AGENTS.md` on their path in each session.
+
+For a fact, agents start from `index.md` and each store's own `index.md`. For anything else
 they search with ripgrep, skipping the candidate inbox:
 
 ```bash
@@ -222,6 +230,13 @@ The installed `memory-search` skill describes the full procedure.
 - When the `AGENTS.md` of the repository has its own instructions, and your
   user settings do not set `instructionFiles` for Claude Code, `memory doctor`
   shows one line with the setting.
+- `memory doctor` warns when the `AGENTS.md` files that one session loads, from
+  the repository root to a folder, come near 32 KiB. Codex reads only the first
+  32 KiB of them. The warning names each such folder. Move the rules for one
+  component to a doc that its `AGENTS.md` links.
+- `memory doctor` warns about a lesson heading of fewer than four words. Such a
+  heading names a topic ("IDs"), not a rule, so an agent that lists the headings
+  does not find it. Write the heading as the rule.
 - `memory doctor` also tells you when the setup is older than the CLI. For each
   scope (repository or home directory) that has a host with the memory kit, it
   runs the plan of `memory init`. When that plan changes a file, it warns and

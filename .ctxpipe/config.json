@@ -1,3 +1,4 @@
 {
-  "orgSlug": "ctx-tev"
+  "orgSlug": "ctx-tev",
+  "memoryCaptureScript": ".agents/hooks/memory-capture.sh"
 }

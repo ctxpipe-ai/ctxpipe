@@ -655,27 +655,44 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("indexes each Cargo workspace root with the lean config and reports the roots that failed", async () => {
+  it("indexes each Cargo workspace root with the lean config, again without dependencies when it does not fit, and reports the roots that failed and the roots without dependencies", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     const shardPath = join(directory, "shards", "rust.scip")
     writeFiles(checkoutPath, {
       "server/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
       "server/crates/core/Cargo.toml": '[package]\nname = "core"\n',
+      "tools/big/Cargo.toml": '[package]\nname = "big"\n',
       "tools/cli/Cargo.toml": '[package]\nname = "cli"\n',
       "tools/huge/Cargo.toml": '[package]\nname = "huge"\n',
     })
 
+    // tools/big fits only without its dependencies; tools/huge never fits.
     const documents: Record<string, string[]> = {
       server: ["crates/core/src/lib.rs"],
       "tools/cli": ["src/main.rs"],
     }
-    const configs: unknown[] = []
+    const withoutDependencies: Record<string, string[]> = {
+      "tools/big": ["src/lib.rs"],
+    }
+    const runs: Array<[string, boolean]> = []
+    const lean = {
+      cargo: {
+        buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+      },
+      procMacro: { enable: false },
+    }
     const spawn = vi.fn((argv: string[], _options?: object) => {
       const configPath = argv[argv.indexOf("--config-path") + 1] as string
       expect(relative(checkoutPath, configPath)).toMatch(/^\.\.\//)
-      configs.push(JSON.parse(readFileSync(configPath, "utf8")))
-      const paths = documents[(argv[2] as string).slice(2)]
+      const config = JSON.parse(readFileSync(configPath, "utf8"))
+      const noDeps = config.cargo.noDeps === true
+      expect(config).toEqual(
+        noDeps ? { ...lean, cargo: { ...lean.cargo, noDeps: true } } : lean,
+      )
+      const root = (argv[2] as string).slice(2)
+      runs.push([root, noDeps])
+      const paths = (noDeps ? withoutDependencies : documents)[root]
       // The kernel stops a root that does not fit with SIGKILL.
       if (!paths) return fakeSubprocess(Promise.resolve(137))
       writeFileSync(
@@ -687,6 +704,9 @@ describe("runScipIndexer", () => {
       return fakeSubprocess(Promise.resolve(0))
     })
     vi.stubGlobal("Bun", { spawn })
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => {})
 
     try {
       const result = await runScipIndexer({
@@ -695,35 +715,47 @@ describe("runScipIndexer", () => {
         shardPath,
       })
 
-      expect(spawn.mock.calls.map(([argv]) => argv)).toEqual(
-        ["./server", "./tools/cli", "./tools/huge"].map((root) => [
+      expect(spawn.mock.calls.map(([argv]) => argv.slice(0, 4))).toEqual(
+        runs.map(([root]) => [
           "rust-analyzer",
           "scip",
-          root,
+          `./${root}`,
           "--output",
-          expect.stringMatching(/\.rust\.scip\..+\.tmp$/),
-          "--config-path",
-          expect.any(String),
         ]),
       )
-      expect(configs).toEqual(
-        Array(3).fill({
-          cargo: {
-            buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
-          },
-          procMacro: { enable: false },
-        }),
-      )
+      expect(runs).toEqual([
+        ["server", false],
+        ["tools/big", false],
+        ["tools/big", true],
+        ["tools/cli", false],
+        ["tools/huge", false],
+        ["tools/huge", true],
+      ])
       expect(result).toEqual({
         issue:
-          "Rust code intelligence is incomplete: 1 of 3 Cargo workspace roots could not be indexed (tools/huge)",
+          "Rust code intelligence is incomplete: 1 of 4 Cargo workspace roots could not be indexed (tools/huge)",
       })
       expect(
         decodeScipIndex(readFileSync(shardPath)).documents?.map(
           (document) => (document as { relativePath: string }).relativePath,
         ),
-      ).toEqual(["server/crates/core/src/lib.rs", "tools/cli/src/main.rs"])
+      ).toEqual([
+        "server/crates/core/src/lib.rs",
+        "tools/big/src/lib.rs",
+        "tools/cli/src/main.rs",
+      ])
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.rust_roots",
+          roots: 4,
+          indexed: 3,
+          withoutDependencies: 1,
+          rootsWithoutDependencies: ["tools/big"],
+          failed: 1,
+        }),
+      )
     } finally {
+      vi.restoreAllMocks()
       await rm(directory, { recursive: true, force: true })
     }
   })
