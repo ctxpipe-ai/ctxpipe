@@ -65,9 +65,13 @@ from record import (
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
-# production, and more agents overload it. More than four agents need one
-# key for each agent (`agent_keys`).
+# production, and more agents overload it. More than AGENTS_PER_KEY agents
+# need one key for each agent (`agent_keys`); stack.sh up mints MAX_AGENTS
+# personal keys.
 MAX_AGENTS = 8
+# The agents that can share one key: the MCP server allows 8 calls in flight
+# for each principal, and an agent has up to 3 in flight (Step 21).
+AGENTS_PER_KEY = 4
 
 
 # Harbor gives the instruction to the agent as one environment value, and
@@ -226,15 +230,15 @@ def agent_keys(value, concurrency):
     """The bench keys of the agents at a time, from CTXPIPE_API_KEY: one key for each agent.
 
     One key is the key of each agent. The MCP server limits the calls in
-    flight of each principal, so more than four agents need a list, with at
-    least one key for each agent.
+    flight of each principal, so more than AGENTS_PER_KEY agents need a list,
+    with at least one key for each agent.
     """
     keys = [key for key in (value or "").split(",") if key]
     if len(keys) > 1:
         if len(keys) < concurrency:
             raise SystemExit(f"CTXPIPE_API_KEY has {len(keys)} keys for {concurrency} agents at a time: give one key for each agent")
         return keys
-    if concurrency > 4:
+    if concurrency > AGENTS_PER_KEY:
         raise SystemExit(f"{concurrency} agents at a time need one key for each agent in CTXPIPE_API_KEY (comma-separated): with one key, they share the in-flight limit of one principal")
     return keys * concurrency
 
@@ -469,13 +473,14 @@ def main():
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
-    concurrency = args.concurrency or (4 if args.candidate else 1)
+    concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
     # The free keys of the agent slots: each CTX run takes one for its slot.
     keys = queue.SimpleQueue()
-    for key in agent_keys(os.environ.get("CTXPIPE_API_KEY"), concurrency):
-        keys.put(key)
+    if any(config["arms"][arm.split(":")[0]]["mcp"] for arm in arms):
+        for key in agent_keys(os.environ.get("CTXPIPE_API_KEY"), concurrency):
+            keys.put(key)
     run_cap = (tier or {}).get("runCapUsd")
     if args.run_cap_usd is not None:
         if args.run_cap_usd > min(run_cap or float("inf"), *(config["models"][m]["runCapUsd"] for m in models)):
@@ -628,20 +633,19 @@ def main():
                 lock.notify_all()
 
     def attempts(job, reserve, held):
-        arm_name = job[2]
-        arm = config["arms"][arm_name.split(":")[0]]
-        endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
+        base = job[2].split(":")[0]
+        arm = config["arms"][base]
         # The run keeps the key of its agent slot until its last attempt ends.
         key = keys.get_nowait() if arm["mcp"] else None
         try:
-            run_attempts(job, reserve, held, arm, endpoint, key)
+            run_attempts(job, reserve, held, base, arm, key)
         finally:
             if key:
                 keys.put(key)
 
-    def run_attempts(job, reserve, held, arm, endpoint, key):
+    def run_attempts(job, reserve, held, base, arm, key):
         model_name, model, arm_name, task, trial, cached, cache_path = job
-        base = arm_name.split(":")[0]
+        endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
         task_dir = args.tasks_dir / task
         files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
         run = None

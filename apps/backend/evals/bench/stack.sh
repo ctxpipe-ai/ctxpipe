@@ -414,14 +414,15 @@ up() {
     rm -f "$file"
     state_set key "$org $(volume_id)"
   fi
-  # One personal key for each agent slot of run.py (MAX_AGENTS), in the
-  # keychain items orgbench-local-user-key-1 to -8: with one key for each
-  # agent, each agent is its own principal of the MCP server, as each person
-  # who connects is. Its in-flight limit then applies to one agent, not to
-  # all agents of a build together.
-  if [ "$(state_get userkeys)" != "$org $(volume_id)" ] || ! keychain orgbench-local-user-key-8 "$USER" >/dev/null; then
+  # One personal key for each agent slot of run.py (agent_slots, the
+  # MAX_AGENTS of run.py), in the keychain items orgbench-local-user-key-1 to
+  # -N: with one key for each agent, each agent is its own principal of the
+  # MCP server, as each person who connects is. Its in-flight limit then
+  # applies to one agent, not to all agents of a build together.
+  local agent_slots=8
+  if [ "$(state_get userkeys)" != "$org $(volume_id) $agent_slots" ] || ! keychain "orgbench-local-user-key-$agent_slots" "$USER" >/dev/null; then
     local i
-    for i in 1 2 3 4 5 6 7 8; do
+    for i in $(seq 1 "$agent_slots"); do
       local file="$state/user-key-$org-$i"
       rm -f "$file"
       backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
@@ -429,7 +430,7 @@ up() {
       printf 'add-generic-password -U -s orgbench-local-user-key-%s -a %s -w %s\n' "$i" "$USER" "$(cat "$file")" | security -i
       rm -f "$file"
     done
-    state_set userkeys "$org $(volume_id)"
+    state_set userkeys "$org $(volume_id) $agent_slots"
   fi
   status "$twin"
 }
