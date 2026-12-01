@@ -553,7 +553,11 @@ print(json.dumps({
       job.environment.extra_docker_compose.map((f: string) =>
         f.split("/").at(-1),
       ),
-    ).toEqual(["model-gateway.yaml", "source-tools.yaml"])
+    ).toEqual([
+      "model-gateway.yaml",
+      "egress-sidecar.yaml",
+      "source-tools.yaml",
+    ])
     expect(job.agents[0].extra_allowed_hosts).toEqual([
       "ctxpipe-model-gateway",
       "github-snapshot",

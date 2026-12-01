@@ -161,7 +161,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # The diagnostic arm: Claude Code sends each MCP tool in each request,
         # with no ToolSearch tool and no deferred MCP tool (tool search).
         agent["env"] = {"ENABLE_TOOL_SEARCH": "false"}
-    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml")]}
+    # Each trial: the model gateway, and the read timeout of the egress
+    # sidecar of Harbor (egress-sidecar.yaml, CTX-1917).
+    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml"), str(BENCH / "egress-sidecar.yaml")]}
     if arm["mcp"]:
         # The proxy adds the bench key and the conversation id of the run
         # (mcp-proxy.yaml): the agent container has no key.
