@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { parse } from "smol-toml"
@@ -138,7 +138,7 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       expect(after).not.toContain("memories = false")
       // The summary does not claim a change that init did not make.
       expect(output).toContain(
-        "Codex memories not changed: turn them off by hand",
+        "Codex memories not changed in this repo: turn them off by hand",
       )
       expect(output).not.toContain("Codex memories off in this repo")
       const check = hostMemoryCheck(cwd, home)
@@ -174,17 +174,65 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     ).not.toContain("[features]")
   })
 
-  it("changes no home file: the setting is for this repository only", () => {
-    const { cwd, home } = freshRepo("user-scope")
+  it("changes no home file at repo scope", () => {
+    const { cwd, home } = freshRepo("repo-scope")
 
+    init(cwd, home, "claude,codex", "--scope", "repo")
+
+    expect(existsSync(join(home, ".claude", "settings.json"))).toBe(false)
+    expect(existsSync(join(home, ".codex", "config.toml"))).toBe(false)
+  })
+
+  // The repository setting reaches a checkout only once it has the commit; the
+  // user setting reaches each new session at once (CTX-1869).
+  it("turns the memory off in the user settings at user or both scope", () => {
+    const { cwd, home } = freshRepo("user-scope")
+    mkdirSync(join(home, ".claude"), { recursive: true })
+    writeFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ theme: "dark" }),
+    )
+
+    const planned = plannedChanges(cwd, home, "claude,codex", "--scope", "both")
     init(cwd, home, "claude,codex", "--scope", "both")
 
     expect(
-      readJson(join(home, ".claude", "settings.json")).autoMemoryEnabled,
-    ).toBeUndefined()
+      planned.filter((line) => line.includes("user settings")),
+    ).toHaveLength(2)
+    expect(readJson(join(home, ".claude", "settings.json"))).toMatchObject({
+      theme: "dark",
+      autoMemoryEnabled: false,
+    })
     expect(
-      readFileSync(join(home, ".codex", "config.toml"), "utf8"),
-    ).not.toContain("[features]")
+      parse(readFileSync(join(home, ".codex", "config.toml"), "utf8")).features,
+    ).toEqual({ memories: false })
+  })
+
+  it("keeps a value that the user set, and keeps all with --keep-host-memory", () => {
+    const set = freshRepo("user-chosen")
+    mkdirSync(join(set.home, ".claude"), { recursive: true })
+    writeFileSync(
+      join(set.home, ".claude", "settings.json"),
+      JSON.stringify({ autoMemoryEnabled: true }),
+    )
+    mkdirSync(join(set.home, ".codex"), { recursive: true })
+    writeFileSync(
+      join(set.home, ".codex", "config.toml"),
+      "[features]\nmemories = true\n",
+    )
+    init(set.cwd, set.home, "claude,codex", "--scope", "user")
+    expect(
+      readJson(join(set.home, ".claude", "settings.json")).autoMemoryEnabled,
+    ).toBe(true)
+    expect(
+      readFileSync(join(set.home, ".codex", "config.toml"), "utf8"),
+    ).toContain("memories = true")
+
+    const kept = freshRepo("user-keep")
+    init(kept.cwd, kept.home, "claude", "--scope", "user", "--keep-host-memory")
+    expect(
+      readJson(join(kept.home, ".claude", "settings.json")).autoMemoryEnabled,
+    ).toBeUndefined()
   })
 
   it("lists nothing to change on a second run", () => {
@@ -232,7 +280,7 @@ describe("memory doctor reports the committed host memory setting", () => {
 
     expect(check?.status).toBe("warn")
     expect(check?.detail).toMatch(
-      /^Claude Code auto memory is not set in \.claude\/settings\.json: run `.+ memory init`, or set "autoMemoryEnabled": false in \.claude\/settings\.json\. /,
+      /^Claude Code auto memory is not set in \.claude\/settings\.json: run `.+ memory init` \(with --scope both for your user settings too\), or set "autoMemoryEnabled": false in \.claude\/settings\.json\. /,
     )
     expect(check?.detail).toContain(override)
   })
@@ -299,5 +347,41 @@ describe("memory doctor reports the committed host memory setting", () => {
     expect(check?.detail).toBe(
       `Claude Code auto memory, Codex memories off in the committed config. ${override}`,
     )
+  })
+})
+
+describe("memory doctor and the user setting of the hosts' memory", () => {
+  it("is ok when only the user settings turn the memory off", () => {
+    const { cwd, home } = freshRepo("doctor-user-off")
+    init(cwd, home, "claude", "--keep-host-memory")
+    mkdirSync(join(home, ".claude"), { recursive: true })
+    writeFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ autoMemoryEnabled: false }),
+    )
+
+    expect(hostMemoryCheck(cwd, home)?.status).toBe("ok")
+  })
+
+  it("warns when the repository turns it on, also when the user settings turn it off", () => {
+    // Project settings take precedence over user settings.
+    const { cwd, home } = freshRepo("doctor-repo-on")
+    init(cwd, home, "claude", "--keep-host-memory")
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        ...readJson(join(cwd, ".claude", "settings.json")),
+        autoMemoryEnabled: true,
+      }),
+    )
+    mkdirSync(join(home, ".claude"), { recursive: true })
+    writeFileSync(
+      join(home, ".claude", "settings.json"),
+      JSON.stringify({ autoMemoryEnabled: false }),
+    )
+
+    const check = hostMemoryCheck(cwd, home)
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).not.toContain("\n")
   })
 })

@@ -22,14 +22,17 @@ type HostMemory = {
   file: string
   /** The step that turns the memory off by hand. */
   step: string
-  /** The operation that turns the memory off in the repository at `cwd`, or null when it is off. */
-  offOperation: (cwd: string) => Operation | null
   /**
-   * Whether the committed config of the repository turns the memory on. The
-   * doctor reports only this: a user setting or an environment variable can
-   * still change it on a machine (lead decision, CTX-1851).
+   * The operation that turns the memory off in the settings under `root` (the
+   * repository, or the home directory), or null when it is off. `cwd` is for
+   * the path in the description.
    */
-  committed: (repoRoot: string) => CommittedSetting
+  offOperation: (root: string, cwd: string) => Operation | null
+  /**
+   * The setting in the config under `root`: the committed config of a
+   * repository, or the user config of the home directory.
+   */
+  committed: (root: string) => CommittedSetting
 }
 
 const CODEX_STEP =
@@ -48,8 +51,8 @@ export const HOST_MEMORY = {
     folder: ".claude",
     file: ".claude/settings.json",
     step: 'set "autoMemoryEnabled": false in .claude/settings.json',
-    offOperation(cwd) {
-      const path = resolve(cwd, ".claude", "settings.json")
+    offOperation(root, cwd) {
+      const path = resolve(root, ".claude", "settings.json")
       return {
         type: "write-json",
         path,
@@ -89,10 +92,13 @@ function hostsWithOwnMemory(clients: readonly Client[]): MemoryHost[] {
 }
 
 /**
- * The host memory part of init: the off operations and a summary line. They
- * change only repository files: a home file would turn the memory off in each
- * other project of the user too. When the user gave no flag, the wizard asks;
- * without a wizard, init turns the memory off. `--keep-host-memory` keeps it.
+ * The host memory part of init: the off operations and a summary line. At
+ * repository scope, they change the committed settings of the repository; it
+ * reaches a checkout only when that checkout has the commit. At user scope,
+ * they change the user settings, which reach each new session at once; a
+ * value that the user set there stays. When the user gave no flag, the wizard
+ * asks; without a wizard, init turns the memory off. `--keep-host-memory`
+ * keeps it.
  */
 export async function planHostMemory({
   interactive,
@@ -100,37 +106,64 @@ export async function planHostMemory({
   clients,
   scope,
   cwd,
+  homeDir,
 }: {
   interactive: boolean
   keepHostMemory: boolean | undefined
   clients: Client[]
   scope: Scope
   cwd: string
+  homeDir: string
 }): Promise<{ operations: Operation[]; summary: string[] }> {
-  const hosts = scopesFor(scope).includes("repo")
-    ? hostsWithOwnMemory(clients)
-    : []
-  if (hosts.length === 0) return { operations: [], summary: [] }
-  const labels = hosts.map((host) => HOST_MEMORY[host].label).join(" and ")
+  const hosts = hostsWithOwnMemory(clients)
+  const scopes = scopesFor(scope)
+  const targets = [
+    ...(scopes.includes("repo")
+      ? hosts.map((host) => ({ host, root: cwd, where: "in this repo" }))
+      : []),
+    ...(scopes.includes("user")
+      ? hosts
+          .filter((host) => HOST_MEMORY[host].committed(homeDir) === undefined)
+          .map((host) => ({
+            host,
+            root: homeDir,
+            where: "in your user settings",
+          }))
+      : []),
+  ]
+  if (targets.length === 0) return { operations: [], summary: [] }
+  const labels = [
+    ...new Set(targets.map(({ host }) => HOST_MEMORY[host].label)),
+  ].join(" and ")
+  const places = [...new Set(targets.map(({ where }) => where))].join(" and ")
   const keep =
     keepHostMemory ??
     (interactive &&
       !(await promptConfirm(
-        `Turn off ${labels} in this repo, so that .ai/memory is the one agent memory?`,
+        `Turn off ${labels} ${places}, so that .ai/memory is the one agent memory?`,
         true,
       )))
   if (keep) return { operations: [], summary: [`${labels} kept on`] }
-  const planned = hosts.map((host) => ({
-    host,
-    operation: HOST_MEMORY[host].offOperation(cwd),
-  }))
+  const planned = targets.map((target) => {
+    const operation = HOST_MEMORY[target.host].offOperation(target.root, cwd)
+    return {
+      ...target,
+      operation:
+        operation && target.root === homeDir
+          ? {
+              ...operation,
+              description: `${operation.description} (your user settings)`,
+            }
+          : operation,
+    }
+  })
   return {
     operations: planned.flatMap(({ operation }) => operation ?? []),
     // A manual step is not done yet: the plan lists it, and the summary does not claim it.
-    summary: planned.map(({ host, operation }) =>
+    summary: planned.map(({ host, operation, where }) =>
       operation?.type === "manual"
-        ? `${HOST_MEMORY[host].label} not changed: turn them off by hand`
-        : `${HOST_MEMORY[host].label} off in this repo`,
+        ? `${HOST_MEMORY[host].label} not changed ${where}: turn them off by hand`
+        : `${HOST_MEMORY[host].label} off ${where}`,
     ),
   }
 }
@@ -185,9 +218,9 @@ function codexMemories(
  * `memories` value, a file that is not valid TOML), init changes nothing and
  * names the step for the user.
  */
-function codexOffOperation(cwd: string): Operation | null {
-  const path = resolve(cwd, ".codex", "config.toml")
-  const toml = readCodexConfig(cwd)
+function codexOffOperation(root: string, cwd: string): Operation | null {
+  const path = resolve(root, ".codex", "config.toml")
+  const toml = readCodexConfig(root)
   if (codexSetting(toml) === false) return null
   if (
     toml === "unread" ||
@@ -195,8 +228,8 @@ function codexOffOperation(cwd: string): Operation | null {
   ) {
     return {
       type: "manual",
-      description: `turn off Codex memories by hand: ${CODEX_STEP}`,
-      detail: `memory init changes only a simple [features] table: ${CODEX_STEP}.`,
+      description: `turn off Codex memories by hand: set \`memories = false\` under \`[features]\` in ${relativePath(path, cwd)}`,
+      detail: `memory init changes only a simple [features] table: set \`memories = false\` under \`[features]\` in ${relativePath(path, cwd)}.`,
     }
   }
   return {

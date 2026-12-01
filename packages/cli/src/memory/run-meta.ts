@@ -90,6 +90,8 @@ type StatusSnapshot = {
   hostMemory: Array<{
     host: MemoryHost
     setting: CommittedSetting
+    /** The setting in the user config of the home directory. */
+    user: CommittedSetting
     /** True when `memory init` can turn the memory off; else only the manual step can. */
     initFixes: boolean
   }>
@@ -126,7 +128,8 @@ function collectStatus(baseUrl: string): StatusSnapshot {
       .map((host) => ({
         host,
         setting: HOST_MEMORY[host].committed(cwd),
-        initFixes: HOST_MEMORY[host].offOperation(cwd)?.type !== "manual",
+        user: HOST_MEMORY[host].committed(homedir()),
+        initFixes: HOST_MEMORY[host].offOperation(cwd, cwd)?.type !== "manual",
       })),
     mode: "markdown-only",
   }
@@ -200,10 +203,10 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 }
 
 /**
- * The doctor reads only the committed config of the repository (lead
- * decision, CTX-1851): it does not copy the rules by which each host merges
- * user settings and environment variables, so it says that they can still
- * change the result.
+ * The doctor reads the committed config of the repository and the user
+ * settings, and the committed config takes precedence. It does not copy the
+ * other rules by which each host merges settings and environment variables
+ * (lead decision, CTX-1851), so it says that they can still change the result.
  */
 function hostMemoryCheck(
   hostMemory: StatusSnapshot["hostMemory"],
@@ -218,7 +221,12 @@ function hostMemoryCheck(
   }
   const override =
     "A user setting or an environment variable on a machine can still change this."
-  const notOff = hostMemory.filter(({ setting }) => setting !== false)
+  // Project settings take precedence: the user setting counts only when the
+  // repository sets nothing.
+  const notOff = hostMemory.filter(
+    ({ setting, user }) =>
+      setting !== false && !(setting === undefined && user === false),
+  )
   if (notOff.length > 0) {
     return {
       name: "host-memory",
@@ -229,7 +237,7 @@ function hostMemoryCheck(
           if (setting === "unread") return `could not read ${file}: ${step}`
           const state = setting === true ? "on" : "not set"
           const fix = initFixes
-            ? `run \`${runner} memory init\`, or ${step}`
+            ? `run \`${runner} memory init\` (with --scope both for your user settings too), or ${step}`
             : step
           return `${label} ${verb} ${state} in ${file}: ${fix}`
         })
@@ -239,7 +247,19 @@ function hostMemoryCheck(
   return {
     name: "host-memory",
     status: "ok",
-    detail: `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in the committed config. ${override}`,
+    detail: `${[
+      { place: "the committed config", committed: true },
+      { place: "your user settings", committed: false },
+    ]
+      .map(({ place, committed }) => ({
+        place,
+        labels: hostMemory
+          .filter(({ setting }) => (setting === false) === committed)
+          .map(({ host }) => HOST_MEMORY[host].label),
+      }))
+      .filter(({ labels }) => labels.length > 0)
+      .map(({ place, labels }) => `${labels.join(", ")} off in ${place}`)
+      .join("; ")}. ${override}`,
   }
 }
 

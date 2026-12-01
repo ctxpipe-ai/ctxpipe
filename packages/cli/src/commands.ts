@@ -177,6 +177,7 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
         clients: agents,
         scope,
         cwd: context.cwd,
+        homeDir: context.homeDir,
       })
     : { operations: [], summary: [] }
   const operations = [

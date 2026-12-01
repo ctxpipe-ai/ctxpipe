@@ -123,9 +123,17 @@ each choice of agents.
   `.codex/config.toml` only when it has no `features` setting, or a plain
   `[features]` table with no `memories` key. For each other form, it changes
   nothing and tells you to set `memories = false` under `[features]`
-  yourself. `memory init` does not delete the notes that the agent already
-  has, and it does not change your home settings. Codex reads the project
-  setting only in a trusted project.
+  yourself. At `--scope user` or `--scope both`, `memory init` also sets
+  the same values in your user settings: `~/.claude/settings.json` and
+  `~/.codex/config.toml`, with the same rules. A value that you set in your
+  user settings stays. `memory init` does not delete the notes that the
+  agent already has. Codex reads the project setting only in a trusted
+  project.
+- **Which setting reaches a session.** The repository setting reaches a
+  checkout only when the checkout has the commit with that setting. The user
+  setting reaches each new session on your machine at once, in each
+  repository. When the two settings are different, the repository setting
+  wins.
 
 - **Claude Code and `AGENTS.md`.** By default, Claude Code skips `AGENTS.md`
   when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user
@@ -216,9 +224,12 @@ The installed `memory-search` skill describes the full procedure.
   For each host that has a capture hook (in the repository or in your home
   directory) or a `.claude/` or `.codex/` folder in the repository, it reads
   the committed setting: `autoMemoryEnabled` in `.claude/settings.json` and
-  `memories` under `[features]` in `.codex/config.toml`. It warns when the
-  setting is on, not set, or not readable, and names the step. A user setting
-  or an environment variable on a machine can still change the setting.
+  `memories` under `[features]` in `.codex/config.toml`. When the repository
+  does not set it, the doctor reads the same key in your user settings. It
+  shows one line that warns when the setting is on, not set in the
+  repository or in your user settings, or not readable, and names the step.
+  An environment variable or another settings file on a machine can still
+  change the setting.
 - When the `AGENTS.md` of the repository has its own instructions, and your
   user settings do not set `instructionFiles` for Claude Code, `memory doctor`
   shows one line with the setting.
