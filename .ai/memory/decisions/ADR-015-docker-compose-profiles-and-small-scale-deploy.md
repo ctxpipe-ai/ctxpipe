@@ -28,6 +28,8 @@ Legacy Compose had containerized dev commands and removed `Dockerfile.dev` files
 
 5. **Secrets and public URLs** — Deploy operators set **`AUTH_SECRET`**, **`AUTH_BASE_URL`**, **`AUTH_ALLOWED_ORIGINS`**, and **`CTXPIPE_PUBLIC_APP_URL`** in root `.env` (see [`docker-compose.env.example`](../../../docker-compose.env.example)). Compose does not use `${VAR:?}` for `AUTH_SECRET` so **`pnpm dev:infra`** works without those variables; unset secrets fail at app startup when running the **deploy** profile.
 
+6. **State, settings, and health** *(2026-12-01, [CTX-1740](https://linear.app/ctxpipe/issue/CTX-1740))* — Each service keeps its state on a named volume, Postgres on **`postgres_data`** in both profiles, so `docker compose down` keeps the data. The deploy profile passes the settings of the self-host docs to the services that read them; a short list that few deployments set needs an override file (the Docker docs page names it). The env contract test (`apps/backend/src/config/deploy-env.contract.test.ts`) checks the required settings. The app services have Docker health checks on what their code serves: the backend `/.status`, a static file of the UI, an answer of the codesearch API and of Zoekt, and the OpenWorkflow process of the worker (it serves no HTTP).
+
 ## Consequences
 
 **Positive**

@@ -29,6 +29,7 @@ x-model-env: &model-env
   MODEL_MEDIUM_NAME: ${MODEL_MEDIUM_NAME:-}
   MODEL_HIGH_NAME: ${MODEL_HIGH_NAME:-}
   MODEL_EMBEDDING_NAME: ${MODEL_EMBEDDING_NAME:-}
+  MODEL_VISION_NAME: ${MODEL_VISION_NAME:-}
   MODEL_BEDROCK_AWS_REGION: ${MODEL_BEDROCK_AWS_REGION:-}
   DECISION_MODEL_PROVIDER: ${DECISION_MODEL_PROVIDER:-}
   DECISION_MODEL_NAME: ${DECISION_MODEL_NAME:-}
@@ -74,6 +75,8 @@ services:
       POSTGRES_USER: ${POSTGRES_USER:-ctxpipe}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-ctxpipe}
       POSTGRES_DB: ${POSTGRES_DB:-ctxpipe}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
     # Never published: Docker routes to a container's published ports from
     # other networks, chat sandboxes included. Host dev uses `infra-host-ports`.
     healthcheck:
@@ -414,6 +417,26 @@ services:
       PAGERDUTY_CLIENT_ID: ${PAGERDUTY_CLIENT_ID:-}
       PAGERDUTY_CLIENT_SECRET: ${PAGERDUTY_CLIENT_SECRET:-}
       PAGERDUTY_REDIRECT_URI: ${PAGERDUTY_REDIRECT_URI:-}
+      # Mail for verification, password reset and invitations.
+      SMTP_CONNECTION_URL: ${SMTP_CONNECTION_URL:-}
+      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS:-}
+      # Sign-in providers: each is on when its client ID and secret are set.
+      GITHUB_CLIENT_ID: ${GITHUB_CLIENT_ID:-}
+      GITHUB_CLIENT_SECRET: ${GITHUB_CLIENT_SECRET:-}
+      GITHUB_WEB_URL: ${GITHUB_WEB_URL:-}
+      GITHUB_REDIRECT_URI: ${GITHUB_REDIRECT_URI:-}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      MICROSOFT_CLIENT_ID: ${MICROSOFT_CLIENT_ID:-}
+      MICROSOFT_CLIENT_SECRET: ${MICROSOFT_CLIENT_SECRET:-}
+      ATLASSIAN_CLIENT_ID: ${ATLASSIAN_CLIENT_ID:-}
+      ATLASSIAN_CLIENT_SECRET: ${ATLASSIAN_CLIENT_SECRET:-}
+      # The GitHub App of the deployment. Connections that the in-product
+      # wizard made keep their own App in the database.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:-}
+      GITHUB_APP_SLUG: ${GITHUB_APP_SLUG:-}
     ports:
       - "${CTXPIPE_BACKEND_HOST_PORT:-3000}:3000"
     volumes:
@@ -426,6 +449,12 @@ services:
         # Fixed: Agent Vault may dial only this private address.
         ipv4_address: 172.30.99.10
         aliases: [backend.sandbox.ctxpipe.internal]
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3000/.status"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
     # Not `dind`, `chat-sandbox-image` or `agent-vault`: without them only
     # chat fails (503).
     depends_on:
@@ -482,11 +511,21 @@ services:
       PAGERDUTY_CLIENT_ID: ${PAGERDUTY_CLIENT_ID:-}
       PAGERDUTY_CLIENT_SECRET: ${PAGERDUTY_CLIENT_SECRET:-}
       PAGERDUTY_REDIRECT_URI: ${PAGERDUTY_REDIRECT_URI:-}
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
+      GITHUB_PRIVATE_KEY: ${GITHUB_PRIVATE_KEY:-}
     volumes:
       - sandbox_client_certs:/certs/client:ro
       - agent_vault_owner:/run/agent-vault:ro
       - clickhouse_writer:/run/clickhouse-writer:ro
     networks: [default, sandbox]
+    # The worker serves no HTTP. It is healthy while the OpenWorkflow worker,
+    # the child of its supervisor, runs.
+    healthcheck:
+      test: ["CMD", "pgrep", "-f", "openworkflow/cli"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+      start_period: 30s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -515,6 +554,13 @@ services:
     # Loopback only: users reach this service through the backend.
     ports:
       - "127.0.0.1:${CTXPIPE_UI_HOST_PORT:-3002}:3002"
+    # A static file: no page render and no call to the backend.
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:3002/robots.txt"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 30s
 
   codesearch:
     profiles: [deploy]
@@ -540,6 +586,15 @@ services:
       - zoekt_index_deploy:/data/zoekt-index
       - repo_cache:/data/repo-cache
       - indexer_cache:/data/indexer-cache
+    # The API (it answers 401 without a token) and the Zoekt webserver. A
+    # fetch fails only when nothing listens on its port. The start can clean
+    # a large cache first.
+    healthcheck:
+      test: ["CMD", "bun", "-e", "await Promise.all([fetch('http://127.0.0.1:3001/'), fetch('http://127.0.0.1:6070/')])"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 120s
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -565,6 +620,8 @@ configs:
     file: ./scripts/sandbox-dind/daemon.json
 
 volumes:
+  # The application database. Back it up (see the self-hosting docs).
+  postgres_data:
   # Sandbox containers and images. Disposable: conversations keep their work
   # in git, and the chat image is rebuilt by `chat-sandbox-image`.
   sandbox_docker:
