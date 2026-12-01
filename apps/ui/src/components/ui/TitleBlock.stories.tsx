@@ -28,7 +28,7 @@ async function expectPairGap(canvasElement: HTMLElement, title: string) {
     heading.getBoundingClientRect().bottom
   const block = description.parentElement
   if (!block) throw new Error("The description has no block.")
-  const pair = parseFloat(getComputedStyle(block).rowGap)
+  const pair = Number.parseFloat(getComputedStyle(block).rowGap)
   expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
 }
 

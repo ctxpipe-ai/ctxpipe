@@ -31,7 +31,7 @@ export const ConnectionAccount = meta.story({
       value.getBoundingClientRect().top - label.getBoundingClientRect().bottom
     const item = value.parentElement
     if (!item) throw new Error("The value has no item.")
-    const pair = parseFloat(getComputedStyle(item).rowGap)
+    const pair = Number.parseFloat(getComputedStyle(item).rowGap)
     expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
   },
 })
