@@ -166,10 +166,15 @@ export function OrgAtlassianOauthPanel({
           : "max-w-lg space-y-related rounded-md border border-border p-4"
       }
     >
-      {embedded ? null : (
-        <h3 className="type-label text-foreground">Atlassian OAuth (3LO)</h3>
+      {embedded ? (
+        help
+      ) : (
+        // The heading and its steps have the pair space.
+        <div className="flex flex-col gap-pair">
+          <h3 className="type-label text-foreground">Atlassian OAuth (3LO)</h3>
+          <div className="space-y-related">{help}</div>
+        </div>
       )}
-      {help}
       <TextField
         label="Client ID"
         value={clientId}

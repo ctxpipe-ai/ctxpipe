@@ -866,9 +866,9 @@ export function WorkspaceAddRepositoriesDialog(props: {
                 <Tab id="select">Select GitHub</Tab>
                 <Tab id="paste">Paste URL</Tab>
               </TabList>
-              <TabPanel id="select" className="space-y-3 p-0">
+              <TabPanel id="select" className="space-y-related p-0">
                 {connectionIds.length === 0 ? (
-                  <p className="text-sm text-muted-foreground">
+                  <p className="type-body text-muted-foreground">
                     <Link href={`/${orgSlug}/connectors`}>
                       Connect GitHub on the Connectors page first.
                     </Link>
@@ -888,15 +888,15 @@ export function WorkspaceAddRepositoriesDialog(props: {
                     {reposQuery.isPending ? (
                       <InlineLoader label="Loading repositories" />
                     ) : reposQuery.isError ? (
-                      <p className="text-sm text-muted-foreground">
+                      <p className="type-body text-muted-foreground">
                         Could not load the GitHub repositories.
                       </p>
                     ) : eligibleRepos.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">
+                      <p className="type-body text-muted-foreground">
                         No installation repositories left to link.
                       </p>
                     ) : filteredRepos.length === 0 ? (
-                      <p className="text-sm text-muted-foreground">
+                      <p className="type-body text-muted-foreground">
                         No repositories match that search.
                       </p>
                     ) : (

@@ -333,13 +333,13 @@ function UpgradeDetail(props: {
             </span>
           </DisclosureHeader>
           <DisclosurePanel className="px-2">
-            <div className="flex flex-col gap-2 pb-1">
+            <div className="flex flex-col gap-related pb-1">
               {stepsWithReport.map((step) => (
-                <div key={step.format}>
-                  <p className="text-xs text-foreground">
+                <div key={step.format} className="flex flex-col gap-pair">
+                  <p className="type-meta text-foreground">
                     Format {step.format}: {step.title}
                   </p>
-                  <ul className="mt-1 flex flex-col gap-1 text-xs break-words text-muted-foreground">
+                  <ul className="flex flex-col gap-pair break-words text-muted-foreground *:type-meta">
                     {step.report.map((line) => (
                       <li key={`${step.format}-${line}`}>{line}</li>
                     ))}
@@ -816,11 +816,11 @@ function HistoryRow(props: {
             </div>
             <AriaDisclosurePanel>
               <div className="pb-3 pl-6.5">
-                <p className="max-w-prose text-muted-foreground">
+                <p className="max-w-prose type-body text-muted-foreground">
                   {upgradeDescription(item)}
                 </p>
                 {meta.length ? (
-                  <p className="mt-1.5 max-w-prose text-muted-foreground">
+                  <p className="mt-pair max-w-prose type-body text-muted-foreground">
                     <FactLine facts={meta} />
                   </p>
                 ) : null}
@@ -876,7 +876,8 @@ function UpgradeHistory(props: {
           <Button
             variant="quiet"
             size="sm"
-            className="mt-1 -ml-2.5"
+            edge="start"
+            className="mt-pair"
             onPress={() => setAll((value) => !value)}
           >
             {all ? "Show fewer" : `Show all ${sorted.length}`}

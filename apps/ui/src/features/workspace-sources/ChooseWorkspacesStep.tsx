@@ -217,7 +217,9 @@ export function ChooseWorkspacesStep(props: {
         />
       )}
 
-      <p className="text-sm text-muted-foreground">{CHOOSE_WORKSPACES_HINT}</p>
+      <p className="type-body text-muted-foreground">
+        {CHOOSE_WORKSPACES_HINT}
+      </p>
     </div>
   )
 }

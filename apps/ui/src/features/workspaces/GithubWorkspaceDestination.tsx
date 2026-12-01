@@ -8,6 +8,7 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import {
   Skeleton,
+  SkeletonCapLine,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -86,13 +87,13 @@ export function GithubWorkspaceDestination({
                   className="flex items-center gap-3 rounded-md border border-transparent p-4"
                 >
                   <Skeleton className="size-9 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <SkeletonText
-                      className="font-medium"
+                  <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <SkeletonCapLine
+                      className="type-label"
                       boneClassName="w-40"
                     />
                     <SkeletonText
-                      className="mt-1 font-mono text-xs"
+                      className="font-mono type-meta trim-none"
                       boneClassName="w-56"
                     />
                   </div>
@@ -172,11 +173,11 @@ export function GithubWorkspaceDestination({
                       aria-hidden
                     />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-foreground">
+                  <span className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <span className="type-label text-foreground">
                       {workspace.displayName}
                     </span>
-                    <span className="mt-1 block truncate font-mono text-xs text-muted-foreground">
+                    <span className="truncate font-mono type-meta trim-none text-muted-foreground">
                       {workspaceRepoLine(workspace)}
                     </span>
                   </span>
