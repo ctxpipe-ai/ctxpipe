@@ -1,5 +1,6 @@
 import { type ReactNode, type RefObject, useEffect, useRef } from "react"
 
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { scrollToPaneTop } from "@/lib/scroll-pane"
 import { cn } from "@/lib/utils"
 
@@ -92,27 +93,19 @@ export function SettingsCard(props: {
         props.danger && "border-red-400/15",
       )}
     >
-      <div className="flex items-baseline justify-between gap-3 px-5 pt-5">
-        <div className="min-w-0 trim-cap-start">
-          <h2
-            id={`${id}-title`}
-            className="text-sm font-medium text-foreground"
-          >
-            {settingsPartTitle[props.part]}
-          </h2>
-          {props.description ? (
-            <p className="mt-0.5 max-w-prose text-xs text-muted-foreground">
-              {props.description}
-            </p>
-          ) : null}
-        </div>
-        {props.status ? (
-          <p className="shrink-0 text-xs text-muted-foreground trim-cap">
-            {props.status}
-          </p>
-        ) : null}
-      </div>
-      <div className="trim-cap-end px-5 pt-3 pb-5">{props.children}</div>
+      <TitleBlock
+        size="section"
+        titleId={`${id}-title`}
+        title={settingsPartTitle[props.part]}
+        description={props.description}
+        actions={
+          props.status ? (
+            <p className="type-meta text-muted-foreground">{props.status}</p>
+          ) : null
+        }
+        className="px-5 pt-5"
+      />
+      <div className="trim-cap px-5 pt-related pb-5">{props.children}</div>
       {props.footer ? (
         <div className="flex items-center justify-end gap-2 border-t border-white/[0.06] p-5">
           {props.footer}

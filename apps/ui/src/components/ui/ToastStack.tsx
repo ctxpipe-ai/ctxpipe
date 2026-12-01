@@ -11,8 +11,7 @@ import {
 
 import { cn } from "@/lib/utils"
 
-/** The space between two open toasts, and the step of the closed stack (px). */
-const GAP = 12
+/** The step of the closed stack (px). */
 const PEEK = 10
 /** The closed stack shows the front toast and two edges behind it. */
 const VISIBLE = 3
@@ -86,12 +85,13 @@ export function ToastStack(props: {
       >
         {toasts.map((toast, index) => {
           const openY = offset
-          offset += (heights[toast.id] ?? 0) + GAP
+          offset += heights[toast.id] ?? 0
           const front = index === 0
           const style = {
             zIndex: toasts.length - index,
             "--toast-closed-y": `${index * PEEK}px`,
-            "--toast-open-y": `${openY}px`,
+            // Two open toasts are related blocks (`--spacing-related`).
+            "--toast-open-y": `calc(${openY}px + ${index} * var(--spacing-related))`,
             "--toast-closed-scale": `${1 - index * 0.03}`,
             "--toast-closed-height": `${frontHeight}px`,
           } as CSSProperties
@@ -106,7 +106,7 @@ export function ToastStack(props: {
                 "group-data-open/stack:translate-y-(--toast-open-y) group-data-open/stack:scale-100 group-focus-within/stack:translate-y-(--toast-open-y) group-focus-within/stack:scale-100",
                 // The space under an open toast keeps the hover, so the stack
                 // stays open while the pointer moves to the next toast.
-                "before:absolute before:inset-x-0 before:top-full before:h-3",
+                "before:absolute before:inset-x-0 before:top-full before:h-related",
                 front
                   ? "relative"
                   : [

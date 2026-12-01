@@ -3,19 +3,8 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query"
 import { useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/Card"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Card, CardContent, CardHeader } from "@/components/ui/Card"
+import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
 import {
@@ -24,6 +13,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
 import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
 import { userClient } from "@/lib/api"
@@ -124,13 +114,10 @@ export function ConnectedAppsCard() {
           "ring-0 [&>span[aria-hidden]]:hidden",
         )}
       >
-        <CardHeader>
-          <CardTitle>Connected apps</CardTitle>
-          <CardDescription className="max-w-prose">
-            Apps that you connected to ctxpipe with OAuth, for example an MCP
-            client. Each app can reach only the organizations you select.
-          </CardDescription>
-        </CardHeader>
+        <CardHeader
+          title="Connected apps"
+          description="Apps that you connected to ctxpipe with OAuth, for example an MCP client. Each app can reach only the organizations you select."
+        />
         <CardContent className="space-y-4">
           {loading ? (
             // The box of the app list: the same card border, padding and gap.
@@ -299,13 +286,11 @@ function EditOrganizationsModal(props: {
     >
       <Dialog>
         <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Organizations for {name}</DialogTitle>
-            <DialogDescription>
-              The app can reach only the organizations you select. The change
-              applies to its next call.
-            </DialogDescription>
-          </DialogHeader>
+          <TitleBlock
+            size="dialog"
+            title={<>Organizations for {name}</>}
+            description="The app can reach only the organizations you select. The change applies to its next call."
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           {organizationsPending ? (
             // The box of `OrganizationPicker`: a check box and two text lines per row.
@@ -377,12 +362,11 @@ function RevokeModal(props: {
     >
       <Dialog role="alertdialog">
         <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Revoke {name}?</DialogTitle>
-            <DialogDescription>
-              The app loses access at once. To use it again, connect it again.
-            </DialogDescription>
-          </DialogHeader>
+          <TitleBlock
+            size="dialog"
+            title={<>Revoke {name}?</>}
+            description="The app loses access at once. To use it again, connect it again."
+          />
           {error ? (
             <InlineAlert variant="error" title="The app still has access">
               {asSentence(error)} Try again.

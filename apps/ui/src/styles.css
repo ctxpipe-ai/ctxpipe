@@ -191,6 +191,24 @@
   --radius-xl: 0.2rem;
   --radius-2xl: 0.2rem;
 
+  /*
+   * Space between two blocks, named by the relation of the blocks. Each value
+   * is the visible gap between two texts that have the cap trim of their
+   * `type-*` role: from the baseline of one text to the cap height of the
+   * next. Use them with each spacing utility (`gap-pair`, `mt-related`,
+   * `space-y-group`, `py-section`). See DESIGN.md "Alignment and spacing".
+   *
+   * pair: a title and its description, a label and its value or control, a
+   * control and its help or error text.
+   * related: two paragraphs, a text and its actions, two fields.
+   * group: two groups of fields, two sections of a card or a dialog.
+   * section: two sections of a page.
+   */
+  --spacing-pair: 0.625rem;
+  --spacing-related: 1rem;
+  --spacing-group: 1.5rem;
+  --spacing-section: 2.5rem;
+
   /* Motion: small elements only, 100 ms by default. See DESIGN.md "Motion". */
   --default-transition-duration: 100ms;
 
@@ -477,6 +495,73 @@
   width: var(--cap-icon-size);
   height: var(--cap-icon-size);
   margin: calc((1cap - var(--cap-icon-size)) / 2);
+}
+
+/*
+ * Text roles. Each role sets the size, the line height, the weight and the
+ * tracking of one kind of text (DESIGN.md "Type"), and the cap trim of the
+ * element. The space between two blocks of text is then the spacing token
+ * alone (`gap-pair`), with no half-leading. A role sets no color.
+ *
+ * type-title: the title of a product screen.
+ * type-heading: the title of a section, a card or a dialog.
+ * type-label: strong small text, such as a field label or a row title.
+ * type-body: body text.
+ * type-meta: meta text, such as a date or a count.
+ *
+ * Put the role on the element that holds the text: a flex, grid or
+ * inline-block box does not pass the trim to its children. A line that holds
+ * an inline button goes into the space below it: use `trim-cap-start` on that
+ * element too. Text that clips (`truncate`, `line-clamp`) needs `trim-none`.
+ * tailwind-merge (`src/lib/utils.ts`) puts the roles in the font size group,
+ * so a `text-*` size and a role do not stay together.
+ */
+@utility type-title {
+  font-size: var(--text-xl);
+  line-height: var(--text-xl--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-tight);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-heading {
+  font-size: var(--text-base);
+  line-height: var(--text-base--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-label {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: var(--font-weight-medium);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-body {
+  font-size: var(--text-sm);
+  line-height: var(--text-sm--line-height);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+@utility type-meta {
+  font-size: var(--text-xs);
+  line-height: var(--text-xs--line-height);
+  font-weight: var(--font-weight-normal);
+  letter-spacing: var(--tracking-normal);
+  text-box: trim-both cap alphabetic;
+}
+
+/*
+ * No trim, for text that clips (`truncate`, `line-clamp`): a trim there cuts
+ * the ascenders and the descenders.
+ */
+@utility trim-none {
+  text-box: normal;
 }
 
 @layer base {

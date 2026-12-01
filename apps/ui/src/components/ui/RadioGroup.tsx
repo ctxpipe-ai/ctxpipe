@@ -10,10 +10,10 @@ import {
   Radio as RACRadio,
   RadioGroup as RACRadioGroup,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { Description, FieldError, Label } from "@/components/ui/Field"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 interface RadioGroupProps extends Omit<RACRadioGroupProps, "children"> {
   label?: string
@@ -33,7 +33,7 @@ export function RadioGroup(props: RadioGroupProps) {
       {...props}
       className={composeTailwindRenderProps(
         props.className,
-        "group flex flex-col gap-2 font-sans",
+        "group flex flex-col gap-pair font-sans",
       )}
     >
       <Label>{props.label}</Label>

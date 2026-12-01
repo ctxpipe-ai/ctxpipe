@@ -20,21 +20,9 @@ import { useState } from "react"
 
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
-import {
-  Card,
-  CardContent,
-  CardDescription,
-  CardFooter,
-  CardHeader,
-  CardTitle,
-} from "@/components/ui/Card"
+import { Card, CardContent, CardFooter, CardHeader } from "@/components/ui/Card"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Dialog } from "@/components/ui/Dialog"
 import { Form } from "@/components/ui/Form"
 import { GridList, GridListItem } from "@/components/ui/GridList"
 import { InlineAlert } from "@/components/ui/InlineAlert"
@@ -47,6 +35,7 @@ import {
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
 import { OrganizationPicker } from "@/features/auth/OrganizationPicker"
 import {
@@ -273,40 +262,42 @@ function ApiKeysCard(props: ApiKeysCardProps) {
           "ring-0 [&>span[aria-hidden]]:hidden",
         )}
       >
-        <CardHeader>
-          <CardTitle>API keys</CardTitle>
-          <CardDescription className="max-w-prose space-y-2">
-            <p>{localization.API_KEYS_DESCRIPTION}</p>
-            <p>
-              Send it as{" "}
-              <code className="font-mono text-xs text-foreground/80">
-                x-api-key
-              </code>
-              , or{" "}
-              <code className="font-mono text-xs text-foreground/80">
-                Bearer
-              </code>{" "}
-              to MCP.{" "}
-              {isOrganization ? (
-                <Link
-                  to="/.auth/account/$accountView"
-                  params={{ accountView: "api-keys" }}
-                  className="font-medium text-teal-400 underline-offset-4 hover:underline"
-                >
-                  Use a personal key instead.
-                </Link>
-              ) : (
-                <Link
-                  to="/.auth/organization/$organizationView"
-                  params={{ organizationView: "api-keys" }}
-                  className="font-medium text-teal-400 underline-offset-4 hover:underline"
-                >
-                  Use an organization key instead.
-                </Link>
-              )}
-            </p>
-          </CardDescription>
-        </CardHeader>
+        <CardHeader
+          title="API keys"
+          description={
+            <div className="space-y-2">
+              <p>{localization.API_KEYS_DESCRIPTION}</p>
+              <p>
+                Send it as{" "}
+                <code className="font-mono text-xs text-foreground/80">
+                  x-api-key
+                </code>
+                , or{" "}
+                <code className="font-mono text-xs text-foreground/80">
+                  Bearer
+                </code>{" "}
+                to MCP.{" "}
+                {isOrganization ? (
+                  <Link
+                    to="/.auth/account/$accountView"
+                    params={{ accountView: "api-keys" }}
+                    className="font-medium text-teal-400 underline-offset-4 hover:underline"
+                  >
+                    Use a personal key instead.
+                  </Link>
+                ) : (
+                  <Link
+                    to="/.auth/organization/$organizationView"
+                    params={{ organizationView: "api-keys" }}
+                    className="font-medium text-teal-400 underline-offset-4 hover:underline"
+                  >
+                    Use an organization key instead.
+                  </Link>
+                )}
+              </p>
+            </div>
+          }
+        />
         <CardContent className="space-y-4">
           {keysLoading ? (
             // The box of the key list: the same border, row padding and row height.
@@ -611,14 +602,17 @@ function CreateApiKeyModal(props: {
             })
           }}
         >
-          <DialogHeader>
-            <DialogTitle>Create API key</DialogTitle>
-            <DialogDescription>
-              {pickOrganizations
-                ? "Name the key, select its organizations, and choose an expiry. The secret is shown once."
-                : "Name the key and choose an expiry. The secret is shown once."}
-            </DialogDescription>
-          </DialogHeader>
+          <TitleBlock
+            size="dialog"
+            title="Create API key"
+            description={
+              <>
+                {pickOrganizations
+                  ? "Name the key, select its organizations, and choose an expiry. The secret is shown once."
+                  : "Name the key and choose an expiry. The secret is shown once."}
+              </>
+            }
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           <TextField
             label="Name"
@@ -714,12 +708,11 @@ function CreatedSecretDialog(props: {
 
   return (
     <Dialog>
-      <DialogHeader>
-        <DialogTitle>API key created</DialogTitle>
-        <DialogDescription>
-          Copy the key now. ctxpipe shows it only one time.
-        </DialogDescription>
-      </DialogHeader>
+      <TitleBlock
+        size="dialog"
+        title="API key created"
+        description="Copy the key now. ctxpipe shows it only one time."
+      />
       <div className="mt-4">
         <CopyableBlock
           value={secret}
@@ -805,13 +798,11 @@ function EditKeyOrganizationsModal(props: {
     >
       <Dialog>
         <div className="flex flex-col gap-5">
-          <DialogHeader>
-            <DialogTitle>Organizations for {keyName}</DialogTitle>
-            <DialogDescription>
-              The key can reach only the organizations you select. The change
-              applies to its next call.
-            </DialogDescription>
-          </DialogHeader>
+          <TitleBlock
+            size="dialog"
+            title={<>Organizations for {keyName}</>}
+            description="The key can reach only the organizations you select. The change applies to its next call."
+          />
           {error ? <InlineAlert variant="error">{error}</InlineAlert> : null}
           {organizationsPending ? (
             <OrganizationPickerSkeleton />
