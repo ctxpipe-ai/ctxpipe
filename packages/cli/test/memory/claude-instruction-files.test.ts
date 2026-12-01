@@ -1,57 +1,21 @@
-import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-// Claude Code reads AGENTS.md through its built-in plugin `agents-md`. By
-// default it skips AGENTS.md when the project has a CLAUDE.md, and only a user,
-// `--settings` or managed settings file can change that
+import { ctxpipe, doctorCheck, freshRepo, init } from "./cli.js"
+
+// Claude Code reads AGENTS.md through its built-in plugin. By default it skips
+// AGENTS.md when the project has a CLAUDE.md, and only a user, `--settings` or
+// managed settings file can change that
 // (https://code.claude.com/docs/en/memory#choose-which-instruction-files-load).
 
-const BIN = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "bin",
-  "ctxpipe.js",
-)
 const SETTING = {
   pluginConfigs: {
     "cc-plugin-agents-md@builtin": {
       options: { instructionFiles: "claude-md-and-agents-md" },
     },
   },
-}
-
-function freshRepo(name: string): { cwd: string; home: string } {
-  const cwd = mkdtempSync(join(tmpdir(), `ctxpipe-agents-md-${name}-`))
-  execFileSync("git", ["init", "-q"], { cwd })
-  const home = mkdtempSync(join(tmpdir(), `ctxpipe-agents-md-${name}-home-`))
-  return { cwd, home }
-}
-
-function ctxpipe(cwd: string, home: string, args: string[]): string {
-  return execFileSync(process.execPath, [BIN, ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, HOME: home, CTXPIPE_ORG_SLUG: "", CTXPIPE_ORG: "" },
-  })
-}
-
-function init(cwd: string, home: string, scope: string, ...flags: string[]) {
-  return ctxpipe(cwd, home, [
-    "memory",
-    "init",
-    "--agents",
-    "claude",
-    "--scope",
-    scope,
-    "--non-interactive",
-    ...flags,
-  ])
 }
 
 function userSettings(home: string): Record<string, unknown> {
@@ -68,37 +32,35 @@ function writeUserSettings(home: string, settings: unknown): void {
   )
 }
 
-function instructionsCheck(cwd: string, home: string) {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, ["memory", "doctor", "--json"]),
-  ) as {
-    checks: Array<{ name: string; status: string; detail: string }>
-  }
-  return out.checks.find((check) => check.name === "claude-agents-md")
-}
-
 describe("memory init and the Claude Code AGENTS.md setting", () => {
   it("sets it in the user settings at user scope, and keeps the other keys", () => {
-    const { cwd, home } = freshRepo("user")
+    const { cwd, home } = freshRepo("agents-md-user")
     writeUserSettings(home, { theme: "dark" })
 
-    const out = init(cwd, home, "user")
+    const out = init(cwd, home, "claude", "--scope", "user")
 
     expect(userSettings(home)).toMatchObject({ theme: "dark", ...SETTING })
     expect(out).toContain("load AGENTS.md beside CLAUDE.md")
   })
 
   it("leaves the user settings with --keep-claude-instruction-files", () => {
-    const { cwd, home } = freshRepo("keep")
+    const { cwd, home } = freshRepo("agents-md-keep")
     writeUserSettings(home, { theme: "dark" })
 
-    init(cwd, home, "user", "--keep-claude-instruction-files")
+    init(
+      cwd,
+      home,
+      "claude",
+      "--scope",
+      "user",
+      "--keep-claude-instruction-files",
+    )
 
     expect(userSettings(home).pluginConfigs).toBeUndefined()
   })
 
   it("keeps a value that the user chose, also under the older plugin ID", () => {
-    const { cwd, home } = freshRepo("chosen")
+    const { cwd, home } = freshRepo("agents-md-chosen")
     const chosen = {
       pluginConfigs: {
         "agents-md@builtin": { options: { instructionFiles: "claude-md" } },
@@ -106,54 +68,69 @@ describe("memory init and the Claude Code AGENTS.md setting", () => {
     }
     writeUserSettings(home, chosen)
 
-    init(cwd, home, "user")
+    init(cwd, home, "claude", "--scope", "user")
 
     expect(userSettings(home).pluginConfigs).toEqual(chosen.pluginConfigs)
   })
 
   it("does not change a home file at repo scope", () => {
-    const { cwd, home } = freshRepo("repo")
+    const { cwd, home } = freshRepo("agents-md-repo")
     writeUserSettings(home, { theme: "dark" })
 
-    init(cwd, home, "repo")
+    init(cwd, home, "claude", "--scope", "repo")
 
     expect(userSettings(home)).toEqual({ theme: "dark" })
+  })
+
+  it("does the same in ctxpipe init --memory, with the same flag", () => {
+    const set = freshRepo("agents-md-init")
+    const kept = freshRepo("agents-md-init-keep")
+    const args = ["init", "--org", "acme", "--scope", "user"]
+    const more = ["--agents", "claude", "--memory", "--non-interactive"]
+
+    ctxpipe(set.cwd, set.home, [...args, ...more])
+    ctxpipe(kept.cwd, kept.home, [
+      ...args,
+      ...more,
+      "--keep-claude-instruction-files",
+    ])
+
+    expect(userSettings(set.home)).toMatchObject(SETTING)
+    expect(userSettings(kept.home).pluginConfigs).toBeUndefined()
   })
 })
 
 describe("memory doctor and the Claude Code AGENTS.md setting", () => {
-  it("reports it in one line when the repository relies on AGENTS.md", () => {
-    const { cwd, home } = freshRepo("doctor")
+  it("reports it in one line when AGENTS.md has its own instructions", () => {
+    const { cwd, home } = freshRepo("agents-md-doctor")
     writeFileSync(join(cwd, "AGENTS.md"), "# Rules\n")
-    init(cwd, home, "repo")
+    init(cwd, home, "claude", "--scope", "repo")
 
-    expect(instructionsCheck(cwd, home)?.status).toBe("warn")
-    expect(instructionsCheck(cwd, home)?.detail).not.toContain("\n")
+    const before = doctorCheck(cwd, home, "claude-agents-md")
+    expect(before?.status).toBe("warn")
+    expect(before?.detail).not.toContain("\n")
+    expect(before?.detail).toContain(
+      "npx -y ctxpipe memory init --agents claude --scope user",
+    )
 
     writeUserSettings(home, SETTING)
-    expect(instructionsCheck(cwd, home)?.status).toBe("ok")
+    expect(doctorCheck(cwd, home, "claude-agents-md")?.status).toBe("ok")
   })
 
   it("has no such check in a repository with no AGENTS.md", () => {
-    const { cwd, home } = freshRepo("no-agents")
-    init(cwd, home, "repo")
+    const { cwd, home } = freshRepo("agents-md-none")
+    init(cwd, home, "claude", "--scope", "repo")
     // The init writes no AGENTS.md block for Claude Code alone.
-    expect(instructionsCheck(cwd, home)).toBeUndefined()
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
   })
 
   it("has no such check when AGENTS.md holds only the block of memory init", () => {
-    const { cwd, home } = freshRepo("block-only")
+    const { cwd, home } = freshRepo("agents-md-block")
     // Codex gets the block in AGENTS.md; Claude Code reads its own rule file.
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      "claude,codex",
-      "--non-interactive",
-    ])
+    init(cwd, home, "claude,codex")
     expect(readFileSync(join(cwd, "AGENTS.md"), "utf8")).toContain(
       "ctxpipe-memory-capture",
     )
-    expect(instructionsCheck(cwd, home)).toBeUndefined()
+    expect(doctorCheck(cwd, home, "claude-agents-md")).toBeUndefined()
   })
 })

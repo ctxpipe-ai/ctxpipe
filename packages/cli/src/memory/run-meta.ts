@@ -165,7 +165,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     },
     captureHooksCheck(status.captureHosts, runner),
     hostMemoryCheck(status.hostMemory, runner),
-    ...claudeAgentsMd(status.cwd),
+    ...claudeAgentsMdCheck(status.cwd, homedir(), runner),
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
@@ -302,16 +302,6 @@ function samePath(a: string, b: string): boolean {
   } catch {
     return false
   }
-}
-
-function claudeAgentsMd(cwd: string): DoctorCheck[] {
-  const kit = installedHosts(cwd, homedir())
-  const check = claudeAgentsMdCheck(
-    cwd,
-    homedir(),
-    kit.repo.includes("claude") || kit.user.includes("claude"),
-  )
-  return check ? [check] : []
 }
 
 function layoutCheck(

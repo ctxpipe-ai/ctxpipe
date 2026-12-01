@@ -7,6 +7,7 @@ import { isObject } from "../mcp/json.js"
 import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
 import { promptConfirm } from "../prompts.js"
+import { installedHosts } from "./harness.js"
 import {
   MEMORY_INSTRUCTION_MARKER_END,
   MEMORY_INSTRUCTION_MARKER_START,
@@ -18,27 +19,25 @@ import {
  * only a user, `--settings` or managed settings file can change that, never a
  * project file (https://code.claude.com/docs/en/memory#choose-which-instruction-files-load).
  * Claude Code 2.1.285 and later reads the entry under the plugin ID of that
- * page or under its older ID. `.claude/rules/ai-memory.md` stays the path that
- * Claude Code always reads.
+ * page or under its older ID, `agents-md@builtin`. `.claude/rules/ai-memory.md`
+ * stays the path that Claude Code always reads.
  */
 const PLUGIN_ID = "cc-plugin-agents-md@builtin"
-const OLDER_PLUGIN_ID = "agents-md@builtin"
-const BOTH = "claude-md-and-agents-md"
+const LOAD_CLAUDE_MD_AND_AGENTS_MD = "claude-md-and-agents-md"
 
-/** The `instructionFiles` value of the user settings, under either plugin ID: undefined when it is not set. */
-function userInstructionFiles(homeDir: string): unknown {
-  const plugins = readJsonObject(
-    join(homeDir, ".claude", "settings.json"),
-  ).pluginConfigs
-  if (!isObject(plugins)) return undefined
-  for (const id of [PLUGIN_ID, OLDER_PLUGIN_ID]) {
+function userSettingsPath(homeDir: string): string {
+  return join(homeDir, ".claude", "settings.json")
+}
+
+/** Whether the user settings set `instructionFiles`, under either plugin ID. */
+function userSetsInstructionFiles(homeDir: string): boolean {
+  const plugins = readJsonObject(userSettingsPath(homeDir)).pluginConfigs
+  if (!isObject(plugins)) return false
+  return [PLUGIN_ID, "agents-md@builtin"].some((id) => {
     const plugin = plugins[id]
     const options = isObject(plugin) ? plugin.options : undefined
-    if (isObject(options) && options.instructionFiles !== undefined) {
-      return options.instructionFiles
-    }
-  }
-  return undefined
+    return isObject(options) && options.instructionFiles !== undefined
+  })
 }
 
 /**
@@ -64,7 +63,7 @@ export async function planClaudeInstructionFiles({
   if (
     !clients.includes("claude") ||
     !scopesFor(scope).includes("user") ||
-    userInstructionFiles(homeDir) !== undefined
+    userSetsInstructionFiles(homeDir)
   ) {
     return []
   }
@@ -76,7 +75,7 @@ export async function planClaudeInstructionFiles({
         true,
       )))
   if (skip) return []
-  const path = join(homeDir, ".claude", "settings.json")
+  const path = userSettingsPath(homeDir)
   return [
     {
       type: "write-json",
@@ -94,7 +93,10 @@ export async function planClaudeInstructionFiles({
             ...plugins,
             [PLUGIN_ID]: {
               ...plugin,
-              options: { ...options, instructionFiles: BOTH },
+              options: {
+                ...options,
+                instructionFiles: LOAD_CLAUDE_MD_AND_AGENTS_MD,
+              },
             },
           },
         }
@@ -128,25 +130,30 @@ function reliesOnAgentsMd(repoRoot: string): boolean {
 /**
  * Doctor: a repository whose AGENTS.md holds its own instructions and that
  * has the memory kit for Claude Code, where the user settings do not set
- * `instructionFiles`. Null when that does not apply. Only the settings key:
- * the CLI does not copy the rule of Claude Code about which file blocks
+ * `instructionFiles`. No check when that does not apply. Only the settings
+ * key: the CLI does not copy the rule of Claude Code about which file blocks
  * AGENTS.md.
  */
 export function claudeAgentsMdCheck(
   repoRoot: string,
   homeDir: string,
-  claudeHasKit: boolean,
-): { name: string; status: "ok" | "warn"; detail: string } | null {
-  if (!claudeHasKit || !reliesOnAgentsMd(repoRoot)) return null
-  return userInstructionFiles(homeDir) === undefined
-    ? {
-        name: "claude-agents-md",
-        status: "warn",
-        detail: `Claude Code skips AGENTS.md when a CLAUDE.md is near — set "instructionFiles": "${BOTH}" under pluginConfigs."${PLUGIN_ID}".options in ~/.claude/settings.json (or run memory init with --scope user)`,
-      }
-    : {
-        name: "claude-agents-md",
-        status: "ok",
-        detail: "your user settings choose the instruction files",
-      }
+  runner: string,
+): Array<{ name: string; status: "ok" | "warn"; detail: string }> {
+  const kit = installedHosts(repoRoot, homeDir)
+  const claudeHasKit =
+    kit.repo.includes("claude") || kit.user.includes("claude")
+  if (!claudeHasKit || !reliesOnAgentsMd(repoRoot)) return []
+  return [
+    userSetsInstructionFiles(homeDir)
+      ? {
+          name: "claude-agents-md",
+          status: "ok",
+          detail: "your user settings choose the instruction files",
+        }
+      : {
+          name: "claude-agents-md",
+          status: "warn",
+          detail: `Claude Code skips AGENTS.md when the project has a CLAUDE.md — run \`${runner} memory init --agents claude --scope user\`, or set "instructionFiles": "${LOAD_CLAUDE_MD_AND_AGENTS_MD}" under pluginConfigs."${PLUGIN_ID}".options in ~/.claude/settings.json`,
+        },
+  ]
 }
