@@ -8,7 +8,7 @@ On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around
 
 On 2026-12-01, the CTO decided these points:
 
-- **No stopgap.** All SCIP languages stay on, and nothing is turned off. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
+- **No stopgap.** Nothing is turned off before the sandbox is live. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
 - **No rotation.** The clean start (item 9 of decision 11) rebuilds the data, and it does not rotate the secrets of the service.
 - **One rule for dependencies in all languages.** Either each indexer gets its dependencies, or none does. No language gets a special case. A download, if any, runs inside the sandbox. The choice between "all" and "none" is open (decision 5).
@@ -18,7 +18,7 @@ On 2026-12-01, the CTO decided these points:
 
 ### The problem
 
-codesearch keeps the checkouts of all organizations under one `REPO_CACHE_DIR`. The SCIP indexers, `zoekt-index` and `ast-grep` are child processes of the codesearch Bun server. They run as the user of the server: root in hosted and in Compose, uid 1000 in the AWS CDK self-host. They see the full file system of the container, and they have the network.
+codesearch keeps the checkouts of all organizations under one `REPO_CACHE_DIR`. The SCIP indexers, `zoekt-index` and `ast-grep` are child processes of the codesearch Bun server. They run with the rights of the server. They see the full file system of the container, and they have the network.
 
 Thus an indexer can follow a symlink or a config path out of the checkout. It then reads another checkout and puts its symbols into the index of this repository.
 
@@ -102,20 +102,20 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 
 **Dependency probes.** For each language, one public repository at a fixed commit, in the production image, with empty caches. Run A has no download and no network. Run B has the download. `scip_diff` compares A with B. A reference is lost when A misses it or gives it another target.
 
-| Language (indexer) | Repository | References lost with no download | Download step (command, time, size) | Cost of the download step |
-| --- | --- | --- | --- | --- |
-| Go (scip-go) | `cli/cli` | 4.3% (15,442 of 356,517) | `go mod download`, `GOTOOLCHAIN=local`: 53 s, 437 MB | index 24 s → 115 s; 437 MB of cache |
-| Rust (rust-analyzer) | `ripgrep` | 12.9% (9,004 of 69,919) | `cargo fetch --locked`, cwd outside the checkout: 8 s, 75 MB | 75 MB |
-| TypeScript, JavaScript (scip-typescript) | `typestack/class-validator` | 6.7% (348 of 5,179) | `npm ci --ignore-scripts`: 13 s, 177 MB | 177 MB; the image has no pnpm or yarn |
-| Python (scip-python) | `pallets/flask` | 10.2% (1,358 of 13,268) | `pip install --only-binary=:all: --target` of the dependencies in `pyproject.toml`: 7 s, 23 MB | 23 MB |
-| C# (scip-dotnet) | `khellang/Scrutor` (v5.0.2) | 20.0% (913 of 4,568) | `dotnet restore`, then the index with `--skip-dotnet-restore`: 10 s, 399 MB | 431 MB |
-| Java (scip-java, Maven) | `jhy/jsoup` | 100%: no index | a first run of the indexer through the egress proxy: 70 s, 110 MB. Then the offline index step gives the same index as with open network (probed) | 70 s and 110 MB more per job without a cache |
-| Kotlin (scip-java, Gradle) | `square/kotlinpoet` | no index in A or B: in A Gradle is missing; B fails on a compiler version | not proven (decision 5) | 787 MB with open network |
-| Dart (scip_dart) | `felangel/equatable` | 100%: no index without a package config. With a minimal package config and no download: 18.8% | `dart pub get`: 5 s, 43 MB | 43 MB |
-| PHP (scip-php) | `guzzle/guzzle` | 100%: no index without `vendor/` | `composer install --no-scripts --no-plugins --no-dev`: 4 s, 3.4 MB | 3.4 MB; the image needs the zip extension |
-| Ruby (scip-ruby) | `rack-test` | 0%: scip-ruby reads only the checkout | none needed | none |
-| Debian (debian-lsp) | `debian/hello` | 0% | none needed | none |
-| C, C++ (scip-clang) | none | not applicable: no registry; the indexer needs a `compile_commands.json` from the repository | none | none |
+| Language (indexer) | Repository | References lost with no download | Download step (command, time, size) | Registry hosts | Cost of the download step |
+| --- | --- | --- | --- | --- | --- |
+| Go (scip-go) | `cli/cli` | 4.3% (15,442 of 356,517) | `go mod download`, `GOTOOLCHAIN=local`: 53 s, 437 MB | `proxy.golang.org`, `sum.golang.org` | index 24 s → 115 s; 437 MB of cache |
+| Rust (rust-analyzer) | `ripgrep` | 12.9% (9,004 of 69,919) | `cargo fetch --locked`, cwd outside the checkout: 8 s, 75 MB | `index.crates.io`, `static.crates.io` | 75 MB |
+| TypeScript, JavaScript (scip-typescript) | `typestack/class-validator` | 6.7% (348 of 5,179) | `npm ci --ignore-scripts`: 13 s, 177 MB (pnpm and yarn: decision 5, not probed) | `registry.npmjs.org`, `registry.yarnpkg.com` | 177 MB; the image has no pnpm or yarn |
+| Python (scip-python) | `pallets/flask` | 10.2% (1,358 of 13,268) | `pip install --only-binary=:all: --target` of the dependencies in `pyproject.toml`: 7 s, 23 MB | `pypi.org`, `files.pythonhosted.org` | 23 MB |
+| C# (scip-dotnet) | `khellang/Scrutor` (v5.0.2) | 20.0% (913 of 4,568) | `dotnet restore`, then the index with `--skip-dotnet-restore`: 10 s, 399 MB | `api.nuget.org` | 431 MB |
+| Java (scip-java, Maven) | `jhy/jsoup` | 100%: no index | a pass with the egress proxy: 70 s, 110 MB. Then the offline index step gives the same index as with open network (probed) | `repo.maven.apache.org` | 70 s and 110 MB more per job without a cache |
+| Kotlin (scip-java, Gradle) | `square/kotlinpoet` | no index in A or B: in A Gradle is missing; B fails on a compiler version | not proven (decision 5) | `services.gradle.org`, `plugins.gradle.org`, `repo.maven.apache.org` | 787 MB with open network |
+| Dart (scip_dart) | `felangel/equatable` | 100%: no index without a package config. With a minimal package config and no download: 18.8% | `dart pub get`: 5 s, 43 MB | `pub.dev` | 43 MB |
+| PHP (scip-php) | `guzzle/guzzle` | 100%: no index without `vendor/` | `composer install --no-scripts --no-plugins --no-dev`: 4 s, 3.4 MB | `repo.packagist.org`, `codeload.github.com` | 3.4 MB; the image needs the zip extension |
+| Ruby (scip-ruby) | `rack-test` | 0%: scip-ruby reads only the checkout | none needed | none | none |
+| Debian (debian-lsp) | `debian/hello` | 0% | none needed | none | none |
+| C, C++ (scip-clang) | none | not applicable: no registry; the indexer needs a `compile_commands.json` from the repository | none | none | none |
 
 - Without dependencies, the indexers still index the own symbols of the repository, except Java, Kotlin, Dart and PHP, which give no index.
 - In some ecosystems, repository code can run during a download, and no flag stops it. The list and the probes are in the CTX-1864 evidence document.
@@ -216,14 +216,14 @@ The filter of each job refuses these calls:
 
 - **Same sandbox:** the same wrapper, job uid and Landlock grants as the index step (the checkout, the cache of the repository and the job folder), and the same env allow-list. Thus the step sees no secret of the service, no other checkout, no `shared.git` and nothing of another scope.
 - **Network only through the proxy:** the filter of the step is the filter of this decision with one change. A `socket` call for an inet stream socket goes to the wrapper (seccomp user notification). The wrapper makes an AF_UNIX socket and puts it into the job in place of the inet socket (`SECCOMP_IOCTL_NOTIF_ADDFD`). At the `connect` of that socket, the wrapper connects it to the egress proxy of the step, whatever address the job gave. A UDP, raw or other inet socket is refused, and each family other than AF_UNIX stays refused. Thus no real inet socket exists in the sandbox, and each TCP connection reaches only the proxy. A socket option at the TCP or IP level returns success with no call.
-- **The egress proxy:** the broker starts one for each download step, on a UNIX socket in a folder that the job cannot reach. It accepts only `CONNECT` to port 443 of the registry hosts of the ecosystem of the step (the dependency table). It ends TLS with a certificate authority that the broker makes for the step, and it forwards only `GET` and `HEAD` requests. Thus a job cannot upload to an allowed host. It resolves each name itself, and it refuses a private, loopback or link-local address. It logs each decision, has a size limit and a time limit, and stops at the end of the step. The job has no DNS, so a tool that does not use the proxy fails.
+- **The egress proxy:** the broker starts one for each download step, on a UNIX socket in a folder that the job cannot reach. It accepts only `CONNECT` to port 443 of the registry hosts of the ecosystem of the step (the dependency table). It ends TLS with a certificate authority that the broker makes for the step. It forwards only a `GET` or `HEAD` request whose path matches the artifact and index paths of that registry, with no query and no request header of the job other than a fixed list. Thus a job cannot upload to an allowed host, and it cannot put data into a body, a query or a header. It resolves each name itself, and it refuses a private, loopback or link-local address. It logs each decision, has a size limit and a time limit, and stops at the end of the step. The job has no DNS, so a tool that does not use the proxy fails.
 - **The commands:** the broker writes the proxy and the certificate authority into the settings of each tool in the job home: `HTTPS_PROXY` and the certificate file for most tools; the Java system properties (with `user.home` set to the job home) and the Maven settings file for Java, because Maven and the JVM do not read `HTTPS_PROXY` (probed). A build step that needs a host outside the list fails (probed: the Javadoc links), so the download step turns such steps off.
   - Go: `go mod download` with `GOTOOLCHAIN=local`. Rust: `cargo fetch --locked --manifest-path`, with the cwd outside the checkout. Python: `pip install --only-binary=:all: --target` of the declared dependencies. Dart: `dart pub get`. PHP: `composer install --no-scripts --no-plugins --no-dev`. C#: `dotnet restore`, then the index with `--skip-dotnet-restore`.
-  - TypeScript and JavaScript, by the lock file: `npm ci --ignore-scripts`; `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`; yarn 1 with `--frozen-lockfile --ignore-scripts`. Yarn 2 or later uses the yarn of the image with `YARN_IGNORE_PATH=1`; its plugins in the repository still run.
-  - Java (Maven): the download step is a first run of the indexer through the proxy, and its output is dropped. The index step is a second run with no network. Its index is the same as with open network (probed).
+  - TypeScript and JavaScript, by the lock file: `npm ci --ignore-scripts`; `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`; yarn with `YARN_IGNORE_PATH=1`, so that each version runs the yarn of the image; yarn 1 with `--frozen-lockfile --ignore-scripts`. The plugins of yarn 2 or later in the repository still run.
+  - Java (Maven): the download step and the index step run the same indexer command. The first pass has the proxy, and its output is dropped. The second pass has no network. Its index is the same as with open network (probed).
   - Kotlin and other Gradle builds: not proven. Gradle and the Kotlin compiler talk between their own processes over loopback TCP, and the swap sends each TCP connection to the proxy. Item 10 tries Gradle without a daemon and the Kotlin compiler in process. If that fails, Gradle builds stay without dependencies.
 - **Runtimes:** the same mechanism on hosted EC2, on the Fargate self-host and in Compose. It needs no capability, no namespace and no iptables. Seccomp user notification with `ADDFD` and its `SEND` flag needs Linux 5.14, which is below the minimum of decision 8 (probed: see the egress probe in the context).
-- **Residual:** repository code can run in the download step in some ecosystems (the evidence document). That code reaches only `GET` and `HEAD` requests to the registry hosts of its ecosystem. It can put data only into the path of such a request, which only the registry operator sees. It sees only its own scope.
+- **Residual:** repository code can run in the download step in some ecosystems (the evidence document). It sees only its own scope, and it reaches only artifact requests to the registry hosts of its ecosystem. It can still encode data in which artifacts it requests: the registry operator sees the requests, and npm and crates.io publish download counts for each version, so the owner of a package can read a few bits from them. Option "none" has no such channel.
 
 ### 6. No shared state between repository scopes
 
@@ -268,7 +268,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - **Two tasks:** two codesearch tasks on one data volume (a rolling deploy): while the first task has a pool uid in use (also during its ownership walks) or runs the recovery, the second task must not take a pool uid, start an ownership walk or run the recovery.
 - **Clean start:** a trap repository that, before the sandbox, wrote a hook and an fsmonitor command into a `shared.git`, a hard link to a file of another scope into its checkout, and a shard with symbols of another scope. After the first start with the sandbox, none of them is left, no hook runs, and the walk refuses the hard link.
 - **Boundary:** a job of a repository that Workspace A links cannot read a repository that only Workspace B of the same organization links, and it cannot read a repository of another organization. A structural search with a token of Workspace A for a repository that only Workspace B links is refused.
-- **Download step (option "all"):** in the download step, a job connects to a host outside the list, to the task credentials and the instance metadata addresses, to a private address, and to an allowed host on a port other than 443, and an allowed host with a `PUT` or a `POST`; it opens a UDP, a raw and an IPv6 socket, and it resolves a name without the proxy. A name of the list that resolves to a private address is refused. After the step, the index step has no network. A test fails when a byte reaches a host outside the list.
+- **Download step (option "all"):** in the download step, a job connects to a host outside the list, to the task credentials and the instance metadata addresses, to a private address, and to an allowed host on a port other than 443, and an allowed host with a `PUT`, a `POST`, a query, an extra header or a path outside the artifact paths; it opens a UDP, a raw and an IPv6 socket, and it resolves a name without the proxy. A name of the list that resolves to a private address is refused. After the step, the index step has no network. A test fails when a byte reaches a host outside the list.
 - **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give exit 125, a failed phase and no index. A start with a failed self-test must stop.
 - **Runtimes:** the self-test runs on each start: hosted, the AWS CDK release test (Fargate with EFS) and the Compose smoke.
 - A new indexer, a new indexer version or a new argv cannot merge without these tests.
@@ -299,7 +299,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - The cost is less than 1 ms and no memory per job, plus two `lchown` walks of the checkout and the repository cache for each SCIP job. The 6 GiB codesearch budget does not change.
 - Disk use grows: each repository has its own Go module and build caches.
 - With option "none", each language loses the symbols of its dependencies (the dependency table). Java (Gradle, Maven) and .NET lose more: today their indexer gets the dependencies with network, and a Gradle wrapper cannot download Gradle. Their index can become partial or empty. Gradle can also need a loopback TCP socket, which the filter refuses; the quality check (item 6) measures it.
-- With option "all", each SCIP job of a language with a registry gets a download step: more time, disk in the cache of each repository, and network load. Java runs its build twice when its cache is empty. Code that runs in the download step reaches only `GET` and `HEAD` on the registry hosts of its ecosystem.
+- With option "all", each SCIP job of a language with a registry gets a download step: more time, disk in the cache of each repository, and network load. Java runs two passes when its cache is empty. Code that runs in the download step reaches only `GET` and `HEAD` on the registry hosts of its ecosystem.
 - A git network command waits while a SCIP job runs in the same container, and the reverse. This slows two concurrent pipelines.
 - A Compose self-host on a kernel without Landlock ABI 2 cannot start codesearch.
 - Residual risks: Landlock does not control `stat` and `readlink`, so a job can test if a path exists. It cannot read a file or list a folder. Below ABI 5, device `ioctl` is not controlled. A job can see the opaque org and repository ids of a concurrent `zoekt-index` or `ast-grep` only if they are in argv; decision 7 moves them to the cwd, which is closed.
