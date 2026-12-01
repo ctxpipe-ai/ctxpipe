@@ -598,19 +598,28 @@ describe("search", () => {
     // With the rare terms, it is first in the lexical order: it ties with
     // the first vector chunk. With common terms only, its key sorts last.
     expect(hitKeys(hits).slice(0, 2)).toContain("z-rare-00000.md")
+    // The count of the terms and the lexical query. The server logs a query
+    // after it sends the result, so the test waits for both rows.
     const admin = rawClient(url)
-    await admin.command({ query: "SYSTEM FLUSH LOGS" })
-    const [row] = await (
-      await admin.query({
-        query: `SELECT max(memory_usage) AS peak FROM system.query_log
-          WHERE type = 'QueryFinish' AND has(databases, currentDatabase())
-            AND position(query, 'hasToken') > 0`,
-        format: "JSONEachRow",
-      })
-    ).json<{ peak: string }>()
+    const lexical = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      const [row] = await (
+        await admin.query({
+          query: `SELECT count() AS count, max(memory_usage) AS peak
+            FROM system.query_log
+            WHERE type = 'QueryFinish' AND has(databases, currentDatabase())
+              AND position(query, 'hasToken') > 0`,
+          format: "JSONEachRow",
+        })
+      ).json<{ count: string; peak: string }>()
+      return { count: Number(row?.count), peak: Number(row?.peak) }
+    }
+    await expect
+      .poll(async () => (await lexical()).count, { timeout: 10_000 })
+      .toBe(2)
     // A lexical query of 32 terms takes about 230 MiB even on a small
     // corpus: each term branch has its own buffers.
-    expect(Number(row?.peak)).toBeLessThan(512 * 1024 * 1024)
+    expect((await lexical()).peak).toBeLessThan(512 * 1024 * 1024)
   })
 
   it("stops each ClickHouse query of the search when its signal aborts, and each query of a search or of its claims read has a time limit and a memory limit (CTX-1909)", async () => {
@@ -664,28 +673,37 @@ describe("search", () => {
       "out",
       new AbortController().signal,
     )
-    await admin.command({ query: "SYSTEM FLUSH LOGS" })
-    const queries = await (
-      await admin.query({
-        query: `SELECT exception_code AS code,
-            position(query, 'relations') > 0 AS relations,
-            Settings['max_execution_time'] AS maxTime,
-            Settings['max_memory_usage'] AS maxMemory
-          FROM system.query_log
-          WHERE type != 'QueryStart' AND user = 'ctxpipe_reader'
-            AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
-        query_params: slow,
-        format: "JSONEachRow",
+    // The server logs a query after it sends the result, so a flush can
+    // come before the row of the last query: the test waits for it.
+    const logged = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      return (
+        await admin.query({
+          query: `SELECT exception_code AS code,
+              position(query, 'relations') > 0 AS relations,
+              Settings['max_execution_time'] AS maxTime,
+              Settings['max_memory_usage'] AS maxMemory
+            FROM system.query_log
+            WHERE type != 'QueryStart' AND user = 'ctxpipe_reader'
+              AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+          query_params: slow,
+          format: "JSONEachRow",
+        })
+      ).json<{
+        code: number
+        relations: number
+        maxTime: string
+        maxMemory: string
+      }>()
+    }
+    await expect
+      .poll(async () => (await logged()).some((query) => query.relations), {
+        timeout: 10_000,
       })
-    ).json<{
-      code: number
-      relations: number
-      maxTime: string
-      maxMemory: string
-    }>()
+      .toBe(true)
+    const queries = await logged()
     // QUERY_WAS_CANCELLED
     expect(queries.map((query) => query.code)).toContain(394)
-    expect(queries.some((query) => query.relations)).toBe(true)
     for (const query of queries)
       expect(query).toMatchObject({ maxTime: "10", maxMemory: "2147483648" })
   })
