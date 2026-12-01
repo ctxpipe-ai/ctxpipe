@@ -583,6 +583,23 @@ test("the OrgBench smoke check runs the smoke tier on the bench stack when the t
     { encoding: "utf8" },
   ).stdout.trim()
   symlinkSync(python, join(bin, "python"))
+  // The corpus view of the twin (corpus.py): the CTX arm mounts the
+  // checkouts of each question from it, so the smoke tier fetches no
+  // repository.
+  const view = spawnSync(
+    python,
+    [
+      "-c",
+      "import json, corpus; print(corpus.view_of(json.load(open('arms.json'))['twins']['zulip-v2'])[0])",
+    ],
+    {
+      cwd: join(root, "apps/backend/evals/bench"),
+      encoding: "utf8",
+      env: { ...process.env, HOME: home },
+    },
+  ).stdout.trim()
+  assert.match(view, /\/corpus\/views\/r\d+-[0-9a-f]{16}$/)
+  mkdirSync(view, { recursive: true })
   writeFileSync(join(bin, "harbor"), standInHarbor, { mode: 0o755 })
   const env = Object.fromEntries(
     Object.entries(process.env).filter(
