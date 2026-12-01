@@ -1,4 +1,4 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -78,16 +78,72 @@ it(
   },
 )
 
-it(
-  "indexes a Ruby gem with the real scip-ruby",
+it.each([
+  ["a Ruby gem", "fixture 0.1.0", async () => {}],
+  [
+    // scip-ruby reports an error and exits with 100 when the gemspec sets
+    // the version from a constant, as most gems do. The index is complete.
+    "a Ruby gem with a version constant in its gemspec",
+    "fixture latest",
+    async (checkoutPath: string) => {
+      const gemspec = join(checkoutPath, "fixture.gemspec")
+      await writeFile(
+        gemspec,
+        (await readFile(gemspec, "utf8")).replace(
+          '"0.1.0"',
+          "Fixture::VERSION",
+        ),
+      )
+    },
+  ],
+  [
+    // With no gemspec, scip-ruby names the package after the checkout folder.
+    "a Ruby app with a Gemfile and no gemspec",
+    "checkout latest",
+    async (checkoutPath: string) => {
+      await rm(join(checkoutPath, "fixture.gemspec"))
+      await writeFile(
+        join(checkoutPath, "Gemfile"),
+        'source "https://rubygems.org"\n',
+      )
+    },
+  ],
+] as const)(
+  "indexes %s with the real scip-ruby",
   { timeout: 60_000 },
-  async () => {
-    const { paths, symbols } = await indexFixture("scip-ruby", "ruby")
+  async (_, gemPackage, prepare) => {
+    const { paths, symbols } = await indexFixture("scip-ruby", "ruby", prepare)
     expect(paths).toEqual(
       expect.arrayContaining(["lib/greeter.rb", "lib/main.rb"]),
     )
     expect(symbols).toContainEqual(
-      expect.stringContaining("Fixture#Greeter#greet()."),
+      `scip-ruby gem ${gemPackage} Fixture#Greeter#greet().`,
     )
+  },
+)
+
+it(
+  "ignores the repository Sorbet config with the real scip-ruby",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols } = await indexFixture(
+      "scip-ruby",
+      "ruby",
+      async (checkoutPath) => {
+        const outsideFolder = join(checkoutPath, "..", "outside")
+        await mkdir(outsideFolder)
+        await writeFile(
+          join(outsideFolder, "secret.rb"),
+          "# typed: true\ndef outside_only; end\n",
+        )
+        await mkdir(join(checkoutPath, "sorbet"))
+        await writeFile(
+          join(checkoutPath, "sorbet/config"),
+          ".\n--dir\n../outside\n",
+        )
+      },
+    )
+    expect(paths).toContain("lib/greeter.rb")
+    expect(symbols).not.toContainEqual(expect.stringContaining("outside_only"))
   },
 )
