@@ -754,6 +754,20 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
 
     it("takes path as an alias of ref, and fails a call whose refs all fail with the first error", async () => {
       const alias = await readOne({ path: "knowledge/runbooks/deploy.md" })
+      // ref and path with the same value name one ref.
+      const both = await call("read_file", {
+        ref: "knowledge/runbooks/deploy.md",
+        path: "knowledge/runbooks/deploy.md",
+      })
+      expect(both.structuredContent?.files).toHaveLength(1)
+      expect(
+        errorCode(
+          await call("read_file", {
+            ref: "knowledge/runbooks/deploy.md",
+            path: "knowledge/other.md",
+          }),
+        ),
+      ).toBe("invalid_argument")
       expect(alias.structuredContent).toMatchObject({
         ref: "knowledge/runbooks/deploy.md",
         content: "# Deploy\n\nRun the pipeline.",

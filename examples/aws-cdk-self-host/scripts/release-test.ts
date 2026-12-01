@@ -709,7 +709,7 @@ async function main(): Promise<void> {
       callTool<Hits>(origin, apiKey, "search_knowledge", {
         org: orgSlug,
         query,
-        workspaces: [workspace.slug],
+        workspace: workspace.slug,
         // A named branch is served only by the knowledge plane.
         branch,
         limit,

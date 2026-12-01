@@ -687,8 +687,19 @@ export const readFileTool = defineMcpReadTool({
     count: files.filter((file) => !("error" in file)).length,
   }),
   async run(input, { org }) {
+    // `path` is another name for `ref`: a call that gives both with two
+    // values names two refs.
+    if (
+      input.ref !== undefined &&
+      input.path !== undefined &&
+      input.ref !== input.path
+    )
+      throw new McpToolError(
+        "invalid_argument",
+        "path is another name for ref: give one of them.",
+      )
     // One entry for each ref, also for a ref that the call gives twice.
-    const refs = [...(input.refs ?? []), input.ref, input.path].filter(
+    const refs = [...(input.refs ?? []), input.ref ?? input.path].filter(
       (ref): ref is string => ref !== undefined,
     )
     if (refs.length === 0)
