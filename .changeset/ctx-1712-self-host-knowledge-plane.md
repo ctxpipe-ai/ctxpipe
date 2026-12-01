@@ -7,5 +7,3 @@ feature: The new knowledge store (ClickHouse) is on for each organization. No se
 The index and the searches send Workspace text, images and questions to three models: an embedding model, an image model, and a decision model. With OpenRouter model settings, the decision model is Jev, and each OpenRouter call uses zero data retention. With Bedrock, or with an OpenAI-compatible API that is not on OpenRouter, set `decisionModel`. See [Knowledge plane](https://docs.ctxpipe.ai/docs/self-hosting/knowledge-plane) for the models of each provider.
 
 Docker Compose: the new one-shot service `clickhouse-secrets` generates the three ClickHouse passwords at the first start. You do not have to set them. A password that you set in `.env` replaces the generated one.
-
-Upgrade: follow [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
