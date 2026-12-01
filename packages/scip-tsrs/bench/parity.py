@@ -1,6 +1,7 @@
 """Writes the parity report of PARITY.md from the files of `run.sh --parity`.
 
-Usage: parity.py <folder of the start> <checkouts folder>   (Markdown on stdout)
+Usage: parity.py <folder of the start> <checkouts folder> <baseline.tsv> <reviewed.tsv>
+(Markdown on stdout)
 
 The folder of the start has:
   runs/<id>.meta.json, <id>.measure.json, <id>.counts.json   (as for report.py)
@@ -9,16 +10,23 @@ The folder of the start has:
   parity/<repo>.differences.jsonl    each differing key (scip_diff --differences)
   parity/<repo>.<indexer>.lint.txt   the output of `scip lint`
 
-The checkouts folder has <repo>-<commit>/, the source text of the examples.
+The checkouts folder has <repo>-<commit>/, the source text of the rules and
+the examples.
 
 Each different, missing or extra occurrence gets a class: a known difference
-of ADR-077, decision 3, or an open class (`open: ...`), which is a bug until a
-cause is known. A different occurrence counts once (one symbol of each index
-at the same key).
+of ADR-077, decision 3, with its cause, or an open class (`open: ...`), which
+is a bug until a cause is known. The rules of `classify` give the class from
+evidence in the source text and the symbols. reviewed.tsv gives the class of
+single occurrences that a person read and that no rule matches. A different
+occurrence counts once (one symbol of each index at the same key).
+
+baseline.tsv has the count of each repository, class and cause of the last
+reviewed report. A count above the baseline fails, so that a new difference of
+a known class also shows. A count below the baseline is a note.
 
 It exits 1 when a run of an indexer failed, when a difference has an open
-class, or when `scip lint` reports an error on the scip-tsrs index that is not
-a known lint class (LINT_CLASSES).
+class, when a count is above the baseline, or when `scip lint` reports an
+error on the scip-tsrs index that is not a known lint class.
 """
 
 import functools
@@ -30,12 +38,11 @@ import re
 import sys
 from collections import Counter, defaultdict
 
-start, checkouts = sys.argv[1], sys.argv[2]
-JS = (".js", ".cjs", ".mjs", ".jsx")
-LIBRARY = "scip-typescript npm typescript 6.0.3 lib/"
+from count import fields
 
 # The classes of ADR-077, decision 3, and their causes, as the report states
-# them.
+# them. scip-tsrs writes a warning for class 6 (compiler options); the logs
+# of the runs show it.
 CLASSES = {
     "1": (
         "Library symbols",
@@ -57,37 +64,36 @@ CLASSES = {
     ),
     "4": (
         "JavaScript semantics",
-        "TypeScript 7 binds CommonJS `require`, global assignments and JSDoc in "
-        "JavaScript files differently from TypeScript 6.",
+        "TypeScript 7 binds CommonJS `require`, `exports`, prototype members, and members "
+        "with a JSDoc type in JavaScript files differently from TypeScript 6.",
     ),
     "5": (
         "Checker answers",
         "TypeScript 7 selects another declaration than TypeScript 6 for the same name, "
         "or only one of them resolves the name.",
     ),
-    "6": (
-        "Compiler options",
-        "TypeScript 7 removed an option of the config, so a module resolves to another file or to none.",
-    ),
     "7": ("Svelte", "scip-tsrs does not index `.svelte` files (decision 6)."),
 }
 
 # The `scip lint` messages that are not a defect of the index of scip-tsrs.
+# A kind in `NOT_ABOVE_REFERENCE` is known only when the scip-tsrs index has
+# at most as many messages of it as the scip-typescript index.
 LINT_CLASSES = {
     "relationship target in a later document": (
         "`scip lint` 0.10.0 reads the documents in a random order (a Go map) and checks the "
         "relationships of each document before it reads the next one. Thus the count changes "
         "from run to run. The harness checks each target against the symbol information of "
-        "the whole index (\"No target\")."
+        'the whole index ("No target").'
     ),
     "local without a definition": (
         "A reference to a local symbol that has no definition in its document (classes 2, 3 and 5). "
-        "Each index writes the `SymbolInformation` of a local at its definition."
+        "Each index writes the `SymbolInformation` of a local at its definition. Known only when "
+        "scip-tsrs has at most as many as scip-typescript."
     ),
     "local with a descriptor": (
         "scip-typescript 0.6.2 writes `` local <N>`<constructor>`(). `` for the constructor of a class "
         "that is a local. scip-tsrs writes the same symbol (decision 3). The message does not name "
-        "the symbol, so compare the counts of the two indexers."
+        "the symbol, so this kind is known only when scip-tsrs has at most as many as scip-typescript."
     ),
     "repeated relationship of a local": (
         "`scip lint` keys the relationships by the symbol string in the whole index, but a local "
@@ -97,43 +103,12 @@ LINT_CLASSES = {
         "only when it found its target, so this count also changes from run to run."
     ),
 }
+NOT_ABOVE_REFERENCE = {"local without a definition", "local with a descriptor"}
 
 
 def load(path):
     with open(path, encoding="utf-8") as file:
         return json.load(file)
-
-
-def read_varint(buf, i):
-    result = 0
-    shift = 0
-    while True:
-        byte = buf[i]
-        i += 1
-        result |= (byte & 0x7F) << shift
-        if byte < 0x80:
-            return result, i
-        shift += 7
-
-
-def fields(buf, start_at, end):
-    """Yields (field number, start, end) of each length-delimited field."""
-    i = start_at
-    while i < end:
-        key, i = read_varint(buf, i)
-        number, wire_type = key >> 3, key & 7
-        if wire_type == 0:
-            _, i = read_varint(buf, i)
-        elif wire_type == 1:
-            i += 8
-        elif wire_type == 5:
-            i += 4
-        elif wire_type == 2:
-            length, i = read_varint(buf, i)
-            yield number, i, i + length
-            i += length
-        else:
-            raise ValueError(f"wire type {wire_type} at byte {i}")
 
 
 def defined_symbols(path):
@@ -168,7 +143,7 @@ def shape(symbol):
         return "local"
     if symbol.startswith("local "):
         return "dangling"
-    if symbol.startswith(LIBRARY):
+    if symbol.startswith("scip-typescript npm typescript 6.0.3 lib/"):
         return "library"
     return "global"
 
@@ -179,14 +154,18 @@ def without_ordinals(symbol):
     return re.sub(r"\d+:", ":", symbol)
 
 
-def name_of(symbol, local_name):
+def is_javascript(path):
+    return path.endswith((".js", ".cjs", ".mjs", ".jsx"))
+
+
+def name_of(symbol, source):
     """The name of a symbol: for a global symbol, the name of its last
     descriptor without the number of a counter-based descriptor
     (`durationsByPath0:` is `durationsByPath`); for a local with a definition,
-    `local_name` of its definition range; else None."""
+    the source text of its definition range; else None."""
     kind = shape(symbol)
     if kind == "local":
-        return local_name(json.loads(symbol.removeprefix("local@")))
+        return source.range_text(json.loads(symbol.removeprefix("local@")))
     if kind in ("none", "dangling"):
         return None
     descriptors = symbol.split(" ", 4)[-1]
@@ -203,38 +182,116 @@ def is_svelte(symbol):
     return symbol is not None and (".svelte`/" in symbol or symbol.startswith("scip-typescript npm svelte "))
 
 
-def classify(item, text, local_name):
+def require_names(text):
+    """The names that `const x = require(...)` or `const { a, b: c } =
+    require(...)` binds in a source text."""
+    names = set()
+    for match in re.finditer(r"(?:const|let|var)\s*\{([^}]*)\}\s*=\s*require\s*\(", text):
+        for part in match.group(1).split(","):
+            part = part.strip().lstrip(".")
+            if part:
+                names.add(part.split(":")[-1].split("=")[0].strip())
+    for match in re.finditer(r"(?:const|let|var)\s+([\w$]+)\s*=\s*require\s*\(", text):
+        names.add(match.group(1))
+    return names
+
+
+class Source:
+    """The source text of one document, for the rules and the examples."""
+
+    def __init__(self, lines):
+        self.lines = lines
+
+    def line(self, number):
+        return self.lines[number] if 0 <= number < len(self.lines) else ""
+
+    def range_text(self, range_):
+        """The text of a one-line range (UTF-16 columns; exact for the ASCII
+        lines of names)."""
+        if len(range_) != 3:
+            return ""
+        return self.line(range_[0])[range_[1] : range_[2]]
+
+    @functools.cached_property
+    def require_names(self):
+        return require_names("\n".join(self.lines))
+
+
+def javascript_cause(item, source):
+    """The cause of class 4 for a difference in a JavaScript document, or
+    None when no rule shows one."""
+    text = source.range_text(item["range"])
+    line = source.line(item["range"][0])
+    first = item["range"][1]
+    if text in source.require_names:
+        return "a name that `require` binds"
+    if text[:1] in "'\"`" and "require(" in line:
+        return "the module string of `require`"
+    if text in ("exports", "module"):
+        return "CommonJS `exports` or `module`"
+    # `X.prototype.name = ...` or `Object.defineProperty(X.prototype, "name",
+    # ...)`, also with the arguments on lines of their own.
+    if ".prototype" in line or ".prototype," in source.line(item["range"][0] - 1):
+        return "a prototype member"
+    if item["role"] == 0 and first > 0 and line[first - 1] == ".":
+        return "a member access"
+    if item["role"] == 0 and re.search(r"\{[^{}]*\b" + re.escape(text) + r"\b[^{}]*\}\s*=", line):
+        return "a property of a destructuring"
+    return None
+
+
+def classify(item, source, reviewed):
     """The class and the cause of one difference. `item` has the path, the
-    symbol of scip-typescript (`a`) and the symbol of scip-tsrs (`b`); None is
-    no symbol. `text` is the source text at the range, and `local_name` gives
-    the source text of a range of the document."""
-    path, a, b = item["path"], item["a"], item["b"]
-    sa, sb = shape(a), shape(b)
+    range, the role, the symbol of scip-typescript (`typescript`) and the
+    symbol of scip-tsrs (`tsrs`); None is no symbol. `source` is the source
+    text of the document, and `reviewed` maps a (path, range, role) key to a
+    reviewed class and cause."""
+    path, ts, tsrs = item["path"], item["typescript"], item["tsrs"]
+    ts_shape, tsrs_shape = shape(ts), shape(tsrs)
+    text = source.range_text(item["range"])
     if path.endswith(".svelte"):
         return "7", "a `.svelte` document"
-    if is_svelte(a):
+    if is_svelte(ts):
         return "7", "a reference to a Svelte component or to the `svelte` package"
-    if sa == "library" and sb == "library":
+    if ts_shape == "library" and tsrs_shape == "library":
         return "1", "another library declaration"
-    if sa == "dangling" and sb == "dangling":
+    if ts_shape == "dangling" and tsrs_shape == "dangling":
         return "3", "another number of a local with no definition"
-    if a is not None and b is not None and sa == sb and without_ordinals(a) == without_ordinals(b):
+    if ts is not None and tsrs is not None and ts_shape == tsrs_shape and without_ordinals(ts) == without_ordinals(tsrs):
         return "3", "another `typeLiteral<N>:` or `<name><N>:` number"
-    if sa == "dangling":
+    if ts_shape == "dangling" and item["role"] == 0:
         return "2", "a reference to a local of another file"
-    if path.endswith(JS):
-        return "4", "a JavaScript document"
-    if {sa, sb} == {"library", "none"}:
+    if is_javascript(path):
+        cause = javascript_cause(item, source)
+        if cause:
+            return "4", cause
+    if {ts_shape, tsrs_shape} == {"library", "none"} and not is_javascript(path):
         return "1", "a library declaration that only one library has"
-    if sa == "none" and sb == "dangling":
+    key = (path, tuple(item["range"]), item["role"])
+    if key in reviewed:
+        return reviewed[key]
+    # A definition that only one index has is not a checker answer.
+    if item["role"] == 1 and (ts is None or tsrs is None):
+        return f"open: {ts_shape} -> {tsrs_shape}", ""
+    if ts_shape == "none" and tsrs_shape == "dangling":
+        # For example a named group of a regular expression
+        # (`match.groups.name`).
         return "5", "a declaration that the walk does not visit"
-    na, nb = name_of(a, local_name), name_of(b, local_name)
-    if na is not None and na == nb:
+    ts_name, tsrs_name = name_of(ts, source), name_of(tsrs, source)
+    if ts_name is not None and ts_name == tsrs_name:
         return "5", "another declaration of the same name"
-    if (a is None and nb == text) or (b is None and na == text):
-        side = "only TypeScript 7" if a is None else "only TypeScript 6"
+    if (ts is None and tsrs_name == text) or (tsrs is None and ts_name == text):
+        side = "only TypeScript 7" if ts is None else "only TypeScript 6"
         return "5", f"a declaration that {side} resolves"
-    return f"open: {sa} -> {sb}", ""
+    return f"open: {ts_shape} -> {tsrs_shape}", ""
+
+
+def pairs(difference):
+    """The (scip-typescript, scip-tsrs) symbol pairs of a differing key, as
+    scip_diff counts them."""
+    a, b = difference["reference"], difference["candidate"]
+    n = min(len(a), len(b))
+    return [(a[i], b[i]) for i in range(n)] + [(x, None) for x in a[n:]] + [(None, x) for x in b[n:]]
 
 
 def items(differences):
@@ -244,27 +301,69 @@ def items(differences):
     another role."""
     out = []
     for difference in differences:
-        for a, b in pairs(difference):
-            out.append({"path": difference["path"], "range": difference["range"], "role": difference["role"], "a": a, "b": b, "count": 1})
+        for typescript, tsrs in pairs(difference):
+            out.append(
+                {
+                    "path": difference["path"],
+                    "range": difference["range"],
+                    "role": difference["role"],
+                    "typescript": typescript,
+                    "tsrs": tsrs,
+                    "count": 1,
+                }
+            )
     alone = defaultdict(list)
     for item in out:
-        if (item["a"] is None) != (item["b"] is None):
+        if (item["typescript"] is None) != (item["tsrs"] is None):
             alone[(item["path"], tuple(item["range"]))].append(item)
     for group in alone.values():
-        only_a = [i for i in group if i["b"] is None]
-        only_b = [i for i in group if i["a"] is None]
-        for x, y in zip(only_a, only_b):
+        only_typescript = [i for i in group if i["tsrs"] is None]
+        only_tsrs = [i for i in group if i["typescript"] is None]
+        for x, y in zip(only_typescript, only_tsrs):
             if x["role"] != y["role"]:
-                x["b"], x["count"], y["count"] = y["b"], 2, 0
+                x["tsrs"], x["count"], y["count"] = y["tsrs"], 2, 0
     return [item for item in out if item["count"]]
 
 
-def pairs(difference):
-    """The (scip-typescript, scip-tsrs) symbol pairs of a differing key, as
-    scip_diff counts them."""
-    a, b = difference["reference"], difference["candidate"]
-    n = min(len(a), len(b))
-    return [(a[i], b[i]) for i in range(n)] + [(x, None) for x in a[n:]] + [(None, x) for x in b[n:]]
+def read_tsv(path):
+    """The rows of a tab-separated file without its comment lines."""
+    with open(path, encoding="utf-8") as file:
+        return [line.rstrip("\n").split("\t") for line in file if line.strip() and not line.startswith("#")]
+
+
+def read_reviewed(path):
+    """repo -> {(path, range, role): (class, cause)}."""
+    reviewed = defaultdict(dict)
+    for repo, doc, range_, role, cls, cause in read_tsv(path):
+        reviewed[repo][(doc, tuple(json.loads(range_)), int(role))] = (cls, cause)
+    return reviewed
+
+
+def above_baseline(counts, baseline):
+    """The (repo, class, cause, count, baseline count) rows where a count is
+    above the baseline, and the rows where it is below."""
+    above, below = [], []
+    for key in sorted(set(counts) | set(baseline)):
+        count, base = counts.get(key, 0), baseline.get(key, 0)
+        if count > base:
+            above.append((*key, count, base))
+        elif count < base:
+            below.append((*key, count, base))
+    return above, below
+
+
+def unknown_lint(kinds, reference_kinds, unresolved):
+    """The lint kinds of the scip-tsrs index that are not known, with their
+    counts. `reference_kinds` are the counts of the scip-typescript index."""
+    unknown = {}
+    for kind, count in kinds.items():
+        if kind not in LINT_CLASSES:
+            unknown[kind] = count
+        elif kind in NOT_ABOVE_REFERENCE and count > reference_kinds.get(kind, 0):
+            unknown[f"{kind} above scip-typescript"] = count
+    if unresolved:
+        unknown["relationship target with no information"] = unresolved
+    return unknown
 
 
 def parse_diff(path):
@@ -278,7 +377,10 @@ def parse_diff(path):
     )
     counts["documents"] = (int(head[1]), int(head[3]))
     counts["occurrences"] = (int(head[2]), int(head[4]))
-    numbers = lambda line: [int(n) for n in re.findall(r"(?:same|different|missing|extra) (\d+)", line)]
+
+    def numbers(line):
+        return [int(n) for n in re.findall(r"(?:same|different|missing|extra) (\d+)", line)]
+
     counts["all"] = numbers(lines[1])
     for line in lines[2:4]:
         role, rest = line.strip().split(":", 1)
@@ -310,7 +412,8 @@ def parse_lint(path):
 
 
 def relationship_targets(messages):
-    return {m.group(1) for m in (re.search(r"has a relationship to '(.*)' \(#2\)", line) for line in messages) if m}
+    found = (re.search(r"has a relationship to '(.*)' \(#2\)", line) for line in messages)
+    return {match.group(1) for match in found if match}
 
 
 def github_line(repo, sha, path, line):
@@ -318,26 +421,12 @@ def github_line(repo, sha, path, line):
 
 
 @functools.lru_cache(maxsize=64)
-def source_lines(name, sha, path):
+def source_lines(checkouts, name, sha, path):
     try:
         with open(os.path.join(checkouts, f"{name}-{sha}", path), encoding="utf-8", errors="replace") as file:
             return file.read().split("\n")
     except OSError:
         return []
-
-
-def source_line(name, sha, path, line, strip=True):
-    lines = source_lines(name, sha, path)
-    text = lines[line] if 0 <= line < len(lines) else ""
-    return text.strip() if strip else text
-
-
-def range_text(name, sha, path, range_):
-    """The source text of a one-line range (UTF-16 columns; exact for the
-    ASCII lines of names)."""
-    if len(range_) != 3:
-        return ""
-    return source_line(name, sha, path, range_[0], strip=False)[range_[1] : range_[2]]
 
 
 def code(text):
@@ -351,7 +440,7 @@ def short(symbol):
     return code(symbol.removeprefix("scip-typescript npm "))
 
 
-def main():
+def main(start, checkouts, baseline_path, reviewed_path):
     metas = {}
     for meta_path in glob.glob(os.path.join(start, "runs", "*.meta.json")):
         base = meta_path[: -len(".meta.json")]
@@ -362,6 +451,8 @@ def main():
     for (name, indexer), run in sorted(metas.items()):
         if (name, run["github"], run["commit"], run["args"]) not in repos:
             repos.append((name, run["github"], run["commit"], run["args"]))
+    reviewed = read_reviewed(reviewed_path)
+    baseline = {(repo, cls, cause): int(count) for repo, cls, cause, count in read_tsv(baseline_path)}
 
     failed = []
     out = []
@@ -375,9 +466,10 @@ def main():
     )
     out.append("| --- | --- | --- | ---: | --- | ---: | ---: | ---: | ---: |")
     lint_rows = []
-    lint_total = Counter()
+    lint_unknown = Counter()
     classes = defaultdict(Counter)
     causes = defaultdict(Counter)
+    counts_by_cause = Counter()
     examples = defaultdict(list)
     for name, repo, sha, args in repos:
         for indexer in ("scip-typescript", "scip-tsrs"):
@@ -393,20 +485,26 @@ def main():
         for role in ("all", "definition", "reference"):
             same, different, missing, extra = counts[role]
             total = same + different + missing
-            pct = lambda n: f"{n:,} ({100 * n / max(total, 1):.2f}%)"
+
+            def share(n):
+                return f"{n:,} ({100 * n / max(total, 1):.2f}%)"
+
             first = role == "all"
             out.append(
                 f"| {name if first else ''} | {commit if first else ''} | {('`' + args + '`') if first else ''} "
-                f"| {documents if first else ''} | {role} | {pct(same)} | {pct(different)} | {pct(missing)} | {extra:,} |"
+                f"| {documents if first else ''} | {role} | {share(same)} | {share(different)} | {share(missing)} | {extra:,} |"
             )
         with open(os.path.join(start, "parity", f"{name}.differences.jsonl"), encoding="utf-8") as file:
             differences = [json.loads(line) for line in file]
+        sources = {}
         for item in items(differences):
-            text = range_text(name, sha, item["path"], item["range"])
-            local_name = functools.partial(range_text, name, sha, item["path"])
-            cls, cause = classify(item, text, local_name)
+            source = sources.get(item["path"])
+            if source is None:
+                source = sources[item["path"]] = Source(source_lines(checkouts, name, sha, item["path"]))
+            cls, cause = classify(item, source, reviewed[name])
             classes[cls][name] += item["count"]
             causes[cls][cause] += item["count"]
+            counts_by_cause[(name, cls, cause)] += item["count"]
             # Up to 3 examples of a class (15 of an open class): first one of
             # each cause, then one of each repository.
             shown = examples[cls]
@@ -415,6 +513,7 @@ def main():
             limit = 15 if cls.startswith("open") else 3
             if len(shown) < limit and (new_cause or (new_repo and len(causes[cls]) <= len(shown))):
                 shown.append((name, repo, sha, item, cause))
+        kinds_of = {}
         for indexer in ("scip-tsrs", "scip-typescript"):
             messages = parse_lint(os.path.join(start, "parity", f"{name}.{indexer}.lint.txt"))
             if messages is None:
@@ -423,20 +522,18 @@ def main():
             unresolved = 0
             if kinds["relationship target in a later document"]:
                 index = os.path.join(start, "indexes", f"{name}.{indexer}.scip")
-                defined = defined_symbols(index)
-                unresolved = len(relationship_targets(messages) - defined)
-            if indexer == "scip-tsrs":
-                for kind, count in kinds.items():
-                    if kind not in LINT_CLASSES:
-                        lint_total[kind] += count
-                if unresolved:
-                    lint_total["relationship target with no information"] += unresolved
+                unresolved = len(relationship_targets(messages) - defined_symbols(index))
+            kinds_of[indexer] = (kinds, unresolved)
             lint_rows.append((name, indexer, kinds, unresolved))
+        if "scip-tsrs" in kinds_of:
+            kinds, unresolved = kinds_of["scip-tsrs"]
+            reference_kinds = kinds_of.get("scip-typescript", (Counter(), 0))[0]
+            lint_unknown.update(unknown_lint(kinds, reference_kinds, unresolved))
 
     out.append("\n## scip lint\n")
     out.append(
         "`scip lint` of the pinned scip (`scip-cli.txt`) on the index of each indexer. Each cell is the "
-        "number of messages of that kind. \"No target\" is the number of relationship targets that no "
+        'number of messages of that kind. "No target" is the number of relationship targets that no '
         "document and no external symbol of the index has.\n"
     )
     kinds = sorted({kind for _, _, k, _ in lint_rows for kind in k})
@@ -444,7 +541,6 @@ def main():
     out.append("| --- | --- | " + " | ".join("---:" for _ in kinds) + " | ---: |")
     for name, indexer, k, unresolved in lint_rows:
         out.append(f"| {name} | {indexer} | " + " | ".join(f"{k.get(kind, 0):,}" for kind in kinds) + f" | {unresolved:,} |")
-
     out.append("\nThe known lint classes:\n")
     for kind, cause in LINT_CLASSES.items():
         out.append(f"- **{kind}.** {cause}")
@@ -455,14 +551,15 @@ def main():
         "ADR-077, decision 3. An `open` class has no known cause.\n"
     )
     names = [r[0] for r in repos]
+    order = sorted(classes, key=lambda c: (c.startswith("open"), c))
     out.append("| Class | " + " | ".join(names) + " | Total |")
     out.append("| --- | " + " | ".join("---:" for _ in names) + " | ---: |")
-    for cls in sorted(classes, key=lambda c: (c.startswith("open"), c)):
+    for cls in order:
         label = f"{cls}. {CLASSES[cls][0]}" if cls in CLASSES else cls
         out.append(
             f"| {label} | " + " | ".join(f"{classes[cls][n]:,}" for n in names) + f" | {sum(classes[cls].values()):,} |"
         )
-    for cls in sorted(classes, key=lambda c: (c.startswith("open"), c)):
+    for cls in order:
         title = f"{cls}. {CLASSES[cls][0]}" if cls in CLASSES else cls
         out.append(f"\n### {title}\n")
         if cls in CLASSES:
@@ -476,22 +573,42 @@ def main():
             role = "definition" if item["role"] == 1 else "reference"
             if item["count"] == 2:
                 role = "another role"
-            out.append(f"- {name}, {github_line(repo, sha, item['path'], line)} ({role}): {code(source_line(name, sha, item['path'], line)[:160])}")
-            out.append(f"  - 0.6.2: {short(item['a'])}")
-            out.append(f"  - scip-tsrs: {short(item['b'])}")
+            text = source_lines(checkouts, name, sha, item["path"])
+            text = text[line].strip()[:160] if line < len(text) else ""
+            out.append(f"- {name}, {github_line(repo, sha, item['path'], line)} ({role}): {code(text)}")
+            out.append(f"  - 0.6.2: {short(item['typescript'])}")
+            out.append(f"  - scip-tsrs: {short(item['tsrs'])}")
 
     open_count = sum(sum(c.values()) for cls, c in classes.items() if cls.startswith("open"))
+    known = {key: count for key, count in counts_by_cause.items() if not key[1].startswith("open")}
+    above, below = above_baseline(known, {k: v for k, v in baseline.items() if k[0] in names})
     out.append("\n## Result\n")
     out.append(f"- Failed runs: {', '.join(failed) if failed else 'none'}.")
     out.append(f"- Differences with an open class: {open_count:,}.")
     out.append(
-        "- scip lint errors of scip-tsrs that are not a known lint class: "
-        + (", ".join(f"{k} {v:,}" for k, v in lint_total.items()) if lint_total else "none")
+        "- Counts above the baseline (`bench/parity-baseline.tsv`): "
+        + ("; ".join(f"{r} class {c}, {cause}: {n:,} (baseline {b:,})" for r, c, cause, n, b in above) or "none")
         + "."
     )
+    if below:
+        out.append(
+            "- Counts below the baseline (update the baseline): "
+            + "; ".join(f"{r} class {c}, {cause}: {n:,} (baseline {b:,})" for r, c, cause, n, b in below)
+            + "."
+        )
+    out.append(
+        "- scip lint errors of scip-tsrs that are not a known lint class: "
+        + (", ".join(f"{k} {v:,}" for k, v in lint_unknown.items()) if lint_unknown else "none")
+        + "."
+    )
+    out.append("\nThe counts of this run, as rows of `bench/parity-baseline.tsv`:\n")
+    out.append("```tsv")
+    for (repo, cls, cause), count in sorted(known.items()):
+        out.append(f"{repo}\t{cls}\t{cause}\t{count}")
+    out.append("```")
     print("\n".join(out))
-    return 1 if failed or open_count or lint_total else 0
+    return 1 if failed or open_count or above or lint_unknown else 0
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(*sys.argv[1:5]))

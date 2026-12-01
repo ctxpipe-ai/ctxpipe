@@ -1,0 +1,49 @@
+# The counts of the last reviewed parity report (PARITY.md), from the end of
+# parity.md. A count above its row fails the parity harness.
+# repository	class	cause	count
+next.js	1	another library declaration	13
+next.js	2	a reference to a local of another file	48
+next.js	3	another `typeLiteral<N>:` or `<name><N>:` number	717
+next.js	3	another number of a local with no definition	191
+next.js	5	a declaration that only TypeScript 7 resolves	2
+next.js	5	a declaration that the walk does not visit	13
+next.js	5	another declaration of the same name	4
+preact	1	another library declaration	43
+preact	2	a reference to a local of another file	411
+preact	3	another number of a local with no definition	1067
+preact	4	CommonJS `exports` or `module`	1
+preact	4	a member access	8
+preact	4	a name that `require` binds	4
+preact	4	a prototype member	65
+preact	4	the module string of `require`	6
+preact	5	a declaration that only TypeScript 7 resolves	7
+tanstack-query	1	a library declaration that only one library has	22
+tanstack-query	1	another library declaration	6
+tanstack-query	2	a reference to a local of another file	105
+tanstack-query	3	another `typeLiteral<N>:` or `<name><N>:` number	29
+tanstack-query	3	another number of a local with no definition	719
+tanstack-query	5	a declaration that only TypeScript 6 resolves	2
+tanstack-query	5	another declaration of the same name	4
+tanstack-query	7	a `.svelte` document	2259
+tanstack-query	7	a reference to a Svelte component or to the `svelte` package	330
+typescript	3	another number of a local with no definition	8
+typescript	5	a declaration that only TypeScript 6 resolves	3
+typescript	5	a declaration that the walk does not visit	3
+vscode	1	a library declaration that only one library has	60
+vscode	1	another library declaration	2796
+vscode	2	a reference to a local of another file	8749
+vscode	3	another `typeLiteral<N>:` or `<name><N>:` number	8347
+vscode	3	another number of a local with no definition	9288
+vscode	5	a declaration that only TypeScript 6 resolves	48
+vscode	5	a declaration that only TypeScript 7 resolves	10
+vscode	5	a declaration that the walk does not visit	418
+vscode	5	another declaration of the same name	34
+webpack	2	a reference to a local of another file	29725
+webpack	3	another `typeLiteral<N>:` or `<name><N>:` number	120
+webpack	3	another number of a local with no definition	95829
+webpack	4	a member access	18041
+webpack	4	a name that `require` binds	12814
+webpack	4	a property of a destructuring	2
+webpack	4	the module string of `require`	926
+webpack	5	a declaration that the walk does not visit	1
+webpack	5	another declaration of the same name	10

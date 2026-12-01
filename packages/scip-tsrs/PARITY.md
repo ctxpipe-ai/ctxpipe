@@ -7,9 +7,9 @@ The values are from 2026-12-01, scip-tsrs of commit `5be42f873`. The raw results
 ## Summary
 
 - **All six repositories index with both indexers.** They have the same documents, except the 50 `.svelte` files of tanstack-query, which scip-tsrs does not index (decision 6).
-- **Each difference has a known class of decision 3.** No difference has an open class, so this run has no bug of scip-tsrs to fix.
+- **Each difference has a known class of decision 3.** Rules with evidence in the source text and the symbols give each class (see "The rules of the classes"). No difference has an open class, so this run has no bug of scip-tsrs to fix.
 - **The TypeScript repositories** have 98.87% (tanstack-query, with Svelte) to 100.00% (typescript) of the occurrences of 0.6.2 with the same symbol. next.js stays at 401,414 same, 923 different, 49 missing and 16 extra.
-- **The JavaScript repositories** have more differences, as decision 3 (class 4) expects: preact 97.83% and webpack 77.05% the same. In webpack, 96,000 of the 158,000 differences are counter shifts of locals with no definition (class 3), and 30,000 are references of 0.6.2 to locals of other files (class 2).
+- **The JavaScript repositories** have more differences, as decision 3 (class 4) expects: preact 97.83% and webpack 77.05% the same. In webpack, 96,000 of the 158,000 differences are counter shifts of locals with no definition (class 3), 32,000 are CommonJS and JSDoc bindings (class 4), and 30,000 are references of 0.6.2 to locals of other files (class 2).
 - **`scip lint`** finds no error of scip-tsrs that is a defect of its index. Each scip-tsrs message is one of four known lint classes (see "scip lint"). scip-tsrs has no global symbol without information (0.6.2: 1,308,000 in all) and no relationship to a symbol that the index does not have (0.6.2: 556).
 
 ## Run the harness
@@ -24,10 +24,11 @@ bench/run.sh --parity --results ~/.cache/ctxpipe-scip-tsrs/parity
 - The script builds the runner image from the checkout (`bench/runner.Dockerfile`: scip-tsrs from source, Node and scip-typescript 0.6.2 as in the codesearch image). It runs each indexer once on each repository of `bench/repos.tsv`, in a container with a 32 GB limit, no network and a read-only checkout. scip-typescript gets a 16,000 MB heap. The command line is the command line of codesearch: `<indexer> index --output <file> <arguments>`.
 - On the host, it runs `scip_diff` of `packages/scip-diff` with its defaults and `--differences`, and `scip lint` of the pinned scip (`scip-cli.txt`) on the index of each indexer. Then `bench/parity.py` writes `parity.md`: the tables and the classes of this report.
 - `scip_diff` names a local by the range of its definition, so a local number of the visit order does not count as a difference. A difference is one occurrence: a key (document, range, role) where only one index has the symbol.
+- `bench/parity_test.py` tests the rules of `parity.py` before the report.
 - Both indexers are deterministic. Two runs (folders `20261201-152413-9405a0852154` and `20261201-154430-5be42f873704`) gave the same occurrence and class tables. Only the two lint counts that depend on the random order of `scip lint` changed.
-- The script exits 1 when a run fails, when a difference has an open class, or when `scip lint` finds an error of scip-tsrs that is not a known lint class.
+- The script exits 1 when a run fails, when a difference has an open class, when the count of a class and cause of a repository is above its row in `bench/parity-baseline.tsv`, or when `scip lint` finds an error of scip-tsrs that is not a known lint class. Thus a new difference also fails when its class is known. A change that adds differences on purpose (for example a tsrs upgrade, ADR-077 decision 4) updates the baseline from the end of `parity.md`, and the review reads the change.
 - The folder of each start keeps the indexes (`indexes/`, 2.6 GB with vscode), the outputs of `scip_diff` and `scip lint` (`parity/`) and `parity.md`. Remove old folders when you do not need them.
-- `factory check` runs the same command as the host check `build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh` when the indexer, its pins, the harness or `packages/scip-diff` changes (`scripts/checks/projects.mjs`). It has `selectBy: "inputs"`, so PR CI never runs it. A run takes about 15 minutes.
+- `factory check` runs `bench/run.sh --parity` as the host check `build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh` when the indexer, its pins, the harness or `packages/scip-diff` changes (`scripts/checks/projects.mjs`). That run writes to the default results folder, `~/.cache/scip-tsrs-bench`. It has `selectBy: "inputs"`, so PR CI never runs it. A run takes about 15 minutes.
 
 ## The repositories
 
@@ -87,8 +88,8 @@ Each row compares the occurrences by document, range and role (`scip_diff`). The
 The known lint classes:
 
 - **relationship target in a later document.** `scip lint` 0.10.0 reads the documents in a random order (a Go map) and checks the relationships of each document before it reads the next one. Thus the count changes from run to run. The harness checks each target against the symbol information of the whole index ("No target").
-- **local without a definition.** A reference to a local symbol that has no definition in its document (classes 2, 3 and 5). Each index writes the `SymbolInformation` of a local at its definition.
-- **local with a descriptor.** scip-typescript 0.6.2 writes `` local <N>`<constructor>`(). `` for the constructor of a class that is a local. scip-tsrs writes the same symbol (decision 3). The message does not name the symbol, so compare the counts of the two indexers.
+- **local without a definition.** A reference to a local symbol that has no definition in its document (classes 2, 3 and 5). Each index writes the `SymbolInformation` of a local at its definition. Known only when scip-tsrs has at most as many as scip-typescript.
+- **local with a descriptor.** scip-typescript 0.6.2 writes `` local <N>`<constructor>`(). `` for the constructor of a class that is a local. scip-tsrs writes the same symbol (decision 3). The message does not name the symbol, so this kind is known only when scip-tsrs has at most as many as scip-typescript.
 - **repeated relationship of a local.** `scip lint` keys the relationships by the symbol string in the whole index, but a local symbol belongs to its document. Two documents that each have a `local <N>` with a relationship to the same symbol give this warning. scip-tsrs writes more relationships of locals (decision 9), so it has more of these warnings. The lint counts a relationship only when it found its target, so this count also changes from run to run.
 
 ## Classes of differences
@@ -100,8 +101,8 @@ Each different, missing or extra occurrence has one class. The numbers are the c
 | 1. Library symbols | 13 | 43 | 28 | 0 | 2,856 | 0 | 2,940 |
 | 2. References to locals of another file | 48 | 411 | 105 | 0 | 8,749 | 29,725 | 39,038 |
 | 3. Counter shifts | 908 | 1,067 | 748 | 8 | 17,635 | 95,949 | 116,315 |
-| 4. JavaScript semantics | 0 | 84 | 0 | 0 | 0 | 31,794 | 31,878 |
-| 5. Checker answers | 19 | 7 | 6 | 6 | 510 | 0 | 548 |
+| 4. JavaScript semantics | 0 | 84 | 0 | 0 | 0 | 31,783 | 31,867 |
+| 5. Checker answers | 19 | 7 | 6 | 6 | 510 | 11 | 559 |
 | 7. Svelte | 0 | 0 | 2,589 | 0 | 0 | 0 | 2,589 |
 
 ### 1. Library symbols
@@ -156,24 +157,32 @@ The same declaration has another `typeLiteral<N>:`, `<name><N>:` or `local <N>` 
 
 ### 4. JavaScript semantics
 
-TypeScript 7 binds CommonJS `require`, global assignments and JSDoc in JavaScript files differently from TypeScript 6.
+TypeScript 7 binds CommonJS `require`, `exports`, prototype members, and members with a JSDoc type in JavaScript files differently from TypeScript 6.
 
-- a JavaScript document: 31,878
+- a member access: 18,049
+- a name that `require` binds: 12,818
+- the module string of `require`: 932
+- a prototype member: 65
+- a property of a destructuring: 2
+- CommonJS `exports` or `module`: 1
 
 - preact, [`compat/client.js:7`](https://github.com/preactjs/preact/blob/05d9e9bfbf89fd0e9d2121f7b8eb92982fcc1295/compat/client.js#L7) (reference): `render(children, container);`
   - 0.6.2: `` preact-compat HEAD src/`index.d.ts`/React/render(). ``
   - scip-tsrs: `local@[0, 8, 14]`
-- webpack, [`examples/add-exports/webpack.config.js:29`](https://github.com/webpack/webpack/blob/5246a9e4e0ac4dfa8f063269fa9efbf61599b628/examples/add-exports/webpack.config.js#L29) (reference): `NormalModule.getCompilationHooks(compilation).processResult.tap(`
-  - 0.6.2: `` webpack 5.113.0 `types.d.ts`/NormalModule# ``
-  - scip-tsrs: `local@[2, 8, 20]`
+- preact, [`compat/client.js:16`](https://github.com/preactjs/preact/blob/05d9e9bfbf89fd0e9d2121f7b8eb92982fcc1295/compat/client.js#L16) (reference): `exports.createRoot = createRoot;`
+  - 0.6.2: `` preact-compat HEAD `client.js`/createRoot(). ``
+  - scip-tsrs: `` preact-compat HEAD `client.js`/ ``
+- preact, [`compat/client.js:16`](https://github.com/preactjs/preact/blob/05d9e9bfbf89fd0e9d2121f7b8eb92982fcc1295/compat/client.js#L16) (reference): `exports.createRoot = createRoot;`
+  - 0.6.2: `` preact-compat HEAD `client.js`/createRoot(). ``
+  - scip-tsrs: `local 7`
 
 ### 5. Checker answers
 
 TypeScript 7 selects another declaration than TypeScript 6 for the same name, or only one of them resolves the name.
 
-- a declaration that the walk does not visit: 434
+- a declaration that the walk does not visit: 435
 - a declaration that only TypeScript 6 resolves: 53
-- another declaration of the same name: 42
+- another declaration of the same name: 52
 - a declaration that only TypeScript 7 resolves: 19
 
 - next.js, [`packages/next/src/build/webpack-build/impl.ts:354`](https://github.com/vercel/next.js/blob/5b4dd059cf1bcb92c89f504398ae71b40d2269b7/packages/next/src/build/webpack-build/impl.ts#L354) (reference): `const page_name = parsed && parsed.groups && parsed.groups.page_name`
@@ -202,26 +211,29 @@ scip-tsrs does not index `.svelte` files (decision 6).
 
 ## The order of the documents
 
-scip-tsrs writes the documents of a project in the order of scip-typescript 0.6.2. 0.6.2 writes the source files of the config in the order of `program.getSourceFiles()` (`ProjectIndexer.ts`), not in the order of the root files: a file comes after the files that it imports. scip-tsrs takes the files of `Program::source_files()` of tsrs in the same way. tsrs sorts the entries of each folder (`read_dir` of `tsrs_vfs`), so the order does not depend on the file system. The test `documents_have_the_order_of_scip_typescript` (`tests/snapshots.rs`) compares the order of the `syntax` fixture with the order of the 0.6.2 index. In that order, `property-assignment.ts` comes before `property-assignment-reference.ts`, which imports it. A sort by file name makes the test fail.
+scip-tsrs writes the documents of a project in the order of scip-typescript 0.6.2. 0.6.2 writes the source files of the config in the order of `program.getSourceFiles()` (`ProjectIndexer.ts`), not in the order of the root files: a file comes after the files that it imports. scip-tsrs takes the files of `Program::source_files()` of tsrs in the same way. tsrs sorts the entries of each folder (`read_dir` of `tsrs_vfs`), so the order does not depend on the file system. The test `documents_have_the_order_of_scip_typescript` (`tests/snapshots.rs`) compares the order of the `syntax` fixture with the order of the 0.6.2 index. In that order, `property-assignment.ts` comes before `property-assignment-reference.ts`, which imports it. No fix of the order was necessary: the test passed before this change too, and it is a guard. A sort by file name (the order of the root files) makes it fail.
 
 The `NO_EARLIER_RELATIONSHIP_TARGET` messages of `scip lint` do not come from the order of the documents. `lintMainPure` of scip 0.10.0 reads the documents from a Go map, so the order changes at each run, and it checks the relationships of each document before it reads the next document. Five runs of `scip lint` on the same index of the `syntax` fixture gave 0, 5, 0, 5 and 3 such messages. The snapshot tests now check each relationship target against the symbol information of the whole index (`check_relationship_targets`), and the harness does the same ("No target").
 
-## Limits of the classes
+## The rules of the classes
 
-`bench/parity.py` gives each difference a class with rules on the shape of the two symbols, the language of the document and the name at the range. The rules are in this order:
+`bench/parity.py` gives each difference a class with rules. Each rule needs evidence in the symbols, the language of the document or the source text. The rules are in this order:
 
 1. A `.svelte` document, or a symbol of a `.svelte` file or of the `svelte` package: class 7.
 2. Two library symbols: class 1.
 3. Two locals with no definition in the document, or two symbols that are equal without the numbers of `typeLiteral<N>:` and `<name><N>:`: class 3.
-4. A local of 0.6.2 with no definition in the document: class 2.
-5. A JavaScript document (`.js`, `.cjs`, `.mjs`, `.jsx`): class 4.
-6. A library symbol that only one index has: class 1.
-7. A local of scip-tsrs with no definition in the document, where 0.6.2 has no symbol: class 5 (for example a named group of a regular expression, `match.groups.name`, which TypeScript 7 resolves to a declaration that the walk does not visit).
-8. Two symbols with the same name (the last descriptor, or the source text at the definition of a local), or one symbol whose name is the source text at the range: class 5.
-9. Else: an open class.
+4. A reference of 0.6.2 to a local with no definition in the document: class 2.
+5. In a JavaScript document (`.js`, `.cjs`, `.mjs`, `.jsx`), class 4 when the source text shows a cause: a name that `const … = require(…)` binds in the document, the module string of `require(…)`, `exports` or `module`, a member on a line with `.prototype` (also `Object.defineProperty(X.prototype, …)`), a reference to a member (`x.name`), or a property of a destructuring. Other differences of a JavaScript document go to the next rules.
+6. A library symbol that only one index has, in a TypeScript document: class 1.
+7. A difference in `bench/parity-reviewed.tsv`: the class of that file. (The file has no entries now.)
+8. A definition that only one index has: an open class.
+9. A reference of scip-tsrs to a local with no definition in the document, where 0.6.2 has no symbol: class 5 (for example a named group of a regular expression, `match.groups.name`, which TypeScript 7 resolves to a declaration that the walk does not visit).
+10. Two symbols with the same name (the last descriptor, or the source text at the definition of a local), or a reference of one index whose name is the source text at the range: class 5.
+11. Else: an open class.
 
 These are the limits of the rules:
 
-- Rule 5 puts each other difference of a JavaScript document in class 4. A bug of scip-tsrs that occurs only in JavaScript is then in class 4. The samples of webpack and preact show the causes of decision 3: `require` destructuring binds to the local in TypeScript 7 (`const { NodeType } = require("./data")`), and TypeScript 7 resolves inherited `this` properties through `class X extends Base` with a `require` of `Base`, where TypeScript 6 resolves none.
-- Rules 3 and 8 compare names, not declarations. Thus a bug that selects another declaration of the same name is in class 3 or 5. Class 5 has 548 occurrences in the six repositories, so a change of that count is visible in the next run.
-- The harness does not find class 6 (compiler options) in these repositories. scip-tsrs writes no warning of a removed option for any of them.
+- The rules of class 4 show the place of a JavaScript binding, not the answer of the checker. A bug of scip-tsrs at such a place is in class 4. The samples of webpack and preact show the causes of decision 3: `require` destructuring binds to the local in TypeScript 7 (`const { NodeType } = require("./data")`), TypeScript 7 resolves inherited `this` properties through `class X extends Base` with a `require` of `Base`, and members with a JSDoc type resolve to other declarations.
+- Rules 3 and 10 compare names, not declarations. A bug that selects another declaration of the same name is in class 3 or 5.
+- The baseline is the guard for these limits: a bug that adds differences raises a count above the baseline, also in a known class.
+- The harness finds no class 6 (compiler options) in these repositories. scip-tsrs writes no warning of a removed option for any of them.

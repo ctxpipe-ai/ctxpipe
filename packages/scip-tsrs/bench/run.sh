@@ -15,11 +15,12 @@
 #                       calculates for a container with that limit.
 #   --runs <n>          runs of each indexer, repository and limit (default 2)
 #   --parity            the parity harness (ADR-077, decision 7): one run of
-#                       each indexer at "32g:16000" (other limits with --limits),
-#                       and then, on the host, `scip_diff` of packages/scip-diff
-#                       and `scip lint` of the pinned scip on the two indexes.
-#                       The indexes, the diffs and the lint outputs stay in the
-#                       folder of the start, and parity.md has the report.
+#                       each indexer at "32g:16000" (--limits and --runs do not
+#                       apply), and then, on the host, `scip_diff` of
+#                       packages/scip-diff and `scip lint` of the pinned scip on
+#                       the two indexes. The indexes, the diffs and the lint
+#                       outputs stay in the folder of the start, and parity.md
+#                       has the report of bench/parity.py.
 #
 # It needs bash, curl, git and docker. --parity also needs cargo (with the
 # toolchain of packages/scip-diff) and shasum. It uses the docker of DOCKER_HOST, else
@@ -34,23 +35,23 @@ indexers="scip-tsrs scip-typescript"
 limits="2g 4g 8g 32g:16000"
 runs=2
 parity=0
-limits_set=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --results) results=$2; shift 2 ;;
     --repos) repos_filter=",$2,"; shift 2 ;;
     --indexers) indexers=${2//,/ }; shift 2 ;;
-    --limits) limits=$2; limits_set=1; shift 2 ;;
+    --limits) limits=$2; shift 2 ;;
     --runs) runs=$2; shift 2 ;;
     --parity) parity=1; shift ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
 if [ "$parity" = 1 ]; then
-  # One index of each indexer is enough: both are deterministic.
+  # One index of each indexer at one limit: both are deterministic, and
+  # parity.py reads one run of each indexer and repository.
   runs=1
   indexers="scip-tsrs scip-typescript"
-  [ "$limits_set" = 1 ] || limits="32g:16000"
+  limits="32g:16000"
 fi
 export DOCKER_HOST=${DOCKER_HOST:-unix://$HOME/.colima/default/docker.sock}
 mkdir -p "$results/tarballs"
@@ -156,8 +157,9 @@ for run in $(seq 1 "$runs"); do
         cat "$out/runs/$id.measure.json"; echo
         # The counts of an index of a run that did not complete are not
         # values of the indexer, so the script counts only exit 0. The parity
-        # harness keeps such an index. Then the script removes all files of
-        # the run, also the temporary file of a stopped scip-tsrs run.
+        # harness keeps the index of a run with exit 0. Then the script
+        # removes all files of the run, also the temporary file of a stopped
+        # scip-tsrs run.
         docker run --rm --network none -v "$out_volume:/out" -v "$out/runs:/results" \
           -v "$out/indexes:/indexes" "$image" sh -ec "
             rm -f /results/$id.counts.json
@@ -205,11 +207,16 @@ while IFS=$'\t' read -r name repo sha args; do
       > "$out/parity/$name.diff.txt"
   fi
 done < <(selected_repos)
-# parity.py exits 1 when a run failed, a difference has no known class, or
-# scip lint finds an error of scip-tsrs that is not a known lint class.
+# The tests of the rules of parity.py, then the report. parity.py exits 1
+# when a run failed, a difference has no known class, a count is above the
+# baseline, or scip lint finds an error of scip-tsrs that is not a known lint
+# class.
+docker run --rm --network none -v "$here:/bench:ro" "$image" \
+  python3 -B /bench/parity_test.py
 status=0
-docker run --rm --network none -v "$out:/results" -v "$results/checkouts:/checkouts:ro" "$image" \
-  python3 /usr/local/bin/parity.py /results /checkouts > "$out/parity.md" || status=$?
+docker run --rm --network none -v "$out:/results" -v "$results/checkouts:/checkouts:ro" \
+  -v "$here:/bench:ro" "$image" python3 -B /bench/parity.py /results /checkouts \
+  /bench/parity-baseline.tsv /bench/parity-reviewed.tsv > "$out/parity.md" || status=$?
 sed -n '/^## Result/,$p' "$out/parity.md"
 echo "The parity report is in $out/parity.md"
 exit "$status"
