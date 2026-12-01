@@ -20,9 +20,7 @@ url=$(echo "$line" | awk '{print $3}')
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 curl -fsSL --retry 3 --connect-timeout 10 --max-time 120 -o "$work/scip.tar.gz" "$url"
-# macOS has shasum. Debian slim images have only sha256sum.
-if command -v sha256sum >/dev/null; then sum=(sha256sum); else sum=(shasum -a 256); fi
-echo "$sha  $work/scip.tar.gz" | "${sum[@]}" -c - >/dev/null || {
+echo "$sha  $work/scip.tar.gz" | shasum -a 256 -c - >/dev/null || {
   echo "checksum mismatch for $url (expected $sha)" >&2
   exit 1
 }

@@ -4,7 +4,8 @@
 # Upstream publishes scip-clang and scip-ruby only for x86_64, and those
 # binaries need GLIBC 2.38.
 #
-# - A pull request that changes the build runs both builds, with no release.
+# - A pull request that changes the build or packages/scip-tsrs runs both
+#   builds, with no release.
 # - Run workflow (workflow_dispatch) on main also publishes the binaries and
 #   their SHA256SUMS to the GitHub release `codesearch-indexers-<commit>`.
 #   Then pin the new files in apps/codesearch/release-assets.txt.
@@ -12,7 +13,8 @@
 # Each run builds from a clean runner, because the binaries go to production.
 # The release is the cache: the codesearch image downloads the published
 # binaries and never compiles them. A cold build takes more than 10 minutes,
-# but it runs only when an indexer version or the build changes.
+# but it runs only when an indexer version, the build, or packages/scip-tsrs
+# changes. Each run builds all three indexers.
 
 name: Indexer binaries
 

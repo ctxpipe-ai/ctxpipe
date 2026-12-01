@@ -2,8 +2,8 @@
 # scip-tsrs from packages/scip-tsrs of this commit, for the platform of the
 # build (linux/amd64 or linux/arm64).
 #
-# Upstream publishes these binaries only for x86_64 Linux, and those binaries
-# need GLIBC 2.38. The codesearch runtime is Debian Bookworm (GLIBC 2.36).
+# Upstream publishes scip-clang and scip-ruby only for x86_64 Linux, and those
+# binaries need GLIBC 2.38. The codesearch runtime is Debian Bookworm (GLIBC 2.36).
 # Thus this file compiles the indexers on Bookworm, and the verify stage
 # fails when a binary needs a GLIBC version above 2.36.
 #
@@ -122,9 +122,7 @@ RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/r
 FROM debian:bookworm-20261027-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS verify
 RUN apt-get update && apt-get install -y --no-install-recommends \
     binutils \
-    ca-certificates \
     clang \
-    curl \
     g++ \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=scip-clang /out/scip-clang /usr/local/bin/scip-clang
@@ -133,10 +131,6 @@ COPY --from=scip-tsrs /out/scip-tsrs /usr/local/bin/scip-tsrs
 COPY apps/codesearch/test/fixtures/scip-cpp /fixtures/cpp
 COPY apps/codesearch/test/fixtures/scip-ruby /fixtures/ruby
 COPY packages/scip-tsrs/tests/snapshots/input/syntax /fixtures/ts
-# The scip command-line tool (`scip lint`) of the scip-tsrs snapshot tests.
-COPY packages/scip-tsrs/scip-cli.txt /scip/scip-cli.txt
-COPY packages/scip-tsrs/scripts/install-scip.sh /scip/scripts/install-scip.sh
-RUN /scip/scripts/install-scip.sh /usr/local/bin
 # The highest GLIBC symbol version of each binary must be 2.36 or less.
 RUN set -eu; \
   for binary in scip-clang scip-ruby scip-tsrs; do \
@@ -146,11 +140,8 @@ RUN set -eu; \
     test "$(printf '%s\n2.36\n' "${newest}" | sort -V | tail -n 1)" = 2.36; \
   done
 # Index each fixture and look for the symbol of one of its methods in the SCIP
-# output. The TypeScript index must also pass `scip lint`. As in
-# packages/scip-tsrs/tests/snapshots.rs (NO_EARLIER_RELATIONSHIP_TARGET), the
-# check ignores the lint error of a relationship to a symbol of a later
-# document: the lint reads the documents in order, and the order of the files
-# depends on the file system.
+# output. The snapshot tests of packages/scip-tsrs run `scip lint` on each
+# fixture in CI, so this stage does not lint again.
 RUN set -eu; \
   cd /fixtures/cpp; \
   printf '[%s,\n%s]\n' \
@@ -165,10 +156,6 @@ RUN set -eu; \
   cd /fixtures/ts; \
   scip-tsrs index --output /tmp/ts.scip; \
   grep -aq 'src/`class.ts`/Class#method().' /tmp/ts.scip; \
-  scip lint /tmp/ts.scip > /tmp/lint.txt 2>&1 || true; \
-  if grep -v "but couldn't find #2 in external symbols or some other document\$" /tmp/lint.txt | grep -q .; then \
-    cat /tmp/lint.txt; exit 1; \
-  fi; \
   scip-clang --version; scip-ruby --version
 
 # ── Output: docker buildx build --target binaries --output type=local ───────
