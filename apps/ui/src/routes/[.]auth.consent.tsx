@@ -1,6 +1,7 @@
 import { createFileRoute, useLocation } from "@tanstack/react-router"
 import { useState } from "react"
 
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import {
   OAuthConsent,
   OAuthConsentSkeleton,
@@ -30,6 +31,7 @@ export function ConsentPage() {
   const { data: sessionData, isPending: sessionPending } = useSession()
   const { data: organizations, isPending: organizationsPending } =
     useListOrganizations()
+  const showSkeleton = useSkeletonHold(sessionPending || organizationsPending)
 
   // Better Auth signs the browser query string. Storybook uses a memory router.
   const routerSearch = useLocation({ select: (location) => location.searchStr })
@@ -88,7 +90,7 @@ export function ConsentPage() {
     setIsSubmitting(null)
   }
 
-  if (sessionPending || organizationsPending) {
+  if (showSkeleton) {
     return <OAuthConsentSkeleton clientId={clientId} scopes={scopes} />
   }
 

@@ -2,6 +2,7 @@ import HyperDX from "@hyperdx/browser"
 import { createFileRoute } from "@tanstack/react-router"
 import { useState } from "react"
 
+import { useSkeletonHold } from "@/components/ui/Skeleton"
 import {
   OAuthOrganizationSelector,
   OAuthOrganizationSelectorSkeleton,
@@ -19,6 +20,7 @@ export const Route = createFileRoute("/.auth/select-organization")({
  */
 export function OAuthOrganizationSelectionRoutePage() {
   const { data: organizations, isPending } = useListOrganizations()
+  const showSkeleton = useSkeletonHold(isPending)
   const [isSubmitting, setIsSubmitting] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -55,7 +57,7 @@ export function OAuthOrganizationSelectionRoutePage() {
     }
   }
 
-  if (isPending) {
+  if (showSkeleton) {
     return <OAuthOrganizationSelectorSkeleton />
   }
 

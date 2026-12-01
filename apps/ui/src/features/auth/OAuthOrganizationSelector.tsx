@@ -5,10 +5,12 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
 import {
   Skeleton,
+  SKELETON_ROW_OPACITY,
   SkeletonButton,
   SkeletonCapLine,
 } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
+import { cn } from "@/lib/utils"
 
 import { AuthPanel } from "./AuthPanel"
 
@@ -127,10 +129,13 @@ export function OAuthOrganizationSelectorSkeleton() {
       <AuthPanel aria-label="Loading organizations">
         <SelectorTitle />
         <div aria-hidden className="flex flex-col gap-2">
-          {[0, 1].map((row) => (
+          {SKELETON_ROW_OPACITY.slice(0, 2).map((opacity) => (
             <div
-              key={row}
-              className="flex items-center gap-2 rounded-md border border-transparent p-3"
+              key={opacity}
+              className={cn(
+                "flex items-center gap-2 rounded-md border border-transparent p-3",
+                opacity,
+              )}
             >
               <Skeleton className="size-4.5 shrink-0 rounded-full" />
               <div className="flex min-w-0 flex-1 flex-col gap-pair">
