@@ -53,6 +53,18 @@ RUN cargo install \
 RUN rustup component add rust-src \
   && test -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library"
 
+# ── Stage 3b: checkout-sandbox (ADR-079) ─────────────────────────────────────
+# The wrapper that runs each indexer, zoekt-index and ast-grep job in a
+# sandbox. Alpine links Rust with musl, so the binary is static and needs no
+# library of the runtime image.
+FROM rust:1.100.0-alpine@sha256:8d0e82abfdf9a38071e07cabc5afba4ddbe077631a80e4e742a760c38beadc33 AS checkout-sandbox
+WORKDIR /build
+COPY packages/checkout-sandbox/Cargo.toml packages/checkout-sandbox/Cargo.lock packages/checkout-sandbox/rust-toolchain.toml ./
+COPY packages/checkout-sandbox/src ./src
+RUN cargo build --release --locked \
+  && install -m 0755 target/release/checkout-sandbox /checkout-sandbox \
+  && ! ldd /checkout-sandbox 2>/dev/null | grep -q '=>'
+
 # ── Stage 4: .NET SDK and scip-dotnet ────────────────────────────────────────
 # SDK 11 restores net8 to net11 projects. Microsoft publishes it on no
 # Debian image; the SDK is portable and runs on the Debian runtime below.
@@ -166,6 +178,7 @@ COPY --from=dart-tools /opt/pub-cache /opt/pub-cache
 COPY --from=java-tools /opt/java/openjdk /opt/java/openjdk
 COPY --from=java-tools /usr/share/maven /usr/share/maven
 COPY --from=release-tools /out/ /usr/local/bin/
+COPY --from=checkout-sandbox /checkout-sandbox /usr/local/bin/checkout-sandbox
 
 # The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
 # the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of

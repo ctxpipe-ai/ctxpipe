@@ -1,0 +1,395 @@
+import { spawn, spawnSync } from "node:child_process"
+import { openSync } from "node:fs"
+import {
+  chmod,
+  chown,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
+import { join } from "node:path"
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest"
+
+// The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
+// 5 and 8). They run the binary of the codesearch image as root, as the
+// broker does, and check each result with plain tools (sh, python3), not with
+// the probes of the wrapper. The trap tests of the full codesearch path
+// (ADR-079, decision 9) come with the integration (CTX-1891).
+
+const binary = "/usr/local/bin/checkout-sandbox"
+const secret = "secret-of-another-scope"
+
+type Result = { code: number | null; stdout: string; stderr: string }
+
+let base = ""
+let checkout = ""
+let sibling = ""
+let job = ""
+let uid = 61000
+
+beforeAll(async () => {
+  base = await mkdtemp("/tmp/checkout-sandbox-traps-")
+  await chmod(base, 0o711)
+  checkout = join(base, "ws-a")
+  sibling = join(base, "ws-b")
+  job = join(base, "job")
+  for (const dir of [checkout, sibling, job]) {
+    await mkdir(dir)
+    await chmod(dir, 0o755)
+  }
+  // The sibling folder is open to each user, so only the sandbox stops a
+  // job: the file modes do not.
+  await chmod(sibling, 0o777)
+  await writeFile(join(checkout, "own.txt"), "own")
+  await writeFile(join(sibling, "secret.txt"), secret)
+  await chmod(join(sibling, "secret.txt"), 0o666)
+  await symlink(join(sibling, "secret.txt"), join(checkout, "link.txt"))
+})
+
+afterAll(async () => {
+  await rm(base, { recursive: true, force: true })
+})
+
+/** A job uid of its own for each test, and a job folder that it owns. */
+async function nextJob() {
+  uid += 1
+  const folder = join(job, String(uid))
+  await mkdir(folder)
+  await chown(folder, uid, uid)
+  return { uid, folder }
+}
+
+function grants(jobUid: number, folder: string) {
+  return `uid ${jobUid}\nread ${checkout}\nwrite ${folder}\n`
+}
+
+/** Runs `checkout-sandbox run`, with the grants on fd 3 as the broker gives them. */
+function run(
+  grantText: string,
+  command: string[],
+  options: { extraFd?: number; onStart?: (pid: number) => void } = {},
+): Promise<Result> {
+  return new Promise((resolve, reject) => {
+    const stdio: ("ignore" | "pipe" | number)[] = [
+      "ignore",
+      "pipe",
+      "pipe",
+      "pipe",
+    ]
+    if (options.extraFd !== undefined) stdio.push(options.extraFd)
+    const child = spawn(binary, ["run", "--", ...command], {
+      cwd: checkout,
+      stdio,
+    })
+    let stdout = ""
+    let stderr = ""
+    child.stdout?.on("data", (data) => (stdout += data))
+    child.stderr?.on("data", (data) => (stderr += data))
+    const grantPipe = child.stdio[3] as NodeJS.WritableStream
+    grantPipe.end(grantText)
+    if (child.pid) options.onStart?.(child.pid)
+    child.on("error", reject)
+    child.on("close", (code) => resolve({ code, stdout, stderr }))
+  })
+}
+
+function python(source: string) {
+  return ["python3", "-I", "-c", source]
+}
+
+/** The live processes (not zombies) whose real, effective or saved uid is `jobUid`. */
+async function processesOf(jobUid: number) {
+  const pids: number[] = []
+  for (const entry of await readdir("/proc")) {
+    if (!/^\d+$/.test(entry)) continue
+    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
+      () => "",
+    )
+    const uids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status)
+    const zombie = /^State:\s+[ZX]/m.test(status)
+    if (!zombie && uids && uids.slice(1, 4).includes(String(jobUid)))
+      pids.push(Number(entry))
+  }
+  return pids
+}
+
+function alive(pid: number) {
+  try {
+    process.kill(pid, 0)
+    return true
+  } catch {
+    return false
+  }
+}
+
+describe("checkout-sandbox", () => {
+  it("passes its self-test", () => {
+    const result = spawnSync(binary, ["self-test", "--uid", "60999"], {
+      encoding: "utf8",
+    })
+    expect(result.stderr).toBe("")
+    expect(result.stdout).toMatch(
+      /^checkout sandbox self-test passed: Landlock ABI \d+/,
+    )
+    expect(result.status).toBe(0)
+  })
+
+  it("runs a job as the job uid, with its checkout to read and its job folder to write", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `cat own.txt; echo; id -u; id -G; echo out > ${folder}/out.txt; cat ${folder}/out.txt`,
+    ])
+    expect(result).toMatchObject({
+      code: 0,
+      stdout: `own\n${jobUid}\n${jobUid}\nout\n`,
+    })
+  })
+
+  it("reads nothing out of the checkout through a symlink or ..", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      "cat link.txt; cat ../ws-b/secret.txt; ls ../ws-b",
+    ])
+    expect(result.stdout).not.toContain(secret)
+    expect(result.stdout).not.toContain("secret.txt")
+    expect(result.stderr).toContain("Permission denied")
+  })
+
+  it("writes neither /tmp nor another checkout, also where the file modes allow it", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `echo x > /tmp/escape-${jobUid}; echo x > ${sibling}/escape-${jobUid}; echo x > own.txt`,
+    ])
+    expect(result.stderr.match(/Permission denied/g)).toHaveLength(3)
+    expect(await readdir(sibling)).toEqual(["secret.txt"])
+    expect(await readFile(join(checkout, "own.txt"), "utf8")).toBe("own")
+  })
+
+  it("opens only unix sockets", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import socket
+for name, family, kind in [("inet", socket.AF_INET, socket.SOCK_STREAM), ("inet-udp", socket.AF_INET, socket.SOCK_DGRAM), ("inet6", socket.AF_INET6, socket.SOCK_STREAM), ("netlink", socket.AF_NETLINK, socket.SOCK_RAW), ("unix", socket.AF_UNIX, socket.SOCK_STREAM)]:
+    try:
+        socket.socket(family, kind).close()
+        print(name, "open")
+    except OSError as error:
+        print(name, "refused", error.errno)
+`),
+    )
+    expect(result.stdout).toBe(
+      "inet refused 13\ninet-udp refused 13\ninet6 refused 13\nnetlink refused 13\nunix open\n",
+    )
+  })
+
+  it("cannot signal the server, read its environment, or use a descriptor of the server", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const extra = openSync(join(sibling, "secret.txt"), "r")
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os
+for name, action in [("signal", lambda: os.kill(${process.pid}, 0)), ("environ", lambda: open("/proc/${process.pid}/environ").read()), ("fd 4", lambda: os.read(4, 100))]:
+    try:
+        action()
+        print(name, "works")
+    except OSError as error:
+        print(name, "refused")
+`),
+      { extraFd: extra },
+    )
+    expect(result.stdout).toBe(
+      "signal refused\nenviron refused\nfd 4 refused\n",
+    )
+  })
+
+  it("refuses namespaces, io_uring, ptrace, System V IPC and inotify", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import ctypes
+libc = ctypes.CDLL(None, use_errno=True)
+calls = [
+    ("unshare", lambda: libc.unshare(0x10000000)),
+    ("io_uring_setup", lambda: libc.syscall(425, 1, ctypes.create_string_buffer(120))),
+    ("ptrace", lambda: libc.ptrace(0, 0, 0, 0)),
+    ("shmget", lambda: libc.shmget(0, 4096, 0o1600)),
+    ("msgget", lambda: libc.msgget(0, 0o1600)),
+    ("inotify_init1", lambda: libc.inotify_init1(0)),
+]
+for name, call in calls:
+    print(name, "refused" if call() == -1 else "works")
+`),
+    )
+    expect(result.stdout).toBe(
+      "unshare refused\nio_uring_setup refused\nptrace refused\nshmget refused\nmsgget refused\ninotify_init1 refused\n",
+    )
+  })
+
+  it("makes no FIFO and no hard link to a file out of its grants", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(grants(jobUid, folder), [
+      "sh",
+      "-c",
+      `mkfifo ${folder}/fifo; ln ${sibling}/secret.txt ${folder}/link; ls ${folder}`,
+    ])
+    expect(result.stdout).toBe("")
+    expect(result.stderr).toMatch(/mkfifo: .*Permission denied/)
+    expect(result.stderr).toMatch(
+      /ln: .*(Permission denied|Invalid cross-device link)/,
+    )
+  })
+
+  it("ends each process that the job leaves, also a fork chain, and no process of another uid", async () => {
+    const canary = spawn("sleep", ["300"], { stdio: "ignore" })
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      python(`
+import os, signal, time
+if os.fork() == 0:
+    os.setsid()
+    while True:
+        try:
+            if os.fork() == 0:
+                for pid in os.listdir("/proc"):
+                    if pid.isdigit():
+                        try: os.kill(int(pid), signal.SIGCONT)
+                        except OSError: pass
+                continue
+            os._exit(0)
+        except OSError:
+            time.sleep(0.01)
+time.sleep(0.5)
+print("leaving")
+`),
+    )
+    expect(result).toMatchObject({ code: 0, stdout: "leaving\n" })
+    expect(await processesOf(jobUid)).toEqual([])
+    expect(alive(canary.pid as number)).toBe(true)
+    canary.kill()
+  })
+
+  it("reap ends the processes of a uid and no other process", async () => {
+    const jobUid = (await nextJob()).uid
+    const canary = spawn("sleep", ["300"], { stdio: "ignore" })
+    const left = spawn(
+      "setpriv",
+      [
+        `--reuid=${jobUid}`,
+        `--regid=${jobUid}`,
+        "--clear-groups",
+        "setsid",
+        "sleep",
+        "300",
+      ],
+      { stdio: "ignore", detached: true },
+    )
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    expect((await processesOf(jobUid)).length).toBeGreaterThan(0)
+    const result = spawnSync(binary, ["reap", String(jobUid)], {
+      encoding: "utf8",
+    })
+    expect(result.status).toBe(0)
+    expect(await processesOf(jobUid)).toEqual([])
+    expect(alive(canary.pid as number)).toBe(true)
+    canary.kill()
+    left.unref()
+  })
+
+  it("ends the job when the broker stops the wrapper", async () => {
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await run(
+      grants(jobUid, folder),
+      ["sh", "-c", "setsid sleep 300 & sleep 300"],
+      {
+        onStart: (pid) => setTimeout(() => process.kill(pid, "SIGTERM"), 500),
+      },
+    )
+    expect(result.code).toBe(143)
+    expect(await processesOf(jobUid)).toEqual([])
+  })
+
+  it("does not run the job when a grant is wrong", async () => {
+    const { folder } = await nextJob()
+    const result = await run(`read ${checkout}\n`, [
+      "sh",
+      "-c",
+      `touch ${folder}/ran`,
+    ])
+    expect(result.code).toBe(125)
+    expect(result.stderr).toContain(
+      "checkout sandbox unavailable: the grants have no uid",
+    )
+    expect(await readdir(folder)).toEqual([])
+  })
+
+  it("fails closed with exit 125 when the kernel has no Landlock", async () => {
+    // A helper that makes landlock_create_ruleset (444 on x86_64 and arm64)
+    // fail with ENOSYS, as on a kernel without Landlock, and then runs the
+    // wrapper.
+    const helper = join(base, "no-landlock")
+    await writeFile(
+      `${helper}.c`,
+      `#include <errno.h>
+#include <linux/filter.h>
+#include <linux/seccomp.h>
+#include <stddef.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+int main(int argc, char **argv) {
+  struct sock_filter f[] = {
+    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
+    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 444, 0, 1),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
+    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+  };
+  struct sock_fprog p = {sizeof f / sizeof f[0], f};
+  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p)) return 99;
+  execv(argv[1], argv + 1);
+  return 98;
+}
+`,
+    )
+    expect(spawnSync("gcc", ["-o", helper, `${helper}.c`]).status).toBe(0)
+    const { uid: jobUid, folder } = await nextJob()
+    const result = await new Promise<Result>((resolve) => {
+      const child = spawn(
+        helper,
+        [binary, "run", "--", "sh", "-c", `touch ${folder}/ran`],
+        {
+          stdio: ["ignore", "pipe", "pipe", "pipe"],
+        },
+      )
+      let stderr = ""
+      child.stderr?.on("data", (data) => (stderr += data))
+      ;(child.stdio[3] as NodeJS.WritableStream).end(grants(jobUid, folder))
+      child.on("close", (code) => resolve({ code, stdout: "", stderr }))
+    })
+    expect(result.code).toBe(125)
+    expect(result.stderr).toMatch(
+      /checkout sandbox unavailable: Landlock ABI 0 on kernel .*; codesearch needs Landlock ABI 2/,
+    )
+    expect(await readdir(folder)).toEqual([])
+    const selfTest = spawnSync(
+      helper,
+      [binary, "self-test", "--uid", "60998"],
+      { encoding: "utf8" },
+    )
+    expect(selfTest.status).toBe(125)
+  })
+})

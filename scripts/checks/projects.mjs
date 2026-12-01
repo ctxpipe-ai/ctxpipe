@@ -446,7 +446,7 @@ const definitions = () => [
     [
       "codesearch",
       "apps/codesearch/Dockerfile",
-      ["apps/codesearch/**", "shared/**"],
+      ["apps/codesearch/**", "shared/**", "packages/checkout-sandbox/**"],
       // The layer cache of the codesearch toolchain stages (linux/arm64):
       // the Layer cache job of ci.yaml writes it on main; a reader needs no
       // login.
