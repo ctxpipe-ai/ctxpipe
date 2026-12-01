@@ -36,7 +36,10 @@ await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
 })
 // A crash leaves the job folders of its indexer runs behind; the folders of
 // the shared cache layout go too.
-await removeIndexerJobDirs(INDEXER_CACHE_DIR)
+await removeIndexerJobDirs({
+  indexerCacheDir: INDEXER_CACHE_DIR,
+  repoCacheDir: REPO_CACHE_DIR,
+})
 // Close the folders of each repository, and the Zoekt folders, to the jobs of
 // the checkout sandbox (ADR-079, decision 6).
 await closeRepositoryScopes()

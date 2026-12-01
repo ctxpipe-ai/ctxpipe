@@ -10,8 +10,8 @@
  *   indexer cache are `root:<scope gid> 0710`. Only a job of that scope can
  *   pass through them. A job of another scope gets EACCES on each path below
  *   them, so it cannot `stat` or `readlink` a known path there.
- * - `checkouts` and `jobs` in a scope are `root:<scope gid> 0710`, and the
- *   shared clone is `root:root 0700`.
+ * - `checkouts` and `jobs` (the job folders, beside the checkouts) in a scope
+ *   are `root:<scope gid> 0710`, and the shared clone is `root:root 0700`.
  * - The Zoekt folders are closed to each job (`0700`).
  *
  * Each scope gets a gid that no other scope ever gets, also after its folders
@@ -103,7 +103,7 @@ export async function prepareRepositoryScope(
   await mkdir(cacheScope, { recursive: true })
 
   await mkdir(join(repoScope, "checkouts"), { recursive: true })
-  await mkdir(join(cacheScope, "jobs"), { recursive: true })
+  await mkdir(join(repoScope, "jobs"), { recursive: true })
 
   const gid = asRoot
     ? await claimScopeGid(
@@ -131,13 +131,17 @@ export async function prepareRepositoryScope(
   for (const scope of [repoScope, cacheScope]) await set(scope, 0o710, gid)
   await set(join(repoScope, "shared.git"), 0o700)
   await set(join(repoScope, "checkouts"), 0o710, gid)
-  await set(join(cacheScope, "jobs"), 0o710, gid)
+  await set(join(repoScope, "jobs"), 0o710, gid)
   return gid
 }
 
 /** The scope gid that a scope folder already has, if it has one. */
 async function scopeGidOf(path: string): Promise<number | undefined> {
-  const { gid } = await lstat(path)
+  const stats = await lstat(path).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return undefined
+    throw error
+  })
+  const gid = stats?.gid ?? 0
   return gid >= SCOPE_GID_MIN && gid <= SCOPE_GID_MAX ? gid : undefined
 }
 
@@ -165,16 +169,21 @@ async function markScopeGid(gidDir: string, gid: number): Promise<boolean> {
  * The one gid of a scope, also when two codesearch tasks on one data volume
  * prepare it at the same time. The claim of the scope is made with `link`,
  * which fails when the claim is there: the first claim wins, and each task
- * uses the gid that it holds. Without a claim, the gid that the scope folders
- * hold (`held`) is claimed, so a lost registry keeps the gids on disk; else a
- * new gid.
+ * uses the gid that it holds.
+ *
+ * Without a claim, the gid that the scope folders hold (`held`) is claimed
+ * only when this call makes its marker, so a lost registry keeps the gids on
+ * disk, and a gid whose marker is there (the gid of another scope, after a
+ * restore that keeps the groups) is not taken twice. Else a new gid, or
+ * `undefined` when `allocate` is false.
  */
 async function claimScopeGid(
   gidDir: string,
   orgId: string,
   repoId: string,
   held: number | undefined,
-): Promise<number> {
+  allocate = true,
+): Promise<number | undefined> {
   const claim = join(gidDir, "scopes", orgId, repoId)
   const claimed = await readClaim(claim)
   if (claimed !== undefined) {
@@ -182,9 +191,12 @@ async function claimScopeGid(
     await markScopeGid(gidDir, claimed)
     return claimed
   }
-  let gid = held
-  if (gid === undefined) gid = await newScopeGid(gidDir)
-  else await markScopeGid(gidDir, gid)
+  let gid =
+    held !== undefined && (await markScopeGid(gidDir, held)) ? held : undefined
+  if (gid === undefined) {
+    if (!allocate) return undefined
+    gid = await newScopeGid(gidDir)
+  }
   await mkdir(join(gidDir, "scopes", orgId), { recursive: true, mode: 0o700 })
   const staged = `${claim}.${randomUUID()}.tmp`
   await writeFile(staged, `${gid}\n`, { flag: "wx", mode: 0o600 })
@@ -236,14 +248,25 @@ async function newScopeGid(gidDir: string): Promise<number> {
 export async function closeRepositoryScopes(
   roots: ScopeRoots = DEFAULT_ROOTS,
 ): Promise<void> {
-  const scopes = new Map<string, RepositoryScope>()
+  const found = new Map<string, RepositoryScope>()
   for (const root of [roots.repoCacheDir, roots.indexerCacheDir]) {
     for (const scope of await repositoryScopes(root))
-      scopes.set(join(scope.orgId, scope.repoId), scope)
+      found.set(join(scope.orgId, scope.repoId), scope)
   }
-  for (const [, { orgId, repoId }] of [...scopes].sort(([a], [b]) =>
-    a.localeCompare(b),
-  ))
+  const scopes = [...found]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .map(([, scope]) => scope)
+  // First the gids that the folders on disk hold get their markers back, so
+  // that no new gid of the second pass is one of them.
+  if (process.getuid?.() === 0) {
+    for (const { orgId, repoId } of scopes) {
+      const held =
+        (await scopeGidOf(join(roots.repoCacheDir, orgId, repoId))) ??
+        (await scopeGidOf(join(roots.indexerCacheDir, orgId, repoId)))
+      await claimScopeGid(scopeGidDir(roots), orgId, repoId, held, false)
+    }
+  }
+  for (const { orgId, repoId } of scopes)
     await prepareRepositoryScope(orgId, repoId, roots)
 }
 

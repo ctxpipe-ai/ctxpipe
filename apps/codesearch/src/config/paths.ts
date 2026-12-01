@@ -23,6 +23,23 @@ export const REPO_CACHE_DIR =
 export const INDEXER_CACHE_DIR = join(dirname(REPO_CACHE_DIR), "indexer-cache")
 
 /**
+ * The job folders of the indexer runs of a repository, beside its checkouts
+ * (ADR-079, decisions 6 and 7). A path from a checkout to a job folder
+ * (`../../jobs/<job id>/…`) then holds no org or repository id.
+ */
+export function repositoryJobsDir(orgId: string, repoId: string): string {
+  return join(REPO_CACHE_DIR, orgId, repoId, "jobs")
+}
+
+/** The indexer cache of a repository: the caches and the home of its runs. */
+export function repositoryIndexerCacheDir(
+  orgId: string,
+  repoId: string,
+): string {
+  return join(INDEXER_CACHE_DIR, orgId, repoId, "cache")
+}
+
+/**
  * The cache layout version file, in the repository cache: Docker Compose
  * mounts that directory as its own volume, so the file stays with the cache.
  * No org id starts with `.`, so no repository path uses this name.

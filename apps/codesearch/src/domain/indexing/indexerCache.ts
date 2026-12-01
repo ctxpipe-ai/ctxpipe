@@ -5,7 +5,8 @@
  *
  * - `<orgId>/<repoId>/cache/` keeps the Go, npm, XDG and home caches of the
  *   repository across runs.
- * - `<orgId>/<repoId>/jobs/<uuid>/` is the job folder of one indexer run. Its
+ * - The job folder of one indexer run is `jobs/<uuid>/` beside the checkouts
+ *   of the repository, in the repository cache (`repositoryJobsDir`). Its
  *   `tmp/` folder is the temp folder of the run. The job folder is removed
  *   when the run ends.
  * - When a SCIP indexer slot starts above the size bound, the caches of the
@@ -68,24 +69,23 @@ export function indexerCacheEnv(
 }
 
 /**
- * Run `fn` with a new job folder of the repository whose indexer folder is
- * `scopeDir`, and give it the empty temp folder of the job and the cache of
- * the repository. Mark the cache as used now. Remove the job folder when `fn`
+ * Run `fn` with a new job folder in `jobsDir`, the job folders of the
+ * repository, and give it the empty temp folder of the job. Mark `cacheDir`,
+ * the cache of the repository, as used now. Remove the job folder when `fn`
  * ends.
  */
 export async function withIndexerJobDir<T>(
-  scopeDir: string,
-  fn: (tempDir: string, cacheDir: string) => Promise<T>,
+  dirs: { jobsDir: string; cacheDir: string },
+  fn: (tempDir: string) => Promise<T>,
 ): Promise<T> {
-  const cacheDir = join(scopeDir, "cache")
-  await mkdir(cacheDir, { recursive: true })
+  await mkdir(dirs.cacheDir, { recursive: true })
   const now = new Date()
-  await utimes(cacheDir, now, now)
-  const jobDir = join(scopeDir, "jobs", randomUUID())
+  await utimes(dirs.cacheDir, now, now)
+  const jobDir = join(dirs.jobsDir, randomUUID())
   const tempDir = join(jobDir, "tmp")
   await mkdir(tempDir, { recursive: true })
   try {
-    return await fn(tempDir, cacheDir)
+    return await fn(tempDir)
   } finally {
     await removeTree(jobDir)
   }
@@ -93,19 +93,26 @@ export async function withIndexerJobDir<T>(
 
 /**
  * At startup: remove the job folders that a crash left behind, and the
- * folders of the layout before the cache of each repository (one cache that
- * all repositories shared).
+ * folders of the earlier layouts: one cache that all repositories shared, and
+ * job folders in the indexer cache.
  */
-export async function removeIndexerJobDirs(cacheRoot: string): Promise<void> {
+export async function removeIndexerJobDirs(roots: {
+  indexerCacheDir: string
+  repoCacheDir: string
+}): Promise<void> {
+  const cacheRoot = roots.indexerCacheDir
   await mkdir(cacheRoot, { recursive: true })
-  // The folders of the shared layout. No org id has one of these names (an
-  // org id starts with `org_`). Remove this list after the clean start of
+  // No org id has one of these names (an org id starts with `org_`). Remove
+  // this list and the `jobs` of the indexer cache after the clean start of
   // ADR-079 (CTX-1898), which empties the data volume.
   for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
     await removeTree(join(cacheRoot, shared))
   }
   for (const { orgId, repoId } of await repositoryScopes(cacheRoot)) {
     await removeTree(join(cacheRoot, orgId, repoId, "jobs"))
+  }
+  for (const { orgId, repoId } of await repositoryScopes(roots.repoCacheDir)) {
+    await removeTree(join(roots.repoCacheDir, orgId, repoId, "jobs"))
   }
 }
 
