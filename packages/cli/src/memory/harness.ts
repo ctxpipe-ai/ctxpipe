@@ -4,11 +4,11 @@ import { join } from "node:path"
 
 import { type Client, CLIENTS } from "../constants.js"
 import { isObject } from "../mcp/json.js"
-import { realTarget } from "../system.js"
+import { withoutHomeFiles } from "../system.js"
 import type { CaptureHost } from "./capture.js"
 
 /** The hosts of each scope (`repo` or `user`). */
-export type ScopeHosts = Record<"repo" | "user", Client[]>
+type ScopeHosts = Record<"repo" | "user", Client[]>
 
 /**
  * The files of the memory kit of each host, as paths in the repository
@@ -173,21 +173,35 @@ export function resolveCaptureHost(
  */
 export function installedHosts(repoRoot: string, homeDir: string): ScopeHosts {
   const roots = { repo: repoRoot, user: homeDir }
-  const has = (host: Client, scope: "repo" | "user") => {
-    if (scope === "repo" && realTarget(repoRoot) === realTarget(homeDir)) {
-      return false
-    }
-    const { hooks, instructions } = KIT_FILES[host]
-    return (
-      hooks[scope].some((parts) =>
-        hasCaptureHook(join(roots[scope], ...parts)),
-      ) ||
-      (instructions !== undefined &&
-        existsSync(join(roots[scope], ...instructions[scope])))
+  const files = CLIENTS.flatMap((host) =>
+    (["repo", "user"] as const).flatMap((scope) => {
+      const { hooks, instructions } = KIT_FILES[host]
+      return [
+        ...hooks[scope].map((parts) => ({
+          host,
+          scope,
+          path: join(roots[scope], ...parts),
+          present: hasCaptureHook,
+        })),
+        ...(instructions
+          ? [
+              {
+                host,
+                scope,
+                path: join(roots[scope], ...instructions[scope]),
+                present: existsSync,
+              },
+            ]
+          : []),
+      ]
+    }),
+  )
+  const found = withoutHomeFiles(files).filter(({ path, present }) =>
+    present(path),
+  )
+  const hosts = (scope: "repo" | "user") =>
+    CLIENTS.filter((host) =>
+      found.some((file) => file.host === host && file.scope === scope),
     )
-  }
-  return {
-    repo: CLIENTS.filter((host) => has(host, "repo")),
-    user: CLIENTS.filter((host) => has(host, "user")),
-  }
+  return { repo: hosts("repo"), user: hosts("user") }
 }

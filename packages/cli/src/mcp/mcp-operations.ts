@@ -207,19 +207,10 @@ function seedText(
   content: string,
   olderSeeds: string[] = [],
 ): WriteTextOperation {
-  if (olderSeeds.length === 0) {
-    return {
-      type: "write-text",
-      path,
-      description: `seed ${relativePath(path, cwd)} (only if absent)`,
-      skipIfExists: true,
-      content: () => content,
-    }
-  }
   return {
     type: "write-text",
     path,
-    description: `seed ${relativePath(path, cwd)} (if absent or an unchanged older seed)`,
+    description: `seed ${relativePath(path, cwd)} (${olderSeeds.length > 0 ? "if absent or an unchanged older seed" : "only if absent"})`,
     content: (existing) =>
       existing == null || olderSeeds.includes(existing) ? content : existing,
   }

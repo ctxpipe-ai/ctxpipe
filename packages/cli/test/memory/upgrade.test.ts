@@ -207,6 +207,7 @@ describe("memory doctor finds no older setup in a current one", () => {
     const other = join(setUpRepo.root, "other")
     mkdirSync(other)
     git(other, "init", "-q")
+    writeFileSync(join(other, ".gitignore"), "node_modules/\n")
 
     const setup = doctorChecks(other, setUpRepo.home).find(
       (check) => check.name === "setup",

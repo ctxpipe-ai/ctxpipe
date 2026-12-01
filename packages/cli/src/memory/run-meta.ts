@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, resolve } from "node:path"
 
 import { log, note } from "@clack/prompts"
 
@@ -8,7 +8,7 @@ import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
 import { entryExists, operationChanges } from "../fs-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
-import { commandExists, realTarget } from "../system.js"
+import { commandExists, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
@@ -180,30 +180,31 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const context = createOperationContext({ cwd, commandExists })
   const kit = installedHosts(cwd, context.homeDir)
-  // A 0.2.0 memory MCP entry or hook marks its host too. A file that is also
-  // a home file counts as a home file.
-  const legacy = findLegacyMemoryEntries(context)
-  const homeFiles = new Set(
-    legacy
-      .filter(({ scope }) => scope === "user")
-      .map(({ path }) => realTarget(path)),
-  )
-  const legacyHosts = (scope: "repo" | "user") =>
-    legacy.flatMap((entry) =>
-      entry.host &&
-      entry.scope === scope &&
-      (scope === "user" || !homeFiles.has(realTarget(entry.path)))
-        ? [entry.host]
-        : [],
+  // A 0.2.0 memory MCP entry or hook marks its host too.
+  const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  const agentsOf = (scope: "repo" | "user") =>
+    CLIENTS.filter(
+      (host) =>
+        kit[scope].includes(host) ||
+        legacy.some((entry) => entry.scope === scope && entry.host === host),
     )
+  // The memory files of the repository count once: in the repository plan,
+  // or in the user plan when no host has the kit in the repository. With no
+  // `.ai/memory`, they are not set up here, which the memory-root check says.
+  const hasMemory = existsSync(resolve(cwd, ".ai", "memory"))
   const commands = (["repo", "user"] as const).flatMap((scope) => {
-    const agents = CLIENTS.filter(
-      (host) => kit[scope].includes(host) || legacyHosts(scope).includes(host),
-    )
+    const agents = agentsOf(scope)
     if (agents.length === 0) return []
-    // Only a change to a path that exists: a missing memory file is for the
-    // memory-root and events checks, not a sign of an older setup.
-    const changes = planMemoryKit({ agents, scope, context }).filter(
+    const memoryFiles =
+      hasMemory && (scope === "repo" || agentsOf("repo").length === 0)
+    // Only a change to a path that exists: a missing file is for the other
+    // checks, not a sign of an older setup.
+    const changes = planMemoryKit({
+      agents,
+      scope,
+      context,
+      memoryFiles,
+    }).filter(
       (op) => "path" in op && entryExists(op.path) && operationChanges(op),
     )
     return changes.length === 0
