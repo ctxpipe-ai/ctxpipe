@@ -49,9 +49,8 @@ Landlock. The Docker host needs Linux 5.19 or later, with `landlock` in the
 active LSM list (Landlock ABI 2). To check the list, run
 `cat /sys/kernel/security/lsm` on the host.
 
-When the sandbox is on, `codesearch` does not start on an older kernel. Its
-log shows the cause: `checkout sandbox unavailable: Landlock ABI <n> on kernel
-<version>`.
+On an older kernel, `codesearch` does not start. Its log names the cause:
+`Landlock ABI <n> on kernel <version>`.
 
 ## What the deploy profile starts
 
