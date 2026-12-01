@@ -86,6 +86,7 @@ class Client:
                 "status": status,
                 "fetched_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                 "next_page": headers.get("x-next-page") or "",
+                "total": headers.get("x-total") or "",
                 "link": headers.get("link") or "",
                 "body": json.loads(body) if body else None,
             }
