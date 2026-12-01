@@ -90,6 +90,13 @@ class Store:
         # After the items are written, the page set is fixed: a link from a
         # page to a page outside the set stays as written.
         self.pages_fixed = False
+        # The redirects of the handbook site at T: (old prefix, new prefix, splat).
+        self.redirects = []
+        rules = subprocess.run(["git", "-C", str(self.handbook), "show", "HEAD:layouts/index.redirects"], capture_output=True, text=True).stdout
+        for line in rules.splitlines():
+            match = re.match(r"^/handbook/(\S*?)(\*?) /handbook/(\S*?)(:splat)? 30\d", line)
+            if match and match.group(1):
+                self.redirects.append((match.group(1).strip("/"), match.group(3).strip("/"), bool(match.group(2))))
 
     # -- names of the target system ------------------------------------
     def github_repo(self, path):
@@ -150,8 +157,8 @@ class Store:
         return text
 
     # -- handbook ---------------------------------------------------------
-    def page_of(self, page):
-        """The handbook file at T of a handbook URL path, or None."""
+    def page_of(self, page, hops=0):
+        """The handbook file at T of a handbook URL path (after the site redirects), or None."""
         page = re.sub(r"\.html$", "", page.strip("/"))
         if page in self.pages:
             return page
@@ -161,6 +168,9 @@ class Store:
             if (self.handbook / "content" / "handbook" / candidate).exists():
                 self.pages[page] = self.handbook / "content" / "handbook" / candidate
                 return page
+        for old, new, splat in self.redirects if hops < 3 else []:
+            if page == old or (splat and page.startswith(old + "/")):
+                return self.page_of(new + page[len(old) :], hops + 1)
         return None
 
 

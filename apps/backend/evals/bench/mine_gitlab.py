@@ -33,7 +33,7 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from gitlab_api import Client
+from gitlab_api import BudgetExhausted, Client
 
 NOTE = """id body system internal createdAt updatedAt url
   author { username }
@@ -118,9 +118,9 @@ def dig(data, *path):
 
 
 class Puller:
-    def __init__(self, out):
+    def __init__(self, out, budget=None):
         self.out = Path(out)
-        self.client = Client(self.out / "raw" / "http")
+        self.client = Client(self.out / "raw" / "http", budget)
         self.errors = []
 
     def query(self, text, **variables):
@@ -195,7 +195,7 @@ class Puller:
                     self.work_item(node)
                     count += 1
         except Exception as error:  # keep the other lists; report this one
-            self.errors.append((job, str(error)))
+            self.errors.append((job, f"{type(error).__name__}: {error}"))
             print("error", job, error, file=sys.stderr, flush=True)
         print(kind, path, labels, count, "requests", self.client.requests, flush=True)
         return count
@@ -268,7 +268,7 @@ def pull_closure(puller, scope):
                 for node in dig(puller.query(text, path=path, iids=iids), root, "workItems")["nodes"]:
                     puller.work_item(node)
         except Exception as error:
-            puller.errors.append((job, str(error)))
+            puller.errors.append((job, f"{type(error).__name__}: {error}"))
             print("error", job, error, file=sys.stderr, flush=True)
 
     return jobs, run
@@ -460,6 +460,7 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=12)
+    parser.add_argument("--budget", type=int, help="stop after this many requests (exit 75); a cached read is free")
     args = parser.parse_args()
     scope = json.loads(Path(args.scope).read_text())
     out = Path(args.out)
@@ -467,19 +468,29 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
-    puller = Puller(args.out)
+    puller = Puller(args.out, args.budget)
     if args.command == "labels":
-        (out / "labels.json").write_text(json.dumps(pull_labels(puller, scope), indent=1))
+        try:
+            (out / "labels.json").write_text(json.dumps(pull_labels(puller, scope), indent=1))
+        except BudgetExhausted:
+            return 75
         return 0
     if args.command == "closure":
         jobs, run = pull_closure(puller, scope)
         with ThreadPoolExecutor(args.workers) as pool:
             list(pool.map(run, jobs))
-        print("done; errors:", len(puller.errors), flush=True)
-        return 1 if puller.errors else 0
+        return finish(puller)
     with ThreadPoolExecutor(args.workers) as pool:
         list(pool.map(lambda job: puller.run_list(job, scope["since"], scope["until"]), jobs_of(scope)))
-    print("done; errors:", len(puller.errors), flush=True)
+    return finish(puller)
+
+
+def finish(puller):
+    """Exit 75 when the budget stopped a list (a later burst resumes from the cache)."""
+    stopped = [job for job, error in puller.errors if error.startswith("BudgetExhausted")]
+    print(f"done; requests {puller.client.requests}; stopped by the budget {len(stopped)}; other errors {len(puller.errors) - len(stopped)}", flush=True)
+    if stopped:
+        return 75
     return 1 if puller.errors else 0
 
 

@@ -27,12 +27,19 @@ USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (+https://github.com/ctxpipe-ai)"
 MIN_INTERVAL = 60 / 400
 
 
+class BudgetExhausted(Exception):
+    """The request budget of this burst is used, or the anonymous quota is."""
+
+
 class Client:
-    def __init__(self, cache):
+    def __init__(self, cache, budget=None):
         self.cache = Path(cache)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.last = 0.0
         self.requests = 0
+        # Without a token: stop the burst after this many requests, so the
+        # pull leaves part of the hourly quota of this IP to other callers.
+        self.budget = budget
         self.lock = threading.Lock()
         self.headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
         if os.environ.get("GITLAB_TOKEN"):
@@ -45,6 +52,8 @@ class Client:
             return json.loads(path.read_text())
         for attempt in range(8):
             with self.lock:
+                if self.budget is not None and self.requests >= self.budget:
+                    raise BudgetExhausted(f"{self.requests} requests")
                 start = max(time.monotonic(), self.last + MIN_INTERVAL)
                 self.last = start
                 self.requests += 1
@@ -61,6 +70,9 @@ class Client:
                     headers = response.headers
             except urllib.error.HTTPError as error:
                 print(f"http {error.code} attempt {attempt}: {url} {(data or '')[-200:]}", file=sys.stderr, flush=True)
+                if error.code == 429 and "Authorization" not in self.headers:
+                    self.budget = 0
+                    raise BudgetExhausted("anonymous quota (429)")
                 if error.code in (429, 500, 502, 503, 504):
                     time.sleep(int(error.headers.get("Retry-After") or 0) or 5 * (attempt + 1))
                     continue
