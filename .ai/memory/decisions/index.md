@@ -33,7 +33,7 @@ Parent: [`.ai/memory/README.md`](../README.md).
 | [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md) | Local agent memory with repo Markdown and AgentMemory hydrated cache | Superseded by [ADR-024](ADR-024-markdown-only-local-memory-capture.md) |
 | [ADR-022](ADR-022-linear-connector-git-native-mirror.md) | Linear connector Git-native mirror | Accepted; sync repository superseded by ADR-050 |
 | [ADR-023](ADR-023-notion-connector-git-native-mirror.md) | Notion connector Git-native mirror | Accepted; sync repository superseded by ADR-050 |
-| [ADR-024](ADR-024-markdown-only-local-memory-capture.md) | Markdown-only local memory with candidate-first capture | Accepted (amended by ADR-037) |
+| [ADR-024](ADR-024-markdown-only-local-memory-capture.md) | Markdown-only local memory with candidate-first capture | Accepted (amended by ADR-037; amended 2026-12-01, CTX-1853: the Stop hook does not continue a turn, the inbox is reviewed on request) |
 | [ADR-025](ADR-025-slack-connector-git-native-mirror.md) | Slack connector as intent-based git-native capture | Accepted; sync repository superseded by ADR-050 |
 | [ADR-026](ADR-026-claude-plugin-mcp-distribution.md) | Claude plugin for hosted MCP distribution | Accepted (amended by ADR-051: org set per grant, `ctxpipe-context` skill, `?orgSlug=` ignored) |
 | [ADR-027](ADR-027-codesearch-openworkflow-concurrency.md) | Size-based OpenWorkflow concurrency for single-instance codesearch | Accepted |
@@ -44,7 +44,7 @@ Parent: [`.ai/memory/README.md`](../README.md).
 | [ADR-032](ADR-032-path-located-graph-edges.md) | Path-located graph edges | Accepted (amended by ADR-033) |
 | [ADR-033](ADR-033-graph-ontology-v2.md) | Graph ontology v2: relation families, shared identity, deterministic connector extraction | Accepted (amended by ADR-037; revised 2026-11-26, CTX-1716: Linear id keys; an issue is `PART_OF` its parent, project and team, and `HAS_LABEL` each label, in a new classification family; the tracker team is `PART_OF`, not `OWNS`) |
 | [ADR-034](ADR-034-pagerduty-connector-git-native-mirror.md) | PagerDuty connector Git-native mirror | Accepted; sync repository superseded by ADR-050; source incidents under `pagerduty/services/<serviceId>/` |
-| [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) | Committed memory reaches the graph | Accepted (amended by ADR-051: `ctx_advisor` removed) |
+| [ADR-037](ADR-037-committed-memory-reaches-the-graph.md) | Committed memory reaches the graph | Accepted (amended by ADR-051: `ctx_advisor` removed; amended 2026-12-01 by ADR-024: no Stop notice for uncommitted memory) |
 | [ADR-038](ADR-038-self-hosted-clickstack-langfuse.md) | Self-hosted ClickStack + Langfuse (ops observability) | Superseded by [ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md) |
 | [ADR-039](ADR-039-production-image-deploys-one-environment.md) | Production image deploys stay on one Railway environment | Superseded by [ADR-061](ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md) |
 | [ADR-040](ADR-040-pierre-files-pane-chrome.md) | Pierre trees/diffs as Workspace Files explorer chrome | Accepted |

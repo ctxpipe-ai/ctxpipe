@@ -68,13 +68,7 @@ export async function checkCredentials(
 ): Promise<{ result: CheckResult; account?: string }> {
   const { profile } = context.settings
   const sso = await ssoOf(profile)
-  const signIn = sso
-    ? shellCommand("aws", "sso", "login", "--profile", profile ?? "default")
-    : shellCommand(
-        "aws",
-        "configure",
-        ...(profile ? ["--profile", profile] : []),
-      )
+  const signIn = signInCommand(profile, !!sso)
   try {
     const { expiration } = await context.credentials()
     const identity = await new STSClient(context.aws()).send(
@@ -102,21 +96,42 @@ export async function checkCredentials(
       account: identity.Account,
     }
   } catch (error) {
-    return {
-      result: {
-        id: "aws.credentials",
-        status: "needs_person",
-        detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${errorMessage(error)}`,
-        fix: {
-          command: signIn,
-          say: sso
-            ? "Sign in to AWS with the command in a terminal of your own, then tell me when you are done."
-            : "Set AWS credentials for the account where ctxpipe goes with the command in a terminal of your own, then tell me when you are done. Do not type a key in a command that I run.",
-          wait: "minutes",
-        },
-      },
-    }
+    return { result: await noCredentials(profile, error) }
   }
+}
+
+/**
+ * The `needs_person` result of AWS credentials that do not work, with the
+ * sign-in command of the profile. `ctxpipe aws verify` uses it too.
+ */
+export async function noCredentials(
+  profile: string | undefined,
+  error: unknown,
+): Promise<CheckResult> {
+  const sso = !!(await ssoOf(profile))
+  return {
+    id: "aws.credentials",
+    status: "needs_person",
+    detail: `No valid AWS credentials${profile ? ` for the profile ${profile}` : ""}: ${errorMessage(error)}`,
+    fix: {
+      command: signInCommand(profile, sso),
+      say: sso
+        ? "Sign in to AWS with the command in a terminal of your own, then tell me when you are done."
+        : "Set AWS credentials for the account where ctxpipe goes with the command in a terminal of your own, then tell me when you are done. Do not type a key in a command that I run.",
+      wait: "minutes",
+    },
+  }
+}
+
+/** `aws sso login` for an SSO profile, else `aws configure`. */
+function signInCommand(profile: string | undefined, sso: boolean): string {
+  return sso
+    ? shellCommand("aws", "sso", "login", "--profile", profile ?? "default")
+    : shellCommand(
+        "aws",
+        "configure",
+        ...(profile ? ["--profile", profile] : []),
+      )
 }
 
 /** The result for a session that ends at `end` (undefined: it does not end). */

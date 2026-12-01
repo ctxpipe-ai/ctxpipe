@@ -3,7 +3,9 @@
 
 import {
   CloudFormationClient,
+  DescribeStacksCommand,
   paginateListStackResources,
+  type Stack,
   type StackResourceSummary,
 } from "@aws-sdk/client-cloudformation"
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
@@ -61,6 +63,21 @@ async function listStackResources(
     throw error
   }
   return all
+}
+
+/** The stack of the settings, or undefined when no stack has the name. */
+export async function describeStack(
+  context: DoctorContext,
+): Promise<Stack | undefined> {
+  try {
+    const found = await new CloudFormationClient(context.aws()).send(
+      new DescribeStacksCommand({ StackName: context.settings.stackName }),
+    )
+    return found.Stacks?.[0]
+  } catch (error) {
+    if (stackIsMissing(error)) return undefined
+    throw error
+  }
 }
 
 /** True for the CloudFormation error of a stack name that no stack has. */

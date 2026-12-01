@@ -414,6 +414,10 @@ MCP auth:
         collectList,
         [] as string[],
       )
+      .option(
+        "--capture-script <path>",
+        "A script of the repository that runs the CLI for the hooks and the capture commands (for example to pin its version); stored in .ctxpipe/config.json",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -425,6 +429,7 @@ MCP auth:
       org?: string
       baseUrl: string
       scope?: string
+      captureScript?: string
       agents: string[]
       agent: string[]
       client: string[]
@@ -440,6 +445,7 @@ MCP auth:
       baseUrl: opts.baseUrl,
       org: opts.org,
       scope: opts.scope,
+      captureScript: opts.captureScript,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,
@@ -471,7 +477,7 @@ MCP auth:
   capture
     .command("summary")
     .description(
-      "Print unsummarized memory candidates as JSON for the host stop hook (does not write durable Markdown).",
+      "Print the open memory candidates for a review (does not write durable Markdown).",
     )
     .action(async () => {
       await runMemoryCaptureSummary()
@@ -480,7 +486,7 @@ MCP auth:
   capture
     .command("finalize")
     .description(
-      "Observe stdin JSON then print a candidate summary (serialized Stop hook for Claude).",
+      "Stop hook: observe stdin JSON, then print {} so that the turn ends.",
     )
     .requiredOption(
       "--host <name>",
@@ -495,7 +501,7 @@ MCP auth:
   capture
     .command("promote")
     .description(
-      "Mark candidate ids as promoted into durable Markdown (pending/surfaced → promoted).",
+      "Mark candidate ids as promoted into durable Markdown (open → promoted).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {
@@ -505,7 +511,7 @@ MCP auth:
   capture
     .command("dismiss")
     .description(
-      "Mark candidate ids as dismissed without promoting (pending/surfaced → dismissed).",
+      "Mark candidate ids as dismissed without promoting (open → dismissed).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {

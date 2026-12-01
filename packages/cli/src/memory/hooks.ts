@@ -1,6 +1,7 @@
 import { join, resolve } from "node:path"
 
 import type { Client, Scope } from "../constants.js"
+import { operationChanges } from "../fs-operations.js"
 import { isObject } from "../mcp/json.js"
 import type {
   Operation,
@@ -9,79 +10,98 @@ import type {
   WriteTextOperation,
 } from "../mcp/mcp-operations.js"
 import {
+  buildHostSkillOperations,
   buildMemorySkillOperations,
   createOperationContext,
 } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
-import { AI_MEMORY_RULE_BODY } from "./seed.js"
+import { captureRunner } from "./capture-runner.js"
+import { activeTomlCommands, hookCommands } from "./harness.js"
+import {
+  AI_MEMORY_RULE_BODY,
+  MEMORY_RULE_POINTER,
+  MEMORY_RULE_POINTER_TEXT,
+} from "./seed.js"
 
-const OBSERVE = (host: string, event: string) =>
-  `npx -y ctxpipe memory capture observe --host ${host} --event ${event}`
-/** Observe then summarize in one process (hosts that run Stop handlers in parallel). */
-const FINALIZE = (host: string, event: string) =>
-  `npx -y ctxpipe memory capture finalize --host ${host} --event ${event}`
+const capture = (
+  script: string | null,
+  host: Client,
+  verb: "observe" | "finalize",
+  event: string,
+) =>
+  `${captureRunner(script, host)} memory capture ${verb} --host ${host} --event ${event}`
 
-const CURSOR_HOOKS = {
-  beforeSubmitPrompt: [{ command: OBSERVE("cursor", "beforeSubmitPrompt") }],
-  // afterFileEdit / postToolUse mint tool dumps (MCP schemas, grep, test edits).
-  // Cursor capture is prompt + Stop only; those events are stripped on merge.
-  stop: [{ command: FINALIZE("cursor", "stop"), loop_limit: 1 }],
+function cursorHooks(script: string | null) {
+  return {
+    beforeSubmitPrompt: [
+      { command: capture(script, "cursor", "observe", "beforeSubmitPrompt") },
+    ],
+    // afterFileEdit / postToolUse mint tool dumps (MCP schemas, grep, test edits).
+    // Cursor capture is prompt + Stop only; those events are stripped on merge.
+    stop: [{ command: capture(script, "cursor", "finalize", "stop") }],
+  }
 }
 
-const CLAUDE_HOOK_BLOCK = {
-  UserPromptSubmit: [
-    {
-      hooks: [
-        {
-          type: "command",
-          command: OBSERVE("claude", "UserPromptSubmit"),
-        },
-      ],
-    },
-  ],
-  // Stop carries last_assistant_message; one sync finalize (observe + summary).
-  // PostToolUse classified tool dumps as lessons — same Cursor hole. Prompt + Stop only.
-  Stop: [
-    {
-      hooks: [
-        {
-          type: "command",
-          command: FINALIZE("claude", "Stop"),
-        },
-      ],
-    },
-  ],
+function claudeHookBlock(script: string | null) {
+  return {
+    UserPromptSubmit: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command: capture(script, "claude", "observe", "UserPromptSubmit"),
+          },
+        ],
+      },
+    ],
+    // Stop carries last_assistant_message; finalize observes it and ends the turn.
+    // PostToolUse classified tool dumps as lessons — same Cursor hole. Prompt + Stop only.
+    Stop: [
+      {
+        hooks: [
+          {
+            type: "command",
+            command: capture(script, "claude", "finalize", "Stop"),
+          },
+        ],
+      },
+    ],
+  }
 }
 
 /** VS Code agent hooks (`.github/hooks/*.json`, `~/.copilot/hooks/`); Claude-compatible shape. */
-const VSCODE_HOOKS = {
-  hooks: {
-    UserPromptSubmit: [
-      { type: "command", command: OBSERVE("vscode", "UserPromptSubmit") },
-    ],
-    Stop: [{ type: "command", command: FINALIZE("vscode", "Stop") }],
-  },
+function vscodeHooks(script: string | null) {
+  return {
+    hooks: {
+      UserPromptSubmit: [
+        {
+          type: "command",
+          command: capture(script, "vscode", "observe", "UserPromptSubmit"),
+        },
+      ],
+      Stop: [
+        {
+          type: "command",
+          command: capture(script, "vscode", "finalize", "Stop"),
+        },
+      ],
+    },
+  }
 }
 
 /**
- * OpenCode has no Stop hook: after the turn ends (`session.idle`) the plugin
- * posts the follow-up as a new message, as Cursor does with followup_message.
- * Observe is not awaited so npx start-up never delays a prompt.
+ * OpenCode: observe each user prompt. Observe is not awaited so npx start-up
+ * never delays a prompt. Nothing runs at the end of a turn (ADR-024).
  */
 export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`npx ctxpipe memory init\`; edits are overwritten.
-export const CtxpipeMemory = async ({ client, $, directory }) => {
-  const capture = async (command, event, payload) => {
+export const CtxpipeMemory = async ({ $, directory }) => {
+  const observe = (payload) => {
     const input = new Response(JSON.stringify({ cwd: directory, ...payload }))
-    const out = await $\`npx -y ctxpipe memory capture \${command} --host opencode --event \${event} < \${input}\`
+    return $\`npx -y ctxpipe memory capture observe --host opencode --event UserPromptSubmit < \${input}\`
       .cwd(directory)
       .quiet()
       .nothrow()
       .text()
-    try {
-      return JSON.parse(out)
-    } catch {
-      return {}
-    }
   }
 
   return {
@@ -91,19 +111,7 @@ export const CtxpipeMemory = async ({ client, $, directory }) => {
         .map((part) => part.text)
         .join("\\n")
       if (!prompt.trim()) return
-      capture("observe", "UserPromptSubmit", { prompt, session_id: input.sessionID }).catch(() => {})
-    },
-    event: async ({ event }) => {
-      if (event.type !== "session.idle") return
-      const sessionID = event.properties?.sessionID
-      if (!sessionID) return
-      const out = await capture("finalize", "Stop", { session_id: sessionID })
-      const text = typeof out.followup_message === "string" ? out.followup_message.trim() : ""
-      if (!text) return
-      await client.session.prompt({
-        path: { id: sessionID },
-        body: { parts: [{ type: "text", text }] },
-      })
+      observe({ prompt, session_id: input.sessionID }).catch(() => {})
     },
   }
 }
@@ -112,107 +120,116 @@ export const CtxpipeMemory = async ({ client, $, directory }) => {
 const MEMORY_INSTRUCTION_MARKER_START = "<!-- BEGIN ctxpipe-memory-capture -->"
 const MEMORY_INSTRUCTION_MARKER_END = "<!-- END ctxpipe-memory-capture -->"
 
-function memoryInstructionBody(host: "opencode" | "vscode" | "codex"): string {
-  return `${MEMORY_INSTRUCTION_MARKER_START}
-## Local memory (ctxpipe)
-
-Durable facts live in Markdown under \`.ai/memory/\` (see \`index.md\`). Candidates go to
-gitignored \`.ai/memory/events/\`; promote with capture skills — never auto-write ADRs
-from capture alone.
-
-On hosts without lifecycle hooks, after a meaningful edit or before ending a turn, pipe a
-JSON payload that includes \`cwd\` **and** fact-bearing text (\`prompt\`,
-\`last_assistant_message\`, and/or \`edits\`). \`cwd\` alone writes nothing:
-
-\`\`\`bash
-printf '%s' '{"cwd":".","prompt":"We decided the billing service runs on port 4000"}' \\
-  | npx -y ctxpipe memory capture observe --host ${host} --event PostToolUse
-printf '%s' '{"cwd":".","last_assistant_message":"Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth."}' \\
-  | npx -y ctxpipe memory capture finalize --host ${host} --event Stop
-\`\`\`
-
-When candidates surface, write durable Markdown, update the matching \`index.md\`, then:
-
-\`\`\`bash
-npx -y ctxpipe memory capture promote <candidateId>
-# or: npx -y ctxpipe memory capture dismiss <candidateId>
-npx -y ctxpipe memory capture summary
-\`\`\`
-
-Commit \`.ai/memory/\` changes with the work they came from, on that work's branch, and
-summarize the work in its pull request description (what changed, why, what was ruled out).
-${MEMORY_INSTRUCTION_MARKER_END}
-`
+/**
+ * The AGENTS.md block (and the other instruction files): in a repository a
+ * pointer to the memory instructions, at user scope the instructions.
+ */
+function memoryInstructionBody(scope: "repo" | "user"): string {
+  const body =
+    scope === "repo"
+      ? `## Local memory (ctxpipe)\n\n${MEMORY_RULE_POINTER_TEXT}`
+      : AI_MEMORY_RULE_BODY
+  return `${MEMORY_INSTRUCTION_MARKER_START}\n${body.trim()}\n${MEMORY_INSTRUCTION_MARKER_END}\n`
 }
 
 export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
 const CODEX_HOOKS_MARKER_END = "# END ctxpipe-memory-capture"
 
-function codexHooksToml(): string {
+// No PostToolUse: it captured tool output (tool dumps, and log lines or records
+// that a session read), the same hole as Claude and Cursor. Prompt + Stop only.
+function codexHooksToml(script: string | null): string {
+  const toml = (command: string) => JSON.stringify(command)
   return `${CODEX_HOOKS_MARKER_START}
 [[hooks.UserPromptSubmit]]
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
-command = "${OBSERVE("codex", "UserPromptSubmit")}"
-
-[[hooks.PostToolUse]]
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "${OBSERVE("codex", "PostToolUse")}"
+command = ${toml(capture(script, "codex", "observe", "UserPromptSubmit"))}
 
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"
-command = "${FINALIZE("codex", "Stop")}"
+command = ${toml(capture(script, "codex", "finalize", "Stop"))}
 ${CODEX_HOOKS_MARKER_END}
 `
 }
 
-/** Matches our capture command, also with a version pin (`ctxpipe@1.2.3`). Init replaces a pinned hook with the unpinned one. */
-function commandIsCtxpipeCapture(cmd: unknown): boolean {
+/**
+ * Our capture command: `npx -y ctxpipe` (also with a version pin, which init
+ * replaces with the unpinned one), or the capture script of the repository.
+ */
+function commandIsCtxpipeCapture(cmd: unknown, script: string | null): boolean {
+  if (typeof cmd !== "string") return false
+  if (/\bctxpipe(@\S+)? memory capture\b/.test(cmd)) return true
   return (
-    typeof cmd === "string" && /\bctxpipe(@\S+)? memory capture\b/.test(cmd)
+    script !== null && cmd.includes(script) && cmd.includes("memory capture")
   )
 }
 
+/**
+ * A capture hook that runs the CLI another way, for example through a script
+ * of the repository that the config does not name. Init then keeps the host's
+ * hooks as they are, so that the host does not capture twice.
+ */
+function isForeignCaptureCommand(cmd: string, script: string | null): boolean {
+  return cmd.includes("memory capture") && !commandIsCtxpipeCapture(cmd, script)
+}
+
+function hasForeignCaptureHook(hooks: unknown, script: string | null): boolean {
+  return hookCommands(hooks).some((cmd) => isForeignCaptureCommand(cmd, script))
+}
+
 /** Strip our capture hooks from a matcher group; keep sibling handlers. */
-function stripCtxpipeFromHookEntry(entry: unknown): unknown | null {
+function stripCtxpipeFromHookEntry(
+  entry: unknown,
+  script: string | null,
+): unknown | null {
   if (!isObject(entry)) return entry
   const hooks = (entry as { hooks?: unknown }).hooks
   if (Array.isArray(hooks)) {
     const kept = hooks.filter((hook) => {
       if (!isObject(hook)) return true
-      return !commandIsCtxpipeCapture((hook as { command?: unknown }).command)
+      return !commandIsCtxpipeCapture(
+        (hook as { command?: unknown }).command,
+        script,
+      )
     })
     if (kept.length === 0) return null
     return { ...entry, hooks: kept }
   }
-  if (commandIsCtxpipeCapture((entry as { command?: unknown }).command)) {
+  if (
+    commandIsCtxpipeCapture((entry as { command?: unknown }).command, script)
+  ) {
     return null
   }
   return entry
 }
 
-function dedupeHookEntries(existing: unknown[], ours: unknown[]): unknown[] {
+function dedupeHookEntries(
+  existing: unknown[],
+  ours: unknown[],
+  script: string | null,
+): unknown[] {
   const filtered = existing
-    .map((entry) => stripCtxpipeFromHookEntry(entry))
+    .map((entry) => stripCtxpipeFromHookEntry(entry, script))
     .filter((entry): entry is NonNullable<typeof entry> => entry != null)
   return [...filtered, ...ours]
 }
 
 function mergeCursorHooks(
   existing: Record<string, unknown>,
+  script: string | null,
 ): Record<string, unknown> {
+  if (hasForeignCaptureHook(existing.hooks, script)) return existing
   const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
-  for (const [key, ours] of Object.entries(CURSOR_HOOKS)) {
+  for (const [key, ours] of Object.entries(cursorHooks(script))) {
     const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-    hooks[key] = dedupeHookEntries(prev, ours)
+    hooks[key] = dedupeHookEntries(prev, ours, script)
   }
   // Drop legacy Cursor observe hooks that classified MCP/grep/test dumps as lessons.
   for (const key of ["afterFileEdit", "postToolUse"]) {
     const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
     const kept = prev
-      .map((entry) => stripCtxpipeFromHookEntry(entry))
+      .map((entry) => stripCtxpipeFromHookEntry(entry, script))
       .filter((entry): entry is NonNullable<typeof entry> => entry != null)
     if (kept.length === 0) delete hooks[key]
     else hooks[key] = kept
@@ -226,20 +243,22 @@ function mergeCursorHooks(
 
 function mergeClaudeHooks(
   existing: Record<string, unknown>,
+  script: string | null,
 ): Record<string, unknown> {
+  if (hasForeignCaptureHook(existing.hooks, script)) return existing
   const existingHooks = isObject(existing.hooks) ? existing.hooks : {}
   const next: Record<string, unknown> = { ...existingHooks }
-  for (const [key, ours] of Object.entries(CLAUDE_HOOK_BLOCK)) {
+  for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
     const prev = Array.isArray((existingHooks as Record<string, unknown>)[key])
       ? ((existingHooks as Record<string, unknown[]>)[key] as unknown[])
       : []
-    next[key] = dedupeHookEntries(prev, ours)
+    next[key] = dedupeHookEntries(prev, ours, script)
   }
   // Drop leftover Claude observe hooks that classified tool dumps as lessons.
   for (const key of ["PostToolUse"]) {
     const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
     const kept = prev
-      .map((entry) => stripCtxpipeFromHookEntry(entry))
+      .map((entry) => stripCtxpipeFromHookEntry(entry, script))
       .filter((entry): entry is NonNullable<typeof entry> => entry != null)
     if (kept.length === 0) delete next[key]
     else next[key] = kept
@@ -270,11 +289,11 @@ function upsertMarkedText(
 
 function upsertInstructionMarkdown(
   existing: string | null | undefined,
-  host: "opencode" | "vscode" | "codex",
+  scope: "repo" | "user",
 ): string {
   return upsertMarkedText(
     existing,
-    memoryInstructionBody(host),
+    memoryInstructionBody(scope),
     MEMORY_INSTRUCTION_MARKER_START,
     MEMORY_INSTRUCTION_MARKER_END,
   )
@@ -283,17 +302,25 @@ function upsertInstructionMarkdown(
 /** Modular Copilot `*.instructions.md` with applyTo so the host auto-attaches. */
 function upsertCopilotInstructionsMd(
   existing: string | null | undefined,
+  scope: "repo" | "user",
 ): string {
-  const body = upsertInstructionMarkdown(existing, "vscode")
+  const body = upsertInstructionMarkdown(existing, scope)
   // Idempotent: generated header is `---\napplyTo: ...` (no blank line after ---).
   if (/^---\r?\napplyTo:/m.test(body) || /^applyTo:/m.test(body)) return body
   return `---\napplyTo: "**"\ndescription: "ctxpipe local Markdown memory capture"\n---\n\n${body}`
 }
 
-function upsertCodexConfigToml(existing: string | null | undefined): string {
+function upsertCodexConfigToml(
+  existing: string | null | undefined,
+  script: string | null,
+): string {
+  const commands = activeTomlCommands(existing ?? "")
+  if (commands.some((cmd) => isForeignCaptureCommand(cmd, script))) {
+    return existing ?? ""
+  }
   return upsertMarkedText(
     existing,
-    codexHooksToml(),
+    codexHooksToml(script),
     CODEX_HOOKS_MARKER_START,
     CODEX_HOOKS_MARKER_END,
   )
@@ -333,7 +360,7 @@ function buildCursorHooksOperation({
     path,
     description: `install Cursor memory capture hooks at ${relativePath(path, context.cwd)}`,
     content(existing = {}) {
-      return mergeCursorHooks(existing)
+      return mergeCursorHooks(existing, context.captureScript)
     },
   }
 }
@@ -350,7 +377,7 @@ function buildClaudeCaptureHooksOperation({
     path,
     description: `install Claude Code capture hooks at ${relativePath(path, context.cwd)}`,
     content(existing = {}) {
-      return mergeClaudeHooks(existing)
+      return mergeClaudeHooks(existing, context.captureScript)
     },
   }
 }
@@ -367,7 +394,7 @@ function buildCodexHooksOperation({
     path,
     description: `install Codex memory capture hooks at ${relativePath(path, context.cwd)}`,
     content(existing) {
-      return upsertCodexConfigToml(existing)
+      return upsertCodexConfigToml(existing, context.captureScript)
     },
   }
 }
@@ -383,7 +410,7 @@ function buildVscodeHooksOperation({
     type: "write-json",
     path,
     description: `install VS Code memory capture hooks at ${relativePath(path, context.cwd)}`,
-    content: () => VSCODE_HOOKS,
+    content: () => vscodeHooks(context.captureScript),
   }
 }
 
@@ -406,13 +433,14 @@ function buildInstructionFileOperation({
   path,
   context,
   label,
-  host,
+  scope,
   copilotInstructionsMd = false,
 }: {
   path: string
   context: OperationContext
   label: string
-  host: "opencode" | "vscode" | "codex"
+  /** A repository file points to the memory instructions; a user file holds them. */
+  scope: "repo" | "user"
   /** When true, wrap with applyTo frontmatter for auto-attach. */
   copilotInstructionsMd?: boolean
 }): WriteTextOperation {
@@ -422,8 +450,8 @@ function buildInstructionFileOperation({
     description: `install ${label} memory capture instructions at ${relativePath(path, context.cwd)}`,
     content(existing) {
       return copilotInstructionsMd
-        ? upsertCopilotInstructionsMd(existing)
-        : upsertInstructionMarkdown(existing, host)
+        ? upsertCopilotInstructionsMd(existing, scope)
+        : upsertInstructionMarkdown(existing, scope)
     },
   }
 }
@@ -447,6 +475,40 @@ function buildOpenCodeConfigOperation({
   }
 }
 
+/**
+ * Codex runs project hooks only after the user approves them in `/hooks`, so
+ * init names that step when it writes Codex hooks. The 0.2.0 repair does not.
+ */
+export function codexHookApprovalOperations(hookOps: Operation[]): Operation[] {
+  const writesCodexHooks = hookOps.some(
+    (op) =>
+      op.type === "write-text" &&
+      op.path.endsWith(join(".codex", "config.toml")) &&
+      operationChanges(op),
+  )
+  if (!writesCodexHooks) return []
+  return [
+    {
+      type: "manual",
+      description: "approve the memory hooks in Codex with /hooks",
+      detail:
+        "Codex: trust the project, then approve the memory hooks in /hooks. Codex skips the hooks until you approve them.",
+    },
+  ]
+}
+
+/**
+ * A repository's capture script never goes into a user-scope file: such a
+ * file applies to every later checkout, which could run its own file at that
+ * path.
+ */
+function scopeContext(
+  context: OperationContext,
+  scope: "repo" | "user",
+): OperationContext {
+  return scope === "repo" ? context : { ...context, captureScript: null }
+}
+
 /** Install host hooks / instruction artifacts for selected agents. */
 export function buildMemoryHookOperations({
   clients,
@@ -462,18 +524,19 @@ export function buildMemoryHookOperations({
 
   if (clients.includes("cursor")) {
     for (const s of scopes) {
+      const ctx = scopeContext(context, s)
       if (s === "repo") {
         ops.push(
           buildCursorHooksOperation({
-            path: resolve(context.cwd, ".cursor", "hooks.json"),
-            context,
+            path: resolve(ctx.cwd, ".cursor", "hooks.json"),
+            context: ctx,
           }),
         )
       } else if (s === "user") {
         ops.push(
           buildCursorHooksOperation({
-            path: join(context.homeDir, ".cursor", "hooks.json"),
-            context,
+            path: join(ctx.homeDir, ".cursor", "hooks.json"),
+            context: ctx,
           }),
         )
       }
@@ -482,15 +545,16 @@ export function buildMemoryHookOperations({
 
   if (clients.includes("claude")) {
     for (const s of scopes) {
+      const ctx = scopeContext(context, s)
       const claudeRoot =
         s === "repo"
-          ? resolve(context.cwd, ".claude")
-          : join(context.homeDir, ".claude")
+          ? resolve(ctx.cwd, ".claude")
+          : join(ctx.homeDir, ".claude")
       const rulePath = join(claudeRoot, "rules", "ai-memory.md")
       ops.push(
         buildClaudeCaptureHooksOperation({
           path: join(claudeRoot, "settings.json"),
-          context,
+          context: ctx,
         }),
         // Claude Code loads .claude/rules every session, whether it reads
         // CLAUDE.md or falls back to AGENTS.md; never create CLAUDE.md, which
@@ -498,44 +562,48 @@ export function buildMemoryHookOperations({
         {
           type: "write-text",
           path: rulePath,
-          description: `install Claude Code memory rule at ${relativePath(rulePath, context.cwd)}`,
-          content: () => AI_MEMORY_RULE_BODY,
+          description: `install Claude Code memory rule at ${relativePath(rulePath, ctx.cwd)}`,
+          content: () =>
+            s === "repo" ? MEMORY_RULE_POINTER : AI_MEMORY_RULE_BODY,
         },
-        ...buildMemorySkillOperations(join(claudeRoot, "skills"), context),
+        ...(s === "repo"
+          ? buildHostSkillOperations(join(claudeRoot, "skills"), ctx)
+          : buildMemorySkillOperations(join(claudeRoot, "skills"), ctx)),
       )
     }
   }
 
   if (clients.includes("codex")) {
     for (const s of scopes) {
+      const ctx = scopeContext(context, s)
       if (s === "repo") {
         ops.push(
           buildCodexHooksOperation({
-            path: resolve(context.cwd, ".codex", "config.toml"),
-            context,
+            path: resolve(ctx.cwd, ".codex", "config.toml"),
+            context: ctx,
           }),
         )
         ops.push(
           buildInstructionFileOperation({
-            path: resolve(context.cwd, "AGENTS.md"),
-            context,
+            path: resolve(ctx.cwd, "AGENTS.md"),
+            context: ctx,
             label: "Codex",
-            host: "codex",
+            scope: "repo",
           }),
         )
       } else if (s === "user") {
         ops.push(
           buildCodexHooksOperation({
-            path: join(context.homeDir, ".codex", "config.toml"),
-            context,
+            path: join(ctx.homeDir, ".codex", "config.toml"),
+            context: ctx,
           }),
         )
         ops.push(
           buildInstructionFileOperation({
-            path: join(context.homeDir, ".codex", "AGENTS.md"),
-            context,
+            path: join(ctx.homeDir, ".codex", "AGENTS.md"),
+            context: ctx,
             label: "Codex user",
-            host: "codex",
+            scope: "user",
           }),
         )
       }
@@ -544,77 +612,73 @@ export function buildMemoryHookOperations({
 
   if (clients.includes("opencode")) {
     for (const s of scopes) {
+      const ctx = scopeContext(context, s)
       if (s === "repo") {
         const instructionRel = ".opencode/memory-capture.md"
         ops.push(
           buildInstructionFileOperation({
-            path: resolve(context.cwd, instructionRel),
-            context,
+            path: resolve(ctx.cwd, instructionRel),
+            context: ctx,
             label: "OpenCode",
-            host: "opencode",
+            scope: "repo",
           }),
         )
         ops.push(
           buildOpenCodeConfigOperation({
-            path: resolve(context.cwd, "opencode.json"),
-            context,
+            path: resolve(ctx.cwd, "opencode.json"),
+            context: ctx,
             instructionPath: instructionRel,
           }),
         )
         ops.push(
           buildInstructionFileOperation({
-            path: resolve(context.cwd, "AGENTS.md"),
-            context,
+            path: resolve(ctx.cwd, "AGENTS.md"),
+            context: ctx,
             label: "OpenCode AGENTS",
-            host: "opencode",
+            scope: "repo",
           }),
         )
         ops.push(
           buildOpenCodePluginOperation({
-            path: resolve(
-              context.cwd,
-              ".opencode",
-              "plugins",
-              "ctxpipe-memory.js",
-            ),
-            context,
+            path: resolve(ctx.cwd, ".opencode", "plugins", "ctxpipe-memory.js"),
+            context: ctx,
           }),
         )
       } else if (s === "user") {
         const instructionRel = "memory-capture.md"
         ops.push(
           buildInstructionFileOperation({
-            path: join(context.homeDir, ".config", "opencode", instructionRel),
-            context,
+            path: join(ctx.homeDir, ".config", "opencode", instructionRel),
+            context: ctx,
             label: "OpenCode user",
-            host: "opencode",
+            scope: "user",
           }),
         )
         ops.push(
           buildInstructionFileOperation({
-            path: join(context.homeDir, ".config", "opencode", "AGENTS.md"),
-            context,
+            path: join(ctx.homeDir, ".config", "opencode", "AGENTS.md"),
+            context: ctx,
             label: "OpenCode user AGENTS",
-            host: "opencode",
+            scope: "user",
           }),
         )
         ops.push(
           buildOpenCodeConfigOperation({
-            path: join(context.homeDir, ".config", "opencode", "opencode.json"),
-            context,
+            path: join(ctx.homeDir, ".config", "opencode", "opencode.json"),
+            context: ctx,
             instructionPath: instructionRel,
           }),
         )
         ops.push(
           buildOpenCodePluginOperation({
             path: join(
-              context.homeDir,
+              ctx.homeDir,
               ".config",
               "opencode",
               "plugins",
               "ctxpipe-memory.js",
             ),
-            context,
+            context: ctx,
           }),
         )
       }
@@ -623,72 +687,63 @@ export function buildMemoryHookOperations({
 
   if (clients.includes("vscode")) {
     for (const s of scopes) {
+      const ctx = scopeContext(context, s)
       if (s === "repo") {
         ops.push(
           buildInstructionFileOperation({
-            path: resolve(context.cwd, ".github", "copilot-instructions.md"),
-            context,
+            path: resolve(ctx.cwd, ".github", "copilot-instructions.md"),
+            context: ctx,
             label: "VS Code Copilot",
-            host: "vscode",
+            scope: "repo",
           }),
         )
         ops.push(
           buildInstructionFileOperation({
             path: resolve(
-              context.cwd,
+              ctx.cwd,
               ".github",
               "instructions",
               "ctxpipe-memory.instructions.md",
             ),
-            context,
+            context: ctx,
             label: "VS Code modular",
-            host: "vscode",
+            scope: "repo",
             copilotInstructionsMd: true,
           }),
         )
         ops.push(
           buildVscodeHooksOperation({
-            path: resolve(
-              context.cwd,
-              ".github",
-              "hooks",
-              "ctxpipe-memory.json",
-            ),
-            context,
+            path: resolve(ctx.cwd, ".github", "hooks", "ctxpipe-memory.json"),
+            context: ctx,
           }),
         )
       } else if (s === "user") {
         ops.push(
           buildInstructionFileOperation({
-            path: join(context.homeDir, ".copilot", "copilot-instructions.md"),
-            context,
+            path: join(ctx.homeDir, ".copilot", "copilot-instructions.md"),
+            context: ctx,
             label: "VS Code Copilot user",
-            host: "vscode",
+            scope: "user",
           }),
         )
         ops.push(
           buildInstructionFileOperation({
             path: join(
-              context.homeDir,
+              ctx.homeDir,
               ".copilot",
               "instructions",
               "ctxpipe-memory.instructions.md",
             ),
-            context,
+            context: ctx,
             label: "VS Code Copilot user modular",
-            host: "vscode",
+            scope: "user",
             copilotInstructionsMd: true,
           }),
         )
         ops.push(
           buildVscodeHooksOperation({
-            path: join(
-              context.homeDir,
-              ".copilot",
-              "hooks",
-              "ctxpipe-memory.json",
-            ),
-            context,
+            path: join(ctx.homeDir, ".copilot", "hooks", "ctxpipe-memory.json"),
+            context: ctx,
           }),
         )
       }

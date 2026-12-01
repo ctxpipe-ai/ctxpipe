@@ -13,6 +13,7 @@ import {
   runAwsCommand,
   UsageError,
 } from "./result.js"
+import { addVerifyCommand } from "./verify/command.js"
 
 /** Thrown after a commander usage error or a help text of an `aws` command; the result is already printed. */
 export class HandledExit extends Error {}
@@ -97,5 +98,6 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
         return runDeploy(opts, progress)
       })
     })
+  addVerifyCommand(aws)
   return aws
 }
