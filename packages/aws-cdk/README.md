@@ -212,8 +212,9 @@ Breaking changes of 4.0.0:
 | `smtpSecret`, output `SmtpSecretArn` | None: the backend sends mail through the SES API with its task role |
 | The Neptune cluster | None: ClickHouse holds all knowledge content |
 | `orgSlug` (deprecated, no effect) | None: remove it |
+| An optional `decisionModel` with a `bedrock` `modelProvider`, or with an `openai-like` one whose `baseUrl` is not on `openrouter.ai` | A required `decisionModel`: else `cdk synth` fails (see [Decision model](#decision-model-knowledge-plane)) |
 
-4.0.0 also requires `decisionModel` with a `bedrock` `modelProvider`, and with an `openai-like` one off `openrouter.ai` (see [Decision model](#decision-model-knowledge-plane)).
+To upgrade from 3.2.0, follow each step of [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
 An earlier major release removed `modelProvider.defaultModel`:
 
@@ -240,7 +241,9 @@ modelProvider: {
     fast: "gpt-4.1-mini",
     embedding: "text-embedding-3-large",
   },
-}
+},
+// From 4.0.0, required with a baseUrl that is not on openrouter.ai
+decisionModel: { provider: "openrouter", apiKey: decisionSecret },
 ```
 
 ### Bedrock console checklist

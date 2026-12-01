@@ -160,8 +160,9 @@ For **Bedrock**, use the example app in
 It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `hostedZoneName`, `size`,
 `stackName`, `modelFast`, `modelMedium`, `modelHigh`,
 `modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
-model for the knowledge plane, so the example also reads `decisionProvider`
-(`openrouter`, `openai`, or `gemini`; default `openrouter`) and
+model for the knowledge plane, and `cdk synth` fails without one. Thus the
+example also reads the required `decisionProvider` (`openrouter`, `openai`,
+or `gemini`; default `openrouter`) and
 `decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
 its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
 secret with `-c decisionApiKeySecretArn`. `auroraEngineVersion`
