@@ -54,7 +54,7 @@ export interface ResolvedDecisionModelConfig {
   readonly baseUrl?: string
 }
 
-export interface ModelContainerConfig {
+interface ModelContainerConfig {
   readonly environment: Record<string, string>
   readonly secrets: Record<string, ecs.Secret>
 }
