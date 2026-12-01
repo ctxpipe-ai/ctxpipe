@@ -99,8 +99,10 @@ MORE_WORK_ITEM_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String
     ... on WorkItemWidgetNotes {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }} }} }}"""
 MORE_MR_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String) {{
   project(fullPath: $path) {{ mergeRequest(iid: $iid) {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }}"""
-MORE_NOTES = f"""query($id: ID!, $after: String) {{
-  discussion: node(id: $id) {{ ... on Discussion {{ notes(first: 100, after: $after) {{
+# GitLab GraphQL has no `node(id:)`: the rest of a long thread comes from its
+# first note (`note(id:)`) and the discussion of that note.
+MORE_NOTES = f"""query($id: NoteID!, $after: String) {{
+  note(id: $id) {{ discussion {{ notes(first: 100, after: $after) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {NOTE} }} }} }} }} }}"""
 
 
@@ -143,7 +145,8 @@ class Puller:
     def complete_notes(self, discussion):
         notes = discussion["notes"]
         while notes["pageInfo"]["hasNextPage"]:
-            more = self.query(MORE_NOTES, id=discussion["id"], after=notes["pageInfo"]["endCursor"])["discussion"]["notes"]
+            first = notes["nodes"][0]["id"]
+            more = self.query(MORE_NOTES, id=first, after=notes["pageInfo"]["endCursor"])["note"]["discussion"]["notes"]
             notes["nodes"] += more["nodes"]
             notes["pageInfo"] = more["pageInfo"]
 

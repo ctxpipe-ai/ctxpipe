@@ -47,6 +47,8 @@ class Twin:
         manifest = json.loads((self.store / "manifest.json").read_text())
         self.epic_keys = manifest["gitlab"]["epicGroups"]
         self.jira_projects = manifest["jira"]["projects"]
+        # The vendor URLs of the records: the sites of the store (the judge sees these).
+        self.sites = manifest["sites"]
         self.pages = {}
         for path in (self.store / "confluence" / "pages").glob("*.json"):
             page = json.loads(path.read_text())
@@ -87,7 +89,7 @@ class Twin:
             fields = record["fields"]
             comments = "\n\n".join(f"{c['author']['name']}: {c['body']}" for c in fields["comment"]["comments"])
             text = f"{record['key']}: {fields['summary']}\n\n{fields['description'] or ''}\n\n{comments}"
-            return {"ref": ref, "kind": "issues", "url": f"https://jira.gitlab-twin.example/browse/{record['key']}", "text": text}
+            return {"ref": ref, "kind": "jira", "url": f"{self.sites['jira']}/browse/{record['key']}", "text": text}
         if system == "github":
             issue = record["issue"]
             notes = record["comments"] + record["review_comments"]
@@ -96,7 +98,8 @@ class Twin:
             text = f"{issue['title']}\n\n{issue['body'] or ''}\n\nChanged files:\n{files}\n\n{comments}"
             return {"ref": ref, "kind": "pulls", "url": issue["html_url"], "text": text}
         body = html.unescape(re.sub(r"<[^>]+>", "", record["body"]["storage"]["value"]))
-        return {"ref": ref, "kind": "docs", "url": record["ctxpipe"]["source"], "text": f"{record['title']}\n\n{body}"}
+        url = f"{self.sites['confluence']}/pages/viewpage.action?pageId={record['id']}"
+        return {"ref": ref, "kind": "wiki", "url": url, "text": f"{record['title']}\n\n{body}"}
 
     def links(self, ref):
         """The store refs that a store record links (one hop), from its own text."""
@@ -127,7 +130,7 @@ def post_t_items(twin):
             description = widget.get("description", description)
             discussions = widget.get("discussions", {}).get("nodes", discussions)
         notes = [n for d in discussions for n in d["notes"]["nodes"] if not n["system"] and not BOT.search(login(n))]
-        text = "\n\n".join([description or ""] + [f"{n['author']['username']}: {n['body']}" for n in notes])
+        text = "\n\n".join([description or ""] + [f"{login(n)}: {n['body']}" for n in notes])
         yield kind, home, item, text
 
 
@@ -179,11 +182,22 @@ def main():
         projects = {ref.split(":")[1].rsplit("-", 1)[0].split("#")[0] for ref in trail if not ref.startswith("confluence:")}
         if len(systems) < 2 and len(projects) < 2:
             continue
+        # As for Flink: a merge request and the issue that it fixes is a fix,
+        # not a decision trail. A merge request anchor also needs a handbook
+        # page in its trail, or records of two projects.
+        if kind == "merge_requests" and "confluence" not in systems and len(projects) < 2:
+            continue
         stats["T5 trails"] += 1
         stats["T5 trails with a handbook page"] += "confluence" in systems
         stats["T5 trails across projects"] += len(projects) >= 2
-        key = f"{home.rsplit('/', 1)[-1]}-{'mr' if kind == 'merge_requests' else 'i'}{item['iid']}"
-        add("T5", key, item, text, trail[:12], {"records": trail[:12]})
+        # The translated repository name is unique (`charts/gitlab` is `charts-gitlab`).
+        name = twin.projects[home]["github"].split("/")[1] if home in twin.projects else home.rsplit("/", 1)[-1]
+        key = f"{name}-{'mr' if kind == 'merge_requests' else 'i'}{item['iid']}"
+        # The repositories of the question (their checkouts are mounted): the
+        # project of the event and the projects of the pull requests of the trail.
+        repos = [twin.projects[home]["github"].split("/")[1]] if home in twin.projects else []
+        repos += [r.split(":", 1)[1].split("#")[0].split("/")[1] for r in trail[:12] if r.startswith("github:")]
+        add("T5", key, item, text, trail[:12], {"records": trail[:12], "repos": list(dict.fromkeys(repos))})
 
     for ref, changes in sorted(impact.items()):
         projects = sorted({project for project, _ in changes})
@@ -200,7 +214,7 @@ def main():
                 "titles": [record["text"].split("\n", 1)[0]],
                 "text": record["text"],
                 "evidence": [record],
-                "gold": {"repos": [twin.projects[p]["github"] for p in projects], "records": [ref]},
+                "gold": {"repos": [twin.projects[p]["github"].split("/")[1] for p in projects], "records": [ref]},
             }
         )
 
