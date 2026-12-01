@@ -1,6 +1,8 @@
 import { readFileSync, realpathSync } from "node:fs"
 import { join, resolve } from "node:path"
 
+import { parse } from "smol-toml"
+
 import type { Client, Scope } from "../constants.js"
 import { isObject } from "../mcp/json.js"
 import type { Operation } from "../mcp/mcp-operations.js"
@@ -162,7 +164,8 @@ function claudeMemoryIsOn(
  * The `features.memories` setting of a Codex config, read only in two simple
  * forms (lead decision, CTX-1851): no `features` key or table at all, or one
  * `[features]` table with at most one plain `memories = true|false` line. Any
- * other form (an inline table, a dotted key, a comment on the key) is
+ * other form (an inline table, a dotted key, a comment on the key, a file
+ * that is not valid TOML) is
  * "unread": init does not change it, and the user does the step.
  */
 type CodexFeatures =
@@ -171,6 +174,11 @@ type CodexFeatures =
   | { form: "unread" }
 
 function codexFeatures(lines: string[]): CodexFeatures {
+  try {
+    parse(lines.join("\n"))
+  } catch {
+    return { form: "unread" }
+  }
   const mentions = lines.flatMap((line, i) =>
     /^\s*\[?\s*features\b/.test(line) ? [i] : [],
   )

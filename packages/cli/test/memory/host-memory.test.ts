@@ -98,6 +98,7 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       "a features key in a profile",
       "[profiles.fast]\nfeatures.memories = true\n",
     ],
+    ["a file that is not valid TOML", 'model = "gpt\n[mcp_servers.x\n'],
   ])("changes nothing for %s, and names the manual step", (_form, before) => {
     const { cwd, home } = freshRepo("toml-manual")
     // Codex reads the project config only in a project that the user trusts.
