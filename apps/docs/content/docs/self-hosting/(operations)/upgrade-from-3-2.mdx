@@ -92,8 +92,8 @@ passes.
    [Recommended setups](/docs/self-hosting/models#recommended-setups).
    - AWS CDK with Bedrock: put an OpenRouter key in Secrets Manager for the
      decision model (Jev). In 4.0.0, `cdk synth` fails when a `bedrock`
-     install has no `decisionModel`. A Bedrock install then sends its search
-     text and section text to the provider of `decisionModel` (for example
+     install has no `decisionModel`. With `decisionModel` set, a Bedrock install
+     sends its search text and section text to the provider of `decisionModel` (for example
      Jev on OpenRouter), outside AWS. Enable these models in the Amazon Bedrock console
      of the stack region: `openai.gpt-oss-120b-1:0`, and in a US or EU region
      Cohere Embed v4 and Amazon Nova 2 Lite. Each chat tier must now be an

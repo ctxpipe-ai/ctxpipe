@@ -15,7 +15,7 @@ feature!: These are the highlights of 4.0.0, the first release on npm after 3.2.
 **Breaking changes**
 
 - AWS CDK props: `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. The `smtpSecret` property and the `SmtpSecretArn` output are removed, because the backend sends mail through the SES API. The `orgSlug` prop has no effect.
-- Model settings: a `bedrock` install, and an `openai-like` install whose `baseUrl` is not on OpenRouter, must set `decisionModel`. If it does not, `cdk synth` fails. A Bedrock install then sends its search text and section text to the provider of `decisionModel` (for example Jev on OpenRouter), outside AWS. On Bedrock, each chat tier must be an OpenAI model. In a US or EU region, the default Bedrock embedding model and image model change when the stack does not set them.
+- Model settings: a `bedrock` install, and an `openai-like` install whose `baseUrl` is not on OpenRouter, must set `decisionModel`. If it does not, `cdk synth` fails. With `decisionModel` set, a Bedrock install sends its search text and section text to the provider of `decisionModel` (for example Jev on OpenRouter), outside AWS. On Bedrock, each chat tier must be an OpenAI model. In a US or EU region, the default Bedrock embedding model and image model change when the stack does not set them.
 - The old knowledge stack is removed: Neptune on AWS CDK, FalkorDB on Docker Compose, and the `GRAPH_DB_*` settings. AWS keeps a final snapshot of the Neptune cluster.
 - Aurora PostgreSQL moves to 16.13 in place, with a short database restart.
 - Sign-in: when the deployment sends mail, each user who signs in with an email and a password must verify the address one time. On AWS CDK, the deployment always sends mail.
