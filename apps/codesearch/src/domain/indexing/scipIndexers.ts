@@ -37,14 +37,14 @@ import {
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
-import { relaxDotnetSdkPin } from "./dotnetSdkPin.js"
+import { prepareDotnetCheckout } from "./dotnetProjects.js"
 import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
   indexerCacheEnv,
   withIndexerJobDir,
 } from "./indexerCache.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
 import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
@@ -272,7 +272,7 @@ async function runIndexerSubprocess(
       return Bun.spawn(input.argv, {
         cwd: input.checkoutPath,
         env: {
-          ...withIndexerGoLimits(input.env),
+          ...indexerChildEnv(input.env),
           ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
@@ -280,6 +280,8 @@ async function runIndexerSubprocess(
         },
         stdout: "pipe",
         stderr: "pipe",
+        // Its own process group, so that no child of the indexer lives on.
+        detached: true,
       })
     } catch (error) {
       throw new Error(
@@ -310,11 +312,15 @@ async function runIndexerSubprocess(
         })
 
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
+    const output = Promise.all([
       readStreamTail(subprocess.stdout, INDEX_CHILD_LOG_TAIL_BYTES),
       readStreamTail(subprocess.stderr, INDEX_CHILD_LOG_TAIL_BYTES),
-      subprocess.exited,
     ])
+    const exitCode = await subprocess.exited
+    // A child that lives on (an MSBuild node, a compiler server) keeps its
+    // memory, and it can keep the output pipes open.
+    killProcessGroup(pid)
+    const [stdout, stderr] = await output
     span.setAttribute("process.exit.code", exitCode)
     // Record the peak memory and the CPU time of the indexer for the
     // ingestion profile. Bun gives no usage before the process exits, and it
@@ -361,6 +367,16 @@ async function runIndexerSubprocess(
   } finally {
     clearInterval(heartbeatTimer)
     stopRssWatch?.()
+  }
+}
+
+function killProcessGroup(pid: number): void {
+  if (!(pid > 1)) return
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch (error) {
+    // ESRCH: the group has no process left.
+    if (!isErrorWithCode(error, "ESRCH")) throw error
   }
 }
 
@@ -1094,7 +1110,7 @@ async function runJavaIndexer(input: {
 
 /**
  * Run scip-dotnet in the folder of each solution or project
- * (`findDotnetRoots`), with the SDK pin relaxed (`relaxDotnetSdkPin`). A
+ * (`findDotnetRoots`), in a checkout that `prepareDotnetCheckout` prepares. A
  * checkout with no solution or project is a clean skip. A root that does not
  * restore or build is a failure.
  */
@@ -1112,7 +1128,7 @@ async function runDotnetIndexer(input: {
     await writeEmptyShard(input.shardPath)
     return {}
   }
-  const restoreSdkPin = await relaxDotnetSdkPin(input.checkoutPath)
+  const restoreCheckout = await prepareDotnetCheckout(input.checkoutPath)
   try {
     return await runRootIndexer({
       ...input,
@@ -1129,7 +1145,7 @@ async function runDotnetIndexer(input: {
       ],
     })
   } finally {
-    await restoreSdkPin()
+    await restoreCheckout()
   }
 }
 

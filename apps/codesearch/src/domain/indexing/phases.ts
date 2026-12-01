@@ -57,7 +57,7 @@ import {
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withIndexerProcessSlot } from "./indexerProcessSemaphore.js"
 import { errorFromIndexerExit } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
@@ -519,7 +519,7 @@ async function indexRepository(params: {
         ],
         {
           outputTailBytes: INDEX_CHILD_LOG_TAIL_BYTES,
-          env: withIndexerGoLimits(),
+          env: indexerChildEnv(),
           heartbeat: { indexerId: "zoekt" },
         },
       ),
