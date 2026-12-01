@@ -10,11 +10,11 @@ import {
   entryExists,
   isUnreadableJson,
   operationChanges,
-  withoutUnreadableJsonWrite,
+  writesOverUnreadableJson,
 } from "../fs-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
 import { relativePath } from "../mcp/paths.js"
-import { commandExists, withoutHomeFiles } from "../system.js"
+import { commandExists, isInside, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
@@ -178,7 +178,6 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     hostMemoryCheck(status.hostMemory, runner),
     ...claudeAgentsMdCheck(status.cwd, homedir(), runner),
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
-    ...unreadableJsonCheck(status.cwd),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     instructionSizeCheck(status.cwd),
@@ -288,33 +287,6 @@ function offIn(items: StatusSnapshot["hostMemory"], place: string): string {
 }
 
 /**
- * The JSON files that the kit writes, at each scope and for each host, that
- * exist and do not parse. memory init changes nothing in them.
- */
-function unreadableJsonCheck(cwd: string): DoctorCheck[] {
-  const context = createOperationContext({ cwd, commandExists })
-  const files = [
-    ...new Set(
-      (["repo", "user"] as const).flatMap((scope) =>
-        planMemoryKit({ agents: [...CLIENTS], scope, context }).flatMap((op) =>
-          op.type === "write-json" && isUnreadableJson(op.path)
-            ? [relativePath(op.path, cwd)]
-            : [],
-        ),
-      ),
-    ),
-  ]
-  if (files.length === 0) return []
-  return [
-    {
-      name: "json-files",
-      status: "warn",
-      detail: `could not read ${files.join(", ")}: not valid JSON, so memory init does not change these files. Fix them, and run memory init again.`,
-    },
-  ]
-}
-
-/**
  * An install of an older CLI: for each scope with a host that has the memory
  * kit, the dry-run plan of `memory init` would change a file that exists. A
  * missing file is for the other checks; a repository with no `.ai/memory` is
@@ -336,29 +308,53 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  // A hook file that is not valid JSON hides the kit in it: count its host.
+  const hookFiles = captureHookFiles(cwd, context.homeDir)
+  const unreadable = new Set<string>()
   const commands = (["repo", "user"] as const).flatMap((scope) => {
     const agents = CLIENTS.filter(
       (host) =>
         kit[scope].includes(host) ||
-        legacy.some((entry) => entry.scope === scope && entry.host === host),
+        legacy.some((entry) => entry.scope === scope && entry.host === host) ||
+        hookFiles[host].some(
+          (path) =>
+            isInside(cwd, path) === (scope === "repo") &&
+            isUnreadableJson(path),
+        ),
     )
     if (agents.length === 0) return []
-    // A file that is not valid JSON is for the json-files check.
-    const older = planMemoryKit({ agents, scope, context })
-      .map(withoutUnreadableJsonWrite)
-      .some(
-        (op) => "path" in op && entryExists(op.path) && operationChanges(op),
-      )
+    const plan = planMemoryKit({ agents, scope, context })
+    // A file that is not valid JSON is for the json-files check, not an older install.
+    for (const op of plan.filter(writesOverUnreadableJson)) {
+      if ("path" in op) unreadable.add(relativePath(op.path, cwd))
+    }
+    const older = plan.some(
+      (op) =>
+        "path" in op &&
+        entryExists(op.path) &&
+        !writesOverUnreadableJson(op) &&
+        operationChanges(op),
+    )
     return older
       ? [
           `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
         ]
       : []
   })
+  const jsonFiles: DoctorCheck[] =
+    unreadable.size === 0
+      ? []
+      : [
+          {
+            name: "json-files",
+            status: "warn",
+            detail: `could not read ${[...unreadable].join(", ")}: not valid JSON, so memory init does not change these files. Fix them, and run memory init again.`,
+          },
+        ]
   if (commands.length === 0) {
     return kit.repo.length + kit.user.length === 0
-      ? []
-      : [{ name: "setup", status: "ok", detail: "current" }]
+      ? jsonFiles
+      : [{ name: "setup", status: "ok", detail: "current" }, ...jsonFiles]
   }
   return [
     {
@@ -366,6 +362,7 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
       status: "warn",
       detail: `older than this CLI — run ${commands.join(" and ")}`,
     },
+    ...jsonFiles,
   ]
 }
 

@@ -55,12 +55,18 @@ export const HOST_MEMORY = {
     step: 'set "autoMemoryEnabled": false in .claude/settings.json',
     offOperation(root, cwd) {
       const path = resolve(root, ".claude", "settings.json")
-      return withoutUnreadableJsonWrite({
-        type: "write-json",
-        path,
-        description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
-        content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
-      })
+      return withoutUnreadableJsonWrite(
+        {
+          type: "write-json",
+          path,
+          description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
+          content: (existing = {}) => ({
+            ...existing,
+            autoMemoryEnabled: false,
+          }),
+        },
+        cwd,
+      )
     },
     committed(repoRoot) {
       const text = readText(join(repoRoot, ".claude", "settings.json"))

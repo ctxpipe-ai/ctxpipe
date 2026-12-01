@@ -36,27 +36,36 @@ export function readJsonObject(path: string): JsonObject {
   return parseJsonObject(existsSync(path) ? readFileSync(path, "utf8") : null)
 }
 
-/**
- * Whether the file exists and does not hold a JSON object, for example
- * because of a comment or a typo. A file with only white space is empty.
- */
+/** Whether the file exists and does not hold a JSON object, for example because of a comment, a typo, or no text. */
 export function isUnreadableJson(path: string): boolean {
   if (!existsSync(path)) return false
   try {
-    const text = readFileSync(path, "utf8")
-    return text.trim() !== "" && !isObject(JSON.parse(text))
+    return !isObject(JSON.parse(readFileSync(path, "utf8")))
   } catch {
     return true
   }
 }
 
 /**
- * A JSON write reads a file that does not parse as {} and would write over
- * the text of the user. For such a file, change nothing and name the step.
+ * Whether the operation would write over a file that is not valid JSON.
+ * A write-json reads such a file as {}. A write that keeps {} as it is
+ * (a strip of a legacy entry) changes nothing, so it does not count.
  */
-export function withoutUnreadableJsonWrite(op: Operation): Operation {
-  if (op.type !== "write-json" || !isUnreadableJson(op.path)) return op
-  const file = relativePath(op.path, process.cwd())
+export function writesOverUnreadableJson(op: Operation): boolean {
+  return (
+    op.type === "write-json" &&
+    isUnreadableJson(op.path) &&
+    JSON.stringify(op.content({})) !== "{}"
+  )
+}
+
+/** For a file that is not valid JSON, change nothing and name the step. */
+export function withoutUnreadableJsonWrite(
+  op: Operation,
+  cwd: string,
+): Operation {
+  if (op.type !== "write-json" || !writesOverUnreadableJson(op)) return op
+  const file = relativePath(op.path, cwd)
   return {
     type: "manual",
     description: `change nothing in ${file}: it is not valid JSON`,

@@ -3,7 +3,7 @@ import { dirname, join } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { ctxpipe, freshRepo, init } from "./cli.js"
+import { ctxpipe, doctorCheck, freshRepo, init } from "./cli.js"
 
 // A settings file with a comment or a typo is not valid JSON. memory init must
 // not write over it: it changes nothing there, names the manual step, and
@@ -32,10 +32,6 @@ function writeInvalid(root: string, file: string): string {
   return path
 }
 
-function doctorText(cwd: string, home: string): string {
-  return ctxpipe(cwd, home, ["memory", "doctor", "--json"])
-}
-
 describe("memory init and a JSON settings file that is not valid JSON", () => {
   it.each([
     ["repo", "claude,cursor,vscode,opencode"],
@@ -57,10 +53,35 @@ describe("memory init and a JSON settings file that is not valid JSON", () => {
         expect(flat).toContain(`${file}: it is not valid JSON`)
       }
 
-      const doctor = doctorText(cwd, home)
+      const doctor = ctxpipe(cwd, home, ["memory", "doctor", "--json"])
       for (const file of FILES[scope]) {
         expect(doctor).toMatch(new RegExp(`could not read [^"]*${file}`))
       }
+      expect(doctorCheck(cwd, home, "setup")?.status).not.toBe("warn")
     },
   )
+
+  it("keeps an empty settings file as it is too", () => {
+    const { cwd, home } = freshRepo("invalid-json-empty")
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(join(cwd, ".claude", "settings.json"), "")
+
+    init(cwd, home, "claude", "--scope", "repo")
+
+    expect(readFileSync(join(cwd, ".claude", "settings.json"), "utf8")).toBe("")
+    expect(doctorCheck(cwd, home, "json-files")?.detail).toContain(
+      ".claude/settings.json",
+    )
+  })
+
+  it("names no step for a file that it only would strip", () => {
+    const { cwd, home } = freshRepo("invalid-json-strip")
+    // VS Code allows comments in mcp.json; the kit only removes a legacy entry there.
+    writeInvalid(cwd, ".vscode/mcp.json")
+
+    const output = init(cwd, home, "claude", "--scope", "repo")
+
+    expect(output).not.toContain(".vscode/mcp.json")
+    expect(doctorCheck(cwd, home, "json-files")).toBeUndefined()
+  })
 })
