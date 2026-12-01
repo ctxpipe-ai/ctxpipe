@@ -32,7 +32,9 @@ function findResourceByIdFragment(
 }
 
 describe("Codesearch EFS mount", () => {
-  it("creates an EFS access point with explicit root directory ACL", () => {
+  it("creates an EFS access point that keeps the uids of the client", () => {
+    // The checkout sandbox gives each job its own uid, and the file owners
+    // must stay distinct on EFS (ADR-079, decision 2): no fixed POSIX user.
     const template = synthCtxPipe()
     template.hasResourceProperties("AWS::EFS::AccessPoint", {
       RootDirectory: {
@@ -43,10 +45,7 @@ describe("Codesearch EFS mount", () => {
           Permissions: "755",
         },
       },
-      PosixUser: {
-        Uid: "1000",
-        Gid: "1000",
-      },
+      PosixUser: Match.absent(),
     })
   })
 
@@ -91,6 +90,7 @@ describe("Codesearch EFS mount", () => {
         Array.isArray(statement.Action) &&
         statement.Action.includes("elasticfilesystem:ClientMount") &&
         statement.Action.includes("elasticfilesystem:ClientWrite") &&
+        statement.Action.includes("elasticfilesystem:ClientRootAccess") &&
         condition?.StringEquals?.["elasticfilesystem:AccessPointArn"] !==
           undefined
       )
@@ -99,7 +99,23 @@ describe("Codesearch EFS mount", () => {
     expect(accessPointScopedStatement).toBeDefined()
   })
 
-  it("runs codesearch container as uid 1000 to match EFS access point ownership", () => {
+  it("gives EFS root access to the codesearch task role only", () => {
+    const template = synthCtxPipe()
+    const policies = template.findResources("AWS::IAM::Policy")
+    const withRootAccess = Object.values(policies)
+      .filter((resource) =>
+        JSON.stringify(resource).includes("elasticfilesystem:ClientRootAccess"),
+      )
+      .map(
+        (resource) =>
+          (resource.Properties as { PolicyName?: string }).PolicyName ?? "",
+      )
+
+    expect(withRootAccess).toHaveLength(1)
+    expect(withRootAccess[0]).toContain("CodesearchTaskTaskRoleDefaultPolicy")
+  })
+
+  it("runs the codesearch container as root, so that the checkout sandbox can change the uid of a job", () => {
     const template = synthCtxPipe()
     const taskDefinitions = template.findResources("AWS::ECS::TaskDefinition")
     const codesearchTask = findResourceByIdFragment(
@@ -115,7 +131,8 @@ describe("Codesearch EFS mount", () => {
     const codesearchContainer = containerDefinitions?.find(
       (container) => container.Name === "codesearch",
     )
-    expect(codesearchContainer?.User).toBe("1000:1000")
+    expect(codesearchContainer).toBeDefined()
+    expect(codesearchContainer?.User).toBeUndefined()
   })
 
   it("waits for EFS mount targets before starting codesearch service", () => {
