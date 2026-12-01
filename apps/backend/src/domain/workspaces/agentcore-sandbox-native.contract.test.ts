@@ -9,6 +9,7 @@ import { OPENCODE_WARMUP_COMMAND } from "./opencode-warmup.js"
 import { parseSandboxLifecycleMarks } from "./sandbox-lifecycle-timing.js"
 import { withSessionOnlyEnv } from "./sandbox-provider.js"
 import { conversationSandboxWorkspace } from "./tanstack-workspace-chat.js"
+import { WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES } from "./workspace-chat-opencode-contract.js"
 
 /*
  * The AgentCore provider against the chat sandbox image in Docker, with the
@@ -173,6 +174,21 @@ describe("the AgentCore provider in the chat sandbox image", () => {
       "setup-checkout",
       "setup-opencode-json",
       "setup-size-cap",
+    ])
+    // The config folder files of the chat, so OpenCode does not npm-install
+    // its plugin package (CTX-1903).
+    const configFolder = await handle.process.exec(
+      `cd "$XDG_CONFIG_HOME/opencode" && ls -A . node_modules && cat package.json package-lock.json`,
+    )
+    expect(configFolder.stdout.trim().split("\n")).toEqual([
+      ".:",
+      "node_modules",
+      "package-lock.json",
+      "package.json",
+      "",
+      "node_modules:",
+      WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES["package.json"],
+      WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES["package-lock.json"],
     ])
     expect(
       commands.filter((text) =>
