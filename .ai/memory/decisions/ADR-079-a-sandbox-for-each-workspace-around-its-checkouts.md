@@ -6,6 +6,11 @@ Ticket: [CTX-1864](https://linear.app/ctxpipe/issue/CTX-1864). Epic: [CTX-1858](
 
 On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around its checkouts. This ADR selects how to build it. No build starts before the CTO accepts it.
 
+On 2026-12-01, the CTO decided two more points:
+
+- **No stopgap.** All SCIP languages stay on, and nothing is turned off. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
+- **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
+
 ## Context
 
 ### The problem
@@ -128,7 +133,7 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 - **Writers and readers.** A SCIP job is a writer: it gets write access to the checkout, the repository cache and its job folder. A `zoekt-index` run and an `ast-grep` request are readers: they get read access to the checkout, and write access only to their own job folder. One writer at a time in a container: the broker holds the SCIP slot (`withScipIndexerSlot`) over both ownership walks and the job. Readers can run beside a writer.
 - **Ownership.** Before a SCIP job, the broker gives the checkout, the repository cache and the job folder to the job uid. A reader gets only its job folder. After the job, the broker gives each of these paths back to root, and only then does the uid go back to the pool. The walks use `lchown` and never follow a symlink. Before the walk back descends into a folder, it gives root full access to that folder (`FOWNER`), so a job cannot block the walk with a folder of mode 000. When a walk back fails, the broker fails the phase, keeps the uid out of the pool, and keeps the volume lock until the recovery has given each file of that uid back to root. Thus, while a job runs, no file of another scope has its uid, and the job cannot change the mode or the times of such a file.
 - **The volume lock.** Two codesearch tasks can share one data volume during a rolling deploy, and each has its own uid pool. Thus a task holds an exclusive lock on the data volume (`flock` on `/data/.codesearch-lock`; EFS supports NFSv4.1 locks) while it has a pool uid in use or runs the recovery. A uid is in use from the moment the broker takes it from the pool, before the first ownership walk, until it goes back to the pool after the last walk. The task frees the lock when no uid is in use and the recovery does not run. The uid pools of two tasks are thus never in use at the same time. At its first lock, a task gives each file that a pool uid owns under `/data` back to root (the recovery after a crash).
-- The same wrapper on hosted EC2, on the Fargate self-host and in Compose. No privileged task and no new runtime. The CDK task runs as root (it drops `user: "1000:1000"`), so that the wrapper can change the uid. In each runtime, the codesearch container keeps only the capabilities that the wrapper and the broker need (`SETUID`, `SETGID`, `CHOWN`, `FOWNER`, `KILL`, `SETPCAP`); `linuxParameters.capabilities.drop` and the Compose `cap_drop` remove the others. The EFS access point of the CDK keeps the uids of the client (no fixed POSIX user), so that the file owners stay distinct on EFS.
+- The same wrapper on hosted EC2, on the Fargate self-host and in Compose. No privileged task and no new runtime. The CDK task runs as root (it drops `user: "1000:1000"`), so that the wrapper can change the uid. In each runtime, the codesearch container keeps only the capabilities that the wrapper and the broker need (`SETUID`, `SETGID`, `CHOWN`, `FOWNER`, `KILL`, `SETPCAP`); `linuxParameters.capabilities.drop` and the Compose `cap_drop` remove the others. The EFS access point of the CDK keeps the uids of the client (no fixed POSIX user), so that the file owners stay distinct on EFS. Only the codesearch task role gets `elasticfilesystem:ClientRootAccess`, with the same `elasticfilesystem:AccessPointArn` condition as `ClientMount` and `ClientWrite`, so that the root broker can run the ownership walks and the recovery on EFS.
 
 ### 3. The file grants
 
@@ -142,7 +147,7 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 ### 4. Which processes run in the sandbox, and the broker rules
 
 - In the sandbox: each SCIP indexer, each `zoekt-index` run, and each `ast-grep` request. One function starts them (`runInCheckoutSandbox`). A test fails when code in `apps/codesearch/src` starts one of them through another path.
-- Outside the sandbox: the Bun server and git. They are the trusted broker. This is the one exception to the CTO's rule, and it needs the CTO's acceptance (open question 6). The Bun server serves all organizations, and it holds the database access of all of them, so a sandbox around it per Workspace gives no boundary. The broker never runs repository code and never interprets a config of a repository. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
+- Outside the sandbox: the Bun server and git. They are the trusted broker. This is the one exception to the CTO's rule, and it needs the CTO's acceptance (open question 5). The Bun server serves all organizations, and it holds the database access of all of them, so a sandbox around it per Workspace gives no boundary. The broker never runs repository code and never interprets a config of a repository. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
   - **Git:** each git command gets explicit `GIT_DIR` and `GIT_WORK_TREE` in its env, never as options in argv (decision 7). It never finds the repository through the `.git` file of a checkout. It gets an env allow-list in place of the full service env, and a fixed git config that the broker owns.
   - **Reads:** each read of a checkout, a cache or a job folder uses the contained-path helpers of `paths.ts` (real path inside the scope, `O_NOFOLLOW` and `O_NONBLOCK`, then `fstat` of the opened descriptor, which must be a regular file or a folder). This includes the language scan, the TypeScript run setup and the shard reads. An output shard must be a regular file, not a symlink.
   - **Writes:** the TypeScript run setup writes into the checkout only through the same helpers.
@@ -160,10 +165,11 @@ The filter of each job refuses these calls:
 | `bpf`, `perf_event_open`, `userfaultfd`, `keyctl`, `add_key`, `request_key` | always | EPERM |
 | System V IPC (`shmget`, `shmat`, `shmctl`, `msgget`, `msgsnd`, `msgrcv`, `msgctl`, `semget`, `semop`, `semtimedop`, `semctl`) and POSIX message queues (`mq_open`, `mq_unlink`) | always: these objects outlive the job, so a later job of another scope could read them | EPERM |
 | `truncate` | always (Landlock below ABI 3 does not control it; `ftruncate` stays allowed) | EPERM |
+| `unshare`, `setns`, `mount`, `umount2`, `pivot_root`, `open_tree`, `move_mount`, `fsopen`, `fsmount`; `clone` with a namespace flag; `clone3` | always, also when the runtime's own seccomp profile allows them (a Compose operator controls that profile) | EPERM (`clone3`: ENOSYS, so that the C library uses `clone`) |
 | `inotify_init`, `inotify_init1`, `fanotify_init` | always: Landlock does not control a watch, so a watch on a folder outside the grants could show the names of the files of another scope | ENOSYS |
 | A call of a foreign architecture (i386 or x32 on x86_64) | always | the process is killed |
 
-- The Docker default profile stays in effect below this filter. It already refuses `unshare`, `mount`, `setns` and the other namespace calls.
+- The Docker default profile stays in effect below this filter. The job filter does not depend on it: it refuses the namespace and mount calls itself, and the self-test checks them.
 - No indexer has network in the sandbox, with no exception. Gradle and Maven cannot download a distribution, a plugin or a dependency. NuGet restore, Go module downloads and Cargo registry reads fail too. Offline, rust-analyzer and scip-go still index the own symbols of a repository (probed).
 - A dependency fetch phase is not part of this ADR. A fetch that runs no repository code (for example `go mod download`) can come later, with its own ADR.
 
@@ -215,7 +221,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 ### 10. The symlink check
 
 - When the sandbox is live, codesearch removes the pre-run symlink check of ADR-078 decision 3. ADR-078 gets an amendment at that time.
-- Until then, the ADR-078 check stays for pyrefly. A symlink check for the other indexers now is the lead's open question to the CTO. It is not the fix: config paths escape without a symlink (probed).
+- Until then, the ADR-078 check stays for pyrefly. The other indexers get no symlink check (the CTO's decision above): the sandbox is the fix, and config paths escape without a symlink (probed).
 - The contained-path helpers of the broker stay (decision 4).
 
 ### 11. The build plan (sub-issues of CTX-1864, after the CTO accepts)
@@ -226,7 +232,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 4. codesearch: the indexer cache for each repository, the temp settings of each indexer, the job folder.
 5. The trap tests of decision 9 in the codesearch image lane.
 6. The quality check: the real-indexer tests and the accuracy harnesses of each language, with the sandbox on, on public repositories. The result goes into the PR of item 2.
-7. Runtimes: the CDK codesearch task as root with the capability drops of decision 2 (also hosted and Compose), and an EFS access point that keeps the client uids, with a check of the write path and the owners on EFS; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
+7. Runtimes: the CDK codesearch task as root with the capability drops of decision 2 (also hosted and Compose), an EFS access point that keeps the client uids, `ClientRootAccess` for the codesearch task role only, with a check of the write path and the owners on EFS; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
 8. ADR-078 amendment: remove the pyrefly symlink check.
 
 ## Consequences
@@ -256,5 +262,4 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 2. No network (decision 5) makes Java and .NET indexes partial or empty. Accept, or ask for a fetch phase ADR first?
 3. Decision 7: git network commands and SCIP jobs do not overlap, so that no job sees the URL of another organization's clone. Accept the slower concurrent pipelines, or accept that a job can see the URL of a concurrent clone?
 4. A Compose self-host on a kernel without Landlock ABI 2: codesearch does not start (decision 8). Accept, or allow a start with the SCIP, Zoekt and structural search phases off?
-5. The stopgap until the sandbox is live, and a symlink check for all indexers now: the lead's open question.
-6. The broker exception (decision 4): the Bun server and git stay outside the sandbox, with explicit `GIT_DIR`, descriptor-checked reads, no tenant data in argv and no repository code. Accept, or ask for the broker's checkout reads in a sandboxed helper process for each scope (a process start for each file read of the read routes)?
+5. The broker exception (decision 4): the Bun server and git stay outside the sandbox, with explicit `GIT_DIR`, descriptor-checked reads, no tenant data in argv and no repository code. Accept, or ask for the broker's checkout reads in a sandboxed helper process for each scope (a process start for each file read of the read routes)?
