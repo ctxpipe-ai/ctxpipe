@@ -44,10 +44,14 @@ await closeZoektDirs()
 // Each indexer, zoekt-index and ast-grep runs in the checkout sandbox. When
 // its self-test fails, codesearch does not start (ADR-079, decision 8).
 try {
-  log.info({ message: await runSandboxStartSelfTest() })
+  log.info({
+    step: "codesearch.sandbox.self_test_passed",
+    message: await runSandboxStartSelfTest(),
+  })
 } catch (error) {
   log.error({
-    message: error instanceof Error ? error.message : String(error),
+    step: "codesearch.sandbox.self_test_failed",
+    error: error instanceof Error ? error.message : String(error),
   })
   await flushEvlog()
   process.exit(1)

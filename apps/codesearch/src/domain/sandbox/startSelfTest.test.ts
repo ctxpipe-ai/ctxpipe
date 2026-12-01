@@ -57,7 +57,7 @@ describe("the start self-test of the checkout sandbox", () => {
     await writeFile(join(root, "opt", "tool"), "tool")
     await chown(join(root, "opt", "tool"), 150_000, 150_000)
 
-    await expect(runSandboxStartSelfTest(undefined, root)).rejects.toThrow(
+    await expect(runSandboxStartSelfTest({ imageRoot: root })).rejects.toThrow(
       /job range.*opt\/tool/,
     )
   })
@@ -87,9 +87,9 @@ describe("the start self-test of the checkout sandbox", () => {
       table,
       "Num       RefCount Protocol Flags    Type St Inode Path\n0000000000000000: 00000002 00000000 00010000 0001 01 1002 @listener\n",
     )
-    await expect(
-      runSandboxStartSelfTest(undefined, undefined, table),
-    ).rejects.toThrow(/abstract unix socket.*@listener/)
+    await expect(runSandboxStartSelfTest({ unixTable: table })).rejects.toThrow(
+      /abstract unix socket.*@listener/,
+    )
   })
 
   it("fails with the reason of the wrapper when its self-test fails", async () => {
@@ -100,7 +100,7 @@ describe("the start self-test of the checkout sandbox", () => {
     )
     await chmod(failing, 0o755)
 
-    const error = await runSandboxStartSelfTest(failing).catch(
+    const error = await runSandboxStartSelfTest({ binary: failing }).catch(
       (caught: unknown) => caught,
     )
     expect(error).toBeInstanceOf(SandboxSelfTestError)

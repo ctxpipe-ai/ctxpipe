@@ -33,6 +33,7 @@ vi.mock("../domain/search/structuralSearch.js", async (importOriginal) => ({
 }))
 
 import * as paths from "../config/paths.js"
+import { JobUidPoolFullError } from "../domain/sandbox/jobUidPool.js"
 import { registerStructuralSearchRoutes } from "./structuralSearch.js"
 
 function createTestApp() {
@@ -149,6 +150,21 @@ describe("POST /{repoId}/structural-search", () => {
 
     expect(res.status).toBe(400)
     expect(runStructuralSearchMock).not.toHaveBeenCalled()
+  })
+
+  it("answers 429 when the organization runs too many structural searches at once", async () => {
+    runStructuralSearchMock.mockRejectedValue(
+      new JobUidPoolFullError("astgrep"),
+    )
+    const res = await createTestApp().request(
+      "/repo_abcdef27/structural-search",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ pattern: "$F($A)", limit: 5 }),
+      },
+    )
+    expect(res.status).toBe(429)
   })
 
   it("publishes the route in the generated OpenAPI document", () => {

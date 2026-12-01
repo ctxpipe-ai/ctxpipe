@@ -14,7 +14,7 @@ import { basename, dirname, join, sep } from "node:path"
 
 import { openJobOutputFile } from "../repositories/paths.js"
 
-export type JobOutput = { jobPath: string; realPath: string }
+type JobOutput = { jobPath: string; realPath: string }
 
 /**
  * Replaces each argument that is (or ends in, after a `--flag=`) an absolute
