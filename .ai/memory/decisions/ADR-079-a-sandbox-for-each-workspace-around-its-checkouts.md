@@ -202,7 +202,7 @@ The filter of each job refuses these calls:
 - The job reads them offline as a local source: Go with `GOPROXY=file://` of that folder, `GOTOOLCHAIN=local`, `GOFLAGS=-mod=mod` and `GOSUMDB=off` (`go.sum` holds the hashes); Rust with a source replacement to a Cargo local registry and `CARGO_NET_OFFLINE=true`. The broker writes this config through the contained-path helpers.
 - A fetch has a size limit and a time limit. Over a limit, the job runs with the files it has, and the phase reports a partial index. A file that is already in the folder is not fetched again, because its name holds its version.
 - Private modules, git sources and path sources are not fetched. Their symbols stay missing.
-- The codesearch image ships `rust-src` for its Rust toolchain.
+- The codesearch image ships `rust-src` for its Rust toolchain (CTX-1861, [#1277](https://github.com/ctxpipe-ai/ctxpipe/pull/1277)).
 
 ### 6. No shared state between repository scopes
 
@@ -269,7 +269,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 7. Runtimes: the CDK codesearch task as root with the capability drops of decision 2 (also hosted and Compose), an EFS access point that keeps the client uids, `ClientRootAccess` for the codesearch task role only, with a check of the write path and the owners on EFS; the self-test in the AWS CDK release test and the Compose smoke; the kernel minimum in the self-host docs.
 8. ADR-078 amendment: remove the pyrefly symlink check.
 9. **A clean start.** Until the sandbox is live, repository code can change data of other organizations (the CTO kept that exposure, see the top of this ADR). Thus the first start with the sandbox deletes and rebuilds all data that a job could change: a new layout version of `REPO_CACHE_DIR` (`layoutReset.ts`) removes each clone, checkout and indexer cache; each repository is indexed again; each Zoekt shard and SCIP index is replaced, in S3 too.
-10. **The broker fetch** for Go and Rust (decision 5), with parallel downloads, and `rust-src` in the codesearch image.
+10. **The broker fetch** for Go and Rust (decision 5), with parallel downloads. `rust-src` in the codesearch image is shipped by CTX-1861 ([#1277](https://github.com/ctxpipe-ai/ctxpipe/pull/1277)), before the sandbox.
 
 ## Consequences
 
