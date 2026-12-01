@@ -292,6 +292,85 @@ def pull_github(raw):
             write(done, {"pages": index + 1})
 
 
+PULL_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CLOSED_EVENT, REOPENED_EVENT"
+ISSUE_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT"
+EVENT_FIELDS = """
+  __typename
+  ... on LabeledEvent { createdAt label { name } }
+  ... on UnlabeledEvent { createdAt label { name } }
+  ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
+  ... on UnassignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
+  ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } } }
+  ... on ReviewRequestRemovedEvent { createdAt requestedReviewer { ... on User { login } } }
+  ... on ReadyForReviewEvent { createdAt }
+  ... on ConvertToDraftEvent { createdAt }
+  ... on ClosedEvent { createdAt }
+  ... on ReopenedEvent { createdAt }
+"""
+
+
+def github_nodes(raw):
+    for folder in sorted((raw / "github" / "apache").glob("*")):
+        for kind in ("pulls", "issues"):
+            for page in sorted((folder / kind).glob("[0-9]*.json")):
+                for node in json.loads(page.read_text())["nodes"]:
+                    yield folder.name, kind, node
+
+
+def truncated(node):
+    """True when GraphQL cut a list of the node: comments, reviews, review comments or files."""
+    if node["comments"]["totalCount"] > len(node["comments"]["nodes"]):
+        return True
+    if "reviews" not in node:
+        return False
+    return (
+        node["reviews"]["totalCount"] > len(node["reviews"]["nodes"])
+        or node["files"]["totalCount"] > len(node["files"]["nodes"])
+        or any(len(review["comments"]["nodes"]) >= 60 for review in node["reviews"]["nodes"])
+    )
+
+
+def rest_list(token, path):
+    """Each page of a GitHub REST list."""
+    items, page = [], 1
+    while True:
+        batch = get_json(f"https://api.github.com{path}{'&' if '?' in path else '?'}per_page=100&page={page}", headers={"Authorization": f"bearer {token}", "Accept": "application/vnd.github+json"}, pace=0.3)
+        items.extend(batch)
+        if len(batch) < 100:
+            return items
+        page += 1
+
+
+def pull_github_extra(raw, snapshot_t):
+    """For each item made before T: the full REST lists when GraphQL cut one, and the timeline events after T when it changed after T."""
+    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+    changed = []
+    for repo, kind, node in github_nodes(raw):
+        if node["createdAt"] > snapshot_t:
+            continue
+        base = raw / "github" / "apache" / repo
+        if truncated(node) and not (base / "extra" / f"{node['number']}.json").exists():
+            extra = {"comments": rest_list(token, f"/repos/apache/{repo}/issues/{node['number']}/comments")}
+            if kind == "pulls":
+                extra["reviews"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/reviews")
+                extra["review_comments"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/comments")
+                extra["files"] = rest_list(token, f"/repos/apache/{repo}/pulls/{node['number']}/files")
+            write(base / "extra" / f"{node['number']}.json", extra)
+            print(f"github extra {repo}#{node['number']}", file=sys.stderr)
+        if node["updatedAt"] > snapshot_t and not (base / "timeline" / f"{node['number']}.json").exists():
+            changed.append((repo, kind, node))
+    for start in range(0, len(changed), 25):
+        batch = changed[start : start + 25]
+        query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, EVENT_FIELDS)
+        body = json.dumps({"query": query, "variables": {"ids": [node["id"] for _, _, node in batch]}}).encode()
+        result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
+        if result.get("errors"):
+            raise RuntimeError(json.dumps(result["errors"])[:500])
+        for (repo, _, node), timeline in zip(batch, result["data"]["nodes"]):
+            write(raw / "github" / "apache" / repo / "timeline" / f"{node['number']}.json", timeline)
+        print(f"github timeline {start + len(batch)}/{len(changed)}", file=sys.stderr)
+
+
 def pull_repos(root, snapshot_t):
     """A blobless clone of each repository, and the last commit of its default branch at or before T."""
     pins = []
@@ -311,7 +390,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink")
     parser.add_argument("--snapshot-t", default="2026-09-15T00:00:00Z")
-    parser.add_argument("step", choices=["jira", "jira-remotelinks", "confluence", "confluence-versions", "mail", "github", "repos"])
+    parser.add_argument("step", choices=["jira", "jira-remotelinks", "confluence", "confluence-versions", "mail", "github", "github-extra", "repos"])
     args = parser.parse_args()
     raw = args.root / "raw"
     if args.step == "jira":
@@ -326,6 +405,8 @@ def main():
         pull_mail(raw)
     elif args.step == "github":
         pull_github(raw)
+    elif args.step == "github-extra":
+        pull_github_extra(raw, args.snapshot_t)
     elif args.step == "repos":
         pull_repos(args.root, args.snapshot_t)
 

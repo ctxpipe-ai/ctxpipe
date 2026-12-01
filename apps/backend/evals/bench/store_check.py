@@ -74,6 +74,7 @@ class Check:
             if str(issue.get("number")) != path.stem:
                 self.problem(rel, "the file name is not the issue number")
             self.after_t(rel, "created_at", issue.get("created_at"))
+            self.after_t(rel, "updated_at", issue.get("updated_at"))
             self.after_t(rel, "closed_at", issue.get("closed_at"))
             pull = record.get("pull")
             if pull is not None:
@@ -84,12 +85,14 @@ class Check:
             for comment in record.get("comments", []):
                 self.need(rel, comment, ("id", "user", "body", "created_at"), "a comment")
                 self.after_t(rel, "a comment", comment.get("created_at"))
+                self.after_t(rel, "an edit of a comment", comment.get("updated_at"))
             for review in record.get("reviews", []):
                 self.need(rel, review, ("id", "user", "state", "body", "submitted_at"), "a review")
                 self.after_t(rel, "a review", review.get("submitted_at"))
             for comment in record.get("review_comments", []):
                 self.need(rel, comment, ("id", "user", "body", "path", "created_at"), "a review comment")
                 self.after_t(rel, "a review comment", comment.get("created_at"))
+                self.after_t(rel, "an edit of a review comment", comment.get("updated_at"))
         self.counts["github"] = len(files)
 
     def jira(self):

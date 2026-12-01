@@ -15,7 +15,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `mcp-proxy.yaml` | The MCP proxy of the CTX arm: a Compose service that holds the bench key and forwards only `/mcp`. |
 | `source_twin.py`, `source-tools.yaml` | The source tools of the arm `tools`: the source twin (the snapshot as a GitHub Enterprise server and a Zulip server) and the GitHub MCP server, as Compose services of each trial (see [The arm tools](#the-arm-tools)). |
 | `store_check.py` | Checks the vendor-JSON store of an org twin: the required fields, the key and id forms, and that nothing is after T (see [The vendor-JSON store](#the-vendor-json-store)). |
-| `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm, or the GitHub view of the twin. `jira-markup.ts` converts Jira wiki markup to Markdown. |
+| `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
 | `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin (Jira, Confluence, the dev@ list, GitHub, the repositories) and their freeze into the store at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
@@ -206,25 +206,26 @@ The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
 ### The freeze rules
 
 - An item created after T, and a comment, review or message after T, is not in the store.
-- A Jira description and a Confluence page that changed after T are rolled back: the Jira changelog holds the old description and the state fields, and Confluence keeps each version. Each other body or comment edited after T is left out (a Jira comment, a GitHub body, comment or review).
-- State fields take their value at T. A pull request merged or closed after T is open at T. Its changed files are left out when it was open at T and changed after T, because its files at T are not known.
+- A Jira description and a Confluence page that changed after T are rolled back: the Jira changelog holds the old description, the state fields and the links, and Confluence keeps each version. Each other body or comment edited after T is left out: a Jira comment, a GitHub comment or review, and the body of a GitHub item (the item stays with `body: null`).
+- State fields take their value at T. For GitHub, the freeze undoes the timeline events after T: labels, assignees, review requests, draft, close and reopen. A pull request merged or closed after T is open at T. Its changed files are left out when it was open at T and changed after T, because its files at T are not known.
+- When GraphQL cut a list of an item (comments, reviews, review comments or files), the pull takes the full list from GitHub REST.
 - The Jira `changelog` keeps only the entries at or before T. A remote link stays only when it names an item of the store.
 - A translated org (GitLab) rewrites each cross-reference to the form of the target system, with the bases of `manifest.sites`.
 
 ### The converters
 
-`store-to-context.ts --view context` writes the context repository with the renderers of the product mirrors:
+`store-to-context.ts` writes the context repository with the renderers of the product mirrors:
 
 | Store | Mirror | Path |
 | --- | --- | --- |
 | GitHub | GitHub issue and pull request mirrors, with the `sources` stamp of the repository. Open pull requests are left out, as in the product mirror. | `github/issues/…`, `github/pulls/…` |
-| Jira | The Linear mirror. Components, versions, the type and the resolution become labels; a sub-task or an epic child gets its `parent`; issue links become `relations`; remote links become attachments. | `linear/teams/<KEY>/issues/…` |
+| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task or an epic child gets its `parent`. An outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
 | Confluence | The Confluence mirror. | `confluence/<SPACE>/…` |
 | Mail | The Slack mirror: one channel for each list, one thread for each mail thread. The subject starts the first message, and the quoted text of a reply is left out. | `slack/channels/<name>--<id>/threads/…` |
 
 The converters rewrite each link between sources into the form that the ctxpipe link resolver reads: a Jira browse URL to the Linear issue URL, a Confluence page URL (by id, title or path) to a `pageId` URL, and a list thread URL to the Slack permalink of the thread. A link to an item that is not in the store stays as it is.
 
-`--view twin` writes only `github/`, with the open pull requests too, for the GitHub twin of the arm `tools`.
+The mocks of the arm `tools` read the store directly, so the baseline gets the vendor forms and the open pull requests.
 
 ## The CTX arm
 

@@ -75,9 +75,16 @@ class Freeze:
                 continue
             issues[issue["key"]] = issue
         categories = {}
+        # The phrase of each link type and side ("relates to", "is blocked
+        # by"), to restore a link that was removed after T from its changelog text.
+        self.link_phrases = {}
         for issue in issues.values():
             status = issue["fields"]["status"]
             categories[status["name"]] = status.get("statusCategory")
+            for link in issue["fields"].get("issuelinks") or []:
+                kind = link["type"]
+                self.link_phrases[kind["outward"]] = (kind, "outwardIssue")
+                self.link_phrases[kind["inward"]] = (kind, "inwardIssue")
         frozen = {key: self.jira_issue(issue, categories) for key, issue in issues.items()}
         pulled = {path.stem for path in (self.raw / "jira" / "issues").glob("*.json")}
         # Jira numbers grow with time. An issue that the pull window does not
@@ -93,8 +100,8 @@ class Freeze:
                 return "old"
             return None
 
-        github = self.github_urls()
-        pages = self.page_urls()
+        github = self.github_kept
+        pages = self.pages_kept
         for key, issue in frozen.items():
             fields = issue["fields"]
             kept = []
@@ -116,6 +123,7 @@ class Freeze:
                     link = copy.deepcopy(link)
                     side = "inwardIssue" if "inwardIssue" in link else "outwardIssue"
                     link[side]["fields"]["status"] = frozen[other["key"]]["fields"]["status"]
+                    link[side]["fields"]["summary"] = frozen[other["key"]]["fields"]["summary"]
                 if where:
                     links.append(link)
                 else:
@@ -190,8 +198,16 @@ class Freeze:
             fields[target] = values
         elif name == "Epic Link":
             fields[EPIC_LINK] = old_text
-        elif name == "Link" and item.get("to"):
-            fields["issuelinks"] = [l for l in fields["issuelinks"] or [] if (l.get("inwardIssue") or l.get("outwardIssue") or {}).get("key") != item["to"]]
+        elif name == "Link":
+            links = fields["issuelinks"] or []
+            if item.get("to"):
+                links = [l for l in links if (l.get("inwardIssue") or l.get("outwardIssue") or {}).get("key") != item["to"]]
+            match = re.fullmatch(r"This issue (.+) (\S+-\d+)", old_text or "")
+            if old and match and match.group(1) in self.link_phrases:
+                kind, side = self.link_phrases[match.group(1)]
+                links.append({"type": kind, side: {"key": old, "fields": {"summary": "", "status": None}}})
+                self.drops["jira: link removed after T, restored"] += 1
+            fields["issuelinks"] = links
 
     # GitHub
 
@@ -201,20 +217,6 @@ class Freeze:
                 for page in sorted((folder / kind).glob("[0-9]*.json")):
                     for node in json.loads(page.read_text())["nodes"]:
                         yield folder.name, kind, node
-
-    def github_urls(self):
-        if not hasattr(self, "_github_urls"):
-            self._github_urls = {node["url"] for _, _, node in self.github_nodes() if self.before(node["createdAt"])}
-        return self._github_urls
-
-    def page_urls(self):
-        urls = set()
-        for path in (self.raw / "confluence" / "pages").glob("*.json"):
-            page = json.loads(path.read_text())
-            if self.before(page["history"]["createdDate"]):
-                urls.add(f"{SITES['confluence']}/pages/viewpage.action?pageId={page['id']}")
-                urls.add(f"{SITES['confluence']}{page['_links']['webui']}")
-        return urls
 
     @staticmethod
     def user(actor):
@@ -233,81 +235,174 @@ class Freeze:
             return False
         return True
 
+    def at_t(self, node, timeline, pull):
+        """The state fields of a GitHub item at T: the timeline events after T are undone, newest first."""
+        labels = [label["name"] for label in node["labels"]["nodes"]]
+        assignees = [a["login"] for a in node["assignees"]["nodes"]]
+        reviewers = [r["requestedReviewer"]["login"] for r in (node.get("reviewRequests") or {}).get("nodes", []) if (r.get("requestedReviewer") or {}).get("login")]
+        if timeline is None and not self.before(node["updatedAt"]):
+            self.drops["github: changed after T, no timeline"] += 1
+        events = sorted(
+            (e for e in ((timeline or {}).get("after") or {}).get("nodes", []) if e.get("createdAt") and not self.before(e["createdAt"])),
+            key=lambda e: when(e["createdAt"]),
+        )
+
+        def login(event, field):
+            return (event.get(field) or {}).get("login")
+
+        for event in reversed(events):
+            kind = event["__typename"]
+            name = (event.get("label") or {}).get("name")
+            if kind == "LabeledEvent" and name in labels:
+                labels.remove(name)
+            elif kind == "UnlabeledEvent" and name and name not in labels:
+                labels.append(name)
+            elif kind == "AssignedEvent" and login(event, "assignee") in assignees:
+                assignees.remove(login(event, "assignee"))
+            elif kind == "UnassignedEvent" and login(event, "assignee") and login(event, "assignee") not in assignees:
+                assignees.append(login(event, "assignee"))
+            elif kind == "ReviewRequestedEvent" and login(event, "requestedReviewer") in reviewers:
+                reviewers.remove(login(event, "requestedReviewer"))
+            elif kind == "ReviewRequestRemovedEvent" and login(event, "requestedReviewer") and login(event, "requestedReviewer") not in reviewers:
+                reviewers.append(login(event, "requestedReviewer"))
+        first_state = next((e["__typename"] for e in events if e["__typename"] in ("ClosedEvent", "ReopenedEvent")), None)
+        first_draft = next((e["__typename"] for e in events if e["__typename"] in ("ReadyForReviewEvent", "ConvertToDraftEvent")), None)
+        closes = [e for e in ((timeline or {}).get("closes") or {}).get("nodes", []) if e.get("createdAt") and self.before(e["createdAt"])]
+        if first_state == "ReopenedEvent":
+            closed, closed_at = True, (closes[-1]["createdAt"] if closes else None)
+            reason = (closes[-1].get("stateReason") if closes else None) or node.get("stateReason")
+        elif first_state == "ClosedEvent":
+            closed, closed_at, reason = False, None, None
+        else:
+            closed = node["closedAt"] is not None and self.before(node["closedAt"])
+            closed_at, reason = (node["closedAt"], node.get("stateReason")) if closed else (None, None)
+        draft = node.get("isDraft", False) if first_draft is None else first_draft == "ReadyForReviewEvent"
+        return {
+            "labels": labels,
+            "assignees": assignees,
+            "reviewers": reviewers,
+            "draft": draft,
+            "closed": closed,
+            "closed_at": closed_at,
+            "state_reason": (reason or "").lower() or None if closed and not pull else None,
+        }
+
+    def rest_kept(self, items, made, what):
+        """The REST items made at or before T and not edited after it."""
+        kept = []
+        for item in items:
+            if not self.before(item.get(made)):
+                self.drops[f"github: {what} after T"] += 1
+            elif item.get("updated_at") and not self.before(item["updated_at"]):
+                self.drops[f"github: {what} edited after T"] += 1
+            elif item.get("state") == "PENDING":
+                continue
+            else:
+                kept.append(item)
+        return kept
+
     def github(self):
         count = 0
-        urls = self.github_urls()
+        # Each item made at or before T is in the store, so these are its URLs.
+        self.github_kept = {node["url"] for _, _, node in self.github_nodes() if self.before(node["createdAt"])}
+        status_names = {"ADDED": "added", "DELETED": "removed", "RENAMED": "renamed", "COPIED": "copied", "CHANGED": "changed"}
         for repo, kind, node in self.github_nodes():
-            if not self.fresh(node, "item"):
+            if not self.before(node["createdAt"]):
+                self.drops["github: item after T"] += 1
                 continue
             pull = kind == "pulls"
-            comments = [c for c in node["comments"]["nodes"] if self.fresh(c, "comment")]
-            reviews, review_comments = [], []
-            for review in (node.get("reviews") or {}).get("nodes", []):
-                for comment in review["comments"]["nodes"]:
-                    if self.fresh(comment, "review comment"):
-                        review_comments.append((review, comment))
-                if review["state"] == "PENDING" or not review.get("submittedAt") or not self.fresh(review, "review"):
-                    continue
-                reviews.append(review)
+            base = self.raw / "github" / "apache" / repo
+            extra_file, timeline_file = base / "extra" / f"{node['number']}.json", base / "timeline" / f"{node['number']}.json"
+            extra = json.loads(extra_file.read_text()) if extra_file.exists() else None
+            timeline = json.loads(timeline_file.read_text()) if timeline_file.exists() else None
+            state = self.at_t(node, timeline, pull)
+            body = node["body"]
+            if node.get("lastEditedAt") and not self.before(node["lastEditedAt"]):
+                self.drops["github: body edited after T, withheld"] += 1
+                body = None
+            if extra is not None:
+                self.drops["github: full lists from REST"] += 1
+                comments = self.rest_kept(extra["comments"], "created_at", "comment")
+                comments = [{key: c.get(key) for key in ("id", "user", "body", "created_at", "updated_at", "html_url")} for c in comments]
+                for c in comments:
+                    c["user"] = {"login": (c["user"] or {}).get("login", "ghost"), "type": (c["user"] or {}).get("type", "User")}
+            else:
+                comments = [
+                    {"id": c["databaseId"], "user": self.user(c["author"]), "body": c["body"], "created_at": c["createdAt"], "updated_at": c["createdAt"], "html_url": c["url"]}
+                    for c in node["comments"]["nodes"]
+                    if self.fresh(c, "comment")
+                ]
+            reviews, review_comments, files = [], [], []
+            if pull and extra is not None:
+                reviews = [
+                    {"id": r["id"], "user": {"login": (r["user"] or {}).get("login", "ghost"), "type": (r["user"] or {}).get("type", "User")}, "state": r["state"], "body": r["body"], "submitted_at": r.get("submitted_at"), "html_url": r.get("html_url")}
+                    for r in self.rest_kept(extra["reviews"], "submitted_at", "review")
+                ]
+                review_comments = [
+                    {"id": c["id"], "pull_request_review_id": c.get("pull_request_review_id"), "in_reply_to_id": c.get("in_reply_to_id"), "user": {"login": (c["user"] or {}).get("login", "ghost"), "type": (c["user"] or {}).get("type", "User")}, "body": c["body"], "path": c["path"], "line": c.get("line"), "original_line": c.get("original_line"), "created_at": c["created_at"], "html_url": c.get("html_url")}
+                    for c in self.rest_kept(extra["review_comments"], "created_at", "review comment")
+                ]
+                files = [{key: f.get(key) for key in ("filename", "status", "previous_filename", "additions", "deletions")} for f in extra["files"]]
+            elif pull:
+                for review in node["reviews"]["nodes"]:
+                    for comment in review["comments"]["nodes"]:
+                        if self.fresh(comment, "review comment"):
+                            review_comments.append(
+                                {"id": comment["databaseId"], "pull_request_review_id": review["databaseId"], "in_reply_to_id": (comment.get("replyTo") or {}).get("databaseId"), "user": self.user(comment["author"]), "body": comment["body"], "path": comment["path"], "line": comment["line"], "original_line": comment["originalLine"], "created_at": comment["createdAt"], "html_url": comment["url"]}
+                            )
+                    if review["state"] != "PENDING" and review.get("submittedAt") and self.fresh(review, "review"):
+                        reviews.append({"id": review["databaseId"], "user": self.user(review["author"]), "state": review["state"], "body": review["body"], "submitted_at": review["submittedAt"], "html_url": review["url"]})
+                files = [
+                    {"filename": f["path"], "status": status_names.get(f["changeType"], "modified"), "previous_filename": None, "additions": f["additions"], "deletions": f["deletions"]}
+                    for f in node["files"]["nodes"]
+                ]
             merged = pull and node["merged"] and self.before(node["mergedAt"])
-            closed = node["closedAt"] is not None and self.before(node["closedAt"])
-            times = [node["createdAt"], *(c["createdAt"] for c in comments), *(r["submittedAt"] for r in reviews), *(c["createdAt"] for _, c in review_comments)]
-            if closed:
-                times.append(node["closedAt"])
+            times = [node["createdAt"], *(c["created_at"] for c in comments), *(r["submitted_at"] for r in reviews if r["submitted_at"]), *(c["created_at"] for c in review_comments)]
+            if state["closed_at"]:
+                times.append(state["closed_at"])
             html = node["url"]
             issue = {
                 "id": node["databaseId"],
                 "number": node["number"],
                 "title": node["title"],
-                "body": node["body"],
-                "state": "closed" if closed else "open",
-                "state_reason": (node.get("stateReason") or "").lower() or None if closed and not pull else None,
+                "body": body,
+                "state": "closed" if state["closed"] else "open",
+                "state_reason": state["state_reason"],
                 "user": self.user(node["author"]),
-                "labels": [{"name": label["name"]} for label in node["labels"]["nodes"]],
-                "assignees": [{"login": a["login"]} for a in node["assignees"]["nodes"]],
+                "labels": [{"name": name} for name in state["labels"]],
+                "assignees": [{"login": login} for login in state["assignees"]],
                 "created_at": node["createdAt"],
                 "updated_at": max(times, key=when),
-                "closed_at": node["closedAt"] if closed else None,
+                "closed_at": state["closed_at"],
                 "html_url": html,
                 "comments": len(comments),
             }
-            record = {"issue": issue, "pull": None, "comments": [], "reviews": [], "review_comments": [], "files": [], "ctxpipe": {"closedBy": []}}
-            record["comments"] = [
-                {"id": c["databaseId"], "user": self.user(c["author"]), "body": c["body"], "created_at": c["createdAt"], "updated_at": c["createdAt"], "html_url": c["url"]}
-                for c in comments
-            ]
+            record = {"issue": issue, "pull": None, "comments": comments, "reviews": [], "review_comments": [], "files": [], "ctxpipe": {"closedBy": []}}
             if pull:
                 issue["pull_request"] = {"html_url": html, "merged_at": node["mergedAt"] if merged else None}
-                changed_after = not closed and not self.before(node["updatedAt"])
+                # The files at T are not known when the pull request was open
+                # at T and changed after it.
+                changed_after = not state["closed"] and not self.before(node["updatedAt"])
                 record["pull"] = {
                     "id": node["databaseId"],
                     "number": node["number"],
                     "state": issue["state"],
                     "merged": bool(merged),
                     "merged_at": node["mergedAt"] if merged else None,
-                    "draft": node["isDraft"],
+                    "draft": state["draft"],
                     "base": {"ref": node["baseRefName"], "sha": node["baseRefOid"]},
                     "head": {"ref": node["headRefName"], "sha": None if changed_after else node["headRefOid"]},
-                    "requested_reviewers": [{"login": r["requestedReviewer"]["login"]} for r in node["reviewRequests"]["nodes"] if (r.get("requestedReviewer") or {}).get("login")],
+                    "requested_reviewers": [{"login": login} for login in state["reviewers"]],
                     "html_url": html,
                 }
                 if changed_after:
                     self.drops["github: files of a pull request changed after T"] += 1
                 else:
-                    record["files"] = [
-                        {"filename": f["path"], "status": {"ADDED": "added", "DELETED": "removed", "RENAMED": "renamed", "COPIED": "copied", "CHANGED": "changed"}.get(f["changeType"], "modified"), "previous_filename": None, "additions": f["additions"], "deletions": f["deletions"]}
-                        for f in node["files"]["nodes"]
-                    ]
-                record["reviews"] = [
-                    {"id": r["databaseId"], "user": self.user(r["author"]), "state": r["state"], "body": r["body"], "submitted_at": r["submittedAt"], "html_url": r["url"]}
-                    for r in reviews
-                ]
-                record["review_comments"] = [
-                    {"id": c["databaseId"], "pull_request_review_id": r["databaseId"], "in_reply_to_id": (c.get("replyTo") or {}).get("databaseId"), "user": self.user(c["author"]), "body": c["body"], "path": c["path"], "line": c["line"], "original_line": c["originalLine"], "created_at": c["createdAt"], "html_url": c["url"]}
-                    for r, c in review_comments
-                ]
-            else:
-                record["ctxpipe"]["closedBy"] = [n["url"] for n in node["closedByPullRequestsReferences"]["nodes"] if n["url"] in urls] if closed else []
+                    record["files"] = files
+                record["reviews"] = reviews
+                record["review_comments"] = review_comments
+            elif state["closed"]:
+                record["ctxpipe"]["closedBy"] = [n["url"] for n in node["closedByPullRequestsReferences"]["nodes"] if n["url"] in self.github_kept]
             write(self.store / "github" / "apache" / repo / f"{node['number']}.json", record)
             count += 1
         return count
@@ -316,6 +411,7 @@ class Freeze:
 
     def confluence(self):
         count = 0
+        self.pages_kept = set()
         for path in sorted((self.raw / "confluence" / "pages").glob("*.json")):
             page = json.loads(path.read_text())
             if not self.before(page["history"]["createdDate"]):
@@ -336,6 +432,8 @@ class Freeze:
             page["space"] = {"key": page["space"]["key"], "name": page["space"]["name"]}
             page["history"] = {"createdDate": page["history"]["createdDate"], "createdBy": page["history"]["createdBy"]}
             write(self.store / "confluence" / "pages" / f"{page['id']}.json", page)
+            self.pages_kept.add(f"{SITES['confluence']}/pages/viewpage.action?pageId={page['id']}")
+            self.pages_kept.add(f"{SITES['confluence']}{page['_links']['webui']}")
             count += 1
         space = json.loads((self.raw / "confluence" / "space-FLINK.json").read_text())
         write(self.store / "confluence" / "spaces" / "FLINK.json", {"key": space["key"], "name": space["name"], "homepage": {"id": space["homepage"]["id"], "title": space["homepage"]["title"]}, "description": space.get("description")})
@@ -383,12 +481,10 @@ class Freeze:
     def run(self):
         if self.store.exists():
             shutil.rmtree(self.store)
-        counts = {
-            "github": self.github(),
-            "jira": self.jira(),
-            "confluence": self.confluence(),
-            "mail": self.mail(),
-        }
+        # GitHub and Confluence first: the Jira remote links keep only their items.
+        counts = {"github": self.github(), "confluence": self.confluence()}
+        counts["jira"] = self.jira()
+        counts["mail"] = self.mail()
         repos = json.loads((self.raw / "repos.json").read_text())
         write(self.store / "repos.json", repos)
         write(self.store / "manifest.json", {

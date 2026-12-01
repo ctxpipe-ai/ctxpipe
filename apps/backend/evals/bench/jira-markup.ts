@@ -23,21 +23,32 @@ function inline(text: string): string {
   const codes: string[] = []
   const keep = (value: string) => {
     codes.push(value)
-    return `\u0000${codes.length - 1}\u0000`
+    return `\uE000${codes.length - 1}\uE001`
   }
   let out = text
     // {{monospace}} first, so that no other mark changes its text.
     .replace(/\{\{(.+?)\}\}/g, (_m, code: string) => keep(`\`${code}\``))
     .replace(/\[~([^\]]+)\]/g, "@$1")
     // [text|url] and [url]
-    .replace(/\[([^\]|\n]+)\|((?:https?|mailto):[^\]\s]+)\]/g, (_m, label: string, url: string) => keep(`[${label.trim()}](${url})`))
-    .replace(/\[((?:https?|mailto):[^\]\s]+)\]/g, (_m, url: string) => keep(`<${url}>`))
-    .replace(/!([^!\s|]+\.(?:png|jpe?g|gif|svg))(?:\|[^!]*)?!/gi, (_m, src: string) => keep(`![${src}](${src})`))
+    .replace(
+      /\[([^\]|\n]+)\|((?:https?|mailto):[^\]\s]+)\]/g,
+      (_m, label: string, url: string) => keep(`[${label.trim()}](${url})`),
+    )
+    .replace(/\[((?:https?|mailto):[^\]\s]+)\]/g, (_m, url: string) =>
+      keep(`<${url}>`),
+    )
+    .replace(
+      /!([^!\s|]+\.(?:png|jpe?g|gif|svg))(?:\|[^!]*)?!/gi,
+      (_m, src: string) => keep(`![${src}](${src})`),
+    )
     .replace(/(^|[\s(])\*(\S(?:[^*\n]*\S)?)\*(?=[\s).,;:!?]|$)/g, "$1**$2**")
     .replace(/(^|[\s(])_(\S(?:[^_\n]*\S)?)_(?=[\s).,;:!?]|$)/g, "$1*$2*")
     .replace(/(^|[\s(])-(\S(?:[^-\n]*\S)?)-(?=[\s).,;:!?]|$)/g, "$1~~$2~~")
     .replace(/\{color(?::[^}]*)?\}/g, "")
-  out = out.replace(/\u0000(\d+)\u0000/g, (_m, index: string) => codes[Number(index)] ?? "")
+  out = out.replace(
+    /\uE000(\d+)\uE001/g,
+    (_m, index: string) => codes[Number(index)] ?? "",
+  )
   return out
 }
 
@@ -61,11 +72,18 @@ export function jiraToMarkdown(markup: string | null | undefined): string {
   const flushTable = () => {
     if (table.length === 0) return
     const width = Math.max(...table.map((row) => row.cells.length))
-    const pad = (cells: string[]) => [...cells, ...Array(width - cells.length).fill("")]
+    const pad = (cells: string[]) => [
+      ...cells,
+      ...Array(width - cells.length).fill(""),
+    ]
     const [first, ...rest] = table
     const head = first?.header ? first.cells : Array(width).fill("")
-    out.push(`| ${pad(head).join(" | ")} |`, `| ${Array(width).fill("---").join(" | ")} |`)
-    for (const row of first?.header ? rest : table) out.push(`| ${pad(row.cells).join(" | ")} |`)
+    out.push(
+      `| ${pad(head).join(" | ")} |`,
+      `| ${Array(width).fill("---").join(" | ")} |`,
+    )
+    for (const row of first?.header ? rest : table)
+      out.push(`| ${pad(row.cells).join(" | ")} |`)
     table = []
   }
   for (const raw of lines) {
@@ -99,9 +117,13 @@ export function jiraToMarkdown(markup: string | null | undefined): string {
     if (/^\{quote\}/.test(line.trim())) {
       flushTable()
       quote = !quote
-      const rest = line.trim().replace(/^\{quote\}/, "").replace(/\{quote\}$/, "")
+      const rest = line
+        .trim()
+        .replace(/^\{quote\}/, "")
+        .replace(/\{quote\}$/, "")
       if (rest) out.push(`> ${inline(rest)}`)
-      if (line.trim().length > 7 && line.trim().endsWith("{quote}")) quote = false
+      if (line.trim().length > 7 && line.trim().endsWith("{quote}"))
+        quote = false
       continue
     }
     if (/^\|/.test(line.trim())) {
@@ -112,8 +134,10 @@ export function jiraToMarkdown(markup: string | null | undefined): string {
     let text = line
     const heading = /^\s*h([1-6])\.\s+(.*)$/.exec(text)
     const list = /^\s*([*#-]+)\s+(.*)$/.exec(text)
-    if (heading) text = `${"#".repeat(Number(heading[1]))} ${inline(heading[2] ?? "")}`
-    else if (/^\s*bq\.\s+/.test(text)) text = `> ${inline(text.replace(/^\s*bq\.\s+/, ""))}`
+    if (heading)
+      text = `${"#".repeat(Number(heading[1]))} ${inline(heading[2] ?? "")}`
+    else if (/^\s*bq\.\s+/.test(text))
+      text = `> ${inline(text.replace(/^\s*bq\.\s+/, ""))}`
     else if (/^\s*----\s*$/.test(text)) text = "---"
     else if (list && !/^-+$/.test(list[1] ?? "")) {
       const marks = list[1] ?? "*"
@@ -124,5 +148,8 @@ export function jiraToMarkdown(markup: string | null | undefined): string {
   }
   if (fence !== null) out.push("```")
   flushTable()
-  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim()
+  return out
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim()
 }
