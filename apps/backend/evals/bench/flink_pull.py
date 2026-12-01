@@ -1,0 +1,334 @@
+"""Pull the raw data of the Flink twin (CTX-1911, ADR-075 revision 2026-12-02).
+
+Each source goes to `<root>/raw/<source>/` in its own vendor shape, current
+state, with no freeze. Only the freeze step (`flink_freeze.py`) and the task
+miner read `raw/`. Each step resumes: a page or a message that is on disk is
+not fetched again.
+
+  python flink_pull.py --root ~/.cache/ctxpipe-bench/flink jira|confluence|mail|github|repos
+
+The anonymous APIs of the ASF get at most one call each second, with a
+descriptive User-Agent. GitHub uses the token of `gh auth token`.
+"""
+
+import argparse
+import email
+import email.policy
+import json
+import mailbox
+import os
+import subprocess
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+USER_AGENT = "ctxpipe-orgbench-mirror/0.1 (benchmark research; public data)"
+SINCE = "2025-03-15"
+JIRA = "https://issues.apache.org/jira"
+CONFLUENCE = "https://cwiki.apache.org/confluence"
+PONY = "https://lists.apache.org"
+REPOS = [
+    "flink",
+    "flink-kubernetes-operator",
+    "flink-cdc",
+    "flink-agents",
+    "flink-docker",
+    "flink-shaded",
+    "flink-ci-docker",
+    "flink-web",
+    "flink-connector-kafka",
+    "flink-connector-jdbc",
+    "flink-connector-aws",
+    "flink-connector-shared-utils",
+]
+
+
+def get_json(url, headers=None, data=None, pace=1.0, tries=6):
+    """GET (or POST `data`) a JSON URL, with a pause before each call and a retry on 429 and 5xx."""
+    for attempt in range(tries):
+        time.sleep(pace)
+        request = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, "Accept": "application/json", **(headers or {})})
+        try:
+            with urllib.request.urlopen(request, timeout=120) as response:
+                return json.load(response)
+        except urllib.error.HTTPError as error:
+            if error.code in (429, 500, 502, 503, 504) and attempt + 1 < tries:
+                wait = int(error.headers.get("Retry-After") or 0) or 10 * (attempt + 1)
+                print(f"HTTP {error.code} on {url[:120]}; wait {wait} s", file=sys.stderr)
+                time.sleep(wait)
+                continue
+            raise
+        except (urllib.error.URLError, TimeoutError) as error:
+            if attempt + 1 < tries:
+                print(f"{error} on {url[:120]}; retry", file=sys.stderr)
+                time.sleep(10 * (attempt + 1))
+                continue
+            raise
+    raise RuntimeError("unreachable")
+
+
+def write(path, value):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(path.suffix + ".tmp")
+    tmp.write_text(json.dumps(value, ensure_ascii=False))
+    tmp.replace(path)
+
+
+def pull_jira(raw):
+    """Each FLINK issue updated since SINCE, with all fields, comments and the changelog; then the project and the fields."""
+    out = raw / "jira"
+    write(out / "fields.json", get_json(f"{JIRA}/rest/api/2/field"))
+    write(out / "project-FLINK.json", get_json(f"{JIRA}/rest/api/2/project/FLINK"))
+    jql = f'project = FLINK AND updated >= "{SINCE}" ORDER BY key ASC'
+    start, total = 0, None
+    while total is None or start < total:
+        page_file = out / "pages" / f"{start:06d}.json"
+        if page_file.exists():
+            page = json.loads(page_file.read_text())
+        else:
+            query = urllib.parse.urlencode({"jql": jql, "startAt": start, "maxResults": 100, "fields": "*all", "expand": "changelog"})
+            page = get_json(f"{JIRA}/rest/api/2/search?{query}")
+            for issue in page["issues"]:
+                write(out / "issues" / f"{issue['key']}.json", issue)
+            write(page_file, {"startAt": page["startAt"], "total": page["total"], "keys": [i["key"] for i in page["issues"]]})
+        total = page["total"]
+        start += 100
+        print(f"jira {min(start, total)}/{total}", file=sys.stderr)
+
+
+def pull_jira_remote_links(raw, created_since):
+    """The remote links of each issue created since `created_since` (one call each)."""
+    out = raw / "jira"
+    for path in sorted((out / "issues").glob("*.json")):
+        target = out / "remotelinks" / path.name
+        if target.exists():
+            continue
+        issue = json.loads(path.read_text())
+        if issue["fields"]["created"][:10] < created_since:
+            continue
+        write(target, get_json(f"{JIRA}/rest/api/2/issue/{issue['key']}/remotelink"))
+
+
+def pull_confluence(raw):
+    """Each page of the FLINK space, current version, with its storage body, ancestors, history and labels."""
+    out = raw / "confluence"
+    write(out / "space-FLINK.json", get_json(f"{CONFLUENCE}/rest/api/space/FLINK?expand=homepage,description.plain"))
+    start = 0
+    expand = "body.storage,version,ancestors,space,history,metadata.labels"
+    while True:
+        query = urllib.parse.urlencode({"spaceKey": "FLINK", "type": "page", "limit": 50, "start": start, "expand": expand})
+        page = get_json(f"{CONFLUENCE}/rest/api/content?{query}")
+        for item in page["results"]:
+            write(out / "pages" / f"{item['id']}.json", item)
+        print(f"confluence {start + page['size']}", file=sys.stderr)
+        if page["size"] < 50:
+            break
+        start += 50
+
+
+def pull_confluence_versions(raw, snapshot_t):
+    """For each page edited after T and created before it, the newest version at or before T."""
+    out = raw / "confluence"
+    for path in sorted((out / "pages").glob("*.json")):
+        page = json.loads(path.read_text())
+        if page["version"]["when"] <= snapshot_t or page["history"]["createdDate"] > snapshot_t:
+            continue
+        target = out / "versions" / path.name
+        if target.exists():
+            continue
+        number = page["version"]["number"] - 1
+        found = None
+        while number >= 1:
+            query = urllib.parse.urlencode({"status": "historical", "version": number, "expand": "body.storage,version,ancestors,space,history,metadata.labels"})
+            old = get_json(f"{CONFLUENCE}/rest/api/content/{page['id']}?{query}")
+            if old["version"]["when"] <= snapshot_t:
+                found = old
+                break
+            number -= 1
+        write(target, found or {"id": page["id"], "missing": True})
+
+
+def is_automatic(email):
+    subject = email.get("subject") or ""
+    sender = email.get("from") or ""
+    return subject.startswith("[jira]") or "(Jira)" in sender or sender.startswith("GitBox") or subject.startswith("[GitHub]")
+
+
+def mbox_parts(path):
+    """Message-ID -> (body text, References, Date) of each message of an mbox file."""
+    parts = {}
+    for message in mailbox.mbox(str(path), factory=lambda f: email.message_from_binary_file(f, policy=email.policy.default)):
+        message_id = (message.get("Message-ID") or "").strip()
+        try:
+            body = message.get_body(preferencelist=("plain", "html"))
+            text = body.get_content() if body is not None else ""
+        except (KeyError, LookupError, ValueError):
+            text = ""
+        parts[message_id] = (text, str(message.get("References") or ""), str(message.get("Date") or ""))
+    return parts
+
+
+def pull_mail(raw, until="2026-12"):
+    """Each human message of dev@flink.apache.org since SINCE, in the shape of Pony Mail email.lua.
+
+    One stats.lua call (the ids, the senders as the archive shows them, the
+    threads) and one mbox.lua call (the full bodies and References) for each
+    month: two calls a month, not one for each message.
+    """
+    out = raw / "mail" / "dev@flink.apache.org"
+    year, month = int(SINCE[:4]), int(SINCE[5:7])
+    while f"{year:04d}-{month:02d}" <= until:
+        stamp = f"{year:04d}-{month:02d}"
+        stats_file = out / "stats" / f"{stamp}.json"
+        mbox_file = out / "mbox" / f"{stamp}.mbox"
+        if not stats_file.exists() or stamp >= until:
+            write(stats_file, get_json(f"{PONY}/api/stats.lua?list=dev&domain=flink.apache.org&d={stamp}"))
+        if not mbox_file.exists() or stamp >= until:
+            time.sleep(1)
+            request = urllib.request.Request(f"{PONY}/api/mbox.lua?list=dev@flink.apache.org&date={stamp}", headers={"User-Agent": USER_AGENT})
+            with urllib.request.urlopen(request, timeout=300) as response:
+                data = response.read()
+            mbox_file.parent.mkdir(parents=True, exist_ok=True)
+            mbox_file.write_bytes(data)
+        stats = json.loads(stats_file.read_text())
+        parts = mbox_parts(mbox_file)
+        kept = [e for e in stats.get("emails", []) if not is_automatic(e)]
+        missing = 0
+        for item in kept:
+            body, references, date = parts.get(item["message-id"].strip(), (None, "", ""))
+            if body is None:
+                missing += 1
+                continue
+            message = {key: item.get(key) for key in ("id", "mid", "message-id", "in-reply-to", "subject", "from", "epoch", "list", "list_raw", "private", "attachments", "gravatar")}
+            message.update(body=body, references=references, date=date)
+            write(out / "messages" / f"{item['id']}.json", message)
+        print(f"mail {stamp}: {len(kept)} of {len(stats.get('emails', []))} kept, {missing} with no mbox body", file=sys.stderr)
+        month += 1
+        if month == 13:
+            year, month = year + 1, 1
+
+
+PR_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    pullRequests(first: 20, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id databaseId number title body state merged mergedAt isDraft createdAt updatedAt closedAt lastEditedAt url
+        author { login __typename }
+        labels(first: 30) { nodes { name } }
+        assignees(first: 10) { nodes { login } }
+        baseRefName baseRefOid headRefName headRefOid
+        reviewRequests(first: 10) { nodes { requestedReviewer { ... on User { login } ... on Team { slug } } } }
+        comments(first: 100) { totalCount nodes { databaseId author { login __typename } body createdAt updatedAt lastEditedAt url } }
+        reviews(first: 60) { totalCount nodes { databaseId author { login __typename } state body submittedAt lastEditedAt url
+          comments(first: 60) { nodes { databaseId author { login __typename } body path line originalLine createdAt lastEditedAt url replyTo { databaseId } } } } }
+        files(first: 100) { totalCount nodes { path additions deletions changeType } }
+        closingIssuesReferences(first: 10) { nodes { url } }
+      }
+    }
+  }
+}
+"""
+
+ISSUE_QUERY = """
+query($owner: String!, $name: String!, $after: String) {
+  rateLimit { cost remaining resetAt }
+  repository(owner: $owner, name: $name) {
+    issues(first: 50, after: $after, orderBy: {field: CREATED_AT, direction: DESC}) {
+      pageInfo { hasNextPage endCursor }
+      nodes {
+        id databaseId number title body state stateReason createdAt updatedAt closedAt lastEditedAt url
+        author { login __typename }
+        labels(first: 30) { nodes { name } }
+        assignees(first: 10) { nodes { login } }
+        comments(first: 100) { totalCount nodes { databaseId author { login __typename } body createdAt updatedAt lastEditedAt url } }
+        closedByPullRequestsReferences(first: 10, includeClosedPrs: true) { nodes { url } }
+      }
+    }
+  }
+}
+"""
+
+
+def graphql(token, query, variables):
+    body = json.dumps({"query": query, "variables": variables}).encode()
+    result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
+    if result.get("errors"):
+        raise RuntimeError(json.dumps(result["errors"])[:500])
+    limit = result["data"]["rateLimit"]
+    if limit["remaining"] < 200:
+        print(f"GitHub rate limit low ({limit}); wait for the reset", file=sys.stderr)
+        time.sleep(600)
+    return result["data"]["repository"]
+
+
+def pull_github(raw):
+    """The pull requests (and the GitHub issues, where a repository has them) created since SINCE, as GraphQL pages."""
+    token = subprocess.run(["gh", "auth", "token"], capture_output=True, text=True, check=True).stdout.strip()
+    for name in REPOS:
+        for kind, query in (("pulls", PR_QUERY), ("issues", ISSUE_QUERY)):
+            out = raw / "github" / "apache" / name / kind
+            done = out / "done.json"
+            if done.exists():
+                continue
+            after, index = None, 0
+            while True:
+                page_file = out / f"{index:05d}.json"
+                if page_file.exists():
+                    page = json.loads(page_file.read_text())
+                else:
+                    page = graphql(token, query, {"owner": "apache", "name": name, "after": after})[("pullRequests" if kind == "pulls" else "issues")]
+                    write(page_file, page)
+                nodes = page["nodes"]
+                print(f"github {name} {kind} page {index}: {len(nodes)} (oldest {nodes[-1]['createdAt'] if nodes else '-'})", file=sys.stderr)
+                if not page["pageInfo"]["hasNextPage"] or not nodes or nodes[-1]["createdAt"][:10] < SINCE:
+                    break
+                after, index = page["pageInfo"]["endCursor"], index + 1
+            write(done, {"pages": index + 1})
+
+
+def pull_repos(root, snapshot_t):
+    """A blobless clone of each repository, and the last commit of its default branch at or before T."""
+    pins = []
+    for name in REPOS:
+        target = root / "repos" / "apache" / name
+        if not target.exists():
+            subprocess.run(["git", "clone", "--filter=blob:none", "--no-checkout", "-q", f"https://github.com/apache/{name}.git", str(target)], check=True)
+        branch = subprocess.run(["git", "-C", str(target), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+        commit = subprocess.run(["git", "-C", str(target), "rev-list", "-1", f"--before={snapshot_t}", branch], capture_output=True, text=True, check=True).stdout.strip()
+        subprocess.run(["git", "-C", str(target), "checkout", "-q", "--detach", commit], check=True)
+        pins.append({"fullName": f"apache/{name}", "url": f"https://github.com/apache/{name}", "commit": commit, "defaultBranch": branch.split("/", 1)[1]})
+        print(f"repo {name} {commit}", file=sys.stderr)
+    write(root / "raw" / "repos.json", pins)
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--root", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink")
+    parser.add_argument("--snapshot-t", default="2026-09-15T00:00:00Z")
+    parser.add_argument("step", choices=["jira", "jira-remotelinks", "confluence", "confluence-versions", "mail", "github", "repos"])
+    args = parser.parse_args()
+    raw = args.root / "raw"
+    if args.step == "jira":
+        pull_jira(raw)
+    elif args.step == "jira-remotelinks":
+        pull_jira_remote_links(raw, "2026-03-15")
+    elif args.step == "confluence":
+        pull_confluence(raw)
+    elif args.step == "confluence-versions":
+        pull_confluence_versions(raw, args.snapshot_t.replace("Z", ".000Z"))
+    elif args.step == "mail":
+        pull_mail(raw)
+    elif args.step == "github":
+        pull_github(raw)
+    elif args.step == "repos":
+        pull_repos(args.root, args.snapshot_t)
+
+
+if __name__ == "__main__":
+    main()
