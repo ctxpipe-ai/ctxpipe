@@ -84,22 +84,29 @@ each choice of agents.
 - **Shared skills folder.** In the repository, the skills go into
   `.agents/skills/` once. Codex reads skills from that folder. If
   `.claude/skills` or `.cursor/skills` does not exist, `memory init` makes it a
-  link to `../.agents/skills`. A folder that exists keeps its own copy of the
-  skills. On Windows, each folder gets a copy.
+  link to `../.agents/skills`. A folder from an older CLI that holds only the
+  memory skills becomes that link too. A folder with other skills keeps its own
+  copy of the memory skills. On Windows, each folder gets a copy.
 - **A capture script.** By default, the hooks and the commands in the skills run
   `npx -y ctxpipe`, the newest release. To pin the CLI version, keep a script
   in the repository that runs the CLI, and run `memory init` with
-  `--capture-script <path>`. The hooks of Claude Code, Codex, Cursor, and
-  VS Code, and the commands in the skills and in `AGENTS.md`, then run
-  `bash <path> memory capture …`. The path goes into `.ctxpipe/config.json`,
-  so a later `memory init` keeps it. The OpenCode plugin still runs `npx`.
+  `--capture-script <path>`. The hooks of each agent, the OpenCode plugin, and
+  each command in the instructions and the skills then run
+  `bash <path> memory …`. The advice of `memory doctor` names the script too.
+  The path goes into `.ctxpipe/config.json`, so a later `memory init` keeps
+  it.
 - **Your own capture hook.** If a host already has a capture hook that runs the
   CLI in a different way, `memory init` keeps the hooks of that host as they
   are.
 
 - **Codex** runs project hooks only after you trust the project and approve the
   hooks in `/hooks`. Until then, Codex skips them and shows no error.
-  When `memory init` writes the Codex hooks, it shows this step at the end.
+  When `memory init` writes or changes the Codex hooks, it shows this step at
+  the end. Codex keeps each approval for one folder path, in
+  `$CODEX_HOME/config.toml` (by default `~/.codex/config.toml`). So each clone
+  and each worktree of the repository needs its own approval: open Codex in
+  that folder, run `/hooks`, and trust the `UserPromptSubmit` and `Stop`
+  hooks. When a hook changes, approve it again.
 - **VS Code** agent hooks are in preview.
 - **OpenCode** captures through a plugin that reads your prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
@@ -185,6 +192,12 @@ The installed `memory-search` skill describes the full procedure.
   `memories` under `[features]` in `.codex/config.toml`. It warns when the
   setting is on, not set, or not readable, and names the step. A user setting
   or an environment variable on a machine can still change the setting.
+- `memory doctor` also tells you when the setup is older than the CLI. For each
+  scope (repository or home directory) that has a host with the memory kit, it
+  runs the plan of `memory init`. When that plan would change a file, it warns
+  and names the one command that upgrades the setup, for example
+  `npx -y ctxpipe memory init --agents codex,claude --scope repo`. In a
+  repository that is your home directory, it skips this check.
 - `memory init` lists only the changes that it makes. When the setup is
   current, it changes nothing.
 - By default, the hooks call `npx -y ctxpipe memory capture`, with no version.
@@ -193,10 +206,22 @@ The installed `memory-search` skill describes the full procedure.
   and `memory capture dismiss <id>` to keep or discard a candidate. You do not
   run these commands yourself.
 - Run `npx ctxpipe memory init` again to refresh the rules, skills, and hooks.
-  It keeps your own memory files. It also removes retired pieces from older
-  versions: the `ctxpipe-memory` MCP entry, old memory skills, and an
-  AgentMemory-era `README.md`. It also moves `patterns.md` into
-  `lessons-learned.md`.
+  It turns a setup of CLI 0.2.0 to 0.5.1 into the current layout, the same as
+  a fresh install:
+  - It removes the old Stop hook that made the agent review candidates at the
+    end of each turn, and the Codex `PostToolUse` capture hook.
+  - Each host rule becomes a pointer to `.agents/rules/ai-memory.md`, so the
+    instructions are no longer copied into each rule.
+  - It removes retired pieces: the `ctxpipe-memory` MCP entry (and a config
+    file that held only that entry), old memory skills, and an
+    AgentMemory-era `README.md`. It moves `patterns.md` into
+    `lessons-learned.md`.
+  - It refreshes a seed file (for example `.ai/memory/README.md`) and the
+    `.gitignore` block only when nobody changed them. It keeps the
+    `.gitignore` lines for the old `active-context.md` and `progress.md`
+    logs, because a teammate's clone can still hold such a private log.
+
+  It keeps your own memory files, your edits, and your own skills.
 - A setup from CLI 0.2.0 repairs itself at the next session. Its old hooks
   and MCP entries call `memory hook` and `memory mcp`. These commands now
   remove each old entry, in the repository and in your home directory. A
