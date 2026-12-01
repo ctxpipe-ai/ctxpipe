@@ -37,7 +37,7 @@ import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
   indexerCacheEnv,
-  withIndexerRunDir,
+  withIndexerJobDir,
 } from "./indexerCache.js"
 import { withIndexerGoLimits } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
@@ -165,6 +165,9 @@ async function withCheckoutMutex<Result>(
 
 async function runIndexerProcess(input: {
   indexerId: ScipIndexerId
+  /** The repository of the checkout: its cache and job folder (ADR-079). */
+  orgId: string
+  repoId: string
   checkoutPath: string
   /** The argv, or a function that makes it in the temp directory of the run. */
   argv: string[] | ((runDir: string) => Promise<string[]>)
@@ -176,52 +179,56 @@ async function runIndexerProcess(input: {
 }): Promise<void> {
   await withScipIndexerSlot(async () => {
     await boundIndexerCacheBestEffort()
-    await withIndexerRunDir(INDEXER_CACHE_DIR, (tempDir) =>
-      trace.getTracer("codesearch").startActiveSpan(
-        "scip.indexer.process",
-        {
-          attributes: {
-            "scip.indexer": input.indexerId,
-            ...(input.heapMb ? { "scip.process.heap_mb": input.heapMb } : {}),
-            ...(input.rssLimitMb === undefined
-              ? {}
-              : { "scip.process.rss_limit_mb": input.rssLimitMb }),
+    await withIndexerJobDir(
+      join(INDEXER_CACHE_DIR, input.orgId, input.repoId),
+      (tempDir) =>
+        trace.getTracer("codesearch").startActiveSpan(
+          "scip.indexer.process",
+          {
+            attributes: {
+              "scip.indexer": input.indexerId,
+              ...(input.heapMb ? { "scip.process.heap_mb": input.heapMb } : {}),
+              ...(input.rssLimitMb === undefined
+                ? {}
+                : { "scip.process.rss_limit_mb": input.rssLimitMb }),
+            },
           },
-        },
-        async (span) => {
-          try {
-            const argv =
-              typeof input.argv === "function"
-                ? await input.argv(tempDir)
-                : input.argv
-            await runIndexerSubprocess({ ...input, argv, tempDir }, span)
-          } catch (error) {
-            const message = errorMessage(error)
-            span.recordException(error instanceof Error ? error : message)
-            span.setStatus({ code: SpanStatusCode.ERROR, message })
-            throw error
-          } finally {
-            span.end()
-          }
-        },
-      ),
+          async (span) => {
+            try {
+              const argv =
+                typeof input.argv === "function"
+                  ? await input.argv(tempDir)
+                  : input.argv
+              await runIndexerSubprocess({ ...input, argv, tempDir }, span)
+            } catch (error) {
+              const message = errorMessage(error)
+              span.recordException(error instanceof Error ? error : message)
+              span.setStatus({ code: SpanStatusCode.ERROR, message })
+              throw error
+            } finally {
+              span.end()
+            }
+          },
+        ),
     )
   })
 }
 
 /**
- * Empty the indexer caches above 20 GB, before an indexer starts. A failed
+ * Above 20 GB in the indexer caches of all repositories, remove the caches of
+ * the least recently used repositories, before an indexer starts. A failed
  * check does not stop the index run.
  */
 async function boundIndexerCacheBestEffort(): Promise<void> {
   try {
-    const { bytes, emptied } = await boundIndexerCache(
+    const { bytes, removed } = await boundIndexerCache(
       INDEXER_CACHE_DIR,
       20 * 1024 ** 3,
     )
-    if (emptied) {
+    if (removed > 0) {
       tryEmitIndexEvent("codesearch.index.scip.indexer_cache_emptied", {
         bytes,
+        removedRepositoryCaches: removed,
       })
     }
   } catch (error) {
@@ -244,7 +251,10 @@ async function runIndexerSubprocess(
         cwd: input.checkoutPath,
         env: {
           ...withIndexerGoLimits(input.env),
-          ...indexerCacheEnv(INDEXER_CACHE_DIR, input.tempDir),
+          ...indexerCacheEnv(
+            join(INDEXER_CACHE_DIR, input.orgId, input.repoId, "cache"),
+            input.tempDir,
+          ),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
             : {}),
@@ -372,6 +382,8 @@ async function verifyShard(
  */
 export async function runScipIndexer(input: {
   indexerId: ScipIndexerId
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -500,6 +512,8 @@ export async function runScipIndexer(input: {
  * languages continue.
  */
 async function runPythonIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -517,6 +531,8 @@ async function runPythonIndexer(input: {
     }
     await runIndexerProcess({
       indexerId: "python",
+      orgId: input.orgId,
+      repoId: input.repoId,
       checkoutPath: input.checkoutPath,
       env: input.env,
       // pyrefly has no heap flag: the RSS watch keeps it inside its share.
@@ -622,6 +638,8 @@ type ProjectOutcome =
  *   incidental, so the run soft-skips with an empty shard.
  */
 async function runTypeScriptIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -735,6 +753,8 @@ async function runTypeScriptIndexer(input: {
  * and scip-typescript writes the same symbol strings and messages.
  */
 async function indexTypeScriptProject(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -770,6 +790,8 @@ async function indexTypeScriptProject(input: {
       try {
         await runIndexerProcess({
           indexerId: "typescript",
+          orgId: input.orgId,
+          repoId: input.repoId,
           checkoutPath: input.checkoutPath,
           env: input.env,
           heapMb,
@@ -935,6 +957,8 @@ async function writeEmptyShard(shardPath: string): Promise<void> {
  * workspace, because the types of the dependencies are unknown.
  */
 async function runRustIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -997,6 +1021,8 @@ async function runRustIndexer(input: {
  * root that does not fit in memory is a failure.
  */
 async function runJavaIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -1046,6 +1072,8 @@ async function runJavaIndexer(input: {
  * restore or build is a failure.
  */
 async function runDotnetIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -1086,6 +1114,8 @@ async function runDotnetIndexer(input: {
  * and a checkout with no package are clean skips.
  */
 async function runDartIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -1142,6 +1172,8 @@ async function runDartIndexer(input: {
  * run for all modules does not fit: on kubernetes it needed 4981 MB.
  */
 async function runGoIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -1202,6 +1234,8 @@ type RootOutcome =
  */
 async function runRootIndexer(input: {
   indexerId: ScipIndexerId
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
@@ -1323,6 +1357,8 @@ async function indexRoot(
         const runProcess = (argv: string[]) =>
           runIndexerProcess({
             indexerId: input.indexerId,
+            orgId: input.orgId,
+            repoId: input.repoId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
             rssLimitMb: input.rssLimitMb,

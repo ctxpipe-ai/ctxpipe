@@ -853,6 +853,8 @@ export async function phaseScipLanguage(
   const result = await withPhase(`scip:${params.language}`, () =>
     runScipIndexer({
       indexerId: params.language as ScipIndexerId,
+      orgId: ctx.orgId,
+      repoId: ctx.repoId,
       checkoutPath: ctx.clonePath,
       shardPath,
     }),

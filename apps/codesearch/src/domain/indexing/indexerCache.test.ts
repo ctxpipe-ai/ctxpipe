@@ -1,4 +1,12 @@
-import { chmod, mkdir, mkdtemp, readdir, rm, writeFile } from "node:fs/promises"
+import {
+  chmod,
+  mkdir,
+  mkdtemp,
+  readdir,
+  rm,
+  utimes,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -6,99 +14,138 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
   boundIndexerCache,
-  removeIndexerRunDirs,
-  withIndexerRunDir,
+  removeIndexerJobDirs,
+  withIndexerJobDir,
 } from "./indexerCache.js"
 
-let cacheDir: string
+let cacheRoot: string
 
 beforeEach(async () => {
-  cacheDir = await mkdtemp(join(tmpdir(), "indexer-cache-"))
+  cacheRoot = await mkdtemp(join(tmpdir(), "indexer-cache-"))
 })
 
 afterEach(async () => {
-  await chmod(cacheDir, 0o755).catch(() => undefined)
-  await removeIndexerRunDirs(cacheDir)
-  await boundIndexerCache(cacheDir, 0)
-  await rm(cacheDir, { recursive: true, force: true })
+  await removeIndexerJobDirs(cacheRoot)
+  await boundIndexerCache(cacheRoot, 0)
+  await rm(cacheRoot, { recursive: true, force: true })
 })
 
-/** A Go module cache keeps its files and directories read-only. */
-async function writeReadOnlyModule(bytes: number): Promise<void> {
-  const moduleDir = join(cacheDir, "go", "pkg", "mod", "example.com", "m@v1")
+/**
+ * A cache of one repository with a read-only Go module (a Go module cache
+ * keeps its files and folders read-only), last used `daysAgo` days ago.
+ */
+async function writeRepositoryCache(
+  scope: string,
+  bytes: number,
+  daysAgo: number,
+): Promise<void> {
+  const moduleDir = join(cacheRoot, scope, "cache", "go", "pkg", "mod", "m@v1")
   await mkdir(moduleDir, { recursive: true })
   await writeFile(join(moduleDir, "a.go"), Buffer.alloc(bytes))
   await chmod(join(moduleDir, "a.go"), 0o444)
   await chmod(moduleDir, 0o555)
+  const time = new Date(Date.now() - daysAgo * 24 * 3600 * 1000)
+  await utimes(join(cacheRoot, scope, "cache"), time, time)
 }
 
-describe("withIndexerRunDir", () => {
-  it("gives the run an empty directory and removes it after success", async () => {
+async function caches(): Promise<string[]> {
+  const found: string[] = []
+  for (const org of await readdir(cacheRoot))
+    for (const repo of await readdir(join(cacheRoot, org)))
+      if ((await readdir(join(cacheRoot, org, repo))).includes("cache"))
+        found.push(`${org}/${repo}`)
+  return found.sort()
+}
+
+describe("withIndexerJobDir", () => {
+  it("gives the job an empty temp folder in a job folder of its repository, and removes the job folder after success", async () => {
+    const scopeDir = join(cacheRoot, "org_a", "repo_a")
     let seen = ""
-    const result = await withIndexerRunDir(cacheDir, async (runDir) => {
-      seen = runDir
-      expect(await readdir(runDir)).toEqual([])
-      await writeFile(join(runDir, "scratch"), "x")
+    const result = await withIndexerJobDir(scopeDir, async (tempDir) => {
+      seen = tempDir
+      expect(await readdir(tempDir)).toEqual([])
+      await writeFile(join(tempDir, "scratch"), "x")
       return 42
     })
     expect(result).toBe(42)
-    expect(seen.startsWith(join(cacheDir, "runs"))).toBe(true)
-    expect(await readdir(join(cacheDir, "runs"))).toEqual([])
+    expect(seen).toMatch(
+      new RegExp(`^${join(scopeDir, "jobs")}/[0-9a-f-]{36}/tmp$`),
+    )
+    expect(await readdir(join(scopeDir, "jobs"))).toEqual([])
+    expect(await readdir(join(scopeDir, "cache"))).toEqual([])
   })
 
-  it("removes the directory after a failure, also with read-only content", async () => {
+  it("removes the job folder after a failure, also with read-only content", async () => {
+    const scopeDir = join(cacheRoot, "org_a", "repo_a")
     await expect(
-      withIndexerRunDir(cacheDir, async (runDir) => {
-        const locked = join(runDir, "locked")
+      withIndexerJobDir(scopeDir, async (tempDir) => {
+        const locked = join(tempDir, "locked")
         await mkdir(locked)
         await writeFile(join(locked, "f"), "x")
         await chmod(locked, 0o555)
         throw new Error("indexer failed")
       }),
     ).rejects.toThrow("indexer failed")
-    expect(await readdir(join(cacheDir, "runs"))).toEqual([])
+    expect(await readdir(join(scopeDir, "jobs"))).toEqual([])
+  })
+
+  it("marks the cache of the repository as used now", async () => {
+    await writeRepositoryCache("org_a/repo_old", 256 * 1024, 30)
+    await writeRepositoryCache("org_a/repo_new", 256 * 1024, 1)
+
+    await withIndexerJobDir(join(cacheRoot, "org_a", "repo_old"), async () => 0)
+    await boundIndexerCache(cacheRoot, 400 * 1024)
+
+    expect(await caches()).toEqual(["org_a/repo_old"])
   })
 })
 
 describe("boundIndexerCache", () => {
-  it("keeps the cache when it is below the bound", async () => {
-    await writeReadOnlyModule(64 * 1024)
-    expect(await boundIndexerCache(cacheDir, 10 * 1024 * 1024)).toMatchObject({
-      emptied: false,
+  it("keeps all caches when the tree is below the bound", async () => {
+    await writeRepositoryCache("org_a/repo_a", 64 * 1024, 2)
+    await writeRepositoryCache("org_b/repo_b", 64 * 1024, 1)
+
+    expect(await boundIndexerCache(cacheRoot, 10 * 1024 * 1024)).toMatchObject({
+      removed: 0,
     })
-    expect(await readdir(cacheDir)).toEqual(["go"])
+    expect(await caches()).toEqual(["org_a/repo_a", "org_b/repo_b"])
   })
 
-  it("empties the cache, read-only Go modules too, when it is above the bound", async () => {
-    await writeReadOnlyModule(256 * 1024)
-    await mkdir(join(cacheDir, "npm"))
-    await writeFile(join(cacheDir, "npm", "entry"), Buffer.alloc(1024))
+  it("removes the least recently used caches of repositories, read-only Go modules too, until the tree is below the bound", async () => {
+    await writeRepositoryCache("org_a/repo_old", 256 * 1024, 30)
+    await writeRepositoryCache("org_b/repo_mid", 256 * 1024, 10)
+    await writeRepositoryCache("org_a/repo_new", 256 * 1024, 1)
 
-    const result = await boundIndexerCache(cacheDir, 128 * 1024)
+    const result = await boundIndexerCache(cacheRoot, 600 * 1024)
 
-    expect(result.emptied).toBe(true)
-    expect(result.bytes).toBeGreaterThan(128 * 1024)
-    expect(await readdir(cacheDir)).toEqual([])
+    expect(result.removed).toBe(1)
+    expect(result.bytes).toBeGreaterThan(600 * 1024)
+    expect(await caches()).toEqual(["org_a/repo_new", "org_b/repo_mid"])
   })
 
-  it("creates a missing cache directory", async () => {
-    const missing = join(cacheDir, "not-yet")
+  it("creates a missing cache root", async () => {
+    const missing = join(cacheRoot, "not-yet")
     expect(await boundIndexerCache(missing, 1024 * 1024)).toMatchObject({
-      emptied: false,
+      removed: 0,
     })
     expect(await readdir(missing)).toEqual([])
   })
 })
 
-describe("removeIndexerRunDirs", () => {
-  it("removes the run directories that a crash left, and keeps the caches", async () => {
-    const leftover = join(cacheDir, "runs", "crashed-run", "go-build123")
+describe("removeIndexerJobDirs", () => {
+  it("removes the job folders that a crash left and the folders of the shared layout, and keeps the caches of the repositories", async () => {
+    const leftover = join(cacheRoot, "org_a", "repo_a", "jobs", "j", "tmp")
     await mkdir(leftover, { recursive: true })
     await chmod(leftover, 0o555)
-    await mkdir(join(cacheDir, "go-build"))
+    await mkdir(join(cacheRoot, "org_a", "repo_a", "cache", "npm"), {
+      recursive: true,
+    })
+    for (const legacy of ["go", "go-build", "npm", "xdg", "runs"])
+      await mkdir(join(cacheRoot, legacy, "x"), { recursive: true })
 
-    await removeIndexerRunDirs(cacheDir)
+    await removeIndexerJobDirs(cacheRoot)
 
-    expect(await readdir(cacheDir)).toEqual(["go-build"])
+    expect(await readdir(cacheRoot)).toEqual(["org_a"])
+    expect(await readdir(join(cacheRoot, "org_a", "repo_a"))).toEqual(["cache"])
   })
 })

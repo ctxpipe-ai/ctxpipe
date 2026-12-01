@@ -1,16 +1,20 @@
 /**
- * The caches and temp files of the SCIP indexers, in one directory on the
- * data volume (`INDEXER_CACHE_DIR`).
+ * The caches and temp files of the SCIP indexers, on the data volume
+ * (`INDEXER_CACHE_DIR`), in one folder for each repository (ADR-079,
+ * decision 6). No repository shares a cache or a temp folder with another.
  *
- * - Go, npm and XDG keep their caches there across runs.
- * - Each indexer run gets its own temp directory in `runs/<uuid>`, which is
- *   removed when the run ends.
- * - When a SCIP indexer slot starts above the size bound, the cache is emptied.
- *   Only one SCIP indexer runs at a time, so no run uses the cache then.
+ * - `<orgId>/<repoId>/cache/` keeps the Go, npm, XDG and home caches of the
+ *   repository across runs.
+ * - `<orgId>/<repoId>/jobs/<uuid>/` is the job folder of one indexer run. Its
+ *   `tmp/` folder is the temp folder of the run. The job folder is removed
+ *   when the run ends.
+ * - When a SCIP indexer slot starts above the size bound, the caches of the
+ *   least recently used repositories are removed. Only one SCIP indexer runs
+ *   at a time, so no run uses a cache then.
  */
 import { execFile } from "node:child_process"
 import { randomUUID } from "node:crypto"
-import { mkdir, readdir, rm } from "node:fs/promises"
+import { mkdir, readdir, rm, stat, utimes } from "node:fs/promises"
 import { join } from "node:path"
 import { promisify } from "node:util"
 
@@ -32,58 +36,113 @@ async function removeTree(path: string): Promise<void> {
 }
 
 /**
- * The cache and temp variables of an indexer child: all of them in the
- * indexer cache, so that the size bound covers them.
+ * The cache and temp variables of an indexer child. The caches, and the home
+ * folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`), are in the cache of
+ * the repository. Each temp setting is the temp folder of the job: no indexer
+ * writes to a shared `/tmp`.
  */
 export function indexerCacheEnv(
   cacheDir: string,
   tempDir: string,
 ): Record<string, string> {
   return {
+    HOME: join(cacheDir, "home"),
     GOPATH: join(cacheDir, "go"),
     GOMODCACHE: join(cacheDir, "go", "pkg", "mod"),
     GOCACHE: join(cacheDir, "go-build"),
     npm_config_cache: join(cacheDir, "npm"),
-    XDG_CACHE_HOME: join(cacheDir, "xdg"),
+    XDG_CACHE_HOME: join(cacheDir, "xdg", "cache"),
+    XDG_CONFIG_HOME: join(cacheDir, "xdg", "config"),
+    XDG_DATA_HOME: join(cacheDir, "xdg", "data"),
+    CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
+    JAVA_TOOL_OPTIONS: `-Djava.io.tmpdir=${tempDir}`,
   }
-}
-
-/** Run `fn` with a new, empty temp directory; remove it when `fn` ends. */
-export async function withIndexerRunDir<T>(
-  cacheDir: string,
-  fn: (runDir: string) => Promise<T>,
-): Promise<T> {
-  const runDir = join(cacheDir, "runs", randomUUID())
-  await mkdir(runDir, { recursive: true })
-  try {
-    return await fn(runDir)
-  } finally {
-    await removeTree(runDir)
-  }
-}
-
-/** At startup: remove the run directories that a crash left behind. */
-export async function removeIndexerRunDirs(cacheDir: string): Promise<void> {
-  await removeTree(join(cacheDir, "runs"))
 }
 
 /**
- * Empty the cache when its size is above `maxBytes`. Call this only when no
- * indexer runs.
+ * Run `fn` with a new job folder of the repository whose indexer folder is
+ * `scopeDir`, and give it the empty temp folder of the job. Mark the cache of
+ * the repository as used now. Remove the job folder when `fn` ends.
+ */
+export async function withIndexerJobDir<T>(
+  scopeDir: string,
+  fn: (tempDir: string) => Promise<T>,
+): Promise<T> {
+  const cacheDir = join(scopeDir, "cache")
+  await mkdir(cacheDir, { recursive: true })
+  const now = new Date()
+  await utimes(cacheDir, now, now)
+  const jobDir = join(scopeDir, "jobs", randomUUID())
+  const tempDir = join(jobDir, "tmp")
+  await mkdir(tempDir, { recursive: true })
+  try {
+    return await fn(tempDir)
+  } finally {
+    await removeTree(jobDir)
+  }
+}
+
+/** The folders `<orgId>/<repoId>` of the repositories in the cache root. */
+async function scopeDirs(cacheRoot: string): Promise<string[]> {
+  const scopes: string[] = []
+  for (const org of await readdir(cacheRoot, { withFileTypes: true })) {
+    if (!org.isDirectory()) continue
+    for (const repo of await readdir(join(cacheRoot, org.name), {
+      withFileTypes: true,
+    })) {
+      if (repo.isDirectory()) scopes.push(join(cacheRoot, org.name, repo.name))
+    }
+  }
+  return scopes
+}
+
+/**
+ * At startup: remove the job folders that a crash left behind, and the
+ * folders of the layout before the cache of each repository (one cache that
+ * all repositories shared).
+ */
+export async function removeIndexerJobDirs(cacheRoot: string): Promise<void> {
+  await mkdir(cacheRoot, { recursive: true })
+  for (const shared of ["go", "go-build", "npm", "xdg", "runs"]) {
+    await removeTree(join(cacheRoot, shared))
+  }
+  for (const scopeDir of await scopeDirs(cacheRoot)) {
+    await removeTree(join(scopeDir, "jobs"))
+  }
+}
+
+/**
+ * When the caches of all repositories hold more than `maxBytes`, remove the
+ * caches of the least recently used repositories until they hold no more.
+ * Call this only when no indexer runs.
  */
 export async function boundIndexerCache(
-  cacheDir: string,
+  cacheRoot: string,
   maxBytes: number,
-): Promise<{ bytes: number; emptied: boolean }> {
-  await mkdir(cacheDir, { recursive: true })
-  // `du` is much faster than a walk in JavaScript over a large module cache.
-  const { stdout } = await execFileAsync("du", ["-sk", cacheDir])
-  const bytes = Number.parseInt(stdout, 10) * 1024
-  if (bytes <= maxBytes) return { bytes, emptied: false }
-  for (const entry of await readdir(cacheDir)) {
-    await removeTree(join(cacheDir, entry))
+): Promise<{ bytes: number; removed: number }> {
+  await mkdir(cacheRoot, { recursive: true })
+  const caches: { path: string; bytes: number; usedMs: number }[] = []
+  for (const scopeDir of await scopeDirs(cacheRoot)) {
+    const path = join(scopeDir, "cache")
+    const usedMs = await stat(path).then(
+      (stats) => stats.mtimeMs,
+      () => undefined,
+    )
+    if (usedMs === undefined) continue
+    // `du` is much faster than a walk in JavaScript over a large module cache.
+    const { stdout } = await execFileAsync("du", ["-sk", path])
+    caches.push({ path, bytes: Number.parseInt(stdout, 10) * 1024, usedMs })
   }
-  return { bytes, emptied: true }
+  const bytes = caches.reduce((sum, cache) => sum + cache.bytes, 0)
+  let left = bytes
+  let removed = 0
+  for (const cache of caches.sort((a, b) => a.usedMs - b.usedMs)) {
+    if (left <= maxBytes) break
+    await removeTree(cache.path)
+    left -= cache.bytes
+    removed++
+  }
+  return { bytes, removed }
 }

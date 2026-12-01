@@ -11,7 +11,7 @@ import {
   ZOEKT_INDEX_DIR,
   zoektStagingDirFromIndexDir,
 } from "./config/paths.js"
-import { removeIndexerRunDirs } from "./domain/indexing/indexerCache.js"
+import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
 import { resetCacheForLayout } from "./domain/repositories/layoutReset.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
 import { flushEvlog, initEvlog } from "./observability/logger.js"
@@ -31,7 +31,7 @@ await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
   force: true,
 })
 // A crash leaves the temp directories of its indexer runs behind.
-await removeIndexerRunDirs(INDEXER_CACHE_DIR)
+await removeIndexerJobDirs(INDEXER_CACHE_DIR)
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
 shardStore()
