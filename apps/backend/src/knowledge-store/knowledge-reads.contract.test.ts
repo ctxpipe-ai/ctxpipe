@@ -581,26 +581,23 @@ describe("search", () => {
     // rare terms. With all 320 terms, each matched chunk of each term holds
     // the weights of all terms: the lexical query needed about 60 GiB, and
     // the server stopped it. The 32 rarest terms are the 20 rare terms and
-    // 12 common ones. The rare terms are not the first terms of the query.
+    // 12 common ones. The rare terms are the last terms of the query, after
+    // the first 256, and they are longer than the common terms. 60 chunks
+    // near the query vector take the first places of the vector order.
     const url = await clickHouse.freshDatabase()
     const fill = filler(url)
     const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
-    const rare = Array.from({ length: 20 }, (_, i) => `rare${i}`)
-    await fill("guide", "m-common-", 500, common.join(" "), queryVector)
-    await fill(
-      "guide",
-      "a-rare-",
-      1,
-      [...common, ...rare].join(" "),
-      queryVector,
-    )
+    const rare = Array.from({ length: 20 }, (_, i) => `zebracornrare${i}`)
+    await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
+    await fill("guide", "m-common-", 500, common.join(" "), opposite)
+    await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
     const started = performance.now()
-    const hits = await searchIn(url, {
-      terms: [...common.slice(0, 100), ...rare, ...common.slice(100)],
-    })
+    const hits = await searchIn(url, { terms: [...common, ...rare] })
     // Inside the time budget of a search (ORCHESTRATOR_DEFAULTS).
     expect(performance.now() - started).toBeLessThan(10_000)
-    expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
+    // With the rare terms, it is first in the lexical order: it ties with
+    // the first vector chunk. With common terms only, its key sorts last.
+    expect(hitKeys(hits).slice(0, 2)).toContain("z-rare-00000.md")
     const admin = rawClient(url)
     await admin.command({ query: "SYSTEM FLUSH LOGS" })
     const [row] = await (

@@ -13,6 +13,7 @@ import { SpanKind, SpanStatusCode, trace } from "@opentelemetry/api"
 
 import { CONNECTOR_MIRROR_ROOTS } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import { LINEAR_ID_KEY_PREFIX } from "../domain/codeIngestion/referenceResolver.js"
+import { log } from "../observability/logger.js"
 
 /**
  * The per-query custom setting that holds the org of a statement. The row
@@ -1575,7 +1576,15 @@ async function runSelectIn<T>(
         query: "KILL QUERY WHERE query_id = {queryId:String} ASYNC",
         query_params: { queryId },
       })
-      .catch(() => {})
+      .catch((error: unknown) => {
+        // The query runs on until its max_execution_time. The code only:
+        // the message can quote the SQL.
+        log.warn({
+          step: "knowledge.kill_query",
+          queryId,
+          error: error instanceof ClickHouseError ? error.code : String(error),
+        })
+      })
   }
   signal?.addEventListener("abort", kill, { once: true })
   try {
@@ -1948,14 +1957,16 @@ const termCounts = (count: number) =>
 
 /**
  * The `SEARCH_TERMS` terms of `queryTerms` that the fewest chunks of the
- * Workspaces have. A term that no chunk has comes last. A common term weighs almost nothing (BM25 IDF), so the rarest terms
- * decide the lexical order. The counts read only the text index, and they
- * do not use the tree view: they only choose the terms.
+ * Workspaces have. A term that no chunk has comes last. A common term
+ * weighs almost nothing (BM25 IDF), so the rarest terms decide the lexical
+ * order. The counts read only the text index, and they do not use the tree
+ * view: they only choose the terms.
  *
- * Each counted term adds a branch to the count query, so only the first 256
- * terms count (about 400 words of a question), and the query uses one
- * thread. On 411k chunks, 320 terms took 0.3 s and 68 MiB with one thread,
- * and 0.9 s and 200 MiB with the default threads.
+ * Each counted term adds a branch to the count query, so at most 256 terms
+ * count, and the query uses one thread. On 411k chunks, 320 terms took
+ * 0.3 s and 68 MiB with one thread, and 0.9 s and 200 MiB with the default
+ * threads. A query with more terms counts its 256 longest terms, from all
+ * of its text: a long word is rarely a common word.
  */
 async function rarestTerms(
   client: ClickHouseClient,
@@ -1963,7 +1974,8 @@ async function rarestTerms(
   queryTerms: string[],
   limits: QueryLimits,
 ): Promise<string[]> {
-  const terms = queryTerms.slice(0, 256)
+  // A stable sort: of two terms of the same length, the first in the query.
+  const terms = queryTerms.toSorted((a, b) => b.length - a.length).slice(0, 256)
   const rows = await selectIn<{ word: string; found: string }>(
     client,
     scope,
