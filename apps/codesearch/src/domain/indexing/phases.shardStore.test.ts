@@ -1,4 +1,5 @@
 import {
+  chmod,
   mkdtemp,
   readdir,
   readFile,
@@ -24,15 +25,18 @@ import { git } from "../../test/gitHttpServer.js"
 import { startS3Server } from "../../test/s3Server.js"
 
 // config/paths.js reads this variable when it loads.
-const { zoektDir } = await vi.hoisted(async () => {
-  const { mkdtempSync, realpathSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "phase-store-")))
-  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
-  return { zoektDir: join(root, "zoekt-index") }
+// The zoekt-index jobs run in the real checkout sandbox: data folders in
+// /data.
+const { zoektDir, repoCache } = await vi.hoisted(async () => {
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const zoektDir = testDataFolder("zoekt-index-store")
+  const repoCache = testDataFolder("repo-cache-store")
+  vi.stubEnv("ZOEKT_INDEX_DIR", zoektDir)
+  vi.stubEnv("REPO_CACHE_DIR", repoCache)
+  return { zoektDir, repoCache }
 })
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseZoekt } from "./phases.js"
 
@@ -52,6 +56,8 @@ beforeAll(async () => {
   server = await startS3Server()
   // A checkout is a worktree of the shared clone, as the clone phase makes it.
   root = await mkdtemp(join(tmpdir(), "phase-store-checkout-"))
+  // A zoekt-index job uid passes through it to the checkout.
+  await chmod(root, 0o711)
   const work = join(root, "work")
   await git(["init", "-q", "-b", "main", work])
   await writeFile(join(work, "a.txt"), "hello needle\n")
@@ -67,12 +73,14 @@ beforeAll(async () => {
 afterEach(() => {
   vi.unstubAllEnvs()
   vi.stubEnv("ZOEKT_INDEX_DIR", zoektDir)
+  vi.stubEnv("REPO_CACHE_DIR", repoCache)
 })
 
 afterAll(async () => {
   await server?.stop()
   await rm(root, { recursive: true, force: true })
-  await rm(join(zoektDir, ".."), { recursive: true, force: true })
+  await removeJobTree(zoektDir)
+  await removeJobTree(repoCache)
 })
 
 function context(repoId: string) {

@@ -5,7 +5,6 @@ import {
   lstat,
   mkdir,
   mkdtemp,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -14,6 +13,7 @@ import { join } from "node:path"
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { giveBackToRoot, giveToJob, recoverJobFiles } from "./ownership.js"
 
 // The walks change owners, so this file runs as root in the codesearch
@@ -26,7 +26,7 @@ beforeEach(async () => {
 })
 
 afterEach(async () => {
-  await rm(base, { recursive: true, force: true })
+  await removeJobTree(base)
 })
 
 async function owner(path: string) {

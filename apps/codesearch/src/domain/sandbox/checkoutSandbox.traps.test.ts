@@ -7,7 +7,6 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  rm,
   symlink,
   writeFile,
 } from "node:fs/promises"
@@ -15,6 +14,7 @@ import { join, relative } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 
 // The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
@@ -63,7 +63,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await rm(base, { recursive: true, force: true })
+  await removeJobTree(base)
 })
 
 /** A job uid of its own for each test, and a job folder that it owns. */

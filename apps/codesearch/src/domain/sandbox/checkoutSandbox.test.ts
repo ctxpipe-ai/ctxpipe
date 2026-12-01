@@ -6,13 +6,13 @@ import {
   mkdtemp,
   readdir,
   readFile,
-  rm,
   writeFile,
 } from "node:fs/promises"
 import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
   CHECKOUT_SANDBOX_BINARY,
@@ -35,7 +35,7 @@ beforeAll(async () => {
 })
 
 afterAll(async () => {
-  await rm(base, { recursive: true, force: true })
+  await removeJobTree(base)
 })
 
 function sandbox(binary = CHECKOUT_SANDBOX_BINARY) {

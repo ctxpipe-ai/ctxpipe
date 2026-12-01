@@ -1,24 +1,23 @@
-import { chmod, mkdir, readFile, rm, writeFile } from "node:fs/promises"
+import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders and
-// the volume lock of this test are in a temp root.
-const { cacheRoot } = await vi.hoisted(async () => {
-  const { chmodSync, mkdtempSync } = await import("node:fs")
-  const { join } = await import("node:path")
-  const root = mkdtempSync("/tmp/scip-sandbox-")
-  // A job uid passes through the root to its checkout, as through /data.
-  chmodSync(root, 0o711)
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("INDEXER_CACHE_DIR", join(root, "indexer-cache"))
-  return { cacheRoot: root }
+// config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
+// this test are in data folders in /data.
+const { repoCache, indexerCache } = await vi.hoisted(async () => {
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const repoCache = testDataFolder("repo-cache-setsid")
+  const indexerCache = testDataFolder("indexer-cache-setsid")
+  vi.stubEnv("REPO_CACHE_DIR", repoCache)
+  vi.stubEnv("INDEXER_CACHE_DIR", indexerCache)
+  return { repoCache, indexerCache }
 })
 
 beforeAll(() => {
@@ -26,7 +25,10 @@ beforeAll(() => {
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
 })
-afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
+afterAll(async () => {
+  await removeJobTree(repoCache)
+  await removeJobTree(indexerCache)
+})
 
 // A job child that calls setsid leaves the process group of the job, so a
 // signal to the group does not end it. The wrapper ends each process of the

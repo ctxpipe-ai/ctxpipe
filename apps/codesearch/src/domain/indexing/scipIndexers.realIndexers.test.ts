@@ -20,6 +20,7 @@ import { fileURLToPath } from "node:url"
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { repositoryIndexerCacheDir } from "../../config/paths.js"
+import { removeJobTree } from "../../test/jobTrees.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath, scipLangShardPath } from "../repositories/paths.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
@@ -46,18 +47,20 @@ function documentsOf(index: Uint8Array): Document[] {
 
 // config/paths.js reads REPO_CACHE_DIR when it loads. As in production,
 // each checkout, its shards and its job folders are in the folder of its
-// repository (ADR-079), here in a temp root, so the indexers get relative
-// paths (ADR-079, decision 7).
-const { cacheRoot } = await vi.hoisted(async () => {
-  const { mkdtempSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const root = mkdtempSync(join(tmpdir(), "ctxpipe-real-scip-"))
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  return { cacheRoot: root }
+// repository (ADR-079), here in a test data folder, so the indexers get
+// relative paths (ADR-079, decision 7). The indexers run in the real
+// checkout sandbox.
+const { cacheRoot, indexerCache } = await vi.hoisted(async () => {
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const root = testDataFolder("repo-cache-real-indexers")
+  const indexers = testDataFolder("indexer-cache-real-indexers")
+  vi.stubEnv("REPO_CACHE_DIR", root)
+  vi.stubEnv("INDEXER_CACHE_DIR", indexers)
+  return { cacheRoot: root, indexerCache: indexers }
 })
 afterAll(async () => {
-  await rm(cacheRoot, { recursive: true, force: true })
+  await removeJobTree(cacheRoot)
+  await removeJobTree(indexerCache)
 })
 
 const repo = { orgId: "org_realindexers", repoId: "repo_realindexers" }
