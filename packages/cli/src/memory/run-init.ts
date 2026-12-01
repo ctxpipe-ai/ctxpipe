@@ -93,6 +93,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     clients: agents,
     scope,
     cwd: context.cwd,
+    homeDir: context.homeDir,
   })
   // The host memory steps are not part of the kit plan: doctor reports each in a check of its own.
   const operations = [
