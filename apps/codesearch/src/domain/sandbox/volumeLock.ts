@@ -39,7 +39,9 @@ export function createVolumeLock(
       let stderr = ""
       child.stderr?.on("data", (data) => (stderr += data))
       await new Promise<void>((resolve, reject) => {
-        const lines = createInterface({ input: child.stdout as NodeJS.ReadableStream })
+        const lines = createInterface({
+          input: child.stdout as NodeJS.ReadableStream,
+        })
         lines.once("line", () => resolve())
         child.once("error", reject)
         child.once("exit", (code) =>

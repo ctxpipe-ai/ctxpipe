@@ -24,7 +24,10 @@ export function isJobId(id: number): boolean {
  */
 async function walk(
   root: string,
-  visit: (path: string, stats: Awaited<ReturnType<typeof lstat>>) => Promise<void>,
+  visit: (
+    path: string,
+    stats: Awaited<ReturnType<typeof lstat>>,
+  ) => Promise<void>,
 ): Promise<void> {
   const stats = await lstat(root).catch((error: NodeJS.ErrnoException) => {
     if (error.code === "ENOENT") return undefined
