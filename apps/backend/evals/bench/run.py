@@ -164,7 +164,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # The diagnostic arm: Claude Code sends each MCP tool in each request,
         # with no ToolSearch tool and no deferred MCP tool (tool search).
         agent["env"] = {"ENABLE_TOOL_SEARCH": "false"}
-    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml")]}
+    # Each trial: the model gateway, and the read timeout of the egress
+    # sidecar of Harbor (egress-sidecar.yaml, CTX-1917).
+    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml"), str(BENCH / "egress-sidecar.yaml")]}
     if arm["mcp"]:
         # The proxy adds the bench key and the conversation id of the run
         # (mcp-proxy.yaml): the agent container has no key.
@@ -298,7 +300,13 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "task": tree_hash(task_dir),
         # Each repository as source@sha, and the context repo: a changed pin is a new key.
         "snapshot": corpus.snapshot(twin, size),
-        "harness": {"harbor": version("harbor"), "claudeCode": config["claudeCodeVersion"], "maxTurns": config["maxTurns"]},
+        # The egress sidecar of each trial is a part of the harness (CTX-1917).
+        "harness": {
+            "harbor": version("harbor"),
+            "claudeCode": config["claudeCodeVersion"],
+            "maxTurns": config["maxTurns"],
+            "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
+        },
         "model": model,
         "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, arm_name, task_repos(task_dir))},
         "trial": trial,
