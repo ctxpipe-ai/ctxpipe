@@ -110,7 +110,13 @@ A check that `factory check` runs on the agent host is not a CI job. Branch code
 
 These are still findings: a key with no cap at the provider, a production key, and customer data. A CI job that gives a credential to PR code is a finding too.
 
-An agent that the factory runs on the agent host is not the code of a pull request (ADR-061 decision 2 covers that code: its checks, its dependency scripts, a browser that opens a preview). Builders, reviewers and eval subjects, such as the vanilla Claude Code of the self-host eval, are such agents. Each one runs as the host user, under the host's WARP client, reads the web and installs public packages. A design that runs one more such agent keeps the same trust. It is not a finding, also for the routes that follow from that power: the WARP hosts, the files and sessions of the host user, and a job that outlives a run. A new credential or account power that the agent gets for its task, for example an admin session of a test account, is still in scope.
+An agent that the factory runs on the agent host is not the code of a pull request. [ADR-061](../../../.ai/memory/decisions/ADR-061-hosted-ctxpipe-on-aws-behind-cloudflare.md) decision 2 keeps only that code off the host's WARP client: its checks, its dependency scripts, and a browser that opens a preview. Builders, reviewers and eval agents (an unchanged coding agent that the factory starts with a task prompt) are agents of the factory. Each one runs as the host user and under WARP. It reads the web, and it installs the public packages and tools that its task needs. A design that runs one more such agent keeps the same access. These are then not findings:
+
+- the internal hosts that WARP admits;
+- the files and the sessions of the host user;
+- a job that the agent leaves on the host after its run.
+
+A new credential or account power that the agent gets for its task stays in scope, for example an admin session of a test account. The install of a pull request's dependencies under WARP also stays a finding.
 
 **Simplicity critic.** Apply each rule of [`.agents/skills/simplicity-audit/REVIEW-BRIEF.md`](../simplicity-audit/REVIEW-BRIEF.md) to the diff, and report in the shape of that brief. Spec-match is not a defense.
 
