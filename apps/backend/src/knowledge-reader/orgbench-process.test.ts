@@ -77,6 +77,15 @@ const transcriptOf = (
     .map((event) => JSON.stringify(event))
     .join("\n")
 
+/** The process facts of the transcript `claude-code.txt` of the task folder `dir` (`record.process_facts`). */
+const processFacts = (dir: string) =>
+  JSON.parse(
+    python(
+      "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[4], Path(sys.argv[2]))))",
+      dir,
+    ),
+  )
+
 const searchCalls = [
   { name: "mcp__ctxpipe__search_code", result: { files: [], excluded: [] } },
   {
@@ -210,12 +219,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
         },
       ]),
     )
-    const facts = JSON.parse(
-      python(
-        "import record; from pathlib import Path; print(json.dumps(record.process_facts(record.transcript(Path(sys.argv[2]) / 'claude-code.txt')[4], Path(sys.argv[2]))))",
-        dir,
-      ),
-    )
+    const facts = processFacts(dir)
     expect(facts).toEqual({
       goldListed: [
         issue,
@@ -400,5 +404,75 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
       "| Arm | Gold listed | Δ (95% CI) | Gold opened | Δ (95% CI) | Hits opened per search | Δ (95% CI) | Linked items opened |",
     )
     expect(markdown).toContain("| ctx:kept | 0.25 | — | 0.0 | — | 0.25 | — |")
+  })
+
+  it("lists and opens a gold issue or chat topic through its source record", () => {
+    const dir = mkdtempSync(join(tmpdir(), "orgbench-tools-record-"))
+    writeFileSync(
+      join(dir, "task.toml"),
+      `[metadata]
+gold_context = ["github/issues/zulip/zulip/24044.md", "chat/zulip/9/2476396.md", "repos/zulip/tools/setup/lang.json"]
+gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.org/#narrow/channel/9/near/2476396", "https://github.com/zulip/zulip/blob/x/tools/setup/lang.json"]
+`,
+    )
+    const facts = (calls: [string, object, string][]) => {
+      writeFileSync(
+        join(dir, "claude-code.txt"),
+        transcriptOf(
+          calls.map(([name, input, result]) => ({ name, input, result })),
+        ),
+      )
+      return processFacts(dir)
+    }
+    const zulip =
+      "curl -s 'http://zulip-snapshot/api/v1/messages?anchor=newest&num_before=50&narrow=x'"
+    const read = facts([
+      [
+        "mcp__github__search_issues",
+        { query: "playground" },
+        '{"items":[{"html_url":"https://github.com/zulip/zulip/issues/24044"}]}',
+      ],
+      [
+        "mcp__github__issue_read",
+        { owner: "zulip", repo: "zulip", issue_number: 24044 },
+        "{}",
+      ],
+      ["Bash", { command: zulip }, '{"messages":[{"id": 2476396}]}'],
+      [
+        "Bash",
+        { command: "sed -n 1,40p /app/org/repos/zulip/tools/setup/lang.json" },
+        "{}",
+      ],
+    ])
+    expect(read).toMatchObject({
+      goldListed: [
+        "github/issues/zulip/zulip/24044.md",
+        "chat/zulip/9/2476396.md",
+        "repos/zulip/tools/setup/lang.json",
+      ],
+      goldOpened: [
+        "github/issues/zulip/zulip/24044.md",
+        "chat/zulip/9/2476396.md",
+        "repos/zulip/tools/setup/lang.json",
+      ],
+      goldCount: 3,
+      searches: [
+        {
+          tool: "search_issues",
+          refs: ["zulip/zulip#24044"],
+          opened: ["zulip/zulip#24044"],
+        },
+      ],
+    })
+    // A longer number is not the message, and a longer issue number is not the issue.
+    expect(
+      facts([
+        [
+          "Bash",
+          { command: zulip },
+          '{"id": 24763961} github.com/zulip/zulip/issues/240441',
+        ],
+      ]),
+    ).toMatchObject({ goldListed: [], goldOpened: [] })
   })
 })
