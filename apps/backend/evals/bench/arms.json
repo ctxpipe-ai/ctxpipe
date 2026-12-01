@@ -11,36 +11,7 @@
       },
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
-      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3",
-      "taskset": {
-        "org": "Zulip",
-        "product": "zulip",
-        "sources": "repositories, issues, pull requests and chat",
-        "records": "chat topic, issue, pull request, file",
-        "urls": [
-          [
-            "(?:[\\w./-]*/)?chat/zulip/(\\d+)/(\\d+)\\.md",
-            "https://chat.zulip.org/#narrow/channel/$1/near/$2"
-          ],
-          ["https?://zulip-snapshot\\b", "https://chat.zulip.org"]
-        ],
-        "leak": "#\\d{2,}|https?://|github\\.com|chat\\.zulip\\.org",
-        "rulePages": [
-          "docs/contributing/asking-great-questions.md",
-          "docs/contributing/code-reviewing.md",
-          "docs/contributing/code-style.md",
-          "docs/contributing/commit-discipline.md",
-          "docs/contributing/continuing-unfinished-work.md",
-          "docs/contributing/contributing.md",
-          "docs/contributing/design-discussions.md",
-          "docs/contributing/how-we-communicate.md",
-          "docs/contributing/presenting-visual-changes.md",
-          "docs/contributing/reporting-bugs.md",
-          "docs/contributing/review-process.md",
-          "docs/contributing/reviewable-prs.md",
-          "docs/contributing/suggesting-features.md"
-        ]
-      }
+      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3"
     },
     "zulip-v2": {
       "about": "the Zulip open-source project (a team chat application)",
@@ -136,9 +107,56 @@
             "https?://atlassian-snapshot/confluence\\b",
             "https://cwiki.apache.org/confluence"
           ],
-          ["https?://lists-snapshot\\b", "https://lists.apache.org"]
+          ["https?://lists-snapshot\\b", "https://lists.apache.org"],
+          [
+            "https?://linear\\.app/[\\w-]+/issue/(FLINK-\\d+)(?:/[\\w-]*)?",
+            "https://issues.apache.org/jira/browse/$1"
+          ]
         ],
-        "leak": "#\\d{2,}|https?://|github\\.com|(?:issues|cwiki|lists)\\.apache\\.org|\\b(?:FLINK-|FLIP[- ]?)\\d+"
+        "leak": "#\\d{2,}|https?://|github\\.com|(?:issues|cwiki|lists)\\.apache\\.org|\\b(?:FLINK-|FLIP[- ]?)\\d+",
+        "citations": [
+          ["\\bFLINK-(\\d+)\\b", "jira:FLINK-$1"],
+          [
+            "linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "jira:FLINK-$1"
+          ],
+          ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
+          [
+            "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "wiki:$1"
+          ],
+          [
+            "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/thread\\.lua\\?id=)(\\w+)",
+            "mail:$1"
+          ],
+          [
+            "slack/channels/[\\w-]+/threads/\\d{4}/\\d{2}/(\\d+)\\.(\\d+)/thread\\.md",
+            "mail-ts:$1$2"
+          ],
+          ["\\.slack\\.com/archives/\\w+/p(\\d+)", "mail-ts:$1"]
+        ],
+        "tools": [
+          "jira_search",
+          "jira_get_issue",
+          "jira_get_project_issues",
+          "jira_get_all_projects",
+          "jira_get_project_versions",
+          "jira_get_project_components",
+          "jira_get_link_types",
+          "jira_search_fields",
+          "jira_get_user_profile",
+          "jira_get_issue_dates",
+          "confluence_search",
+          "confluence_get_page",
+          "confluence_get_page_children",
+          "confluence_get_space_page_tree",
+          "confluence_get_labels"
+        ],
+        "publicLogins": true,
+        "refs": {
+          "file": "~/.cache/ctxpipe-bench/flink/refs.json",
+          "threadUrl": "https://lists.apache.org/thread/$1"
+        }
       }
     }
   },

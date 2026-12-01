@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
 
-import { judgeClaims } from "../../evals/bench/taskset.js"
+import { goldFile, judgeClaims, loadTwin } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
@@ -60,10 +60,13 @@ function grade(gold: unknown, answer: string) {
     citation?: number
     needsPanel?: boolean
     predicted?: string[]
+    cited?: string[]
   }
 }
 
 const REPOS = ["zulip", "zulip-flutter", "zulip-terminal"]
+const zulip = await loadTwin("zulip-v2")
+const flink = await loadTwin("flink-v1")
 
 describe("the verifier of an OrgBench task", () => {
   const files = {
@@ -231,6 +234,98 @@ describe("the verifier of an OrgBench task", () => {
   })
 })
 
+describe("the citations of a Flink decision trail", () => {
+  // A T5 task with one gold record of each source kind (made-up ids).
+  const records = {
+    jira: {
+      ref: "linear/teams/FLINK/issues/flink-31234--17654321.md",
+      kind: "jira",
+      url: "https://issues.apache.org/jira/browse/FLINK-31234",
+      text: "The checkpoint barrier is late.",
+    },
+    wiki: {
+      ref: "confluence/FLINK/page--65145551/flip-901-early-fire--123456789.md",
+      kind: "wiki",
+      url: "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=123456789",
+      text: "# FLIP-901 Early fire\n\nThe hint fires early.",
+    },
+    mail: {
+      ref: "slack/channels/flink-dev--C538F125044/threads/2025/03/1740790771.000000/thread.md",
+      kind: "mail",
+      url: "https://lists.apache.org/thread/abc123def456ghi789jkl012mno345pq",
+      text: "*[DISCUSS] FLIP-901: Early fire*\n\nThe list agreed.",
+    },
+    pull: {
+      ref: "github/pulls/apache/flink/27001--2345678901.md",
+      kind: "pulls",
+      url: "https://github.com/apache/flink/pull/27001",
+      text: "The fix of the barrier.",
+    },
+  } as const
+  const gold = goldFile(flink, {
+    id: "flink-t5-jira-flink-40001",
+    family: "T5",
+    evidence: Object.values(records),
+    goldContext: Object.values(records).map((record) => record.ref),
+    claims: ["The barrier is late.", "The hint fires early."],
+    reference: "The reference.",
+    gold: {},
+  } as unknown as Parameters<typeof goldFile>[1])
+  // The forms of each record in the answer of each arm: the vendor URL (the
+  // gold answer of the build), the context path and the mirror URL (ctx),
+  // and the URLs of the source twin of the arm tools.
+  const forms: Record<keyof typeof records, string[]> = {
+    jira: [
+      records.jira.url,
+      "FLINK-31234",
+      `/app/${records.jira.ref}`,
+      "https://linear.app/flink/issue/FLINK-31234",
+      "http://atlassian-snapshot/jira/browse/FLINK-31234",
+    ],
+    wiki: [
+      records.wiki.url,
+      records.wiki.ref,
+      "http://atlassian-snapshot/confluence/spaces/FLINK/pages/123456789/FLIP-901+Early+fire",
+    ],
+    mail: [
+      records.mail.url,
+      records.mail.ref,
+      "https://flink.slack.com/archives/C538F125044/p1740790771000000",
+      "http://lists-snapshot/api/thread.lua?id=abc123def456ghi789jkl012mno345pq",
+    ],
+    pull: [records.pull.url, records.pull.ref],
+  }
+
+  it("gives each record of each source kind a key in each form of each arm", () => {
+    expect(gold.citations).toHaveLength(4)
+    for (const [kind, texts] of Object.entries(forms))
+      for (const text of texts)
+        expect(grade(gold, `See ${text}.`), `${kind}: ${text}`).toMatchObject({
+          citation: 0.25,
+          needsPanel: true,
+        })
+  })
+
+  it("scores a correct answer that cites each gold record, in each form", () => {
+    for (let index = 0; index < 2; index++) {
+      const answer = Object.values(forms)
+        .map((texts) => texts[index])
+        .join("\n")
+      expect(grade(gold, answer).citation).toBe(1)
+    }
+    // The gold answer of the build cites the vendor URLs, as triadAnswers does.
+    const goldAnswer = `${gold.reference}\n\nSources: ${Object.values(records)
+      .map((record) => record.url)
+      .join(", ")}`
+    expect(grade(gold, goldAnswer)).toMatchObject({ citation: 1, reward: 0.5 })
+    // A release number is no Jira key, and a Zulip form is no Flink record.
+    expect(
+      grade(gold, "flink-1.20 and https://github.com/zulip/zulip/pull/27001")
+        .cited,
+    ).toEqual([])
+  })
+})
+
 describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
   const TASKS = join(BENCH, "tasks", twin)
   const manifest = manifestOf(twin)
@@ -253,12 +348,9 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
   if (twin === "zulip-v2")
     it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", () => {
       const splits = new Map(published.map((task) => [task.id, task.split]))
-      const arms = JSON.parse(
-        readFileSync(join(BENCH, "arms.json"), "utf8"),
-      ) as { twins: Record<string, { taskset: { holdoutMoves: string[] } }> }
-      const moves = arms.twins[twin]?.taskset.holdoutMoves ?? []
-      expect(moves).toHaveLength(12)
-      for (const id of moves) expect(splits.get(id)).toBe("holdout")
+      expect(zulip.holdoutMoves).toHaveLength(12)
+      for (const id of zulip.holdoutMoves)
+        expect(splits.get(id)).toBe("holdout")
     })
 
   const canonical = readFileSync(join(BENCH, "grade.py"), "utf8")
@@ -396,6 +488,7 @@ describe("the claims rubric of the judge panel", () => {
     vi.stubEnv("MODEL_PROVIDER_URL", BASE)
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     const result = await judgeClaims({
+      twin: zulip,
       question: "Which discussion decided the setting?",
       claims: [
         "The api design channel decided it.",
@@ -425,6 +518,7 @@ describe("the claims rubric of the judge panel", () => {
     vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
     bodies.length = 0
     await judgeClaims({
+      twin: zulip,
       question: "Which discussion decided the setting?",
       claims: [
         "The api design channel decided it.",
@@ -443,9 +537,43 @@ describe("the claims rubric of the judge panel", () => {
     }
   })
 
+  it("blinds the Flink arms: the mirrors and the source twin give vendor URLs, and the Atlassian tools have no names", async () => {
+    vi.stubEnv("MODEL_PROVIDER", "openrouter")
+    vi.stubEnv("MODEL_PROVIDER_URL", BASE)
+    vi.stubEnv("MODEL_PROVIDER_API_KEY", "fixture-only")
+    bodies.length = 0
+    await judgeClaims({
+      twin: flink,
+      question: "Why does the hint fire early?",
+      claims: ["The FLIP decided it.", "The issue tracks it."],
+      answer: [
+        "jira_get_issue and mcp__atlassian__confluence_search found https://linear.app/flink/issue/FLINK-31234/late-barrier,",
+        "/app/linear/teams/FLINK/issues/flink-31235--17654322.md,",
+        "confluence/FLINK/page--65145551/flip-901-early-fire--123456789.md,",
+        "http://atlassian-snapshot/confluence/spaces/FLINK/pages/123456789 and",
+        "http://lists-snapshot/api/thread.lua?id=abc123.",
+      ].join(" "),
+    })
+    expect(bodies).toHaveLength(3)
+    for (const body of bodies) {
+      for (const url of [
+        "https://issues.apache.org/jira/browse/FLINK-31234",
+        "https://issues.apache.org/jira/browse/FLINK-31235",
+        "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=123456789",
+        "https://cwiki.apache.org/confluence/spaces/FLINK/pages/123456789",
+        "https://lists.apache.org/api/thread.lua?id=abc123",
+      ])
+        expect(body).toContain(url)
+      expect(body).not.toMatch(
+        /linear|snapshot|jira_get_issue|confluence_search|mcp__/,
+      )
+    }
+  })
+
   it("gives an empty answer no score with no call", async () => {
     bodies.length = 0
     const result = await judgeClaims({
+      twin: zulip,
       question: "Why?",
       claims: ["A fact."],
       answer: "  ",
@@ -461,6 +589,7 @@ describe("the claims rubric of the judge panel", () => {
     vi.stubEnv("MODEL_PROVIDER_ALLOWLIST", "azure,google-vertex")
     const judge = () =>
       judgeClaims({
+        twin: zulip,
         question: "Why?",
         claims: ["A fact."],
         answer: "It is so.",
