@@ -57,21 +57,36 @@ twin_value() {
 keychain() { security find-generic-password -s "$1" ${2:+-a "$2"} -w 2>/dev/null; }
 
 # Where the twin $1 lives on the stack. The org of the default twin keeps the
-# databases `ctxpipe`, the state keys and the keychain item of the stack
-# before CTX-1911. Each other org has its own Postgres and ClickHouse
-# database (`twin_<org>`, with `ctxOrg` less `orgbench-`), state keys with
-# the suffix `_<ctxOrg>`, and its own keychain item
-# (`orgbench-local-api-key-<ctxOrg>`), so that its hydrate does not touch the
-# default twin.
+# databases `ctxpipe`, the codesearch, the state keys and the keychain item
+# of the stack before CTX-1911. Each other org (`<org>` is `ctxOrg` less
+# `orgbench-`) has its own Postgres and ClickHouse database (`twin_<org>`),
+# planes (`plane_<org>_<id>`), codesearch (the Compose project
+# `ctxpipe-bench-<org>` on the port `codesearchPort` of its twin), state keys
+# with the suffix `_<ctxOrg>` and keychain item
+# (`orgbench-local-api-key-<ctxOrg>`), so that it does not touch the default
+# twin.
 twin_place() {
-  local org
+  local org slug
   org="$(twin_value "$1" t.ctxOrg)"
   if [ "$org" = "$(twin_value "$default_twin" t.ctxOrg)" ]; then
-    t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key
+    t_db=ctxpipe t_sfx="" t_keyitem=orgbench-local-api-key t_plane=plane_
+    t_project=ctxpipe-bench t_codesearch="$codesearch"
   else
-    t_db="twin_$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org"
+    slug="$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)"
+    t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_plane="plane_${slug}_"
+    t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
+    t_codesearch="http://127.0.0.1:$t_cs_port"
   fi
   t_ch="$clickhouse_server/$t_db"
+}
+
+# The Compose project of the codesearch of a twin of another org
+# (twin_place): the service codesearch-twin of stack.yaml.
+twin_compose() {
+  env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
+    ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
+    ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" \
+    docker compose -p "$t_project" --env-file /dev/null -f "$bench/stack.yaml" --profile twin "$@"
 }
 
 # The project name is explicit, and Compose gets no other value of the
@@ -144,7 +159,7 @@ state_set() {
 }
 
 # The creation time of a volume of the stack.
-volume() { docker volume inspect "ctxpipe-bench_$1" --format '{{.CreatedAt}}' 2>/dev/null || true; }
+volume() { docker volume inspect "${2:-ctxpipe-bench}_$1" --format '{{.CreatedAt}}' 2>/dev/null || true; }
 # The Postgres volume: a new volume needs a new key.
 volume_id() { volume postgres; }
 # The volumes of the hydrate (Postgres and the knowledge plane in ClickHouse),
@@ -152,7 +167,7 @@ volume_id() { volume postgres; }
 # and the checkouts with the SCIP files of codesearch). A new volume needs a
 # new hydrate or a new index.
 hydrate_volumes() { echo "$(volume postgres) $(volume clickhouse)"; }
-index_volumes() { echo "$(volume postgres) $(volume zoekt-index) $(volume repo-cache)"; }
+index_volumes() { echo "$(volume postgres) $(volume zoekt-index "$t_project") $(volume repo-cache "$t_project")"; }
 
 migrate() {
   local checkout="$1" database="$2"
@@ -263,7 +278,7 @@ base_plane() {
     echo "$recorded"
     return 0
   fi
-  [ -z "$t_sfx" ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
+  [ "$t_db" = ctxpipe ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
   # Only the default twin was hydrated before the record `plane`.
   twin="$(state_get hydrated | cut -d' ' -f1)"
   [ -n "$twin" ] || fail "the bench stack holds no twin; run: apps/backend/evals/bench/stack.sh up"
@@ -296,8 +311,7 @@ plane_of() {
     b_template="$t_db" b_clickhouse="$t_ch"
     return 0
   fi
-  # The plane of the default twin is `plane_<id>`; of another org `plane_<org>_<id>`.
-  [ "$t_db" = ctxpipe ] && b_template="plane_$b_plane" || b_template="plane_${t_db#twin_}_$b_plane"
+  b_template="$t_plane$b_plane"
   b_clickhouse="$clickhouse_server/$b_template"
   twin="$(state_get "hydrated$t_sfx" | cut -d' ' -f1)"
   [ -n "$twin" ] || fail "the bench stack holds no twin of $t_db; run: apps/backend/evals/bench/stack.sh up TWIN"
@@ -321,7 +335,7 @@ plane_of() {
 # ISSUES", where SERVED repositories serve the commit that their git source
 # pins, and ISSUES of them have no full SCIP index (complete_with_issues).
 indexed() {
-  psql_owner -d ctxpipe -F ' ' -c "select count(*) filter (where r.last_ingested_hash = s.scope->>'commit'), count(*),
+  psql_owner -d "$t_db" -F ' ' -c "select count(*) filter (where r.last_ingested_hash = s.scope->>'commit'), count(*),
       count(*) filter (where r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues')
     from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
     where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'"
@@ -330,7 +344,7 @@ indexed() {
 # The repositories of the Workspace of org $1 that serve their pin with an
 # incomplete SCIP index, as `owner/name, owner/name`.
 scip_gaps() {
-  psql_owner -d ctxpipe -c "select string_agg(regexp_replace(r.git_url, '^https://github.com/', ''), ', ' order by r.git_url)
+  psql_owner -d "$t_db" -c "select string_agg(regexp_replace(r.git_url, '^https://github.com/', ''), ', ' order by r.git_url)
     from workspace_sources s join repositories r on r.org_id = s.org_id and r.git_url = s.scope->>'url'
     where s.workspace_id = 'ws_${1//-/_}_$2' and s.provider = 'git' and s.status = 'ok'
       and r.last_ingested_hash = s.scope->>'commit' and r.indexing_status = 'complete_with_issues'"
@@ -345,7 +359,7 @@ index_repos() {
   log="$state/index-$(date -u +%Y%m%dT%H%M%SZ).log"
   echo "stack.sh: index the repositories of $org/$workspace in codesearch; log $log" >&2
   local started=$SECONDS status=0
-  backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+  backend_env "$state" DATABASE_URL="$db_app/$t_db" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     OPENWORKFLOW_NAMESPACE_ID=knowledge-eval-bench-index -- \
     bun --no-env-file "$bench/index-repos.ts" --org "$org" --workspace "$workspace" $mode >"$log" 2>&1 || status=$?
   [ "$status" = 0 ] || fail "the index failed (exit $status): $log"
@@ -399,23 +413,21 @@ up() {
     hydrate "hydrated$t_sfx" "$twin" "$twin" "$repo" "$t_db" "$t_ch"
     state_set "plane$t_sfx" "$(plane_id "$repo")"
   fi
-  # Codesearch reads the repository rows of the database ctxpipe only, so
-  # the repositories of a twin of another org are not indexed.
-  if [ "$t_db" = ctxpipe ]; then
+  # The codesearch of a twin of another org reads the database of its twin.
+  [ "$t_db" = ctxpipe ] || twin_compose up --detach --no-recreate --wait codesearch-twin >&2
 
   # A repository that serves its pin already is not indexed again, unless
   # codesearch or Postgres has a new volume since the last index. A gap in
   # its SCIP index is indexed again only with --reindex: the gaps of the
   # Zulip twin do not change from one run to the next (CTX-1728).
-    local served total _
-    read -r served total _ <<<"$(indexed "$org" "$workspace")"
-    if [ "$(state_get indexed)" != "$org $(index_volumes)" ]; then
-      index_repos "$org" "$workspace" --rebuild
-    elif [ "$served" != "$total" ] || [ -n "$reindex" ]; then
-      index_repos "$org" "$workspace" $reindex
-    fi
-    state_set indexed "$org $(index_volumes)"
+  local served total _
+  read -r served total _ <<<"$(indexed "$org" "$workspace")"
+  if [ "$(state_get "indexed$t_sfx")" != "$org $(index_volumes)" ]; then
+    index_repos "$org" "$workspace" --rebuild
+  elif [ "$served" != "$total" ] || [ -n "$reindex" ]; then
+    index_repos "$org" "$workspace" $reindex
   fi
+  state_set "indexed$t_sfx" "$org $(index_volumes)"
 
   # The org key of the CTX arm on this stack, in the login keychain item of
   # the org (orgbench-local-api-key for the default twin). mint-key.ts
@@ -445,17 +457,17 @@ status() {
   [ "$(state_get "hydrated$t_sfx")" = "$twin $source $sha $(hydrate_volumes)" ] || fail "the bench stack does not hold $twin at $sha; $fix"
   served="$(psql_owner -d "$t_db" -c "select last_sha from knowledge_state where workspace_id = 'ws_${org//-/_}_$workspace'")"
   [ "$served" = "$sha" ] || fail "the knowledge plane of the bench stack serves ${served:-nothing}, not $sha; $fix"
-  local repos="its repositories are not indexed (codesearch reads only ctxpipe)" indexed_repos total issues
-  if [ "$t_db" = ctxpipe ]; then
-    read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
-    repos="$indexed_repos of $total repositories serve their pin in codesearch"
-    [ "$indexed_repos" = "$total" ] && [ "$(state_get indexed)" = "$org $(index_volumes)" ] ||
-      fail "$repos, indexed for the volumes $(state_get indexed | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
-    # find_symbol has no SCIP answer for the part of a repository that a SCIP
-    # indexer failed on; search_code is complete.
-    [ "${issues:-0}" = 0 ] ||
-      repos="$repos; an incomplete SCIP index in $(scip_gaps "$org" "$workspace") (CTX-1728: a SCIP indexer runs for a subproject that it cannot build, such as scip-java for an Android part); to index them again: apps/backend/evals/bench/stack.sh up $twin --reindex"
-  fi
+  [ "$t_db" = ctxpipe ] || [ -n "$(twin_compose ps --status running --services 2>/dev/null)" ] ||
+    fail "the codesearch of $twin ($t_project) is not up; $fix"
+  local repos indexed_repos total issues
+  read -r indexed_repos total issues <<<"$(indexed "$org" "$workspace")"
+  repos="$indexed_repos of $total repositories serve their pin in codesearch"
+  [ "$indexed_repos" = "$total" ] && [ "$(state_get "indexed$t_sfx")" = "$org $(index_volumes)" ] ||
+    fail "$repos, indexed for the volumes $(state_get "indexed$t_sfx" | cut -d' ' -f2-) (now: $(index_volumes)); $fix"
+  # find_symbol has no SCIP answer for the part of a repository that a SCIP
+  # indexer failed on; search_code is complete.
+  [ "${issues:-0}" = 0 ] ||
+    repos="$repos; an incomplete SCIP index in $(scip_gaps "$org" "$workspace") (CTX-1728: a SCIP indexer runs for a subproject that it cannot build, such as scip-java for an Android part); to index them again: apps/backend/evals/bench/stack.sh up $twin --reindex"
   { [ "$(state_get "key$t_sfx")" = "$org $(volume_id)" ] && keychain "$t_keyitem" "$USER" >/dev/null; } ||
     fail "no org key of $org for this stack in the keychain item $t_keyitem; $fix"
   echo "stack.sh: up; $org/$workspace serves $sha on the knowledge plane $(base_plane); $repos; backend $(slot && backend_pid >/dev/null && echo "of $(state_get backend)" || echo "not running")"
@@ -578,7 +590,7 @@ backend_start() {
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
   backend_env --pid-file "$b_pid_file" "$checkout/apps/backend" PORT="$b_port" LISTEN_HOST=127.0.0.1 \
-    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$b_clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$codesearch" \
+    DATABASE_URL="$db_app/$b_db" CLICKHOUSE_URL="$b_clickhouse" AUTH_SECRET="$(auth_secret)" CODESEARCH_URL="$t_codesearch" \
     AUTH_BASE_URL="http://host.docker.internal:$b_port" \
     MODEL_PROVIDER=openrouter MODEL_PROVIDER_ALLOWLIST="$allowlist" MODEL_PROVIDER_API_KEY="$(model_key)" \
     OTEL_SERVICE_NAME=backend OTEL_RESOURCE_ATTRIBUTES="deployment.environment=$b_env" \
@@ -657,6 +669,10 @@ case "${1:-}" in
       backend_stop
     done
     compose down >&2
+    # The codesearch of each twin of another org.
+    for project in $(docker compose ls --all --quiet --filter name=ctxpipe-bench-); do
+      docker compose -p "$project" down >&2
+    done
     ;;
   *) fail "usage: stack.sh up [TWIN] [--reindex] | status [TWIN] | backend start CHECKOUT [--name NAME --port PORT] [--twin TWIN] | backend stop [--name NAME] | checkout REF | plane CHECKOUT [VERSION] | down" ;;
 esac

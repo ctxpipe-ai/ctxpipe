@@ -214,8 +214,13 @@ class Freeze:
                 comments.append(comment)
         fields["comment"] = {"comments": comments, "total": len(comments), "maxResults": len(comments), "startAt": 0}
         fields["attachment"] = [a for a in fields["attachment"] or [] if self.before(a.get("created"))]
-        times = [fields["created"], *(h["created"] for h in kept), *(c["created"] for c in comments)]
-        fields["updated"] = max(times, key=when)
+        # The vendor time of the last update stays when it is at or before T.
+        # Else the last kept change, comment or comment edit gives it.
+        if self.before(issue["fields"].get("updated")):
+            fields["updated"] = issue["fields"]["updated"]
+        else:
+            times = [fields["created"], *(h["created"] for h in kept), *(c.get("updated") or c["created"] for c in comments)]
+            fields["updated"] = max(times, key=when)
         return {"id": issue["id"], "key": issue["key"], "self": issue["self"], "fields": fields, "changelog": {"startAt": 0, "maxResults": len(kept), "total": len(kept), "histories": kept}}
 
     def undo(self, fields, item, categories):
@@ -547,7 +552,7 @@ class Freeze:
             "mail": {"lists": ["dev@flink.apache.org"]},
             "counts": counts,
         })
-        write(self.store / "freeze.json", {"counts": counts, "jiraScope": self.scope, "drops": dict(sorted(self.drops.items()))})
+        write(self.store / "freeze.json", {"counts": counts, "drops": dict(sorted(self.drops.items()))})
         return counts
 
 

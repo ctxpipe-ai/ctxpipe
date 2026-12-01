@@ -94,6 +94,24 @@ services:
       - repo-cache:/data/repo-cache
       - indexer-cache:/data/indexer-cache
 
+  # The codesearch of a twin of another org (stack.sh up TWIN): a Compose
+  # project of its own (`ctxpipe-bench-<org>`), so its volumes are its own,
+  # and the services of the project ctxpipe-bench do not change. It runs the
+  # image of the codesearch above, and it reads the database of its twin
+  # (ORGBENCH_TWIN_DB) through the host port of Postgres. stack.sh gives its
+  # port (ORGBENCH_TWIN_CODESEARCH_PORT).
+  codesearch-twin:
+    extends: { service: codesearch }
+    profiles: [twin]
+    image: ctxpipe-bench-codesearch
+    environment:
+      DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@host.docker.internal:5660/${ORGBENCH_TWIN_DB:-ctxpipe}
+      OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://host.docker.internal:4360/v1/traces
+      OTEL_EXPORTER_OTLP_LOGS_ENDPOINT: http://host.docker.internal:4360/v1/logs
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on: !reset {}
+    ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-7661}:3001"]
+
 volumes:
   postgres:
   clickhouse:

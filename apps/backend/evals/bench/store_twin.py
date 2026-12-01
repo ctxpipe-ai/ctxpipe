@@ -600,7 +600,7 @@ class Jira:
             self.issues[issue["key"]] = issue
         # The epic fields have an id of their own in each Jira site: the
         # reader finds them by name in fields.json (store spec v2).
-        ids = {f["name"]: f["id"] for f in self.fields_list}
+        ids = {name: field_id for field_id, name in self.names.items()}
         self.epic_link = ids.get("Epic Link")
         self.epic_name = ids.get("Epic Name")
         self.users = {}

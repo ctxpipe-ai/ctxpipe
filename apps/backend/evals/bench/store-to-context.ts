@@ -474,9 +474,10 @@ const CANCELED = new Set([
   "Not A Bug",
 ])
 // The epic fields have an id of their own in each Jira site: the store spec
-// (v2) names them by name in jira/fields.json.
+// (v2) names them by name in jira/fields.json, which a store with Jira must
+// hold.
 const fieldIds = new Map(
-  (existsSync(join(store, "jira", "fields.json"))
+  (existsSync(join(store, "jira"))
     ? readJson<Array<{ id: string; name: string }>>(
         join(store, "jira", "fields.json"),
       )
