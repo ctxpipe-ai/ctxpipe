@@ -11,7 +11,36 @@
       },
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
-      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3"
+      "workspaceSha": "7926e7b1e7f61b707d5425c5b0d6c641af440bc3",
+      "taskset": {
+        "org": "Zulip",
+        "product": "zulip",
+        "sources": "repositories, issues, pull requests and chat",
+        "records": "chat topic, issue, pull request, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?chat/zulip/(\\d+)/(\\d+)\\.md",
+            "https://chat.zulip.org/#narrow/channel/$1/near/$2"
+          ],
+          ["https?://zulip-snapshot\\b", "https://chat.zulip.org"]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|chat\\.zulip\\.org",
+        "rulePages": [
+          "docs/contributing/asking-great-questions.md",
+          "docs/contributing/code-reviewing.md",
+          "docs/contributing/code-style.md",
+          "docs/contributing/commit-discipline.md",
+          "docs/contributing/continuing-unfinished-work.md",
+          "docs/contributing/contributing.md",
+          "docs/contributing/design-discussions.md",
+          "docs/contributing/how-we-communicate.md",
+          "docs/contributing/presenting-visual-changes.md",
+          "docs/contributing/reporting-bugs.md",
+          "docs/contributing/review-process.md",
+          "docs/contributing/reviewable-prs.md",
+          "docs/contributing/suggesting-features.md"
+        ]
+      }
     },
     "zulip-v2": {
       "about": "the Zulip open-source project (a team chat application)",
@@ -24,7 +53,50 @@
       "sealed": "~/.cache/ctxpipe-bench/sealed/zulip-v2",
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
-      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68"
+      "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68",
+      "taskset": {
+        "org": "Zulip",
+        "product": "zulip",
+        "sources": "repositories, issues, pull requests and chat",
+        "records": "chat topic, issue, pull request, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?chat/zulip/(\\d+)/(\\d+)\\.md",
+            "https://chat.zulip.org/#narrow/channel/$1/near/$2"
+          ],
+          ["https?://zulip-snapshot\\b", "https://chat.zulip.org"]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|chat\\.zulip\\.org",
+        "rulePages": [
+          "docs/contributing/asking-great-questions.md",
+          "docs/contributing/code-reviewing.md",
+          "docs/contributing/code-style.md",
+          "docs/contributing/commit-discipline.md",
+          "docs/contributing/continuing-unfinished-work.md",
+          "docs/contributing/contributing.md",
+          "docs/contributing/design-discussions.md",
+          "docs/contributing/how-we-communicate.md",
+          "docs/contributing/presenting-visual-changes.md",
+          "docs/contributing/reporting-bugs.md",
+          "docs/contributing/review-process.md",
+          "docs/contributing/reviewable-prs.md",
+          "docs/contributing/suggesting-features.md"
+        ],
+        "holdoutMoves": [
+          "zulip-t1-zulip-39905",
+          "zulip-t1-zulip-40327",
+          "zulip-t1-zulip-40519",
+          "zulip-t11-docker-zulip-708",
+          "zulip-t11-docker-zulip-721",
+          "zulip-t11-docker-zulip-724",
+          "zulip-t3-zulip-40573",
+          "zulip-t3-zulip-40822",
+          "zulip-t4-chat-6-2555075",
+          "zulip-t1-zulip-40509",
+          "zulip-t1-zulip-40735",
+          "zulip-t11-zulip-flutter-2497"
+        ]
+      }
     },
     "flink-v1": {
       "about": "the Apache Flink open-source project (a stream processing framework)",
@@ -41,6 +113,32 @@
       "where": {
         "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
         "ctx": "{checkout} The pull requests, the issues (in the Linear shape), the wiki pages, the mailing list threads (in the Slack shape) and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      },
+      "taskset": {
+        "org": "Apache Flink",
+        "product": "flink",
+        "sources": "repositories, GitHub issues and pull requests, Jira issues, wiki pages and mailing list threads",
+        "records": "Jira issue, wiki page, mail thread, pull request, GitHub issue, file",
+        "urls": [
+          [
+            "(?:[\\w./-]*/)?linear/teams/FLINK/issues/flink-(\\d+)--\\d+\\.md",
+            "https://issues.apache.org/jira/browse/FLINK-$1"
+          ],
+          [
+            "(?:[\\w./-]*/)?confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
+            "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=$1"
+          ],
+          [
+            "https?://atlassian-snapshot/jira\\b",
+            "https://issues.apache.org/jira"
+          ],
+          [
+            "https?://atlassian-snapshot/confluence\\b",
+            "https://cwiki.apache.org/confluence"
+          ],
+          ["https?://lists-snapshot\\b", "https://lists.apache.org"]
+        ],
+        "leak": "#\\d{2,}|https?://|github\\.com|(?:issues|cwiki|lists)\\.apache\\.org|\\b(?:FLINK-|FLIP[- ]?)\\d+"
       }
     }
   },

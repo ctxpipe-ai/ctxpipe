@@ -6,7 +6,7 @@ import { join } from "node:path"
 import { HttpResponse, http } from "msw"
 import { describe, expect, it, vi } from "vitest"
 
-import { HOLDOUT_MOVES, judgeClaims } from "../../evals/bench/taskset.js"
+import { judgeClaims } from "../../evals/bench/taskset.js"
 import { openRouterRoute, useMswServer } from "../../test/msw.js"
 
 /*
@@ -253,7 +253,12 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
   if (twin === "zulip-v2")
     it("keeps the dev tasks that the review of 2026-12-01 moved in the holdout", () => {
       const splits = new Map(published.map((task) => [task.id, task.split]))
-      for (const id of HOLDOUT_MOVES) expect(splits.get(id)).toBe("holdout")
+      const arms = JSON.parse(
+        readFileSync(join(BENCH, "arms.json"), "utf8"),
+      ) as { twins: Record<string, { taskset: { holdoutMoves: string[] } }> }
+      const moves = arms.twins[twin]?.taskset.holdoutMoves ?? []
+      expect(moves).toHaveLength(12)
+      for (const id of moves) expect(splits.get(id)).toBe("holdout")
     })
 
   const canonical = readFileSync(join(BENCH, "grade.py"), "utf8")
