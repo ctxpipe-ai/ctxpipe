@@ -136,8 +136,9 @@ def checkout(repos):
 
 
 def preamble(config, twin, arm, arm_name, repos):
-    # A twin can give an arm its own sources text (`where` of the twin).
-    where = twin.get("where", {}).get(arm_name, arm["where"])
+    # A twin can give an arm its own sources text (`where` of the twin). A
+    # build of a generation (`ctx:kept`, `ctx:c1`) is its arm (`ctx`).
+    where = twin.get("where", {}).get(arm_name.split(":")[0], arm["where"])
     where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
     return config["preamble"].format(about=twin["about"], where=where)
 

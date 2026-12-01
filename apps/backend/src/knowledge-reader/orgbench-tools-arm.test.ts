@@ -598,6 +598,19 @@ print(json.dumps({
     expect(keys[0]).not.toBe(keys[1])
   })
 
+  it("gives each build of the arm ctx the sources text of its twin", () => {
+    const result = JSON.parse(
+      python(
+        `import run
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["flink-v1"]
+print(json.dumps([run.preamble(config, twin, config["arms"]["ctx"], name, [("apache/flink", "flink")]) for name in ("ctx", "ctx:kept", "ctx:c1")]))`,
+      ),
+    )
+    for (const preamble of result)
+      expect(preamble).toContain("the issues (in the Linear shape)")
+  })
+
   it("gives the arms checkout, tools and ctx the same checkout, and the same words except the sources", () => {
     const result = JSON.parse(
       python(
