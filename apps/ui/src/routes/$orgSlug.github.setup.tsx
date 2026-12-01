@@ -10,6 +10,7 @@ import { type ReactNode, useMemo } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SkeletonRow, useSkeletonHold } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   fetchGithubSetupLinkState,
   githubConnectorKeys,
@@ -126,8 +127,8 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
           ctxpipe could not read the GitHub App installation of this
           organization. Try again, or close the wizard.
         </InlineAlert>
-        <div className="mt-6">
-          <Button variant="quiet" onPress={goBack}>
+        <div>
+          <Button variant="quiet" edge="start" onPress={goBack}>
             Close wizard
           </Button>
         </div>
@@ -138,11 +139,11 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
   if (!installationLinked) {
     return (
       <FinishConnectingFrame>
-        <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
+        <p className="max-w-prose type-body text-muted-foreground">
           The GitHub App is not installed yet. Complete the install on the
           Connectors page.
         </p>
-        <div className="mt-8">
+        <div>
           {/* The one next step: the button names where it goes. */}
           <Button variant="secondary" onPress={goBack}>
             Open Connectors
@@ -174,10 +175,10 @@ export function GitHubSetupPageContent({ orgSlug }: { orgSlug: string }) {
 function FinishConnectingFrame(props: { children: ReactNode }) {
   return (
     <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-      <h1 className="mb-3 text-xl font-medium tracking-tight text-foreground">
-        Finish connecting GitHub
-      </h1>
-      {props.children}
+      <div className="space-y-related">
+        <TitleBlock size="page" title="Finish connecting GitHub" />
+        {props.children}
+      </div>
     </main>
   )
 }

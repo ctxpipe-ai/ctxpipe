@@ -11,6 +11,7 @@ import {
   fetchNotionOauthApp,
   notionConnectorKeys,
 } from "../../queries/notion-connector"
+import { SetupStepHeading } from "../SetupStepHeading"
 import { CopyableUrl } from "./CopyableUrl"
 
 type AddNotionWebhookStepProps = {
@@ -42,22 +43,27 @@ export function AddNotionWebhookStep({
   const canContinue = Boolean(verificationToken)
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Add the webhook
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          In the same Notion OAuth app, open the{" "}
-          <strong className="font-medium text-foreground">Webhooks</strong> tab
-          and add a webhook. Paste this event URL into{" "}
-          <strong className="font-medium text-foreground">Webhook URL</strong>:
-        </p>
+    <div className="space-y-related">
+      <div className="space-y-pair">
+        <SetupStepHeading
+          title="Add the webhook"
+          description={
+            <>
+              In the same Notion OAuth app, open the{" "}
+              <strong className="font-medium text-foreground">Webhooks</strong>{" "}
+              tab and add a webhook. Paste this event URL into{" "}
+              <strong className="font-medium text-foreground">
+                Webhook URL
+              </strong>
+              :
+            </>
+          }
+        />
         <CopyableUrl url={webhookUrl} label="event URL" />
       </div>
       {verificationToken ? (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
+        <div className="space-y-pair">
+          <p className="type-body text-muted-foreground">
             Paste this{" "}
             <strong className="font-medium text-foreground">
               Verification token
@@ -75,9 +81,11 @@ export function AddNotionWebhookStep({
           <CopyableUrl url={verificationToken} label="verification token" />
         </div>
       ) : (
-        <div className="flex items-center gap-3">
-          <Spinner className="size-4.5 shrink-0 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">
+        <div className="flex items-start gap-3">
+          <span className="cap-icon text-sm text-muted-foreground">
+            <Spinner className="size-full" />
+          </span>
+          <p className="type-body text-muted-foreground">
             Waiting for Notion to send a verification token to that URL...
           </p>
         </div>

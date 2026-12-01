@@ -120,7 +120,7 @@ export function SlackConnectionCard({
         }
       >
         {capturing ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             Invite the bot with{" "}
             <code className="rounded-md bg-muted px-1 py-0.5 text-xs">
               /invite {formatSlackBotMention(status?.botHandle)}

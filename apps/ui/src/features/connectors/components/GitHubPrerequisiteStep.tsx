@@ -6,6 +6,8 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/Button"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
 
+import { SetupStepHeading } from "./SetupStepHeading"
+
 type GitHubPrerequisiteStepProps = {
   orgSlug: string
   sourceName: "Confluence" | "Linear" | "Notion" | "Slack" | "PagerDuty"
@@ -33,16 +35,16 @@ export function GitHubPrerequisiteStep({
 
   return (
     <>
-      <div className="space-y-4">
-        <div>
-          <h3 className="text-base font-medium text-foreground">
-            Connect GitHub
-          </h3>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {sourceName} content is written into a Workspace on GitHub, so a
-            GitHub connection is required before you can continue.
-          </p>
-        </div>
+      <div className="space-y-related">
+        <SetupStepHeading
+          title="Connect GitHub"
+          description={
+            <>
+              {sourceName} content is written into a Workspace on GitHub, so a
+              GitHub connection is required before you can continue.
+            </>
+          }
+        />
         <div className="flex flex-wrap items-center gap-3">
           <Button
             variant="primary"

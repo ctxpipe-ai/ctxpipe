@@ -6,6 +6,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/Button"
 
 import { fetchLinearOAuthStart } from "../../queries/linear-connector"
+import { SetupStepHeading } from "../SetupStepHeading"
 
 type LinearConnectStepProps = {
   orgSlug: string
@@ -36,16 +37,11 @@ export function LinearConnectStep({
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Connect Linear
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Authorize read-only access to the Linear workspace you want ctxpipe to
-          mirror. A new window will open for approval.
-        </p>
-      </div>
+    <div className="space-y-related">
+      <SetupStepHeading
+        title="Connect Linear"
+        description="Authorize read-only access to the Linear workspace you want ctxpipe to mirror. A new window will open for approval."
+      />
       <Button
         variant="primary"
         className="rounded-md"

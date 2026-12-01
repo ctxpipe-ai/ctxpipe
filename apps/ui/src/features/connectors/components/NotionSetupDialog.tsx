@@ -26,6 +26,7 @@ import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { AddNotionWebhookStep } from "./notion-setup/AddNotionWebhookStep"
 import { RegisterNotionOauthStep } from "./notion-setup/RegisterNotionOauthStep"
+import { SetupStepHeading } from "./SetupStepHeading"
 
 type NotionSetupDialogProps = {
   orgSlug: string
@@ -90,7 +91,7 @@ export function NotionSetupDialog({
   const body = (() => {
     if (!connectionId) {
       return (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Open Add connection, then select Connect on the Notion row.
         </p>
       )
@@ -118,15 +119,11 @@ export function NotionSetupDialog({
         )
       }
       return (
-        <div className="space-y-4">
-          <div>
-            <h3 className="text-base font-medium text-foreground">
-              Connect Notion
-            </h3>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Authorize ctxpipe to read your Notion workspace.
-            </p>
-          </div>
+        <div className="space-y-related">
+          <SetupStepHeading
+            title="Connect Notion"
+            description="Authorize ctxpipe to read your Notion workspace."
+          />
           <Button
             variant="primary"
             className="rounded-md"

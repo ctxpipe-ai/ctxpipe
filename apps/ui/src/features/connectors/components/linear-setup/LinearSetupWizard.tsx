@@ -158,8 +158,8 @@ export function LinearSetupWizard({
         {loading ? (
           <InlineLoader label="Loading the Linear connector" />
         ) : connectionId && statusQuery.isError ? (
-          <div className="space-y-3 text-sm">
-            <p className="text-destructive">
+          <div className="space-y-related">
+            <p className="type-body text-destructive">
               Could not load Linear connector status.
             </p>
             <Button
@@ -189,7 +189,7 @@ export function LinearSetupWizard({
             onDone={setPullRequests}
           />
         ) : (
-          <p className="text-sm text-destructive">
+          <p className="type-body text-destructive">
             The Linear connection identifier is missing. Close this dialog and
             reopen setup from the connector card.
           </p>

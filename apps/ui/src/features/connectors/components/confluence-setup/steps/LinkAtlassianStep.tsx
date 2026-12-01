@@ -16,6 +16,7 @@ import {
   fetchOrgAtlassianOauth,
 } from "../../../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "../../AtlassianOauthAppSavedSection"
+import { SetupStepHeading } from "../../SetupStepHeading"
 
 /**
  * The account link leaves the page. The connectors page reads
@@ -58,40 +59,33 @@ export function LinkAtlassianStep({
     atlassianLinkReturnPath(window.location.href, atlassianConnectionId)
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Link Atlassian account
-        </h3>
-        {useGlobalOauth ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Sign in with the Atlassian account that you will use to install the
-            Forge app in Confluence.
-          </p>
-        ) : meta.data?.oauthAppSaved ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            The 3LO app is configured for this connection. Change credentials if
-            needed, then connect the Atlassian account you will use for
-            Confluence/Forge.
-          </p>
-        ) : (
-          <p className="mt-2 text-sm text-amber-500/90">
-            If you haven&apos;t saved your OAuth credentials yet, go back to{" "}
-            <strong className="font-medium text-foreground">
-              Register Atlassian OAuth app
-            </strong>{" "}
-            first. Otherwise reload this step after saving.
-          </p>
-        )}
-      </div>
+    <div className="space-y-related">
+      <SetupStepHeading
+        title="Link Atlassian account"
+        description={
+          useGlobalOauth ? (
+            "Sign in with the Atlassian account that you will use to install the Forge app in Confluence."
+          ) : meta.data?.oauthAppSaved ? (
+            "The 3LO app is configured for this connection. Change credentials if needed, then connect the Atlassian account you will use for Confluence/Forge."
+          ) : (
+            <span className="text-amber-500/90">
+              If you haven&apos;t saved your OAuth credentials yet, go back to{" "}
+              <strong className="font-medium text-foreground">
+                Register Atlassian OAuth app
+              </strong>{" "}
+              first. Otherwise reload this step after saving.
+            </span>
+          )
+        }
+      />
       {meta.isPending ? <InlineLoader label="Loading Atlassian OAuth" /> : null}
       {meta.isError ? (
-        <p className="text-sm text-destructive">
+        <p className="type-body text-destructive">
           Could not load org OAuth settings.
         </p>
       ) : null}
       {meta.data && useGlobalOauth ? (
-        <div className="space-y-3">
+        <div>
           <Button
             variant="primary"
             className="rounded-md"
@@ -108,7 +102,7 @@ export function LinkAtlassianStep({
         </div>
       ) : null}
       {meta.data && !useGlobalOauth && meta.data.oauthAppSaved ? (
-        <div className="space-y-4">
+        <div className="space-y-related">
           <Disclosure defaultExpanded={false} className="w-full max-w-lg">
             <DisclosureHeader trailingPill="change">
               OAuth (3LO) app is configured

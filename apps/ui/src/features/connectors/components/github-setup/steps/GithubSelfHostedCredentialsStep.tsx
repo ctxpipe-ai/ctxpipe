@@ -3,10 +3,13 @@ import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
 import { CopyableBlock } from "@/components/ui/CopyableBlock"
+import { DescriptionList } from "@/components/ui/DescriptionList"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { Textarea } from "@/components/ui/textarea"
 import { TextField } from "@/components/ui/TextField"
 import { cn } from "@/lib/utils"
+
+import { SetupInstructions, SetupStepHeading } from "../../SetupStepHeading"
 
 type GithubSelfHostedCredentialsStepProps = {
   githubAppId: string
@@ -95,16 +98,13 @@ export function GithubSelfHostedCredentialsStep({
   }
 
   return (
-    <div className="space-y-6">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          Register your GitHub App
-        </h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Self-hosted deployments use a GitHub App you create under your own
-          user account or organization.
-        </p>
-        <ol className="mt-4 list-decimal space-y-6 pl-5 text-sm text-muted-foreground">
+    <div className="space-y-group">
+      <div className="space-y-related">
+        <SetupStepHeading
+          title="Register your GitHub App"
+          description="Self-hosted deployments use a GitHub App you create under your own user account or organization."
+        />
+        <SetupInstructions className="space-y-group">
           <li>
             On GitHub, open{" "}
             <ExternalLink href="https://github.com/settings/apps/new">
@@ -123,237 +123,204 @@ export function GithubSelfHostedCredentialsStep({
             </strong>
             .
           </li>
-          <li className="space-y-3">
-            <p>
+          <li className="space-y-related">
+            <p className="type-body">
               On the{" "}
               <strong className="font-medium text-foreground">
                 Register new GitHub App
               </strong>{" "}
               page, set each field as follows:
             </p>
-            <dl className="space-y-4 pl-2">
-              <div>
-                <dt className="font-medium text-foreground">GitHub App name</dt>
-                <dd className="mt-1">
-                  Any name that identifies this app for your team.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">Homepage URL</dt>
-                <dd className="mt-1 space-y-2">
-                  <p>Use your deployment domain.</p>
-                  {selfHostedDomain != null ? (
+            <DescriptionList
+              className="pl-2"
+              items={[
+                {
+                  label: "GitHub App name",
+                  value: "Any name that identifies this app for your team.",
+                },
+                {
+                  label: "Homepage URL",
+                  value: (
+                    <div className="space-y-pair">
+                      <p className="type-body">Use your deployment domain.</p>
+                      {selfHostedDomain != null ? (
+                        <CopyableBlock
+                          value={selfHostedDomain}
+                          copiedAriaLabel="Homepage URL copied"
+                          copyAriaLabel="Copy homepage URL"
+                        />
+                      ) : (
+                        <p className="type-body italic text-muted-foreground">
+                          The URL appears after this dialog reserves a connector
+                          id.
+                        </p>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  label: "Identifying and authorizing users → Callback URL",
+                  value: (
+                    <div className="space-y-pair">
+                      <p className="type-body">Add this Callback URL:</p>
+                      {callbackUrl != null ? (
+                        <CopyableBlock
+                          value={callbackUrl}
+                          copiedAriaLabel="Callback URL copied"
+                          copyAriaLabel="Copy callback URL"
+                        />
+                      ) : (
+                        <p className="type-body italic text-muted-foreground">
+                          The URL appears after this dialog reserves a connector
+                          id.
+                        </p>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  label: "Post installation → Setup URL",
+                  value: (
+                    <div className="space-y-pair">
+                      <p className="type-body">Set Setup URL to:</p>
+                      {setupUrl != null ? (
+                        <CopyableBlock
+                          value={setupUrl}
+                          copiedAriaLabel="Setup URL copied"
+                          copyAriaLabel="Copy setup URL"
+                        />
+                      ) : (
+                        <p className="type-body italic text-muted-foreground">
+                          The URL appears after this dialog reserves a connector
+                          id.
+                        </p>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  label: "Post installation → Redirect on update",
+                  value: (
+                    <>
+                      Tick{" "}
+                      <strong className="font-medium">
+                        Redirect on update
+                      </strong>{" "}
+                      so users are sent back to the setup page after repository
+                      selection changes.
+                    </>
+                  ),
+                },
+                {
+                  label: "Webhook → Active",
+                  value: (
+                    <>
+                      Enable <strong className="font-medium">Active</strong> so
+                      GitHub can deliver events.
+                    </>
+                  ),
+                },
+                {
+                  label: "Webhook → Webhook URL",
+                  value: (
+                    <div className="space-y-pair">
+                      {payloadUrlError != null ? (
+                        <p className="type-body text-destructive">
+                          {payloadUrlError}
+                        </p>
+                      ) : null}
+                      {payloadUrlLoading ? (
+                        <p className="type-body italic text-muted-foreground">
+                          Reserving Payload URL…
+                        </p>
+                      ) : payloadUrl != null ? (
+                        <CopyableBlock
+                          value={payloadUrl}
+                          copiedAriaLabel="Payload URL copied"
+                          copyAriaLabel="Copy payload URL"
+                        />
+                      ) : (
+                        <p className="type-body italic text-muted-foreground">
+                          The URL appears here after this dialog reserves a
+                          connector id.
+                        </p>
+                      )}
+                    </div>
+                  ),
+                },
+                {
+                  label: "Webhook → Secret",
+                  value: (
                     <CopyableBlock
-                      value={selfHostedDomain}
-                      copiedAriaLabel="Homepage URL copied"
-                      copyAriaLabel="Copy homepage URL"
+                      value={generatedWebhookSecret}
+                      variant="secret"
+                      copiedAriaLabel="Webhook secret copied"
+                      copyAriaLabel="Copy webhook secret"
+                      revealAriaLabel="Show webhook secret"
+                      hideAriaLabel="Hide webhook secret"
+                      copyErrorMessage="Could not copy — select the secret and copy manually."
                     />
-                  ) : (
-                    <p className="italic">
-                      The URL appears after this dialog reserves a connector id.
-                    </p>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Identifying and authorizing users → Callback URL
-                </dt>
-                <dd className="mt-1 space-y-2">
-                  <p>Add this Callback URL:</p>
-                  {callbackUrl != null ? (
-                    <CopyableBlock
-                      value={callbackUrl}
-                      copiedAriaLabel="Callback URL copied"
-                      copyAriaLabel="Copy callback URL"
-                    />
-                  ) : (
-                    <p className="italic">
-                      The URL appears after this dialog reserves a connector id.
-                    </p>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Post installation → Setup URL
-                </dt>
-                <dd className="mt-1 space-y-2">
-                  <p>Set Setup URL to:</p>
-                  {setupUrl != null ? (
-                    <CopyableBlock
-                      value={setupUrl}
-                      copiedAriaLabel="Setup URL copied"
-                      copyAriaLabel="Copy setup URL"
-                    />
-                  ) : (
-                    <p className="italic">
-                      The URL appears after this dialog reserves a connector id.
-                    </p>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Post installation → Redirect on update
-                </dt>
-                <dd className="mt-1">
-                  Tick{" "}
-                  <strong className="font-medium text-foreground">
-                    Redirect on update
-                  </strong>{" "}
-                  so users are sent back to the setup page after repository
-                  selection changes.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Webhook → Active
-                </dt>
-                <dd className="mt-1">
-                  Enable{" "}
-                  <strong className="font-medium text-foreground">
-                    Active
-                  </strong>{" "}
-                  so GitHub can deliver events.
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Webhook → Webhook URL
-                </dt>
-                <dd className="mt-1 space-y-2">
-                  {payloadUrlError != null ? (
-                    <p className="text-destructive">{payloadUrlError}</p>
-                  ) : null}
-                  {payloadUrlLoading ? (
-                    <p className="italic">Reserving Payload URL…</p>
-                  ) : payloadUrl != null ? (
-                    <CopyableBlock
-                      value={payloadUrl}
-                      copiedAriaLabel="Payload URL copied"
-                      copyAriaLabel="Copy payload URL"
-                    />
-                  ) : (
-                    <p className="italic">
-                      The URL appears here after this dialog reserves a
-                      connector id.
-                    </p>
-                  )}
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Webhook → Secret
-                </dt>
-                <dd className="mt-1 space-y-2">
-                  <CopyableBlock
-                    value={generatedWebhookSecret}
-                    variant="secret"
-                    copiedAriaLabel="Webhook secret copied"
-                    copyAriaLabel="Copy webhook secret"
-                    revealAriaLabel="Show webhook secret"
-                    hideAriaLabel="Hide webhook secret"
-                    copyErrorMessage="Could not copy — select the secret and copy manually."
-                  />
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">Permissions</dt>
-                <dd className="mt-1">
-                  <ul className="list-disc space-y-3 pl-5">
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Repository permissions
-                      </strong>
-                      <ul className="mt-1.5 list-disc space-y-1.5 pl-5">
-                        <li>
-                          <strong className="font-medium text-foreground">
-                            Contents
-                          </strong>
-                          : Read and write
-                        </li>
-                        <li>
-                          <strong className="font-medium text-foreground">
-                            Pull requests
-                          </strong>
-                          : Read and write
-                        </li>
-                        <li>
-                          <strong className="font-medium text-foreground">
-                            Issues
-                          </strong>
-                          : Read-only
-                        </li>
-                      </ul>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Account permissions
-                      </strong>
-                      <ul className="mt-1.5 list-disc space-y-1.5 pl-5">
-                        <li>
-                          <strong className="font-medium text-foreground">
-                            Email addresses
-                          </strong>
-                          : Read-only
-                        </li>
-                      </ul>
-                    </li>
-                  </ul>
-                </dd>
-              </div>
-              <div>
-                <dt className="font-medium text-foreground">
-                  Subscribe to Events
-                </dt>
-                <dd className="mt-1">
-                  <ul className="list-disc space-y-1.5 pl-5">
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Pull Request
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Pull request review
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Pull request review comment
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Issues
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Issue comment
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Push
-                      </strong>
-                    </li>
-                    <li>
-                      <strong className="font-medium text-foreground">
-                        Repository
-                      </strong>
-                    </li>
-                  </ul>
-                </dd>
-              </div>
-            </dl>
+                  ),
+                },
+                {
+                  label: "Permissions",
+                  value: (
+                    <ul className="list-disc space-y-related pl-5">
+                      <li className="space-y-pair">
+                        <p className="type-label">Repository permissions</p>
+                        <ul className="list-disc space-y-pair pl-5 *:type-body">
+                          <li>
+                            <strong className="font-medium">Contents</strong>:
+                            Read and write
+                          </li>
+                          <li>
+                            <strong className="font-medium">
+                              Pull requests
+                            </strong>
+                            : Read and write
+                          </li>
+                          <li>
+                            <strong className="font-medium">Issues</strong>:
+                            Read-only
+                          </li>
+                        </ul>
+                      </li>
+                      <li className="space-y-pair">
+                        <p className="type-label">Account permissions</p>
+                        <ul className="list-disc space-y-pair pl-5 *:type-body">
+                          <li>
+                            <strong className="font-medium">
+                              Email addresses
+                            </strong>
+                            : Read-only
+                          </li>
+                        </ul>
+                      </li>
+                    </ul>
+                  ),
+                },
+                {
+                  label: "Subscribe to Events",
+                  value: (
+                    <ul className="list-disc space-y-pair pl-5 *:type-label">
+                      <li>Pull Request</li>
+                      <li>Pull request review</li>
+                      <li>Pull request review comment</li>
+                      <li>Issues</li>
+                      <li>Issue comment</li>
+                      <li>Push</li>
+                      <li>Repository</li>
+                    </ul>
+                  ),
+                },
+              ]}
+            />
           </li>
-        </ol>
+        </SetupInstructions>
       </div>
 
       <form
-        className="space-y-4"
+        className="space-y-related"
         onSubmit={(e) => {
           e.preventDefault()
           onSubmit()
@@ -375,14 +342,11 @@ export function GithubSelfHostedCredentialsStep({
           isRequired
           description="Exactly the slug from the address bar: https://github.com/settings/apps/&lt;slug&gt; or https://github.com/organizations/orgName/settings/apps/&lt;slug&gt;."
         />
-        <div>
-          <label
-            htmlFor="gh-pem"
-            className="mb-1.5 block text-sm font-medium text-foreground"
-          >
+        <div className="flex flex-col gap-pair">
+          <label htmlFor="gh-pem" className="type-label text-foreground">
             Private key (PEM)
           </label>
-          <p className="mb-1.5 text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             From your app on GitHub:{" "}
             <strong className="font-medium text-foreground">
               Private keys
@@ -418,7 +382,7 @@ export function GithubSelfHostedCredentialsStep({
             />
           </div>
         </div>
-        <div className="flex justify-end gap-2 pt-2">
+        <div className="flex justify-end gap-2">
           <Button
             type="button"
             variant="secondary"

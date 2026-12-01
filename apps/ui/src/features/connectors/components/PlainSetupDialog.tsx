@@ -24,6 +24,7 @@ import {
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { PlainMark } from "./PlainMark"
+import { SetupStepHeading } from "./SetupStepHeading"
 
 type PlainSetupDialogProps = {
   orgSlug: string
@@ -74,7 +75,7 @@ export function PlainSetupDialog({
     }
     if (connectionId && (statusQuery.isError || !status)) {
       return (
-        <div className="space-y-3">
+        <div className="space-y-related">
           <InlineAlert variant="error">
             Could not load the Plain connector.
           </InlineAlert>
@@ -174,31 +175,35 @@ function ConnectStep(props: {
   })
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">Connect Plain</h3>
-        <p className="mt-2 text-sm text-muted-foreground">
-          In Plain, open{" "}
-          <strong className="font-medium text-foreground">
-            Settings → Machine Users
-          </strong>
-          , add a machine user for ctxpipe, and create an{" "}
-          <ExternalLink href="https://www.plain.com/docs/graphql/authentication">
-            API key
-          </ExternalLink>{" "}
-          with only these permissions. ctxpipe reads with the key, creates one
-          webhook target for live updates, and keeps the key encrypted.
-        </p>
-        <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1">
-          {PLAIN_REQUIRED_PERMISSIONS.map((permission) => (
-            <li key={permission}>
-              <code className="font-mono text-xs text-foreground">
-                {permission}
-              </code>
-            </li>
-          ))}
-        </ul>
-      </div>
+    <div className="space-y-related">
+      <SetupStepHeading
+        title="Connect Plain"
+        description={
+          <>
+            <p className="type-body">
+              In Plain, open{" "}
+              <strong className="font-medium text-foreground">
+                Settings → Machine Users
+              </strong>
+              , add a machine user for ctxpipe, and create an{" "}
+              <ExternalLink href="https://www.plain.com/docs/graphql/authentication">
+                API key
+              </ExternalLink>{" "}
+              with only these permissions. ctxpipe reads with the key, creates
+              one webhook target for live updates, and keeps the key encrypted.
+            </p>
+            <ul className="mt-pair flex flex-wrap gap-x-3 gap-y-1">
+              {PLAIN_REQUIRED_PERMISSIONS.map((permission) => (
+                <li key={permission} className="type-meta">
+                  <code className="font-mono text-xs text-foreground">
+                    {permission}
+                  </code>
+                </li>
+              ))}
+            </ul>
+          </>
+        }
+      />
       {props.revoked ? (
         <InlineAlert variant="warning">
           Plain does not accept the saved key. Paste a new one.

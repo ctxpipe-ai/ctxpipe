@@ -1,13 +1,14 @@
 import { useMutation, useQuery } from "@tanstack/react-query"
 import { createFileRoute, Navigate, useNavigate } from "@tanstack/react-router"
 import { parseError } from "evlog"
-import { useEffect, useMemo } from "react"
+import { type ReactNode, useEffect, useMemo } from "react"
 
 import { AppShell } from "@/components/AppShell"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { PageBodySkeleton } from "@/components/ui/Skeleton"
 import { Spinner } from "@/components/ui/spinner"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { GithubOwnAppNotice } from "@/features/connectors/components/GithubOwnAppNotice"
 import { resolveGithubSetupOrganization } from "@/features/connectors/githubConnectFlow"
 import { client, userClient } from "@/lib/api"
@@ -52,17 +53,18 @@ type ConnectGithubViewProps = {
 function MissingInstallationIdView() {
   return (
     <AppShell>
-      <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-        <section>
-          <h1 className="text-3xl font-medium tracking-tight text-foreground">
-            GitHub setup issue
-          </h1>
-          <p className="mt-3 text-sm text-red-400">
-            Missing installation_id. Please complete the GitHub App installation
-            from GitHub.
-          </p>
-        </section>
-      </main>
+      <GithubSetupMain>
+        <TitleBlock
+          size="page"
+          title="GitHub setup issue"
+          description={
+            <span className="text-red-400">
+              Missing installation_id. Please complete the GitHub App
+              installation from GitHub.
+            </span>
+          }
+        />
+      </GithubSetupMain>
     </AppShell>
   )
 }
@@ -70,17 +72,18 @@ function MissingInstallationIdView() {
 function MissingPreferredOrgView() {
   return (
     <AppShell>
-      <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-        <section>
-          <h1 className="text-3xl font-medium tracking-tight text-foreground">
-            Select organization first
-          </h1>
-          <p className="mt-3 text-sm text-red-400">
-            Missing preferred organization. Please select an organization in the
-            app (left sidebar) and try again.
-          </p>
-        </section>
-      </main>
+      <GithubSetupMain>
+        <TitleBlock
+          size="page"
+          title="Select organization first"
+          description={
+            <span className="text-red-400">
+              Missing preferred organization. Please select an organization in
+              the app (left sidebar) and try again.
+            </span>
+          }
+        />
+      </GithubSetupMain>
     </AppShell>
   )
 }
@@ -139,6 +142,15 @@ function RelayAndClose({
     window.close()
   }, [installationId, popupFlowNonce])
   return null
+}
+
+/** The page column of the GitHub setup states. */
+function GithubSetupMain(props: { children: ReactNode }) {
+  return (
+    <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
+      {props.children}
+    </main>
+  )
 }
 
 function CloseOnly() {
@@ -206,31 +218,28 @@ export function ConnectGithubView({
   if (authorizeUrl) {
     return (
       <AppShell>
-        <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-          <section>
-            <h1 className="text-3xl font-medium tracking-tight text-foreground">
-              Confirm your GitHub access
-            </h1>
-            <p className="mt-3 text-sm text-zinc-400">
-              To connect this GitHub App installation to the organization{" "}
-              <span className="font-medium text-foreground">
-                {selectedOrganizationSlug}
-              </span>
-              , authorize the ctxpipe GitHub App on GitHub. ctxpipe uses this
-              one time to check that your GitHub account can access the
-              installation.
-            </p>
-            <div className="mt-6">
-              <Button
-                variant="primary"
-                className="rounded-md"
-                href={authorizeUrl}
-              >
-                Authorize on GitHub
-              </Button>
-            </div>
-          </section>
-        </main>
+        <GithubSetupMain>
+          <TitleBlock
+            size="page"
+            title="Confirm your GitHub access"
+            description={
+              <>
+                To connect this GitHub App installation to the organization{" "}
+                <span className="font-medium text-foreground">
+                  {selectedOrganizationSlug}
+                </span>
+                , authorize the ctxpipe GitHub App on GitHub. ctxpipe uses this
+                one time to check that your GitHub account can access the
+                installation.
+              </>
+            }
+          />
+          <div className="mt-related">
+            <Button variant="primary" href={authorizeUrl}>
+              Authorize on GitHub
+            </Button>
+          </div>
+        </GithubSetupMain>
       </AppShell>
     )
   }
@@ -238,66 +247,63 @@ export function ConnectGithubView({
   if (parsedErrorWhy === "github_authorization_unavailable") {
     return (
       <AppShell>
-        <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
+        <GithubSetupMain>
           <GithubOwnAppNotice orgSlug={selectedOrganizationSlug} />
-        </main>
+        </GithubSetupMain>
       </AppShell>
     )
   }
 
   return (
     <AppShell>
-      <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-        <section>
-          <h1 className="text-3xl font-medium tracking-tight text-foreground">
-            Link GitHub installation
-          </h1>
-          {error && !authConfigPending ? (
-            <div className="mt-8">
-              <InlineAlert
-                variant="error"
-                title="Could not link the GitHub installation"
-                actions={
-                  <Button
-                    variant="outline"
-                    className="rounded-md"
-                    onPress={() =>
-                      void navigate({
-                        to: "/$orgSlug/connectors",
-                        params: { orgSlug: selectedOrganizationSlug },
-                        search: {
-                          error: undefined,
-                          error_description: undefined,
-                          pendingAccountClaim: undefined,
-                          notionConnectionId: undefined,
-                        },
-                      })
-                    }
-                  >
-                    Open Connectors
-                  </Button>
-                }
-              >
-                {error.message}
-              </InlineAlert>
-            </div>
-          ) : (
-            <>
-              <p className="mt-3 text-sm text-zinc-400">
-                Connecting your GitHub App installation to your preferred
-                organization…
-              </p>
-
-              <div className="mt-8 max-w-md">
-                <p className="flex items-center gap-2 text-sm text-zinc-300">
-                  <Spinner className="text-zinc-400" />
-                  Registering installation…
-                </p>
-              </div>
-            </>
-          )}
-        </section>
-      </main>
+      <GithubSetupMain>
+        <TitleBlock
+          size="page"
+          title="Link GitHub installation"
+          description={
+            error && !authConfigPending
+              ? undefined
+              : "Connecting your GitHub App installation to your preferred organization…"
+          }
+        />
+        {error && !authConfigPending ? (
+          <div className="mt-section">
+            <InlineAlert
+              variant="error"
+              title="Could not link the GitHub installation"
+              actions={
+                <Button
+                  variant="outline"
+                  className="rounded-md"
+                  onPress={() =>
+                    void navigate({
+                      to: "/$orgSlug/connectors",
+                      params: { orgSlug: selectedOrganizationSlug },
+                      search: {
+                        error: undefined,
+                        error_description: undefined,
+                        pendingAccountClaim: undefined,
+                        notionConnectionId: undefined,
+                      },
+                    })
+                  }
+                >
+                  Open Connectors
+                </Button>
+              }
+            >
+              {error.message}
+            </InlineAlert>
+          </div>
+        ) : (
+          <div className="mt-section flex max-w-md items-start gap-2">
+            <span className="cap-icon text-sm text-zinc-400">
+              <Spinner className="size-full" />
+            </span>
+            <p className="type-body text-zinc-300">Registering installation…</p>
+          </div>
+        )}
+      </GithubSetupMain>
     </AppShell>
   )
 }
@@ -351,19 +357,16 @@ function DirectSetupPage() {
   if (existingOrgPending || orgsPending) {
     return (
       <AppShell>
-        <main className="mx-auto box-border w-full max-w-2xl p-8 text-zinc-100">
-          <section>
-            <h1 className="text-3xl font-medium tracking-tight text-foreground">
-              Linking GitHub installation
-            </h1>
-            <p className="mt-3 text-sm text-zinc-400">
-              Checking your GitHub App installation…
-            </p>
-            <div className="mt-8">
-              <PageBodySkeleton label="Loading GitHub setup" />
-            </div>
-          </section>
-        </main>
+        <GithubSetupMain>
+          <TitleBlock
+            size="page"
+            title="Linking GitHub installation"
+            description="Checking your GitHub App installation…"
+          />
+          <div className="mt-section">
+            <PageBodySkeleton label="Loading GitHub setup" />
+          </div>
+        </GithubSetupMain>
       </AppShell>
     )
   }

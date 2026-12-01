@@ -28,6 +28,7 @@ import {
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { GitHubPrerequisiteStep } from "./GitHubPrerequisiteStep"
+import { SetupInstructions, SetupStepHeading } from "./SetupStepHeading"
 
 export const SLACK_SETUP_RESULT_KEY = "slack-setup-result"
 
@@ -199,16 +200,11 @@ export function SlackSetupDialog({
         {setupView === "loading" ? (
           <InlineLoader label="Loading the Slack connector" />
         ) : setupView === "error" ? (
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-base font-medium text-foreground">
-                Slack connector unavailable
-              </h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                ctxpipe could not load this connection. If you removed Slack
-                earlier, start a fresh authorization.
-              </p>
-            </div>
+          <div className="space-y-related">
+            <SetupStepHeading
+              title="Slack connector unavailable"
+              description="ctxpipe could not load this connection. If you removed Slack earlier, start a fresh authorization."
+            />
             <div className="flex flex-wrap gap-2">
               <Button
                 variant="secondary"
@@ -232,15 +228,11 @@ export function SlackSetupDialog({
             </div>
           </div>
         ) : setupView === "authorize" ? (
-          <div className="space-y-4">
-            <div>
-              <h3 className="text-base font-medium text-foreground">
-                Connect Slack
-              </h3>
-              <p className="mt-2 text-sm text-muted-foreground">
-                Install the ctxpipe Slack app into your workspace to continue.
-              </p>
-            </div>
+          <div className="space-y-related">
+            <SetupStepHeading
+              title="Connect Slack"
+              description="Install the ctxpipe Slack app into your workspace to continue."
+            />
             <Button
               className="rounded-md"
               onPress={() => oauthMutation.mutate()}
@@ -261,13 +253,13 @@ export function SlackSetupDialog({
           />
         ) : showMergeStep ? null : setupView === "workspaces" &&
           connectionId ? (
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-group">
             <section
               aria-label="How capture works"
-              className="rounded-md border border-border bg-card/30 p-4 text-sm trim-cap"
+              className="space-y-pair rounded-md border border-border bg-card/30 p-4"
             >
-              <h4 className="font-medium text-foreground">How capture works</h4>
-              <ol className="mt-2 list-decimal space-y-1 pl-5 text-muted-foreground">
+              <h4 className="type-label text-foreground">How capture works</h4>
+              <SetupInstructions className="space-y-pair">
                 <li>
                   Below, select the Workspaces and the channels whose threads
                   they get.
@@ -287,7 +279,7 @@ export function SlackSetupDialog({
                   . ctxpipe saves the thread to each Workspace with that
                   channel.
                 </li>
-              </ol>
+              </SetupInstructions>
             </section>
             <AddToWorkspacesStep
               orgSlug={orgSlug}
@@ -300,7 +292,7 @@ export function SlackSetupDialog({
             />
           </div>
         ) : (
-          <p className="text-sm text-destructive">
+          <p className="type-body text-destructive">
             The Slack connection identifier is missing. Close this dialog and
             reopen setup from the connector card.
           </p>
