@@ -132,7 +132,7 @@ export async function forwardToUpstream(
     /**
      * Turns on the retry of a lost generation: a streamed generation that
      * ends with `stop` and no output (no text, no reasoning, and no tool
-     * call) is asked for again, up to `NO_OUTPUT_ATTEMPTS` calls in all.
+     * call) is asked for again, up to three calls in all.
      * This gets the bytes of each lost generation. The last call streams as
      * it comes.
      */
@@ -141,7 +141,8 @@ export async function forwardToUpstream(
 ) {
   const env = c.var.env
   const signal = c.req.raw.signal
-  const attempts = options?.onLostGeneration ? NO_OUTPUT_ATTEMPTS : 1
+  // A model provider can lose a generation (CTX-1866): three calls in all.
+  const attempts = options?.onLostGeneration ? 3 : 1
   let fetched: Awaited<ReturnType<typeof fetchOpenAiCompatibleUpstream>>
   for (let attempt = 1; ; attempt++) {
     fetched = await fetchOpenAiCompatibleUpstream({
@@ -209,9 +210,6 @@ export async function forwardToUpstream(
   )
 }
 
-/** The calls of a generation that the model provider can lose (CTX-1866). */
-const NO_OUTPUT_ATTEMPTS = 3
-
 /**
  * Reads a streamed generation up to its first delta with output (text,
  * reasoning, or a tool call), and gives the response with those bytes in
@@ -258,7 +256,7 @@ async function untilFirstOutput(
   } finally {
     signal.removeEventListener("abort", cancel)
   }
-  const bytes = concatBytes(held)
+  const bytes = Buffer.concat(held)
   if (done) observer.end()
   const lost = done && !hasOutput() && observer.finishReason === "stop"
   const body = new ReadableStream<Uint8Array>({
@@ -282,16 +280,6 @@ async function untilFirstOutput(
       headers: response.headers,
     }),
   }
-}
-
-function concatBytes(parts: Uint8Array[]): Uint8Array {
-  const bytes = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
-  let at = 0
-  for (const part of parts) {
-    bytes.set(part, at)
-    at += part.length
-  }
-  return bytes
 }
 
 type CompletionObserver = {

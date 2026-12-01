@@ -1,9 +1,4 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
-import {
-  InMemorySpanExporter,
-  SimpleSpanProcessor,
-} from "@opentelemetry/sdk-trace-base"
-import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { HttpResponse, http } from "msw"
 import {
   afterAll,
@@ -16,6 +11,7 @@ import {
 } from "vitest"
 
 import { useMswServer } from "../../../test/msw.js"
+import { recordSpans } from "../../../test/spans.js"
 import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { closeDb, initDb } from "../../db/client.js"
@@ -39,10 +35,7 @@ const BEDROCK_CHAT_URL =
 const MODEL = "openai.gpt-oss-120b-1:0"
 
 const server = useMswServer()
-const exporter = new InMemorySpanExporter()
-const tracing = new NodeTracerProvider({
-  spanProcessors: [new SimpleSpanProcessor(exporter)],
-})
+const spans = recordSpans()
 
 type Seen = { body: Record<string, unknown>; headers: Headers }
 
@@ -104,7 +97,6 @@ const tools = [
 let chat: ChatCapabilityFixture | undefined
 
 beforeAll(async () => {
-  tracing.register()
   if (!process.env.DATABASE_URL)
     throw new Error("DATABASE_URL is required for this integration test")
   initDb(process.env.DATABASE_URL)
@@ -114,7 +106,6 @@ beforeAll(async () => {
 afterAll(async () => {
   await chat?.cleanup()
   await closeDb()
-  await tracing.shutdown()
 })
 
 afterEach(() => vi.unstubAllEnvs())
@@ -190,7 +181,7 @@ describe("workspace chat model proxy on Bedrock", () => {
         usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
       },
     ]
-    const sse = `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`
+    const sse = sseOf(chunks)
     const { seen } = bedrockAnswers(
       () =>
         new HttpResponse(sse, {
@@ -329,7 +320,6 @@ describe("workspace chat model proxy on Bedrock", () => {
           headers: { "content-type": "text/event-stream" },
         }),
     )
-    exporter.reset()
     beginWorkspaceChatTurn(chat.conversationId)
 
     const res = await chatTurn({
@@ -355,11 +345,11 @@ describe("workspace chat model proxy on Bedrock", () => {
         deltaKinds: { tool_calls: 1, empty: 1 },
       },
     ])
-    const spans = exporter
-      .getFinishedSpans()
+    const generations = spans
+      .finishedSpans()
       .filter((span) => span.name.startsWith("generation #"))
     expect(
-      spans.map((span) => [
+      generations.map((span) => [
         span.name,
         span.attributes["gen_ai.response.finish_reasons"],
         span.attributes["gen_ai.usage.output_tokens"],
