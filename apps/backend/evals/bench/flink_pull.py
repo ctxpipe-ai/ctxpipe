@@ -294,6 +294,15 @@ def pull_github(raw):
 
 PULL_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, REVIEW_REQUESTED_EVENT, REVIEW_REQUEST_REMOVED_EVENT, READY_FOR_REVIEW_EVENT, CONVERT_TO_DRAFT_EVENT, CLOSED_EVENT, REOPENED_EVENT, PULL_REQUEST_COMMIT, HEAD_REF_FORCE_PUSHED_EVENT"
 ISSUE_EVENTS = "LABELED_EVENT, UNLABELED_EVENT, ASSIGNED_EVENT, UNASSIGNED_EVENT, CLOSED_EVENT, REOPENED_EVENT"
+ISSUE_EVENT_FIELDS = """
+  __typename
+  ... on LabeledEvent { createdAt label { name } }
+  ... on UnlabeledEvent { createdAt label { name } }
+  ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
+  ... on UnassignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
+  ... on ClosedEvent { createdAt }
+  ... on ReopenedEvent { createdAt }
+"""
 EVENT_FIELDS = """
   __typename
   ... on LabeledEvent { createdAt label { name } }
@@ -363,7 +372,7 @@ def pull_github_extra(raw, snapshot_t):
             changed.append((repo, kind, node))
     for start in range(0, len(changed), 25):
         batch = changed[start : start + 25]
-        query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, EVENT_FIELDS)
+        query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, ISSUE_EVENT_FIELDS)
         body = json.dumps({"query": query, "variables": {"ids": [node["id"] for _, _, node in batch]}}).encode()
         result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
         if result.get("errors"):
@@ -371,7 +380,7 @@ def pull_github_extra(raw, snapshot_t):
         for (repo, kind, node), timeline in zip(batch, result["data"]["nodes"]):
             # More than 100 events after T: the next pages of the same list.
             while timeline["after"]["pageInfo"]["hasNextPage"]:
-                more = "query($id: ID!, $after: String) { node(id: $id) { ... on %s { after: timelineItems(since: \"%s\", first: 100, after: $after, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } } } }" % ("PullRequest" if kind == "pulls" else "Issue", snapshot_t, PULL_EVENTS if kind == "pulls" else ISSUE_EVENTS, EVENT_FIELDS)
+                more = "query($id: ID!, $after: String) { node(id: $id) { ... on %s { after: timelineItems(since: \"%s\", first: 100, after: $after, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } } } }" % ("PullRequest" if kind == "pulls" else "Issue", snapshot_t, PULL_EVENTS if kind == "pulls" else ISSUE_EVENTS, EVENT_FIELDS if kind == "pulls" else ISSUE_EVENT_FIELDS)
                 page = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=json.dumps({"query": more, "variables": {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]}}).encode(), pace=0.3)
                 after = page["data"]["node"]["after"]
                 timeline["after"]["nodes"].extend(after["nodes"])
