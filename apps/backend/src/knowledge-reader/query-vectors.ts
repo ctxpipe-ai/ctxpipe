@@ -1,7 +1,7 @@
 /*
  * The query vectors of the last plane searches, by org and query text. An
- * agent often calls `get_related` with the query of its search, so the
- * second call needs no embedding call: about 640 ms of each `get_related`
+ * agent often calls `follow_links` with the query of its search, so the
+ * second call needs no embedding call: about 640 ms of each `follow_links`
  * of the question set v0 (CTX-1535).
  *
  * The org is part of the key, so the time of a call never shows that

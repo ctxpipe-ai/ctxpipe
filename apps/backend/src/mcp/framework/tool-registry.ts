@@ -13,7 +13,7 @@ import { getLogger } from "../../observability/logger.js"
 import { runMcpToolCall, setMcpOrgSlugHash } from "../correlation.js"
 import { withInFlightLimit } from "./in-flight.js"
 import { McpToolError } from "./tool-errors.js"
-import { type CallOrg, requireToolOrg } from "./tool-org.js"
+import { type CallOrg, onlyToolOrgSlug, requireToolOrg } from "./tool-org.js"
 import { toolFailure, toolSuccess } from "./tool-result.js"
 
 /** Every read tool has these annotations (ADR-051 §2). */
@@ -29,15 +29,14 @@ export const orgArgument = z
   .min(1)
   .max(64)
   .describe(
-    "Org slug from the server instructions or list_workspaces. One org for each call.",
+    "Org slug from the server instructions. One org for each call. Omit it when the connection has one org.",
   )
 
 type OrgMode = "required" | "optional"
 
-type ToolInput<Shape extends z.ZodRawShape, Mode extends OrgMode> = z.infer<
-  z.ZodObject<Shape>
-> &
-  (Mode extends "required" ? { org: string } : { org?: string })
+type ToolInput<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>> & {
+  org?: string
+}
 
 type ToolContext<Mode extends OrgMode> = {
   /** The resolved org; null only when `org` is optional and omitted. */
@@ -53,7 +52,10 @@ type McpReadToolDefinition<
   title: string
   /** Under 1,000 characters, rule first. */
   description: string
-  /** `required` on every tool except `list_workspaces`. */
+  /**
+   * `required` on every tool except `list_workspaces`: a call that omits
+   * `org` reads the only org of the connection (ADR-051 section 12).
+   */
   org: Mode
   /** Arguments other than `org`; the registry adds `org` first. */
   inputShape: Shape
@@ -61,7 +63,7 @@ type McpReadToolDefinition<
   /** `_meta["anthropic/alwaysLoad"]`: the client loads the schema at once. */
   alwaysLoad?: boolean
   run(
-    input: ToolInput<Shape, Mode>,
+    input: ToolInput<Shape>,
     context: ToolContext<Mode>,
   ): Promise<z.infer<Output>>
   /**
@@ -149,7 +151,7 @@ export function defineMcpReadTool<
   Mode extends OrgMode,
 >(definition: McpReadToolDefinition<Shape, Output, Mode>): McpReadTool {
   const inputSchema = z.object({
-    org: definition.org === "required" ? orgArgument : orgArgument.optional(),
+    org: orgArgument.optional(),
     ...definition.inputShape,
   })
   const call = async (
@@ -169,9 +171,14 @@ export function defineMcpReadTool<
         : {}),
     })
     try {
-      const slug = typeof args.org === "string" ? args.org : undefined
+      const slug =
+        typeof args.org === "string"
+          ? args.org
+          : definition.org === "required"
+            ? await onlyToolOrgSlug()
+            : undefined
       const output = await withCallOrg(slug, async (org) => {
-        const input = args as ToolInput<Shape, Mode>
+        const input = args as ToolInput<Shape>
         const context = { org } as ToolContext<Mode>
         return definition.run(input, context)
       })

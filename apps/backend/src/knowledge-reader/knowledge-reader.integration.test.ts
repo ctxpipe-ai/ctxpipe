@@ -23,7 +23,7 @@ import { servingIdForKnowledgePath } from "../domain/workspaces/hydrate.js"
 import { createKnowledgeStore } from "../knowledge-store/knowledge-store.js"
 import { migrateKnowledgeStore } from "../knowledge-store/migrate.js"
 import { TOOL_ERROR_META_KEY } from "../mcp/framework/tool-result.js"
-import { getRelatedTool } from "../mcp/tools/get-related.js"
+import { followLinksTool } from "../mcp/tools/follow-links.js"
 import { searchKnowledgeTool } from "../mcp/tools/search-knowledge.js"
 import {
   beginKnowledgeRun,
@@ -666,7 +666,7 @@ const searchCall = (args: Record<string, unknown>) =>
     ...args,
   })
 const relatedCall = (args: Record<string, unknown>) =>
-  callTool(related, "get_related", {
+  callTool(related, "follow_links", {
     org: seed.orgSlug,
     workspace: "ready",
     seeds: ["knowledge/services/checkout.md"],
@@ -780,11 +780,11 @@ describe("the plane reader through the MCP tools", () => {
       isDefault: true,
     })
     search = await connectToolClient(seed, searchKnowledgeTool)
-    related = await connectToolClient(seed, getRelatedTool)
+    related = await connectToolClient(seed, followLinksTool)
   }, 240_000)
 
   beforeEach(() => {
-    // A time after the end of each cached ranking (10 minutes): get_related
+    // A time after the end of each cached ranking (10 minutes): follow_links
     // keeps a ranking for the same call.
     clock += 11 * 60_000
     vi.setSystemTime(clock)
@@ -851,7 +851,7 @@ describe("the plane reader through the MCP tools", () => {
       "ctxpipe.mcp.result.count": hits.length,
       "ctxpipe.mcp.result.top_score": Math.max(...hits.map((hit) => hit.score)),
     })
-    const walk = attributes("get_related")
+    const walk = attributes("follow_links")
     expect(walk).toMatchObject({
       "ctxpipe.mcp.query.length": "who owns it".length,
       "ctxpipe.mcp.result.count": results.length,
@@ -1018,7 +1018,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(shapeOf(ranked)).toMatchSnapshot()
   })
 
-  it("get_related keeps what answers and each step to it, explores the hubs, and gives the why path", async () => {
+  it("follow_links keeps what answers and each step to it, explores the hubs, and gives the why path", async () => {
     const result = await relatedCall({ maxDepth: 3 })
     expect(result.isError).toBeFalsy()
     const content = structured(result)
@@ -1105,7 +1105,7 @@ describe("the plane reader through the MCP tools", () => {
     ])
   })
 
-  it("get_related keeps the step of each kept answer when the answers pass the result limit", async () => {
+  it("follow_links keeps the step of each kept answer when the answers pass the result limit", async () => {
     const refs: string[] = []
     let cursor: string | undefined
     // The limit is the subject, not the time budget. The walk of three
@@ -1142,7 +1142,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(refs.filter((ref) => ref.startsWith("wide/c-"))).toEqual([])
   })
 
-  it("get_related keeps each document that Jev marks to explore as a step, also with no answer after it", async () => {
+  it("follow_links keeps each document that Jev marks to explore as a step, also with no answer after it", async () => {
     const content = structured(
       await relatedCall({
         workspace: "diamond",
@@ -1170,7 +1170,7 @@ describe("the plane reader through the MCP tools", () => {
     ])
   })
 
-  it("get_related adds the documents of other sources that are closest to the question to layer 1, with no relation", async () => {
+  it("follow_links adds the documents of other sources that are closest to the question to layer 1, with no relation", async () => {
     const call = (args: Record<string, unknown>) =>
       relatedCall({
         workspace: "bridge",
@@ -1211,8 +1211,8 @@ describe("the plane reader through the MCP tools", () => {
       Object.keys(tool(name)?.inputSchema.properties ?? {})
     expect(inputs("search_knowledge")).toContain("updatedAfter")
     expect(inputs("search_knowledge")).not.toContain("validAt")
-    expect(inputs("get_related")).not.toContain("validAt")
-    expect(inputs("get_related")).not.toContain("validBetween")
+    expect(inputs("follow_links")).not.toContain("validAt")
+    expect(inputs("follow_links")).not.toContain("validBetween")
     const outputs = (tool("search_knowledge")?.outputSchema?.properties ??
       {}) as Record<
       string,
@@ -1223,9 +1223,9 @@ describe("the plane reader through the MCP tools", () => {
       expect(hit?.[time]?.description, time).toEqual(expect.any(String))
   })
 
-  it("get_related tells agents about the claims, with no verdict, in its description and output schema", async () => {
+  it("follow_links tells agents about the claims, with no verdict, in its description and output schema", async () => {
     const { tools } = await related.listTools()
-    const tool = tools.find((item) => item.name === "get_related")
+    const tool = tools.find((item) => item.name === "follow_links")
     expect(tool?.description).toContain("A claim is evidence, not a verdict")
     expect(tool?.description).not.toMatch(/prefer a current|superseded/i)
     const properties = tool?.outputSchema?.properties as Record<
@@ -1236,7 +1236,7 @@ describe("the plane reader through the MCP tools", () => {
       }
     >
     const claims = properties.claims
-    if (!claims) throw new Error("get_related has no claims output")
+    if (!claims) throw new Error("follow_links has no claims output")
     expect(claims.description).toBe(
       "The claims between the top results whose later end is on this page.",
     )
@@ -1260,7 +1260,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(properties.positions).toBeUndefined()
   })
 
-  it("get_related shows a stored relation between two top results as a claim, with its source, times and confidence", async () => {
+  it("follow_links shows a stored relation between two top results as a claim, with its source, times and confidence", async () => {
     const content = structured(
       await relatedCall({
         workspace: "claims",
@@ -1320,7 +1320,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(secondPage.claims).toEqual(content.claims)
   })
 
-  it("get_related shows each stored relation between top results with its validFrom and validTo, and filters none by time (CTX-1710)", async () => {
+  it("follow_links shows each stored relation between top results with its validFrom and validTo, and filters none by time (CTX-1710)", async () => {
     const claims = (
       structured(
         await relatedCall({
@@ -1349,7 +1349,7 @@ describe("the plane reader through the MCP tools", () => {
     ])
   })
 
-  it("Jev reads the relation that reached each candidate of get_related before its text", async () => {
+  it("Jev reads the relation that reached each candidate of follow_links before its text", async () => {
     await relatedCall({ maxDepth: 1 })
     const partOf = (title: string) =>
       jevParts.find((part) => String(part).includes(`\n\n${title}`))
@@ -1372,7 +1372,7 @@ describe("the plane reader through the MCP tools", () => {
     ).toBe(true)
   })
 
-  it("get_related with maxDepth 1 does not explore past the first layer", async () => {
+  it("follow_links with maxDepth 1 does not explore past the first layer", async () => {
     const content = structured(await relatedCall({ maxDepth: 1 }))
     // Jev marks the ledger to explore, so it is a step (CTX-1534), also
     // when the depth stops the loop before the decision after it.
@@ -1382,7 +1382,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(jevRequests).toEqual([{ candidates: 1 }, { candidates: 3 }])
   })
 
-  it("get_related judges the seeds and layer 1 at the same time", async () => {
+  it("follow_links judges the seeds and layer 1 at the same time", async () => {
     // The seeds are the first frontier whatever Jev says, so layer 1 needs
     // no judgment of the seeds: both calls are in flight together.
     jevWaitsForTwo = true
@@ -1398,7 +1398,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(jevMostInFlight).toBe(2)
   })
 
-  it("get_related asks the disagreement facts with the judge of the last layer", async () => {
+  it("follow_links asks the disagreement facts with the judge of the last layer", async () => {
     // A call of the facts after the walk would find no layer judge call.
     factsWaitForLayer = true
     const content = structured(await relatedCall({ maxDepth: 2 }))
@@ -1437,7 +1437,7 @@ describe("the plane reader through the MCP tools", () => {
     ])
   })
 
-  it("get_related asks the disagreement facts after the walk when more documents than the top results can be top results", async () => {
+  it("follow_links asks the disagreement facts after the walk when more documents than the top results can be top results", async () => {
     const before = ORCHESTRATOR_DEFAULTS.timeBudgetMs
     ORCHESTRATOR_DEFAULTS.timeBudgetMs = 0
     try {
@@ -1460,7 +1460,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(new Set(disagreementRequests.flat()).size).toBe(4 * 45 + 10)
   }, 15_000)
 
-  it("get_related after a search of the same org and text makes no second embedding call", async () => {
+  it("follow_links after a search of the same org and text makes no second embedding call", async () => {
     const query = "who owns checkout, asked two times"
     await searchCall({ workspace: "ready", query })
     expect(planeEmbeddings).toBe(1)
@@ -1499,7 +1499,7 @@ describe("the plane reader through the MCP tools", () => {
     ])
   })
 
-  it("get_related explores from each seed, also from a seed with a low p(explore)", async () => {
+  it("follow_links explores from each seed, also from a seed with a low p(explore)", async () => {
     // Jev gives the payments team a low p(explore) ("hub" is not in its
     // text). The caller named it as a seed, so layer 1 reads its relations:
     // it owns the checkout service. The checkout service is a hub, so
@@ -1699,7 +1699,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(jevRequests).toEqual([])
   })
 
-  it("when the query embedding gets a 503, get_related returns partial with no retry", async () => {
+  it("when the query embedding gets a 503, follow_links returns partial with no retry", async () => {
     embeddingFailure = 503
     const content = structured(
       await relatedCall({ maxDepth: 3, query: "what is near checkout, 503" }),
@@ -1723,7 +1723,7 @@ describe("the plane reader through the MCP tools", () => {
     expect((content.hits as unknown[]).length).toBe(units.length)
   }, 15_000)
 
-  it("when the time budget ends in a layer, get_related returns the judged layers as partial", async () => {
+  it("when the time budget ends in a layer, follow_links returns the judged layers as partial", async () => {
     // Call 1 judges the seed, call 2 layer 1, call 3 layer 2.
     slowJevCall = 3
     const content = structured(await relatedCall({ maxDepth: 3 }))
@@ -1738,7 +1738,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(content.claims).toBeUndefined()
   }, 15_000)
 
-  it("with no time budget (0, the evals), get_related waits for a slow Jev call and returns the full ranking", async () => {
+  it("with no time budget (0, the evals), follow_links waits for a slow Jev call and returns the full ranking", async () => {
     // Call 3 judges layer 2 and answers after 5 s, more than the 3 s budget
     // of these tests.
     slowJevCall = 3
@@ -1765,7 +1765,7 @@ describe("the plane reader through the MCP tools", () => {
     }
   }, 15_000)
 
-  it("when the time budget ends in the disagreement step, get_related has the results and no claims", async () => {
+  it("when the time budget ends in the disagreement step, follow_links has the results and no claims", async () => {
     // Calls 1 to 3 are the layers, call 4 the pairs.
     slowJevCall = 4
     const content = structured(await relatedCall({ maxDepth: 3 }))
@@ -1778,7 +1778,7 @@ describe("the plane reader through the MCP tools", () => {
     expect(content.claims).toBeUndefined()
   }, 15_000)
 
-  it("when Jev fails in the disagreement step, get_related fails with judge_unavailable", async () => {
+  it("when Jev fails in the disagreement step, follow_links fails with judge_unavailable", async () => {
     jevFails = "disagreement"
     const result = await relatedCall({ maxDepth: 3 })
     expect(result.isError).toBe(true)
@@ -1859,7 +1859,7 @@ describe("the plane reader through the MCP tools", () => {
     )
   })
 
-  it("when Jev fails, get_related fails with judge_unavailable", async () => {
+  it("when Jev fails, follow_links fails with judge_unavailable", async () => {
     jevFails = "all"
     const result = await relatedCall({ maxDepth: 2 })
     expect(result.isError).toBe(true)

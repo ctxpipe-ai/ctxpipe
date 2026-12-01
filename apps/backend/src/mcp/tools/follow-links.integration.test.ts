@@ -10,10 +10,10 @@ import { servePlaneHead } from "../../test/knowledge-plane.js"
 import { seedServedWorkspace } from "../../test/knowledge-search-fixture.js"
 import { callTool, connectToolClient } from "../../test/mcp-tool-client.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
-import { getRelatedTool } from "./get-related.js"
+import { followLinksTool } from "./follow-links.js"
 
 /*
- * The arguments and the readiness checks of `get_related` through the MCP
+ * The arguments and the readiness checks of `follow_links` through the MCP
  * client, on real Postgres. Each call here ends before the knowledge plane
  * reads ClickHouse. The rankings of the plane are in
  * `knowledge-reader.integration.test.ts`.
@@ -26,14 +26,14 @@ let seed: SeededOrg
 let client: Client
 
 const related = (args: Record<string, unknown>) =>
-  callTool(client, "get_related", { org: seed.orgSlug, ...args })
+  callTool(client, "follow_links", { org: seed.orgSlug, ...args })
 
 const errorCode = (result: CallToolResult): unknown => {
   expect(result.isError).toBe(true)
   return (result._meta?.[TOOL_ERROR_META_KEY] as { code?: string })?.code
 }
 
-describe("get_related arguments and readiness through the MCP client", () => {
+describe("follow_links arguments and readiness through the MCP client", () => {
   beforeAll(async () => {
     if (!process.env.DATABASE_URL) throw new Error("DATABASE_URL is required")
     // No ClickHouse: a call that reaches the plane fails.
@@ -51,7 +51,7 @@ describe("get_related arguments and readiness through the MCP client", () => {
     await servePlaneHead({ orgId: seed.orgId, workspaceId, tip: sha("b") })
     // A published Workspace that the plane does not serve yet.
     await seedServedWorkspace({ seed, slug: "building", sha: sha("c") })
-    client = await connectToolClient(seed, getRelatedTool)
+    client = await connectToolClient(seed, followLinksTool)
   }, 60_000)
   afterAll(async () => {
     await client?.close()
@@ -70,7 +70,7 @@ describe("get_related arguments and readiness through the MCP client", () => {
     ).toBe("workspace_not_found")
     expect(
       errorCode(
-        await callTool(client, "get_related", {
+        await callTool(client, "follow_links", {
           org: "no-such-org",
           workspace: "payments",
           seeds: [checkout],

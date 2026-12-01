@@ -115,7 +115,7 @@ const answer = (
   }
 }
 
-/** A claim between two `get_related` results, as a run keeps it. */
+/** A claim between two `follow_links` results, as a run keeps it. */
 type RelatedClaim = NonNullable<
   Extract<NonNullable<ArmAnswer["related"]>, { refs: string[] }>["claims"]
 >[number]
@@ -233,7 +233,7 @@ describe("the regression checks", () => {
     ).toBeNull()
   })
 
-  it("4: gives the share of get_related slots that hold a high-degree unit with no gold label", () => {
+  it("4: gives the share of follow_links slots that hold a high-degree unit with no gold label", () => {
     const hub = "knowledge/decisions/adr-024.md"
     const questions = ["a", "b", "c"].map((id) =>
       question(id, {
@@ -461,7 +461,7 @@ describe("the regression checks", () => {
     ).toBe(1 / 2)
   })
 
-  it("9: needs each expected claim with its time window in the get_related claims", () => {
+  it("9: needs each expected claim with its time window in the follow_links claims", () => {
     const claim = {
       from: "knowledge/decisions/new.md",
       to: "knowledge/decisions/old.md",
@@ -618,7 +618,7 @@ describe("the stale label and the report", () => {
     expect(
       check({ gold: ["docs/x.md", "docs/old.md"], claims: [claim] }),
     ).toEqual([
-      "Question x: a question with expected claims needs seeds for get_related.",
+      "Question x: a question with expected claims needs seeds for follow_links.",
     ])
     expect(
       check({
@@ -659,7 +659,7 @@ describe("the stale label and the report", () => {
     )
     expect(section.match(/^\| [1-9]\. /gm)).toHaveLength(10)
     expect(section).toContain(
-      "Check 7: the run waited 31000 ms with no call before the first search and the first get_related of each arm.",
+      "Check 7: the run waited 31000 ms with no call before the first search and the first follow_links of each arm.",
     )
     expect(section).not.toContain("replay")
     const replay = renderMarkdown(

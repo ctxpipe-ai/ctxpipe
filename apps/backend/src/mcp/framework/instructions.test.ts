@@ -8,21 +8,34 @@ import {
 } from "./instructions.js"
 
 describe("buildServerInstructions", () => {
-  it("puts the rules first, inside the first 512 characters", () => {
-    expect(INSTRUCTION_RULES.length).toBeLessThanOrEqual(
-      INSTRUCTIONS_HEAD_CHARS,
-    )
+  it("says what ctxpipe holds and when to use it inside the first 512 characters, then the loop", () => {
     const text = buildServerInstructions([
       { slug: "acme", workspaces: ["payments", "platform"] },
     ])
     const head = text.slice(0, INSTRUCTIONS_HEAD_CHARS)
     expect(head).toContain(
-      "ctxpipe serves the default branch; do not use it for your current repository",
+      "ctxpipe holds this organization's context: its issues, pull requests, chat threads, docs and decisions",
     )
-    expect(head).toContain("Call these tools in parallel where possible")
-    expect(head).toContain("excludeRepositories")
-    expect(head).toContain("Name one org in each call")
-    expect(head).toContain("https://docs.ctxpipe.ai/llms.txt")
+    expect(head).toContain("Use it also when the task does not name ctxpipe.")
+    expect(text.startsWith(INSTRUCTION_RULES)).toBe(true)
+    for (const step of [
+      "1. search_knowledge with a short question or the key terms.",
+      "2. A hit is a preview. Open each hit that you rely on with read_file",
+      "3. Each hit and each opened item lists its linked items. Open them, or call follow_links for more.",
+      "excludeRepositories",
+      "https://docs.ctxpipe.ai/llms.txt",
+    ])
+      expect(INSTRUCTION_RULES).toContain(step)
+    // Plain words: no word that makes a model call a tool too often.
+    expect(INSTRUCTION_RULES).not.toMatch(/ALWAYS|MUST|CRITICAL|if in doubt/i)
+    // One org needs no org argument; more than one does.
+    expect(text).not.toContain("Name the org in each call")
+    expect(
+      buildServerInstructions([
+        { slug: "acme", workspaces: ["payments"] },
+        { slug: "beta", workspaces: ["core"] },
+      ]),
+    ).toContain("Name the org in each call")
   })
 
   it("lists each org with its Workspace slugs", () => {

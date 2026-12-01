@@ -267,7 +267,7 @@
       "files": [
         "apps/backend/src/domain/workspaces/write-ops-native.contract.test.ts",
         "apps/backend/src/mcp/tools/code-tools.integration.test.ts",
-        "apps/backend/src/mcp/tools/get-related.integration.test.ts",
+        "apps/backend/src/mcp/tools/follow-links.integration.test.ts",
         "apps/backend/src/mcp/tools/list-workspaces.integration.test.ts",
         "apps/backend/src/mcp/tools/search-knowledge.integration.test.ts",
         "apps/backend/src/routes/v1/connector-sync-now.http.integration.test.ts",
@@ -294,9 +294,7 @@
       }
     },
     {
-      "files": [
-        "apps/ui/src/components/ui/FieldButton.tsx"
-      ],
+      "files": ["apps/ui/src/components/ui/FieldButton.tsx"],
       "rules": {
         "prefer-const": "off"
       }

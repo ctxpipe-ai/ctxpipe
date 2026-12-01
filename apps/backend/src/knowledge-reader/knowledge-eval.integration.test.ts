@@ -511,10 +511,10 @@ describe("the knowledge eval harness", () => {
           },
         },
       },
-      // Jev: 1 call for a search; 4 or 5 for get_related (the layers, and
+      // Jev: 1 call for a search; 4 or 5 for follow_links (the layers, and
       // one call for the disagreement facts). The stored answers of the old
       // stack count 1 embedding each. The plane keeps the vector of the
-      // search, and get_related asks the same text: 1 for each question.
+      // search, and follow_links asks the same text: 1 for each question.
       calls: [
         {
           arm: "legacy",
@@ -566,7 +566,7 @@ describe("the knowledge eval harness", () => {
       '| holdout | no-answer | 1 | correct "no answer" | 0.000 | 1.000 | +1.000 |',
     )
     // The regression checks (CTX-1518) read the first page of each search,
-    // the get_related results and the latency of the first calls. The
+    // the follow_links results and the latency of the first calls. The
     // example has no GitHub hit and no stale label.
     expect(markdown).toContain("## Regression checks")
     expect(live.checks.plane).toEqual({
@@ -590,7 +590,7 @@ describe("the knowledge eval harness", () => {
     const kept = await readRun(join(folder, "live"))
     expect(kept.answers).toHaveLength(24)
     // The run waited the quiet time before the first search and the first
-    // get_related of the plane, and only before them.
+    // follow_links of the plane, and only before them.
     const quiet = kept.answers.flatMap((answer) =>
       [answer.search, answer.related].flatMap((call) =>
         call?.quietMs === undefined ? [] : [call.quietMs],
@@ -600,7 +600,7 @@ describe("the knowledge eval harness", () => {
     for (const ms of quiet) expect(ms).toBeGreaterThanOrEqual(200)
     // The raw Jev answers and the vectors are in the run folder.
     const jev = kept.calls.filter((call) => call.kind === "jev")
-    // No time filters the walk (CTX-1710), so get_related judges the
+    // No time filters the walk (CTX-1710), so follow_links judges the
     // documents of ended relations too.
     expect(jev).toHaveLength(31)
     expect(JSON.parse(jev[0]?.response ?? "{}")).toHaveProperty("answers")
@@ -962,7 +962,7 @@ describe("the knowledge eval harness", () => {
     // Thus each plane search says "no answer", and the retrieval metrics
     // score it as an empty result (CTX-1562): each answerable question gets
     // worse, with recall@5 0. No answer has a claim, so the disagreements
-    // shown get worse too. A gold document of get_related stays a step,
+    // shown get worse too. A gold document of follow_links stays a step,
     // because Jev gave it a p(explore) of 0.9 (CTX-1534), so traversal
     // recall stays. A no-answer stays correct.
     const answerable = rescored.questions.filter(

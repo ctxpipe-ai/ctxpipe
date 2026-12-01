@@ -128,7 +128,7 @@ describe("the dataset", () => {
       `Question ${question.id}: a no-answer question has no gold document.`,
     ])
     expect(check({ category: "disagreement" })).toEqual([
-      `Question ${question.id}: a disagreement question needs seeds for get_related.`,
+      `Question ${question.id}: a disagreement question needs seeds for follow_links.`,
       `Question ${question.id}: a disagreement question needs at least two positions.`,
     ])
     // Positions that do not disagree.
@@ -1144,7 +1144,7 @@ describe("the product time budget", () => {
     ])
     const markdown = renderMarkdown(report)
     expect(markdown).toContain("## Answers over the product time budget")
-    expect(markdown).toContain(`- ${first.id} (plane): get_related 4250 ms`)
+    expect(markdown).toContain(`- ${first.id} (plane): follow_links 4250 ms`)
     expect(markdown).not.toContain(`- ${second.id} (plane)`)
     // A kept run with the budget of the product: the report says that the
     // comparison also holds the change of the budget.

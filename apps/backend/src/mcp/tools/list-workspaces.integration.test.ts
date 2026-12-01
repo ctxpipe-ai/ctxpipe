@@ -126,11 +126,12 @@ describe("list_workspaces through MCP", () => {
     )
     await cleanupSeededOrg(seed)
   })
-  it("lists 100 Workspaces within 20 tokens each and loads the schema eagerly", async () => {
+  it("lists 100 Workspaces within 20 tokens each; its schema loads on demand (ADR-051 section 12)", async () => {
     const client = await connect()
     try {
       const tools = await client.listTools()
-      expect(tools.tools[0]?._meta).toEqual({ "anthropic/alwaysLoad": true })
+      // The server instructions list the orgs and Workspaces already.
+      expect(tools.tools[0]?._meta).toBeUndefined()
       const result = await call(client, "list_workspaces", {})
       expect(result.isError).not.toBe(true)
       expect(result.structuredContent).toMatchObject({

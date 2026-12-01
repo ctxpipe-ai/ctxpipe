@@ -11,7 +11,7 @@ import type { LinkedItem } from "./linked-items.js"
 
 /*
  * The requests and results of the knowledge plane reads, and the heads that
- * the plane serves. The tools (`search_knowledge`, `get_related`, the chat
+ * the plane serves. The tools (`search_knowledge`, `follow_links`, the chat
  * search and graph tools) and the graph route read knowledge with
  * `planeKnowledgeReader` over these heads.
  */
@@ -71,7 +71,7 @@ export type SearchResult = {
   partialReason?: "judge_unavailable" | "total_timeout"
 }
 
-/** One `get_related` call on one Workspace. */
+/** One `follow_links` call on one Workspace. */
 export type RelatedRequest = {
   org: CallOrg
   workspace: { id: string; slug: string }

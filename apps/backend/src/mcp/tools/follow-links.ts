@@ -31,8 +31,8 @@ import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
 
 const name = z.string().min(1).max(64)
 
-/** The arguments of `get_related`, with their bounds (ADR-051 §6). */
-export const getRelatedInputShape = {
+/** The arguments of `follow_links`, with their bounds (ADR-051 §6). */
+export const followLinksInputShape = {
   workspace: workspaceArgument
     .optional()
     .describe(
@@ -219,13 +219,13 @@ function cacheRanking(key: string, ranking: Ranking): void {
 }
 
 /** Register this tool at the seven-tool cutover (ADR-051). */
-export const getRelatedTool = defineMcpReadTool({
-  name: "get_related",
-  title: "Get related knowledge",
+export const followLinksTool = defineMcpReadTool({
+  name: "follow_links",
+  title: "Follow links",
   description:
-    "Use it after search_knowledge to find owners, dependencies, decisions, incidents and changes. Finds knowledge related to seed refs AND relevant to your query: a walk of the relations of the seeds, ranked by how well each result answers the question. The ranking does not use age. Set intent (why, ownership, change, dependencies, structure, provenance) or give the question as query: the model judges each unit of the walk against it. The walk follows all edges, except FROM_SOURCE; the provenance intent walks it, to find the sources a unit came from. Each result can explain why: the path of predicates from a seed. Claims show what connects the top results: each stored relation between two of them (by edge), with its predicate, source, validFrom, validTo and confidence, and each reading of the model (by reading: REPLACES, CONTRADICTS or PARTLY_CONTRADICTS), with its confidence. A claim is evidence, not a verdict; a SUPERSEDES edge is a claim too. Compare the times, the claims and the source types of the results, and decide yourself which source holds. Filter by predicates, kinds, direction and depth. For plain neighbors, set maxDepth 1 and no query. Send independent calls in parallel.",
+    "From an issue, a pull request, a thread or a doc, find what it links to and what links to it: the pull request that fixed an issue, the discussion behind a decision, earlier attempts, owners, dependent services. Use it when the linked items of a result do not hold the full story. Pass the refs in seeds. Add query, or set intent, to rank the items by your question. claims show what connects the top results. A claim is evidence, not a verdict: compare the times and the sources, and decide yourself which source holds.",
   org: "required",
-  inputShape: getRelatedInputShape,
+  inputShape: followLinksInputShape,
   outputSchema: z.object({
     workspace: z.string(),
     served: servedSchema,
@@ -265,7 +265,7 @@ export const getRelatedTool = defineMcpReadTool({
     const binding = {
       orgId: org.id,
       workspaceId: workspace.id,
-      scope: JSON.stringify(["get_related", parameters]),
+      scope: JSON.stringify(["follow_links", parameters]),
       sha: viewKey,
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0

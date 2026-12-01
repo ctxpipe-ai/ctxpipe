@@ -23,7 +23,7 @@ import { withTestRequestLogger } from "../../test/hono-test-logger.js"
 import { gitRepository, servePlaneHead } from "../../test/knowledge-plane.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
-import { getRelatedTool } from "./get-related.js"
+import { followLinksTool } from "./follow-links.js"
 import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
 
@@ -64,7 +64,7 @@ function createApp() {
   })
   registerMcpRoutes(app, {
     registerTools: (mcp: McpServer) =>
-      registerMcpReadTools(mcp, [readFileTool, listFilesTool, getRelatedTool]),
+      registerMcpReadTools(mcp, [readFileTool, listFilesTool, followLinksTool]),
   })
   return app
 }
@@ -175,7 +175,7 @@ describe("a missing workspace argument (Postgres + MCP SDK Client)", () => {
     for (const [name, args] of [
       ["read_file", { ref: "knowledge/runbooks/deploy.md" }],
       ["list_files", {}],
-      ["get_related", { seeds: ["knowledge/runbooks/deploy.md"] }],
+      ["follow_links", { seeds: ["knowledge/runbooks/deploy.md"] }],
     ] as const) {
       const result = await call(name, args)
       expect(errorCode(result)).toBe("invalid_argument")
