@@ -1,4 +1,4 @@
-import { type FileHandle, lstat, readdir } from "node:fs/promises"
+import { type FileHandle, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
 import { z } from "zod"
@@ -24,12 +24,12 @@ export async function checkStagedShards(
     const path = join(stagingDir, name)
     if (
       !name.endsWith(".zoekt") ||
-      !isZoektShardBasenameForName(name, repo.zoektName) ||
-      !(await lstat(path)).isFile()
+      !isZoektShardBasenameForName(name, repo.zoektName)
     )
       throw new Error(
         `zoekt-index left ${name}, which is not a shard of this repository`,
       )
+    // A symlink or another kind of file fails in openJobOutputFile.
     for (const shardRepo of await readShardRepositories(path))
       if (
         goField(shardRepo, "ID") !== repo.zoektRepoId ||
@@ -96,16 +96,19 @@ const jsonObject = z.record(z.string(), z.unknown())
 
 /**
  * The value of `field` in a JSON object, as Zoekt (Go `encoding/json`) reads
- * it. Go matches a key to a field without regard to letter case, and the
- * last match wins, so `{"ID": 1, "id": 2}` gives 2 in Go. A key that only
- * differs in letter case from `field` is refused: the broker and Zoekt must
- * read the same value.
+ * it. Go matches a key to a field without regard to letter case, with
+ * Unicode case folding, and the last match wins, so `{"ID": 1, "id": 2}`
+ * gives 2 in Go. The broker and Zoekt must read the same value, so a key
+ * that only differs in letter case from `field` is refused, and so is each
+ * key with a character that is not ASCII (Zoekt writes only ASCII field
+ * names).
  */
 function goField(object: Record<string, unknown>, field: string): unknown {
-  // Go folds the Kelvin sign to k and the long s to s.
-  const fold = (key: string) => key.toLowerCase().replaceAll("\u017f", "s")
   for (const key of Object.keys(object))
-    if (key !== field && fold(key) === fold(field))
+    if (
+      /[^\x20-\x7e]/.test(key) ||
+      (key !== field && key.toLowerCase() === field.toLowerCase())
+    )
       throw new Error(`broken Zoekt shard: the key ${key} beside ${field}`)
   return object[field]
 }

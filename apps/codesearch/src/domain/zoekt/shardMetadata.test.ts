@@ -118,6 +118,11 @@ describe("checkStagedShards", () => {
         `[{${ownRepo},"nAME":"${victim.zoektName}"}]`,
       ],
       [
+        "dotless i",
+        `{"IndexFormatVersion":17}`,
+        `[{${ownRepo},"\u0131D":${victim.zoektRepoId}}]`,
+      ],
+      [
         "long s",
         `{"IndexFormatVersion":17,"IndexFormatVer\u017fion":16}`,
         `[{${ownRepo}}]`,
