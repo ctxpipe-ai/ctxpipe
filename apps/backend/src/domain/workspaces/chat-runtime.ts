@@ -5,6 +5,7 @@ import {
 } from "./chat-sandbox-policy.js"
 import { CONVERSATION_SANDBOX_GIT_EXCLUDE_LINES } from "./conversation-files.js"
 import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
+import { WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES } from "./workspace-chat-opencode-contract.js"
 
 /** Locked product chat path: TanStack `chat()` + `withSandbox` + `opencodeText`. */
 export const WORKSPACE_CHAT_RUNTIME = {
@@ -133,6 +134,12 @@ mkdir -p "$OPENCODE_HOME"
 if [ -n "\${CTXPIPE_OPENCODE_JSON:-}" ]; then
   printf '%s\\n' "$CTXPIPE_OPENCODE_JSON" > "$OPENCODE_HOME/opencode.json"
 fi
+# OpenCode does not npm-install its plugin package at start (CTX-1903).
+CONFIG_FOLDER="\${XDG_CONFIG_HOME:-$OPENCODE_HOME/.config}/opencode"
+mkdir -p "$CONFIG_FOLDER/node_modules" &&
+${Object.entries(WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES)
+  .map(([name, text]) => `printf '%s\\n' '${text}' > "$CONFIG_FOLDER/${name}"`)
+  .join(" &&\n")}
 true`,
 ] as const
 

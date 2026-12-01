@@ -4,7 +4,10 @@ import * as iam from "aws-cdk-lib/aws-iam"
 import * as secretsmanager from "aws-cdk-lib/aws-secretsmanager"
 import { Construct } from "constructs"
 
-import { buildModelContainerConfig } from "../model-provider"
+import {
+  buildModelContainerConfig,
+  checkKnowledgePlaneSettings,
+} from "../model-provider"
 import type {
   TaskDefinitionsConstructProps,
   TaskDefinitionsResources,
@@ -59,6 +62,7 @@ export class TaskDefinitionsConstruct extends Construct {
           apiKeyBinding: { secret: decisionModelSecret, field: "API_KEY" },
         },
     )
+    checkKnowledgePlaneSettings(modelContainerConfig)
 
     const otelEndpoint = props.otel?.endpoint.trim().replace(/\/+$/, "") ?? ""
     if (props.otel && !otelEndpoint) {
@@ -176,6 +180,10 @@ export class TaskDefinitionsConstruct extends Construct {
         SANDBOX_CHAT_IMAGE: chatSandboxImage,
         EMAIL_TRANSPORT: "ses",
         EMAIL_FROM_ADDRESS: props.email.fromAddress,
+        // Only the backend makes the install links of the GitHub App.
+        ...(props.githubAppSlug?.trim() && {
+          GITHUB_APP_SLUG: props.githubAppSlug.trim(),
+        }),
         ...modelContainerConfig.environment,
         ...otelExportEnvironment(
           otelEndpoint,

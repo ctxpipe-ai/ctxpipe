@@ -566,57 +566,20 @@ describe("ctxpipe aws init, bring your own (ADR-076 decision 7)", () => {
     expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
   })
 
-  it("--allowed-cidrs cloudflare writes the published Cloudflare IPv4 ranges, with the other CIDRs", async () => {
-    server.use(
-      http.get("https://api.cloudflare.com/client/v4/ips", () =>
-        HttpResponse.json({
-          result: {
-            ipv4_cidrs: ["173.245.48.0/20", "103.21.244.0/22"],
-            ipv6_cidrs: ["2400:cb00::/32"],
-          },
-          success: true,
-        }),
-      ),
-    )
-    const out = await initApp(
+  it("--allowed-cidrs writes each IPv4 CIDR once", async () => {
+    await initApp(
       {
         ...byo,
         certificateArn: CERT_ARN,
-        allowedCidrs: "cloudflare, 198.51.100.0/24",
+        allowedCidrs: "203.0.113.0/24, 198.51.100.0/24,203.0.113.0/24",
       },
       () => {},
       work,
     )
-    // The ranges are not a lock of the origin: the result says so.
-    expect(out.checks.find((c) => c.id === "network.cidrs")).toMatchObject({
-      status: "warn",
-      detail: expect.stringContaining("do not prove"),
-    })
-    // The load balancer has IPv4 addresses only.
     expect(appConfig().allowedCidrs).toEqual([
-      "173.245.48.0/20",
-      "103.21.244.0/22",
+      "203.0.113.0/24",
       "198.51.100.0/24",
     ])
-  })
-
-  it("writes nothing when the Cloudflare ranges cannot be read", async () => {
-    server.use(
-      http.get(
-        "https://api.cloudflare.com/client/v4/ips",
-        () => new HttpResponse(null, { status: 503 }),
-      ),
-    )
-    const out = await initApp(
-      { ...byo, certificateArn: CERT_ARN, allowedCidrs: "cloudflare" },
-      () => {},
-      work,
-    )
-    expect(out.checks.at(-1)).toMatchObject({
-      id: "network.cidrs",
-      status: "fail",
-    })
-    expect(existsSync(join(work, "ctxpipe-aws"))).toBe(false)
   })
 
   it.each([

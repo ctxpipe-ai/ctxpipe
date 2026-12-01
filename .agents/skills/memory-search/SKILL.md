@@ -31,3 +31,4 @@ Narrow when possible:
 - Spawn AgentMemory / hosted embedding search
 - Load the entire `.ai/memory/` tree into context
 - Search `events/` for "source of truth" facts
+

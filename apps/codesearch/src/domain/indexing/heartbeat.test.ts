@@ -27,7 +27,7 @@ describe("SCIP indexer heartbeat", () => {
       .mockImplementation(() => undefined)
 
     const checkoutPath = join(tmpDir, "checkout")
-    const shardPath = join(tmpDir, "go.scip")
+    const shardPath = join(tmpDir, "debian.scip")
     await mkdir(checkoutPath)
 
     let resolveExit!: (code: number) => void
@@ -63,7 +63,9 @@ describe("SCIP indexer heartbeat", () => {
 
     // Start the indexer (does not await — subprocess never exits until resolveExit).
     const indexerPromise = runScipIndexer({
-      indexerId: "go",
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
       checkoutPath,
       shardPath,
     })
@@ -85,7 +87,7 @@ describe("SCIP indexer heartbeat", () => {
     expect(heartbeatCalls.length).toBeGreaterThanOrEqual(1)
     expect(heartbeatCalls[0]?.[0]).toMatchObject({
       step: "codesearch.index.phase.heartbeat",
-      indexerId: "go",
+      indexerId: "debian",
       pid: 1234,
     })
 
@@ -96,7 +98,7 @@ describe("SCIP indexer heartbeat", () => {
 
   it("clears the heartbeat interval once the subprocess exits", async () => {
     const checkoutPath = join(tmpDir, "checkout2")
-    const shardPath = join(tmpDir, "go2.scip")
+    const shardPath = join(tmpDir, "debian2.scip")
     await mkdir(checkoutPath)
 
     const realClearInterval = globalThis.clearInterval.bind(globalThis)
@@ -129,7 +131,13 @@ describe("SCIP indexer heartbeat", () => {
       }),
     })
 
-    await runScipIndexer({ indexerId: "go", checkoutPath, shardPath })
+    await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
 
     // clearInterval must have been called for the heartbeat timer.
     expect(registeredIds).toHaveLength(1)

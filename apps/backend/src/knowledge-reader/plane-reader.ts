@@ -236,9 +236,11 @@ async function search(
   // while the embedding call is on its way (CTX-1576). The neighbors of the
   // best hits take the last places of the hits (CTX-1605). When the time
   // budget ends during the read of the neighbors only, the hits stay
-  // without them.
+  // without them. When it ends before the search ends, the search stops its
+  // ClickHouse queries (CTX-1909).
   let found: SearchHits
   const neighborsEnd = new AbortController()
+  const searchEnd = new AbortController()
   try {
     found = await beforeDeadline(
       deadline,
@@ -256,10 +258,12 @@ async function search(
             places: ORCHESTRATOR_DEFAULTS.searchNeighbors,
             signal: neighborsEnd.signal,
           },
+          signal: searchEnd.signal,
         }),
       () => neighborsEnd.abort(),
     )
   } catch (error) {
+    searchEnd.abort()
     if (!isBudgetSpent(error, deadline)) throw error
     return { hits: [], partialReason: "total_timeout" }
   }
@@ -271,6 +275,7 @@ async function search(
   }))
   // A Jev failure or the end of the time budget keeps the search order.
   let unjudged: SearchResult["partialReason"]
+  const claimsEnd = new AbortController()
   const [judged, relations] = await Promise.all([
     judge(inputs, query, "search", deadline).catch((error: unknown) => {
       // A Jev timeout is the end of the budget: Jev gets the rest of it.
@@ -280,14 +285,17 @@ async function search(
       return null
     }),
     // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none.
+    // time left, the hits have none, and the read stops its ClickHouse
+    // queries (CTX-1909).
     beforeDeadline(deadline, () =>
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
         "out",
+        claimsEnd.signal,
       ),
     ).catch((error: unknown) => {
+      claimsEnd.abort()
       if (!isBudgetSpent(error, deadline)) throw error
       return []
     }),

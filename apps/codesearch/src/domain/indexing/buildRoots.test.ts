@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest"
 
 import {
   findDartPackages,
+  findDotnetRoots,
   findJavaRoots,
   writeDartPackageConfigs,
 } from "./buildRoots.js"
@@ -115,6 +116,51 @@ describe("findJavaRoots", () => {
     const root = checkout({ "src/Main.kt": "fun main() {}\n" })
 
     expect(await findJavaRoots(root)).toEqual([])
+  })
+})
+
+const sln = (...projects: string[]) =>
+  `Microsoft Visual Studio Solution File, Format Version 12.00\n${projects
+    .map(
+      (path, i) =>
+        `Project("{FAE04EC0-301F-11D3-BF4B-00C04F79EFBC}") = "P${i}", "${path}", "{00000000-0000-0000-0000-00000000000${i}}"\nEndProject\n`,
+    )
+    .join("")}Global\nEndGlobal\n`
+
+describe("findDotnetRoots", () => {
+  // scip-dotnet leaves out the files outside its folder, so a project that
+  // a solution lists from a sibling folder (`..\shared`) is a root too.
+  it("gives each solution, and each project that no solution at or above it lists", async () => {
+    const root = checkout({
+      "README.md": "C# only in subfolders",
+      "src/App.sln": sln("App\\App.csproj", "..\\shared\\Shared.csproj"),
+      "src/App/App.csproj": "<Project/>",
+      "shared/Shared.csproj": "<Project/>",
+      "tools/Tools.slnx":
+        '<Solution>\n  <Project Path="Gen/Gen.vbproj" />\n  <!-- <Project Path="Old/Old.csproj" /> -->\n</Solution>\n',
+      "tools/Gen/Gen.vbproj": "<Project/>",
+      "tools/Old/Old.csproj": "<Project/>",
+      "tests/fixtures/Broken/Broken.csproj": "<Project/>",
+      "tests/fixtures/Other/Other.vbproj": "<Project/>",
+      "lib/Lib.fsproj": "<Project/>",
+      "bin/Debug/Copy.csproj": "<Project/>",
+      "node_modules/pkg/x.csproj": "<Project/>",
+    })
+
+    expect(await findDotnetRoots(root)).toEqual([
+      "shared/Shared.csproj",
+      "src/App.sln",
+      "tests/fixtures/Broken/Broken.csproj",
+      "tests/fixtures/Other/Other.vbproj",
+      "tools/Old/Old.csproj",
+      "tools/Tools.slnx",
+    ])
+  })
+
+  it("gives no root when the checkout has no solution or project", async () => {
+    const root = checkout({ "scripts/build.cs": "class A {}" })
+
+    expect(await findDotnetRoots(root)).toEqual([])
   })
 })
 

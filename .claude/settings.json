@@ -1,4 +1,5 @@
 {
+  "autoMemoryEnabled": false,
   "hooks": {
     "SessionStart": [
       {
@@ -16,7 +17,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "bash .agents/hooks/memory-capture.sh memory capture observe --host claude --event UserPromptSubmit"
+            "command": "bash \"$CLAUDE_PROJECT_DIR\"/.agents/hooks/memory-capture.sh memory capture observe --host claude --event UserPromptSubmit"
           }
         ]
       }

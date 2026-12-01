@@ -190,7 +190,12 @@ export interface SandboxHostResources {
 
 export interface KnowledgeStoreResources {
   readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** EC2 status checks of the host, by group; no actions. */
+  /** The volume of the ClickHouse data. A new, empty volume needs migrate again. */
+  readonly dataVolumeId: string
+  /**
+   * EC2 status checks of the host, by group, and a mutation that is pending
+   * for an hour or more; no actions.
+   */
   readonly alarms: cloudwatch.Alarm[]
   /** The backend, the worker and the migrate task join it to reach ClickHouse. */
   readonly clientSecurityGroup: ec2.SecurityGroup
@@ -266,6 +271,8 @@ export interface TaskDefinitionsConstructProps {
   readonly defaultImageTag: string
   readonly sizeProfile: CtxPipeSizeProfile
   readonly otel?: CtxPipeOtelProps
+  /** `GITHUB_APP_SLUG` of the backend: the operator's GitHub App. */
+  readonly githubAppSlug?: string
   /** Absent when the host is turned off. */
   readonly sandboxHost?: SandboxHostResources
   readonly knowledgeStore: KnowledgeStoreResources

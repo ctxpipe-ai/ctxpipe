@@ -4,13 +4,24 @@
 Harbor copies only the task folder into the container. The grader of a task
 (`grader` in gold.json) is one of:
 
-- `file-set-f1`, `repo-set-f1`, `rule-set-f1`: the F1 of the files, the
-  repositories or the guideline pages that the answer names, against the gold
-  set. The answer names them in its list section (`## Files`,
-  `## Repositories`, `## Rules`); with no such section, the whole answer counts.
+- `file-set-f1`, `rule-set-f1`: the F1 of the files or the guideline pages
+  that the answer names, against the gold set. The answer names them in its
+  list section (`## Files`, `## Rules`); with no such section, the whole
+  answer counts.
+  For `rule-set-f1`, a page in `related` (a page that a gold page links to)
+  is neither a hit nor a miss.
 - `abstention`: 1 when the first line of the answer is `NO ANSWER`, else 0.
-- `citations-and-claims` (T3): half the citation score, half the claims rubric.
+- `citations-and-claims` (T3, T5): half the citation score, half the claims rubric.
+  The citation score is the recall of the gold records, times a cap on the
+  citations: up to twice the gold plus two cost nothing (an answer that
+  cites a few related records loses no point), and each citation above that
+  lowers the score (an answer that cites each hit of a search scores low).
 - `claims` (T4): the claims rubric.
+
+The citation forms of a twin other than Zulip are in gold.json
+(`citationForms`): a pattern of a cited record and the template of its key
+(`$1` is the first group, URL-decoded). With no forms, the Zulip forms below
+apply.
 
 The claims rubric needs the judge panel, which has no place in the container
 (the verifier has no network). For those graders this verifier writes the
@@ -28,7 +39,10 @@ import re
 import sys
 from pathlib import Path
 
-SECTIONS = {"file-set-f1": "files", "repo-set-f1": "repositories", "rule-set-f1": "rules"}
+SECTIONS = {"file-set-f1": "files", "rule-set-f1": "rules"}
+# Files that a tool generates: no fix edits them by hand. The gold of a file
+# task has none of them (mine_zulip.py), so the grader ignores them in an answer.
+GENERATED = re.compile(r"(^|/)locale/|\.po$|\.lock$|-lock\.(json|yaml)$|^uv\.lock$")
 EXTENSIONS = "py|pyi|ts|tsx|js|jsx|cjs|mjs|dart|kt|swift|java|md|mdx|css|scss|html|hbs|json|yaml|yml|toml|sh|txt|cfg|ini|conf|pp|erb|j2|xml|svg|sql|lock"
 
 
@@ -82,17 +96,6 @@ def file_items(text: str, repos: list[str], listed: bool) -> set[tuple[str | Non
     return items
 
 
-def repo_items(text: str, repos: list[str], listed: bool) -> set[str]:
-    """The repositories that `text` names. In a list section, each line is one
-    repository, also a name that is not of the org (it counts against the
-    precision); in prose, each name of the org."""
-    if listed:
-        lines = (m.group(1) for m in re.finditer(r"^[\s>*+\-\d.)]*`?([^\s`]+)", text, re.M))
-        return {line.strip(".,;:`*").removeprefix("zulip/") for line in lines}
-    names = "|".join(sorted(map(re.escape, repos), key=len, reverse=True))
-    return {m.group(1) for m in re.finditer(rf"(?<![\w-])(?:zulip/)?({names})(?![\w-])", text)}
-
-
 def rule_items(text: str) -> set[str]:
     """The guideline pages that `text` names, as `docs/<page>.md`."""
     items = set()
@@ -103,8 +106,19 @@ def rule_items(text: str) -> set[str]:
     return items
 
 
-def citation_items(text: str) -> set[str]:
-    """The issues, pull requests and chat topics that `text` cites, as keys."""
+def citation_items(text: str, forms: list | None = None) -> set[str]:
+    """The records that `text` cites, as keys: by `forms` (pattern, key
+    template), or else the issues, pull requests and chat topics of Zulip.
+    A group of a form is URL-decoded (`+` is a space): a wiki title can be
+    in a URL."""
+    if forms is not None:
+        from urllib.parse import unquote_plus
+
+        return {
+            re.sub(r"\$(\d)", lambda group: unquote_plus(match.group(int(group.group(1))) or ""), template)
+            for pattern, template in forms
+            for match in re.finditer(pattern, text)
+        }
     keys = set()
     for repo, number in re.findall(r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)", text):
         keys.add(f"gh:{repo}#{number}")
@@ -152,7 +166,7 @@ def grade(gold: dict, text: str) -> dict:
         scope = text if listed is None else listed
         gold_items = gold["items"]
         if grader == "file-set-f1":
-            named = file_items(scope, gold["repos"], listed is not None)
+            named = {(repo, path) for repo, path in file_items(scope, gold["repos"], listed is not None) if not GENERATED.search(path)}
             # A path with no known repository can still start with the
             # repository name (`zulip/web/src/x.ts`, or `zulip/web:src/x.ts`),
             # or name a folder as its repository (`starlight_help:src/x.mdx`).
@@ -165,25 +179,24 @@ def grade(gold: dict, text: str) -> dict:
                 )
             }
             predicted = {f"{repo}:{path}" if repo else path for repo, path in named}
-        elif grader == "repo-set-f1":
-            predicted = repo_items(scope, gold["repos"], listed is not None)
-            matched = predicted & set(gold_items)
         else:
-            predicted = rule_items(scope)
+            # A reviewer who points to a page also points to the steps that
+            # it links: naming such a page is not wrong.
+            predicted = rule_items(scope) - set(gold.get("related", []))
             matched = predicted & set(gold_items)
         return {
             "reward": round(f1(len(predicted), len(matched), len(gold_items)), 4),
             "predicted": sorted(predicted),
             "matched": sorted(matched),
         }
-    # The citation part of T3: the recall of the gold records, with a cap on
-    # the citations that do not count against it (two more than the gold).
-    cited = citation_items(text)
+    # The citation part of T3 and T5: the recall of the gold records, with a
+    # cap on the citations that do not count against it (twice the gold, plus two).
+    cited = citation_items(text, gold.get("citationForms"))
     found = [c for c in gold.get("citations", []) if cited & set(c["aliases"])]
     hits = {alias for c in found for alias in c["aliases"]} & cited
     extra = len(cited - hits)
     recall = len(found) / len(gold["citations"]) if gold.get("citations") else 0.0
-    citation = recall * min(1.0, (len(gold.get("citations", [])) + 2) / max(1, len(found) + extra))
+    citation = recall * min(1.0, (2 * len(gold.get("citations", [])) + 2) / max(1, len(found) + extra))
     result = {"citation": round(citation, 4), "cited": sorted(cited), "needsPanel": True}
     # The reward before the panel: the part that code can score.
     result["reward"] = round(citation / 2, 4) if grader == "citations-and-claims" else 0.0

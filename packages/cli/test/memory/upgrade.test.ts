@@ -166,9 +166,13 @@ describe("memory init upgrades the layout of an older CLI", () => {
       expect(upgraded).toEqual(tree(fresh.root))
 
       commitAll(old.cwd, "upgrade the memory kit")
+      // A user-scope install changes no repository file, so the host memory
+      // setting of the repository stays not set (CTX-1851).
       expect(
         doctorChecks(old.cwd, old.home).filter(
-          (check) => check.status !== "ok",
+          (check) =>
+            check.status !== "ok" &&
+            !(layout.scope === "user" && check.name === "host-memory"),
         ),
       ).toEqual([])
     },

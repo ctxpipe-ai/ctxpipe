@@ -713,9 +713,6 @@ importers:
 
   examples/aws-cdk-self-host:
     dependencies:
-      '@aws-sdk/client-acm':
-        specifier: ^3.1176.0
-        version: 3.1176.0
       '@aws-sdk/client-cloudformation':
         specifier: ^3.700.0
         version: 3.1169.0
@@ -914,6 +911,9 @@ importers:
       commander:
         specifier: ^15.1.0
         version: 15.1.0
+      smol-toml:
+        specifier: ^1.9.1
+        version: 1.9.1
     devDependencies:
       '@types/node':
         specifier: ^26.0.0

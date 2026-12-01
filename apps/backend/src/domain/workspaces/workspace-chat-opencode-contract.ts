@@ -17,6 +17,7 @@ import type {
   ModelProviderKind,
   ModelTier,
 } from "../../retrieval/services/providers/providerTypes.js"
+import { WORKSPACE_CHAT_OPENCODE_CLI } from "./workspace-chat-opencode-cli.js"
 
 const DEFAULT_OPENROUTER_BASE = "https://openrouter.ai/api/v1"
 
@@ -76,6 +77,34 @@ function workspaceChatOpenCodeModel(modelBase: string): string {
 export const WORKSPACE_CHAT_OPENCODE_START_ENV = {
   OPENCODE_EXPERIMENTAL_DISABLE_FILEWATCHER: "1",
   OPENCODE_DISABLE_FFF: "1",
+} as const
+
+const OPENCODE_PLUGIN_DEPENDENCY = {
+  "@opencode-ai/plugin": WORKSPACE_CHAT_OPENCODE_CLI.replace(
+    "opencode-ai@",
+    "",
+  ),
+}
+
+/**
+ * The files that each chat OpenCode gets in its config folder
+ * (`$XDG_CONFIG_HOME/opencode`), next to an empty `node_modules` folder.
+ * At start, OpenCode installs `@opencode-ai/plugin` (its own version) with
+ * npm into that folder when the folder has no `node_modules`. The install
+ * runs in the OpenCode process. With network access and the empty npm cache
+ * of a new home, OpenCode then does not answer for 25 s or more, also not to
+ * a permission answer (CTX-1886, CTX-1903). OpenCode does not install when
+ * `node_modules` is there and each dependency of `package.json` is also in
+ * `package-lock.json`. The package is necessary only for local plugins, and
+ * the chat has none. Thus the chat needs no copy of the package and no
+ * network for it.
+ */
+export const WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES = {
+  "package.json": JSON.stringify({ dependencies: OPENCODE_PLUGIN_DEPENDENCY }),
+  "package-lock.json": JSON.stringify({
+    lockfileVersion: 3,
+    packages: { "": { dependencies: OPENCODE_PLUGIN_DEPENDENCY } },
+  }),
 } as const
 
 /**

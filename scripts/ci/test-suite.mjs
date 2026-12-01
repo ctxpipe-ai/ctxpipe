@@ -172,7 +172,6 @@ try {
       const built = spawnSync(process.execPath, step.args, {
         cwd: step.cwd,
         stdio: "inherit",
-        timeout: step.timeout,
       })
       if (built.error || built.status !== 0)
         throw new Error(`Required ${name} setup failed`)
