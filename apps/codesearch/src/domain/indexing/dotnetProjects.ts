@@ -79,7 +79,7 @@ export function splitEmptyTargetFrameworks(
     (name) => /\.(csproj|vbproj|fsproj|props|targets)$/.test(name),
     (text) =>
       text.replace(
-        /<TargetFrameworks(\s[^>]*)?>(\s*)\$\(([A-Za-z_][\w.]*)\)\s*;([^<]*)<\/TargetFrameworks>/g,
+        /<TargetFrameworks(\s(?:[^>"']|"[^"]*"|'[^']*')*)?>(\s*)\$\(([A-Za-z_][\w.]*)\)\s*;([^<]*)<\/TargetFrameworks>/g,
         (_, attributes: string | undefined, __, property, rest) => {
           const conditionAttribute =
             /\s*Condition\s*=\s*(?:"([^"]*)"|'([^']*)')/

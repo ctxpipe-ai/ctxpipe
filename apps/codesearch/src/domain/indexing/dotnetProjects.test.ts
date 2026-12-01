@@ -162,6 +162,19 @@ describe("splitEmptyTargetFrameworks", () => {
     await restore()
   })
 
+  it("splits a TargetFrameworks whose condition holds a >", async () => {
+    const root = checkout()
+    const project =
+      "<Project>\n  <PropertyGroup>\n    <TargetFrameworks Condition=\"'$(MSBuildVersion)' >= '17.0'\">$(A);net9.0</TargetFrameworks>\n  </PropertyGroup>\n</Project>\n"
+    writeFileSync(join(root, "App.csproj"), project)
+
+    const restore = await splitEmptyTargetFrameworks(root)
+    expect(readFileSync(join(root, "App.csproj"), "utf8")).toContain(
+      `<TargetFrameworks Condition="('$(MSBuildVersion)' >= '17.0') and '$(A)' == ''">net9.0</TargetFrameworks>`,
+    )
+    await restore()
+  })
+
   // `and` binds before `or` in MSBuild, so the old condition keeps its
   // parentheses. A condition in single quotes can hold double quotes.
   it("keeps an or condition whole, and splits a condition in single quotes", async () => {
