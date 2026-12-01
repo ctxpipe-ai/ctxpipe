@@ -137,13 +137,17 @@ function stripLegacyMemoryMcp(
   return next
 }
 
-/** A file that held only the memory MCP is removed; another file keeps the rest. */
+/**
+ * A file that held only the memory MCP is removed; another file keeps the
+ * rest. Not the config file of init, which init writes before this runs.
+ */
 function stripMcpJsonOperation(
   path: string,
   context: OperationContext,
 ): Operation {
   const existing = readJsonObject(path)
   if (
+    path !== resolve(context.cwd, ".ctxpipe", "config.json") &&
     Object.keys(existing).length > 0 &&
     Object.keys(stripLegacyMemoryMcp(existing)).length === 0
   ) {

@@ -239,6 +239,36 @@ describe("memory doctor finds no older setup in a current one", () => {
   })
 })
 
+describe("the upgrade keeps the current config", () => {
+  it("keeps the values of init in a config that held only the 0.2.0 memory key", () => {
+    const old = freshRoots("config")
+    mkdirSync(join(old.cwd, ".ctxpipe"))
+    writeFileSync(
+      join(old.cwd, ".ctxpipe", "config.json"),
+      JSON.stringify({ memory: { mode: "agentmemory" } }),
+    )
+    const script = join(old.cwd, "capture.sh")
+    writeFileSync(script, "#!/usr/bin/env bash\n")
+    commitAll(old.cwd, "0.2.0 config")
+
+    ctxpipe(old.cwd, old.home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude",
+      "--capture-script",
+      "capture.sh",
+      "--non-interactive",
+    ])
+
+    expect(
+      JSON.parse(
+        readFileSync(join(old.cwd, ".ctxpipe", "config.json"), "utf8"),
+      ),
+    ).toEqual({ memoryCaptureScript: "capture.sh" })
+  })
+})
+
 describe("the upgrade of a layout with links", () => {
   it("leaves the shared skills when the host folder is a link to .agents", () => {
     const old = setUp("linked", layoutOf("0.5.1-repo"))
