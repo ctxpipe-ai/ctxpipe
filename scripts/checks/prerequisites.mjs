@@ -14,6 +14,7 @@ import { createRequire } from "node:module"
 import { homedir, hostname } from "node:os"
 import { delimiter, dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
+import { parseEnv } from "node:util"
 
 import { prepareSmoke } from "./evals.mjs"
 import { cargoPackages } from "./projects.mjs"
@@ -110,11 +111,10 @@ const pgQuery = async (sql) => {
 export function databaseUrl(env = process.env, cwd = root) {
   if (env.DATABASE_URL) return env.DATABASE_URL
   try {
-    const local = readFileSync(join(cwd, "apps/backend/.env.local"), "utf8")
-    const value = local
-      .match(/^\s*DATABASE_URL\s*=\s*(.+?)\s*$/m)?.[1]
-      ?.replace(/^(["'])(.*)\1$/, "$2")
-    if (value) return value
+    const { DATABASE_URL } = parseEnv(
+      readFileSync(join(cwd, "apps/backend/.env.local"), "utf8"),
+    )
+    if (DATABASE_URL) return DATABASE_URL
   } catch {
     // No .env.local: a new worktree.
   }
@@ -136,32 +136,50 @@ export function databaseUrl(env = process.env, cwd = root) {
   }
   const url = new URL("postgresql://localhost")
   url.username = "ctxpipe_app"
-  url.password = env.POSTGRES_PASSWORD || "ctxpipe"
+  // The password of the shared app role on the host (scripts/db-migrate.sh).
+  url.password = "ctxpipe"
   url.hostname = env.PGHOST || "localhost"
   url.port = env.PGPORT || env.CTXPIPE_POSTGRES_HOST_PORT || "5433"
   url.pathname = `/${name}`
   return url.toString()
 }
 
-// Makes the database of DATABASE_URL when it is missing, and applies the
-// migrations (`ensure` of apps/backend/src/db/test-database.ts). Only for a
-// local app-role URL: test-database.ts refuses any other URL.
-const ensureDatabase = () =>
+// Whether DATABASE_URL is the app role on a local Postgres: the rule of
+// apps/backend/src/db/owner-migrate-url.ts, the only URLs that
+// test-database.ts makes and migrates.
+const localAppRole = () => {
+  const url = new URL(process.env.DATABASE_URL)
+  return (
+    url.username === "ctxpipe_app" &&
+    ["localhost", "127.0.0.1", "postgres"].includes(url.hostname)
+  )
+}
+
+// Makes the database of DATABASE_URL when it is missing, makes the app role
+// when it is missing, and applies the pending migrations (`ensure` of
+// apps/backend/src/db/test-database.ts). Once for each run: the migrate takes
+// some seconds also when nothing is pending.
+let ensured = false
+const ensureDatabase = () => {
+  if (ensured) return
   step(
     process.execPath,
     [backend.resolve("tsx/cli"), "src/db/test-database.ts", "ensure"],
     "Migrate it by hand: pnpm db:migrate.",
     join(root, "apps/backend"),
   )
+  ensured = true
+}
 
-// Runs `query`. When the database is missing (3D000), makes and migrates it
-// first. When no Postgres answers, the error names the command that starts
-// the shared Postgres of the host.
+// Runs `query`. For a local app-role URL, a missing database (3D000) or a
+// failed login (28P01, 28000: on a new Postgres the app role is missing)
+// makes the database and the role first. When no Postgres answers, the error
+// names the command that starts the shared Postgres of the host.
 const pgQueryOrEnsure = async (sql) => {
   try {
     return await pgQuery(sql)
   } catch (error) {
-    if (error.code === "3D000") {
+    if (["3D000", "28P01", "28000"].includes(error.code) && localAppRole()) {
       ensureDatabase()
       return pgQuery(sql)
     }
@@ -219,7 +237,8 @@ export function ensureZoekt({
       } catch (error) {
         if (error.code !== "EEXIST") throw error
         // A lock of a build that ended without its release: its process
-        // does not run, or it is older than a build can take.
+        // does not run, or it has no readable pid after 60 s. A lock that
+        // goes away meanwhile is released: try again.
         let stale = false
         try {
           const pid = Number(readFileSync(join(lock, "pid"), "utf8"))
@@ -229,7 +248,12 @@ export function ensureZoekt({
             stale = signal.code === "ESRCH"
           }
         } catch {
-          stale = Date.now() - statSync(lock).mtimeMs > 60_000
+          try {
+            stale = Date.now() - statSync(lock).mtimeMs > 60_000
+          } catch (gone) {
+            if (gone.code !== "ENOENT") throw gone
+            continue
+          }
         }
         if (stale) rmSync(lock, { recursive: true, force: true })
         else Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, wait)
@@ -420,17 +444,13 @@ export const prerequisites = {
   migrations: {
     needs: ["postgres"],
     prepare: async () => {
-      const migrated = async () => {
-        const [row] = await pgQuery(
-          "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
-        )
-        return Boolean(row?.workspaces && row.workflows)
-      }
-      if (await migrated()) return
-      // A local database with no migrations: apply them. test-database.ts
-      // refuses a URL that is not the local app role.
-      ensureDatabase()
-      if (!(await migrated()))
+      // A local database: apply the pending migrations. The app role cannot
+      // read the migration journal, so the query below cannot see them.
+      if (localAppRole()) ensureDatabase()
+      const [row] = await pgQuery(
+        "SELECT to_regclass('public.workspaces') AS workspaces, to_regclass('openworkflow.workflow_runs') AS workflows",
+      )
+      if (!row?.workspaces || !row.workflows)
         throw new Error(
           "The database at DATABASE_URL has no migrations. Run pnpm db:migrate.",
         )

@@ -104,12 +104,21 @@ export async function resetTestDatabase(appUrl: string): Promise<void> {
 /**
  * Makes the database of `appUrl` when it is missing, from the default
  * template, and applies the migrations of this checkout as the owner. It
- * keeps the data of a database that is there. The migration gives the app
- * role the password of `appUrl`, so it also works on a new Postgres that has
- * no app role yet.
+ * keeps the data of a database that is there. When the app role does not
+ * exist (a new Postgres), the migration makes it with the password of
+ * `appUrl`. It never changes the password of a role that exists: other
+ * checkouts on the host share that role.
  */
 export async function ensureTestDatabase(appUrl: string): Promise<void> {
+  let appRolePassword: string | undefined
   await onServer(appUrl, async (client, name) => {
+    const role = await client.query(
+      "SELECT 1 FROM pg_roles WHERE rolname = $1",
+      [decodeURIComponent(new URL(appUrl).username)],
+    )
+    if (!role.rows.length)
+      appRolePassword =
+        decodeURIComponent(new URL(appUrl).password) || undefined
     const { rows } = await client.query(
       "SELECT 1 FROM pg_database WHERE datname = $1",
       [name],
@@ -124,7 +133,7 @@ export async function ensureTestDatabase(appUrl: string): Promise<void> {
   })
   await runMigrations({
     connectionString: ownerUrlForMigrate(appUrl),
-    appRolePassword: decodeURIComponent(new URL(appUrl).password) || undefined,
+    appRolePassword,
   })
 }
 
