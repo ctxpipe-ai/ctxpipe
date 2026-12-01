@@ -10,6 +10,7 @@ On 2026-12-01, the CTO decided two more points:
 
 - **No stopgap.** All SCIP languages stay on, and nothing is turned off. The sandbox is the fix. Thus the exposure that this ADR describes stays until the sandbox is live.
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
+- **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and SCIP jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
 
 ## Context
 
@@ -112,10 +113,14 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 
 ## Decision
 
-### 1. The unit of isolation is the repository scope of one job
+### 1. The boundary is the Workspace; the wrapper enforces it for each repository
 
-- Each process that reads a checkout sees exactly one **repository scope**: the checkout of its job, the indexer cache of its repository, and the **job folder** of that job. It sees no `shared.git` (also not its own), no other checkout, no other repository, no other organization and no shared cache.
-- A repository scope is inside each Workspace that links the repository. Thus it meets the CTO's rule, and it is stricter. The index phases know only `repoId` and `checkoutKey`, and no indexer needs a second repository.
+- **The boundary** is the Workspace, inside its organization. The CTO's words (2026-12-01): "The workspace is the intended scope boundary." A process that reads checkouts sees only the checkouts of its own Workspace, and never the data of another organization.
+- **The enforcement** is a stricter subset: the **repository scope** of one job. A sandboxed process sees the checkout of its job, the indexer cache of its repository, and the **job folder** of that job. It sees no `shared.git` (also not its own), no other checkout, no other repository, no other organization and no shared cache.
+- **Why the scope is inside the boundary:**
+  - Each checkout is in the folder of its organization (`<REPO_CACHE_DIR>/<orgId>/<repoId>/`), and each repository row belongs to one organization. The broker starts a job only for a repository row of the job's organization.
+  - A request with a Workspace token (a structural search) starts a job only for a repository that the Workspace links (the check of the read routes today).
+  - An index phase serves one repository row for each Workspace of its organization that links it. No indexer needs a second repository.
 
 ### 2. The mechanism: one exec wrapper, `checkout-sandbox`
 
@@ -147,7 +152,7 @@ Offline, rust-analyzer and scip-go still index the own symbols of a project whos
 ### 4. Which processes run in the sandbox, and the broker rules
 
 - In the sandbox: each SCIP indexer, each `zoekt-index` run, and each `ast-grep` request. One function starts them (`runInCheckoutSandbox`). A test fails when code in `apps/codesearch/src` starts one of them through another path.
-- Outside the sandbox: the Bun server and git. They are the trusted broker. This is the one exception to the CTO's rule, and it needs the CTO's acceptance (open question 5). The Bun server serves all organizations, and it holds the database access of all of them, so a sandbox around it per Workspace gives no boundary. The broker never runs repository code and never interprets a config of a repository. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
+- Outside the sandbox: the Bun server and git. They are the trusted broker. This is the one exception to the CTO's rule. The CTO accepted it with the safeguards below on 2026-12-01. The Bun server serves all organizations, and it holds the database access of all of them, so a sandbox around it per Workspace gives no boundary. The broker never runs repository code and never interprets a config of a repository. Because a job can write its own checkout, the broker treats each file in a checkout and in a job folder as hostile:
   - **Git:** each git command gets explicit `GIT_DIR` and `GIT_WORK_TREE` in its env, never as options in argv (decision 7). It never finds the repository through the `.git` file of a checkout. It gets an env allow-list in place of the full service env. Its config comes from the env (`GIT_CONFIG_COUNT`), which wins over the config of the repository: `core.hooksPath` is an empty folder and `core.fsmonitor` is `false`.
   - **Reads:** each read of a checkout, a cache or a job folder uses the contained-path helpers of `paths.ts` (real path inside the scope, `O_NOFOLLOW` and `O_NONBLOCK`, then `fstat` of the opened descriptor, which must be a regular file or a folder). This includes the language scan, the TypeScript run setup and the shard reads. An output shard must be a regular file, not a symlink.
   - **Writes:** the TypeScript run setup writes into the checkout only through the same helpers.
@@ -183,14 +188,14 @@ The filter of each job refuses these calls:
 
 - The argv of each process is readable by each other process (probed), and only a PID namespace hides it. No unprivileged PID namespace is possible on Fargate.
 - Thus the broker keeps tenant data out of the argv of each child: it gives a path through the cwd, and a URL, a search pattern or a rule through a file in the job folder, stdin or the env (the env is closed, decision 3).
-- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a SCIP job do not run at the same time in a container.
+- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a SCIP job do not run at the same time in a container. The CTO accepted this rule on 2026-12-01.
 
 ### 8. Fail closed
 
 - The minimum is **Landlock ABI 2** (Linux 5.19 or later, with `landlock` in the active LSM list). Hosted and Fargate have ABI 2 (probed). ABI 1 refuses each rename across folders, which can break build tools, so it is not accepted.
 - The wrapper asks for each right of ABI 2 as a hard requirement. It adds the rights and scopes of a higher ABI when the kernel has them. It never runs a job with fewer rules than ABI 2 gives.
 - The wrapper exits with code 125 and a message on stderr when a step of decision 2 fails. codesearch treats exit 125 as a failed phase with the issue "sandbox unavailable". It never repeats the job without the wrapper.
-- At start, codesearch runs the self-test of the wrapper: the traps of the platform probes (a symlink, `..`, `/tmp`, an inet socket, a signal to the server, the env of the server). When the self-test fails, codesearch does not start. The operator sees the cause in the log of the codesearch container (`docker compose logs codesearch`, or the stopped-task reason and the log of the ECS service): "checkout sandbox unavailable: Landlock ABI <n> on kernel <version>; codesearch needs Landlock ABI 2 (Linux 5.19 or later with landlock in the LSM list)" or the step that failed.
+- At start, codesearch runs the self-test of the wrapper: the traps of the platform probes (a symlink, `..`, `/tmp`, an inet socket, a signal to the server, the env of the server). When the self-test fails, codesearch does not start (the CTO chose this on 2026-12-01; there is no reduced mode). The operator sees the cause in the log of the codesearch container (`docker compose logs codesearch`, or the stopped-task reason and the log of the ECS service): "checkout sandbox unavailable: Landlock ABI <n> on kernel <version>; codesearch needs Landlock ABI 2 (Linux 5.19 or later with landlock in the LSM list)" or the step that failed.
 - No env variable and no config turns the sandbox off.
 
 ### 9. The acceptance tests
@@ -215,6 +220,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - **Broker:** the broker traps of the evidence document: a job writes links and git metadata that point to another scope, a symlink that the ownership walk must not follow, a FIFO where the broker reads, and a Zoekt shard with the repository id of another organization. The argv of the wrapper and of each child holds no org or repository id. A test fails when the broker reads, checks out or changes the owner of a file of another scope, or blocks.
 - **Two tasks:** two codesearch tasks on one data volume (a rolling deploy): while the first task has a pool uid in use (also during its ownership walks) or runs the recovery, the second task must not take a pool uid, start an ownership walk or run the recovery.
 - **Clean start:** a trap repository that, before the sandbox, wrote a hook and an fsmonitor command into a `shared.git`, a hard link to a file of another scope into its checkout, and a shard with symbols of another scope. After the first start with the sandbox, none of them is left, no hook runs, and the walk refuses the hard link.
+- **Boundary:** a job of a repository that Workspace A links cannot read a repository that only Workspace B of the same organization links, and it cannot read a repository of another organization. A structural search with a token of Workspace A for a repository that only Workspace B links is refused.
 - **Fail closed:** a test seccomp profile that refuses `landlock_create_ruleset` must give exit 125, a failed phase and no index. A start with a failed self-test must stop.
 - **Runtimes:** the self-test runs on each start: hosted, the AWS CDK release test (Fargate with EFS) and the Compose smoke.
 - A new indexer, a new indexer version or a new argv cannot merge without these tests.
@@ -255,13 +261,9 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - **A container or task for each job.** On hosted EC2, a container per job starts in about 250 ms (probed), but codesearch needs the Docker socket or a new launcher service. On Fargate, a task per job pulls the full image, and the checkout must move to a volume with an access point for each repository. It would also give a PID namespace, which hides the argv of other processes (decision 7). It stays possible as a later second layer on hosted. It does not apply to the Fargate self-host.
 - **A uid for each repository with file modes only.** It does not block config paths that the modes miss, and it does not block the network. The job uid of decision 2 is for signals and process data; Landlock decides the files.
 - **The symlink check for each indexer.** It misses the config paths that climb out, and it does nothing against repository code (probed).
-- **A sandbox that shows the full Workspace.** No index phase knows the Workspace, and no indexer needs a second repository. A per-repository scope is stricter and simpler.
+- **A sandbox that shows all repositories of the Workspace.** The Workspace is the boundary, but no indexer needs a second repository, and no index phase knows the Workspace. A scope for each repository enforces the boundary more strictly and more simply.
 - **A Landlock TCP rule on ABI 4 or later as a second network block.** The seccomp allow-list already refuses each inet socket on each ABI. A second rule adds no case that a trap can see.
 
 ## Open questions for the CTO
 
-1. The unit: the repository scope of one job (decision 1) in place of the Workspace. It is inside each Workspace and stricter.
-2. No network (decision 5) makes Java and .NET indexes partial or empty. Accept, or ask for a fetch phase ADR first?
-3. Decision 7: git network commands and SCIP jobs do not overlap, so that no job sees the URL of another organization's clone. Accept the slower concurrent pipelines, or accept that a job can see the URL of a concurrent clone?
-4. A Compose self-host on a kernel without Landlock ABI 2: codesearch does not start (decision 8). Accept, or allow a start with the SCIP, Zoekt and structural search phases off?
-5. The broker exception (decision 4): the Bun server and git stay outside the sandbox, with explicit `GIT_DIR`, descriptor-checked reads, no tenant data in argv and no repository code. Accept, or ask for the broker's checkout reads in a sandboxed helper process for each scope (a process start for each file read of the read routes)?
+1. No network (decision 5): the measurement of the index loss without network is in progress. This question becomes a decision with its numbers.
