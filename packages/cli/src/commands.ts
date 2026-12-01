@@ -18,6 +18,7 @@ import {
   applyOperation,
   applyOperations,
   operationChanges,
+  withoutUnreadableJsonWrite,
 } from "./fs-operations.js"
 import { diagnoseMcpEndpoint, formatMcpDoctorResult } from "./mcp/doctor.js"
 import {
@@ -390,7 +391,9 @@ export async function confirmAndApply({
 }: ConfirmAndApplyOpts): Promise<void> {
   // List and apply only what changes, so a re-run or a new repository shows no
   // cleanup of files that have nothing to clean.
-  const operations = planned.filter(operationChanges)
+  const operations = planned
+    .map(withoutUnreadableJsonWrite)
+    .filter(operationChanges)
   if (operations.length === 0) {
     writeResult(json, { status: "noop", operations: [] })
     return

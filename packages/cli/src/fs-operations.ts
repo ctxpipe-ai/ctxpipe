@@ -16,8 +16,9 @@ import {
 import { dirname } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
-import { parseJsonObject } from "./mcp/json.js"
+import { isObject, parseJsonObject } from "./mcp/json.js"
 import type { Operation } from "./mcp/mcp-operations.js"
+import { relativePath } from "./mcp/paths.js"
 
 export type ApplyOperationResult =
   | {
@@ -33,6 +34,34 @@ type ApplyResult = {
 
 export function readJsonObject(path: string): JsonObject {
   return parseJsonObject(existsSync(path) ? readFileSync(path, "utf8") : null)
+}
+
+/**
+ * Whether the file exists and does not hold a JSON object, for example
+ * because of a comment or a typo. A file with only white space is empty.
+ */
+export function isUnreadableJson(path: string): boolean {
+  if (!existsSync(path)) return false
+  try {
+    const text = readFileSync(path, "utf8")
+    return text.trim() !== "" && !isObject(JSON.parse(text))
+  } catch {
+    return true
+  }
+}
+
+/**
+ * A JSON write reads a file that does not parse as {} and would write over
+ * the text of the user. For such a file, change nothing and name the step.
+ */
+export function withoutUnreadableJsonWrite(op: Operation): Operation {
+  if (op.type !== "write-json" || !isUnreadableJson(op.path)) return op
+  const file = relativePath(op.path, process.cwd())
+  return {
+    type: "manual",
+    description: `change nothing in ${file}: it is not valid JSON`,
+    detail: `${file} is not valid JSON, so init did not change it. Fix the file, and run init again.`,
+  }
 }
 
 export function applyOperations(operations: Operation[]): ApplyResult {
