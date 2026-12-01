@@ -1,6 +1,6 @@
 import { existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve, sep } from "node:path"
+import { join, resolve } from "node:path"
 
 import { log, note } from "@clack/prompts"
 
@@ -172,48 +172,31 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
 }
 
 /**
- * An install of an older CLI: `memory init` for the hosts that have the
- * memory kit in a scope would change a file. Each scope is planned with its
- * own hosts, so a current install never gets advice to add a host. Not the
- * config file, which keeps only the keys of init.
+ * An install of an older CLI: for each scope with a host that has the memory
+ * kit, the dry-run plan of `memory init` would change a file that exists. A
+ * missing file is for the other checks; a repository with no `.ai/memory` is
+ * for the memory-root check. Not the config file, which keeps only the keys
+ * of init.
  */
 function setupCheck(cwd: string, runner: string): DoctorCheck[] {
+  if (!existsSync(resolve(cwd, ".ai", "memory"))) return []
   const context = createOperationContext({ cwd, commandExists })
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
-  const agentsOf = (scope: "repo" | "user") =>
-    CLIENTS.filter(
+  const commands = (["repo", "user"] as const).flatMap((scope) => {
+    const agents = CLIENTS.filter(
       (host) =>
         kit[scope].includes(host) ||
         legacy.some((entry) => entry.scope === scope && entry.host === host),
     )
-  const agents = { repo: agentsOf("repo"), user: agentsOf("user") }
-  // Each changed path counts for one scope only, so a current scope never
-  // gets a command. A path in the repository counts for the repository, or
-  // for the user scope when no host has the kit in the repository; with no
-  // `.ai/memory`, it is not set up here (the memory-root check says that). A
-  // path outside the repository counts for the user scope.
-  const hasMemory = existsSync(resolve(cwd, ".ai", "memory"))
-  const owner = (path: string): "repo" | "user" | null => {
-    if (!path.startsWith(cwd + sep)) return "user"
-    if (agents.repo.length > 0) return "repo"
-    return hasMemory ? "user" : null
-  }
-  const commands = (["repo", "user"] as const).flatMap((scope) => {
-    if (agents[scope].length === 0) return []
-    // Only a change to a path that exists: a missing file is for the other
-    // checks, not a sign of an older setup.
-    const older = planMemoryKit({ agents: agents[scope], scope, context }).some(
-      (op) =>
-        "path" in op &&
-        owner(op.path) === scope &&
-        entryExists(op.path) &&
-        operationChanges(op),
+    if (agents.length === 0) return []
+    const older = planMemoryKit({ agents, scope, context }).some(
+      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
     )
     return older
       ? [
-          `\`${runner} memory init --agents ${agents[scope].join(",")} --scope ${scope}\``,
+          `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
         ]
       : []
   })

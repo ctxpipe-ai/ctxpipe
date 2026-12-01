@@ -219,10 +219,11 @@ describe("memory doctor finds no older setup in a current one", () => {
     git(other, "init", "-q")
     writeFileSync(join(other, ".gitignore"), "node_modules/\n")
 
+    // The memory-root check reports the missing memory; no setup warning.
     const setup = doctorChecks(other, setUpRepo.home).find(
       (check) => check.name === "setup",
     )
-    expect(setup?.status).toBe("ok")
+    expect(setup).toBeUndefined()
   })
 
   it("a current user-scope install when the repository is the home directory", () => {
