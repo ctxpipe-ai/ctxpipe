@@ -22,7 +22,7 @@ SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.\-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
 
 URL = re.compile(
-    rf"https?://gitlab\.com/(?:groups/)?(?P<path>{PATH})/-/"
+    rf"https?://gitlab\.com/(?P<groups>groups/)?(?P<path>{PATH})/-/"
     r"(?P<type>issues|merge_requests|work_items|epics)/(?P<number>\d+)"
 )
 HANDBOOK = re.compile(
@@ -69,7 +69,8 @@ def refs(text, home, in_group=False):
     found = []
     taken = []
     for match in URL.finditer(plain):
-        kind = URL_TYPES[match["type"]]
+        # A work item of a group (`/groups/…/-/work_items/N`) is an epic.
+        kind = "epic" if match["groups"] else URL_TYPES[match["type"]]
         found.append(("url", (kind, match["path"], int(match["number"])), match.start(), match.end()))
         taken.append((match.start(), match.end()))
     for match in HANDBOOK.finditer(plain):

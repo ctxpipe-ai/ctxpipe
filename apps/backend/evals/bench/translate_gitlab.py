@@ -50,6 +50,22 @@ PRIORITIES = {"priority::1": "Critical", "priority::2": "Major", "priority::3": 
 IN_PROGRESS = ("workflow::in dev", "workflow::in review", "workflow::verification", "workflow::ready for review")
 
 
+def epic_jira_keys(root, groups):
+    """The Jira project key of the epics of each group: the root group is
+    `EPIC`, a subgroup `E` + its last path segment (`gitlab-org/build`: `EBUILD`)."""
+    keys = {}
+    for group in groups:
+        if group == root:
+            key = EPIC_KEY
+        else:
+            key = "E" + re.sub(r"[^A-Z0-9]", "", group.rsplit("/", 1)[-1].upper())[:9]
+        base, n = key, 2
+        while key in keys.values():
+            key, n = f"{base[: 10 - len(str(n))]}{n}", n + 1
+        keys[group] = key
+    return keys
+
+
 def jira_time(iso):
     if not iso:
         return None
@@ -78,15 +94,20 @@ class Store:
         self.projects = {p["path"]: p for p in scope["projects"]}
         self.epic_group = scope["epic_group"]
         self.counts = collections.Counter()
+        self.epic_group = scope["epic_group"]
         self.items = {}  # (kind, path, iid) -> frozen item
         for path in sorted(self.frozen.glob("*/*/*.json")):
             kind = path.parent.parent.name
             item = json.loads(path.read_text())
             home = path.parent.name.replace("__", "/")
             ref_kind = {"merge_requests": "mr", "epics": "epic"}.get(kind, "issue")
-            if ref_kind == "epic":
-                home = self.epic_group
+            in_scope = home == self.epic_group or home.startswith(self.epic_group + "/") if ref_kind == "epic" else home in self.projects
+            if not in_scope:
+                self.counts["items outside the scope (left out)"] += 1
+                continue
             self.items[(ref_kind, home, int(item["iid"]))] = item
+        # Each group with epics has its own number space, so its own Jira project.
+        self.epic_keys = epic_jira_keys(self.epic_group, sorted({path for kind, path, _ in self.items if kind == "epic"}))
         names_file = self.base / "labels.json"
         self.label_names = json.loads(names_file.read_text()) if names_file.exists() else {}
         self.pages = {}  # handbook page path (no suffix) -> file at T
@@ -108,7 +129,7 @@ class Store:
     def jira_key(self, key):
         kind, path, number = key
         if kind == "epic":
-            return f"{EPIC_KEY}-{number}"
+            return f"{self.epic_keys[path]}-{number}"
         return f"{self.projects[path]['jira']}-{number}"
 
     def page_id(self, page):
@@ -280,7 +301,8 @@ def write_jira(store):
         components[project].update(c["name"] for c in issue["fields"]["components"])
         write_json(store.out / "jira" / "issues" / project / f"{issue['key']}.json", issue)
         store.counts[f"jira issues {project}"] += 1
-    projects = [(EPIC_KEY, f"{store.epic_group} epics")] + [(p["jira"], p["path"]) for p in store.projects.values()]
+    projects = [(key, group) for group, key in store.epic_keys.items()] + [(p["jira"], p["path"]) for p in store.projects.values()]
+    epic_projects = set(store.epic_keys.values())
     for number, (key, name) in enumerate(projects, 10000):
         write_json(
             store.out / "jira" / "projects" / f"{key}.json",
@@ -288,7 +310,7 @@ def write_jira(store):
                 "id": str(number),
                 "key": key,
                 "name": name,
-                "description": f"The issues of gitlab.com/{name}" if key != EPIC_KEY else f"The epics of the {store.epic_group} group",
+                "description": f"The epics of the gitlab.com group {name}" if key in epic_projects else f"The issues of gitlab.com/{name}",
                 "lead": None,
                 "components": [{"id": str(i), "name": c} for i, c in enumerate(sorted(components[key]), 1)],
                 "versions": sorted(versions[key].values(), key=lambda v: v["name"]),
@@ -349,7 +371,7 @@ def jira_issue(store, key, item, converted, by_key):
         "status": status,
         "resolution": {"name": "Done"} if closed else None,
         "priority": next(({"name": PRIORITIES[l]} for l in labels if l in PRIORITIES), None),
-        "project": {"key": project_key, "name": store.epic_group if kind == "epic" else path},
+        "project": {"key": project_key, "name": path},
         "components": [{"name": l.split("::", 1)[1]} for l in labels if l.startswith("group::")],
         "fixVersions": [{"name": milestone, "released": False, "releaseDate": None}] if milestone else [],
         "versions": [],
@@ -713,7 +735,9 @@ def write_manifest(store, scope):
             "snapshotT": store.T,
             "builtAt": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
             "sites": {"github": GITHUB, "jira": JIRA, "confluence": WIKI},
-            "jira": {"projects": [EPIC_KEY] + [p["jira"] for p in store.projects.values()]},
+            "jira": {"projects": list(store.epic_keys.values()) + [p["jira"] for p in store.projects.values()]},
+            # Extra (readers ignore it): the GitLab origin of each Jira project.
+            "gitlab": {"epicGroups": store.epic_keys, "projects": {p["jira"]: path for path, p in store.projects.items()}},
             "confluence": {"spaces": [SPACE]},
             "counts": counts,
         },

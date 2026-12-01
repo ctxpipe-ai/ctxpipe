@@ -74,8 +74,9 @@ LIST_ARGS = "first: 20, after: $after, updatedAfter: $since, updatedBefore: $unt
 PROJECT_WORK_ITEMS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
   project(fullPath: $path) {{ workItems({LIST_ARGS}, labelName: $labels) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
+# A group query costs more (complexity limit 200): pages of 10.
 GROUP_EPICS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
-  group(fullPath: $path) {{ workItems({LIST_ARGS}, labelName: $labels, types: [EPIC], includeDescendants: true) {{
+  group(fullPath: $path) {{ workItems({LIST_ARGS.replace("first: 20", "first: 10")}, labelName: $labels, types: [EPIC], includeDescendants: true) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
 MERGE_REQUESTS = f"""query($path: ID!, $after: String, $since: Time, $until: Time, $labels: [String!]) {{
   project(fullPath: $path) {{ mergeRequests({LIST_ARGS}, labels: $labels) {{
@@ -83,13 +84,13 @@ MERGE_REQUESTS = f"""query($path: ID!, $after: String, $since: Time, $until: Tim
 
 # Items by iid, for the references of the pulled items (`closure`).
 PROJECT_WORK_ITEMS_BY_IID = f"""query($path: ID!, $iids: [String!]) {{
-  project(fullPath: $path) {{ workItems(first: 20, iids: $iids) {{
+  project(fullPath: $path) {{ workItems(first: 10, iids: $iids) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
 GROUP_WORK_ITEMS_BY_IID = f"""query($path: ID!, $iids: [String!]) {{
-  group(fullPath: $path) {{ workItems(first: 20, iids: $iids) {{
+  group(fullPath: $path) {{ workItems(first: 10, iids: $iids) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {WORK_ITEM} }} }} }} }}"""
 MERGE_REQUESTS_BY_IID = f"""query($path: ID!, $iids: [String!]) {{
-  project(fullPath: $path) {{ mergeRequests(first: 20, iids: $iids) {{
+  project(fullPath: $path) {{ mergeRequests(first: 10, iids: $iids) {{
     pageInfo {{ hasNextPage endCursor }} nodes {{ {MERGE_REQUEST} }} }} }} }}"""
 
 # The next page of the discussions of one item, and of the notes of one discussion.
@@ -233,8 +234,7 @@ def missing_references(out, scope):
         kind = {"merge_requests": "mr", "epics": "epic"}.get(path.parent.parent.name, "issue")
         home = path.parent.name.replace("__", "/")
         node = json.loads(path.read_text())
-        home = scope["epic_group"] if kind == "epic" else home
-        have.add((kind, node["namespace"]["fullPath"] if kind == "epic" else home, int(node["iid"])))
+        have.add((kind, home, int(node["iid"])))
         texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
     scoped = {p["path"] for p in scope["projects"]}
     wanted = collections.defaultdict(set)
@@ -243,7 +243,7 @@ def missing_references(out, scope):
             kind, path, number = key
             if key in have:
                 continue
-            if (kind in ("issue", "mr") and path in scoped) or (kind == "epic" and path == scope["epic_group"]):
+            if (kind in ("issue", "mr") and path in scoped) or (kind == "epic" and (path == scope["epic_group"] or path.startswith(scope["epic_group"] + "/"))):
                 wanted[(kind, path)].add(number)
     return wanted
 
@@ -253,8 +253,10 @@ def pull_closure(puller, scope):
     jobs = []
     for (kind, path), numbers in wanted.items():
         numbers = sorted(numbers)
-        for start in range(0, len(numbers), 20):
-            jobs.append((kind, path, [str(n) for n in numbers[start : start + 20]]))
+        # A query by iid costs more than a list page (complexity limit 200): 10 at a time.
+        size = 10
+        for start in range(0, len(numbers), size):
+            jobs.append((kind, path, [str(n) for n in numbers[start : start + size]]))
     print("closure:", {f"{k} {p}": len(n) for (k, p), n in wanted.items()}, flush=True)
 
     def run(job):

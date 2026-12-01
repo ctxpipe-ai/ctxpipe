@@ -89,7 +89,10 @@ class Client:
                 "link": headers.get("link") or "",
                 "body": json.loads(body) if body else None,
             }
-            if status in (200, 404, 403):
+            body_json = record["body"]
+            failed = isinstance(body_json, dict) and body_json.get("errors") and not body_json.get("data")
+            # A GraphQL error comes with HTTP 200; do not keep it, so a later run asks again.
+            if status in (200, 404, 403) and not failed:
                 path.parent.mkdir(exist_ok=True)
                 path.write_text(json.dumps(record))
             return record

@@ -12,10 +12,11 @@ epics and merge requests of the scoped projects that were created after T
   of two projects or more reference: the change spans the projects.
 
 Each evidence ref is a store ref (`jira:GITALY-12`, `github:gitlab-org/gitaly#45`,
-`confluence:<pageId>`) until the converters give the context paths. The
+`confluence:<pageId>`). With `--refs` (the map of `store-to-context.ts --refs`),
+the gold and the evidence name context paths instead. The
 logins stay real (a decision of the CTO for the new orgs).
 
-  python3 mine_gitlab_tasks.py --scope gitlab-scope.json --dir DIR --out candidates.json
+  python3 mine_gitlab_tasks.py --scope gitlab-scope.json --dir DIR --out candidates.json [--refs REFS.json]
 """
 
 import argparse
@@ -27,7 +28,7 @@ from pathlib import Path
 
 import gitlab_refs
 from mine_gitlab import login
-from translate_gitlab import BOT, EPIC_KEY
+from translate_gitlab import BOT
 
 # The words of a text that points at an earlier decision.
 DECISION = re.compile(r"\b(discuss|decid|decision|consensus|agreed|design|approv|propos|ADR|blueprint|as per|per the)", re.I)
@@ -43,6 +44,9 @@ class Twin:
         self.end = scope["until"]
         self.projects = {p["path"]: p for p in scope["projects"]}
         self.store = self.base / "store"
+        manifest = json.loads((self.store / "manifest.json").read_text())
+        self.epic_keys = manifest["gitlab"]["epicGroups"]
+        self.jira_projects = manifest["jira"]["projects"]
         self.pages = {}
         for path in (self.store / "confluence" / "pages").glob("*.json"):
             page = json.loads(path.read_text())
@@ -56,7 +60,8 @@ class Twin:
             page = self.pages.get(re.sub(r"\.html$", "", path.strip("/")))
             return f"confluence:{page['id']}" if page and not BOILERPLATE.search(path) else None
         if kind == "epic":
-            ref = f"jira:{EPIC_KEY}-{number}" if path == self.scope["epic_group"] else None
+            key = self.epic_keys.get(path)
+            ref = f"jira:{key}-{number}" if key else None
         elif path not in self.projects:
             return None
         elif kind == "mr":
@@ -98,7 +103,7 @@ class Twin:
         record = json.loads(self.record_path(ref).read_text())
         text = json.dumps(record)
         found = []
-        for match in re.finditer(r"jira\.gitlab-twin\.example/browse/([A-Z]+-\d+)|\b((?:%s)-\d+)\b" % "|".join([EPIC_KEY] + [p["jira"] for p in self.projects.values()]), text):
+        for match in re.finditer(r"jira\.gitlab-twin\.example/browse/([A-Z]+-\d+)|\b((?:%s)-\d+)\b" % "|".join(self.jira_projects), text):
             key = match.group(1) or match.group(2)
             found.append(f"jira:{key}")
         for match in re.finditer(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)", text):
@@ -115,7 +120,7 @@ def post_t_items(twin):
         item = json.loads(path.read_text())
         if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)):
             continue
-        home = twin.scope["epic_group"] if kind == "epics" else path.parent.name.replace("__", "/")
+        home = path.parent.name.replace("__", "/")
         description = item.get("description")
         discussions = item.get("discussions", {}).get("nodes", [])
         for widget in item.get("widgets", []):
@@ -131,7 +136,9 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--dir", required=True)
     parser.add_argument("--out", required=True)
+    parser.add_argument("--refs", help="the ref map of `store-to-context.ts --refs`: the gold becomes context paths")
     args = parser.parse_args()
+    paths = json.loads(Path(args.refs).read_text()) if args.refs else None
     twin = Twin(json.loads(Path(args.scope).read_text()), args.dir)
     candidates = []
     stats = collections.Counter()
@@ -197,6 +204,16 @@ def main():
             }
         )
 
+    if paths is not None:
+        # Spec v2: the gold names context paths. A record with no path (a merge
+        # request open at T, which the mirror leaves out) leaves the gold.
+        for candidate in candidates:
+            records = candidate["gold"].get("records", [])
+            kept = [paths[ref] for ref in records if ref in paths]
+            stats["gold records with no context path (left out)"] += len(records) - len(kept)
+            candidate["gold"]["records"] = kept
+            for evidence in candidate["evidence"]:
+                evidence["ref"] = paths.get(evidence["ref"], evidence["ref"])
     Path(args.out).write_text(json.dumps({"T": twin.T, "end": twin.end, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))
 
