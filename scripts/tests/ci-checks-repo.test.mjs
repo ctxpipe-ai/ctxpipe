@@ -1974,8 +1974,7 @@ function commandOrder(ids, env, together) {
     mkdirSync(bin)
     const log = join(directory, "order.log")
     const wait = together
-      ? `ended=$(grep -c '^end' "${log}")
-[ "$1" = --filter ] || for _ in $(seq 200); do
+      ? `[ "$1" = --filter ] || for _ in $(seq 200); do
   [ $(( $(grep -c '^start' "${log}") - ended )) -ge ${together} ] && break
   sleep 0.1
 done`
@@ -1985,6 +1984,7 @@ done`
         join(bin, name),
         `#!/bin/sh
 [ "$1" = info ] && exit 0
+ended=$(grep -c '^end' "${log}" 2>/dev/null)
 echo "start ${name} \${1##*/}" >> "${log}"
 ${wait}
 echo "end ${name} \${1##*/}" >> "${log}"
