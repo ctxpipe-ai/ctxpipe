@@ -11,6 +11,7 @@ import { createOperationContext } from "../mcp/mcp-operations.js"
 import { commandExists, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
+import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
 import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
 import {
   type CommittedSetting,
@@ -164,6 +165,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
     },
     captureHooksCheck(status.captureHosts, runner),
     hostMemoryCheck(status.hostMemory, runner),
+    ...claudeAgentsMdCheck(status.cwd, homedir(), runner),
     ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),

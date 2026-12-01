@@ -127,6 +127,30 @@ each choice of agents.
   has, and it does not change your home settings. Codex reads the project
   setting only in a trusted project.
 
+- **Claude Code and `AGENTS.md`.** By default, Claude Code skips `AGENTS.md`
+  when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user
+  settings can change that, not a project file (see
+  [Choose which instruction files load](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load)).
+  With `--scope user` or `--scope both`, `memory init` sets this value in
+  `~/.claude/settings.json`, so Claude Code loads `AGENTS.md` beside
+  `CLAUDE.md`:
+
+  ```json
+  {
+    "pluginConfigs": {
+      "cc-plugin-agents-md@builtin": {
+        "options": { "instructionFiles": "claude-md-and-agents-md" }
+      }
+    }
+  }
+  ```
+
+  Claude Code 2.1.285 and later reads this entry. An older version reads it
+  only under the older plugin ID `agents-md@builtin`. A value that you set,
+  under either ID, stays. The wizard asks first. To skip the step, use
+  `--keep-claude-instruction-files`. The memory instructions do not depend on
+  this setting, because Claude Code always reads `.claude/rules/ai-memory.md`.
+
 ## Install
 
 ```bash
@@ -195,6 +219,9 @@ The installed `memory-search` skill describes the full procedure.
   `memories` under `[features]` in `.codex/config.toml`. It warns when the
   setting is on, not set, or not readable, and names the step. A user setting
   or an environment variable on a machine can still change the setting.
+- When the `AGENTS.md` of the repository has its own instructions, and your
+  user settings do not set `instructionFiles` for Claude Code, `memory doctor`
+  shows one line with the setting.
 - `memory doctor` also tells you when the setup is older than the CLI. For each
   scope (repository or home directory) that has a host with the memory kit, it
   runs the plan of `memory init`. When that plan changes a file, it warns and
