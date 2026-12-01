@@ -93,7 +93,8 @@ LINT_CLASSES = {
         "`scip lint` keys the relationships by the symbol string in the whole index, but a local "
         "symbol belongs to its document. Two documents that each have a `local <N>` with a "
         "relationship to the same symbol give this warning. scip-tsrs writes more relationships "
-        "of locals (decision 9), so it has more of these warnings."
+        "of locals (decision 9), so it has more of these warnings. The lint counts a relationship "
+        "only when it found its target, so this count also changes from run to run."
     ),
 }
 
