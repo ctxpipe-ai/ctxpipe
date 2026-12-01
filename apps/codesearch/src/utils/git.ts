@@ -171,14 +171,23 @@ export function repositoryGitRemote(input: {
  * the `.git` file of a checkout: `GIT_DIR` names the shared clone or the
  * worktree folder in it, and `GIT_WORK_TREE` the checkout. Git gets only the
  * variables of the allow-list, or the env of `remote` for a network command,
- * and never a secret of the service. The config from the environment wins
- * over the config of the repository, so no hook and no fsmonitor command
- * runs, and git uses only HTTPS, or HTTP for a remote with an `http://` URL:
- * a `url.*.insteadOf` in the repository config cannot send a command to
- * `ext::` or a local path, or move an HTTPS remote to HTTP. The config of
- * each protocol is set, because a `protocol.<name>.allow` in the repository
- * config wins over `protocol.allow`. `gitDir` is absent only
- * for `clone` and `ls-remote`.
+ * and never a secret of the service.
+ *
+ * The broker runs no code of a repository, so each git command gets one fixed
+ * config. Git reads no system or global config and no global or system
+ * attributes. The config from the environment wins over the config of the
+ * repository, and it sets:
+ * - no hook (`core.hooksPath` is `/dev/null`) and no fsmonitor command;
+ * - no submodule recursion, and no automatic gc or maintenance that runs
+ *   after the command;
+ * - no credential helper, except the one of `remote`;
+ * - only HTTPS, or HTTP for a remote with an `http://` URL. The config of
+ *   each protocol is set, because a `protocol.<name>.allow` in the
+ *   repository config wins over `protocol.allow`.
+ * The keys that the environment cannot name (a filter, textconv or merge
+ * driver, an include, `core.sshCommand`) are out of the repository config:
+ * `resetSharedCloneConfig` writes it again before each operation.
+ * `gitDir` is absent only for `clone` and `ls-remote`.
  */
 export function brokerGitEnv(input: {
   gitDir?: string
@@ -188,9 +197,17 @@ export function brokerGitEnv(input: {
   const env = { ...(input.remote?.env ?? baseGitEnvironment()) }
   if (input.gitDir) env["GIT_DIR"] = input.gitDir
   if (input.workTree) env["GIT_WORK_TREE"] = input.workTree
+  env["GIT_ATTR_NOSYSTEM"] = "1"
   return withGitConfig(env, [
     ["core.hooksPath", devNull],
     ["core.fsmonitor", "false"],
+    ["core.attributesFile", devNull],
+    ["submodule.recurse", "false"],
+    ["fetch.recurseSubmodules", "false"],
+    ["gc.auto", "0"],
+    ["maintenance.auto", "false"],
+    // The env of a remote resets the helper list and adds its own helper.
+    ...(input.remote ? [] : [["credential.helper", ""] as [string, string]]),
     ["protocol.allow", "never"],
     ...["ext", "file", "ftp", "ftps", "git", "ssh"].map(
       (name) => [`protocol.${name}.allow`, "never"] as [string, string],

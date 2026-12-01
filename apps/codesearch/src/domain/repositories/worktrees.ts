@@ -3,6 +3,7 @@ import { join, relative, resolve } from "node:path"
 
 import { brokerGitEnv } from "../../utils/git.js"
 import { readJobOutputFile } from "./paths.js"
+import { resetSharedCloneConfig } from "./sharedCloneConfig.js"
 
 const queues = new Map<string, Promise<unknown>>()
 
@@ -14,7 +15,9 @@ const queues = new Map<string, Promise<unknown>>()
  * first; no git command of this clone runs at that time. With `checkoutPath`,
  * the lock files of that worktree are removed too. The locks of other
  * worktrees stay, because an index operation of another key can run a git
- * command in its worktree outside this queue.
+ * command in its worktree outside this queue. Then the config of the clone
+ * is written again with only the keys of the broker
+ * ({@link resetSharedCloneConfig}).
  */
 export async function withSharedClone<T>(
   sharedPath: string,
@@ -26,6 +29,9 @@ export async function withSharedClone<T>(
     .catch(() => undefined)
     .then(async () => {
       await removeStaleGitLocks(sharedPath, checkoutPath)
+      // Each git command of `fn` reads only the fixed config (ADR-079).
+      if (await pathExists(join(sharedPath, "config")))
+        await resetSharedCloneConfig(sharedPath)
       return fn()
     })
   const tail = run.catch(() => undefined)

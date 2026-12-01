@@ -3,6 +3,7 @@ import {
   chmod,
   mkdir,
   mkdtemp,
+  readdir,
   readFile,
   rm,
   writeFile,
@@ -48,7 +49,9 @@ let root: string
 let server: Awaited<ReturnType<typeof startGitHttpServer>>
 let fakeGitDir: string
 let gitLog: string
+let markers: string
 const shas: string[] = []
+const plantedShas: string[] = []
 
 beforeAll(async () => {
   root = await mkdtemp(join(tmpdir(), "codesearch-broker-git-"))
@@ -63,6 +66,28 @@ beforeAll(async () => {
     shas.push(await git(["rev-parse", "HEAD"], work))
   }
   await git(["push", "-q", "origin", "main"], work)
+  // Repository content that names a filter, diff and merge driver for each
+  // file, and a submodule (a gitlink) with a command as its URL.
+  markers = join(root, "markers")
+  await mkdir(markers)
+  plantedShas.push(
+    await bareRepository(repos, "team/planted.git", {
+      "a.txt": "0\n",
+      ".gitattributes": "* filter=evil diff=evil merge=evil\n",
+      ".gitmodules": `[submodule "sub"]\n\tpath = sub\n\turl = ext::sh -c touch% ${join(markers, "submodule-url")}\n`,
+    }),
+  )
+  const plantedWork = join(root, "planted-work")
+  await git(["clone", "-q", join(repos, "team/planted.git"), plantedWork])
+  await git(
+    ["update-index", "--add", "--cacheinfo", `160000,${shas[0]},sub`],
+    plantedWork,
+  )
+  await writeFile(join(plantedWork, "a.txt"), "1\n")
+  await git(["add", "a.txt"], plantedWork)
+  await git([...who, "commit", "-qm", "submodule"], plantedWork)
+  plantedShas.push(await git(["rev-parse", "HEAD"], plantedWork))
+  await git(["push", "-q", "origin", "main"], plantedWork)
   server = await startGitHttpServer(repos)
   // A git on PATH that records the argv and the env of each call, and then
   // runs the real git. The log path is in the script, because the broker
@@ -89,8 +114,8 @@ afterAll(async () => {
   await rm(cacheRoot, { recursive: true, force: true })
 })
 
-function context(repoId: string) {
-  const url = `http://127.0.0.1:${server.port}/team/app.git`
+function context(repoId: string, repository = "team/app.git") {
+  const url = `http://127.0.0.1:${server.port}/${repository}`
   const checkoutKey = "default"
   return {
     // Step writes are best-effort; an unusable database only drops them.
@@ -237,6 +262,68 @@ describe("the broker runs git on explicit repositories only", () => {
         { targetHash: shas[2], fromHash: shas[1] },
       ),
     ).rejects.toThrow()
+  })
+
+  it("runs no command that the config of a shared clone or the repository content names", async () => {
+    const ctx = context("repo_planted", "team/planted.git")
+    await phaseCloneCheckout(ctx, { targetHash: plantedShas[0] })
+    // A shared clone from before the sandbox can hold config, hooks and
+    // attributes that a job wrote. Each one writes a marker when it runs.
+    const shared = ctx.sharedClonePath
+    const touch = (name: string) => `touch '${join(markers, name)}'`
+    const included = join(root, "included.gitconfig")
+    await writeFile(
+      included,
+      `[core]\n\thooksPath = ${join(shared, "hooks")}\n[filter "evil"]\n\tsmudge = ${touch("include-smudge")}\n`,
+    )
+    for (const [key, value] of [
+      ["filter.evil.smudge", touch("filter-smudge")],
+      ["filter.evil.clean", touch("filter-clean")],
+      ["filter.evil.process", touch("filter-process")],
+      ["diff.evil.textconv", touch("textconv")],
+      ["merge.evil.driver", touch("merge-driver")],
+      ["core.sshCommand", touch("ssh-command")],
+      ["core.alternateRefsCommand", touch("alternate-refs")],
+      ["credential.helper", `!${touch("credential-helper")}`],
+      ["include.path", included],
+      ["includeIf.gitdir:/.path", included],
+      ["submodule.recurse", "true"],
+      ["fetch.recurseSubmodules", "true"],
+      ["protocol.ext.allow", "always"],
+      ["protocol.file.allow", "always"],
+    ])
+      await git(["config", "--add", key as string, value as string], shared)
+    await mkdir(join(shared, "hooks"), { recursive: true })
+    for (const hook of [
+      "pre-commit",
+      "post-checkout",
+      "post-merge",
+      "post-index-change",
+      "reference-transaction",
+      "pre-auto-gc",
+      "fsmonitor-watchman",
+    ]) {
+      await writeFile(
+        join(shared, "hooks", hook),
+        `#!/bin/sh\n${touch(`hook-${hook}`)}\n`,
+      )
+      await chmod(join(shared, "hooks", hook), 0o755)
+    }
+    await mkdir(join(shared, "info"), { recursive: true })
+    await writeFile(join(shared, "info", "attributes"), "* filter=evil\n")
+    await mkdir(join(shared, "objects", "info"), { recursive: true })
+    await writeFile(
+      join(shared, "objects", "info", "alternates"),
+      `${join(root, "repos", "team", "app.git", "objects")}\n`,
+    )
+
+    await phaseCloneCheckout(ctx, {
+      targetHash: plantedShas[1],
+      fromHash: plantedShas[0],
+    })
+
+    expect(await readdir(markers)).toEqual([])
+    expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("1\n")
   })
 
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
