@@ -308,7 +308,7 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
-  // A hook file that is not valid JSON hides the kit in it: count its host.
+  // A JSON hook file that is not valid JSON hides the kit in it: count its host.
   const hookFiles = captureHookFiles(cwd, context.homeDir)
   const unreadable = new Set<string>()
   const commands = (["repo", "user"] as const).flatMap((scope) => {
@@ -318,6 +318,7 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
         legacy.some((entry) => entry.scope === scope && entry.host === host) ||
         hookFiles[host].some(
           (path) =>
+            path.endsWith(".json") &&
             isInside(cwd, path) === (scope === "repo") &&
             isUnreadableJson(path),
         ),

@@ -84,4 +84,13 @@ describe("memory init and a JSON settings file that is not valid JSON", () => {
     expect(output).not.toContain(".vscode/mcp.json")
     expect(doctorCheck(cwd, home, "json-files")).toBeUndefined()
   })
+
+  it("does not count a host from a hook file that is not JSON", () => {
+    const { cwd, home } = freshRepo("invalid-json-toml")
+    init(cwd, home, "claude", "--scope", "repo")
+    mkdirSync(join(home, ".codex"), { recursive: true })
+    writeFileSync(join(home, ".codex", "config.toml"), 'model = "o4"\n')
+
+    expect(doctorCheck(cwd, home, "setup")?.status).toBe("ok")
+  })
 })
