@@ -280,9 +280,9 @@ const definitions = () => [
     ],
     [
       "release-assets-age",
-      // A pass stays true: a release only gets older.
       ["apps/codesearch/release-assets.txt"],
-      "Catches a release URL that a change adds to apps/codesearch/release-assets.txt when the GitHub release or its asset is less than 7 days old, or the asset is missing. Run it when that file changes; never for a change outside it.",
+      "Catches a release URL that a change adds to apps/codesearch/release-assets.txt when the GitHub release or its asset is less than 7 days old, the asset is missing, or its SHA-256 is not the pinned one. Run it when that file changes; never for a change outside it.",
+      "the check reads the current release and asset from GitHub; an upstream asset can be replaced or deleted after a pass",
     ],
     [
       "pins",
@@ -295,7 +295,7 @@ const definitions = () => [
       ],
       "Catches an exact version in a package.json dependency field that scripts/ci/pins.json does not name, and an allowlist entry whose file has no exact version of its package. Run it when a package.json or the allowlist changes; never for a change outside them.",
     ],
-  ].map(([lane, reads, intent]) => {
+  ].map(([lane, reads, intent, uncached]) => {
     const file = `scripts/ci/check-${lane}.mjs`
     return {
       family: "policy",
@@ -304,6 +304,7 @@ const definitions = () => [
       root: "",
       inputs: [...shared, file, ...reads],
       ...(intent && { intent }),
+      ...(uncached && { uncached }),
       commands: [node(file)],
     }
   }),

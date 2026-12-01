@@ -44,8 +44,11 @@ function repository(before, after) {
   return { dir, base, done: () => rmSync(dir, { recursive: true }) }
 }
 
-/** GitHub serves the release `tag` of `repo`, with these assets. */
-function onGitHub(repo, tag, published, assets) {
+/**
+ * GitHub serves the release `tag` of `repo`, with these assets. Each asset
+ * has the SHA-256 digest `sha`, the default checksum of `entry`.
+ */
+function onGitHub(repo, tag, published, assets, sha = "0".repeat(64)) {
   server.use(
     http.get(
       `https://api.github.com/repos/${repo}/releases/tags/${tag}`,
@@ -56,6 +59,7 @@ function onGitHub(repo, tag, published, assets) {
           assets: Object.entries(assets).map(([name, updated]) => ({
             name,
             updated_at: updated,
+            digest: `sha256:${sha}`,
           })),
         }),
     ),
@@ -134,9 +138,13 @@ test("checks a known URL again when only its checksum changes", async () => {
     entry("tool-arm64.tar.gz", tool),
     entry("tool-arm64.tar.gz", tool, "1".repeat(64)),
   )
-  onGitHub("example/tool", "1.0.0", daysAgo(60), {
-    "tool-linux-arm64.tar.gz": daysAgo(1),
-  })
+  onGitHub(
+    "example/tool",
+    "1.0.0",
+    daysAgo(60),
+    { "tool-linux-arm64.tar.gz": daysAgo(1) },
+    "1".repeat(64),
+  )
   try {
     assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
       `${manifest}: the asset ${tool} was published on ${daysAgo(1)}, 1.0 days ago; it must be on GitHub for 7 days`,
@@ -157,15 +165,54 @@ test("reads rows as the downloader does, and rejects a row it cannot read", asyn
       "broken\tnot-a-checksum\thttps://example.test/x\n" +
       `nourl\t${sha}\n`,
   )
-  onGitHub("example/tool", "1.0.0", daysAgo(2), {
-    "tool-linux-arm64.tar.gz": daysAgo(2),
-  })
+  onGitHub(
+    "example/tool",
+    "1.0.0",
+    daysAgo(2),
+    { "tool-linux-arm64.tar.gz": daysAgo(2) },
+    sha,
+  )
   try {
     assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
       `${manifest}: the row "broken\\tnot-a-checksum\\thttps://example.test/x" has no name, SHA-256 and URL`,
       `${manifest}: the row "nourl\\t${sha}" has no name, SHA-256 and URL`,
       `${manifest}: the release example/tool 1.0.0 was published on ${daysAgo(2)}, 2.0 days ago; it must be on GitHub for 7 days`,
       `${manifest}: the asset ${tool} was published on ${daysAgo(2)}, 2.0 days ago; it must be on GitHub for 7 days`,
+    ])
+  } finally {
+    repo.done()
+  }
+})
+
+test("fails an asset whose SHA-256 on GitHub is not the pinned one, or that has none", async () => {
+  // The pin names a checksum, but GitHub serves other bytes: a pass would
+  // check the age of an asset that the image build does not download.
+  const other = download("example/other", "1.0.0", "other.tar.gz")
+  const repo = repository(
+    "",
+    entry("tool-arm64.tar.gz", tool) + entry("other.tar.gz", other),
+  )
+  onGitHub(
+    "example/tool",
+    "1.0.0",
+    daysAgo(30),
+    { "tool-linux-arm64.tar.gz": daysAgo(30) },
+    "3".repeat(64),
+  )
+  server.use(
+    http.get(
+      "https://api.github.com/repos/example/other/releases/tags/1.0.0",
+      () =>
+        HttpResponse.json({
+          published_at: daysAgo(30),
+          assets: [{ name: "other.tar.gz", updated_at: daysAgo(30) }],
+        }),
+    ),
+  )
+  try {
+    assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
+      `${manifest}: ${tool}: GitHub gives the asset the digest sha256:${"3".repeat(64)}, not the pinned sha256:${"0".repeat(64)}`,
+      `${manifest}: ${other}: GitHub gives the asset no digest, so its bytes cannot be compared with the pinned sha256:${"0".repeat(64)}`,
     ])
   } finally {
     repo.done()
@@ -197,7 +244,13 @@ test("sends the token to GitHub when there is one", async () => {
         authorization = request.headers.get("authorization")
         return HttpResponse.json({
           published_at: daysAgo(10),
-          assets: [{ name: "tool-linux-arm64.tar.gz", updated_at: daysAgo(10) }],
+          assets: [
+            {
+              name: "tool-linux-arm64.tar.gz",
+              updated_at: daysAgo(10),
+              digest: `sha256:${"0".repeat(64)}`,
+            },
+          ],
         })
       },
     ),

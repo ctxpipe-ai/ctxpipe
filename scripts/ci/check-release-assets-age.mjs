@@ -10,11 +10,15 @@ import { pathToFileURL } from "node:url"
 // also a known URL with a new checksum, the check reads the GitHub release and
 // the entry of the pinned asset. It fails when the release (`published_at`) or
 // the asset (`updated_at`) is less than 7 days old, because a release asset can
-// be replaced after the release. It also fails when it cannot find the asset,
-// and for a URL that is not a GitHub release download: such a file has no
-// publish date. The releases of this repository (`codesearch-indexers-*`) are
-// exempt, because the reviewed code of main makes them. A pass stays true: a
-// release only gets older. Usage: check-release-assets-age.mjs
+// be replaced after the release. It also fails when the SHA-256 digest that
+// GitHub gives for the asset is not the pinned checksum, or GitHub gives none:
+// then the age is not the age of the pinned bytes. It also fails when it cannot
+// find the asset, and for a URL that is not a GitHub release download: such a
+// file has no publish date. The releases of this repository
+// (`codesearch-indexers-*`) are exempt, because the reviewed code of main makes
+// them. The answer of GitHub can change after a pass, so the check has no
+// cache (`uncached` in scripts/checks/projects.mjs).
+// Usage: check-release-assets-age.mjs
 
 const days = 7
 const manifest = "apps/codesearch/release-assets.txt"
@@ -80,7 +84,7 @@ export async function check({ root, base, now = Date.now(), token }) {
   )
   const added = rows
     .filter(({ key, url }) => !known.has(key) && !/^https:\/\/github\.com\/ctxpipe-ai\/ctxpipe\/releases\/download\/codesearch-indexers-[^/]+\/[^/]+$/.test(url))
-    .map(({ url }) => url)
+    .map(({ sha, url }) => ({ sha, url }))
   const headers = {
     Accept: "application/vnd.github+json",
     "User-Agent": "ctxpipe-ci (https://github.com/ctxpipe-ai/ctxpipe)",
@@ -99,7 +103,7 @@ export async function check({ root, base, now = Date.now(), token }) {
           `${label} was published on ${date}, ${age.toFixed(1)} days ago; it must be on GitHub for ${days} days`,
         ]
   }
-  for (const url of added) {
+  for (const { sha, url } of added) {
     const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url)
     if (!match) {
       problems.push(
@@ -123,6 +127,14 @@ export async function check({ root, base, now = Date.now(), token }) {
     if (!entry) {
       problems.push(
         `${manifest}: ${url}: the release ${owner}/${repo} ${tag} has no asset ${asset}`,
+      )
+      continue
+    }
+    if (entry.digest !== `sha256:${sha}`) {
+      problems.push(
+        entry.digest
+          ? `${manifest}: ${url}: GitHub gives the asset the digest ${entry.digest}, not the pinned sha256:${sha}`
+          : `${manifest}: ${url}: GitHub gives the asset no digest, so its bytes cannot be compared with the pinned sha256:${sha}`,
       )
       continue
     }
