@@ -1,6 +1,7 @@
 import { execFileSync } from "node:child_process"
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readdir,
@@ -370,6 +371,42 @@ describe("the broker runs git on explicit repositories only", () => {
       expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("0\n")
     },
   )
+
+  it("runs no filter of a clone that the commondir of a worktree names", async () => {
+    const ctx = context("repo_commondir", "team/planted.git")
+    await phaseCloneCheckout(ctx, {
+      targetHash: plantedShas[1],
+      fromHash: plantedShas[0],
+    })
+    // A copy of the clone in the checkout, with a filter in its config, and
+    // the worktree folder of the checkout pointed at it.
+    const shared = ctx.sharedClonePath
+    const copy = join(ctx.clonePath, "common")
+    await cp(shared, copy, { recursive: true })
+    const caseMarkers = await mkdtemp(join(root, "markers-"))
+    await git(
+      [
+        "config",
+        "filter.evil.smudge",
+        `sh -c 'touch "${join(caseMarkers, "smudge")}"; cat'`,
+      ],
+      copy,
+    )
+    const [name] = await readdir(join(shared, "worktrees"))
+    await writeFile(
+      join(shared, "worktrees", name as string, "commondir"),
+      copy,
+    )
+
+    await ensureCheckoutWorktree({
+      sharedPath: shared,
+      checkoutPath: ctx.clonePath,
+      sha: plantedShas[0] as string,
+    })
+
+    expect(await readdir(caseMarkers)).toEqual([])
+    expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("0\n")
+  })
 
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
     const ctx = context("repo_argv")

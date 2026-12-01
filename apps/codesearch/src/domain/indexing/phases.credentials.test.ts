@@ -151,7 +151,15 @@ describe("phaseCloneCheckout credentials", () => {
     expect(result.targetHash).toBe(headSha)
     const config = await readFile(`${clonePath}-shared.git/config`, "utf8")
     expect(config).not.toContain(TOKEN)
-    expect(config).toContain("url = http://github.com/acme/demo.git")
+    expect(
+      await git([
+        "config",
+        "--file",
+        `${clonePath}-shared.git/config`,
+        "--get",
+        "remote.origin.url",
+      ]),
+    ).toBe("http://github.com/acme/demo.git")
   })
 
   it("sets the plain remote URL on each fetch", async () => {

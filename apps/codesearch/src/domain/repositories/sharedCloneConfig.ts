@@ -13,7 +13,8 @@ import { brokerGitEnv } from "../../utils/git.js"
  * merge driver, an include or `core.sshCommand`, so the repository config
  * must not hold one. A clone from before the sandbox, or a broker bug, could
  * leave one; this runs before each operation on the clone. A config that git
- * cannot read fails the operation.
+ * cannot read fails the operation. The `commondir` file of each worktree
+ * folder is written again too, so that a worktree command reads this config.
  */
 export async function resetSharedCloneConfig(
   sharedPath: string,
@@ -85,7 +86,21 @@ export async function resetSharedCloneConfig(
   await rm(join(sharedPath, "objects", "info", "http-alternates"), {
     force: true,
   })
+  // Each worktree folder must be a folder whose `commondir` names this clone:
+  // git reads the config, objects and refs of the folder that it names.
   const worktrees = join(sharedPath, "worktrees")
-  for (const name of await readdir(worktrees).catch(() => [] as string[]))
-    await rm(join(worktrees, name, "config.worktree"), { force: true })
+  const entries = await readdir(worktrees, { withFileTypes: true }).catch(
+    () => [],
+  )
+  for (const entry of entries) {
+    const admin = join(worktrees, entry.name)
+    if (!entry.isDirectory()) {
+      await rm(admin, { force: true })
+      continue
+    }
+    await rm(join(admin, "config.worktree"), { force: true })
+    const commondir = join(admin, `commondir.${randomUUID()}.tmp`)
+    await writeFile(commondir, "../..\n", { flag: "wx", mode: 0o600 })
+    await rename(commondir, join(admin, "commondir"))
+  }
 }
