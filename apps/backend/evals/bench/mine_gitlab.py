@@ -109,6 +109,8 @@ MORE_WORK_ITEM_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String
     ... on WorkItemWidgetNotes {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }} }} }}"""
 MORE_MR_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String) {{
   project(fullPath: $path) {{ mergeRequest(iid: $iid) {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }}"""
+WORK_ITEM_CONFIDENTIAL = """query($path: ID!, $iid: String!) {
+  namespace(fullPath: $path) { workItem(iid: $iid) { confidential } } }"""
 # GitLab GraphQL has no `node(id:)`: the rest of a long thread comes from its
 # first note (`note(id:)`) and the discussion of that note.
 MORE_NOTES = f"""query($id: NoteID!, $after: String) {{
@@ -178,7 +180,15 @@ class Puller:
                     data = self.query(MORE_WORK_ITEM_DISCUSSIONS, path=path, iid=node["iid"], after=after)
                     return next(w for w in data["namespace"]["workItem"]["widgets"] if w["type"] == "NOTES")["discussions"]
 
-                self.complete_discussions(widget["discussions"], more)
+                discussions = widget["discussions"]
+                paged = discussions["pageInfo"]["hasNextPage"] or any(d["notes"]["pageInfo"]["hasNextPage"] for d in discussions["nodes"])
+                self.complete_discussions(discussions, more)
+                if paged:
+                    # A later page can come from a later run than the listing, after the
+                    # item became confidential: read the flag again after the last page.
+                    # An anonymous reader gets no item (null) when it is confidential.
+                    again = (self.query(WORK_ITEM_CONFIDENTIAL, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
+                    node["confidential"] = node["confidential"] or not again or again["confidential"]
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
 
