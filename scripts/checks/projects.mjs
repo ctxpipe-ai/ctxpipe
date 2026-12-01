@@ -30,6 +30,21 @@ const pnpm = (...args) => ["pnpm", ...args]
 
 const code = ["apps/**", "packages/**"]
 
+// The files that can change the result of the parity harness of scip-tsrs.
+const scipTsrsParityInputs = [
+  "packages/scip-tsrs/src/**",
+  "packages/scip-tsrs/bench/**",
+  "packages/scip-tsrs/Cargo.toml",
+  "packages/scip-tsrs/Cargo.lock",
+  "packages/scip-tsrs/rust-toolchain.toml",
+  "packages/scip-tsrs/scip-cli.txt",
+  "packages/scip-tsrs/scripts/install-scip.sh",
+  "packages/scip-diff/src/**",
+  "packages/scip-diff/Cargo.toml",
+  "packages/scip-diff/Cargo.lock",
+  "packages/scip-diff/rust-toolchain.toml",
+]
+
 // The directories of the ops packages of the workspace (cost-telemetry).
 const opsPackages = () =>
   parseYaml(
@@ -604,6 +619,30 @@ const definitions = () => [
         "../../.ci-results/checks/selfhost-release-report.json",
       ),
     ],
+  },
+  // The parity harness of scip-tsrs (ADR-077, decision 7): it indexes public
+  // repositories at fixed commits with scip-tsrs and scip-typescript 0.6.2,
+  // compares the occurrences with scip_diff and runs `scip lint`. It needs
+  // large checkouts, Node and Docker on the default Colima VM, so only a
+  // host runs it (`selectBy`), never CI. It has no `ownInputs`: the Cargo
+  // checks and the pyrefly accuracy harness read the same files, and a
+  // change must select them too. It fails when an
+  // indexer fails, a difference has no known class, the differences are not
+  // those of bench/parity-baseline.tsv, or `scip lint` finds an error of the
+  // scip-tsrs index that is not a known lint class. A host turn takes about
+  // 15 minutes.
+  {
+    family: "build",
+    lane: "scip-tsrs-parity",
+    file: "packages/scip-tsrs/bench/run.sh",
+    root: "",
+    timeoutMinutes: 90,
+    inputs: [...scipTsrsParityInputs, "scripts/checks/projects.mjs"],
+    selectBy: "inputs",
+    prerequisites: ["cargo", "docker"],
+    intent:
+      "Catches a scip-tsrs change that adds a difference from scip-typescript 0.6.2 outside the baseline or with no known class, a scip lint error, or a failed index. Run it when the indexer, its pins or the harness changes; never for other changes.",
+    commands: [["bash", "packages/scip-tsrs/bench/run.sh", "--parity"]],
   },
   // The pyrefly accuracy harness (ADR-078, decision 6): it indexes public
   // Python repositories with scip-python 0.6.8, the pinned pyrefly and the

@@ -2,7 +2,8 @@
 //!
 //! Usage: `scip_diff <reference.scip> <candidate.scip> [--source-root <dir>]
 //! [--characters] [--fallback-locals] [--causes typescript|python]
-//! [--strip-module-prefix <prefix>] [--ignore-project-package]`
+//! [--strip-module-prefix <prefix>] [--ignore-project-package]
+//! [--differences <file>]`
 //!
 //! For each key, the symbols of the reference that the candidate has are
 //! "same". A reference symbol with no match at a key where the candidate has
@@ -32,6 +33,8 @@
 //!   The other packages, for example the standard library, stay.
 //! - `--causes python` gives the cause classes of Python symbols. The default
 //!   `typescript` gives the classes of TypeScript symbols.
+//! - `--differences <file>` writes each differing key to the file as one JSON
+//!   line, for a report that classifies the differences.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -61,6 +64,7 @@ struct Options {
     ignore_project_package: bool,
     fallback_locals: bool,
     causes: Causes,
+    differences: Option<PathBuf>,
 }
 
 struct Loaded {
@@ -325,6 +329,7 @@ fn parse_options(flags: &[String]) -> Result<Options> {
         characters: false,
         fallback_locals: false,
         causes: Causes::TypeScript,
+        differences: None,
         strip_module_prefixes: Vec::new(),
         ignore_project_package: false,
     };
@@ -333,6 +338,10 @@ fn parse_options(flags: &[String]) -> Result<Options> {
         match flag.as_str() {
             "--characters" => options.characters = true,
             "--fallback-locals" => options.fallback_locals = true,
+            "--differences" => {
+                let value = rest.next().context("--differences needs a value")?;
+                options.differences = Some(PathBuf::from(value));
+            }
             "--source-root" => {
                 let value = rest.next().context("--source-root needs a value")?;
                 options.source_root = Some(PathBuf::from(value));
@@ -375,7 +384,7 @@ fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args.len() < 2 {
         anyhow::bail!(
-            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python] [--strip-module-prefix <prefix>] [--ignore-project-package]"
+            "usage: scip_diff <reference.scip> <candidate.scip> [--source-root <dir>] [--characters] [--fallback-locals] [--causes typescript|python] [--strip-module-prefix <prefix>] [--ignore-project-package] [--differences <file>]"
         );
     }
     let options = parse_options(&args[2..])?;
@@ -518,6 +527,15 @@ fn main() -> Result<()> {
         }
     }
 
+    if let Some(path) = &options.differences {
+        let mut out = String::new();
+        for difference in &differences {
+            out.push_str(&difference_line(difference));
+            out.push('\n');
+        }
+        fs::write(path, out).with_context(|| format!("write {}", path.display()))?;
+    }
+
     if options.fallback_locals {
         differences.retain(|d| d.only_reference.iter().any(|s| !is_fallback_local(s)));
     }
@@ -555,6 +573,42 @@ fn main() -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// A JSON string.
+fn json_string(text: &str) -> String {
+    let mut out = String::from("\"");
+    for c in text.chars() {
+        match c {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            c if (c as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", c as u32)),
+            c => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// One differing key as a JSON line: `path`, `range`, `role` (1 for a
+/// definition, else 0), `kind`, and the symbols that only the `reference` or
+/// only the `candidate` has. A local symbol has its `local@<range>` name.
+fn difference_line(difference: &Difference) -> String {
+    let symbols = |list: &[String]| -> String {
+        let items: Vec<String> = list.iter().map(|s| json_string(s)).collect();
+        format!("[{}]", items.join(","))
+    };
+    let (path, range, role) = &difference.key;
+    let range: Vec<String> = range.iter().map(i32::to_string).collect();
+    format!(
+        "{{\"path\":{},\"range\":[{}],\"role\":{},\"kind\":{},\"reference\":{},\"candidate\":{}}}",
+        json_string(path),
+        range.join(","),
+        role,
+        json_string(difference.kind),
+        symbols(&difference.only_reference),
+        symbols(&difference.only_candidate)
+    )
 }
 
 /// Removes `prefix` from the start of the module name of a symbol, the
@@ -922,6 +976,49 @@ mod tests {
     }
 
     #[test]
+    fn a_difference_is_one_json_line() {
+        let reference = load(
+            &index(
+                "a\"b.ts",
+                UNSPECIFIED,
+                vec![
+                    occurrence(&[0, 0, 1], "local 1", 1),
+                    occurrence(&[1, 0, 3], "scip-typescript npm p 1 `a`/f().", 0),
+                ],
+            ),
+            None,
+        )
+        .unwrap();
+        let candidate = load(
+            &index(
+                "a\"b.ts",
+                UNSPECIFIED,
+                vec![
+                    occurrence(&[0, 0, 1], "local 3", 1),
+                    occurrence(&[1, 0, 3], "scip-typescript npm p 1 `a\\`/g().", 0),
+                ],
+            ),
+            None,
+        )
+        .unwrap();
+        let lines: Vec<String> = compare(&reference, &candidate)
+            .differences
+            .iter()
+            .map(difference_line)
+            .collect();
+        // The locals match by their definition, so only the global differs.
+        assert_eq!(
+            lines,
+            [concat!(
+                r#"{"path":"a\"b.ts","range":[1,0,3],"role":0,"kind":"different","#,
+                r#""reference":["scip-typescript npm p 1 `a`/f()."],"#,
+                r#""candidate":["scip-typescript npm p 1 `a\\`/g()."]}"#
+            )]
+        );
+        assert_eq!(json_string("x\ny"), r#""x\u000ay""#);
+    }
+
+    #[test]
     fn a_module_prefix_goes_away() {
         let p = "scip-python python p 1 ";
         let strip = |s: &str| strip_module_prefix(&format!("{p}{s}"), "src.");
@@ -1003,6 +1100,7 @@ mod tests {
         let flags = |s: &str| s.split(' ').map(str::to_owned).collect::<Vec<_>>();
         let defaults = parse_options(&flags("--source-root /tmp")).unwrap();
         assert!(!defaults.characters && !defaults.fallback_locals);
+        assert!(defaults.differences.is_none());
         assert!(defaults.causes == Causes::TypeScript);
         let python = parse_options(&flags(
             "--source-root /tmp --characters --fallback-locals --causes python",
@@ -1025,5 +1123,8 @@ mod tests {
         assert_eq!(two.strip_module_prefixes, ["zulip_bots.", "zulip."]);
         assert!(parse_options(&flags("--characters")).is_err());
         assert!(parse_options(&flags("--causes go")).is_err());
+        assert!(parse_options(&flags("--differences")).is_err());
+        let differences = parse_options(&flags("--differences out.jsonl")).unwrap();
+        assert_eq!(differences.differences, Some(PathBuf::from("out.jsonl")));
     }
 }

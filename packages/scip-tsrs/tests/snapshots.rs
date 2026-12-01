@@ -44,10 +44,12 @@ const LOCAL_WITHOUT_DEFINITION: (&str, &str) = (
     "but there is no matching SymbolInformation in external symbols or any document",
 );
 /// The `scip lint` error of a relationship to a symbol that the lint did not
-/// see yet: a later document defines it, or it is an external symbol, which
-/// the index has after the documents. The lint reads the documents in order and
-/// checks a relationship only against the documents before it, so the order
-/// of the files of the program changes the result.
+/// see yet. `lintMainPure` of scip 0.10.0 reads the documents from a Go map,
+/// in a random order, and checks the relationships of each document before it
+/// reads the next document. Thus the same index gets this error for a random
+/// subset of the relationships to other documents at each run. The test
+/// ignores this error and checks the relationship targets itself
+/// (`check_relationship_targets`).
 const NO_EARLIER_RELATIONSHIP_TARGET: &str =
     "but couldn't find #2 in external symbols or some other document";
 
@@ -284,7 +286,85 @@ fn index_project(project: &Path, name: &str) -> Index {
         "{name}: scip lint found problems:\n{}",
         problems.join("\n")
     );
-    Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap()
+    let index = Index::parse_from_bytes(&fs::read(&output).unwrap()).unwrap();
+    check_relationship_targets(&index, name);
+    index
+}
+
+/// Fails when a relationship goes to a symbol that has no `SymbolInformation`
+/// in a document or in the external symbols. This is the check of
+/// `NO_EARLIER_RELATIONSHIP_TARGET` without the random order of `scip lint`.
+fn check_relationship_targets(index: &Index, name: &str) {
+    let infos = || {
+        index
+            .documents
+            .iter()
+            .flat_map(|document| &document.symbols)
+            .chain(&index.external_symbols)
+    };
+    let defined: HashSet<&str> = infos().map(|info| info.symbol.as_str()).collect();
+    let missing: Vec<String> = infos()
+        .flat_map(|info| {
+            info.relationships
+                .iter()
+                .filter(|relationship| !defined.contains(relationship.symbol.as_str()))
+                .map(move |relationship| format!("{} -> {}", info.symbol, relationship.symbol))
+        })
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "{name}: relationships to a symbol with no information:\n{}",
+        missing.join("\n")
+    );
+}
+
+/// The order of the documents of the `syntax` fixture in the index of
+/// scip-typescript 0.6.2 (`scip print --json`). 0.6.2 writes the source files
+/// of the config in the order of `program.getSourceFiles()`: a file comes
+/// after the files that it imports, not in the order of the file names.
+const SYNTAX_DOCUMENT_ORDER: [&str; 31] = [
+    "src/ClassWithPrivate.ts",
+    "src/accessors.ts",
+    "src/class.ts",
+    "src/conflicting-const-interface.ts",
+    "src/constructor.ts",
+    "src/reusable-types.ts",
+    "src/decorators.ts",
+    "src/destructuring.ts",
+    "src/enum.ts",
+    "src/function.ts",
+    "src/namespace.ts",
+    "src/interface.ts",
+    "src/import.ts",
+    "src/overload.d.ts",
+    "src/inheritance.ts",
+    "src/issue-45.d.ts",
+    "src/local.ts",
+    "src/module.d.ts",
+    "src/object-literals-arrow-function.ts",
+    "src/object-literals-call-signatures.ts",
+    "src/object-literals-nested.ts",
+    "src/object-literals.ts",
+    "src/property-assignment.ts",
+    "src/property-assignment-reference.ts",
+    "src/string-literals.ts",
+    "src/structural-type.ts",
+    "src/surrogates.ts",
+    "src/symbol-kinds.ts",
+    "src/type-alias.ts",
+    "src/type-parameter.ts",
+    "src/typings.ts",
+];
+
+#[test]
+fn documents_have_the_order_of_scip_typescript() {
+    let index = index_project(&snapshots().join("input/syntax"), "syntax-order");
+    let order: Vec<&str> = index
+        .documents
+        .iter()
+        .map(|document| document.relative_path.as_str())
+        .collect();
+    assert_eq!(order, SYNTAX_DOCUMENT_ORDER);
 }
 
 /// Makes the `node_modules` links of the workspace packages of a fixture.

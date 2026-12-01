@@ -4,3 +4,5 @@ vscode	microsoft/vscode	5b559f54b08a9ba295c1411b1025dd05a6b38f9e	src/tsconfig.js
 next.js	vercel/next.js	5b4dd059cf1bcb92c89f504398ae71b40d2269b7	packages/next/tsconfig.json
 typescript	microsoft/TypeScript	050880ce59e30b356b686bd3144efe24f875ebc8	src/tsconfig.json
 tanstack-query	TanStack/query	e7916a9e2eb695531fe3aa7bc9983e3bc734889a	--pnpm-workspaces
+webpack	webpack/webpack	5246a9e4e0ac4dfa8f063269fa9efbf61599b628	tsconfig.json
+preact	preactjs/preact	05d9e9bfbf89fd0e9d2121f7b8eb92982fcc1295	jsconfig.json
