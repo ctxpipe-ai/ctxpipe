@@ -1,87 +1,14 @@
-import { execFileSync } from "node:child_process"
-import {
-  mkdirSync,
-  mkdtempSync,
-  readFileSync,
-  realpathSync,
-  writeFileSync,
-} from "node:fs"
-import { tmpdir } from "node:os"
-import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { join } from "node:path"
 
 import { parse } from "smol-toml"
 import { describe, expect, it } from "vitest"
 
+import { ctxpipe, doctorCheck, freshRepo, init, plannedChanges } from "./cli.js"
+
 // Claude Code auto memory and Codex memories keep their own memory beside
 // .ai/memory. `memory init` turns them off for the repository, unless the user
 // keeps them (CTX-1851).
-
-const BIN = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "bin",
-  "ctxpipe.js",
-)
-
-function freshRepo(name: string): { cwd: string; home: string } {
-  const cwd = mkdtempSync(join(tmpdir(), `ctxpipe-host-memory-${name}-`))
-  execFileSync("git", ["init", "-q"], { cwd })
-  const home = mkdtempSync(join(tmpdir(), `ctxpipe-host-memory-${name}-home-`))
-  return { cwd, home }
-}
-
-function ctxpipe(
-  cwd: string,
-  home: string,
-  args: string[],
-  extraEnv: Record<string, string> = {},
-): string {
-  const env: NodeJS.ProcessEnv = {
-    ...process.env,
-    HOME: home,
-    CTXPIPE_ORG_SLUG: "",
-    CTXPIPE_ORG: "",
-    ...extraEnv,
-  }
-  // The host settings of the person who runs the tests stay out.
-  for (const key of [
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-  ]) {
-    if (!(key in extraEnv)) delete env[key]
-  }
-  return execFileSync(process.execPath, [BIN, ...args], {
-    cwd,
-    encoding: "utf8",
-    env,
-  })
-}
-
-function init(cwd: string, home: string, agents: string, ...more: string[]) {
-  return ctxpipe(cwd, home, [
-    "memory",
-    "init",
-    "--agents",
-    agents,
-    "--non-interactive",
-    ...more,
-  ])
-}
-
-function plannedChanges(
-  cwd: string,
-  home: string,
-  agents: string,
-  ...more: string[]
-): string[] {
-  const out = JSON.parse(
-    init(cwd, home, agents, "--dry-run", "--json", ...more),
-  ) as { operations: string[] }
-  return out.operations
-}
 
 function readJson(path: string): Record<string, unknown> {
   return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
@@ -92,10 +19,7 @@ function hostMemoryCheck(
   home: string,
   extraEnv: Record<string, string> = {},
 ) {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, ["memory", "doctor", "--json"], extraEnv),
-  ) as { checks: Array<{ name: string; status: string; detail: string }> }
-  return out.checks.find((check) => check.name === "host-memory")
+  return doctorCheck(cwd, home, "host-memory", extraEnv)
 }
 
 /** A user Codex config that turns memories on, with a trust level for the repository. */

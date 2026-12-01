@@ -1,30 +1,21 @@
-import { execFileSync } from "node:child_process"
 import {
   existsSync,
   lstatSync,
   mkdirSync,
-  mkdtempSync,
   readdirSync,
   readFileSync,
   readlinkSync,
   symlinkSync,
   writeFileSync,
 } from "node:fs"
-import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
-import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { ctxpipe, doctorCheck, freshRepo, plannedChanges } from "./cli.js"
+
 // Each defect here was found when a new customer ran `memory init` in a repository (CTX-1850).
 
-const BIN = join(
-  dirname(fileURLToPath(import.meta.url)),
-  "..",
-  "..",
-  "bin",
-  "ctxpipe.js",
-)
 const SKILLS = [
   "capture-adr",
   "capture-lesson",
@@ -32,45 +23,6 @@ const SKILLS = [
   "capture-decision",
   "memory-search",
 ]
-
-function freshRepo(name: string): { cwd: string; home: string } {
-  const cwd = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-`))
-  execFileSync("git", ["init", "-q"], { cwd })
-  const home = mkdtempSync(join(tmpdir(), `ctxpipe-setup-${name}-home-`))
-  return { cwd, home }
-}
-
-function ctxpipe(cwd: string, home: string, args: string[]): string {
-  return execFileSync(process.execPath, [BIN, ...args], {
-    cwd,
-    encoding: "utf8",
-    env: { ...process.env, HOME: home, CTXPIPE_ORG_SLUG: "", CTXPIPE_ORG: "" },
-  })
-}
-
-function plannedChanges(cwd: string, home: string, agents: string): string[] {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, [
-      "memory",
-      "init",
-      "--agents",
-      agents,
-      "--non-interactive",
-      "--dry-run",
-      "--json",
-    ]),
-  ) as { operations: string[] }
-  return out.operations
-}
-
-function doctorCheck(cwd: string, home: string, name: string) {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, ["memory", "doctor", "--json"]),
-  ) as {
-    checks: Array<{ name: string; status: string; detail: string }>
-  }
-  return out.checks.find((check) => check.name === name)
-}
 
 describe("memory init lists only the changes it makes", () => {
   it("plans no legacy cleanup in a new repository, also when home files exist", () => {
