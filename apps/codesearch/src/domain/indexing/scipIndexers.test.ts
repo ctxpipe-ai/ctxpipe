@@ -9,7 +9,20 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, relative, resolve } from "node:path"
 
-import { afterEach, describe, expect, it, vi } from "vitest"
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
+import {
+  afterAll,
+  afterEach,
+  beforeAll,
+  describe,
+  expect,
+  it,
+  vi,
+} from "vitest"
 
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
@@ -47,8 +60,17 @@ function writeFiles(root: string, files: Record<string, string>): void {
   }
 }
 
+// The process spans record the Node heap and the RSS limit of each indexer.
+const exporter = new InMemorySpanExporter()
+const provider = new NodeTracerProvider({
+  spanProcessors: [new SimpleSpanProcessor(exporter)],
+})
+beforeAll(() => provider.register())
+afterAll(() => provider.shutdown())
+
 afterEach(() => {
   vi.unstubAllGlobals()
+  exporter.reset()
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
@@ -151,19 +173,20 @@ describe("runScipIndexer", () => {
   })
 
   it.each([
-    // [container GiB, process slots, heap MB]: 80% of the container, less
-    // the service (1024), the indexer outside its heap (256), and one
-    // zoekt-index (640) in each other slot.
-    [4, 1, 1996],
-    [6, 2, 2995],
-    [8, 2, 4633],
-    [8, 4, 3353],
-    [12, 2, 7910],
-    [32, 2, 8192],
-    [2, 1, 512],
+    // [container GiB, process slots, heap MB, RSS limit MB]: the memory of
+    // one SCIP indexer is 80% of the container, less the service (1024) and
+    // one zoekt-index (640) in each other slot. The heap is that memory less
+    // the indexer outside its heap (256), from 512 MB to 8192 MB.
+    [4, 1, 1996, 2252],
+    [6, 2, 2995, 3251],
+    [8, 2, 4633, 4889],
+    [8, 4, 3353, 3609],
+    [12, 2, 7910, 8166],
+    [32, 2, 8192, 24550],
+    [2, 1, 512, 614],
   ])(
-    "gives scip-python and scip-typescript of a Svelte project the heap that a %s GiB container with %s slots leaves, and scip-tsrs no heap",
-    async (containerGiB, slots, heapMb) => {
+    "gives a %s GiB container with %s slots: Node heap %s MB, scip-tsrs RSS limit %s MB",
+    async (containerGiB, slots, heapMb, rssLimitMb) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const svelteCheckoutPath = join(directory, "svelte-checkout")
@@ -203,6 +226,20 @@ describe("runScipIndexer", () => {
           ["scip-python", `--max-old-space-size=${heapMb}`],
           ["scip-tsrs", undefined],
           ["scip-typescript", `--max-old-space-size=${heapMb}`],
+        ])
+        // scip-tsrs has no heap flag, so it gets the RSS limit.
+        expect(
+          exporter
+            .getFinishedSpans()
+            .filter((span) => span.name === "scip.indexer.process")
+            .map((span) => [
+              span.attributes["scip.process.heap_mb"],
+              span.attributes["scip.process.rss_limit_mb"],
+            ]),
+        ).toEqual([
+          [heapMb, undefined],
+          [undefined, rssLimitMb],
+          [heapMb, undefined],
         ])
       } finally {
         vi.restoreAllMocks()
