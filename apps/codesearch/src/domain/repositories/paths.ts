@@ -114,7 +114,8 @@ export async function resolveContainedRealPath(
  * Finds each symlink in the checkout whose target is outside the checkout,
  * with the rule of `resolveContainedRealPath`. A symlink whose target does
  * not exist is checked with its literal target. The walk does not follow
- * symlinks and skips `.git`. The result holds repo-relative paths, sorted.
+ * symlinks and skips the `.git` folder. The result holds repo-relative
+ * paths, sorted.
  */
 export async function findSymlinksOutsideCheckout(
   checkoutPath: string,
@@ -126,7 +127,9 @@ export async function findSymlinksOutsideCheckout(
   const pending = [base]
   for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
     for (const entry of await readdir(dir, { withFileTypes: true })) {
-      if (hasGitSegment(entry.name)) continue
+      // Only `.git` itself: a name such as `pkg\.git\x` is a normal folder
+      // on Linux, and pyrefly reads it.
+      if (entry.name.toLowerCase() === ".git") continue
       const path = join(dir, entry.name)
       if (entry.isDirectory()) {
         pending.push(path)

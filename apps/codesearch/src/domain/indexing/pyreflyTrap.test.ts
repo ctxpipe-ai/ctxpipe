@@ -292,23 +292,28 @@ describe("pyrefly reads no file outside the checkout", () => {
     },
   )
 
-  it(
-    "fails the run when a symlink leaves the checkout",
+  it.each([
+    { name: "in a package", folder: "app" },
+    // A normal folder name on Linux and macOS, with `.git` in it.
+    { name: "in a folder whose name holds .git", folder: "pkg\\.git\\assets" },
+  ])(
+    "fails the run when a symlink leaves the checkout: $name",
     { timeout: 60_000 },
-    async () => {
-      const checkoutPath = await checkout("outside-symlink")
+    async ({ name, folder }) => {
+      const checkoutPath = await checkout(name.replaceAll(/\W+/g, "-"))
       await writeFiles(dirname(checkoutPath), {
         "secret.py": '"""SYMLINK_DOC"""\n\nTOKEN = "x"\n',
       })
+      await mkdir(join(checkoutPath, folder), { recursive: true })
       await symlink(
         join(dirname(checkoutPath), "secret.py"),
-        join(checkoutPath, "app/linked.py"),
+        join(checkoutPath, folder, "linked.py"),
       )
 
       expect(await plainRun(checkoutPath)).toContain("SYMLINK_DOC")
 
       await expect(codesearchRun(checkoutPath)).rejects.toThrow(
-        "symlinks to paths outside it (app/linked.py)",
+        `symlinks to paths outside it (${folder}/linked.py)`,
       )
     },
   )

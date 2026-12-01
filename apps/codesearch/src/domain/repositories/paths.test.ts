@@ -258,9 +258,16 @@ describe("findSymlinksOutsideCheckout", () => {
       await symlink("../main.py", join(checkout, "src/nested/inside.py"))
       await symlink("missing.py", join(checkout, "src/dangling.py"))
       await symlink(join(directory, "secret.py"), join(checkout, ".git/hook"))
+      // Only the `.git` folder is skipped, not a name that holds `.git`.
+      await mkdir(join(checkout, "pkg\\.git\\assets"))
+      await symlink(
+        join(directory, "secret.py"),
+        join(checkout, "pkg\\.git\\assets/link.py"),
+      )
 
       expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
         "file.py",
+        "pkg\\.git\\assets/link.py",
         "src/dir",
         "src/nested/gone.py",
       ])

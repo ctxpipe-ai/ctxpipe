@@ -5,9 +5,9 @@ import { pathToFileURL } from "node:url"
 
 // The age rule of the release pins of codesearch (ADR-078, decision 5), as
 // `minimumReleaseAge` in pnpm-workspace.yaml for npm and
-// check-cargo-lock-age.mjs for crates. For each URL that the change adds to
-// apps/codesearch/release-assets.txt (against the merge base with
-// origin/main), the check reads the GitHub release and the entry of the
+// check-cargo-lock-age.mjs for crates. For each entry that the change adds
+// to apps/codesearch/release-assets.txt (against the merge base with
+// origin/main), also a known URL with a new checksum, the check reads the GitHub release and the entry of the
 // pinned asset. It fails when the release (`published_at`) or the asset
 // (`updated_at`) is less than 7 days old, because a release asset can be
 // replaced after the release. It also fails when it cannot find the asset,
@@ -32,13 +32,15 @@ const git = (root, ...args) =>
     stdio: ["ignore", "pipe", "ignore"],
   })
 
-// The URLs of a release-assets.txt: the third column of each entry.
-const urls = (text) =>
+// The entries of a release-assets.txt, as `<sha256> <url>`: a new checksum
+// of a known URL is a new asset, because an asset can be replaced.
+const entries = (text) =>
   text
     .split("\n")
     .filter((line) => line.trim() && !line.startsWith("#"))
-    .map((line) => line.split("\t")[2]?.trim())
-    .filter(Boolean)
+    .map((line) => line.split("\t").map((column) => column.trim()))
+    .filter(([, sha, url]) => sha && url)
+    .map(([, sha, url]) => ({ sha, url, key: `${sha} ${url}` }))
 
 // Checks each URL that differs from `base`. Returns the problems.
 export async function check({ root, base, now = Date.now(), token }) {
@@ -48,10 +50,10 @@ export async function check({ root, base, now = Date.now(), token }) {
   } catch {
     // A new manifest: each URL is new.
   }
-  const known = new Set(urls(before))
-  const added = urls(readFileSync(join(root, manifest), "utf8")).filter(
-    (url) => !known.has(url) && !ownReleases.test(url),
-  )
+  const known = new Set(entries(before).map(({ key }) => key))
+  const added = entries(readFileSync(join(root, manifest), "utf8"))
+    .filter(({ key, url }) => !known.has(key) && !ownReleases.test(url))
+    .map(({ url }) => url)
   const headers = {
     Accept: "application/vnd.github+json",
     "User-Agent": "ctxpipe-ci (https://github.com/ctxpipe-ai/ctxpipe)",

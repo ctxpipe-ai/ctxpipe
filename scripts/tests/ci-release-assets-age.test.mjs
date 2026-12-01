@@ -21,10 +21,9 @@ after(() => server.close())
 const now = Date.parse("2026-12-01T00:00:00Z")
 const daysAgo = (days) => new Date(now - days * 86_400_000).toISOString()
 const manifest = "apps/codesearch/release-assets.txt"
-const sha = "0".repeat(64)
 const download = (repo, tag, asset) =>
   `https://github.com/${repo}/releases/download/${tag}/${asset}`
-const entry = (name, url) => `${name}\t${sha}\t${url}\n`
+const entry = (name, url, sha = "0".repeat(64)) => `${name}\t${sha}\t${url}\n`
 
 function git(dir, ...args) {
   return execFileSync("git", args, { cwd: dir, encoding: "utf8" }).trim()
@@ -123,6 +122,24 @@ test("fails a missing asset, a missing release and a URL that is not a release d
       `${manifest}: ${tool}: the release example/tool 1.0.0 has no asset tool-linux-arm64.tar.gz`,
       `${manifest}: ${gone}: the release example/gone 0.1.0 was not found (https://api.github.com/repos/example/gone/releases/tags/0.1.0: HTTP 404)`,
       `${manifest}: ${plain} is not a GitHub release download, so it has no publish date`,
+    ])
+  } finally {
+    repo.done()
+  }
+})
+
+test("checks a known URL again when only its checksum changes", async () => {
+  // The asset was replaced in an old release; the PR takes the new checksum.
+  const repo = repository(
+    entry("tool-arm64.tar.gz", tool),
+    entry("tool-arm64.tar.gz", tool, "1".repeat(64)),
+  )
+  onGitHub("example/tool", "1.0.0", daysAgo(60), {
+    "tool-linux-arm64.tar.gz": daysAgo(1),
+  })
+  try {
+    assert.deepEqual(await check({ root: repo.dir, base: repo.base, now }), [
+      `${manifest}: the asset ${tool} was published on ${daysAgo(1)}, 1.0 days ago; it must be on GitHub for 7 days`,
     ])
   } finally {
     repo.done()
