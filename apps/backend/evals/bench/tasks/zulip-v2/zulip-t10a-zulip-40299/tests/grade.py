@@ -18,6 +18,11 @@ Harbor copies only the task folder into the container. The grader of a task
   lowers the score (an answer that cites each hit of a search scores low).
 - `claims` (T4): the claims rubric.
 
+The citation forms of a twin other than Zulip are in gold.json
+(`citationForms`): a pattern of a cited record and the template of its key
+(`$1` is the first group, URL-decoded). With no forms, the Zulip forms below
+apply.
+
 The claims rubric needs the judge panel, which has no place in the container
 (the verifier has no network). For those graders this verifier writes the
 part that code can score, the answer, and `needsPanel: true`; `taskset.ts
@@ -101,8 +106,19 @@ def rule_items(text: str) -> set[str]:
     return items
 
 
-def citation_items(text: str) -> set[str]:
-    """The issues, pull requests and chat topics that `text` cites, as keys."""
+def citation_items(text: str, forms: list | None = None) -> set[str]:
+    """The records that `text` cites, as keys: by `forms` (pattern, key
+    template), or else the issues, pull requests and chat topics of Zulip.
+    A group of a form is URL-decoded (`+` is a space): a wiki title can be
+    in a URL."""
+    if forms is not None:
+        from urllib.parse import unquote_plus
+
+        return {
+            re.sub(r"\$(\d)", lambda group: unquote_plus(match.group(int(group.group(1))) or ""), template)
+            for pattern, template in forms
+            for match in re.finditer(pattern, text)
+        }
     keys = set()
     for repo, number in re.findall(r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)", text):
         keys.add(f"gh:{repo}#{number}")
@@ -175,7 +191,7 @@ def grade(gold: dict, text: str) -> dict:
         }
     # The citation part of T3 and T5: the recall of the gold records, with a
     # cap on the citations that do not count against it (twice the gold, plus two).
-    cited = citation_items(text)
+    cited = citation_items(text, gold.get("citationForms"))
     found = [c for c in gold.get("citations", []) if cited & set(c["aliases"])]
     hits = {alias for c in found for alias in c["aliases"]} & cited
     extra = len(cited - hits)

@@ -9,8 +9,12 @@ Zulip twin). A candidate is kept when its trail holds two sources or more
 repositories or more. A pull request anchor also needs a wiki page or a
 mail thread in its trail, or two repositories: a pull request and the Jira
 issue that it fixes is a fix, not a decision trail. Each record of the
-trail is a path of the context repo, with its text, so that the drafter and
-the judge panel can pick the gold (3 to 4 records) from it.
+trail is a path of the context repo, with its text and its vendor URL (the
+Jira browse URL, the cwiki page URL, the lists.apache.org thread URL, or the
+GitHub URL), so that the drafter and the judge panel can pick the gold (3 to
+4 records) from it. The refs map gives the store ref of each path, and the
+store ref gives the vendor URL. The front matter of a context document holds
+the URL of its mirror shape (Linear, Slack), not the vendor URL.
 
 The links that the miner follows:
 - `FLINK-123`, and a Jira browse URL: the Jira issue (Linear shape);
@@ -50,6 +54,9 @@ from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
+# The URL forms of the twin, which taskset.ts reads too: a context path
+# pattern and its vendor URL, and the thread URL of a mail message id.
+TASKSET = json.loads((BENCH / "arms.json").read_text())["twins"]["flink-v1"]["taskset"]
 T = PLAN["cutoff"]
 # The end of the window of the post-T events: the end of 2 Dec in UTC. The
 # last pull ended at 2026-12-01T14:45Z, so no pulled event is after it.
@@ -89,6 +96,11 @@ class Context:
 
     def __init__(self, root: Path, clone: Path, refs: dict):
         self.clone = clone
+        # The first ref of a path is its root: store-to-context.ts writes the
+        # root of a mail thread first, then each reply.
+        self.urls = {}
+        for ref, path in refs.items():
+            self.urls.setdefault(path, vendor_url(ref, path))
         store = root / "store"
         self.jira = {ref[5:]: path for ref, path in refs.items() if ref.startswith("jira:")}
         stored = {path.stem for path in (store / "jira" / "issues").glob("*/*.json")}
@@ -160,9 +172,19 @@ def repo_of(ref: str) -> str | None:
     return ref.split("/")[3] if ref.startswith("github/") else None
 
 
-def url_of(ref: str, text: str) -> str:
-    head = frontmatter(text) if text.startswith("---") else {}
-    return head.get("url") or head.get("permalink") or ref
+def vendor_url(ref: str, path: str) -> str:
+    """The URL at its vendor of a store ref, whose context path is `path`:
+    by the URL forms of the twin (arms.json), or the GitHub URL."""
+    prefix, _, key = ref.partition(":")
+    if prefix == "mail":
+        return TASKSET["refs"]["threadUrl"].replace("$1", key.split("/", 1)[1])
+    for pattern, url in TASKSET["urls"]:
+        if re.fullmatch(pattern, path):
+            return re.sub(pattern, url.replace("$1", r"\1"), path)
+    if prefix != "github":
+        raise SystemExit(f"The twin flink-v1 has no URL form for {path}")
+    repo, number = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key).groups()
+    return f"https://github.com/{repo}/{'pull' if path.startswith('github/pulls/') else 'issues'}/{number}"
 
 
 def trail(context: Context, records: list[str], anchor_ref: str | None) -> list[str]:
@@ -283,7 +305,7 @@ def main():
             evidence = []
             for ref in found:
                 text = context.text(ref)
-                evidence.append({"ref": ref, "kind": kind(ref), "url": url_of(ref, text), "text": EMAIL.sub("[email]", text)})
+                evidence.append({"ref": ref, "kind": kind(ref), "url": context.urls[ref], "text": EMAIL.sub("[email]", text)})
             candidates.append({
                 "id": f"flink-t5-{source}-{anchor['key'].lower()}",
                 "family": "T5",
