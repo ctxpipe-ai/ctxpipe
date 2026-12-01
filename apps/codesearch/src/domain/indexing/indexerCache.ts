@@ -66,6 +66,10 @@ export function indexerCacheEnv(
     // The toolchain stays in the image: RUSTUP_HOME, RUSTC and PATH name it.
     CARGO_HOME: join(cacheDir, "cargo"),
     CARGO_TARGET_DIR: join(cacheDir, "cargo-target"),
+    // No registry: the indexers run with no network (ADR-079, decision 5).
+    GOPROXY: "off",
+    CARGO_NET_OFFLINE: "true",
+    MAVEN_ARGS: "--offline",
     TMPDIR: tempDir,
     GOTMPDIR: tempDir,
     // The JVM reads its home from /etc/passwd, not from HOME: Maven and Gradle

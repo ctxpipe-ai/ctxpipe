@@ -205,4 +205,12 @@ describe("indexerCacheEnv", () => {
       CARGO_HOME: "/c/cargo",
     })
   })
+
+  it("keeps Go, Cargo and Maven off their registries", () => {
+    expect(indexerCacheEnv("/c", "/t")).toMatchObject({
+      GOPROXY: "off",
+      CARGO_NET_OFFLINE: "true",
+      MAVEN_ARGS: "--offline",
+    })
+  })
 })
