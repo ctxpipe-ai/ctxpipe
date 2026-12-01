@@ -255,7 +255,7 @@ function WorkspaceBuild(props: {
   if (props.build === "ready") return null
   if (props.build === "failed") {
     return (
-      <div className="flex items-center gap-3">
+      <div className="flex flex-wrap items-center gap-x-3">
         {/* The words are flex items of the status, so each one takes the role. */}
         <p className="ctx-indexing-failed">
           <span className="ctx-indexing-failed-dot" aria-hidden />
@@ -264,7 +264,7 @@ function WorkspaceBuild(props: {
         <Button
           variant="quiet"
           size="sm"
-          className="flush-y"
+          className="flush-y shrink-0"
           onPress={props.onOpenBuild}
         >
           See the error
@@ -348,16 +348,18 @@ function GuideRows(props: {
               <span className="ctx-node size-7 text-zinc-300 [&>svg]:size-4">
                 {copy.icon}
               </span>
-              <div className={guideRowTextClassName}>
-                <p className="type-label text-foreground">{copy.title}</p>
-                <p className="type-body text-muted-foreground">{copy.body}</p>
-                {row.pending ? (
-                  <AwaitingMergeLink change={row.pending} />
-                ) : null}
+              {/* The text and its action have the related space. */}
+              <div className={cn(guideRowTextClassName, "gap-related")}>
+                <div className="flex flex-col gap-pair">
+                  <p className="type-label text-foreground">{copy.title}</p>
+                  <p className="type-body text-muted-foreground">{copy.body}</p>
+                  {row.pending ? (
+                    <AwaitingMergeLink change={row.pending} />
+                  ) : null}
+                </div>
                 <ActionButton
                   action={props.actions[row.id]}
                   variant="primary"
-                  className="mt-pair"
                 />
               </div>
             </li>

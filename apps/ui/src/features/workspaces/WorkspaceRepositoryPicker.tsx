@@ -645,10 +645,15 @@ function GithubAppAccessLine(props: {
             href={props.manageUrl}
             target="_blank"
             rel="noopener noreferrer"
-            className={`${focusVisibleClassName} inline-flex items-center gap-1 rounded-sm text-teal-400 hover:text-teal-300`}
+            // An inline link (not inline-flex), so that the trim of the
+            // line reaches its text.
+            className={`${focusVisibleClassName} rounded-sm text-teal-400 hover:text-teal-300`}
           >
             Change access
-            <IconExternalLink className="size-3.5" aria-hidden />
+            <IconExternalLink
+              className="ml-1 inline-block size-3.5 align-text-bottom"
+              aria-hidden
+            />
           </Link>
         </>
       ) : (

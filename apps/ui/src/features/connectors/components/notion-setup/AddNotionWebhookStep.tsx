@@ -82,8 +82,12 @@ export function AddNotionWebhookStep({
         </div>
       ) : (
         <div className="flex items-start gap-3">
-          <span className="cap-icon text-sm text-muted-foreground">
-            <Spinner className="size-full" />
+          {/* The spinner centers on the axis of the step markers (18 px)
+              and on the first line of the text. */}
+          <span className="flex w-4.5 shrink-0 justify-center">
+            <span className="cap-icon text-sm text-muted-foreground">
+              <Spinner className="size-full" />
+            </span>
           </span>
           <p className="type-body text-muted-foreground">
             Waiting for Notion to send a verification token to that URL...

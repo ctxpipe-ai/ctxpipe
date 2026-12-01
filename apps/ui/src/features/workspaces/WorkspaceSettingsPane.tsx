@@ -2,7 +2,7 @@ import { IconAlertTriangle, IconCircleCheck } from "@tabler/icons-react"
 import { useLocation } from "@tanstack/react-router"
 import { Link } from "react-aria-components"
 
-import { Skeleton, useSkeletonHold } from "@/components/ui/Skeleton"
+import { SkeletonCapLine, useSkeletonHold } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { WORKSPACE_UPGRADES_HASH } from "@/features/workspace-upgrades/queries"
 import {
@@ -77,10 +77,7 @@ export function WorkspaceSettingsPane(props: {
             title="Workspace settings"
             description={
               summaryLoading ? (
-                // A bone in a trimmed line: the box of one summary line.
-                <p>
-                  <Skeleton className="inline-block h-3 w-72" />
-                </p>
+                <SkeletonCapLine className="type-body" boneClassName="w-72" />
               ) : (
                 <SettingsSummary needs={needs} running={running} />
               )
