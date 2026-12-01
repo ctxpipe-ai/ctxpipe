@@ -4,8 +4,9 @@ A candidate is a post-T event, in (T, END], whose text links pre-T records
 of the store: a Jira issue made after T, a dev@ thread started after T, or
 a pull request opened after T. Its trail is each pre-T record that the text
 links, and one more link hop from those records (as the T5 family of the
-Zulip twin). A candidate is kept when its trail holds two source kinds or
-more, or pull requests of two repositories or more. Each record of the
+Zulip twin). A candidate is kept when its trail holds two sources or more
+(GitHub pull requests and issues are one source), or GitHub records of two
+repositories or more. Each record of the
 trail is a path of the context repo, with its text, so that the drafter and
 the judge panel can pick the gold (3 to 4 records) from it.
 
@@ -273,7 +274,7 @@ def main():
             # decision trail: a pull request needs a wiki page or a thread.
             if source == "pulls" and not kinds & {"wiki", "mail"} and len(repos) < 2:
                 continue
-            stats[f"{source}: trail of two kinds or repos"] += 1
+            stats[f"{source}: trail of two sources or repos"] += 1
             evidence = []
             for ref in found:
                 text = context.text(ref)
