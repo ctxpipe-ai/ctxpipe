@@ -73,7 +73,7 @@ The CTO decided this on 2026-11-23 ([CTX-1556](https://linear.app/ctxpipe/issue/
 ### Consequences of the runner revision
 
 - A runner fault that the LLM stage does not foresee and that no canary or test of the CI scripts finds reaches `main`. The full nightly run on `main` finds it (ADR-062).
-- A screenshot check has `selectAll`, so a model step cannot drop it. The listing names the runner files of a check (`runnerInputs`), and the factory release that ctxpipe pins since CTX-1556 lets the LLM stage drop a screenshot check that only a runner input reached.
+- A screenshot check has `selectAll`, so a model step cannot drop it. The listing names the runner files of a check (`runnerInputs`), and the factory release that ctxpipe pins since CTX-1556 lets the LLM stage drop a screenshot check that only a runner input reached. Since [CTX-1557](https://linear.app/ctxpipe/issue/CTX-1557), `.node-version` is a runner input of the screenshot lane too (`laneRunnerInputs` in `runner-inputs.mjs` has the evidence), and the pinned factory release gives the same reason to a `package.json` change that only runs a check (`version`, `engines`, `packageManager`, a script outside each build and install).
 - `selected.mjs` is no longer a full-run input. A PR that changes how it reads `plan.json` meets the plan of the base revision in its own run. A mismatch fails the run, because the merge gate needs a record for each planned check.
 - A canary is a real check of the job, so a flaky canary can fail the run. Its job runs a failed canary with a stored pass once more (Contradiction rule). In a gated run the upgrade job also runs its checks through `selected.mjs`, so this holds for an upgrade canary too ([CTX-1557](https://linear.app/ctxpipe/issue/CTX-1557)).
 

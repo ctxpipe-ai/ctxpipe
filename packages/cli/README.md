@@ -49,19 +49,23 @@ npx ctxpipe doctor mcp \
   --url "https://app.example.com/mcp" \
   --json
 
-# API-key initialize (reads CTXPIPE_API_KEY from this process)
+# MCP read with an API key (reads CTXPIPE_API_KEY from this process)
 CTXPIPE_API_KEY=ctxp_... npx ctxpipe doctor mcp \
   --url "https://app.example.com/mcp"
 ```
 
-The command checks backend reachability, the unauthenticated Bearer challenge,
-RFC 9728 protected-resource metadata, and RFC 8414 authorisation-server
-metadata. If `CTXPIPE_API_KEY` is set in the doctor process, it sends `x-api-key`
-on initialize and a `ready-for-api-key` result means HTTP 2xx initialize
-succeeded. Without the variable, a `ready-for-oauth` result means discovery is
-coherent; it does not prove that browser OAuth, authenticated tools, or
-an MCP tool call work. The doctor does not accept bearer tokens and does not test
-STDIO servers.
+The command runs the target checks of the origin: `/.status`, the UI, the
+RFC 9728 protected-resource metadata, the RFC 8414 authorization-server
+metadata, the unauthenticated Bearer challenge of `/mcp`, and the OpenAPI spec.
+If `CTXPIPE_API_KEY` is set in the doctor process, it also reads through MCP
+with `x-api-key` (`tools/list` and a `list_workspaces` call), and a
+`ready-for-api-key` result means that read passed. Without the variable, a
+`ready-for-oauth` result means discovery is coherent. It does not prove that
+browser OAuth works. The doctor does not accept bearer tokens and does not
+test STDIO servers.
+
+Each check result has the fields `id`, `status` (`pass`, `fail` or `skip`),
+`detail` and, for some failures, `fix.say`. A failed check sets exit code 1.
 
 For the authenticated part of the investigation, use the external,
 version-pinned MCP Inspector:
@@ -73,6 +77,20 @@ npx @modelcontextprotocol/inspector@2.16.0
 Connect it to `https://app.example.com/mcp` with the Streamable HTTP transport.
 It runs OAuth, `tools/list`, and tool calls. The MCP Inspector is not bundled
 into the `ctxpipe` package or the self-hosted backend.
+
+### Target checks in code
+
+The same checks are a library export, for a deploy pipeline or a test:
+
+```ts
+import { runTargetChecks } from "ctxpipe/checks"
+
+const results = await runTargetChecks({
+  baseUrl: "https://app.example.com",
+  apiKey: process.env.CTXPIPE_API_KEY,
+})
+const failed = results.filter((result) => result.status === "fail")
+```
 
 ### Local memory (Markdown-only)
 
@@ -89,6 +107,10 @@ npx ctxpipe memory capture summary
 ```
 
 Observe appends candidates under `.ai/memory/events/` (fail-open). Summary prints promotion candidates; it does **not** write durable ADRs. Agents promote via capture skills and update `index.md` files.
+
+`memory init` also turns off Claude Code auto memory and Codex memories in the repository (`autoMemoryEnabled: false` in `.claude/settings.json`, `memories = false` under `[features]` in `.codex/config.toml`), so that `.ai/memory` is the one agent memory. The wizard asks first; `--keep-host-memory` keeps them on. A `.codex/config.toml` with any other `features` form than a plain `[features]` table stays as it is, and init names the step. `memory doctor` reads the committed setting of each host and warns when it is on, not set, or not readable; a user setting or an environment variable on a machine can still change it.
+
+By default, Claude Code skips `AGENTS.md` when the project has a `CLAUDE.md`, and only your user settings can change that ([Claude Code docs](https://code.claude.com/docs/en/memory#choose-which-instruction-files-load)). At user scope, `memory init` sets `"instructionFiles": "claude-md-and-agents-md"` under `pluginConfigs."cc-plugin-agents-md@builtin".options` in `~/.claude/settings.json`, so Claude Code loads `AGENTS.md` beside `CLAUDE.md`. A value that you set stays. The wizard asks first; `--keep-claude-instruction-files` skips the step. `memory doctor` reports in one line when the `AGENTS.md` of the repository has its own instructions and your user settings do not set the value. The memory rule does not depend on it: Claude Code reads `.claude/rules/ai-memory.md`.
 
 Interactive `memory init` can optionally store an org slug; local Markdown memory works without login. Non-interactive mode defaults `--scope` to `repo` and does not require `--org`.
 

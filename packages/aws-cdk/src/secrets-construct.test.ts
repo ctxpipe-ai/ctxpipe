@@ -3,14 +3,21 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
-import type {
-  CtxPipeConnectorSecretsProps,
-  CtxPipeDecisionModelProps,
-} from "./types"
+import {
+  backendEnvironment,
+  TEST_DECISION_MODEL,
+  testDomain,
+} from "./test-fixtures"
+import type { CtxPipeConnectorSecretsProps, CtxPipeProps } from "./types"
+
+const BEDROCK: Pick<CtxPipeProps, "modelProvider" | "decisionModel"> = {
+  modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
+  decisionModel: TEST_DECISION_MODEL,
+}
 
 function synthCtxPipe(
   connectorSecrets?: CtxPipeConnectorSecretsProps,
-  decisionModel?: CtxPipeDecisionModelProps,
+  models = BEDROCK,
 ): Template {
   const app = new cdk.App()
   const stack = new cdk.Stack(app, "TestStack", {
@@ -18,16 +25,9 @@ function synthCtxPipe(
   })
   new CtxPipe(stack, "CtxPipe", {
     size: "small",
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
-    modelProvider: {
-      kind: "bedrock",
-      models: { fast: "openai.gpt-5.5" },
-    },
+    customDomain: testDomain(stack),
+    ...models,
     connectorSecrets,
-    decisionModel,
   })
   return Template.fromStack(stack)
 }
@@ -298,9 +298,12 @@ describe("SecretsConstruct decision model", () => {
 
   it("gives the backend and the worker of a Bedrock install the decision model and its key", () => {
     const template = synthCtxPipe(undefined, {
-      provider: "gemini",
-      apiKey: cdk.SecretValue.unsafePlainText("gemini-key"),
-      model: "gemini-decision-1",
+      ...BEDROCK,
+      decisionModel: {
+        provider: "gemini",
+        apiKey: cdk.SecretValue.unsafePlainText("gemini-key"),
+        model: "gemini-decision-1",
+      },
     })
     const secret = findResourceByIdFragment(
       template.findResources("AWS::SecretsManager::Secret"),
@@ -337,8 +340,14 @@ describe("SecretsConstruct decision model", () => {
     }
   })
 
-  it("sets no decision model setting when decisionModel is not given", () => {
-    const template = synthCtxPipe()
+  it("sets no decision model setting on OpenRouter when decisionModel is not given", () => {
+    const template = synthCtxPipe(undefined, {
+      modelProvider: {
+        baseUrl: "https://openrouter.ai/api/v1",
+        apiKey: cdk.SecretValue.unsafePlainText("model-key"),
+        models: { fast: "openai/gpt-6-luna" },
+      },
+    })
     expect(
       findResourceByIdFragment(
         template.findResources("AWS::SecretsManager::Secret"),
@@ -351,9 +360,12 @@ describe("SecretsConstruct decision model", () => {
   it("refuses a blank decision model ID", () => {
     expect(() =>
       synthCtxPipe(undefined, {
-        provider: "openai",
-        apiKey: cdk.SecretValue.unsafePlainText("key"),
-        model: "  ",
+        ...BEDROCK,
+        decisionModel: {
+          provider: "openai",
+          apiKey: cdk.SecretValue.unsafePlainText("key"),
+          model: "  ",
+        },
       }),
     ).toThrow("decisionModel.model must not be blank")
   })
@@ -420,5 +432,18 @@ describe("SecretsConstruct connector secrets", () => {
         ]),
       })
     }
+  })
+})
+
+describe("the GitHub App slug of the backend", () => {
+  it("is a plain variable from connectorSecrets.githubAppSlug, so that install links open the operator's app", () => {
+    expect(
+      backendEnvironment(synthCtxPipe({ githubAppSlug: "example-ctxpipe" }))
+        .GITHUB_APP_SLUG,
+    ).toBe("example-ctxpipe")
+    // Without it, the backend uses the slug of the hosted app.
+    expect(backendEnvironment(synthCtxPipe())).not.toHaveProperty(
+      "GITHUB_APP_SLUG",
+    )
   })
 })

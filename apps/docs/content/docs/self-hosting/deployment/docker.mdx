@@ -89,62 +89,56 @@ for two users, and it refuses the admin password `ctxpipe`.
 
 ## Settings that need an override file
 
-The deploy profile passes only a fixed list of variables from `.env` to each
-service. The list has the auth, model, OpenTelemetry, and sandbox settings, and
-the Slack, Linear, Notion, and PagerDuty connector secrets. Other values in `.env` do not
-reach the services. Add them to the `environment` of `backend` and `worker` in
-a `docker-compose.override.yml`. This applies to:
+The deploy profile passes a fixed list of variables from `.env` to each
+service. The list has these settings:
 
-- email: `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS`. Without them, ctxpipe
-  sends no verification, password reset, or invitation email;
-- social sign-in: `GITHUB_CLIENT_ID`, `GOOGLE_*`, and `MICROSOFT_*`;
-- Atlassian OAuth: `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`.
+- auth, model (`MODEL_VISION_NAME` too), OpenTelemetry, and sandbox;
+- email over SMTP: `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS`;
+- sign-in: `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `GITHUB_WEB_URL`,
+  `GITHUB_REDIRECT_URI`, `GOOGLE_*`, `MICROSOFT_*`, and `ATLASSIAN_*`;
+- the GitHub App of the deployment: `GITHUB_APP_ID`, `GITHUB_PRIVATE_KEY`,
+  `GITHUB_WEBHOOK_SECRET`, and `GITHUB_APP_SLUG`;
+- the Slack, Linear, Notion, and PagerDuty connector secrets.
+
+Put a multi-line value, for example the PEM key in `GITHUB_PRIVATE_KEY`, in
+double quotes in `.env`. The in-product GitHub wizard stores the App of its
+connection in the database, and needs no variable.
+
+Other values in `.env` do not reach the services. Add them to the
+`environment` of each service that reads them, in a
+`docker-compose.override.yml`. This applies to:
+
+- `EMAIL_TRANSPORT=ses`, with the AWS credentials and `AWS_REGION` of the SES
+  API, on `backend`. Without it, Compose sends email over SMTP;
+- `AUTH_ISSUER` and `AUTH_TOKEN_AUDIENCE_CODESEARCH`, on `backend`, `worker`,
+  and `codesearch`;
+- `NODE_OPTIONS`.
 
 ```yaml
 services:
   backend:
     environment:
-      SMTP_CONNECTION_URL: ${SMTP_CONNECTION_URL}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS}
+      AUTH_ISSUER: ${AUTH_ISSUER}
   worker:
     environment:
-      SMTP_CONNECTION_URL: ${SMTP_CONNECTION_URL}
-      EMAIL_FROM_ADDRESS: ${EMAIL_FROM_ADDRESS}
+      AUTH_ISSUER: ${AUTH_ISSUER}
+  codesearch:
+    environment:
+      AUTH_ISSUER: ${AUTH_ISSUER}
 ```
 
 An S3 disk for the old ClickHouse parts also needs an override file: mount
 your storage file on the `clickhouse` service. See
 [Keep old parts on S3](/docs/self-hosting/configuration#keep-old-parts-on-s3).
 
-The in-product GitHub wizard stores the GitHub App credentials in the database.
-The GitHub App therefore needs no variable.
-
 ## Persistent state
 
-<Callout type="warn" title="Keep the database data on a named volume">
-  The deploy profile mounts no named volume for `postgres`. Postgres keeps its
-  data in an anonymous Docker volume. `docker compose down -v` deletes it.
-  After `docker compose down`, the new container does not use the old volume.
-
-  Before people depend on the deployment, mount a named volume in
-  `docker-compose.override.yml`:
-
-  ```yaml
-  services:
-    postgres:
-      volumes:
-        - postgres_data:/var/lib/postgresql/data
-  volumes:
-    postgres_data:
-  ```
-
-  Do this before the first start. On a running deployment, first back up the
-  data. Then restore it into the new volume.
-</Callout>
+Each state is on a named volume. `docker compose down` keeps the volumes.
+`docker compose down -v` deletes them, the Postgres data too.
 
 | State | Where it is | Back it up |
 |---|---|---|
-| Postgres data | An anonymous volume of the `postgres` container, or your named volume | Yes |
+| Postgres data | `postgres_data` | Yes |
 | Knowledge content and graph | `clickhouse_data` | Yes, or rebuild it from the Workspace repositories |
 | Repository clone cache | `repo_cache` | No, codesearch clones again |
 | Zoekt indexes | `zoekt_index_deploy` | No, codesearch indexes again |
@@ -155,6 +149,58 @@ The GitHub App therefore needs no variable.
 | Secrets | `.env`, or your secret store | Yes |
 
 To back up Postgres, run `docker compose exec postgres pg_dump -U ctxpipe ctxpipe > backup.sql`.
+To back up ClickHouse, see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
+
+### Move the Postgres data to the named volume
+
+An older checkout of the deploy profile kept the Postgres data on an anonymous
+volume of the `postgres` container. The `postgres` service now mounts the
+named volume `postgres_data`. Copy the data to it once. If you start the stack
+without the copy, Postgres makes an empty database on `postgres_data`.
+
+If your `docker-compose.override.yml` mounts `postgres_data` at
+`/var/lib/postgresql/data`, the data is already there. Do not do these steps.
+You can remove those lines from the override file.
+
+Do these steps after you check out the new release, and before you start the
+stack. Run them from the repository root.
+
+1. Stop the stack, and find the volume of the `postgres` container:
+
+   ```bash
+   docker compose --profile deploy stop
+   OLD_VOLUME=$(docker inspect --format \
+     '{{range .Mounts}}{{if eq .Destination "/var/lib/postgresql/data"}}{{.Name}}{{end}}{{end}}' \
+     "$(docker compose ps --all --quiet postgres)")
+   echo "$OLD_VOLUME"
+   ```
+
+   The name of an anonymous volume is 64 hexadecimal characters. If the name
+   ends with `_postgres_data`, the stack started with the named volume
+   before the copy. Then see the paragraph after these steps.
+
+2. Copy the data. The command copies nothing, and fails, when `postgres_data`
+   is not empty:
+
+   ```bash
+   docker compose --profile deploy run --rm --no-deps -v "$OLD_VOLUME:/old:ro" \
+     --entrypoint sh postgres \
+     -c '[ -z "$(ls -A /var/lib/postgresql/data)" ] && cp -a /old/. /var/lib/postgresql/data/'
+   ```
+
+3. Continue the upgrade: build the images and start the stack (see
+   [Upgrades](/docs/self-hosting/upgrades#docker-compose-flow)). Then sign
+   in to make sure that your data is there. Keep the old volume until you
+   know that the data is complete. Then remove it with
+   `docker volume rm "$OLD_VOLUME"`.
+
+If the stack started before the copy, the old volume is still on the host,
+but no container uses it. `docker volume ls --filter dangling=true` lists it.
+Set `OLD_VOLUME` to its name. Then stop the stack, remove the new database
+(`docker compose --profile deploy rm --stop --force postgres`, then
+`docker volume rm <project>_postgres_data`), and do steps 2 and 3. This
+deletes the data that people wrote after that start.
 
 ### Database passwords
 
@@ -217,13 +263,20 @@ To read a plain git repository on a private git server, see
 
 ## Check the deployment
 
-- `docker compose --profile deploy ps` shows healthy services and a healthy
-  `dind`.
+- `docker compose --profile deploy ps` shows `postgres`, `clickhouse`,
+  `dind`, `backend`, `worker`, `ui`, and `codesearch` as `healthy`.
+  `agent-vault` has no health check: it shows as running. See
+  [Health checks](/docs/self-hosting/operations#health-checks) for what each
+  check tests.
+- `docker compose logs migrate` ends with `[migrate] done`, and has no
+  `knowledge_plane.backfill_failed` error.
 - `curl https://<public-origin>/.status` returns `ok`.
 - You can sign in through the public origin.
 - A linked repository reaches **Indexed**.
 - Workspace chat answers, and `docker compose exec dind docker ps` shows its
   sandbox.
+- After the first projection of the Workspace, `search_knowledge` returns
+  results (see [Knowledge plane](/docs/self-hosting/knowledge-plane)).
 - An MCP client reaches `{AUTH_BASE_URL}/mcp`.
 
 See [Operations](/docs/self-hosting/operations#chat-sandboxes-docker-compose)

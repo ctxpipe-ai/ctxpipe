@@ -1,0 +1,16 @@
+[package]
+name = "scip-diff"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Compares the occurrences of two SCIP indexes"
+license = "MIT"
+
+[[bin]]
+name = "scip_diff"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+protobuf = "3"
+scip = "0.10"

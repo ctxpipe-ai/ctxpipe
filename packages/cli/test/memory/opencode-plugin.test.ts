@@ -7,15 +7,12 @@ import { describe, expect, it } from "vitest"
 
 import { OPENCODE_PLUGIN } from "../../src/memory/hooks.js"
 
-type ShellCall = { command: string; input: string }
+type ShellCall = { command: string; input: string; cwd?: string }
 type Hooks = {
   "chat.message": (
     input: { sessionID: string },
     output: { parts: Array<{ type: string; text?: string }> },
   ) => Promise<void>
-  event: (input: {
-    event: { type: string; properties?: { sessionID?: string } }
-  }) => Promise<void>
 }
 
 /** Stand-in for Bun's `$`: records the command and piped stdin, returns `stdout`. */
@@ -33,9 +30,13 @@ function fakeShell(stdout: string): {
       "",
     )
     const stdin = values.find((v) => v instanceof Response) as Response
-    calls.push(stdin.text().then((input) => ({ command, input })))
+    let cwd: string | undefined
+    calls.push(stdin.text().then((input) => ({ command, input, cwd })))
     const chain = {
-      cwd: () => chain,
+      cwd: (dir: string) => {
+        cwd = dir
+        return chain
+      },
       quiet: () => chain,
       nothrow: () => chain,
       text: async () => stdout,
@@ -52,17 +53,14 @@ async function loadPlugin(stdout: string) {
   const mod = (await import(pathToFileURL(file).href)) as {
     CtxpipeMemory: (ctx: unknown) => Promise<Hooks>
   }
-  const prompts: unknown[] = []
-  const client = {
-    session: { prompt: async (req: unknown) => prompts.push(req) },
-  }
   const shell = fakeShell(stdout)
+  // A session started in a subfolder: `directory` is that folder, `worktree` the root.
   const hooks = await mod.CtxpipeMemory({
-    client,
     $: shell.$,
-    directory: "/repo",
+    directory: "/repo/packages/app",
+    worktree: "/repo",
   })
-  return { hooks, prompts, calls: shell.calls }
+  return { hooks, calls: shell.calls }
 }
 
 describe("OpenCode memory capture plugin", () => {
@@ -76,40 +74,17 @@ describe("OpenCode memory capture plugin", () => {
     expect(call?.command).toContain(
       "memory capture observe --host opencode --event UserPromptSubmit",
     )
+    // From the root, so a capture script path of the repository resolves.
+    expect(call?.cwd).toBe("/repo")
     expect(JSON.parse(call?.input ?? "{}")).toMatchObject({
-      cwd: "/repo",
+      cwd: "/repo/packages/app",
       prompt: "From now on always use pnpm",
       session_id: "ses_1",
     })
   })
 
-  it("posts the Stop follow-up into the session when the turn ends", async () => {
-    const followup =
-      "Uncommitted memory (1 file on `main`): .ai/memory/lessons-learned.md."
-    const { hooks, prompts, calls } = await loadPlugin(
-      JSON.stringify({ followup_message: followup }),
-    )
-    await hooks.event({
-      event: { type: "session.idle", properties: { sessionID: "ses_1" } },
-    })
-    const [call] = await Promise.all(calls)
-    expect(call?.command).toContain(
-      "memory capture finalize --host opencode --event Stop",
-    )
-    expect(prompts).toEqual([
-      {
-        path: { id: "ses_1" },
-        body: { parts: [{ type: "text", text: followup }] },
-      },
-    ])
-  })
-
-  it("posts nothing when capture has nothing to say", async () => {
-    const { hooks, prompts } = await loadPlugin("{}")
-    await hooks.event({
-      event: { type: "session.idle", properties: { sessionID: "ses_1" } },
-    })
-    await hooks.event({ event: { type: "file.edited" } })
-    expect(prompts).toEqual([])
+  it("adds nothing to the session when a turn ends", async () => {
+    const { hooks } = await loadPlugin("{}")
+    expect(Object.keys(hooks)).toEqual(["chat.message"])
   })
 })

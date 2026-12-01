@@ -23,7 +23,7 @@ import { decideMode, fullRunResults, stepResults } from "../checks/gate.mjs"
 import { jobPlans, placeOf } from "../checks/plan.mjs"
 import { prerequisites, withNeeds } from "../checks/prerequisites.mjs"
 import { listProjects, projectCommands } from "../checks/projects.mjs"
-import { runnerFiles } from "../checks/runner-inputs.mjs"
+import { laneRunnerInputs, runnerFiles } from "../checks/runner-inputs.mjs"
 import { runsInOf } from "../checks/shard.mjs"
 import { uiBundledImports } from "../checks/ui-bundled-imports.mjs"
 import { vitestCommand } from "../ci/vitest-launch.mjs"
@@ -138,9 +138,14 @@ test("the manifest matches its schema and lists each check of each family", asyn
     assert.ok(existsSync(join(root, check.file)), check.file)
     assert.ok(existsSync(join(root, check.root)), check.root)
     assert.ok(check.file.startsWith(check.root), check.file)
+    // A Cargo file above a package is an input before it exists: adding one
+    // must select the Rust checks (projects.mjs).
+    const rust = check.family === "cargo" || check.lane === "cargo-lock-age"
     for (const input of check.inputs)
       assert.ok(
-        existsSync(join(root, input.replace(/\/\*\*$/, ""))),
+        (rust &&
+          /(^|\/)(\.cargo\/\*\*|Cargo\.toml|Cargo\.lock)$/.test(input)) ||
+          existsSync(join(root, input.replace(/\/\*\*$/, ""))),
         `${check.lane}: ${input}`,
       )
     for (const name of check.prerequisites ?? [])
@@ -399,17 +404,19 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The only check with the path guard, and the only eval check.
+  // The checks with the path guard: the only eval check, and the release
+  // test on AWS, which only the changelog of a release selects.
   const guarded = checks.filter((check) => check.selectBy)
+  assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
+    "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
+  ])
+  const evals = checks.filter((check) => check.family === "eval")
   assert.deepEqual(
-    guarded.map(({ id }) => id),
-    ["eval:bench:apps/backend/evals/bench/tiers.json#smoke"],
+    evals,
+    guarded.filter((check) => check.family === "eval"),
   )
-  assert.deepEqual(
-    checks.filter((check) => check.family === "eval"),
-    guarded,
-  )
-  const [smoke] = guarded
+  const [smoke] = evals
   assert.equal(smoke.selectBy, "inputs")
   assert.equal(smoke.stochastic, true)
   // Its inputs are exactly the code files of the tool surface, with no test
@@ -731,6 +738,8 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     notPortable,
     [
       "build:image",
+      // Cargo builds native code for the host.
+      "cargo:test",
       // The files of the denylist: one contracts file, and the backend
       // fetch test that stops real Git (CTX-1601).
       "vitest:backend",
@@ -1252,11 +1261,109 @@ test("the browser trace maps page coverage to source lines through the build's s
 
 test("the inputs of each project check hold its file", () => {
   // Else a change to the file selects no check.
-  for (const { id, file, inputs } of listProjects())
+  for (const { id, file, inputs, ownInputs = [] } of listProjects())
     assert.ok(
-      inputs.some((input) => matchesInput(input, file)),
+      [...inputs, ...ownInputs].some((input) => matchesInput(input, file)),
       id,
     )
+})
+
+test("a cargo check runs the format check, clippy and the tests in its package directory with only the Cargo environment", () => {
+  const home = mkdtempSync(join(tmpdir(), "ctxpipe-cargo-"))
+  try {
+    const tools = join(home, "bin")
+    mkdirSync(tools)
+    const channel = readFileSync(
+      join(root, "packages/scip-tsrs/rust-toolchain.toml"),
+      "utf8",
+    ).match(/channel = "([^"]+)"/)[1]
+    const tool = (name, body) =>
+      writeFileSync(join(tools, name), `#!/bin/sh\n${body}\n`, {
+        mode: 0o755,
+      })
+    tool(
+      "rustup",
+      `case "$1" in
+  toolchain) echo "${channel}-aarch64-apple-darwin" ;;
+  *) printf 'rustfmt-aarch64-apple-darwin\\nclippy-aarch64-apple-darwin\\n' ;;
+esac`,
+    )
+    tool(
+      "cargo",
+      `echo "$PWD|$*|$(env | cut -d= -f1 | sort | tr '\\n' ' ')" >> "$HOME/cargo.log"`,
+    )
+    const id = "cargo:test:packages/scip-tsrs/Cargo.toml"
+    const result = spawnSync(
+      process.execPath,
+      [script("run.mjs"), "--logs", join(home, "logs")],
+      {
+        cwd: root,
+        encoding: "utf8",
+        input: `${id}\n`,
+        env: {
+          ...process.env,
+          HOME: home,
+          PATH: `${tools}:${process.env.PATH}`,
+          // A value of the host that a build script must not read.
+          SECRET_OF_THE_HOST: "secret",
+        },
+      },
+    )
+    assert.equal(result.status, 0, result.stderr)
+    assert.equal(records(result)[0].status, "passed", result.stdout)
+    const runs = readFileSync(join(home, "cargo.log"), "utf8")
+      .trim()
+      .split("\n")
+      .map((line) => line.split("|"))
+    assert.deepEqual(
+      runs.map(([directory, args]) => [directory, args]),
+      ["fmt --check", "clippy --locked -- -D warnings", "test --locked"].map(
+        (args) => [join(root, "packages/scip-tsrs"), args],
+      ),
+    )
+    for (const [, , names] of runs) {
+      const environment = names.trim().split(" ")
+      assert.ok(environment.includes("PATH") && environment.includes("HOME"))
+      assert.ok(!environment.includes("SECRET_OF_THE_HOST"), names)
+    }
+  } finally {
+    rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test("the crate age check selects on the folder of each tracked Cargo.lock", () => {
+  const result = node([script("list.mjs")])
+  assert.equal(result.status, 0, result.stderr)
+  const check = JSON.parse(result.stdout).checks.find(
+    ({ lane }) => lane === "cargo-lock-age",
+  )
+  const locks = spawnSync("git", ["ls-files", "--", "*Cargo.lock"], {
+    cwd: root,
+    encoding: "utf8",
+  })
+    .stdout.trim()
+    .split("\n")
+  assert.ok(locks.length > 0)
+  for (const lock of locks)
+    assert.ok(check.inputs.includes(lock.replace(/Cargo\.lock$/, "**")), lock)
+  // A Cargo configuration or workspace file above a package selects the
+  // check and the cargo check of the package.
+  const cargo = JSON.parse(result.stdout).checks.find(
+    ({ family }) => family === "cargo",
+  )
+  for (const input of [
+    ".cargo/**",
+    "packages/.cargo/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "packages/Cargo.toml",
+  ]) {
+    assert.ok(check.inputs.includes(input), input)
+    assert.ok(cargo.inputs.includes(input), input)
+  }
+  // A new Cargo package in any folder selects the crate age check.
+  for (const input of ["**/Cargo.lock", "**/Cargo.toml"])
+    assert.ok(check.inputs.includes(input), input)
 })
 
 // CTX-1465: a change to a file of an ops package must select the typecheck
@@ -1311,8 +1418,10 @@ test("every check has the root toolchain files among its inputs, and a Storybook
   assert.ok(checks.some(({ lane }) => lane === "plays"))
   // The smoke check is selected only by the files of the tool surface: a
   // toolchain file does not change its verdict.
+  // Cargo, not Node or pnpm, builds and tests a Rust package, and its
+  // toolchain pin is in the package directory.
   for (const { id, family, inputs } of checks.filter(
-    (check) => !check.selectBy,
+    (check) => !check.selectBy && check.family !== "cargo",
   )) {
     for (const file of [
       "pnpm-lock.yaml",
@@ -1355,7 +1464,7 @@ test("the key of each cached check holds the module that lists and runs it", () 
     )
 })
 
-test("the runner inputs of a check of a selectAll lane are its runner files, the same in each check of a lane, and no other input matches one", () => {
+test("the runner inputs of a check of a selectAll lane are its runner files and the runner inputs of its lane, the same in each check of a lane, and no other input matches one", () => {
   // A selector keeps a screenshot check (`selectAll`) only when an input
   // other than a runner input reached it. The factory reads the lane inputs
   // from one check of each lane name, and it treats a runner file that
@@ -1389,7 +1498,13 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
   const { checks } = JSON.parse(result.stdout)
   const byLane = new Map()
   for (const check of checks) {
-    const expected = check.selectAll ? check.inputs.filter(isRunnerFile) : []
+    const expected = check.selectAll
+      ? check.inputs.filter(
+          (input) =>
+            isRunnerFile(input) ||
+            laneRunnerInputs[check.lane]?.includes(input),
+        )
+      : []
     assert.deepEqual(check.runnerInputs ?? [], expected, check.id)
     for (const file of expected)
       for (const input of check.inputs)
@@ -1407,8 +1522,11 @@ test("the runner inputs of a check of a selectAll lane are its runner files, the
     )
     byLane.set(lane, runnerList)
   }
-  // The screenshot lane has the runner as a runner input.
-  assert.equal(byLane.get("visual"), JSON.stringify(["scripts/checks/run.mjs"]))
+  // The screenshot lane has the Node pin and the runner as runner inputs.
+  assert.equal(
+    byLane.get("visual"),
+    JSON.stringify([".node-version", "scripts/checks/run.mjs"]),
+  )
 })
 
 test("the manifest lists a check for each job of the other pull request workflows", () => {
@@ -1443,9 +1561,10 @@ test("the manifest lists a check for each job of the other pull request workflow
     assert.ok(plugin.inputs.includes(input), input)
   assert.deepEqual(placeOf(plugin.id), { job: "lint" })
   // Each check that is not stochastic has a job that gives its result in a
-  // full run.
+  // full run. A host runs a `selectBy` check (the release test on AWS),
+  // never CI.
   for (const check of checks.values()) {
-    if (check.stochastic) continue
+    if (check.stochastic || check.selectBy) continue
     assert.ok(runsInOf(check.id), check.id)
   }
 })
@@ -1453,9 +1572,10 @@ test("the manifest lists a check for each job of the other pull request workflow
 test("the manifest lists a build check for each production image and package of CI", () => {
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
+  // A host runs the release test on AWS (`selectBy`), not CI.
   const builds = new Map(
     JSON.parse(result.stdout)
-      .checks.filter((check) => check.family === "build")
+      .checks.filter((check) => check.family === "build" && !check.selectBy)
       .map((check) => [check.id, check]),
   )
   const workflow = readFileSync(join(root, ".github/workflows/ci.yaml"), "utf8")

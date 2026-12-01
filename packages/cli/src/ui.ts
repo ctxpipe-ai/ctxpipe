@@ -84,6 +84,8 @@ export function describeOperation(op: Operation): string {
   if (op.type === "remove-path")
     return `remove ${relativePath(op.path, process.cwd())}`
   if (op.type === "run") return `run ${op.command.join(" ")}`
+  if (op.type === "symlink")
+    return `link ${relativePath(op.path, process.cwd())} to ${op.target}`
   return op.detail
 }
 

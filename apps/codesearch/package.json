@@ -35,6 +35,8 @@
     "jose": "^6.2.17",
     "pg": "^8.18.0",
     "protobufjs": "^8.7.1",
+    "smol-toml": "^1.9.1",
+    "yaml": "^2.8.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {

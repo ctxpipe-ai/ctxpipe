@@ -14,7 +14,11 @@ import {
 import type { Client, McpAuthMode } from "./constants.js"
 import { CLIENT_COMMANDS, CLIENT_LABELS, CLIENTS } from "./constants.js"
 import type { ApplyOperationResult } from "./fs-operations.js"
-import { applyOperation, applyOperations } from "./fs-operations.js"
+import {
+  applyOperation,
+  applyOperations,
+  operationChanges,
+} from "./fs-operations.js"
 import { diagnoseMcpEndpoint, formatMcpDoctorResult } from "./mcp/doctor.js"
 import {
   buildCtxpipeConfigOperation,
@@ -27,7 +31,13 @@ import {
   validateScope,
 } from "./mcp/mcp-operations.js"
 import { normalizeBaseUrl } from "./mcp/paths.js"
-import { buildMemoryHookOperations } from "./memory/hooks.js"
+import { assertCaptureScriptStaysInRepository } from "./memory/capture-runner.js"
+import { planClaudeInstructionFiles } from "./memory/claude-instruction-files.js"
+import {
+  buildMemoryHookOperations,
+  codexHookApprovalOperations,
+} from "./memory/hooks.js"
+import { planHostMemory } from "./memory/host-memory.js"
 import { buildMemoryUpgradeOperations } from "./memory/upgrade.js"
 import { promptConfirm, promptInitWizard, promptMcpWizard } from "./prompts.js"
 import { commandExists } from "./system.js"
@@ -59,6 +69,9 @@ type InitRunOpts = {
   auth?: string
   /** Tri-state: true = always enable, false = always skip, undefined = ask in interactive mode. */
   memory?: boolean
+  /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
+  keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
 }
 
 type McpAddRunOpts = {
@@ -157,14 +170,36 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
   const hookOps = memoryEnabled
     ? buildMemoryHookOperations({ clients: agents, scope, context })
     : []
+  const hostMemory = memoryEnabled
+    ? await planHostMemory({
+        interactive,
+        keepHostMemory: opts.keepHostMemory,
+        clients: agents,
+        scope,
+        cwd: context.cwd,
+      })
+    : { operations: [], summary: [] }
   const operations = [
     ctxpipeConfig,
     ...mcpOps,
     ...upgradeOps,
     ...memoryOps,
     ...hookOps,
+    ...hostMemory.operations,
+    ...(memoryEnabled
+      ? await planClaudeInstructionFiles({
+          interactive,
+          keep: opts.keepClaudeInstructionFiles,
+          clients: agents,
+          scope,
+          cwd: context.cwd,
+          homeDir: context.homeDir,
+        })
+      : []),
+    ...codexHookApprovalOperations(hookOps),
   ]
 
+  assertCaptureScriptStaysInRepository(operations, context)
   await confirmAndApply({
     operations,
     json: opts.json,
@@ -178,7 +213,9 @@ export async function runInit(opts: InitRunOpts): Promise<void> {
       `Agents ${agentsLabel(agents, answers.mcp)}`,
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
       `Memory ${memoryEnabled ? "enabled (Markdown .ai/memory + capture hooks)" : "disabled"}`,
+      ...hostMemory.summary,
     ],
+    installsMcp: answers.mcp,
   })
 }
 
@@ -282,6 +319,7 @@ export async function runMcpAdd(opts: McpAddRunOpts): Promise<void> {
       `Agents ${agentsLabel(clients, true)}`,
       `MCP auth ${describeMcpAuth(mcpAuth)}`,
     ],
+    installsMcp: true,
   })
 }
 
@@ -333,10 +371,12 @@ type ConfirmAndApplyOpts = {
   setupSummary?: string[]
   successMessage?: string
   outroMessage?: string
+  /** Whether the operations set up the ctxpipe MCP server. */
+  installsMcp: boolean
 }
 
 export async function confirmAndApply({
-  operations,
+  operations: planned,
   json,
   nonInteractive,
   interactive,
@@ -345,7 +385,11 @@ export async function confirmAndApply({
   setupSummary,
   successMessage = "ctxpipe is connected",
   outroMessage = "Setup complete.",
+  installsMcp,
 }: ConfirmAndApplyOpts): Promise<void> {
+  // List and apply only what changes, so a re-run or a new repository shows no
+  // cleanup of files that have nothing to clean.
+  const operations = planned.filter(operationChanges)
   if (operations.length === 0) {
     writeResult(json, { status: "noop", operations: [] })
     return
@@ -409,9 +453,11 @@ export async function confirmAndApply({
     note(applied.map(describeAppliedItem).join("\n"), "Manual follow-up")
   }
   log.success(successMessage)
-  log.info(
-    "Your agents may ask you to approve ctxpipe the first time they use MCP.",
-  )
+  if (installsMcp) {
+    log.info(
+      "Your agents may ask you to approve ctxpipe the first time they use MCP.",
+    )
+  }
   outro(outroMessage)
 }
 

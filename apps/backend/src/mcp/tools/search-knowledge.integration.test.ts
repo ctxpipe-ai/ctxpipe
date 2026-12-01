@@ -304,6 +304,77 @@ describe("search_knowledge through the MCP client", () => {
     ).toEqual([])
   })
 
+  it("says plainly when no unit matches; a partial result gets no line (CTX-1665)", async () => {
+    const none = await call({
+      workspaces: ["handbook"],
+      pathPrefix: "missing/",
+    })
+    expect(none.structuredContent).toMatchObject({
+      hits: [],
+      noRelevantMatch:
+        'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+    })
+    // Jev does not answer, so the hits have the search order: no line.
+    const found = await call({ workspaces: ["handbook"] })
+    expect(found.structuredContent?.hits).toHaveLength(1)
+    expect(found.structuredContent?.partial).toBe(true)
+    expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
+    // The most filters: the line stays short, and the page fits.
+    const many = (prefix: string) =>
+      Array.from({ length: 50 }, (_, i) => `${prefix}-${i}-${"x".repeat(60)}`)
+    const most = await call({
+      workspaces: ["handbook"],
+      kinds: many("kind"),
+      sources: many("source"),
+    })
+    expect(most.isError).not.toBe(true)
+    expect(most.structuredContent?.hits).toEqual([])
+    expect(
+      (most.structuredContent?.noRelevantMatch as string).length,
+    ).toBeLessThanOrEqual(600)
+    // A Workspace that is not ready is skipped: the line does not say that
+    // the knowledge has no answer.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db
+        .update(workspaces)
+        .set({ activeProjectionSha: null, activeRevision: null })
+        .where(eq(workspaces.id, workspaceId)),
+    )
+    const skipped = await call({ pathPrefix: "missing/" })
+    expect(skipped.structuredContent).toMatchObject({
+      hits: [],
+      skipped: [{ workspace: "handbook", reason: "not_ready" }],
+      noRelevantMatch:
+        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
+    })
+    // An org with no Workspace.
+    await withOrgDbContext(seed.orgId, (db) =>
+      db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
+    )
+    expect((await call()).structuredContent).toMatchObject({
+      hits: [],
+      noRelevantMatch: "No relevant match: the org has no Workspace to search.",
+    })
+  })
+
+  it("names the kinds and sources that the query matches when the kinds or sources filter removes each hit", async () => {
+    const guessed = await call({ kinds: ["Chat"], sources: ["slack"] })
+    expect(guessed.structuredContent).toMatchObject({
+      hits: [],
+      noRelevantMatch:
+        'No relevant match: no unit in Workspaces decisions, handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Decision","Runbook"] and sources ["authored","linear"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
+    })
+    // A filter that no unit of the query passes for another reason: the
+    // line stays as before.
+    const none = await call({ kinds: ["Runbook"], pathPrefix: "missing/" })
+    expect(none.structuredContent?.noRelevantMatch).toContain(
+      "If none matches, the knowledge has no answer.",
+    )
+    expect(none.structuredContent?.noRelevantMatch).not.toContain(
+      "Without the kinds and sources filters",
+    )
+  })
+
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {
     const first = await call({ limit: 1 })
     const cursor = first.structuredContent?.cursor
@@ -437,6 +508,9 @@ describe("search_knowledge through the MCP client", () => {
       { workspace: "decisions", reason: "not_ready" },
       { workspace: "handbook", reason: "not_ready" },
     ])
+    expect(result.structuredContent?.noRelevantMatch).toBe(
+      "No relevant match: no Workspace was ready to search (skipped: decisions not_ready, handbook not_ready).",
+    )
   })
 
   it("refuses more than eight Workspaces without an explicit selection", async () => {

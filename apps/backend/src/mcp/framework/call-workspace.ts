@@ -35,7 +35,7 @@ export async function resolveCallWorkspace(
   slug: string,
 ): Promise<CallWorkspace> {
   const wanted = slug.trim().toLowerCase()
-  if (!isValidSlug(wanted)) throw workspaceNotFound(org.slug, slug)
+  if (!isValidSlug(wanted)) throw await workspaceNotFoundIn(org, slug)
   const [row] = await withOrgDbContext(org.id, (db) =>
     db
       .select({
@@ -56,7 +56,7 @@ export async function resolveCallWorkspace(
       )
       .limit(1),
   )
-  if (!row) throw workspaceNotFound(org.slug, slug)
+  if (!row) throw await workspaceNotFoundIn(org, slug)
   const revision = workspaceRevisionSchema.safeParse(row.activeRevision)
   const served: Served | null = revision.success
     ? { branch: revision.data.defaultBranch, sha: revision.data.sha }
@@ -70,6 +70,58 @@ export async function resolveCallWorkspace(
     served,
     legacyKnowledgeFiles: row.legacyKnowledgeFiles ?? 0,
   }
+}
+
+/**
+ * Names for an error text: at most 20, then the count of the others with
+ * `hint`, the call that lists them all.
+ */
+export function capList(names: readonly string[], hint: string): string {
+  const more = names.length - 20
+  return `${names.slice(0, 20).join(", ")}${more > 0 ? ` and ${more} more (${hint})` : ""}`
+}
+
+/** The Workspace slugs for an error text. */
+function validValues(slugs: readonly string[]): string {
+  return `Valid values: ${capList(slugs, "call list_workspaces")}.`
+}
+
+/**
+ * `workspace_not_found` with the slugs that the call can use. The org of the
+ * call is already authorized, so its own slugs tell nothing new.
+ */
+async function workspaceNotFoundIn(
+  org: CallOrg,
+  slug: string,
+): Promise<McpToolError> {
+  const error = workspaceNotFound(org.slug, slug)
+  const slugs = await listOrgWorkspaceSlugs(org)
+  if (slugs.length === 0) return error
+  return new McpToolError(error.code, `${error.message} ${validValues(slugs)}`)
+}
+
+/**
+ * The Workspace of a call whose `workspace` argument is optional. With no
+ * slug, the only Workspace of the org is the Workspace of the call. When the
+ * org has more than one Workspace, the call must name one: the error gives
+ * the valid slugs, and the call does not guess.
+ */
+export async function resolveCallWorkspaceOrOnly(
+  org: CallOrg,
+  slug: string | undefined,
+): Promise<CallWorkspace> {
+  if (slug !== undefined) return resolveCallWorkspace(org, slug)
+  const slugs = await listOrgWorkspaceSlugs(org)
+  const [only] = slugs
+  if (only !== undefined && slugs.length === 1) {
+    return resolveCallWorkspace(org, only)
+  }
+  throw new McpToolError(
+    "invalid_argument",
+    slugs.length === 0
+      ? `Org "${org.slug}" has no Workspace. Call list_workspaces.`
+      : `This call needs workspace. ${validValues(slugs)}`,
+  )
 }
 
 /** The served revision, or `workspace_not_ready` (retryable) before the first one. */

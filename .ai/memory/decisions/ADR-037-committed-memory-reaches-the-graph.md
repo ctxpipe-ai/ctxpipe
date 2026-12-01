@@ -1,6 +1,6 @@
 # ADR-037: Committed memory reaches the graph
 
-**Status:** Accepted (amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md): `ctx_advisor` removed) | **Date:** 2026-09-24 | **Tags:** memory, cli, hooks, ingestion, graph
+**Status:** Accepted (amended 2026-10-13 by [ADR-051](ADR-051-mcp-read-surface.md): `ctx_advisor` removed; amended 2026-12-01 by the [ADR-024](ADR-024-markdown-only-local-memory-capture.md) amendment: no Stop notice) | **Date:** 2026-09-24 | **Tags:** memory, cli, hooks, ingestion, graph
 
 **Amends:** [ADR-024](ADR-024-markdown-only-local-memory-capture.md) (commit policy, work summaries) and [ADR-033](ADR-033-graph-ontology-v2.md) §8 (instruction sources).
 
@@ -33,10 +33,12 @@ is what the team reviews and merges.
 ## Decision
 
 1. **Memory is committed with the work it came from**, on that work's branch —
-   not a separate memory branch. Hooks still never commit. At Stop, capture
-   surfaces uncommitted durable memory (`git status` on `.ai/memory`, excluding
-   `events/`) once per branch + HEAD + file set, so a commit that leaves memory
-   out surfaces it again. `memory status` and `memory doctor` report the same.
+   not a separate memory branch. Hooks still never commit. `memory status` and
+   `memory doctor` report uncommitted durable memory (`git status` on
+   `.ai/memory`, excluding `events/`).
+   **Amendment (2026-12-01, [ADR-024](ADR-024-markdown-only-local-memory-capture.md)):**
+   the Stop hook no longer shows this notice. It added a turn, and the Stop
+   follow-up turns were 82% of the memory token cost.
 2. **The pull request description is the work summary** (the episode): what
    changed, why, what was tried and ruled out, follow-ups. It is reviewed with
    the code, and the pull request mirror (ADR-031) carries it into the graph
@@ -72,7 +74,8 @@ is what the team reviews and merges.
    shape, with Stop continuation in `hookSpecificOutput`. OpenCode has no Stop
    hook, so a plugin (`.opencode/plugins/ctxpipe-memory.js`) observes
    `chat.message` and, on `session.idle`, posts the follow-up as a new message,
-   as Cursor does with `followup_message`. Cursor and VS Code also run Claude
+   as Cursor does with `followup_message` (both retired 2026-12-01: no hook
+   continues a turn, see ADR-024). Cursor and VS Code also run Claude
    Code hooks from `.claude/settings.json`: a `--host claude` hook running inside
    Cursor (`cursor_version` in the payload) or VS Code (`timestamp`, which Claude
    Code never sends) stands aside when that tool has its own ctxpipe hook, and in
@@ -85,8 +88,8 @@ is what the team reviews and merges.
   scope (a change to it, or a full reindex); nothing is backfilled.
 - Instruction files over 48,000 characters now cost one extraction call per
   chunk.
-- The Stop notice spends one follow-up turn per new uncommitted file set; it is
-  silent outside git and when memory is committed.
+- Since 2026-12-01 no Stop notice reminds an agent of uncommitted memory; the
+  agent rules and `memory doctor` do.
 - Work summaries reach the graph only where the pull request mirror is enabled.
 - Upgrade no longer treats a README mentioning `memory-search` (a current skill)
   as AgentMemory-era, and the glossary classifier no longer fires on the bare
@@ -96,8 +99,7 @@ is what the team reviews and merges.
   on it.
 - A correction does not lower the confidence of the facts behind the wrong
   answer; the advisor weighs both.
-- OpenCode's reminder is a visible message after the turn and can race shutdown
-  in headless runs; VS Code hooks are in preview.
+- VS Code hooks are in preview.
 - Not covered: demoting the facts behind a corrected answer (a feedback tool
   linking the correction to the advisor conversation). That is what would let
   ctx| learn from outcomes rather than from what is written down.

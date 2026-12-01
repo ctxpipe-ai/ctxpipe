@@ -150,8 +150,7 @@ async function cloneAndIndexRepositoryInner(
     : detectResult.languagesToIndex
   if (skipScipAfterZoektMemory) {
     log.warn({
-      step: "codesearch.index.scip.skipped",
-      reason: "zoekt_memory_fit",
+      step: "codesearch.index.scip.skipped_after_zoekt_memory",
     })
   }
   await Promise.all(

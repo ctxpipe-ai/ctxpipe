@@ -6,7 +6,7 @@
  * cost. `--keep` keeps the stack for debugging.
  *
  * Usage:
- *   pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- -c domainName=app.example.com -c hostedZoneId=Z0123456789ABCDEF
+ *   pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- -c domainName=app.example.com -c hostedZoneId=Z0123456789ABCDEF -c hostedZoneName=example.com
  *   pnpm --filter @ctxpipe/aws-cdk-self-host e2e:keep -- -c ...
  */
 import { spawnSync } from "node:child_process"

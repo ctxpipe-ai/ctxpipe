@@ -1,0 +1,8 @@
+{
+  "$comment": "Each replacement or deletion of a resource that holds data, which an upgrade from the released construct (npm latest) does, with its reason. The key is the finding, as the upgrade-safety test writes it. A reviewer accepts each entry, and the release notes of the next release tell operators about it. The release test of examples/aws-cdk-self-host reads this list too: it accepts a lost resource only for a declared delete with a final snapshot. Remove the entries when you move the baseline to a new release.",
+  "findings": {
+    "CtxPipeDataPlaneNeptuneC72C2089 (AWS::Neptune::DBCluster) is deleted": "4.0.0 removes the old knowledge stack (CTX-1713). Neptune held only a derived graph, ClickHouse holds the knowledge, and the cluster keeps a final snapshot.",
+    "CtxPipeDataPlaneNeptuneInstance43D41827 (AWS::Neptune::DBInstance) is deleted": "4.0.0 removes the old knowledge stack (CTX-1713): the instance of the Neptune cluster goes with it.",
+    "CtxPipeSecretsSmtpSecretAAD34EB1 (AWS::SecretsManager::Secret) is deleted": "4.0.0 sends mail through the SES API with the task role of the backend, with no IAM user (CTX-1854). The secret held only the SMTP URL that the stack made from the access key of that user, which goes too."
+  }
+}
