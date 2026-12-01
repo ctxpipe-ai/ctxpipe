@@ -1673,6 +1673,47 @@ describe("reference keys (CTX-1400)", () => {
     }
   })
 
+  it("a bare #N in a GitHub issue links to the pull request N of its repository, and a #N in code or a chat thread links to nothing (CTX-1900)", async () => {
+    const remote = await Remote.create()
+    try {
+      const workspaceId = await newWorkspace()
+      const target = mergedPull(7, "Change the checkout.")
+      const source = shopIssue({
+        number: 5,
+        title: "Checkout totals",
+        body: "This may depend on elements of #7 and `#8`.",
+      })
+      const other = mergedPull(8, "Change the cart.")
+      const thread = {
+        path: "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        content: "# Thread\n\nIs #8 merged?\n",
+      }
+      await run(
+        remote,
+        workspaceId,
+        await remote.commit({
+          [target.path]: target.content,
+          [source.path]: source.content,
+          [other.path]: other.content,
+          [thread.path]: thread.content,
+        }),
+      )
+      expect(await frontierOf(workspaceId, source.path)).toContainEqual({
+        direction: "out",
+        predicate: "LINKS_TO",
+        neighbor: target.path,
+        status: "active",
+      })
+      expect(
+        (await frontierOf(workspaceId, other.path)).filter(
+          ({ predicate }) => predicate === "LINKS_TO",
+        ),
+      ).toEqual([])
+    } finally {
+      await remote.remove()
+    }
+  })
+
   it("a link resolves when the target file comes after the source file, with no change to the source", async () => {
     const remote = await Remote.create()
     try {
