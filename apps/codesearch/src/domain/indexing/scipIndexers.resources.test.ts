@@ -11,6 +11,7 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
+import { encodeScipIndex } from "../graph/scipProto.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
 const exporter = new InMemorySpanExporter()
@@ -110,4 +111,65 @@ it("marks the process span as an error when the indexer does not start", async (
   })
   expect(span?.status.code).toBe(SpanStatusCode.ERROR)
   expect(span?.events.map((event) => event.name)).toContain("exception")
+})
+
+it("gives scip-tsrs the RSS limit and scip-typescript of a Svelte project the heap of one SCIP indexer", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
+  const checkoutPath = join(directory, "checkout")
+  await mkdir(join(checkoutPath, "web"), { recursive: true })
+  writeFileSync(join(checkoutPath, "tsconfig.json"), "{}")
+  writeFileSync(join(checkoutPath, "web/tsconfig.json"), "{}")
+  writeFileSync(join(checkoutPath, "web/App.svelte"), "<h1>Hi</h1>")
+  // 6 GiB with two slots: 3251 MB for one SCIP indexer, a heap of 2995 MB.
+  vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
+  vi.spyOn(process, "constrainedMemory").mockReturnValue(6 * 1024 ** 3)
+  vi.stubGlobal("Bun", {
+    spawn: vi.fn((argv: string[]) => {
+      // The two project shards merge, so each is a real SCIP index.
+      writeFileSync(
+        argv[argv.indexOf("--output") + 1] as string,
+        encodeScipIndex({ documents: [{ relativePath: argv[0] as string }] }),
+      )
+      return {
+        exited: Promise.resolve(0),
+        stdout: null,
+        stderr: null,
+        resourceUsage: usage,
+      }
+    }),
+  })
+  try {
+    await runScipIndexer({
+      indexerId: "typescript",
+      checkoutPath,
+      shardPath: join(directory, "typescript.scip"),
+    })
+    const spans = exporter.getFinishedSpans()
+    expect(
+      spans
+        .filter((s) => s.name === "scip.typescript.project")
+        .map((s) => [
+          s.attributes["scip.project"],
+          s.attributes["scip.typescript.indexer"],
+        ]),
+    ).toEqual([
+      ["web", "scip-typescript"],
+      [".", "scip-tsrs"],
+    ])
+    expect(
+      spans
+        .filter((s) => s.name === "scip.indexer.process")
+        .map((s) => [
+          s.attributes["scip.process.heap_mb"],
+          s.attributes["scip.process.rss_limit_mb"],
+        ]),
+    ).toEqual([
+      [2995, undefined],
+      [undefined, 3251],
+    ])
+  } finally {
+    vi.restoreAllMocks()
+    vi.unstubAllEnvs()
+    await rm(directory, { recursive: true, force: true })
+  }
 })

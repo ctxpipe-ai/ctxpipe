@@ -39,8 +39,6 @@ async function indexFixture(
   fixture: string,
   indexerId: ScipIndexerId,
   prepare: (checkoutPath: string) => Promise<void> = async () => {},
-  /** Runs in the checkout after codesearch, before the cleanup. */
-  compare?: (checkoutPath: string) => Promise<void>,
 ) {
   const directory = await mkdtemp(join(tmpdir(), "ctxpipe-real-scip-"))
   try {
@@ -56,7 +54,6 @@ async function indexFixture(
     const shardPath = join(directory, `${indexerId}.scip`)
     const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
     const documents = documentsOf(await readFile(shardPath))
-    await compare?.(checkoutPath)
     return {
       result,
       checkoutFiles: await readdir(checkoutPath, { recursive: true }),
@@ -218,10 +215,10 @@ it(
     const { result, paths, symbols, references } = await indexFixture(
       "scip-typescript",
       "typescript",
-      async () => {},
       // The same project with scip-typescript 0.6.2, the indexer before
-      // scip-tsrs. Library symbols differ by design (ADR-077, decision 3),
-      // so the test compares only the symbols of the fixture package.
+      // scip-tsrs, before codesearch runs. The index goes outside the
+      // checkout. Library symbols differ by design (ADR-077, decision 3), so
+      // the test compares only the symbols of the fixture package.
       async (checkoutPath) => {
         const output = join(checkoutPath, "..", "reference.scip")
         execFileSync(
