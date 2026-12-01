@@ -16,8 +16,9 @@ import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import * as observability from "../../observability/logger.js"
 import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
@@ -443,6 +444,105 @@ it(
     expect(symbols).toContainEqual(expect.stringContaining("Fixture/Names#"))
   },
 )
+
+describe("the Maven wrapper (CTX-1921)", () => {
+  /**
+   * Make the Maven of the image a distribution at a file URL, as
+   * `apache-maven-<version>-bin.zip` and `-bin.tar.gz` in `directory`, and
+   * pin the hash of the zip in the wrapper properties of the checkout, as a
+   * repository does. The tar.gz is what the wrapper gets when the image has
+   * no unzip: its hash does not agree.
+   */
+  async function pinDistribution(checkoutPath: string, directory: string) {
+    const version = readdirSync("/usr/share/maven/lib")
+      .map((file) => /^maven-core-(.+)\.jar$/.exec(file)?.[1])
+      .find(Boolean)
+    if (!version) throw new Error("No maven-core jar in /usr/share/maven/lib")
+    const name = `apache-maven-${version}`
+    execFileSync("cp", ["-a", "/usr/share/maven", join(directory, name)])
+    const zip = join(directory, `${name}-bin.zip`)
+    execFileSync("python3", ["-m", "zipfile", "-c", zip, name], {
+      cwd: directory,
+    })
+    execFileSync("tar", ["-czf", `${name}-bin.tar.gz`, name], {
+      cwd: directory,
+    })
+    const properties = join(checkoutPath, ".mvn", "wrapper")
+    await mkdir(properties, { recursive: true })
+    return {
+      file: join(properties, "maven-wrapper.properties"),
+      text: `distributionUrl=file://${zip}\ndistributionSha256Sum=${sha256(zip)}\n`,
+    }
+  }
+
+  const sha256 = (file: string) =>
+    execFileSync("sha256sum", [file], { encoding: "utf8" }).split(" ")[0]
+
+  /** Index the fixture with scip-java, and return the skip error of Maven. */
+  async function indexWithWrapper(
+    prepare: (checkoutPath: string, directory: string) => Promise<void>,
+  ) {
+    const info = vi.spyOn(observability.log, "info")
+    try {
+      const { result, checkoutFiles } = await indexFixture(
+        "scip-java-mvnw",
+        "java",
+        (checkoutPath) => prepare(checkoutPath, dirname(checkoutPath)),
+      )
+      const errors = info.mock.calls.flatMap(([event]) => {
+        const { step, error } = event as { step?: string; error?: string }
+        return step === "codesearch.index.scip.skipped" && error ? [error] : []
+      })
+      return { result, checkoutFiles, error: errors.join("\n") }
+    } finally {
+      info.mockRestore()
+    }
+  }
+
+  it(
+    "installs a distribution with a pinned hash, and Maven runs",
+    { timeout: 300_000 },
+    async () => {
+      const { result, error } = await indexWithWrapper(
+        async (checkoutPath, directory) => {
+          const { file, text } = await pinDistribution(checkoutPath, directory)
+          await writeFile(file, text)
+        },
+      )
+      // With no network, Maven cannot resolve its plugins: a clean skip.
+      expect(result).toEqual({})
+      expect(error).not.toMatch(/Failed to validate Maven/)
+      expect(error).toMatch(/Scanning for projects/)
+    },
+  )
+
+  it(
+    "downloads the wrapper jar of a repository that does not commit it, with a pinned hash",
+    { timeout: 300_000 },
+    async () => {
+      const { checkoutFiles, error } = await indexWithWrapper(
+        async (checkoutPath, directory) => {
+          await cp(
+            join(checkoutPath, "wrapper-script-type", "mvnw"),
+            join(checkoutPath, "mvnw"),
+          )
+          const { file, text } = await pinDistribution(checkoutPath, directory)
+          // The wrapper jar is not on disk offline. Any file shows that the
+          // download and the hash check work; Java then cannot start it.
+          const jar = join(directory, "maven-wrapper.jar")
+          await writeFile(jar, "not a real jar\n")
+          await writeFile(
+            file,
+            `${text}wrapperUrl=file://${jar}\nwrapperSha256Sum=${sha256(jar)}\n`,
+          )
+        },
+      )
+      expect(checkoutFiles).toContain(".mvn/wrapper/maven-wrapper.jar")
+      expect(error).not.toMatch(/Failed to validate Maven/)
+      expect(error).toMatch(/MavenWrapperMain/)
+    },
+  )
+})
 
 /** The global symbols of the fixture package in the occurrences, sorted. */
 const fixtureSymbols = (references: string[]) =>
