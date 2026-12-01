@@ -11,6 +11,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { PlainMark } from "@/features/connectors/components/PlainMark"
 import {
   fetchPlainCatalog,
@@ -115,14 +116,11 @@ export function PlainScopeEditor(props: SourceScopeEditorProps) {
 
   return (
     <section aria-label={heading} className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <h3 className="type-label text-foreground">{heading}</h3>
-        <p className="type-body text-muted-foreground">
-          A Help Center syncs all its published articles. A label syncs its 100
-          newest threads, with their messages and internal notes. Thread
-          messages can hold personal data, and git keeps every version.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="A Help Center syncs all its published articles. A label syncs its 100 newest threads, with their messages and internal notes. Thread messages can hold personal data, and git keeps every version."
+      />
       <SearchField
         aria-label={`Filter Plain Help Centers and labels for ${label ?? "this source"}`}
         placeholder="Filter Help Centers and labels"

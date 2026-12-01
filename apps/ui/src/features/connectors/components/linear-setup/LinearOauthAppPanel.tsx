@@ -14,8 +14,8 @@ import {
   linearConnectorKeys,
   saveLinearOauthApp,
 } from "../../queries/linear-connector"
-import { CopyableUrl } from "../notion-setup/CopyableUrl"
-import { SetupInstructions } from "../SetupStepHeading"
+import { CopyableUrl } from "../CopyableUrl"
+import { SetupInstructions } from "../SetupInstructions"
 
 type LinearOauthAppPanelProps = {
   orgSlug: string

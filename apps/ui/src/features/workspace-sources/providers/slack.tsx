@@ -9,6 +9,7 @@ import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { SearchField } from "@/components/ui/SearchField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   fetchSlackChannels,
   type SlackChannel,
@@ -90,13 +91,11 @@ export function SlackScopeEditor(props: SourceScopeEditorProps) {
   )
   return (
     <div className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <p className="type-label text-foreground">{pickerLabel}</p>
-        <p className="type-body text-muted-foreground">
-          Mention the ctxpipe bot in a thread of a selected channel to save that
-          thread. Private channels show only when the bot is in them.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={pickerLabel}
+        description="Mention the ctxpipe bot in a thread of a selected channel to save that thread. Private channels show only when the bot is in them."
+      />
       {truncated ? (
         <p className="type-body text-muted-foreground">
           Showing the first 2000 channels. Search finds channels in this list

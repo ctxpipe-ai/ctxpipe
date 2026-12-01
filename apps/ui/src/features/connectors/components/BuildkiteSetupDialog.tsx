@@ -9,6 +9,7 @@ import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 import { retryQuery } from "@/lib/api-result"
@@ -28,8 +29,8 @@ import { orgConnectionsKeys } from "../queries/org-connections"
 import { BuildkiteMark } from "./BuildkiteMark"
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
-import { CopyableUrl } from "./notion-setup/CopyableUrl"
-import { SetupInstructions, SetupStepHeading } from "./SetupStepHeading"
+import { CopyableUrl } from "./CopyableUrl"
+import { SetupInstructions } from "./SetupInstructions"
 
 type BuildkiteSetupDialogProps = {
   orgSlug: string
@@ -197,7 +198,8 @@ function ConnectStep(props: {
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Connect Buildkite"
         description={
           <>
@@ -283,7 +285,8 @@ function WebhookStep(props: {
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Add the Buildkite webhook"
         description="With the webhook, a finished build reaches the Workspaces in about 10 minutes. To add it later, close this dialog: the connector card shows Add the webhook."
       />

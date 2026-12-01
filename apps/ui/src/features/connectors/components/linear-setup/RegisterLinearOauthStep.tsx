@@ -1,6 +1,7 @@
 "use client"
 
-import { SetupStepHeading } from "../SetupStepHeading"
+import { TitleBlock } from "@/components/ui/TitleBlock"
+
 import { LinearOauthAppPanel } from "./LinearOauthAppPanel"
 
 type RegisterLinearOauthStepProps = {
@@ -18,7 +19,8 @@ export function RegisterLinearOauthStep({
 }: RegisterLinearOauthStepProps) {
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Register Linear OAuth app"
         description="Create a Linear application for this deployment. Linear shows the client ID and client secret only after you click Create. Save those here with the webhook signing secret from the create form, then connect a workspace."
       />

@@ -16,6 +16,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   notionConnectorKeys,
   searchNotionResources,
@@ -122,13 +123,11 @@ export function NotionScopeEditor(props: SourceScopeEditorProps) {
 
   return (
     <section aria-label={heading} className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <h3 className="type-label text-foreground">{heading}</h3>
-        <p className="type-body text-muted-foreground">
-          A page syncs with all its child pages. A database syncs with all its
-          rows.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="A page syncs with all its child pages. A database syncs with all its rows."
+      />
       <SearchField
         aria-label={`Search Notion for ${label ?? "this source"}`}
         placeholder="Search Notion pages and databases"

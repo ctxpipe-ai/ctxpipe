@@ -16,6 +16,7 @@ import {
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
 import { Tag, TagGroup } from "@/components/ui/TagGroup"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { PagerdutyMark } from "@/features/connectors/components/PagerdutyMark"
 import {
   pagerdutyConnectorKeys,
@@ -98,13 +99,11 @@ export function PagerdutyScopeEditor(props: SourceScopeEditorProps) {
 
   return (
     <section aria-label={heading} className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <h3 className="type-label text-foreground">{heading}</h3>
-        <p className="type-body text-muted-foreground">
-          ctxpipe syncs the incidents of each selected service from the last 90
-          days, with their alerts.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="ctxpipe syncs the incidents of each selected service from the last 90 days, with their alerts."
+      />
       <SearchField
         aria-label={`Search PagerDuty services for ${label ?? "this source"}`}
         placeholder="Search PagerDuty services"

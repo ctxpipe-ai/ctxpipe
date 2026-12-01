@@ -5,14 +5,14 @@ import { useQuery } from "@tanstack/react-query"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Spinner } from "@/components/ui/spinner"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { displayOAuthCallbackUrl } from "../../lib/display-oauth-callback-url"
 import {
   fetchNotionOauthApp,
   notionConnectorKeys,
 } from "../../queries/notion-connector"
-import { SetupStepHeading } from "../SetupStepHeading"
-import { CopyableUrl } from "./CopyableUrl"
+import { CopyableUrl } from "../CopyableUrl"
 
 type AddNotionWebhookStepProps = {
   orgSlug: string
@@ -45,7 +45,8 @@ export function AddNotionWebhookStep({
   return (
     <div className="space-y-related">
       <div className="space-y-pair">
-        <SetupStepHeading
+        <TitleBlock
+          size="step"
           title="Add the webhook"
           description={
             <>

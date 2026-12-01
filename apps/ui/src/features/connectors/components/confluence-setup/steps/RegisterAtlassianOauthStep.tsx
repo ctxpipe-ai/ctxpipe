@@ -1,7 +1,8 @@
 "use client"
 
+import { TitleBlock } from "@/components/ui/TitleBlock"
+
 import { OrgAtlassianOauthPanel } from "../../OrgAtlassianOauthPanel"
-import { SetupStepHeading } from "../../SetupStepHeading"
 
 type RegisterAtlassianOauthStepProps = {
   orgSlug: string
@@ -18,7 +19,8 @@ export function RegisterAtlassianOauthStep({
 }: RegisterAtlassianOauthStepProps) {
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Register Atlassian OAuth app"
         description="Self-hosted deployments use their own OAuth 2.0 (3LO) client in the Atlassian developer console. Follow the steps below and save your Client ID and secret before linking an account."
       />

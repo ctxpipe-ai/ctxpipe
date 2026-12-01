@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { LinearScopeChecklist } from "@/features/connectors/components/linear-setup/LinearScopeChecklist"
 import { LinearMark } from "@/features/connectors/components/LinearMark"
 import {
@@ -78,13 +79,11 @@ export function LinearScopeEditor(props: SourceScopeEditorProps) {
   const items = linearChecklistItems(scopesQuery.data, selection)
   return (
     <div className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <p className="type-label text-foreground">{pickerLabel}</p>
-        <p className="type-body text-muted-foreground">
-          A team syncs its issues, projects, cycles, and labels. A project syncs
-          its issues from all teams.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={pickerLabel}
+        description="A team syncs its issues, projects, cycles, and labels. A project syncs its issues from all teams."
+      />
       <LinearScopeChecklist
         aria-label={pickerLabel}
         items={items}

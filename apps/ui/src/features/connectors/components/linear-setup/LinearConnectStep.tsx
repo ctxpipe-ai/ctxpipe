@@ -4,9 +4,9 @@ import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { fetchLinearOAuthStart } from "../../queries/linear-connector"
-import { SetupStepHeading } from "../SetupStepHeading"
 
 type LinearConnectStepProps = {
   orgSlug: string
@@ -38,7 +38,8 @@ export function LinearConnectStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Connect Linear"
         description="Authorize read-only access to the Linear workspace you want ctxpipe to mirror. A new window will open for approval."
       />

@@ -14,8 +14,8 @@ import {
   saveOrgAtlassianOauth,
 } from "../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "./AtlassianOauthAppSavedSection"
-import { CopyableUrl } from "./notion-setup/CopyableUrl"
-import { SetupInstructions } from "./SetupStepHeading"
+import { CopyableUrl } from "./CopyableUrl"
+import { SetupInstructions } from "./SetupInstructions"
 
 type OrgAtlassianOauthPanelProps = {
   orgSlug: string

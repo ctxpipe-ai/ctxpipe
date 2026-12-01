@@ -4,9 +4,8 @@ import { useNavigate } from "@tanstack/react-router"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
-
-import { SetupStepHeading } from "./SetupStepHeading"
 
 type GitHubPrerequisiteStepProps = {
   orgSlug: string
@@ -36,7 +35,8 @@ export function GitHubPrerequisiteStep({
   return (
     <>
       <div className="space-y-related">
-        <SetupStepHeading
+        <TitleBlock
+          size="step"
           title="Connect GitHub"
           description={
             <>

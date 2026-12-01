@@ -11,6 +11,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { BuildkiteMark } from "@/features/connectors/components/BuildkiteMark"
 import {
   buildkiteConnectorKeys,
@@ -67,13 +68,11 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
 
   return (
     <section aria-label={heading} className="flex flex-col gap-related">
-      <div className="flex flex-col gap-pair">
-        <h3 className="type-label text-foreground">{heading}</h3>
-        <p className="type-body text-muted-foreground">
-          ctxpipe syncs each pipeline with its latest 25 finished builds and the
-          jobs that failed.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="ctxpipe syncs each pipeline with its latest 25 finished builds and the jobs that failed."
+      />
       <SearchField
         aria-label={`Filter Buildkite pipelines for ${label ?? "this source"}`}
         placeholder="Filter pipelines"

@@ -9,6 +9,7 @@ import {
   DisclosurePanel,
 } from "@/components/ui/Disclosure"
 import { InlineLoader } from "@/components/ui/InlineLoader"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient } from "@/lib/auth-client"
 
 import {
@@ -16,7 +17,6 @@ import {
   fetchOrgAtlassianOauth,
 } from "../../../queries/atlassian-connector"
 import { AtlassianOauthAppSavedSection } from "../../AtlassianOauthAppSavedSection"
-import { SetupStepHeading } from "../../SetupStepHeading"
 
 /**
  * The account link leaves the page. The connectors page reads
@@ -60,7 +60,8 @@ export function LinkAtlassianStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Link Atlassian account"
         description={
           useGlobalOauth ? (

@@ -7,6 +7,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 
@@ -26,7 +27,6 @@ import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { AddNotionWebhookStep } from "./notion-setup/AddNotionWebhookStep"
 import { RegisterNotionOauthStep } from "./notion-setup/RegisterNotionOauthStep"
-import { SetupStepHeading } from "./SetupStepHeading"
 
 type NotionSetupDialogProps = {
   orgSlug: string
@@ -120,7 +120,8 @@ export function NotionSetupDialog({
       }
       return (
         <div className="space-y-related">
-          <SetupStepHeading
+          <TitleBlock
+            size="step"
             title="Connect Notion"
             description="Authorize ctxpipe to read your Notion workspace."
           />

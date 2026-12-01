@@ -7,9 +7,10 @@ import { DescriptionList } from "@/components/ui/DescriptionList"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { Textarea } from "@/components/ui/textarea"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { cn } from "@/lib/utils"
 
-import { SetupInstructions, SetupStepHeading } from "../../SetupStepHeading"
+import { SetupInstructions } from "../../SetupInstructions"
 
 type GithubSelfHostedCredentialsStepProps = {
   githubAppId: string
@@ -100,7 +101,8 @@ export function GithubSelfHostedCredentialsStep({
   return (
     <div className="space-y-group">
       <div className="space-y-related">
-        <SetupStepHeading
+        <TitleBlock
+          size="step"
           title="Register your GitHub App"
           description="Self-hosted deployments use a GitHub App you create under your own user account or organization."
         />

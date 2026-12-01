@@ -13,6 +13,7 @@ import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Spinner } from "@/components/ui/spinner"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { pollWhileOk } from "@/lib/api-result"
 import { hideSecrets } from "@/lib/hide-secrets"
 import { useConfluenceForgeRuntime } from "@/providers/ConfluenceForgeRuntimeContext"
@@ -25,7 +26,6 @@ import {
   postForgeProvision,
   registerAtlassianInstallIntent,
 } from "../../../queries/atlassian-connector"
-import { SetupStepHeading } from "../../SetupStepHeading"
 import { CONFLUENCE_FORGE_INSTALL_URL } from "../forge-install-url"
 
 type InstallForgeStepProps = {
@@ -276,7 +276,8 @@ export function InstallForgeStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title={
           capabilitiesLoading
             ? "Forge app setup"

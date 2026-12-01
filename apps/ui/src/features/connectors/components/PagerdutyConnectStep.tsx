@@ -4,9 +4,9 @@ import { useMutation } from "@tanstack/react-query"
 import { toast } from "sonner"
 
 import { Button } from "@/components/ui/Button"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { fetchPagerdutyOAuthStart } from "../queries/pagerduty-connector"
-import { SetupStepHeading } from "./SetupStepHeading"
 
 type PagerdutyConnectStepProps = {
   orgSlug: string
@@ -41,7 +41,8 @@ export function PagerdutyConnectStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Connect PagerDuty"
         description={
           revoked

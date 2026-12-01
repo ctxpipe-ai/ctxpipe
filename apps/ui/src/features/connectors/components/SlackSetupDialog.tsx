@@ -9,6 +9,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/Button"
 import { InlineLoader } from "@/components/ui/InlineLoader"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { AddToWorkspacesStep } from "@/features/workspace-sources/AddToWorkspacesStep"
 import type { OpenedPullRequest } from "@/features/workspace-sources/useAddToWorkspaces"
 
@@ -28,7 +29,7 @@ import {
 import { ConnectorSetupFrame } from "./ConnectorSetupFrame"
 import { ConnectorSetupStepper } from "./ConnectorSetupStepper"
 import { GitHubPrerequisiteStep } from "./GitHubPrerequisiteStep"
-import { SetupInstructions, SetupStepHeading } from "./SetupStepHeading"
+import { SetupInstructions } from "./SetupInstructions"
 
 export const SLACK_SETUP_RESULT_KEY = "slack-setup-result"
 
@@ -201,7 +202,8 @@ export function SlackSetupDialog({
           <InlineLoader label="Loading the Slack connector" />
         ) : setupView === "error" ? (
           <div className="space-y-related">
-            <SetupStepHeading
+            <TitleBlock
+              size="step"
               title="Slack connector unavailable"
               description="ctxpipe could not load this connection. If you removed Slack earlier, start a fresh authorization."
             />
@@ -229,7 +231,8 @@ export function SlackSetupDialog({
           </div>
         ) : setupView === "authorize" ? (
           <div className="space-y-related">
-            <SetupStepHeading
+            <TitleBlock
+              size="step"
               title="Connect Slack"
               description="Install the ctxpipe Slack app into your workspace to continue."
             />

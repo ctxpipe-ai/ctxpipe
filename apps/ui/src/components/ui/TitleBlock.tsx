@@ -4,32 +4,38 @@ import { Heading } from "react-aria-components"
 import { cn } from "@/lib/utils"
 
 /**
- * The title of a page, a section (a card) or a dialog, with an optional
- * description below it and optional actions on its right. Use it for each
- * title with a description: it gives the text roles and the `pair` space. A
- * `dialog` title names its React Aria `Dialog`. A `Card` gets it from
- * `CardHeader`.
+ * The title of a page, a section (a card), a dialog or a step, with an
+ * optional description below it and optional actions on its right. Use it for
+ * each title with a description: it gives the text roles and the `pair` space.
+ * A `dialog` title names its React Aria `Dialog`. A `step` title (a step of a
+ * setup dialog, a group in a card body) has the label role, so that the title
+ * of its dialog or card leads. A `Card` gets it from `CardHeader`.
  */
 export function TitleBlock(props: {
-  size: "page" | "section" | "dialog"
+  size: "page" | "section" | "dialog" | "step"
   title: ReactNode
   description?: ReactNode
   /** A button or a short status on the right of the title. */
   actions?: ReactNode
   /**
-   * The heading level of a `section` title: 3 or 4 when the section is inside
-   * a card or a section that has its own title.
-   * @default 2
+   * The heading level of a `section` or a `step` title: 3 or 4 when it is
+   * inside a card or a section that has its own title.
+   * @default 2 for a section, 3 for a step
    */
   level?: 2 | 3 | 4
   /** The id of the title, for an `aria-labelledby` of a region. */
   titleId?: string
   className?: string
 }) {
-  const SectionHeading = `h${props.level ?? 2}` as const
+  const SectionHeading =
+    `h${props.level ?? (props.size === "step" ? 3 : 2)}` as const
   const titleClassName = cn(
     "text-balance text-foreground",
-    props.size === "page" ? "type-title" : "type-heading",
+    props.size === "page"
+      ? "type-title"
+      : props.size === "step"
+        ? "type-label"
+        : "type-heading",
   )
   return (
     <div

@@ -4,6 +4,7 @@ import { Button } from "@/components/ui/Button"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { ChooseWorkspacesStep } from "./ChooseWorkspacesStep"
 import {
@@ -54,14 +55,15 @@ export function AddToWorkspacesStep({
   })
   return (
     <div className="space-y-group">
-      <div className="flex flex-col gap-pair">
-        <h3 className="type-label text-foreground">
-          Add {label} to Workspaces
-        </h3>
-        <p className="type-body text-muted-foreground">
-          Select the Workspaces that sync from {label}, and {description}.
-        </p>
-      </div>
+      <TitleBlock
+        size="step"
+        title={<>Add {label} to Workspaces</>}
+        description={
+          <>
+            Select the Workspaces that sync from {label}, and {description}.
+          </>
+        }
+      />
       {replacedConfigPullUrl ? (
         <InlineAlert variant="warning" title="This setup was replaced">
           ctxpipe no longer uses the{" "}

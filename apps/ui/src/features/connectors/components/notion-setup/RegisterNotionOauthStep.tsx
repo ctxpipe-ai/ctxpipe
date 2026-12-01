@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/Button"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { displayOAuthCallbackUrl } from "../../lib/display-oauth-callback-url"
 import {
@@ -14,8 +15,8 @@ import {
   notionConnectorKeys,
   saveNotionOauthApp,
 } from "../../queries/notion-connector"
-import { SetupInstructions, SetupStepHeading } from "../SetupStepHeading"
-import { CopyableUrl } from "./CopyableUrl"
+import { CopyableUrl } from "../CopyableUrl"
+import { SetupInstructions } from "../SetupInstructions"
 
 type RegisterNotionOauthStepProps = {
   orgSlug: string
@@ -60,7 +61,8 @@ export function RegisterNotionOauthStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Register Notion OAuth app"
         description={
           <>

@@ -10,6 +10,7 @@ import { FieldGroup, Input, Label } from "@/components/ui/Field"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { SearchField } from "@/components/ui/SearchField"
 import { Tab, TabList, TabPanel, Tabs } from "@/components/ui/Tabs"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { githubInstallationOptions } from "@/features/connectors/queries/github-connector"
 import { orgConnectionsOptions } from "@/features/connectors/queries/org-connections"
 import { useGithubConnectFlow } from "@/features/connectors/useGithubConnectFlow"
@@ -435,13 +436,11 @@ function ConnectGithubEmpty(props: {
         <IconBrandGithub className="size-5 text-foreground" />
       </span>
       <div className="flex min-w-0 flex-col gap-related">
-        <div className="flex flex-col gap-pair">
-          <h3 className="type-label text-foreground">Connect GitHub</h3>
-          <p className="type-body text-muted-foreground">
-            Connect the GitHub App to pick a repository here. You stay in this
-            dialog.
-          </p>
-        </div>
+        <TitleBlock
+          size="step"
+          title="Connect GitHub"
+          description="Connect the GitHub App to pick a repository here. You stay in this dialog."
+        />
         <div className="flex flex-wrap items-center gap-2">
           <Button
             variant="primary"

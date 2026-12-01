@@ -7,14 +7,15 @@ import { Button } from "@/components/ui/Button"
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 import { displayOAuthCallbackUrl } from "../lib/display-oauth-callback-url"
 import {
   pagerdutyConnectorKeys,
   savePagerdutyOAuthApp,
 } from "../queries/pagerduty-connector"
-import { CopyableUrl } from "./notion-setup/CopyableUrl"
-import { SetupInstructions, SetupStepHeading } from "./SetupStepHeading"
+import { CopyableUrl } from "./CopyableUrl"
+import { SetupInstructions } from "./SetupInstructions"
 
 type PagerdutyRegisterOauthStepProps = {
   orgSlug: string
@@ -53,7 +54,8 @@ export function PagerdutyRegisterOauthStep({
 
   return (
     <div className="space-y-related">
-      <SetupStepHeading
+      <TitleBlock
+        size="step"
         title="Register PagerDuty OAuth app"
         description="Create a Scoped OAuth app for this deployment, then save its credentials here. ctxpipe creates the webhook subscription after you connect an account, so PagerDuty Events Integration stays off."
       />
