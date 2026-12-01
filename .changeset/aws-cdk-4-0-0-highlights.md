@@ -2,7 +2,7 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-feature!: Highlights of 4.0.0, the first release on npm after 3.2.0. Version 3.3.0 was not published, so the changes of [its section](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/CHANGELOG.md#330) are also new in 4.0.0. Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
+feature!: These are the highlights of 4.0.0, the first release on npm after 3.2.0. Version 3.3.0 was not published, so the changes of [its section](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/CHANGELOG.md#330) are also new in 4.0.0. Before you upgrade, read [Upgrading from 3.2.0](https://docs.ctxpipe.ai/docs/self-hosting/upgrade-from-3-2).
 
 **Highlights**
 
@@ -15,12 +15,13 @@ feature!: Highlights of 4.0.0, the first release on npm after 3.2.0. Version 3.3
 **Breaking changes**
 
 - AWS CDK props: `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. The `smtpSecret` property and the `SmtpSecretArn` output are removed, because the backend sends mail through the SES API. The `orgSlug` prop has no effect.
-- Model settings: a `bedrock` install, and an `openai-like` install whose `baseUrl` is not on OpenRouter, must set `decisionModel`. If it does not, `cdk synth` fails. On Bedrock, each chat tier must be an OpenAI model. In a US or EU region, the default Bedrock embedding model and image model change when the stack does not set them.
+- Model settings: a `bedrock` install, and an `openai-like` install whose `baseUrl` is not on OpenRouter, must set `decisionModel`. If it does not, `cdk synth` fails. The decision model gets each search and the text of the sections that it ranks, so on Bedrock this text goes to the provider of `decisionModel`, outside AWS. On Bedrock, each chat tier must be an OpenAI model. In a US or EU region, the default Bedrock embedding model and image model change when the stack does not set them.
 - The old knowledge stack is removed: Neptune on AWS CDK, FalkorDB on Docker Compose, and the `GRAPH_DB_*` settings. AWS keeps a final snapshot of the Neptune cluster.
 - Aurora PostgreSQL moves to 16.13 in place, with a short database restart.
 - Sign-in: when the deployment sends mail, each user who signs in with an email and a password must verify the address one time. On AWS CDK, the deployment always sends mail.
 - GitHub: the GitHub App needs **Contents** and **Pull requests** read and write, and **Issues** read-only. `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET` must be the client of the GitHub App in `GITHUB_APP_ID`.
 - MCP: the tool `ctx_advisor` is removed.
+- MCP: the server ignores the `?orgSlug=` URL parameter. Each tool call names its organization with the argument `org`. A call without `org` works only when the API key or the OAuth grant holds one organization.
 - MCP: the knowledge tools have no `validAt` and no `validBetween` arguments. Use `updatedAfter`.
 - MCP: in an organization with more than one Workspace, `read_file`, `list_files`, `get_related`, `search_code`, and `find_symbol` need the argument `workspace`.
 - MCP: the code tools read only the repositories that the Workspace links.

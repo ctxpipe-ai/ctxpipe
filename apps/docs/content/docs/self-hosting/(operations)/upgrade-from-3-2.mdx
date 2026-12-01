@@ -28,7 +28,7 @@ Do the steps in this order. A step for one deployment path names the path.
 | Sign-in | With an email transport, each email and password account must verify its address. | The same, when you set SMTP. |
 | Props | `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. `orgSlug` has no effect. The construct has no `smtpSecret` and no output `SmtpSecretArn`. A `bedrock` install must set `decisionModel`: else `cdk synth` fails. | — |
 | Tasks | On the sizes `small` and `medium`, the backend and the worker get more memory, so that a peak of the knowledge plane does not stop them. `small`: backend 512 MiB to 2 GiB, worker 1 GiB to 2 GiB. `medium`: backend 1 GiB to 2 GiB, worker 2 GiB to 4 GiB. The CPU stays the same. This costs about $8 a month more on `small` and $10 on `medium`. | — |
-| Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, about $55 a month for the ClickHouse host, and about $8 a month for the larger tasks. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
+| Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
 
 The migrations delete the rows that have no organization (see
 [What the SQL changes](/docs/self-hosting/upgrades#what-the-sql-changes)).
@@ -237,6 +237,10 @@ for the next try.
    [Knowledge plane](/docs/self-hosting/knowledge-plane#the-start-check-of-the-model-settings)).
 4. **Update your MCP clients and scripts.** The product API has these
    breaking changes:
+   - The server ignores the `?orgSlug=` URL parameter. Each tool call names
+     its organization with the argument `org`. A call without `org` works
+     only when the API key or the OAuth grant holds one organization. Else it
+     fails with `org_required`.
    - 4.0.0 removes the tool `ctx_advisor`. Use the read tools:
      `list_workspaces`, `search_knowledge`, `get_related`, `list_files`,
      `read_file`, `search_code`, and `find_symbol`.
