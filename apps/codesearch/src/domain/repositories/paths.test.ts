@@ -1,4 +1,5 @@
 import {
+  link,
   mkdir,
   mkdtemp,
   realpath,
@@ -15,6 +16,7 @@ import {
   findSymlinksOutsideCheckout,
   readContainedDirectory,
   readContainedFile,
+  readJobOutputFile,
   resolveContainedRealPath,
   resolveSafePath,
   resolveSafeReadableFilePath,
@@ -104,6 +106,23 @@ describe("paths inside the checkout", () => {
       (await readContainedFile(checkout, "in-dir/inner.txt")).toString(),
     ).toBe("inside\n")
     await expect(readContainedFile(checkout, "sub")).rejects.toThrow()
+  })
+
+  it("refuses a file with a second hard link, like a missing path", async () => {
+    // A hard link names the same file from another folder.
+    await link(join(tmpDir, "outside", "data.txt"), join(checkout, "hard.txt"))
+    await expect(readContainedFile(checkout, "hard.txt")).rejects.toMatchObject(
+      { code: "ENOENT" },
+    )
+    await expect(
+      readContainedFile(checkout, "hard.txt", "", 1024),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(
+      readJobOutputFile(join(checkout, "hard.txt")),
+    ).rejects.toMatchObject({ code: "ENOTREG" })
+    expect(
+      (await readJobOutputFile(join(checkout, "inside.txt"))).toString(),
+    ).toBe("inside\n")
   })
 
   it("reads at most one byte past the limit into a fixed buffer", async () => {

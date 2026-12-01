@@ -1,6 +1,6 @@
-import { readFile } from "node:fs/promises"
-import { join, posix } from "node:path"
+import { posix } from "node:path"
 
+import { readCheckoutText } from "../repositories/paths.js"
 import { findBuildFiles } from "./buildRoots.js"
 
 /**
@@ -36,7 +36,7 @@ export async function findGoRuns(checkoutPath: string): Promise<GoRun[]> {
       modules.push(dir)
       continue
     }
-    const source = await readFile(join(checkoutPath, dir, name), "utf8")
+    const source = await readCheckoutText(checkoutPath, posix.join(dir, name))
     for (const use of workspaceUses(source)) {
       if (posix.isAbsolute(use)) continue
       const module = posix.join(dir || ".", use).replace(/\/+$/, "")

@@ -197,10 +197,6 @@
   "apps/backend/src/tools/globFiles.ts": ["DEFAULT_GLOB_LIMIT"],
   "apps/backend/src/tools/zoektCompact.ts": ["COMPACT_SNIPPET_CHARS"],
   "apps/codesearch/src/domain/indexing/capacityEnv.ts": ["MAX", "MIN"],
-  "apps/codesearch/src/domain/indexing/typeScriptProjects.ts": [
-    "DERIVED_CONFIG",
-    "STANDALONE_CONFIG"
-  ],
   "apps/codesearch/src/domain/repositories/checkoutGc.ts": ["SHA"],
   "apps/codesearch/src/domain/repositories/globFiles.ts": [
     "DEFAULT_LIMIT",

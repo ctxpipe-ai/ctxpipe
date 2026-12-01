@@ -1,23 +1,22 @@
-import {
-  lstat,
-  mkdir,
-  readdir,
-  readFile,
-  rm,
-  rmdir,
-  writeFile,
-} from "node:fs/promises"
-import { join, posix } from "node:path"
+import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises"
+import { join, posix, relative } from "node:path"
 
 import { parse } from "yaml"
 import { z } from "zod"
 
+import {
+  readCheckoutText,
+  readContainedDirectory,
+  replaceCheckoutFile,
+} from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
 /**
  * The checkout-relative paths of the files with one of these names (or a
  * name that the function accepts). Build output, vendored folders, hidden
- * folders and the folders that `skipDir` names are skipped.
+ * folders and the folders that `skipDir` names are skipped. Each folder is
+ * listed as hostile data (ADR-079, decision 4): a folder that a job replaced
+ * with a symlink is not followed.
  */
 export async function findBuildFiles(
   checkoutPath: string,
@@ -27,12 +26,14 @@ export async function findBuildFiles(
   const matches =
     typeof names === "function" ? names : (name: string) => names.has(name)
   const found: Array<{ dir: string; name: string }> = []
+  const realCheckout = await realpath(checkoutPath)
   const queue = [""]
   while (queue.length > 0) {
     const dir = queue.shift() as string
-    const entries = await readdir(join(checkoutPath, dir), {
-      withFileTypes: true,
-    })
+    const entries = await readContainedDirectory(
+      realCheckout,
+      join(realCheckout, dir),
+    )
     for (const entry of entries) {
       if (entry.isDirectory()) {
         if (
@@ -95,7 +96,7 @@ export async function findJavaRoots(checkoutPath: string): Promise<string[]> {
   )
   const modules = new Set<string>()
   for (const dir of pomDirs) {
-    const pom = await readFile(join(checkoutPath, dir, "pom.xml"), "utf8")
+    const pom = await readCheckoutText(checkoutPath, posix.join(dir, "pom.xml"))
     for (const [, module] of pom
       .replace(/<!--[\s\S]*?-->/g, "")
       .replace(/<profiles>[\s\S]*?<\/profiles>/g, "")
@@ -135,7 +136,7 @@ export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
   const solutions = files.filter(({ name }) => DOTNET_SOLUTION.test(name))
   const listed = new Set<string>()
   for (const { dir, name } of solutions) {
-    const text = await readFile(join(checkoutPath, dir, name), "utf8")
+    const text = await readCheckoutText(checkoutPath, posix.join(dir, name))
     // The path of a project in a `.slnx` (`<Project Path="path" />`, not in
     // an XML comment) or a `.sln` (`Project("{type}") = "Name", "path",
     // "{id}"`).
@@ -179,7 +180,10 @@ export async function findDartPackages(
     checkoutPath,
     new Set(["pubspec.yaml"]),
   )) {
-    const pubspec = await readPubspec(join(checkoutPath, dir, "pubspec.yaml"))
+    const pubspec = await readPubspec(
+      checkoutPath,
+      posix.join(dir, "pubspec.yaml"),
+    )
     if (!pubspec) {
       unreadable.push(dir)
       continue
@@ -195,10 +199,13 @@ export async function findDartPackages(
 }
 
 async function readPubspec(
-  path: string,
+  checkoutPath: string,
+  relativePath: string,
 ): Promise<z.infer<typeof pubspecSchema> | null> {
   try {
-    const parsed = pubspecSchema.safeParse(parse(await readFile(path, "utf8")))
+    const parsed = pubspecSchema.safeParse(
+      parse(await readCheckoutText(checkoutPath, relativePath)),
+    )
     return parsed.success ? parsed.data : null
   } catch {
     return null
@@ -246,7 +253,10 @@ export async function writeDartPackageConfigs(
         : undefined
       if (
         configStat &&
-        !(configStat.isFile() && (await isOwnConfig(configPath)))
+        !(
+          configStat.isFile() &&
+          (await isOwnConfig(checkoutPath, relative(checkoutPath, configPath)))
+        )
       )
         continue
       if (toolStat) await rm(configPath, { force: true })
@@ -267,15 +277,16 @@ export async function writeDartPackageConfigs(
           },
         ]
       })
-      await writeFile(
-        configPath,
+      // A contained write: a symlink that appeared since the `lstat` is
+      // replaced, not followed.
+      await replaceCheckoutFile(
+        checkoutPath,
+        relative(checkoutPath, configPath),
         JSON.stringify({
           configVersion: 2,
           generator: GENERATOR,
           packages: entries,
         }),
-        // Fail on a file that appeared since the `lstat`, also a symlink.
-        { flag: "wx" },
       )
     }
   } catch (error) {
@@ -286,9 +297,13 @@ export async function writeDartPackageConfigs(
 }
 
 /** A config that an earlier run of this code wrote. */
-async function isOwnConfig(path: string): Promise<boolean> {
+async function isOwnConfig(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<boolean> {
   try {
-    return JSON.parse(await readFile(path, "utf8")).generator === GENERATOR
+    const text = await readCheckoutText(checkoutPath, relativePath)
+    return JSON.parse(text).generator === GENERATOR
   } catch {
     return false
   }

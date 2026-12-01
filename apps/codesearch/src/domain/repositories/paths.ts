@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto"
 import { constants, type Dirent } from "node:fs"
 import {
+  type FileHandle,
   open,
   readdir,
   readlink,
@@ -10,7 +11,15 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 
@@ -191,7 +200,8 @@ export async function resolveSafeReadableFilePath(
  * without following a symlink at its last component. On Linux, the real path
  * of the open descriptor is checked again, so a path that a checkout changes
  * after the first check is not read. Other platforms have only the first
- * check.
+ * check. A regular file with more than one hard link is refused like a
+ * missing path.
  *
  * With `root`, a repo-relative folder, `relativePath` is relative to that
  * folder, and the real path of the file must be below the real checkout path
@@ -228,7 +238,12 @@ export async function readContainedFile(
   const base = await realpath(basePath)
   const limit = join(base, relative(resolve(basePath), rootPath))
   if (!resolved.startsWith(`${limit}${sep}`)) throw notFound()
-  const handle = await open(resolved, constants.O_RDONLY | constants.O_NOFOLLOW)
+  // O_NONBLOCK: a FIFO that a job made never blocks the open (ADR-079,
+  // decision 4); the fstat below then refuses it.
+  const handle = await open(
+    resolved,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  )
   try {
     if (process.platform === "linux") {
       const opened = await readlink(`/proc/self/fd/${handle.fd}`)
@@ -243,6 +258,9 @@ export async function readContainedFile(
     if (!stats.isFile()) {
       throw new Error("Not a file")
     }
+    // A second hard link can name a file of another folder, so the read
+    // refuses it like a missing path.
+    if (stats.nlink > 1) throw notFound()
     if (maxBytes !== undefined && stats.size > maxBytes) {
       return { size: stats.size, tooLarge: true }
     }
@@ -304,21 +322,115 @@ export async function readContainedDirectory(
   }
 }
 
+/** The size limit of a manifest that the broker parses (ADR-079, decision 4). */
+const MAX_MANIFEST_BYTES = 1024 * 1024
+
 /**
- * Writes a file in a checkout directory without following a symlink at
- * `path`: writes a new file beside it, then renames the new file over the
- * old entry. The parent directory must be a real directory of the checkout.
+ * Reads a manifest of the checkout (a `package.json`, a `go.work`, a
+ * `pom.xml`) as hostile data: with the rules of {@link readContainedFile}
+ * (no symlink out, no FIFO, only a regular file) and a size limit. A file
+ * above the limit fails like a file that cannot be read.
+ */
+export async function readCheckoutText(
+  checkoutPath: string,
+  relativePath: string,
+): Promise<string> {
+  const read = await readContainedFile(
+    checkoutPath,
+    relativePath,
+    "",
+    MAX_MANIFEST_BYTES,
+  )
+  if ("tooLarge" in read)
+    throw new Error(
+      `${relativePath} is larger than ${MAX_MANIFEST_BYTES} bytes, so it is not read`,
+    )
+  return read.toString("utf8")
+}
+
+/**
+ * Opens a file that a job wrote, such as an output shard. A job can put a
+ * symlink or a FIFO at that path, so the open never follows a symlink and
+ * never blocks, and only a regular file stays open (ADR-079, decision 4). A
+ * symlink fails with ELOOP, and each other kind of file with ENOTREG, as does
+ * a regular file with a second hard link (another name of the same file). Read
+ * and check only through the returned descriptor.
+ */
+export async function openJobOutputFile(path: string): Promise<FileHandle> {
+  const handle = await open(
+    path,
+    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
+  )
+  try {
+    const stats = await handle.stat()
+    if (!stats.isFile() || stats.nlink > 1)
+      throw Object.assign(new Error(`${path} is not a regular file`), {
+        code: "ENOTREG",
+      })
+    return handle
+  } catch (error) {
+    await handle.close()
+    throw error
+  }
+}
+
+/**
+ * Reads a file that a job wrote, with the rules of {@link openJobOutputFile}.
+ * With `maxBytes`, a larger file fails with EFBIG.
+ */
+export async function readJobOutputFile(
+  path: string,
+  maxBytes?: number,
+): Promise<Buffer> {
+  const handle = await openJobOutputFile(path)
+  try {
+    if (maxBytes !== undefined && (await handle.stat()).size > maxBytes)
+      throw Object.assign(new Error(`${path} is larger than ${maxBytes}`), {
+        code: "EFBIG",
+      })
+    return await handle.readFile()
+  } finally {
+    await handle.close()
+  }
+}
+
+/**
+ * Writes the file `relativePath` below the folder `root` as the broker writes
+ * into a folder that a job can change (ADR-079, decision 4). The parent
+ * folder is opened without following a symlink, and it must be the real
+ * folder `<real root>/<parent>`: a symlink at any segment fails with ENOENT.
+ * On Linux, the write goes through the open descriptor of the parent, so a
+ * job that replaces a segment after the check does not move the write. Other
+ * platforms have only the check. The new file is written beside the old
+ * entry and renamed over it, so a symlink or a FIFO at the entry is replaced,
+ * never followed.
  */
 export async function replaceCheckoutFile(
-  path: string,
-  content: string,
+  root: string,
+  relativePath: string,
+  content: string | Uint8Array,
 ): Promise<void> {
-  const temporaryPath = join(dirname(path), `.ctxpipe-${randomUUID()}.tmp`)
-  await writeFile(temporaryPath, content, { flag: "wx" })
+  const target = resolveSafePath(await realpath(root), relativePath)
+  const parent = dirname(target)
+  const handle = await open(
+    parent,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  )
   try {
-    await rename(temporaryPath, path)
-  } catch (error) {
-    await rm(temporaryPath, { force: true })
-    throw error
+    let dir = parent
+    if (process.platform === "linux") {
+      dir = `/proc/self/fd/${handle.fd}`
+      if ((await readlink(dir)) !== parent) throw notFound()
+    } else if ((await realpath(parent)) !== parent) throw notFound()
+    const temporaryPath = join(dir, `.ctxpipe-${randomUUID()}.tmp`)
+    await writeFile(temporaryPath, content, { flag: "wx" })
+    try {
+      await rename(temporaryPath, join(dir, basename(target)))
+    } catch (error) {
+      await rm(temporaryPath, { force: true })
+      throw error
+    }
+  } finally {
+    await handle.close()
   }
 }

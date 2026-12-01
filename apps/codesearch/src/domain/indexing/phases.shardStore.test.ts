@@ -37,16 +37,24 @@ import { phaseZoekt } from "./phases.js"
 const ORG = "org_store"
 const sha = "b".repeat(40)
 let server: Awaited<ReturnType<typeof startS3Server>>
+let root: string
+let shared: string
 let checkout: string
 
 beforeAll(async () => {
   server = await startS3Server()
-  checkout = await mkdtemp(join(tmpdir(), "phase-store-checkout-"))
-  await git(["init", "-q", "-b", "main", checkout])
-  await writeFile(join(checkout, "a.txt"), "hello needle\n")
+  // A checkout is a worktree of the shared clone, as the clone phase makes it.
+  root = await mkdtemp(join(tmpdir(), "phase-store-checkout-"))
+  const work = join(root, "work")
+  await git(["init", "-q", "-b", "main", work])
+  await writeFile(join(work, "a.txt"), "hello needle\n")
   const who = ["-c", "user.email=t@example.com", "-c", "user.name=t"]
-  await git([...who, "add", "."], checkout)
-  await git([...who, "commit", "-qm", "c"], checkout)
+  await git([...who, "add", "."], work)
+  await git([...who, "commit", "-qm", "c"], work)
+  shared = join(root, "shared.git")
+  checkout = join(root, "checkout")
+  await git(["clone", "-q", "--bare", work, shared])
+  await git(["worktree", "add", "-q", "--detach", checkout, "main"], shared)
 })
 
 afterEach(() => {
@@ -56,7 +64,7 @@ afterEach(() => {
 
 afterAll(async () => {
   await server?.stop()
-  await rm(checkout, { recursive: true, force: true })
+  await rm(root, { recursive: true, force: true })
   await rm(join(zoektDir, ".."), { recursive: true, force: true })
 })
 
@@ -70,7 +78,7 @@ function context(repoId: string) {
     repoGitUrl: "https://example.com/team/app.git",
     checkoutKey,
     clonePath: checkout,
-    sharedClonePath: checkout,
+    sharedClonePath: shared,
     scipIndexPath: join(checkout, "unused.scip"),
     zoektRepoId: 1,
     zoektName: zoektRepositoryName({ orgId: ORG, repoId, checkoutKey }),

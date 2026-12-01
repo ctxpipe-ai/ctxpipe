@@ -1,7 +1,9 @@
 import {
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
+  renameSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -12,6 +14,7 @@ import { join } from "node:path"
 import { afterEach, describe, expect, it } from "vitest"
 
 import {
+  prepareDotnetCheckout,
   relaxDotnetSdkPin,
   splitEmptyTargetFrameworks,
 } from "./dotnetProjects.js"
@@ -121,6 +124,33 @@ describe("relaxDotnetSdkPin", () => {
       '{ "sdk": { "version": "8.0.100" } }',
     )
   })
+})
+
+describe("prepareDotnetCheckout", () => {
+  it.each([
+    ["global.json", '{ "sdk": { "version": "8.0.100" } }'],
+    [
+      "App.csproj",
+      "<Project><PropertyGroup><TargetFrameworks>$(Extra);net10.0</TargetFrameworks></PropertyGroup></Project>",
+    ],
+  ])(
+    "writes nothing outside the checkout when the run replaces the folder of a %s with a symlink",
+    async (name, content) => {
+      // scip-dotnet runs repository code before the restore, and that code
+      // can swap the folder of a changed file for a symlink to another folder.
+      const outside = checkout()
+      const root = checkout()
+      mkdirSync(join(root, "src"))
+      writeFileSync(join(root, "src", name), content)
+
+      const restore = await prepareDotnetCheckout(root)
+      renameSync(join(root, "src"), join(root, "src-moved"))
+      symlinkSync(outside, join(root, "src"))
+      await restore().catch(() => undefined)
+
+      expect(readdirSync(outside)).toEqual([])
+    },
+  )
 })
 
 describe("splitEmptyTargetFrameworks", () => {
