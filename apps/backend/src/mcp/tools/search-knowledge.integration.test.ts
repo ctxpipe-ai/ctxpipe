@@ -261,6 +261,11 @@ describe("search_knowledge through the MCP client", () => {
     expect(text?.text.trimEnd().split("\n").at(-1)).toContain(
       "read_file (workspace handbook refs",
     )
+    // A search of a named branch names the branch for read_file too.
+    const onBranch = await call({ workspaces: ["handbook"], branch: "main" })
+    expect(onBranch.structuredContent?.next).toContain(
+      'read_file (workspace handbook branch main refs ["runbooks/gateway.md"])',
+    )
     // A search over two Workspaces names the Workspace of each hit and of
     // each ref to open.
     const both = await call()

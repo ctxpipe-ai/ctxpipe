@@ -99,6 +99,7 @@ function snippetOf(text: string, words: readonly string[]): string {
  */
 function nextLine(
   hits: readonly { workspace?: string; ref: string }[],
+  branch: string | undefined,
 ): string | undefined {
   if (hits.length === 0) return undefined
   const byWorkspace = new Map<string | undefined, string[]>()
@@ -115,9 +116,8 @@ function nextLine(
         const group = JSON.stringify(
           refs.slice(index * MAX_READ_REFS, (index + 1) * MAX_READ_REFS),
         )
-        return workspace === undefined
-          ? `refs ${group}`
-          : `workspace ${workspace} refs ${group}`
+        // A search of a branch reads that branch; read_file needs it too.
+        return `${workspace === undefined ? "" : `workspace ${workspace} `}${branch === undefined ? "" : `branch ${branch} `}refs ${group}`
       },
     ),
   )
@@ -149,6 +149,8 @@ export function searchKnowledgePage(input: {
   limit: number
   /** The cursor of the next page, from its offset. */
   cursorOf?: (offset: number) => string
+  /** The branch that the call names, if any. */
+  branch?: string
 }) {
   const words = queryWords(input.query)
   const several = input.workspaces.length > 1
@@ -210,6 +212,7 @@ export function searchKnowledgePage(input: {
         ref: hit.ref,
         workspace: hit.workspace ?? input.workspaces[0]?.slug,
       })),
+      input.branch,
     )
     return {
       ...lead,
@@ -487,6 +490,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     return searchKnowledgePage({
       hits,
       query: input.query,
+      branch: input.branch,
       workspaces,
       skipped,
       partialReason,
