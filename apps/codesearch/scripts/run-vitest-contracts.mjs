@@ -70,6 +70,7 @@ try {
     "src/domain/indexing/phases.credentials.test.ts",
     "src/domain/indexing/phases.plainGit.test.ts",
     "src/domain/indexing/phases.worktrees.test.ts",
+    "src/domain/indexing/phases.brokerGit.test.ts",
     "src/domain/indexing/phases.shardStore.test.ts",
     "src/cutover/cutover.test.ts",
   ]

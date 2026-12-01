@@ -8,7 +8,7 @@ import {
   statfs,
   writeFile,
 } from "node:fs/promises"
-import { dirname, join } from "node:path"
+import { basename, dirname, join } from "node:path"
 
 import { and, eq } from "drizzle-orm"
 
@@ -25,8 +25,8 @@ import {
 import { repositoryCheckouts } from "../../db/schema.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import {
+  brokerGitEnv,
   type GitRemote,
-  gitEnvWithoutHooks,
   repositoryGitRemote,
 } from "../../utils/git.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
@@ -43,6 +43,7 @@ import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   ensureCheckoutWorktree,
   withSharedClone,
+  worktreeGitDir,
 } from "../repositories/worktrees.js"
 import { uploadScipIndex, withScipLock } from "../store/scipStore.js"
 import {
@@ -163,7 +164,7 @@ async function runCommand(
       : cmd,
     {
       cwd: options?.cwd,
-      env: gitEnvWithoutHooks(options?.env),
+      env: options?.env,
       stdout: "pipe",
       stderr: "pipe",
       // With a time limit, git and its helpers get their own process group,
@@ -232,16 +233,6 @@ async function runCommand(
   }
 }
 
-/** Starts git in `cwd` with hooks off, for a call that reads the exit code. */
-function spawnGit(args: string[], cwd: string) {
-  return Bun.spawn(["git", ...args], {
-    cwd,
-    env: gitEnvWithoutHooks(),
-    stdout: "pipe",
-    stderr: "pipe",
-  })
-}
-
 async function runCommandOutput(
   cmd: string[],
   options?: {
@@ -251,7 +242,7 @@ async function runCommandOutput(
 ): Promise<string> {
   const subprocess = Bun.spawn(cmd, {
     cwd: options?.cwd,
-    env: gitEnvWithoutHooks(options?.env),
+    env: options?.env,
     stdout: "pipe",
     stderr: "pipe",
   })
@@ -307,10 +298,12 @@ async function ensureSharedClone(params: {
     // Use the plain remote URL; the credential comes per command.
     await runCommand(["git", "remote", "set-url", "origin", remote.url], {
       cwd: params.sharedPath,
+      env: brokerGitEnv({ gitDir: params.sharedPath }),
     })
     return
   }
   await rm(params.sharedPath, { recursive: true, force: true })
+  // The target is relative to the cwd: no tenant id in argv (decision 7).
   await runCommand(
     [
       "git",
@@ -321,9 +314,13 @@ async function ensureSharedClone(params: {
       "--no-recurse-submodules",
       "--",
       remote.url,
-      params.sharedPath,
+      basename(params.sharedPath),
     ],
-    { env: remote.env, limits: remote.limits },
+    {
+      cwd: dirname(params.sharedPath),
+      env: brokerGitEnv({ remote }),
+      limits: remote.limits,
+    },
   )
 }
 
@@ -333,23 +330,24 @@ async function ensureCommitInRepo(
   remote: GitRemote,
 ): Promise<string> {
   const trimmed = refOrSha.trim()
+  const local = { cwd: clonePath, env: brokerGitEnv({ gitDir: clonePath }) }
   try {
-    await runCommand(["git", "rev-parse", "--verify", `${trimmed}^{commit}`], {
-      cwd: clonePath,
-    })
+    await runCommand(
+      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
+      local,
+    )
   } catch {
     await runCommand(["git", "fetch", "origin", "--", trimmed], {
       cwd: clonePath,
-      env: remote.env,
+      env: brokerGitEnv({ gitDir: clonePath, remote }),
       limits: remote.limits,
     })
-    await runCommand(["git", "rev-parse", "--verify", `${trimmed}^{commit}`], {
-      cwd: clonePath,
-    })
+    await runCommand(
+      ["git", "rev-parse", "--verify", `${trimmed}^{commit}`],
+      local,
+    )
   }
-  const out = await runCommandOutput(["git", "rev-parse", trimmed], {
-    cwd: clonePath,
-  })
+  const out = await runCommandOutput(["git", "rev-parse", trimmed], local)
   return out.trim()
 }
 
@@ -377,13 +375,18 @@ async function ensureMergeBaseAvailable(
 ): Promise<void> {
   const maxIterations = 24
   for (let i = 0; i < maxIterations; i++) {
-    const exitCode = await spawnGit(["merge-base", fromSha, toSha], clonePath)
-      .exited
+    const subprocess = Bun.spawn(["git", "merge-base", fromSha, toSha], {
+      cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    const exitCode = await subprocess.exited
     if (exitCode === 0) return
     try {
       await runCommand(["git", "fetch", "origin", "--deepen", "256"], {
         cwd: clonePath,
-        env: remote.env,
+        env: brokerGitEnv({ gitDir: clonePath, remote }),
         limits: remote.limits,
       })
     } catch {
@@ -393,7 +396,7 @@ async function ensureMergeBaseAvailable(
   try {
     await runCommand(["git", "fetch", "origin", "--unshallow"], {
       cwd: clonePath,
-      env: remote.env,
+      env: brokerGitEnv({ gitDir: clonePath, remote }),
       limits: remote.limits,
     })
   } catch {
@@ -406,9 +409,14 @@ async function isAncestor(
   fromSha: string,
   toSha: string,
 ): Promise<boolean> {
-  const subprocess = spawnGit(
-    ["merge-base", "--is-ancestor", fromSha, toSha],
-    clonePath,
+  const subprocess = Bun.spawn(
+    ["git", "merge-base", "--is-ancestor", fromSha, toSha],
+    {
+      cwd: clonePath,
+      env: brokerGitEnv({ gitDir: clonePath }),
+      stdout: "pipe",
+      stderr: "pipe",
+    },
   )
   const exitCode = await subprocess.exited
   if (exitCode === 0) return true
@@ -471,7 +479,7 @@ async function diffRangeNameStatus(params: {
       "-M",
       `${params.fromSha}..${params.toSha}`,
     ],
-    { cwd: params.clonePath },
+    { cwd: params.clonePath, env: brokerGitEnv({ gitDir: params.clonePath }) },
   )
 }
 
@@ -479,12 +487,13 @@ const zoektPublishLock = keyedMutex<string>()
 
 async function indexRepository(params: {
   clonePath: string
+  sharedClonePath: string
   zoektRepoId: number
   zoektName: string
   repoUrl: string
   address: StoreAddress
 }): Promise<void> {
-  const version = await readGitHead(params.clonePath)
+  const version = await readGitHead(params.sharedClonePath, params.clonePath)
   if (!version)
     throw new Error("Cannot index a repository without an immutable Git HEAD")
   const metadata = {
@@ -569,8 +578,22 @@ async function uploadShards(
   }
 }
 
-async function readGitHead(clonePath: string): Promise<string | null> {
-  const subprocess = spawnGit(["rev-parse", "HEAD"], clonePath)
+/**
+ * The commit of the checkout, from its worktree folder in the shared clone,
+ * never from the `.git` file that a job can write (ADR-079, decision 4).
+ */
+async function readGitHead(
+  sharedClonePath: string,
+  checkoutPath: string,
+): Promise<string | null> {
+  const gitDir = await worktreeGitDir(sharedClonePath, checkoutPath)
+  if (!gitDir) return null
+  const subprocess = Bun.spawn(["git", "rev-parse", "HEAD"], {
+    cwd: checkoutPath,
+    env: brokerGitEnv({ gitDir, workTree: checkoutPath }),
+    stdout: "pipe",
+    stderr: "pipe",
+  })
   const stdout = await new Response(subprocess.stdout).text()
   const exitCode = await subprocess.exited
   if (exitCode !== 0) return null
@@ -783,6 +806,7 @@ export async function phaseZoekt(ctx: IndexPhaseRepoContext): Promise<void> {
   await withPhase("zoekt", () =>
     indexRepository({
       clonePath: ctx.clonePath,
+      sharedClonePath: ctx.sharedClonePath,
       zoektRepoId: ctx.zoektRepoId,
       zoektName: ctx.zoektName,
       repoUrl: ctx.repoUrl,
@@ -939,7 +963,7 @@ export async function phaseMergeScip(
 export async function phaseMarkCheckoutIndexed(
   ctx: IndexPhaseRepoContext,
 ): Promise<void> {
-  const head = await readGitHead(ctx.clonePath)
+  const head = await readGitHead(ctx.sharedClonePath, ctx.clonePath)
   await withOrgDbContext(ctx.db, ctx.orgId, async (tx) => {
     const updated = await tx
       .update(repositoryCheckouts)

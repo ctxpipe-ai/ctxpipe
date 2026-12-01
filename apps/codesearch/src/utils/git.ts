@@ -1,9 +1,11 @@
 import { devNull } from "node:os"
 
 import {
+  baseGitEnvironment,
   type CheckedPlainGitRemote,
   plainGitRemoteEnvironment,
   plainGitRemoteFault,
+  withGitConfig,
 } from "../../../../shared/plain-git.js"
 
 /**
@@ -62,21 +64,18 @@ function credentialFreeGitUrl(gitUrl: string): string {
 function gitCommandEnv(
   gitUrl: string,
   githubToken?: string,
-): Record<string, string | undefined> {
-  const env = { ...process.env, GIT_TERMINAL_PROMPT: "0", GIT_ASKPASS: "" }
+): Record<string, string> {
+  const env = baseGitEnvironment()
   if (!githubToken || !isGitHubUrl(gitUrl) || !URL.canParse(gitUrl)) return env
   const remote = new URL(gitUrl)
   if (!["http:", "https:"].includes(remote.protocol)) return env
-  return {
-    ...env,
-    CTXPIPE_GIT_TOKEN: githubToken,
-    GIT_CONFIG_COUNT: "2",
-    GIT_CONFIG_KEY_0: "credential.helper",
-    GIT_CONFIG_VALUE_0: "",
-    GIT_CONFIG_KEY_1: `credential.${remote.protocol}//${remote.host}.helper`,
-    GIT_CONFIG_VALUE_1:
+  return withGitConfig({ ...env, CTXPIPE_GIT_TOKEN: githubToken }, [
+    ["credential.helper", ""],
+    [
+      `credential.${remote.protocol}//${remote.host}.helper`,
       '!f() { test "$1" = get || return 0; echo username=x-access-token; echo "password=$CTXPIPE_GIT_TOKEN"; }; f',
-  }
+    ],
+  ])
 }
 
 /**
@@ -85,7 +84,8 @@ function gitCommandEnv(
  */
 export type GitRemote = {
   url: string
-  env: Record<string, string | undefined>
+  /** The whole environment of the command: never merge it over `process.env`. */
+  env: Record<string, string>
   limits?: PlainGitLimits
 }
 
@@ -163,4 +163,28 @@ export function repositoryGitRemote(input: {
   throw new GitRemoteRefusedError(
     "Codesearch reads a repository only with a GitHub token or with a plain git remote that the backend checked",
   )
+}
+
+/**
+ * The whole environment of a git command of the broker (ADR-079, decision 4).
+ * A job can write its own checkout, so git never finds a repository through
+ * the `.git` file of a checkout: `GIT_DIR` names the shared clone or the
+ * worktree folder in it, and `GIT_WORK_TREE` the checkout. Git gets only the
+ * variables of the allow-list, or the env of `remote` for a network command,
+ * and never a secret of the service. The config from the environment wins
+ * over the config of the repository, so no hook and no fsmonitor command
+ * runs. `gitDir` is absent only for `clone` and `ls-remote`.
+ */
+export function brokerGitEnv(input: {
+  gitDir?: string
+  workTree?: string
+  remote?: GitRemote
+}): Record<string, string> {
+  const env = { ...(input.remote?.env ?? baseGitEnvironment()) }
+  if (input.gitDir) env["GIT_DIR"] = input.gitDir
+  if (input.workTree) env["GIT_WORK_TREE"] = input.workTree
+  return withGitConfig(env, [
+    ["core.hooksPath", devNull],
+    ["core.fsmonitor", "false"],
+  ])
 }
