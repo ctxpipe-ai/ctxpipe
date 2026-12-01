@@ -137,7 +137,7 @@ each choice of agents.
 - **A settings file that is not valid JSON.** A comment or a typo can make a
   JSON settings file not valid. `memory init` does not change such a file. It
   shows the file as a manual step. Fix the file, then run `memory init`
-  again.
+  again. An empty file holds no settings, so `memory init` writes it.
 
 - **Claude Code and `AGENTS.md`.** By default, Claude Code skips `AGENTS.md`
   when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user

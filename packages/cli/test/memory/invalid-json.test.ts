@@ -61,17 +61,17 @@ describe("memory init and a JSON settings file that is not valid JSON", () => {
     },
   )
 
-  it("keeps an empty settings file as it is too", () => {
+  it("writes an empty settings file as {}: it holds no user data", () => {
     const { cwd, home } = freshRepo("invalid-json-empty")
     mkdirSync(join(cwd, ".claude"), { recursive: true })
-    writeFileSync(join(cwd, ".claude", "settings.json"), "")
+    writeFileSync(join(cwd, ".claude", "settings.json"), " \n")
 
     init(cwd, home, "claude", "--scope", "repo")
 
-    expect(readFileSync(join(cwd, ".claude", "settings.json"), "utf8")).toBe("")
-    expect(doctorCheck(cwd, home, "json-files")?.detail).toContain(
-      ".claude/settings.json",
-    )
+    expect(
+      JSON.parse(readFileSync(join(cwd, ".claude", "settings.json"), "utf8")),
+    ).toMatchObject({ autoMemoryEnabled: false })
+    expect(doctorCheck(cwd, home, "json-files")).toBeUndefined()
   })
 
   it("names no step for a file that it only would strip", () => {

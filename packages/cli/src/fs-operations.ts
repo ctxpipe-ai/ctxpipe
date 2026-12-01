@@ -36,11 +36,16 @@ export function readJsonObject(path: string): JsonObject {
   return parseJsonObject(existsSync(path) ? readFileSync(path, "utf8") : null)
 }
 
-/** Whether the file exists and does not hold a JSON object, for example because of a comment, a typo, or no text. */
+/**
+ * Whether the file exists and has text that is not a JSON object, for
+ * example because of a comment or a typo. An empty file, or one with only
+ * white space, holds no user data: init writes it as {} (lead decision).
+ */
 export function isUnreadableJson(path: string): boolean {
   if (!existsSync(path)) return false
   try {
-    return !isObject(JSON.parse(readFileSync(path, "utf8")))
+    const text = readFileSync(path, "utf8")
+    return text.trim() !== "" && !isObject(JSON.parse(text))
   } catch {
     return true
   }
