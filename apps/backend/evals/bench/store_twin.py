@@ -499,7 +499,7 @@ class Clauses:
         wanted = {None if t is None or str(t).lower() == empty_value else str(t).lower() for t in targets}
 
         def check(item):
-            got = {g.lower() for g in accessor(item) if g is not None}
+            got = {str(g).lower() for g in accessor(item) if g is not None}
             empty = not got
             if op in ("is", "=") and wanted == {None}:
                 return empty
