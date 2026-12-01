@@ -111,6 +111,15 @@ MORE_MR_DISCUSSIONS = f"""query($path: ID!, $iid: String!, $after: String) {{
   project(fullPath: $path) {{ mergeRequest(iid: $iid) {{ discussions(first: 30, after: $after) {{ {DISCUSSIONS} }} }} }} }}"""
 WORK_ITEM_CONFIDENTIAL = """query($path: ID!, $iid: String!) {
   namespace(fullPath: $path) { workItem(iid: $iid) { confidential } } }"""
+# All the children or linked items of a work item, when the list of the item
+# is full (100): the pages of one widget field.
+RELATION_FIELDS = {
+    "children": ("WorkItemWidgetHierarchy", "iid webUrl workItemType { name }"),
+    "linkedItems": ("WorkItemWidgetLinkedItems", "linkType workItem { iid webUrl }"),
+}
+MORE_RELATIONS = """query($path: ID!, $iid: String!, $after: String) {
+  namespace(fullPath: $path) { workItem(iid: $iid) { widgets { ... on %s {
+    %s(first: 100, after: $after) { pageInfo { hasNextPage endCursor } nodes { %s } } } } } } }"""
 # GitLab GraphQL has no `node(id:)`: the rest of a long thread comes from its
 # first note (`note(id:)`) and the discussion of that note.
 MORE_NOTES = f"""query($id: NoteID!, $after: String) {{
@@ -190,8 +199,22 @@ class Puller:
                     # An anonymous reader gets no item (null) when it is confidential.
                     again = (self.query(WORK_ITEM_CONFIDENTIAL, fresh=True, path=path, iid=node["iid"])["namespace"] or {}).get("workItem")
                     node["confidential"] = node["confidential"] or not again or again["confidential"]
+        for field, (widget_type, fields) in RELATION_FIELDS.items():
+            widget = next((w for w in node["widgets"] if field in w), None)
+            if widget and len(widget[field]["nodes"]) >= 100:
+                widget[field]["nodes"] = self.all_relations(path, node["iid"], MORE_RELATIONS % (widget_type, field, fields), field)
         kind = "epics" if node["workItemType"]["name"] == "Epic" else "work_items"
         self.save(kind, path, node)
+
+    def all_relations(self, path, iid, text, field):
+        nodes, after = [], None
+        while True:
+            widgets = self.query(text, path=path, iid=iid, after=after)["namespace"]["workItem"]["widgets"]
+            page = next(w[field] for w in widgets if field in w)
+            nodes += page["nodes"]
+            if not page["pageInfo"]["hasNextPage"]:
+                return nodes
+            after = page["pageInfo"]["endCursor"]
 
     def merge_request(self, path, node):
         def more(after):
@@ -427,24 +450,42 @@ def code_text(fragment):
     return html.unescape(re.sub(r"<[^>]+>", "", fragment))
 
 
+# "marked this merge request as **ready**" (or **draft**): a title note that
+# adds or removes the draft prefix of the title.
+DRAFT_NOTE = re.compile(r"marked this merge request as \*\*(ready|draft)\*\*")
+DRAFT_PREFIX = re.compile(r"^\s*(?:\[draft\]|\(draft\)|draft:)\s*", re.I)
+
+
 def title_at(item, after):
-    """The title at T: the `from` text of the first title change after T.
+    """The title at T: the `from` text of the first title change after T, or
+    the live title, with each draft or ready note before it undone.
 
     GraphQL gives the note as HTML (`changed title from <code>OLD</code> to
     <code>NEW</code>`, the changed part in a span). The Markdown form of the
     same note is `changed title from **O{-L-}D** to **N{+E+}W**`: the old
     title keeps the `{- -}` part and leaves out the `{+ +}` part."""
+    title, drafts = item["title"], []
     for note in after:
         if note["systemNoteMetadata"]["action"] != "title":
             continue
+        draft = DRAFT_NOTE.match(note["body"])
+        if draft:
+            drafts.append(draft.group(1))
+            continue
         codes = re.findall(r"<code[^>]*>(.*?)</code>", note["body"], re.S)
         if codes:
-            return code_text(codes[0])
+            title = code_text(codes[0])
+            break
         markdown = re.search(r"changed title from \*\*(.*?)\*\* to \*\*", note["body"], re.S)
         if markdown:
             old = re.sub(r"\{\+.*?\+\}", "", markdown.group(1), flags=re.S)
-            return re.sub(r"\{-(.*?)-\}", r"\1", old, flags=re.S)
-    return item["title"]
+            title = re.sub(r"\{-(.*?)-\}", r"\1", old, flags=re.S)
+            break
+    for made in reversed(drafts):
+        # Before "ready" the title had the prefix; before "draft" it did not.
+        bare = DRAFT_PREFIX.sub("", title)
+        title = f"Draft: {bare}" if made == "ready" else bare
+    return title
 
 
 def label_change(body, names):
@@ -537,6 +578,55 @@ def relations_at(frozen, home, in_group_text, after):
             linked.setdefault("linkedItems", {"nodes": []})["nodes"].append({"linkType": "relates_to", "workItem": {"iid": str(key[2]), "webUrl": url_of(key)}})
 
 
+# A checklist tick: GitLab writes no description version for it. The note
+# escapes Markdown punctuation and gives the item text without its links.
+TICK = re.compile(r"marked the checklist item \*\*(.+)\*\* as (completed|incomplete)\s*$", re.S)
+
+
+def tick(text, note, undo):
+    """`text` with the checklist box of a tick note set (or, with `undo`, set
+    back), or None when no line of `text` has that item."""
+    match = TICK.match(note["body"])
+    if not match or text is None:
+        return None
+    item = re.sub(r"\\([!-/:-@\[-`{-~])", r"\1", match.group(1))
+    done = (match.group(2) == "completed") != undo
+    line = re.compile(r"^([ \t]*(?:[-*+]|\d+[.)])[ \t]+\[)[ xX~](\][ \t]+" + re.escape(item) + r"[ \t]*\r?)$", re.M)
+    text, count = line.subn(lambda m: m.group(1) + ("x" if done else " ") + m.group(2), text, count=1)
+    return text if count else None
+
+
+def description_at(item, live, notes, T):
+    """(the body at T, unknown). A description edit after T gives the last
+    version at or before T, and the ticks between it and T apply again. With
+    no edit after T, each tick after T is undone on the live body. A body
+    edited after T with no note that says how (`lastEditedAt`) is unknown."""
+    def action(note):
+        return (note.get("systemNoteMetadata") or {}).get("action")
+
+    edits = [n for n in notes if action(n) == "description"]
+    ticks = [n for n in notes if action(n) == "task"]
+    if any(n["createdAt"] > T for n in edits):
+        versions = [n for n in edits if n["createdAt"] <= T and (n["systemNoteMetadata"].get("descriptionVersion") or {}).get("description") is not None]
+        if not versions:
+            # The first edit was after T: GitLab gives no note for the original text.
+            return None, True
+        text = versions[-1]["systemNoteMetadata"]["descriptionVersion"]["description"]
+        for note in ticks:
+            if versions[-1]["createdAt"] < note["createdAt"] <= T:
+                text = tick(text, note, undo=False)
+    elif any(n["createdAt"] > T for n in ticks):
+        text = live
+        for note in reversed([n for n in ticks if n["createdAt"] > T]):
+            text = tick(text, note, undo=True)
+    else:
+        edited = (widget_of(item, "DESCRIPTION") or {}).get("lastEditedAt") if "widgets" in item else None
+        if edited and edited > T:
+            return None, True
+        return live, False
+    return text, text is None
+
+
 def freeze_item(item, kind, home, T, names, counts):
     """The item as a reader saw it at T, or None when it did not exist at T or
     is not public. `home` is its project (or group) path."""
@@ -571,22 +661,18 @@ def freeze_item(item, kind, home, T, names, counts):
             discussion["notes"]["nodes"] = nodes
             kept.append(discussion)
     discussions["nodes"] = kept
-    # Description: the last version at or before T.
-    edits = [n for n in notes if n.get("systemNoteMetadata") and n["systemNoteMetadata"]["action"] == "description"]
-    if any(n["createdAt"] > T for n in edits):
-        versions = [n for n in edits if n["createdAt"] <= T and (n["systemNoteMetadata"].get("descriptionVersion") or {}).get("description") is not None]
-        if versions:
-            text = versions[-1]["systemNoteMetadata"]["descriptionVersion"]["description"]
-            counts["descriptions restored to the version at T"] += 1
-        else:
-            # The first edit was after T: GitLab gives no note for the original text.
-            text = None
-            flags.append("description_unknown_at_T")
-            counts["descriptions unknown at T (empty body)"] += 1
-        if kind == "merge_requests":
-            frozen["description"] = text
-        else:
-            widget_of(frozen, "DESCRIPTION")["description"] = text
+    # Description: the body at T.
+    live = item.get("description") if kind == "merge_requests" else (widget_of(item, "DESCRIPTION") or {}).get("description")
+    text, unknown = description_at(item, live, notes, T)
+    if unknown:
+        flags.append("description_unknown_at_T")
+        counts["descriptions unknown at T (empty body)"] += 1
+    elif text != live:
+        counts["descriptions restored to the body at T"] += 1
+    if kind == "merge_requests":
+        frozen["description"] = text
+    elif widget_of(frozen, "DESCRIPTION"):
+        widget_of(frozen, "DESCRIPTION")["description"] = text
     # Title, state and labels.
     frozen["title"] = title_at(item, after)
     # The state at T. GitLab writes no system note for a merge, so a merge
@@ -604,6 +690,8 @@ def freeze_item(item, kind, home, T, names, counts):
         state = "opened"
     if kind == "merge_requests":
         frozen["state"] = state
+        # GitLab takes the draft state from the title prefix.
+        frozen["draft"] = bool(DRAFT_PREFIX.match(frozen["title"]))
         if (item.get("mergedAt") or "") > T:
             frozen["mergedAt"] = frozen["mergeUser"] = frozen["mergeCommitSha"] = None
         if (item.get("closedAt") or "") > T:
@@ -696,8 +784,13 @@ def main():
         with ThreadPoolExecutor(args.workers) as pool:
             list(pool.map(run, jobs))
         return finish(puller)
-    with ThreadPoolExecutor(args.workers) as pool:
-        list(pool.map(lambda job: puller.run_list(job, scope["since"], scope["until"]), jobs_of(scope)))
+    # Then the items updated after `until` (an item of before T can be active
+    # later), when the first window is complete. A fixed end keeps the cache key of each page.
+    for since, until in ((scope["since"], scope["until"]), (scope["until"], "2100-01-01T00:00:00Z")):
+        with ThreadPoolExecutor(args.workers) as pool:
+            list(pool.map(lambda job: puller.run_list(job, since, until), jobs_of(scope)))
+        if puller.errors:
+            break
     return finish(puller)
 
 

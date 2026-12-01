@@ -523,10 +523,10 @@ GitLab has no Jira and no Confluence. The twin translates its data into the vend
 | File | What it does |
 | --- | --- |
 | `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional. Without a token, `--budget` stops a run after a number of requests, so that the pull keeps part of the anonymous quota of the host. |
-| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `visibility`: the namespaces that an anonymous reader sees (asked with no token). `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
+| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. The pull lists the items updated in the window of the scope (`since` to `until`), and then the items updated after `until`, because an item from before T can still change later. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `visibility`: what an anonymous reader sees of each namespace (asked with no token in each run): the visibility, and the access level of the issues and the merge requests of a project. `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
 | `translate_gitlab.py` | The store from the view at T. Issues and epics become Jira issues, merge requests become GitHub pull requests, and handbook pages become Confluence pages. Markdown becomes Jira wiki markup and storage XHTML through pandoc. |
-| `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL and a handbook URL. |
-| `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. With `--refs`, the gold names context paths. |
+| `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL (also the older form with no `/-/`) and a handbook URL. |
+| `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. The gold names context paths (`--refs`). |
 | `gitlab_fidelity.py` | The search fidelity of the store twin against the list search of gitlab.com. `--held` limits gitlab.com to the items of the store, so it tests the search alone. |
 | `../knowledge/fixtures/orgbench-gitlab-v1.plan.json` | The repositories of the twin and their commits at T. |
 
@@ -553,8 +553,10 @@ The pull gets the items as they are now. The freeze makes the view at T:
 - An item made after T, and each note after T, is not in the view.
 - Only public text enters the view. A token can read more, so the freeze leaves out a confidential item, an internal note, and each item of a namespace that an anonymous reader does not see.
 - The description at T comes from the version that the last description note at or before T holds. When the first edit is after T, GitLab gives no older text: the item stays with an empty body.
+- A checklist tick writes a `task` note and no version. The freeze undoes each tick after T on the body, or applies again each tick between the version and T. When no line of the body has the item of a tick, or the body was edited after T with no note that tells how, the body is unknown and stays empty.
 - A comment edited after T is left out, because GitLab keeps no history of a comment.
 - The title, the labels, the assignees, the reviewers, the parent, the children and the linked items at T come from the system notes after T, undone in reverse order. A note that names no person (`removed assignee`) makes the assignees at T unknown: the view has none.
+- A merge request that was marked ready or draft after T gets back its title prefix (`Draft:`) at T. Its draft state at T comes from that title, as in GitLab.
 - GitLab writes no system note for a merge. A merge request is merged at T when its merge time is at or before T.
 - The changed files of a merge request that got commits after T are left out.
 

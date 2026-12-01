@@ -21,8 +21,9 @@ CODE = re.compile(r"```.*?```|~~~.*?~~~|`[^`\n]*`", re.S)
 SEGMENT = r"[A-Za-z0-9_][A-Za-z0-9_.\-]*"
 PATH = rf"{SEGMENT}(?:/{SEGMENT})*"
 
+# Older links leave out the `/-/` (`gitlab.com/gitlab-org/gitaly/issues/1`).
 URL = re.compile(
-    rf"https?://gitlab\.com/(?P<groups>groups/)?(?P<path>{PATH})/-/"
+    rf"https?://gitlab\.com/(?P<groups>groups/)?(?P<path>{PATH})/(?:-/)?"
     r"(?P<type>issues|merge_requests|work_items|epics)/(?P<number>\d+)"
 )
 HANDBOOK = re.compile(

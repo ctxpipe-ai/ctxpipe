@@ -11,12 +11,12 @@ epics and merge requests of the scoped projects that were created after T
 - T8a, cross-project impact: a pre-T issue or epic that post-T merge requests
   of two projects or more reference: the change spans the projects.
 
-Each evidence ref is a store ref (`jira:GITALY-12`, `github:gitlab-org/gitaly#45`,
-`confluence:<pageId>`). With `--refs` (the map of `store-to-context.ts --refs`),
-the gold and the evidence name context paths instead. The
-logins stay real (a decision of the CTO for the new orgs).
+The miner finds the trails through store refs (`jira:GITALY-12`,
+`github:gitlab-org/gitaly#45`, `confluence:<pageId>`). The gold and the
+evidence name context paths: `--refs` is the map of `store-to-context.ts
+--refs`. The logins stay real (a decision of the CTO for the new orgs).
 
-  python3 mine_gitlab_tasks.py --scope gitlab-scope.json --dir DIR --out candidates.json [--refs REFS.json]
+  python3 mine_gitlab_tasks.py --scope gitlab-scope.json --dir DIR --out candidates.json --refs REFS.json
 """
 
 import argparse
@@ -160,9 +160,9 @@ def main():
     parser.add_argument("--scope", required=True)
     parser.add_argument("--dir", required=True)
     parser.add_argument("--out", required=True)
-    parser.add_argument("--refs", help="the ref map of `store-to-context.ts --refs`: the gold becomes context paths")
+    parser.add_argument("--refs", required=True, help="the ref map of `store-to-context.ts --refs`")
     args = parser.parse_args()
-    paths = json.loads(Path(args.refs).read_text()) if args.refs else None
+    paths = json.loads(Path(args.refs).read_text())
     twin = Twin(json.loads(Path(args.scope).read_text()), args.dir)
     candidates = []
     stats = collections.Counter()
@@ -199,12 +199,10 @@ def main():
         trail = list(records)
         for ref in records:
             trail += [hop for hop in twin.links(ref) if hop not in trail]
-        if paths is not None:
-            # Spec v2: the gold names context paths. A record with no path (a
-            # merge request open at T, which the mirror leaves out) leaves the
-            # trail, before the trail rule.
-            stats["trail records with no context path (left out)"] += sum(ref not in paths for ref in trail)
-            trail = [ref for ref in trail if ref in paths]
+        # The gold names context paths. A record with no path (a merge request
+        # open at T, which the mirror leaves out) leaves the trail, before the trail rule.
+        stats["trail records with no context path (left out)"] += sum(ref not in paths for ref in trail)
+        trail = [ref for ref in trail if ref in paths]
         trail = trail[:12]
         systems = {ref.split(":")[0] for ref in trail}
         projects = {twin.project_of(ref) for ref in trail} - {None}
@@ -229,7 +227,7 @@ def main():
 
     for ref, changes in sorted(impact.items()):
         projects = sorted({project for project, _ in changes})
-        if len(projects) < 2 or (paths is not None and ref not in paths):
+        if len(projects) < 2 or ref not in paths:
             continue
         stats["T8a groups (one pre-T issue, post-T MRs in 2+ projects)"] += 1
         record = twin.evidence(ref)
@@ -246,12 +244,11 @@ def main():
             }
         )
 
-    if paths is not None:
-        # Each record of a candidate has a context path now.
-        for candidate in candidates:
-            candidate["gold"]["records"] = [paths[ref] for ref in candidate["gold"]["records"]]
-            for evidence in candidate["evidence"]:
-                evidence["ref"] = paths[evidence["ref"]]
+    # Each record of a candidate has a context path.
+    for candidate in candidates:
+        candidate["gold"]["records"] = [paths[ref] for ref in candidate["gold"]["records"]]
+        for evidence in candidate["evidence"]:
+            evidence["ref"] = paths[evidence["ref"]]
     Path(args.out).write_text(json.dumps({"T": twin.T, "end": twin.end, "candidates": candidates}, indent=1))
     print(json.dumps(dict(sorted(stats.items())), indent=1))
 
