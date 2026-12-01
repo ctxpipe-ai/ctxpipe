@@ -23,8 +23,8 @@ Do the steps in this order. A step for one deployment path names the path.
 |---|---|---|
 | Knowledge | The deploy deletes the Neptune cluster, and AWS keeps a final snapshot. The deploy adds a ClickHouse host, its EBS data volume, and an S3 bucket. | Compose has no `falkordb` service, and adds the `clickhouse` service. |
 | Sandboxes | The deploy adds an EC2 Docker host for chat and ingestion sandboxes. It is on by default. | Compose adds the `dind`, `chat-sandbox-image`, and `agent-vault` services. |
-| Postgres | Aurora 16.4 to 16.11 moves to 16.13 in place, with a short restart. The services use the new role `ctxpipe_app`. | The services use the new role `ctxpipe_app`. Postgres has no host port (3.2.0 published port 5433). |
-| Email | The deploy deletes the SES SMTP IAM user, its access key, and the SMTP secret. The backend sends mail through the SES API with its task role. | No change. |
+| Postgres | Aurora 16.4 to 16.11 moves to 16.13 in place, with a short restart. The services use the new role `ctxpipe_app`. | The services use the new role `ctxpipe_app`. Postgres has no host port (3.2.0 published port 5433). Postgres keeps its data on the named volume `postgres_data`: copy the data of 3.2.0 to it once. |
+| Email | The deploy deletes the SES SMTP IAM user, its access key, and the SMTP secret. The backend sends mail through the SES API with its task role. | The deploy profile passes `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS` from `.env` to the backend. |
 | Sign-in | With an email transport, each email and password account must verify its address. | The same, when you set SMTP. |
 | Props | `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. `orgSlug` has no effect. The construct has no `smtpSecret` and no output `SmtpSecretArn`. A `bedrock` install must set `decisionModel`: else `cdk synth` fails. | — |
 | Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
@@ -193,7 +193,11 @@ for the next try.
 4. Check `.env`. `POSTGRES_PASSWORD` is now also the password of the role
    `ctxpipe_app`. You do not have to set the ClickHouse passwords: the new
    service `clickhouse-secrets` generates them at the first start.
-5. Build the images on the new base images, and start the stack. The
+5. Copy the Postgres data to the new named volume `postgres_data`: follow
+   [Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
+   In 3.2.0, the data is on an anonymous volume. If you start the stack
+   before the copy, Postgres makes an empty database.
+6. Build the images on the new base images, and start the stack. The
    `--remove-orphans` option removes the old `falkordb` container and its
    data, which ctxpipe no longer uses:
 
@@ -202,7 +206,7 @@ for the next try.
    docker compose --profile deploy up -d --remove-orphans
    ```
 
-6. Read the migrate log. It ends with `[migrate] done`. Then
+7. Read the migrate log. It ends with `[migrate] done`. Then
    `chat-sandbox-image` builds the sandbox image in `dind`. Until it is done,
    chat answers `503`.
 

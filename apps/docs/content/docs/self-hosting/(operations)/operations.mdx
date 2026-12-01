@@ -13,6 +13,10 @@ keep a running instance healthy and to diagnose component-level failures.
 | Backend status | `GET /.status` | JSON response with `status: "ok"` and `timestamp` |
 | Postgres in Compose | Docker health check uses `pg_isready` | Service is healthy before migrations and app services start |
 | ClickHouse in Compose | Docker health check calls `/ping` on port 8123 | `docker compose --profile deploy ps clickhouse` shows `healthy` |
+| Backend in Compose | Docker health check calls `/.status` on port 3000 | `docker compose --profile deploy ps backend` shows `healthy` |
+| UI in Compose | Docker health check gets the static file `/robots.txt` on port 3002 | `healthy`. The check does not render a page and does not call the backend. |
+| Worker in Compose | Docker health check finds the OpenWorkflow worker process (the worker serves no HTTP) | `healthy`. The container stops when that process stops, and Compose starts it again. |
+| Codesearch in Compose | Docker health check sends a request to the API (port 3001) and to Zoekt (port 6070) | `healthy` when both answer. The API answers `401` to the check, because the check has no token. |
 | UI through backend | Open `AUTH_BASE_URL` | App loads from the backend origin |
 | MCP route | `npx ctxpipe doctor mcp --url "$AUTH_BASE_URL/mcp"` then an OAuth-capable MCP client | Doctor reports `ready-for-oauth` (or `ready-for-api-key` when `CTXPIPE_API_KEY` is set); client OAuth then succeeds |
 | Codesearch | Add or reindex a repository | Repository reaches indexed state; backend can call `CODESEARCH_URL` |
@@ -20,8 +24,9 @@ keep a running instance healthy and to diagnose component-level failures.
 
 <Callout title="Codesearch health">
   The reference codesearch service does not expose a separate public health
-  endpoint. Use successful repository clone, index, and search operations as the
-  health signal.
+  endpoint. The Compose health check shows only that the API and Zoekt answer.
+  Use successful repository clone, index, and search operations as the health
+  signal of indexing.
 </Callout>
 
 ## Migrations
