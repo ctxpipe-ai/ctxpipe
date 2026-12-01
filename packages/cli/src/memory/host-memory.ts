@@ -146,8 +146,8 @@ function claudeMemoryIsOn(
   homeDir: string,
   env: NodeJS.ProcessEnv,
 ): boolean {
-  const flag = env.CLAUDE_CODE_DISABLE_AUTO_MEMORY
-  if (flag === "1" || flag === "true") return false
+  // The documented value is 1 (https://code.claude.com/docs/en/memory).
+  if (env.CLAUDE_CODE_DISABLE_AUTO_MEMORY === "1") return false
   const userDir = env.CLAUDE_CONFIG_DIR || join(homeDir, ".claude")
   for (const path of [
     join(repoRoot, ".claude", "settings.local.json"),
