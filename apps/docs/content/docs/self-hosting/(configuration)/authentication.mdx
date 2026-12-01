@@ -59,6 +59,11 @@ environment. Then the sign-in option shows.
   gives access to repositories and writes connector content.
 </Callout>
 
+On Docker Compose, set these variables in `.env`. The deploy profile passes
+them to the `backend` service.
+On AWS CDK, only GitHub has props (`connectorSecrets.githubClientId` and
+`githubClientSecret`). The construct cannot set Google or Microsoft sign-in.
+
 Register each provider callback under `AUTH_BASE_URL`. Test sign-in through the
 same public origin that users use in production.
 

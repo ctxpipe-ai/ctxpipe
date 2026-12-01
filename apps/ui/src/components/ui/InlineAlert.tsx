@@ -64,17 +64,20 @@ export function InlineAlert({
         ? CheckCircle2Icon
         : AlertTriangleIcon
 
+  // The title and the body have the cap trim of their roles, so the space
+  // between them is `pair` and the space to the actions is `related`. In a
+  // frame, the space around the text is the padding.
   const text = (
-    <>
-      {title ? <p className="text-sm font-medium">{title}</p> : null}
+    <div className="flex min-w-0 flex-col gap-pair">
+      {title ? <p className="type-label">{title}</p> : null}
       <div
-        className={`text-sm leading-snug ${
+        className={`type-body ${
           framed ? "opacity-95" : title ? "text-muted-foreground" : ""
         }`}
       >
         {children}
       </div>
-    </>
+    </div>
   )
 
   return (
@@ -83,12 +86,13 @@ export function InlineAlert({
       // A long URL or id wraps inside the slab.
       className={`flex gap-3 wrap-anywhere ${
         framed
-          ? `rounded-md border p-3 ${variantClass[variant]}`
+          ? `rounded-md border p-4 text-sm ${variantClass[variant]}`
           : "text-foreground"
       }`}
     >
       <Icon
-        className={`mt-0.5 size-4 shrink-0 ${
+        // The icon centers on the first line of the trimmed text.
+        className={`cap-icon text-sm ${
           framed && variant !== "warning"
             ? "opacity-90"
             : plainIconClass[variant]
@@ -98,20 +102,20 @@ export function InlineAlert({
       {actionsPlacement === "end" ? (
         // Without a frame, the text starts on the line of the icon.
         <div
-          className={`flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-3 ${
+          className={`flex min-w-0 flex-1 flex-wrap gap-x-6 gap-y-related ${
             framed ? "items-center" : "items-start"
           }`}
         >
-          <div className="min-w-0 flex-1 basis-64 space-y-2">{text}</div>
+          <div className="min-w-0 flex-1 basis-64">{text}</div>
           {actions ? (
             <div className="flex shrink-0 flex-wrap gap-2">{actions}</div>
           ) : null}
         </div>
       ) : (
-        <div className="min-w-0 flex-1 space-y-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-related">
           {text}
           {actions ? (
-            <div className="flex flex-wrap gap-2 pt-0.5">{actions}</div>
+            <div className="flex flex-wrap gap-2">{actions}</div>
           ) : null}
         </div>
       )}

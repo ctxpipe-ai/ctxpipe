@@ -1,11 +1,12 @@
 "use client"
 import { IconAlertCircle, IconInfoCircle } from "@tabler/icons-react"
-import React, { type ReactNode } from "react"
+import type { ReactNode } from "react"
 import { chain } from "react-aria"
-import { type DialogProps, Heading } from "react-aria-components"
+import type { DialogProps } from "react-aria-components"
 
 import { Button } from "@/components/ui/Button"
 import { Dialog } from "@/components/ui/Dialog"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 
 interface AlertDialogProps extends Omit<DialogProps, "children"> {
   title: string
@@ -35,14 +36,16 @@ export function AlertDialog({
     <Dialog role="alertdialog" {...props}>
       {({ close }) => (
         <>
-          <Heading
-            slot="title"
-            className="text-xl font-semibold leading-6 my-0 text-zinc-100"
-          >
-            {title}
-          </Heading>
+          {/* The space on the right keeps the title clear of the icon. */}
+          <TitleBlock
+            size="dialog"
+            title={title}
+            description={children}
+            className="pr-8"
+          />
+          {/* The icon centers on the cap height of the trimmed title. */}
           <div
-            className={`w-6 h-6 absolute right-6 top-6 stroke-2 ${variant === "destructive" ? "text-destructive" : "text-blue-500"}`}
+            className={`w-6 h-6 absolute right-6 top-4.5 stroke-2 ${variant === "destructive" ? "text-destructive" : "text-blue-500"}`}
           >
             {variant === "destructive" ? (
               <IconAlertCircle aria-hidden />
@@ -50,8 +53,7 @@ export function AlertDialog({
               <IconInfoCircle aria-hidden />
             )}
           </div>
-          <p className="mt-3 text-zinc-400">{children}</p>
-          <div className="mt-6 flex justify-end gap-2">
+          <div className="mt-related flex justify-end gap-2">
             <Button
               variant="quiet"
               onPress={close}

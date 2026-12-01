@@ -153,7 +153,7 @@ Back up anything you cannot rebuild quickly.
 
 | Data | Location | Recovery note |
 |---|---|---|
-| App database | Postgres. On Compose, an anonymous volume unless you mount a named one (see [Docker](/docs/self-hosting/deployment/docker#persistent-state)). | Required. Contains users, sessions, repositories, connections, workflow state, and encrypted connector metadata. |
+| App database | Postgres. On Compose, the `postgres_data` volume (see [Docker](/docs/self-hosting/deployment/docker#persistent-state)). | Required. Contains users, sessions, repositories, connections, workflow state, and encrypted connector metadata. |
 | Knowledge content and graph | ClickHouse. On Compose, the `clickhouse_data` volume. | Back up for fast recovery. ClickHouse holds only data that ctxpipe makes from the Workspace repositories, so a full rebuild of each Workspace can make it again. |
 | Repository cache | `repo_cache` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by recloning, but useful to retain. |
 | Zoekt index | `zoekt_index_deploy` volume in Compose, EFS `/data` on AWS CDK | Rebuildable by reindexing, but can be expensive for large repositories. |

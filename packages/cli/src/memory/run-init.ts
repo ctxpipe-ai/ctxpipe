@@ -15,10 +15,12 @@ import {
   assertCaptureScriptStaysInRepository,
   validateCaptureScript,
 } from "./capture-runner.js"
+import { planClaudeInstructionFiles } from "./claude-instruction-files.js"
 import {
   buildMemoryHookOperations,
   codexHookApprovalOperations,
 } from "./hooks.js"
+import { planHostMemory } from "./host-memory.js"
 import { buildLegacyRecordMove, describeRecordMove } from "./records.js"
 import { buildMemoryUpgradeOperations } from "./upgrade.js"
 
@@ -27,6 +29,9 @@ type MemoryInitRunOpts = {
   org?: string
   scope?: string
   captureScript?: string
+  /** Keep the hosts' own memory on; undefined: the wizard asks, else init turns it off. */
+  keepHostMemory?: boolean
+  keepClaudeInstructionFiles?: boolean
   agents: string[]
   dryRun: boolean
   json: boolean
@@ -82,7 +87,28 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
     baseUrl: answers.baseUrl,
     context,
   })
-  const operations = [configOp, ...planMemoryKit({ agents, scope, context })]
+  const hostMemory = await planHostMemory({
+    interactive,
+    keepHostMemory: opts.keepHostMemory,
+    clients: agents,
+    scope,
+    cwd: context.cwd,
+    homeDir: context.homeDir,
+  })
+  // The host memory steps are not part of the kit plan: doctor reports each in a check of its own.
+  const operations = [
+    configOp,
+    ...planMemoryKit({ agents, scope, context }),
+    ...hostMemory.operations,
+    ...(await planClaudeInstructionFiles({
+      interactive,
+      keep: opts.keepClaudeInstructionFiles,
+      clients: agents,
+      scope,
+      cwd: context.cwd,
+      homeDir: context.homeDir,
+    })),
+  ]
 
   const orgLine = answers.org
     ? `Organization ${answers.org}`
@@ -103,6 +129,7 @@ export async function runMemoryInit(opts: MemoryInitRunOpts): Promise<void> {
       scopeLabel(scope),
       `Agents ${agents.map((a) => CLIENT_LABELS[a]).join(", ")}`,
       modeLine,
+      ...hostMemory.summary,
     ],
     successMessage: "Local memory is configured",
     outroMessage:

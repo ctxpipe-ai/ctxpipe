@@ -4,10 +4,12 @@
 # commit, and go.sum holds the checksum of each module. CI, the agent hosts
 # and `factory check` use this build (scripts/checks/prerequisites.mjs,
 # prerequisite `zoekt`). The codesearch image builds the same commit.
-# Usage: scripts/zoekt/build.sh
+# The zoekt prerequisite builds into its host cache: it gives that absolute
+# folder as the argument.
+# Usage: scripts/zoekt/build.sh [absolute bin folder]
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
-bin="$(cd "$here/../.." && pwd)/.tools/bin"
+bin="${1:-$(cd "$here/../.." && pwd)/.tools/bin}"
 mkdir -p "$bin"
 cd "$here"
 # proxy.golang.org occasionally resets a module zip mid-download.

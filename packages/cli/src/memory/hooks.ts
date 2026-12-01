@@ -95,8 +95,10 @@ export const CtxpipeMemory = async ({ $, directory, worktree }) => {
 }
 `
 
-const MEMORY_INSTRUCTION_MARKER_START = "<!-- BEGIN ctxpipe-memory-capture -->"
-const MEMORY_INSTRUCTION_MARKER_END = "<!-- END ctxpipe-memory-capture -->"
+export const MEMORY_INSTRUCTION_MARKER_START =
+  "<!-- BEGIN ctxpipe-memory-capture -->"
+export const MEMORY_INSTRUCTION_MARKER_END =
+  "<!-- END ctxpipe-memory-capture -->"
 
 /**
  * The AGENTS.md block (and the other instruction files): in a repository a
@@ -256,7 +258,7 @@ function upsertMarkedText(
   const endIdx = prev.indexOf(end)
   if (startIdx >= 0 && endIdx > startIdx) {
     const before = prev.slice(0, startIdx).trimEnd()
-    const after = prev.slice(endIdx + end.length).trimStart()
+    const after = prev.slice(endIdx + end.length).trim()
     return `${[before, block.trim(), after].filter(Boolean).join("\n\n")}\n`
   }
   if (!prev.trim()) return `${block.trim()}\n`

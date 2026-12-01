@@ -73,7 +73,7 @@ export function AtlassianOauthAppSavedSection({
       className={
         embedded
           ? "max-w-lg space-y-3"
-          : "max-w-lg space-y-3 rounded-md border border-border p-4"
+          : "max-w-lg space-y-3 rounded-md border border-border p-4 trim-cap-start"
       }
     >
       <div className="space-y-2 text-sm text-muted-foreground">

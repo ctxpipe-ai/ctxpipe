@@ -42,7 +42,9 @@ fix: The sandbox host starts again after a reboot.
 
 1. Merge a PR that includes one or more `.changeset/*.md` files.
 2. The [Deploy workflow](../.github/workflows/deploy.yaml) runs `changesets/action`, which opens or updates a **chore(release): version packages** PR (version bumps + changelog updates).
-3. Review and merge that version PR; the same workflow then publishes changed publishable packages to npm.
+3. The changesets action pushes that PR with `GITHUB_TOKEN`, so no CI starts on it, and it gets no critics. The job `version_pr_gate` of the same run writes its `Merge gate` check ([`scripts/ci/version-pr-gate.mjs`](../scripts/ci/version-pr-gate.mjs), [CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)). The check passes when the diff only releases versions and the release notes of `@ctxpipe/aws-cdk` have the new section.
+4. Before the merge, the agent of the release ([CTX-1747](https://linear.app/ctxpipe/issue/CTX-1747)) runs the release test on the release canary ([example app README](../examples/aws-cdk-self-host/README.md), "Release test"). This is a step of the release, not a check of the merge gate.
+5. Merge that version PR; the same workflow then publishes changed publishable packages to npm.
 
 ## Snapshot prerelease
 

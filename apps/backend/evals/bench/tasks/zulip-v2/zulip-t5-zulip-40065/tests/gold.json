@@ -1,0 +1,42 @@
+{
+  "task": "zulip-t5-zulip-40065",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip/issues/38264",
+      "aliases": ["gh:zulip#38264"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/38273",
+      "aliases": ["gh:zulip#38273"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip/pull/38379",
+      "aliases": ["gh:zulip#38379"]
+    }
+  ],
+  "claims": [
+    "The issue reports emoji cut off in the left sidebar (seen on an external monitor) and suggests increasing `padding-top` and the matched `margin-bottom` to give the box more breathing room, with precise before/after screenshots required.",
+    "An earlier PR tried only `+ 1px` on `padding-top` for both `.sidebar-topic-name-inner` and `.conversation-partners-list`. It left `margin-bottom` and the shared `--spacing-top-bottom-sidebar-topic-inner` variable unchanged so the grid row height and the followed-topic marker alignment stayed the same. It was closed unmerged and labelled not ready.",
+    "Another PR raised `padding-top` and `margin-bottom` on `.sidebar-topic-name-inner` by 2px using `calc()` on the existing `--spacing-top-bottom-sidebar-topic-inner` token. This keeps the extra space proportional across information-density settings.",
+    "The root cause given is that emoji render outside the standard em-box, above the ascender and below the descender, while `overflow: hidden` (needed for line-clamp) hard-clips at the computed content box. This is worse on external or high-DPI monitors because of sub-pixel rounding.",
+    "That 2px PR's author could not reproduce the clipping on a laptop display and asked for confirmation on an affected monitor. It was closed without merging and labelled not ready."
+  ],
+  "reference": "The issue (github/issues/zulip/zulip/38264.md) reported emoji cut off in the left sidebar on an external monitor and suggested more `padding-top` and matched `margin-bottom`, with precise before/after screenshots required. The first attempt (github/pulls/zulip/zulip/38273--3347608026.md) added only 1px to `padding-top` on the topic and DM-partner elements. It left `margin-bottom` and the shared spacing variable alone to keep the row height and followed-topic marker aligned, and was closed unmerged as not ready. The second attempt (github/pulls/zulip/zulip/38379--3374762628.md) added 2px to both `padding-top` and `margin-bottom` via `calc()` on `--spacing-top-bottom-sidebar-topic-inner`, so the space scales with the information-density settings. Its rationale was that emoji extend beyond the em-box and `overflow: hidden` (needed for line-clamp) clips them at the content box. Its author could not verify the fix on an external monitor, and the PR was closed without merging.",
+  "calibration": {
+    "gold": "The issue (github/issues/zulip/zulip/38264.md) reported emoji cut off in the left sidebar on an external monitor and suggested more `padding-top` and matched `margin-bottom`, with precise before/after screenshots required. The first attempt (github/pulls/zulip/zulip/38273--3347608026.md) added only 1px to `padding-top` on the topic and DM-partner elements. It left `margin-bottom` and the shared spacing variable alone to keep the row height and followed-topic marker aligned, and was closed unmerged as not ready. The second attempt (github/pulls/zulip/zulip/38379--3374762628.md) added 2px to both `padding-top` and `margin-bottom` via `calc()` on `--spacing-top-bottom-sidebar-topic-inner`, so the space scales with the information-density settings. Its rationale was that emoji extend beyond the em-box and `overflow: hidden` (needed for line-clamp) clips them at the content box. Its author could not verify the fix on an external monitor, and the PR was closed without merging.\n\n- The issue reports emoji cut off in the left sidebar (seen on an external monitor) and suggests increasing `padding-top` and the matched `margin-bottom` to give the box more breathing room, with precise before/after screenshots required.\n- An earlier PR tried only `+ 1px` on `padding-top` for both `.sidebar-topic-name-inner` and `.conversation-partners-list`. It left `margin-bottom` and the shared `--spacing-top-bottom-sidebar-topic-inner` variable unchanged so the grid row height and the followed-topic marker alignment stayed the same. It was closed unmerged and labelled not ready.\n- Another PR raised `padding-top` and `margin-bottom` on `.sidebar-topic-name-inner` by 2px using `calc()` on the existing `--spacing-top-bottom-sidebar-topic-inner` token. This keeps the extra space proportional across information-density settings.\n- The root cause given is that emoji render outside the standard em-box, above the ascender and below the descender, while `overflow: hidden` (needed for line-clamp) hard-clips at the computed content box. This is worse on external or high-DPI monitors because of sub-pixel rounding.\n- That 2px PR's author could not reproduce the clipping on a laptop display and asked for confirmation on an affected monitor. It was closed without merging and labelled not ready.\n\nSources: https://github.com/zulip/zulip/issues/38264, https://github.com/zulip/zulip/pull/38273, https://github.com/zulip/zulip/pull/38379",
+    "dump": "above across added affected after aligned alignment alone another ascender asked attempt author because before below beyond breathing cause clipping clips closed computed confirmation content conversation-partners-list could descender display dm-partner earlier elements em-box emoji existing extend external extra first followed-topic github given hard-clips height hidden high-dpi increasing information-density issue issues keeps labelled laptop line-clamp margin-bottom marker matched merging monitor monitors needed outside overflow padding-top precise proportional pulls raised rationale ready render reported reports reproduce required rounding scales screenshots second settings shared sidebar sidebar-topic-name-inner space spacing spacing-top-bottom-sidebar-topic-inner standard stayed sub-pixel suggested suggests token topic tried unchanged unmerged using variable verify while without worse zulip\n\nhttps://github.com/zulip/zulip/issues/38264\nhttps://github.com/zulip/zulip/pull/38273\nhttps://github.com/zulip/zulip/pull/38379\nhttps://github.com/zulip/zulip/pull/38379\nhttps://github.com/zulip/zulip/pull/38273\nhttps://github.com/zulip/zulip/pull/38913"
+  }
+}

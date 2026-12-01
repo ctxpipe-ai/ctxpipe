@@ -320,10 +320,14 @@ async function seededDatabase(
 /**
  * Writes `count` active documents straight to the tables of the database
  * `url` (key `<prefix><number>.md`), each with `chunks` chunks of `text` and
- * `vector`. The writes are fast, so a test can make many documents.
+ * `vector`, at tree version 1 of `scope` (else of `ws_main` of org A). The
+ * writes are fast, so a test can make many documents.
  */
 const filler =
-  (url: string) =>
+  (
+    url: string,
+    scope: KnowledgeScope = { orgId: orgA.orgId, workspaceId: workspace },
+  ) =>
   async (
     kind: string,
     prefix: string,
@@ -333,10 +337,10 @@ const filler =
     { chunks = 1 }: { chunks?: number } = {},
   ) => {
     const client = rawClient(url)
-    const settings = { [ORG_SETTING]: orgA.orgId }
+    const settings = { [ORG_SETTING]: scope.orgId }
     const params = {
-      orgId: orgA.orgId,
-      workspace,
+      orgId: scope.orgId,
+      workspace: scope.workspaceId,
       kind,
       prefix,
       count,
@@ -570,6 +574,192 @@ describe("search", () => {
     await fill("guide", "a-rare-", 1, "zebracorn", queryVector)
     const hits = await searchIn(url, { terms: ["the", "of", "zebracorn"] })
     expect(hits[0]?.document.docKey).toBe("a-rare-00000.md")
+  })
+
+  it("lexical: a query with more than 32 terms uses its 32 rarest terms, so its work stays small (CTX-1909)", async () => {
+    // 500 chunks have each of 300 common terms, and one chunk also has 20
+    // rare terms. With all 320 terms, each matched chunk of each term holds
+    // the weights of all terms: the lexical query needed about 60 GiB, and
+    // the server stopped it. The 32 rarest terms are the 20 rare terms and
+    // 12 common ones. The rare terms are the last terms of the query, after
+    // the first 256, and they are longer than the common terms. 60 chunks
+    // near the query vector take the first places of the vector order.
+    const url = await clickHouse.freshDatabase()
+    const fill = filler(url)
+    const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
+    const rare = Array.from({ length: 20 }, (_, i) => `zebracornrare${i}`)
+    await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
+    await fill("guide", "m-common-", 500, common.join(" "), opposite)
+    await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
+    const started = performance.now()
+    const hits = await searchIn(url, { terms: [...common, ...rare] })
+    // Inside the time budget of a search (ORCHESTRATOR_DEFAULTS).
+    expect(performance.now() - started).toBeLessThan(10_000)
+    // With the rare terms, it is first in the lexical order: it ties with
+    // the first vector chunk. With common terms only, its key sorts last.
+    expect(hitKeys(hits).slice(0, 2)).toContain("z-rare-00000.md")
+    // The count of the terms and the lexical query. The server logs a query
+    // after it sends the result, so the test waits for both rows.
+    const admin = rawClient(url)
+    const lexical = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      const [row] = await (
+        await admin.query({
+          query: `SELECT count() AS count, max(memory_usage) AS peak
+            FROM system.query_log
+            WHERE type = 'QueryFinish' AND has(databases, currentDatabase())
+              AND position(query, 'hasToken') > 0`,
+          format: "JSONEachRow",
+        })
+      ).json<{ count: string; peak: string }>()
+      return { count: Number(row?.count), peak: Number(row?.peak) }
+    }
+    await expect
+      .poll(async () => (await lexical()).count, { timeout: 10_000 })
+      .toBe(2)
+    // A lexical query of 32 terms takes about 230 MiB even on a small
+    // corpus: each term branch has its own buffers.
+    expect((await lexical()).peak).toBeLessThan(512 * 1024 * 1024)
+  })
+
+  it("stops each ClickHouse query of the search when its signal aborts, and each query of a search or of its claims read has a time limit and a memory limit (CTX-1909)", async () => {
+    // 60000 chunks of another org have each of 32 terms, so the lexical
+    // query of the reader runs for some time.
+    const slow = { orgId: "org_read_slow", workspaceId: "ws_slow" }
+    const terms = Array.from({ length: 32 }, (_, i) => `slow${i}`)
+    await filler(storeUrl, slow)(
+      "guide",
+      "s-",
+      60_000,
+      terms.join(" "),
+      queryVector,
+    )
+    const admin = rawClient(storeUrl)
+    const running = async () => {
+      const result = await admin.query({
+        query: `SELECT count() AS count FROM system.processes
+          WHERE position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+        query_params: slow,
+        format: "JSONEachRow",
+      })
+      const [row] = await result.json<{ count: string }>()
+      return Number(row?.count)
+    }
+    const slowScope = {
+      orgId: slow.orgId,
+      heads: [
+        { workspaceId: slow.workspaceId, branch: "main", treeVersion: 1 },
+      ],
+    }
+    const end = new AbortController()
+    const pending = store.search(slowScope, {
+      vector: queryVector,
+      terms,
+      chunksPerDocument: 2,
+      signal: end.signal,
+    })
+    pending.catch(() => {})
+    await expect
+      .poll(running, { interval: 5, timeout: 10_000 })
+      .toBeGreaterThan(0)
+    end.abort()
+    await expect(pending).rejects.toThrow()
+    await expect.poll(running, { interval: 20, timeout: 3_000 }).toBe(0)
+    // The claims read of the hits of a search (the plane reader gives it a
+    // signal).
+    await store.readFrontier(
+      slowScope,
+      [{ workspaceId: slow.workspaceId, docKey: "s-00000.md" }],
+      "out",
+      new AbortController().signal,
+    )
+    // The server logs a query after it sends the result, so a flush can
+    // come before the row of the last query: the test waits for it.
+    const logged = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      return (
+        await admin.query({
+          query: `SELECT exception_code AS code,
+              position(query, 'relations') > 0 AS relations,
+              Settings['max_execution_time'] AS maxTime,
+              Settings['max_memory_usage'] AS maxMemory
+            FROM system.query_log
+            WHERE type != 'QueryStart' AND user = 'ctxpipe_reader'
+              AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+          query_params: slow,
+          format: "JSONEachRow",
+        })
+      ).json<{
+        code: number
+        relations: number
+        maxTime: string
+        maxMemory: string
+      }>()
+    }
+    await expect
+      .poll(async () => (await logged()).some((query) => query.relations), {
+        timeout: 10_000,
+      })
+      .toBe(true)
+    const queries = await logged()
+    // QUERY_WAS_CANCELLED
+    expect(queries.map((query) => query.code)).toContain(394)
+    for (const query of queries)
+      expect(query).toMatchObject({ maxTime: "10", maxMemory: "2147483648" })
+  })
+
+  it("lexical: when the lexical query passes the memory limit, it runs again with the 16 rarest terms, and the search still gives hits (CTX-1909)", async () => {
+    // The data of the test of the 32 rarest terms, in another org of the
+    // database of the reader. A memory limit for all queries of the reader
+    // stops the lexical query of 32 terms, but not the one of 16 terms.
+    // Two threads keep the memory of a query the same on each host. With
+    // no limit, the lexical query of 32 terms took 267 MB, the one of 16
+    // terms 16 MB, and the count of the terms 81 MB.
+    const tight = { orgId: "org_read_tight", workspaceId: "ws_tight" }
+    const fill = filler(storeUrl, tight)
+    const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
+    const rare = Array.from({ length: 20 }, (_, i) => `zebracornrare${i}`)
+    await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
+    await fill("guide", "m-common-", 500, common.join(" "), opposite)
+    await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
+    const admin = rawClient(storeUrl)
+    await admin.command({
+      query: `ALTER USER ctxpipe_reader SETTINGS max_threads = 2,
+        max_memory_usage_for_user = 150000000`,
+    })
+    try {
+      const hits = await store.search(
+        {
+          orgId: tight.orgId,
+          heads: [
+            { workspaceId: tight.workspaceId, branch: "main", treeVersion: 1 },
+          ],
+        },
+        {
+          vector: queryVector,
+          terms: [...common, ...rare],
+          chunksPerDocument: 2,
+        },
+      )
+      expect(hitKeys(hits).slice(0, 2)).toContain("z-rare-00000.md")
+    } finally {
+      await admin.command({ query: "ALTER USER ctxpipe_reader SETTINGS NONE" })
+    }
+    // The first lexical query passed the memory limit.
+    const failed = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      const [row] = await (
+        await admin.query({
+          query: `SELECT count() AS count FROM system.query_log
+            WHERE exception_code = 241 AND user = 'ctxpipe_reader'
+              AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+          query_params: tight,
+          format: "JSONEachRow",
+        })
+      ).json<{ count: string }>()
+      return Number(row?.count)
+    }
+    await expect.poll(failed, { timeout: 10_000 }).toBe(1)
   })
 
   describe("term weights over the tree view (CTX-1773)", () => {

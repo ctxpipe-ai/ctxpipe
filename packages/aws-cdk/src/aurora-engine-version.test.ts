@@ -4,7 +4,7 @@ import type * as rds from "aws-cdk-lib/aws-rds"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
-import { testDomain } from "./test-fixtures"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 
 type CfnResource = {
   Type: string
@@ -27,6 +27,7 @@ function rdsResources(
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
   })
   customize?.(ctxpipe)
   const resources = Template.fromStack(stack).toJSON().Resources as Record<

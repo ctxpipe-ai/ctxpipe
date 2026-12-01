@@ -222,7 +222,7 @@ export function OrgAtlassianOauthPanel({
       className={
         embedded
           ? "space-y-3"
-          : "max-w-lg space-y-3 rounded-md border border-border p-4"
+          : "max-w-lg space-y-3 rounded-md border border-border p-4 trim-cap-start"
       }
     >
       {embedded ? null : (

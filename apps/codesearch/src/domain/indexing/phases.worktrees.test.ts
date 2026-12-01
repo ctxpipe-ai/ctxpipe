@@ -108,6 +108,14 @@ describe("checkouts as worktrees of one shared clone", () => {
     expect(await readFile(join(ctx.clonePath, "a.txt"), "utf8")).toBe("5\n")
     expect(await worktreeList("repo_create")).toContain(ctx.clonePath)
 
+    // A fresh clone gets the folder modes of its repository scope (ADR-079).
+    const shared = repoSharedClonePath(ORG, "repo_create")
+    expect((await stat(shared)).mode & 0o777).toBe(0o700)
+    expect((await stat(join(shared, "..", "checkouts"))).mode & 0o777).toBe(
+      0o710,
+    )
+    expect((await stat(join(shared, ".."))).mode & 0o777).toBe(0o710)
+
     await writeFile(join(ctx.clonePath, "marker"), "kept")
     await phaseCloneCheckout(ctx, { targetHash: shas[5] })
     // The same worktree: not deleted and made again.

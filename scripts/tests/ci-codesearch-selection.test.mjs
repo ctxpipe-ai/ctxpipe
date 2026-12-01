@@ -79,7 +79,9 @@ if (args[0] === "run") {
       "-e",
       `
     import { runCodesearchImage } from "./scripts/checks/lanes.mjs"
-    process.stdout.write(JSON.stringify(runCodesearchImage(${JSON.stringify(checks)})))
+    import { setLogDirectory } from "./scripts/checks/log.mjs"
+    setLogDirectory(${JSON.stringify(join(dir, "logs"))})
+    process.stdout.write(JSON.stringify(await runCodesearchImage(${JSON.stringify(checks)})))
   `,
     ],
     {
@@ -96,10 +98,15 @@ if (args[0] === "run") {
     },
   )
   assert.equal(result.status, 0, result.stderr)
+  const records = JSON.parse(result.stdout)
   assert.deepEqual(
-    JSON.parse(result.stdout).map(({ status }) => status),
+    records.map(({ status }) => status),
     ["passed", "passed"],
   )
+  // The fake run writes its log and records in the temporary folder, never
+  // in the .ci-results/checks of the checkout, where a real run keeps them.
+  for (const { log } of records)
+    assert.equal(log, join(dir, "logs", "codesearch.log"))
   const calls = readFileSync(join(dir, "calls"), "utf8")
     .trim()
     .split("\n")

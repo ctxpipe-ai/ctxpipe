@@ -40,7 +40,9 @@ Before you add a source, make sure that:
 - the app opens through `AUTH_BASE_URL`;
 - you can sign in with at least one method. See
   [Authentication](/docs/self-hosting/authentication);
-- the backend and the worker can reach the model provider;
+- the backend and the worker can reach the model provider and the decision
+  model (see [Recommended setups](/docs/self-hosting/models#recommended-setups));
+- the worker log has no `knowledge_plane.model_settings` error;
 - Postgres and ClickHouse are healthy.
 
 ## 3. Create your GitHub App and a Workspace
@@ -68,6 +70,10 @@ deployment. The signed-in user must be a member of each organization that the
 client reads.
 
 ## 5. Prove the loop
+
+Wait until the first projection of the Workspace ends. Until then,
+`search_knowledge` gives `workspace_not_ready`. See
+[Knowledge plane](/docs/self-hosting/knowledge-plane#the-first-projection).
 
 Ask the agent:
 

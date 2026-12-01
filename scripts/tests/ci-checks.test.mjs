@@ -320,10 +320,10 @@ test("a failure of the table hook never changes the query or its result", () => 
 })
 
 test("a command that passes its time limit fails with a message that names the limit", async () => {
-  const { logged } = await import("../checks/log.mjs")
+  const { loggedAsync } = await import("../checks/log.mjs")
   const directory = mkdtempSync(join(tmpdir(), "ctxpipe-logged-"))
   try {
-    const run = logged(
+    const run = await loggedAsync(
       join(directory, "a.log"),
       process.execPath,
       ["-e", "setTimeout(() => {}, 30_000)"],
@@ -334,7 +334,11 @@ test("a command that passes its time limit fails with a message that names the l
       "it did not end within its time limit of 0.3 seconds",
     )
     // Another error keeps its own message.
-    const missing = logged(join(directory, "b.log"), "ctxpipe-no-such-program", [])
+    const missing = await loggedAsync(
+      join(directory, "b.log"),
+      "ctxpipe-no-such-program",
+      [],
+    )
     assert.match(missing.error?.message, /ENOENT/)
   } finally {
     rmSync(directory, { recursive: true, force: true })

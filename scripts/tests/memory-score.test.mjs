@@ -121,7 +121,8 @@ writeFileSync(
 mkdirSync(join(repo, ".ai/memory/events"), { recursive: true })
 writeFileSync(
   join(repo, "AGENTS.md"),
-  `# Repo\n\n## Local agent memory\n\n${"m".repeat(394)}\n## Next\n`,
+  // The block that memory init writes; the text after it is not memory.
+  `# Repo\n\n<!-- BEGIN ctxpipe-memory-capture -->\n${"m".repeat(343)}\n<!-- END ctxpipe-memory-capture -->\n\n## Next\n`,
 )
 writeFileSync(
   join(repo, ".ai/memory/events/candidates.jsonl"),

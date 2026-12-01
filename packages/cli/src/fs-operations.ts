@@ -16,8 +16,9 @@ import {
 import { dirname } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
-import { parseJsonObject } from "./mcp/json.js"
+import { isObject, parseJsonObject } from "./mcp/json.js"
 import type { Operation } from "./mcp/mcp-operations.js"
+import { relativePath } from "./mcp/paths.js"
 
 export type ApplyOperationResult =
   | {
@@ -33,6 +34,48 @@ type ApplyResult = {
 
 export function readJsonObject(path: string): JsonObject {
   return parseJsonObject(existsSync(path) ? readFileSync(path, "utf8") : null)
+}
+
+/**
+ * Whether the file exists and has text that is not a JSON object, for
+ * example because of a comment or a typo. An empty file, or one with only
+ * white space, holds no user data: init writes it as {} (lead decision).
+ */
+export function isUnreadableJson(path: string): boolean {
+  if (!existsSync(path)) return false
+  try {
+    const text = readFileSync(path, "utf8")
+    return text.trim() !== "" && !isObject(JSON.parse(text))
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether the operation would write over a file that is not valid JSON.
+ * A write-json reads such a file as {}. A write that keeps {} as it is
+ * (a strip of a legacy entry) changes nothing, so it does not count.
+ */
+export function writesOverUnreadableJson(op: Operation): boolean {
+  return (
+    op.type === "write-json" &&
+    isUnreadableJson(op.path) &&
+    JSON.stringify(op.content({})) !== "{}"
+  )
+}
+
+/** For a file that is not valid JSON, change nothing and name the step. */
+export function withoutUnreadableJsonWrite(
+  op: Operation,
+  cwd: string,
+): Operation {
+  if (op.type !== "write-json" || !writesOverUnreadableJson(op)) return op
+  const file = relativePath(op.path, cwd)
+  return {
+    type: "manual",
+    description: `change nothing in ${file}: it is not valid JSON`,
+    detail: `${file} is not valid JSON, so init did not change it. Fix the file, and run init again.`,
+  }
 }
 
 export function applyOperations(operations: Operation[]): ApplyResult {
