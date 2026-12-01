@@ -22,6 +22,7 @@ import {
 import {
   checkAdminIdentity,
   checkCaller,
+  checkExternalDns,
   checkHost,
   checkServices,
   checkStack,
@@ -77,8 +78,30 @@ export async function runVerify(
   ])
 
   const origin = stack && stackOutput(stack, "AppUrl")
+  const domain = origin ? new URL(origin).hostname : context.settings.domain
+  const dns =
+    stack && domain
+      ? await checkExternalDns(context, stack, domain).catch(
+          (error: unknown) => [failed("dns.resolve", error)],
+        )
+      : []
   let targets: CheckResult[]
-  if (origin) {
+  const login = origin && (await loginHost(origin))
+  if (origin && login) {
+    // A proxy in front of the origin (for example Cloudflare Access) sends
+    // this host to its login. A device that passes the proxy (for example
+    // with the WARP client of the organization) gets no redirect.
+    targets = [
+      {
+        id: "target",
+        status: "needs_person",
+        detail: `${origin} sends this host to the login of ${login}, so the target checks cannot reach ctxpipe from here.`,
+        fix: {
+          say: `Open ${origin} in your browser, and sign in at ${login}. Tell me when ctxpipe shows its page. On a device that passes the login (for example with the WARP client of your organization), verify runs the target checks.`,
+        },
+      },
+    ]
+  } else if (origin) {
     progress(`Running the target checks against ${origin}`)
     targets = await runTargetChecks({ baseUrl: origin, apiKey })
   } else {
@@ -96,7 +119,7 @@ export async function runVerify(
     ]
   }
 
-  const checks = [caller, stackResult, ...resources, ...targets]
+  const checks = [caller, stackResult, ...resources, ...dns, ...targets]
   return {
     checks,
     ...(origin ? { origin } : {}),
@@ -115,6 +138,27 @@ function failed(id: string, error: unknown): CheckResult {
     id,
     status: "fail",
     detail: `The check could not run: ${errorText(error)}`,
+  }
+}
+
+/**
+ * The host of a login that the origin sends a request to: a proxy in front
+ * of the origin (for example Cloudflare Access). Undefined when the origin
+ * answers itself, or does not answer (the target checks then fail).
+ */
+async function loginHost(origin: string): Promise<string | undefined> {
+  try {
+    const response = await fetch(new URL("/.status", origin), {
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+    })
+    const location = response.headers.get("location")
+    if (response.status < 300 || response.status >= 400 || !location)
+      return undefined
+    const host = new URL(location, origin).hostname
+    return host === new URL(origin).hostname ? undefined : host
+  } catch {
+    return undefined
   }
 }
 

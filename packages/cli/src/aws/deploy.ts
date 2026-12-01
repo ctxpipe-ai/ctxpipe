@@ -31,7 +31,12 @@ import {
   type KnownCause,
   knownCauses,
 } from "./deploy-failure.js"
-import { findCertificate } from "./doctor/checks/dns.js"
+import {
+  type DnsRecord,
+  findCertificate,
+  parseDnsRecords,
+  recordLines,
+} from "./doctor/checks/dns.js"
 import {
   createContext,
   type DoctorContext,
@@ -68,13 +73,6 @@ interface DeployReport {
   /** The evidence, or the error that stopped the read of it. */
   evidence: DeployFailure | { error: string }
   causes: KnownCause[]
-}
-
-/** A DNS record that the DNS admin adds, from the stack output `DnsRecords`. */
-interface DnsRecord {
-  name: string
-  type: string
-  value: string
 }
 
 interface DeployOutput extends CommandOutput {
@@ -172,7 +170,7 @@ export async function runDeploy(
       status: "needs_person",
       detail: `External DNS: ${dnsRecords.length} records of the stack are not in a Route 53 zone of the account.`,
       fix: {
-        say: `Ask your DNS admin to add these records (DNS only, not proxied, unless your proxy admits the origin), then run \`ctxpipe aws verify\`: ${dnsRecords.map((r) => `${r.type} ${r.name} → ${r.value}`).join("; ")}.`,
+        say: `Ask your DNS admin to add these records (DNS only, not proxied, unless your proxy admits the origin), then run \`ctxpipe aws verify\`: ${recordLines(dnsRecords)}.`,
         wait: "minutes",
       },
     })
@@ -365,11 +363,7 @@ function dnsRecordsOf(outputsFile: string, stackName: string): DnsRecord[] {
     /^(?:[A-Za-z0-9]*Outputs)?DnsRecords(?:[0-9A-F]{8})?$/.test(k),
   )
   if (!outputs || !key) return []
-  const records: unknown = JSON.parse(outputs[key] ?? "[]")
-  if (!Array.isArray(records)) return []
-  return (records as Partial<DnsRecord>[]).filter(
-    (r): r is DnsRecord => !!(r?.name && r.type && r.value),
-  )
+  return parseDnsRecords(outputs[key])
 }
 
 /** `cdk bootstrap` of the account and the region of the stack of the app. */

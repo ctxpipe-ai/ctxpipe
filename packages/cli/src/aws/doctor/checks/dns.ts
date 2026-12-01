@@ -418,3 +418,29 @@ function pending(
     },
   }
 }
+
+/** A record of the stack output `DnsRecords`, for the DNS admin (ADR-076 decision 7.1). */
+export interface DnsRecord {
+  name: string
+  type: string
+  value: string
+}
+
+/** The records of the value of the output `DnsRecords`; [] for a value that is not a list of records. */
+export function parseDnsRecords(value: string | undefined): DnsRecord[] {
+  let records: unknown
+  try {
+    records = JSON.parse(value ?? "[]")
+  } catch {
+    return []
+  }
+  if (!Array.isArray(records)) return []
+  return (records as Partial<DnsRecord>[]).filter(
+    (r): r is DnsRecord => !!(r?.name && r.type && r.value),
+  )
+}
+
+/** The records as lines for a person: `CNAME <name> → <value>`. */
+export function recordLines(records: DnsRecord[]): string {
+  return records.map((r) => `${r.type} ${r.name} → ${r.value}`).join("; ")
+}

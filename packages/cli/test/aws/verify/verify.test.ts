@@ -590,3 +590,111 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
     expect(output.nextSteps).toBeUndefined()
   })
 })
+
+describe("ctxpipe aws verify, external DNS (ADR-076 decision 7.2)", () => {
+  // Hand-written: the recorded stack has a Route 53 zone, so it has no output
+  // DnsRecords. These tests give the stack the output of a stack with
+  // external DNS, at the origin `https://<domain>`. The DNS lookup is real:
+  // `localhost` resolves on each host, and `.invalid` never does (RFC 6761).
+  const dkim = (domain: string) =>
+    ["a1", "b2", "c3"].map((token) => ({
+      name: `${token}._domainkey.${domain}`,
+      type: "CNAME",
+      value: `${token}.dkim.amazonses.com`,
+    }))
+  function externalDns(domain: string, dkimStatus: string) {
+    const records = [
+      {
+        name: domain,
+        type: "CNAME",
+        value: "ctxpi-alb-1.us-east-1.elb.amazonaws.com",
+      },
+      ...dkim(domain),
+    ]
+    edit(world, "cloudformation:DescribeStacks", (a) => ({
+      ...a,
+      body: a.body
+        .replace(ORIGIN, `https://${domain}`)
+        .replace(
+          "<Outputs>",
+          `<Outputs><member><OutputKey>CtxPipeOutputsDnsRecords1A2B3C4D</OutputKey><OutputValue>${JSON.stringify(records)}</OutputValue></member>`,
+        ),
+    }))
+    edit(world, `email:GetEmailIdentity ${domain}`, () =>
+      editJson(VERIFIED_IDENTITY, (body) => {
+        body.IdentityType = "DOMAIN"
+        body.DkimAttributes = {
+          ...(body.DkimAttributes as object),
+          SigningEnabled: true,
+          Status: dkimStatus,
+        }
+      }),
+    )
+    server.use(...fakeOrigin(`https://${domain}`, { apiKey: API_KEY }).handlers)
+  }
+
+  it("passes when the domain resolves and SES found the DKIM records", async () => {
+    externalDns("localhost", "SUCCESS")
+    const output = await verify()
+    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
+    expect(byId["dns.resolve"]?.status).toBe("pass")
+    expect(byId["ses.dkim"]).toMatchObject({
+      status: "pass",
+      detail: expect.stringContaining("localhost: the DKIM status is SUCCESS"),
+    })
+    expect(byId["target.status"]?.status).toBe("pass")
+    expect(exitCodeOf(output.checks)).toBe(0)
+    expect(world.calls).toContain("email:GetEmailIdentity localhost")
+  })
+
+  it("asks the DNS admin for the records while the domain does not resolve and DKIM is pending", async () => {
+    externalDns("ctxpipe.invalid", "PENDING")
+    const output = await verify()
+    const byId = Object.fromEntries(output.checks.map((c) => [c.id, c]))
+    expect(byId["dns.resolve"]).toMatchObject({
+      status: "needs_person",
+      detail: "ctxpipe.invalid does not resolve.",
+      fix: {
+        say: expect.stringContaining(
+          "CNAME ctxpipe.invalid → ctxpi-alb-1.us-east-1.elb.amazonaws.com",
+        ),
+      },
+    })
+    expect(byId["ses.dkim"]).toMatchObject({
+      status: "needs_person",
+      detail: expect.stringContaining("is PENDING"),
+      fix: {
+        say: expect.stringContaining(
+          "CNAME a1._domainkey.ctxpipe.invalid → a1.dkim.amazonses.com",
+        ),
+      },
+    })
+    expect(exitCodeOf(output.checks)).toBe(2)
+  })
+
+  it("makes the target checks a person step when the origin sends to the login of another host", async () => {
+    // Hand-written: a proxy in front of the origin (Cloudflare Access) sends
+    // a host that has not signed in to its login.
+    const login =
+      "https://team.cloudflareaccess.com/cdn-cgi/access/login/ctxpipe.example.com"
+    server.use(
+      http.get(
+        `${ORIGIN}/.status`,
+        () =>
+          new HttpResponse(null, { status: 302, headers: { location: login } }),
+      ),
+    )
+    const output = await verify()
+    expect(output.checks.filter((c) => c.id.startsWith("target"))).toEqual([
+      {
+        id: "target",
+        status: "needs_person",
+        detail: expect.stringContaining(
+          "sends this host to the login of team.cloudflareaccess.com",
+        ),
+        fix: { say: expect.stringContaining(`Open ${ORIGIN} in your browser`) },
+      },
+    ])
+    expect(exitCodeOf(output.checks)).toBe(2)
+  })
+})
