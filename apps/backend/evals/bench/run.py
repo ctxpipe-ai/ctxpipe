@@ -423,7 +423,7 @@ def bound_host_disk():
     prints nothing. A run prints its line (what it freed, and a warning for
     the lead when the host disk has little free space) into the output of
     this script. It gets only PATH, HOME and DOCKER_HOST: no key of this
-    script. Test: python3 host_disk_test.py
+    script.
     """
     factory = shutil.which("factory")
     if not factory:
@@ -434,6 +434,20 @@ def bound_host_disk():
         env={**env, "FACTORY_NO_UPDATE": "1"},
         stdin=subprocess.DEVNULL,
         start_new_session=True,
+    )
+
+
+def harbor_run(config_path, env, log=None):
+    """One attempt of a run: the Harbor job of `config_path` with `env`, its output to `log` (None: this output).
+
+    It starts the hourly host disk run of the factory first, in the
+    background: each attempt builds an image (bound_host_disk). Test:
+    python3 host_disk_test.py
+    """
+    bound_host_disk()
+    subprocess.run(
+        [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
+        check=False, env=env, stdout=log, stderr=subprocess.STDOUT if log else None,
     )
 
 
@@ -736,17 +750,12 @@ def main():
             if arm["mcp"]:
                 (args.out / "mcp" / run_id).mkdir(parents=True)
                 snapshot["before"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
-            bound_host_disk()
             started = time.time()
             print(f"run {run_id}", flush=True)
             # Agents at a time write their Harbor output to a log of each run.
             (args.out / "logs").mkdir(exist_ok=True)
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
-                subprocess.run(
-                    [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key),
-                    stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
-                )
+                harbor_run(config_path, harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key), log if concurrency > 1 else None)
             ended = time.time()
             if arm["mcp"]:
                 snapshot["after"] = workspace_snapshot(endpoint["url"], key, twin["ctxOrg"], twin["ctxWorkspace"])
