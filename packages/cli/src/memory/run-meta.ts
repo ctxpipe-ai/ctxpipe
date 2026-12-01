@@ -134,7 +134,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
   }
 }
 
-type DoctorCheck = {
+export type DoctorCheck = {
   name: string
   status: "ok" | "warn" | "error"
   detail: string

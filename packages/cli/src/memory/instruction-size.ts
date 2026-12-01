@@ -1,6 +1,8 @@
 import { execFileSync } from "node:child_process"
-import { statSync } from "node:fs"
+import { existsSync, statSync } from "node:fs"
 import { dirname, join } from "node:path"
+
+import type { DoctorCheck } from "./run-meta.js"
 
 /**
  * Codex reads the AGENTS.md files from the repository root to the folder of the
@@ -12,36 +14,33 @@ const CODEX_LIMIT = 32 * 1024
 
 const kib = (bytes: number) => `${(bytes / 1024).toFixed(1)} KiB`
 
-function gitRoot(cwd: string): string | null {
-  try {
-    return execFileSync("git", ["rev-parse", "--show-toplevel"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "ignore"],
-    }).trim()
-  } catch {
-    return null
-  }
-}
-
 /** The AGENTS.md files of the repository that git tracks or would track. */
 function agentsFiles(repoRoot: string): string[] {
   try {
-    return execFileSync(
-      "git",
-      [
-        "ls-files",
-        "--cached",
-        "--others",
-        "--exclude-standard",
-        "--",
-        "AGENTS.md",
-        "**/AGENTS.md",
-      ],
-      { cwd: repoRoot, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] },
+    return (
+      execFileSync(
+        "git",
+        [
+          // -z keeps a path with other letters as it is (no quoting).
+          "ls-files",
+          "-z",
+          "--cached",
+          "--others",
+          "--exclude-standard",
+          "--",
+          "AGENTS.md",
+          "**/AGENTS.md",
+        ],
+        {
+          cwd: repoRoot,
+          encoding: "utf8",
+          stdio: ["ignore", "pipe", "ignore"],
+        },
+      )
+        .split("\0")
+        // A tracked file that is deleted but not staged is not loaded.
+        .filter((f) => f && existsSync(join(repoRoot, f)))
     )
-      .split("\n")
-      .filter(Boolean)
   } catch {
     return []
   }
@@ -52,12 +51,7 @@ function agentsFiles(repoRoot: string): string[] {
  * limit. It warns from 90% of the limit, so that a team moves component rules
  * to a doc that agents read on demand before Codex loses text.
  */
-export function instructionSizeCheck(cwd: string): {
-  name: string
-  status: "ok" | "warn"
-  detail: string
-} {
-  const repoRoot = gitRoot(cwd) ?? cwd
+export function instructionSizeCheck(repoRoot: string): DoctorCheck {
   const files = agentsFiles(repoRoot)
   const size = new Map(
     files.map((f) => [dirname(f), statSync(join(repoRoot, f)).size] as const),

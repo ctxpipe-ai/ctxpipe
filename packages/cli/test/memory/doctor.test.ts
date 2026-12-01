@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs"
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
 import { tmpdir } from "node:os"
 import { dirname, join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -147,6 +147,20 @@ describe("memory doctor: always-loaded instructions", () => {
     expect(check?.detail).toMatch(/Codex reads only the first 32 KiB/)
   })
 
+  it("skips an AGENTS.md that is deleted but not staged, and reads a folder name with other letters", () => {
+    const cwd = repoWithAgents({
+      "AGENTS.md": 24_000,
+      "apps/old/AGENTS.md": 2_000,
+      "apps/caf\u00e9/AGENTS.md": 6_000,
+    })
+    git(cwd, "commit", "-q", "-m", "init")
+    rmSync(join(cwd, "apps", "old", "AGENTS.md"))
+    const check = doctorChecks(cwd)["instruction-size"]
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("apps/caf\u00e9 29.3 KiB")
+    expect(check?.detail).not.toContain("apps/old")
+  })
+
   it("is ok with room to spare", () => {
     const cwd = repoWithAgents({
       "AGENTS.md": 4_000,
@@ -184,12 +198,14 @@ describe("memory doctor: lesson headings", () => {
       repoWithLessons([
         "IDs",
         "Environment variables",
+        "Browser OTEL / HyperDX:",
         "Never stop a process by a pattern",
       ]),
     )["lesson-headings"]
     expect(check?.status).toBe("warn")
     expect(check?.detail).toContain('"IDs"')
     expect(check?.detail).toContain('"Environment variables"')
+    expect(check?.detail).toContain('"Browser OTEL / HyperDX:"')
     expect(check?.detail).not.toContain("pattern")
     expect(check?.detail).not.toContain("short title")
   })

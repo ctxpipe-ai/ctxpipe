@@ -32,7 +32,7 @@ For Storybook conventions and tools, read [.agents/skills/storybook/SKILL.md](.a
 
 **Dev servers:** on your own machine, follow the host dev runbook under [Local development](#local-development). On a headless or remote VM (any harness, Claude Code on the web), do **not** use `pnpm dev` (portless needs HTTPS on port 443 and a local CA); follow [`.ai/agents/remote-environments.md`](.ai/agents/remote-environments.md).
 
-**Feedback that should become a long-term instruction**: put repo-wide rules in this file. Put rules for one app or package in that folder's `AGENTS.md`; create the file if it does not exist, and add it to the list above.
+**Feedback that should become a long-term instruction**: use the `capture-lesson` skill. A rule for the whole repository goes to `.ai/memory/lessons-learned.md`, with a heading that states the rule. A rule for one app or package goes to a doc in that folder that its `AGENTS.md` links: each session loads every `AGENTS.md` on its path, and Codex reads only 32 KiB of them.
 
 ## Language
 

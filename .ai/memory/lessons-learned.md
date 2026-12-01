@@ -328,7 +328,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-08-11
 - **Source:** migrated from patterns.md
 
-### Browser OTEL / HyperDX:
+### Browser telemetry goes through the same-origin /.otel proxy with runtime env on the UI server; never rebuild the UI image for it
 - **Rule:** Self-hosters set runtime env on the UI server and do not rebuild the UI image for telemetry. Config is resolved in the root route loader. The browser posts only to same-origin `/.otel`. The UI server holds the collector URL and ingest key. See ADR-038 (supersedes ADR-017).
 - **Category:** convention
 - **Date:** 2026-09-26
@@ -434,7 +434,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Rule:** Fill existing product rows with SQL in a custom migration (the `drizzle-migrations` skill, "Data backfills"). Do not copy `t08_enqueue_scip_migration_workflows` (`INSERT INTO openworkflow.workflow_runs`) for product data backfills. That migration existed to reindex every repo. Dest Workspace create/link is `INSERT` into `workspaces` / `workspace_linked_repositories` only — no job start from `db:migrate`.
 - **Category:** convention
 - **Date:** 2026-08-20
-- **Source:** user correction (git-backed workspaces dest backfill)
+- **Source:** user correction (git-backed workspaces dest backfill); amended 2026-12-01 (CTX-1853, team lead: points to the data-backfill steps of the drizzle-migrations skill)
 
 ### Region loading is a skeleton; process loading is the teal bar
 - **Rule:** A wait whose populated UI is a list, tree, thread, or pane uses `Skeleton` / `SkeletonRow` that matches those rows — not `"Loading…"` and not a centered spinner. Long jobs or unknown structure (hydrate, OAuth wait, discovery) use `InlineLoader`. Button mutations use `isPending`. In-progress status on a known entity is a pulse-dot plus the word. Every fetch surface ships a `Loading` (or `Checking` / `Hydrating`) story with `delay("infinite")`.
@@ -524,7 +524,7 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Rule:** Do not hand the owner runbook steps, scripts to run, or "after merge" to-dos. Provisioning and one-time cleanups go into the CD workflow, and leftovers from a migration are deleted as part of the work. Hosted production settings live in the factory repository (`machines/hosted`, ADR-061, ADR-070): change them there in the same work, and let its deploy apply them. The only acceptable owner action is supplying a secret the agent cannot write, stated once with the exact name and location.
 - **Category:** convention
 - **Date:** 2026-09-26
-- **Source:** Repository owner after PR-343 ("I want CD to do these things... you are here to serve me")
+- **Source:** Repository owner after PR-343 ("I want CD to do these things... you are here to serve me"); amended 2026-12-01 (CTX-1853, team lead: hosted settings live in the factory repository; the retired Railway part removed)
 
 ### CI from commit to green stays under 10 minutes
 - **Rule:** The soft target for the whole CI, from a push to a green result, is under 10 minutes. When a change adds tests or a job, keep the critical path under that target: run independent suites as parallel jobs, shard long suites, cache tool builds and Docker layers, and do not wait on real time in tests (a short test lease or fake timers). Measure the job and step times before and after.
