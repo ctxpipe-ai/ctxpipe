@@ -12,7 +12,7 @@ model, trial and arm config. `--tier` takes the tasks of a split, with the
 arms, models, trials and caps of tiers.json. `--candidate REF` (once for each
 candidate) runs a generation: each candidate build and the kept build, each a
 backend of the bench stack, interleaved on the same tasks, with a B1+
-sentinel, at most four agents at a time. After each run, it checks that each
+sentinel, four agents at a time by default. After each run, it checks that each
 Claude generation of the run used Anthropic with the Anthropic key of the
 account (BYOK), and stops the batch when one did not. Then `analyze.py`
 writes report.{json,md}, with the keep rule of each candidate. See README.md.
@@ -23,6 +23,8 @@ of the two sidecars):
   ANTHROPIC_BASE_URL    the Anthropic-compatible endpoint of that key
   CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate or --kept the org
                         key of the bench stack (the keychain item orgbench-local-api-key). Only the MCP proxy gets it.
+                        A comma-separated list gives each agent at a time its own key, for example the
+                        personal keys orgbench-local-user-key-1 to -8 of the stack: more than four agents need it.
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
                         the recorder reads the server spans of the CTX arm from HyperDX;
@@ -35,6 +37,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -62,8 +65,9 @@ from record import (
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
-# production, and more agents overload it.
-MAX_AGENTS = 4
+# production, and more agents overload it. More than four agents need one
+# key for each agent (`agent_keys`).
+MAX_AGENTS = 8
 
 
 # Harbor gives the instruction to the agent as one environment value, and
@@ -218,7 +222,24 @@ def source_tools_hash():
     return digest.hexdigest()
 
 
-def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
+def agent_keys(value, concurrency):
+    """The bench keys of the agents at a time, from CTXPIPE_API_KEY: one key for each agent.
+
+    One key is the key of each agent. The MCP server limits the calls in
+    flight of each principal, so more than four agents need a list, with at
+    least one key for each agent.
+    """
+    keys = [key for key in (value or "").split(",") if key]
+    if len(keys) > 1:
+        if len(keys) < concurrency:
+            raise SystemExit(f"CTXPIPE_API_KEY has {len(keys)} keys for {concurrency} agents at a time: give one key for each agent")
+        return keys
+    if concurrency > 4:
+        raise SystemExit(f"{concurrency} agents at a time need one key for each agent in CTXPIPE_API_KEY (comma-separated): with one key, they share the in-flight limit of one principal")
+    return keys * concurrency
+
+
+def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None, key=None):
     """The environment of Harbor: a small allowlist, not a copy of the host environment.
 
     The model key goes only to the model gateway, and the bench key only to
@@ -251,7 +272,7 @@ def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
     if arm["mcp"]:
         env.update(
             MCP_PROXY_UPSTREAM=endpoint["url"],
-            MCP_PROXY_KEY=os.environ["CTXPIPE_API_KEY"],
+            MCP_PROXY_KEY=key,
             MCP_PROXY_CONVERSATION_ID=run_id,
             MCP_PROXY_TOOLS=",".join(arm["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
@@ -448,9 +469,13 @@ def main():
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
-    concurrency = args.concurrency or (MAX_AGENTS if args.candidate else 1)
+    concurrency = args.concurrency or (4 if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
+    # The free keys of the agent slots: each CTX run takes one for its slot.
+    keys = queue.SimpleQueue()
+    for key in agent_keys(os.environ.get("CTXPIPE_API_KEY"), concurrency):
+        keys.put(key)
     run_cap = (tier or {}).get("runCapUsd")
     if args.run_cap_usd is not None:
         if args.run_cap_usd > min(run_cap or float("inf"), *(config["models"][m]["runCapUsd"] for m in models)):
@@ -603,11 +628,20 @@ def main():
                 lock.notify_all()
 
     def attempts(job, reserve, held):
+        arm_name = job[2]
+        arm = config["arms"][arm_name.split(":")[0]]
+        endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
+        # The run keeps the key of its agent slot until its last attempt ends.
+        key = keys.get_nowait() if arm["mcp"] else None
+        try:
+            run_attempts(job, reserve, held, arm, endpoint, key)
+        finally:
+            if key:
+                keys.put(key)
+
+    def run_attempts(job, reserve, held, arm, endpoint, key):
         model_name, model, arm_name, task, trial, cached, cache_path = job
         base = arm_name.split(":")[0]
-        arm = config["arms"][base]
-        endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
-        key = os.environ.get("CTXPIPE_API_KEY") if arm["mcp"] else None
         task_dir = args.tasks_dir / task
         files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
         run = None
@@ -637,7 +671,7 @@ def main():
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint, files),
+                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint, files, key),
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()

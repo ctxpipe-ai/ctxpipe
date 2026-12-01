@@ -16,14 +16,23 @@ import { initEvlog } from "../../src/observability/logger.js"
  * the new file `--out` (mode 0600; an existing file stops it) and never
  * prints it.
  *
- *   bun --env-file=BACKEND.env evals/bench/mint-key.ts --org ORG_ID --out KEY_FILE
+ * With `--personal`, the bench user is a member of the org, and the key is
+ * its personal key. The MCP server then sees the user as the principal, as
+ * for a person who connects: each agent of a run gets its own principal
+ * (`stack.sh up` mints one for each agent slot of `run.py`).
+ *
+ *   bun --env-file=BACKEND.env evals/bench/mint-key.ts --org ORG_ID --out KEY_FILE [--personal]
  */
 
 const { values } = parseArgs({
-  options: { org: { type: "string" }, out: { type: "string" } },
+  options: {
+    org: { type: "string" },
+    out: { type: "string" },
+    personal: { type: "boolean", default: false },
+  },
 })
 if (!values.org || !values.out)
-  throw new Error("Usage: mint-key.ts --org ORG_ID --out KEY_FILE")
+  throw new Error("Usage: mint-key.ts --org ORG_ID --out KEY_FILE [--personal]")
 const databaseUrl = process.env.DATABASE_URL
 if (!databaseUrl) throw new Error("DATABASE_URL is not set")
 // Open the new key file before the key exists: an existing file or link stops
@@ -58,19 +67,23 @@ await getSystemDb()
     id: generateObjectId("member"),
     organizationId: values.org,
     userId: user.id,
-    role: "owner",
+    role: values.personal ? "member" : "owner",
     createdAt: new Date(),
   })
 const key = await auth.api.createApiKey({
-  body: {
-    configId: "organization",
-    name: `bench-${suffix}`,
-    organizationId: values.org,
-  },
+  body: values.personal
+    ? { name: `bench-${suffix}` }
+    : {
+        configId: "organization",
+        name: `bench-${suffix}`,
+        organizationId: values.org,
+      },
   headers: new Headers({ origin, cookie }),
 })
 if (!key?.key) throw new Error("createApiKey did not return a key")
 writeSync(keyFile, key.key)
 closeSync(keyFile)
-process.stdout.write(`wrote the org key of ${values.org} to ${values.out}\n`)
+process.stdout.write(
+  `wrote the ${values.personal ? "personal key of a member" : "org key"} of ${values.org} to ${values.out}\n`,
+)
 process.exit(0)

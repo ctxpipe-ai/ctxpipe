@@ -254,6 +254,26 @@ base_plane() {
   plane_id "$repo" "$version"
 }
 
+# The bench users of the personal agent keys (`up`), their memberships and
+# their keys, from the hydrated database to the database $1, when $1 has no
+# such key. A plane database that `up` copied before those keys existed has
+# none of their rows. The copy takes the columns of the hydrated database.
+copy_agent_keys() {
+  [ "$(psql_owner -d "$1" -c "select count(*) from apikeys where config_id = 'default' and name like 'bench-%'")" = 0 ] || return 0
+  local keyed="select reference_id from apikeys where config_id = 'default' and name like 'bench-%'"
+  local table where columns
+  for table in users members apikeys; do
+    case "$table" in
+      users) where="id in ($keyed)" ;;
+      members) where="user_id in ($keyed)" ;;
+      apikeys) where="config_id = 'default' and name like 'bench-%'" ;;
+    esac
+    columns="$(psql_owner -d ctxpipe -c "select string_agg(quote_ident(column_name), ',' order by ordinal_position) from information_schema.columns where table_schema = 'public' and table_name = '$table'")"
+    psql_owner -d ctxpipe -c "copy (select $columns from $table where $where) to stdout" |
+      psql_owner -d "$1" -c "copy $table ($columns) from stdin" >/dev/null
+  done
+}
+
 # A fresh copy $2 of the Postgres database $1. A copy needs a template with
 # no session: codesearch keeps its idle sessions to the hydrated database,
 # and opens them again at its next query.
@@ -394,6 +414,23 @@ up() {
     rm -f "$file"
     state_set key "$org $(volume_id)"
   fi
+  # One personal key for each agent slot of run.py (MAX_AGENTS), in the
+  # keychain items orgbench-local-user-key-1 to -8: with one key for each
+  # agent, each agent is its own principal of the MCP server, as each person
+  # who connects is. Its in-flight limit then applies to one agent, not to
+  # all agents of a build together.
+  if [ "$(state_get userkeys)" != "$org $(volume_id)" ] || ! keychain orgbench-local-user-key-8 "$USER" >/dev/null; then
+    local i
+    for i in 1 2 3 4 5 6 7 8; do
+      local file="$state/user-key-$org-$i"
+      rm -f "$file"
+      backend_env "$state" DATABASE_URL="$db_app/ctxpipe" AUTH_SECRET="$(auth_secret)" AUTH_BASE_URL="http://host.docker.internal:$port" -- \
+        bun --no-env-file "$bench/mint-key.ts" --org "org_${org//-/_}" --out "$file" --personal >&2
+      printf 'add-generic-password -U -s orgbench-local-user-key-%s -a %s -w %s\n' "$i" "$USER" "$(cat "$file")" | security -i
+      rm -f "$file"
+    done
+    state_set userkeys "$org $(volume_id)"
+  fi
   status "$twin"
 }
 
@@ -519,6 +556,7 @@ backend_start() {
   # migrations of its checkout: a migration of a branch never reaches the
   # copy of the next one.
   copy_database "$b_template" "$b_db"
+  copy_agent_keys "$b_db"
   : >"$state/migrate$b_suffix.log"
   # The ClickHouse database of a plane is shared by each backend on it. The
   # migrations of the checkout bring it up to the schema of that checkout. A
