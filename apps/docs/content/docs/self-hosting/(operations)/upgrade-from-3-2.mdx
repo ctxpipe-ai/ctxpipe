@@ -170,6 +170,10 @@ passes.
      SMTP IAM user, its access key, and the SMTP secret;
    - queues the first projection of each Workspace.
 
+A stack on a canary of 4.0.0 already has the ClickHouse host. For that stack,
+the deploy replaces the host, because the boot script of the host changes. The
+new host attaches the same data volume, so the data stays.
+
 If the deploy fails and CloudFormation rolls it back, CloudFormation deletes
 the new ClickHouse data volume and keeps a snapshot of it. The tags of the
 snapshot name the stack. Delete the snapshot in the EC2 console, or keep it
