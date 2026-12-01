@@ -33,7 +33,7 @@ Parent: [`.ai/memory/README.md`](../README.md).
 | [ADR-021](ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md) | Local agent memory with repo Markdown and AgentMemory hydrated cache | Superseded by [ADR-024](ADR-024-markdown-only-local-memory-capture.md) |
 | [ADR-022](ADR-022-linear-connector-git-native-mirror.md) | Linear connector Git-native mirror | Accepted; sync repository superseded by ADR-050 |
 | [ADR-023](ADR-023-notion-connector-git-native-mirror.md) | Notion connector Git-native mirror | Accepted; sync repository superseded by ADR-050 |
-| [ADR-024](ADR-024-markdown-only-local-memory-capture.md) | Markdown-only local memory with candidate-first capture | Accepted (amended by ADR-037; amended 2026-12-01, CTX-1853: the Stop hook does not continue a turn, the inbox is reviewed on request, capture records only a person's rule or correction) |
+| [ADR-024](ADR-024-markdown-only-local-memory-capture.md) | Markdown-only local memory with candidate-first capture | Accepted (amended by ADR-037; amended 2026-12-01, CTX-1853: the Stop hook does not continue a turn, the inbox is reviewed on request, capture records only a person's rule or correction; amended 2026-12-02, CTX-1910: a prompt that ends with an orchestrator tag is an envelope) |
 | [ADR-025](ADR-025-slack-connector-git-native-mirror.md) | Slack connector as intent-based git-native capture | Accepted; sync repository superseded by ADR-050 |
 | [ADR-026](ADR-026-claude-plugin-mcp-distribution.md) | Claude plugin for hosted MCP distribution | Accepted (amended by ADR-051: org set per grant, `ctxpipe-context` skill, `?orgSlug=` ignored) |
 | [ADR-027](ADR-027-codesearch-openworkflow-concurrency.md) | Size-based OpenWorkflow concurrency for single-instance codesearch | Accepted |

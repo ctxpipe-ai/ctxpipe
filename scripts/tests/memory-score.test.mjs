@@ -231,3 +231,33 @@ test("scores reads, the Stop follow-up turn and the capture inbox of the session
     reasons: { "assistant status text": 1, useful: 1 },
   })
 })
+
+test("replays labeled prompts through the capture code of this checkout", () => {
+  const replay = join(root, "replay.jsonl")
+  writeFileSync(
+    replay,
+    lines([
+      { from: "person", rule: true, text: "From now on, never use git stash." },
+      { from: "person", rule: false, text: "Can you check the CI run?" },
+      { from: "person", rule: false, text: "Never merge on a Friday, ok?" },
+      {
+        from: "agent",
+        text: 'Never run two leads for one epic.\n\n<paseo-message kind="agent-message" length="33"/>',
+      },
+    ]),
+  )
+  const report = JSON.parse(
+    execFileSync(
+      "bun",
+      [script, "--projects", projects, "--repo", repo, "--replay", replay],
+      { encoding: "utf8" },
+    ),
+  )
+  assert.deepEqual(report.capture.replay, {
+    prompts: 4,
+    kept: 2,
+    precision: 0.5,
+    person: { prompts: 3, rules: 1, kept: 2, keptRules: 1, recall: 1 },
+    agent: { prompts: 1, kept: 0 },
+  })
+})
