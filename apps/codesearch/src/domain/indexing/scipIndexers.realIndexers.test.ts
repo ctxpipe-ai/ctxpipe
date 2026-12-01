@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process"
 import { createSocket, type Socket } from "node:dgram"
-import { readdirSync } from "node:fs"
+import { readdirSync, readFileSync } from "node:fs"
 import {
   chmod,
   cp,
@@ -870,8 +870,15 @@ describe("each real indexer with no network and a dependency that is not on disk
     sink.close()
   })
 
-  it("runs in a lane with no network: only the loopback interface", () => {
-    expect(readdirSync("/sys/class/net")).toEqual(["lo"])
+  it("runs in a lane with no network: only the loopback interface is up", () => {
+    // A kernel with tunnel modules lists their fallback devices (sit0, gre0,
+    // ...) in each new network namespace too. They are down, so only the
+    // interfaces that are up count (IFF_UP, bit 0 of the flags).
+    const up = readdirSync("/sys/class/net").filter(
+      (name) =>
+        Number(readFileSync(`/sys/class/net/${name}/flags`, "utf8").trim()) & 1,
+    )
+    expect(up).toEqual(["lo"])
   })
 
   it.each<{
@@ -890,21 +897,23 @@ describe("each real indexer with no network and a dependency that is not on disk
     { fixture: "python", indexerId: "python", expected: { symbol: /greet/ } },
     // The Maven build cannot resolve its dependency: a clean skip.
     { fixture: "java-maven", indexerId: "java", expected: "empty" },
-    // scip-dotnet runs a restore, which looks up the NuGet feed, and the
-    // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
-    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
-    {
-      fixture: "dotnet",
-      indexerId: "dotnet",
-      expected: { symbol: /Greet/ },
-      allowedLookups: /nuget|applicationinsights/,
-    },
     { fixture: "dart", indexerId: "dart", expected: { symbol: /greet/ } },
     { fixture: "ruby", indexerId: "ruby", expected: { symbol: /greet/ } },
     // No vendor/ folder: a clean skip.
     { fixture: "php", indexerId: "php", expected: "empty" },
     { fixture: "clang", indexerId: "clang", expected: { symbol: /greet/ } },
     { fixture: "debian", indexerId: "debian", expected: { symbol: /fx/ } },
+    // scip-dotnet runs a restore, which looks up the NuGet feed, and the
+    // .NET CLI sends telemetry. CTX-1888 turns the telemetry off, and on top
+    // of it scip-dotnet runs with --skip-dotnet-restore (CTX-1918).
+    // It is the last case: its telemetry process can make a lookup after
+    // the case ends.
+    {
+      fixture: "dotnet",
+      indexerId: "dotnet",
+      expected: { symbol: /Greet/ },
+      allowedLookups: /nuget|applicationinsights/,
+    },
   ])(
     "$indexerId indexes or skips cleanly, with no name lookup",
     { timeout: 300_000 },
