@@ -7,13 +7,16 @@ import { Card, CardContent, CardEmpty, CardHeader } from "@/components/ui/Card"
 import { Dialog } from "@/components/ui/Dialog"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Modal } from "@/components/ui/Modal"
-import { SkeletonButton, useSkeletonHold } from "@/components/ui/Skeleton"
+import {
+  SkeletonButton,
+  SkeletonCapLine,
+  useSkeletonHold,
+} from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import { betterAuthShellClassNames } from "@/features/auth/betterAuthShellClassNames"
 import {
   OrganizationPicker,
   OrganizationPickerSkeleton,
-  SkeletonCapLine,
 } from "@/features/auth/OrganizationPicker"
 import { userClient } from "@/lib/api"
 import { readApiJson } from "@/lib/api-result"
@@ -128,12 +131,12 @@ export function ConnectedAppsCard() {
                 >
                   <div className="flex min-w-0 flex-1 flex-col gap-pair">
                     <SkeletonCapLine
-                      textRole="type-label"
-                      boneClassName="h-2.5 w-40 max-w-full"
+                      className="type-label"
+                      boneClassName="w-40 max-w-full"
                     />
                     <SkeletonCapLine
-                      textRole="type-meta"
-                      boneClassName="h-2 w-56 max-w-full"
+                      className="type-meta"
+                      boneClassName="w-56 max-w-full"
                     />
                   </div>
                   {/* The two buttons of a loaded row: Edit organizations, Revoke. */}

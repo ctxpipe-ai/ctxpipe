@@ -18,6 +18,8 @@ export function EmptyState(props: {
   actions?: ReactNode
   /** @default "center" */
   align?: "center" | "start"
+  /** The heading level of the title (see `TitleBlock`). */
+  level?: 2 | 3 | 4
   className?: string
 }) {
   const center = (props.align ?? "center") === "center"
@@ -31,6 +33,7 @@ export function EmptyState(props: {
     >
       <TitleBlock
         size="section"
+        level={props.level}
         title={props.title}
         description={props.description}
         className={cn(center && "justify-center")}

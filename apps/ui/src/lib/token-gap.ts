@@ -9,9 +9,9 @@ export function spacingTokenPx(token: SpacingToken): number {
   const value = getComputedStyle(root)
     .getPropertyValue(`--spacing-${token}`)
     .trim()
-  const rem = parseFloat(getComputedStyle(root).fontSize)
-  if (value.endsWith("rem")) return parseFloat(value) * rem
-  if (value.endsWith("px")) return parseFloat(value)
+  const rem = Number.parseFloat(getComputedStyle(root).fontSize)
+  if (value.endsWith("rem")) return Number.parseFloat(value) * rem
+  if (value.endsWith("px")) return Number.parseFloat(value)
   throw new Error(`The token --spacing-${token} has no length: "${value}".`)
 }
 

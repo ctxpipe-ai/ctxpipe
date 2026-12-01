@@ -16,10 +16,17 @@ export function TitleBlock(props: {
   description?: ReactNode
   /** A button or a short status on the right of the title. */
   actions?: ReactNode
+  /**
+   * The heading level of a `section` title: 3 or 4 when the section is inside
+   * a card or a section that has its own title.
+   * @default 2
+   */
+  level?: 2 | 3 | 4
   /** The id of the title, for an `aria-labelledby` of a region. */
   titleId?: string
   className?: string
 }) {
+  const SectionHeading = `h${props.level ?? 2}` as const
   const titleClassName = cn(
     "text-balance text-foreground",
     props.size === "page" ? "type-title" : "type-heading",
@@ -46,9 +53,9 @@ export function TitleBlock(props: {
             {props.title}
           </Heading>
         ) : (
-          <h2 id={props.titleId} className={titleClassName}>
+          <SectionHeading id={props.titleId} className={titleClassName}>
             {props.title}
-          </h2>
+          </SectionHeading>
         )}
         {props.description ? (
           <div className="max-w-prose type-body text-muted-foreground">

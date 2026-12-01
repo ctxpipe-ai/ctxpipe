@@ -8,7 +8,11 @@ import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Link as TextLink } from "@/components/ui/Link"
 import { Radio, RadioGroup } from "@/components/ui/RadioGroup"
-import { Skeleton, useSkeletonHold } from "@/components/ui/Skeleton"
+import {
+  Skeleton,
+  SkeletonCapLine,
+  useSkeletonHold,
+} from "@/components/ui/Skeleton"
 import { workspaceUpgradesHref } from "@/features/workspace-upgrades/format-gate"
 import { FormatUpgradeWorkspacesNotice } from "@/features/workspace-upgrades/FormatUpgradeWorkspacesNotice"
 import { useWorkspaceFormatGate } from "@/features/workspace-upgrades/use-workspace-format-gate"
@@ -68,9 +72,7 @@ export function ChooseWorkspacesStep(props: {
         // as high as their box, with the pair space between them.
         <div className="flex flex-col gap-pair" aria-busy>
           <span className="sr-only">Loading Workspaces</span>
-          <p className="type-label">
-            <Skeleton className="h-3 w-24" />
-          </p>
+          <SkeletonCapLine className="type-label" boneClassName="w-24" />
           {[0, 1, 2].map((row) => (
             <div key={row} className="flex h-4.5 items-center gap-2">
               <Skeleton className="size-4.5 shrink-0" />

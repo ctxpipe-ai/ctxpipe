@@ -350,6 +350,23 @@ export function SkeletonText(props: {
   )
 }
 
+/**
+ * A bone on one line of text with a `type-*` role. The role trims the line to
+ * the cap height, so the line has the box of the loaded text, and the bone is
+ * one cap high on the baseline. Put the role in `className` and the bone width
+ * in `boneClassName`. Use `SkeletonText` for text with no role.
+ */
+export function SkeletonCapLine(props: {
+  className: string
+  boneClassName?: string
+}) {
+  return (
+    <span className={cn("block", props.className)}>
+      <Skeleton className={cn("h-[1cap] w-2/3", props.boneClassName)} />
+    </span>
+  )
+}
+
 /** One line of a block skeleton: it takes its own line, as a text line does. */
 export function SkeletonLine({ className, ...props }: ComponentProps<"span">) {
   return <Skeleton className={cn("block h-3 w-2/3", className)} {...props} />

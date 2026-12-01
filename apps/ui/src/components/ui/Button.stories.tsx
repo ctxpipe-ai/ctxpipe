@@ -252,7 +252,7 @@ export const EdgeAligned = meta.story({
     if (!icon) throw new Error("Add repositories has no icon.")
     const glyphLeft =
       icon.getBoundingClientRect().left +
-      parseFloat(getComputedStyle(icon).paddingLeft)
+      Number.parseFloat(getComputedStyle(icon).paddingLeft)
     expect(Math.abs(glyphLeft - note.left)).toBeLessThanOrEqual(1)
     const label = document.createRange()
     label.selectNodeContents(canvas.getByRole("button", { name: "Close" }))

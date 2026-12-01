@@ -119,15 +119,11 @@ export function SourceEditorDialog(props: {
       <Dialog>
         <TitleBlock
           size="dialog"
-          title={
-            <>{editing ? `Edit ${label} source` : `Add ${label} source`}</>
-          }
+          title={editing ? `Edit ${label} source` : `Add ${label} source`}
           description={
-            <>
-              {editing
-                ? `The change goes to ${editing.path}.`
-                : "The change adds a file under sources/ in this Workspace."}
-            </>
+            editing
+              ? `The change goes to ${editing.path}.`
+              : "The change adds a file under sources/ in this Workspace."
           }
         />
         <div className="mt-group flex flex-col gap-related">

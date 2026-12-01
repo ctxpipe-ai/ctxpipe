@@ -1,7 +1,10 @@
 import { Checkbox } from "@/components/ui/Checkbox"
 import { CheckboxGroup } from "@/components/ui/CheckboxGroup"
-import { Skeleton, SkeletonText } from "@/components/ui/Skeleton"
-import { cn } from "@/lib/utils"
+import {
+  Skeleton,
+  SkeletonCapLine,
+  SkeletonText,
+} from "@/components/ui/Skeleton"
 
 type PickerOrganization = { id: string; name: string; slug: string }
 
@@ -40,28 +43,13 @@ export function OrganizationPicker(props: {
 }
 
 /**
- * A bone on one line of trimmed text: the line has the box of a text with the
- * same role (cap height to baseline), and the bone sits on the baseline.
- */
-export function SkeletonCapLine(props: {
-  textRole: "type-label" | "type-meta"
-  boneClassName: string
-}) {
-  return (
-    <span className={cn("block", props.textRole)}>
-      <Skeleton className={props.boneClassName} />
-    </span>
-  )
-}
-
-/**
  * The box of `OrganizationPicker` while the organizations load: the group
  * label, then a check box and two text lines for each row.
  */
 export function OrganizationPickerSkeleton() {
   return (
     <div aria-hidden className="flex flex-col gap-pair">
-      <SkeletonCapLine textRole="type-label" boneClassName="h-2.5 w-24" />
+      <SkeletonCapLine className="type-label" boneClassName="w-24" />
       {[0, 1].map((row) => (
         <div key={row} className="flex items-center gap-2">
           <Skeleton className="size-4.5 shrink-0" />

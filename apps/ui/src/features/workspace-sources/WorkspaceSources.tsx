@@ -25,6 +25,7 @@ import { Link as TextLink } from "@/components/ui/Link"
 import { Modal } from "@/components/ui/Modal"
 import {
   Skeleton,
+  SkeletonCapLine,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
@@ -668,9 +669,7 @@ export function WorkspaceSources(props: {
           <div className="flex min-w-0 flex-col gap-pair">
             {loading ? (
               // A bone in a trimmed line: the box of the summary line.
-              <p className="type-label">
-                <Skeleton className="h-3 w-48" />
-              </p>
+              <SkeletonCapLine className="type-label" boneClassName="w-48" />
             ) : data && !isEmpty && !loadFailed ? (
               <p className="type-label text-foreground">
                 {connectorsSummary(
@@ -739,6 +738,7 @@ export function WorkspaceSources(props: {
       ) : isEmpty ? (
         <EmptyState
           align="start"
+          level={3}
           title="No sources yet"
           description="Connect a tool under Connectors, then add it to this Workspace."
           actions={

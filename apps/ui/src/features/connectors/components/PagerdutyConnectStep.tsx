@@ -44,11 +44,9 @@ export function PagerdutyConnectStep({
       <SetupStepHeading
         title="Connect PagerDuty"
         description={
-          <>
-            {revoked
-              ? "PagerDuty authorization is revoked; reconnect the account."
-              : "Authorize read-only access to the PagerDuty account you want ctxpipe to mirror. A new window will open for approval."}
-          </>
+          revoked
+            ? "PagerDuty authorization is revoked; reconnect the account."
+            : "Authorize read-only access to the PagerDuty account you want ctxpipe to mirror. A new window will open for approval."
         }
       />
       <Button

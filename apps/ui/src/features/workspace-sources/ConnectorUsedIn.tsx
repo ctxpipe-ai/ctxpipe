@@ -75,6 +75,7 @@ export function ConnectorUsedIn(props: {
       ) : items.length === 0 ? (
         <EmptyState
           align="start"
+          level={4}
           className="mt-pair rounded-md bg-zinc-900/60 p-4"
           title="No Workspaces yet"
           description={`Nothing syncs from ${sourceProviderLabel(provider)} until you add it to a Workspace.`}
