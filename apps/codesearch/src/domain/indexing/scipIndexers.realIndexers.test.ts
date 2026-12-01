@@ -1,4 +1,12 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,13 +17,17 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang and scip-ruby of the codesearch image
+// These tests run the real scip-clang, scip-ruby and rust-analyzer of the codesearch image
 // (release-assets.txt pins them for amd64 and arm64). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
 
-type Document = { relativePath: string; symbols?: { symbol: string }[] }
+type Document = {
+  relativePath: string
+  symbols?: { symbol: string }[]
+  occurrences?: { symbol: string }[]
+}
 
 async function indexFixture(
   fixture: string,
@@ -34,13 +46,18 @@ async function indexFixture(
     )
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
-    await runScipIndexer({ indexerId, checkoutPath, shardPath })
+    const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
     const documents = (decodeScipIndex(await readFile(shardPath)).documents ??
       []) as Document[]
     return {
+      result,
+      checkoutFiles: await readdir(checkoutPath, { recursive: true }),
       paths: documents.map((document) => document.relativePath),
       symbols: documents.flatMap((document) =>
         (document.symbols ?? []).map(({ symbol }) => symbol),
+      ),
+      references: documents.flatMap((document) =>
+        (document.occurrences ?? []).map(({ symbol }) => symbol),
       ),
     }
   } finally {
@@ -145,5 +162,36 @@ it(
     )
     expect(paths).toContain("lib/greeter.rb")
     expect(symbols).not.toContainEqual(expect.stringContaining("outside_only"))
+  },
+)
+
+it(
+  // The fixture's toolchain and Cargo config files name a toolchain and
+  // programs that the run must not use.
+  "indexes each Cargo workspace root with the toolchain of the image and runs no repository program",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, symbols, references } =
+      await indexFixture("scip-rust", "rust")
+    expect(result).toEqual({})
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "server/crates/greeter/build.rs",
+        "server/crates/greeter/src/lib.rs",
+        "tools/cli/src/main.rs",
+      ]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("impl#[Greeter]greet()."),
+    )
+    expect(symbols).toContainEqual(expect.stringContaining("shout()."))
+    // The image ships rust-src, so std resolves without a download.
+    expect(references).toContainEqual(
+      expect.stringContaining("rust-analyzer cargo std "),
+    )
+    // No marker file and no build output.
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/BUILD_SCRIPT_RAN|TRAP_RAN|(^|\/)target(\/|$)/),
+    )
   },
 )
