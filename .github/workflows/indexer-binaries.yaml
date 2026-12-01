@@ -1,6 +1,8 @@
-# Builds scip-clang and scip-ruby from their pinned upstream commits for
+# Builds scip-clang and scip-ruby from their pinned upstream commits, and
+# scip-tsrs from packages/scip-tsrs of the commit (ADR-077, decision 8), for
 # linux/amd64 and linux/arm64 on Debian Bookworm (apps/codesearch/indexers/Dockerfile).
-# Upstream publishes only x86_64 binaries, and they need GLIBC 2.38.
+# Upstream publishes scip-clang and scip-ruby only for x86_64, and those
+# binaries need GLIBC 2.38.
 #
 # - A pull request that changes the build runs both builds, with no release.
 # - Run workflow (workflow_dispatch) on main also publishes the binaries and
@@ -20,6 +22,7 @@ on:
       - "apps/codesearch/indexers/**"
       - "apps/codesearch/test/fixtures/scip-cpp/**"
       - "apps/codesearch/test/fixtures/scip-ruby/**"
+      - "packages/scip-tsrs/**"
       - ".github/workflows/indexer-binaries.yaml"
   workflow_dispatch:
 
@@ -54,6 +57,7 @@ jobs:
           cd "$RUNNER_TEMP/out"
           mv scip-clang "scip-clang-linux-$ARCH"
           mv scip-ruby "scip-ruby-linux-$ARCH"
+          mv scip-tsrs "scip-tsrs-linux-$ARCH"
           echo "linux/$ARCH build: ${seconds} s on ${RUNNER_NAME}" | tee "build-time-$ARCH.txt" >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -91,10 +95,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd "$RUNNER_TEMP/indexers"
-          sha256sum scip-clang-linux-* scip-ruby-linux-* > SHA256SUMS
+          sha256sum scip-clang-linux-* scip-ruby-linux-* scip-tsrs-linux-* > SHA256SUMS
           tag="codesearch-indexers-${GITHUB_SHA::12}"
           {
-            echo "scip-clang and scip-ruby built on Debian Bookworm (GLIBC 2.36 or less) from the pinned upstream revisions in apps/codesearch/indexers/Dockerfile at ${GITHUB_SHA}."
+            echo "scip-clang and scip-ruby built on Debian Bookworm (GLIBC 2.36 or less) from the pinned upstream revisions in apps/codesearch/indexers/Dockerfile at ${GITHUB_SHA}. scip-tsrs built from packages/scip-tsrs at ${GITHUB_SHA}."
             echo
             echo "Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}"
             echo
@@ -114,4 +118,4 @@ jobs:
             --latest=false \
             --title "codesearch indexers ${GITHUB_SHA::12}" \
             --notes-file notes.md \
-            scip-clang-linux-* scip-ruby-linux-* SHA256SUMS
+            scip-clang-linux-* scip-ruby-linux-* scip-tsrs-linux-* SHA256SUMS

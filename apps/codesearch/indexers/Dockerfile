@@ -1,9 +1,10 @@
-# Builds scip-clang and scip-ruby from their pinned upstream commits for the
-# platform of the build (linux/amd64 or linux/arm64).
+# Builds scip-clang and scip-ruby from their pinned upstream commits, and
+# scip-tsrs from packages/scip-tsrs of this commit, for the platform of the
+# build (linux/amd64 or linux/arm64).
 #
 # Upstream publishes these binaries only for x86_64 Linux, and those binaries
 # need GLIBC 2.38. The codesearch runtime is Debian Bookworm (GLIBC 2.36).
-# Thus this file compiles both indexers on Bookworm, and the verify stage
+# Thus this file compiles the indexers on Bookworm, and the verify stage
 # fails when a binary needs a GLIBC version above 2.36.
 #
 # The workflow .github/workflows/indexer-binaries.yaml runs this file and
@@ -98,27 +99,58 @@ RUN --mount=type=cache,id=bazel-scip-ruby-${TARGETARCH},target=/home/builder/.ca
   && cp bazel-bin/main/scip-ruby /out/scip-ruby \
   && echo "scip-ruby ${TARGETARCH} build: $(( $(date +%s) - start )) s"
 
+# ── scip-tsrs ───────────────────────────────────────────────────────────────
+# The source is packages/scip-tsrs of this commit (ADR-077, decision 8).
+FROM rust:1.100.0-slim-bookworm@sha256:bb875b0f8ce726053e259034848c471840e96bfe591fd52556178ae9a05e6126 AS scip-tsrs
+ARG TARGETARCH
+WORKDIR /src
+COPY packages/scip-tsrs /src
+# The toolchain of the image (RUST_VERSION) must be the toolchain of
+# rust-toolchain.toml. When the file changes, change the image and its digest
+# too. RUSTUP_TOOLCHAIN makes rustup use the toolchain of the image, so the
+# build downloads no toolchain and no component (the file also names rustfmt
+# and clippy, which the build does not use).
+RUN --mount=type=cache,id=cargo-registry-${TARGETARCH},target=/usr/local/cargo/registry \
+    --mount=type=cache,id=scip-tsrs-target-${TARGETARCH},target=/src/target \
+  grep -qx "channel = \"${RUST_VERSION}\"" rust-toolchain.toml \
+  && start="$(date +%s)" \
+  && RUSTUP_TOOLCHAIN="${RUST_VERSION}" cargo build --release --locked \
+  && mkdir /out && cp target/release/scip-tsrs /out/scip-tsrs \
+  && echo "scip-tsrs ${TARGETARCH} build: $(( $(date +%s) - start )) s"
+
 # ── Verify on the codesearch runtime OS ─────────────────────────────────────
 FROM debian:bookworm-20261027-slim@sha256:99c0b25c46d0214d5a2091092e7908907dcaecd6a962cde0ac700acee222b6f3 AS verify
 RUN apt-get update && apt-get install -y --no-install-recommends \
     binutils \
+    ca-certificates \
     clang \
+    curl \
     g++ \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=scip-clang /out/scip-clang /usr/local/bin/scip-clang
 COPY --from=scip-ruby /out/scip-ruby /usr/local/bin/scip-ruby
+COPY --from=scip-tsrs /out/scip-tsrs /usr/local/bin/scip-tsrs
 COPY apps/codesearch/test/fixtures/scip-cpp /fixtures/cpp
 COPY apps/codesearch/test/fixtures/scip-ruby /fixtures/ruby
+COPY packages/scip-tsrs/tests/snapshots/input/syntax /fixtures/ts
+# The scip command-line tool (`scip lint`) of the scip-tsrs snapshot tests.
+COPY packages/scip-tsrs/scip-cli.txt /scip/scip-cli.txt
+COPY packages/scip-tsrs/scripts/install-scip.sh /scip/scripts/install-scip.sh
+RUN /scip/scripts/install-scip.sh /usr/local/bin
 # The highest GLIBC symbol version of each binary must be 2.36 or less.
 RUN set -eu; \
-  for binary in scip-clang scip-ruby; do \
+  for binary in scip-clang scip-ruby scip-tsrs; do \
     newest="$(objdump -T "/usr/local/bin/${binary}" | grep -o 'GLIBC_[0-9.]*' | sed 's/GLIBC_//' | sort -Vu | tail -n 1)"; \
     echo "${binary} needs GLIBC ${newest}"; \
     test -n "${newest}"; \
     test "$(printf '%s\n2.36\n' "${newest}" | sort -V | tail -n 1)" = 2.36; \
   done
-# Index each fixture and look for the symbol of its greet method in the SCIP
-# output.
+# Index each fixture and look for the symbol of one of its methods in the SCIP
+# output. The TypeScript index must also pass `scip lint`. As in
+# packages/scip-tsrs/tests/snapshots.rs (NO_EARLIER_RELATIONSHIP_TARGET), the
+# check ignores the lint error of a relationship to a symbol of a later
+# document: the lint reads the documents in order, and the order of the files
+# depends on the file system.
 RUN set -eu; \
   cd /fixtures/cpp; \
   printf '[%s,\n%s]\n' \
@@ -130,8 +162,15 @@ RUN set -eu; \
   cd /fixtures/ruby; \
   scip-ruby --no-config . --index-file /tmp/ruby.scip; \
   grep -aq 'Fixture#Greeter#greet()' /tmp/ruby.scip; \
+  cd /fixtures/ts; \
+  scip-tsrs index --output /tmp/ts.scip; \
+  grep -aq 'src/`class.ts`/Class#method().' /tmp/ts.scip; \
+  scip lint /tmp/ts.scip > /tmp/lint.txt 2>&1 || true; \
+  if grep -v "but couldn't find #2 in external symbols or some other document\$" /tmp/lint.txt | grep -q .; then \
+    cat /tmp/lint.txt; exit 1; \
+  fi; \
   scip-clang --version; scip-ruby --version
 
 # ── Output: docker buildx build --target binaries --output type=local ───────
 FROM scratch AS binaries
-COPY --from=verify /usr/local/bin/scip-clang /usr/local/bin/scip-ruby /
+COPY --from=verify /usr/local/bin/scip-clang /usr/local/bin/scip-ruby /usr/local/bin/scip-tsrs /
