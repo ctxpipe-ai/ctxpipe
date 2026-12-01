@@ -625,7 +625,9 @@ const definitions = () => [
   // repositories at fixed commits with scip-tsrs and scip-typescript 0.6.2,
   // compares the occurrences with scip_diff and runs `scip lint`. It needs
   // large checkouts, Node and Docker on the default Colima VM, so only a
-  // host runs it (`selectBy` with `ownInputs`), never CI. It fails when an
+  // host runs it (`selectBy`), never CI. It has no `ownInputs`: the Cargo
+  // checks and the pyrefly accuracy harness read the same files, and a
+  // change must select them too. It fails when an
   // indexer fails, a difference has no known class, the differences are not
   // those of bench/parity-baseline.tsv, or `scip lint` finds an error of the
   // scip-tsrs index that is not a known lint class. A host turn takes about
@@ -636,9 +638,6 @@ const definitions = () => [
     file: "packages/scip-tsrs/bench/run.sh",
     root: "",
     timeoutMinutes: 90,
-    // Only the indexer, its pins, the harness and scip_diff select it. A
-    // change of this file only changes its key.
-    ownInputs: scipTsrsParityInputs,
     inputs: [...scipTsrsParityInputs, "scripts/checks/projects.mjs"],
     selectBy: "inputs",
     prerequisites: ["cargo", "docker"],
