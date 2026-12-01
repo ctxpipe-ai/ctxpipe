@@ -263,6 +263,9 @@ describe("findSymlinksOutsideCheckout", () => {
       await mkdir(join(checkout, "a/b"), { recursive: true })
       await symlink("../..", join(checkout, "a/b/d"))
       await symlink("d/../later.py", join(checkout, "a/b/e.py"))
+      // `m` does not exist yet: a link that appears later decides where
+      // `m/../..` goes, so it counts as outside.
+      await symlink("m/../../x.py", join(checkout, "a/b/f.py"))
       // Only the `.git` folder is skipped, not a name that holds `.git`.
       await mkdir(join(checkout, "pkg\\.git\\assets"))
       await symlink(
@@ -272,6 +275,7 @@ describe("findSymlinksOutsideCheckout", () => {
 
       expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
         "a/b/e.py",
+        "a/b/f.py",
         "file.py",
         "pkg\\.git\\assets/link.py",
         "src/dir",

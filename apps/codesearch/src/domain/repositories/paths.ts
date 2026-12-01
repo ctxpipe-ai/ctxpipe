@@ -115,7 +115,11 @@ export async function resolveContainedRealPath(
  * with the rule of `resolveContainedRealPath`. A symlink whose target does
  * not exist is checked with its target as the kernel would resolve it: each
  * existing part of the path gets its real path before a `..` applies, so
- * `d/../x` after a symlink `d` is not read as `x`. The walk does not follow
+ * `d/../x` after a symlink `d` is not read as `x`. A `..` after a part that
+ * does not exist counts as outside: a link that appears later (for example
+ * a workspace link of the TypeScript run) can decide where it goes. The
+ * caller holds the checkout mutex, so no other indexer changes the checkout
+ * between this scan and its run. The walk does not follow
  * symlinks and skips the `.git` folder. The result holds repo-relative
  * paths, sorted.
  */
@@ -123,8 +127,8 @@ export async function findSymlinksOutsideCheckout(
   checkoutPath: string,
 ): Promise<string[]> {
   const base = await realpath(checkoutPath)
-  const contained = (path: string) =>
-    path === base || path.startsWith(`${base}${sep}`)
+  const contained = (path: string | undefined) =>
+    path !== undefined && (path === base || path.startsWith(`${base}${sep}`))
   const outside: string[] = []
   const pending = [base]
   for (let dir = pending.pop(); dir !== undefined; dir = pending.pop()) {
@@ -149,12 +153,19 @@ export async function findSymlinksOutsideCheckout(
 /**
  * The path that `target` names from `dir`, resolved part by part as the
  * kernel does: the existing prefix gets its real path before each `..`.
+ * Undefined when a `..` follows a part that does not exist: then the path
+ * depends on a file that is not there yet.
  */
-async function physicalPath(dir: string, target: string): Promise<string> {
+async function physicalPath(
+  dir: string,
+  target: string,
+): Promise<string | undefined> {
   let current = isAbsolute(target) ? sep : dir
   for (const part of target.split(sep)) {
     if (part === "" || part === ".") continue
-    current = (await realpath(current).catch(() => undefined)) ?? current
+    const real = await realpath(current).catch(() => undefined)
+    if (real === undefined && part === "..") return undefined
+    current = real ?? current
     current = part === ".." ? dirname(current) : join(current, part)
   }
   return (await realpath(current).catch(() => undefined)) ?? current

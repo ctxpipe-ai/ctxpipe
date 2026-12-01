@@ -18,10 +18,6 @@ import { pathToFileURL } from "node:url"
 
 const days = 7
 const manifest = "apps/codesearch/release-assets.txt"
-const ownReleases =
-  /^https:\/\/github\.com\/ctxpipe-ai\/ctxpipe\/releases\/download\/codesearch-indexers-[^/]+\/[^/]+$/
-const releaseDownload =
-  /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/
 
 // Git without its stderr: `git show` of a new file fails, and the check
 // catches that failure.
@@ -83,7 +79,7 @@ export async function check({ root, base, now = Date.now(), token }) {
     readFileSync(join(root, manifest), "utf8"),
   )
   const added = rows
-    .filter(({ key, url }) => !known.has(key) && !ownReleases.test(url))
+    .filter(({ key, url }) => !known.has(key) && !/^https:\/\/github\.com\/ctxpipe-ai\/ctxpipe\/releases\/download\/codesearch-indexers-[^/]+\/[^/]+$/.test(url))
     .map(({ url }) => url)
   const headers = {
     Accept: "application/vnd.github+json",
@@ -94,7 +90,7 @@ export async function check({ root, base, now = Date.now(), token }) {
     (line) =>
       `${manifest}: the row ${JSON.stringify(line)} has no name, SHA-256 and URL`,
   )
-  const old = (label, date) => {
+  const ageProblems = (label, date) => {
     const age = (now - Date.parse(date)) / 86_400_000
     if (Number.isNaN(age)) return [`${label} has no publish date`]
     return age >= days
@@ -104,7 +100,7 @@ export async function check({ root, base, now = Date.now(), token }) {
         ]
   }
   for (const url of added) {
-    const match = releaseDownload.exec(url)
+    const match = /^https:\/\/github\.com\/([^/]+)\/([^/]+)\/releases\/download\/([^/]+)\/([^/]+)$/.exec(url)
     if (!match) {
       problems.push(
         `${manifest}: ${url} is not a GitHub release download, so it has no publish date`,
@@ -131,8 +127,11 @@ export async function check({ root, base, now = Date.now(), token }) {
       continue
     }
     problems.push(
-      ...old(`${manifest}: the release ${owner}/${repo} ${tag}`, release.published_at),
-      ...old(`${manifest}: the asset ${url}`, entry.updated_at),
+      ...ageProblems(
+        `${manifest}: the release ${owner}/${repo} ${tag}`,
+        release.published_at,
+      ),
+      ...ageProblems(`${manifest}: the asset ${url}`, entry.updated_at),
     )
   }
   return problems

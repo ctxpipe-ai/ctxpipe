@@ -337,9 +337,13 @@ export async function runScipIndexer(input: {
     })
   }
 
+  // The TypeScript run adds workspace links to the checkout while it runs.
+  // The mutex keeps them away from the symlink scan and the pyrefly run.
   if (input.indexerId === "python") {
-    await runPythonIndexer({ ...input, shardPath })
-    return {}
+    return withCheckoutMutex(input.checkoutPath, async () => {
+      await runPythonIndexer({ ...input, shardPath })
+      return {}
+    })
   }
 
   const indexerId = input.indexerId

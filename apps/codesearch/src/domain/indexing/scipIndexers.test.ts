@@ -317,6 +317,57 @@ describe("runScipIndexer", () => {
     }
   })
 
+  it("runs Python after the TypeScript run of the same checkout, not between its projects", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    // Two TypeScript projects: their workspace links stay between the runs.
+    writeFiles(checkoutPath, {
+      "tsconfig.json": "{}",
+      "src/a.ts": "",
+      "pkg/tsconfig.json": "{}",
+      "pkg/b.ts": "",
+    })
+    let releaseFirst: () => void = () => undefined
+    const firstExited = new Promise<number>((resolve) => {
+      releaseFirst = () => resolve(0)
+    })
+    const spawn = vi.fn((argv: string[]) => {
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({ documents: [{ relativePath: argv[0] as string }] }),
+      )
+      return fakeSubprocess(
+        spawn.mock.calls.length === 1 ? firstExited : Promise.resolve(0),
+      )
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const typescript = runScipIndexer({
+        indexerId: "typescript",
+        checkoutPath,
+        shardPath: join(directory, "shards", "typescript.scip"),
+      })
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
+      const python = runScipIndexer({
+        indexerId: "python",
+        checkoutPath,
+        shardPath: join(directory, "shards", "python.scip"),
+      })
+      // The Python run waits for the checkout, not only for the SCIP slot.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      releaseFirst()
+      await Promise.all([typescript, python])
+      expect(spawn.mock.calls.map(([argv]) => argv[0])).toEqual([
+        "scip-typescript",
+        "scip-typescript",
+        "pyrefly",
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it("serializes default-output indexers per checkout and publishes after exit", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
