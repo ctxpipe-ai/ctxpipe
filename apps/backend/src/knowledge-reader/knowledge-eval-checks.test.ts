@@ -42,12 +42,14 @@ const hit = (path: string, text: string, title: string | null = null) =>
     endLine: 3,
     text,
     claims: [],
+    linked: [],
     score: 0.5,
   }) satisfies KnowledgeHit
 
 const pageOf = (hits: KnowledgeHit[]) => {
   const { page } = searchKnowledgePage({
     hits,
+    query: "the question",
     workspaces: [workspace],
     skipped: [],
     offset: 0,
@@ -420,14 +422,14 @@ describe("the regression checks", () => {
         ),
       )
     const large = checksOf([q], [answer("legacy", q.id, { hits: hits(long) })])
-    // The snippets of the tool are at most 600 characters, so eight long
-    // chunks give a page of about 6 KB.
-    expect(large.pageBytes).toBeGreaterThan(5_000)
+    // The snippets of the tool are at most 300 characters, so eight long
+    // chunks give a page of about 3.5 KB.
+    expect(large.pageBytes).toBeGreaterThan(3_000)
     const compact = checksOf(
       [q],
       [answer("legacy", q.id, { hits: hits("One short line.") })],
     )
-    expect(compact.pageBytes).toBeLessThan(3_000)
+    expect(compact.pageBytes).toBeLessThan(2_500)
     expect(compact.pageBytes).toBeGreaterThan(0)
   })
 

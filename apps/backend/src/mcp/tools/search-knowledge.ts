@@ -2,7 +2,10 @@ import { z } from "zod"
 
 import type { KnowledgeHit } from "../../knowledge-reader/knowledge-reader.js"
 import { servedKnowledgeHeads } from "../../knowledge-reader/knowledge-reader.js"
-import { planeKnowledgeReader } from "../../knowledge-reader/plane-reader.js"
+import {
+  planeKnowledgeReader,
+  queryWords,
+} from "../../knowledge-reader/plane-reader.js"
 import {
   knowledgeViewKey,
   readyKnowledgeHeads,
@@ -33,44 +36,91 @@ import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
 /** Workspaces one call searches when it names none (ADR-051 §4). */
 const MAX_DEFAULT_WORKSPACES = 8
 
+const linkedSchema = z.object({
+  ref: z.string(),
+  title: z.string().nullable(),
+  relation: z
+    .string()
+    .describe(
+      "How the hit relates to the item: closed by, closes, links to, linked from, or another relation.",
+    ),
+})
+
 const hitSchema = z.object({
-  workspace: z.string(),
+  workspace: z
+    .string()
+    .optional()
+    .describe("Set only when the search covers more than one Workspace."),
   ref: z.string(),
   title: z.string().nullable(),
   kind: z.string().nullable(),
   source: z.string(),
   ...documentTimesShape,
-  snippet: z.string(),
+  snippet: z
+    .string()
+    .describe("A preview of the best chunk, not the source: open the ref."),
   startLine: z.number().int(),
   endLine: z.number().int(),
   score: z.number(),
-  claims: z
-    .string()
+  linked: z
+    .array(linkedSchema)
     .optional()
-    .describe("The claims of the unit: predicate and target, at most five."),
-  served: servedSchema,
+    .describe(
+      "Items that the hit links to or that link to it, as refs to open. Never their text.",
+    ),
 })
 
+/** The hits of a page when the call gives no `limit`. */
+export const SEARCH_PAGE_LIMIT = 6
+
+/** Characters of a snippet (ADR-051 section 12). */
+const SNIPPET_CHARS = 300
+
+/** Linked items of one hit (ADR-051 section 12). */
+const HIT_LINKED_ITEMS = 3
+
 /**
- * The claims of a unit on one line: at most five `PREDICATE target` pairs,
- * then the number of the others. Undefined when the unit has no claim.
+ * At most 300 characters of `text` around the first query word in it, else
+ * from its start. A cut at either end is marked with `…`.
  */
-function claimSummary(
-  claims: readonly { predicate: string | null; to: string }[],
-): string | undefined {
-  if (claims.length === 0) return undefined
-  const shown = claims
-    .slice(0, 5)
-    .map(({ predicate, to }) => (predicate ? `${predicate} ${to}` : to))
-  const more = claims.length - shown.length
-  return truncateText(
-    [...shown, ...(more > 0 ? [`+${more} more`] : [])].join("; "),
-    300,
+function snippetOf(text: string, words: readonly string[]): string {
+  if (text.length <= SNIPPET_CHARS) return text
+  const lower = text.toLowerCase()
+  const first = Math.min(
+    ...words.map((word) => lower.indexOf(word)).filter((index) => index >= 0),
   )
+  // Some text before the match, from the start of a word.
+  let start = Number.isFinite(first) ? Math.max(0, first - 80) : 0
+  if (start > 0) start = text.slice(start).search(/\s/) + start + 1 || start
+  start = Math.min(start, text.length - (SNIPPET_CHARS - 1))
+  const lead = start > 0 ? "…" : ""
+  return lead + truncateText(text.slice(start), SNIPPET_CHARS - lead.length)
 }
 
-/** The hits of a page when the call gives no `limit`. */
-export const SEARCH_PAGE_LIMIT = 8
+/**
+ * The last line of a page: the refs to open, for each Workspace. Undefined
+ * for a page with no hit.
+ */
+function nextLine(
+  hits: readonly { workspace: string; ref: string }[],
+): string | undefined {
+  if (hits.length === 0) return undefined
+  const byWorkspace = new Map<string, string[]>()
+  for (const hit of hits)
+    byWorkspace.set(hit.workspace, [
+      ...(byWorkspace.get(hit.workspace) ?? []),
+      hit.ref,
+    ])
+  const calls = [...byWorkspace].map(([workspace, refs]) =>
+    byWorkspace.size > 1
+      ? `workspace ${workspace} refs ${JSON.stringify(refs)}`
+      : `refs ${JSON.stringify(refs)}`,
+  )
+  return truncateText(
+    `The snippets are previews. Open the hits that you rely on with read_file (${calls.join("; ")}), and their linked items the same way.`,
+    800,
+  )
+}
 
 /**
  * One page of the search hits from `offset`, as the tool gives it without
@@ -80,6 +130,7 @@ export const SEARCH_PAGE_LIMIT = 8
  */
 export function searchKnowledgePage(input: {
   hits: readonly KnowledgeHit[]
+  query: string
   workspaces: readonly {
     id: string
     slug: string
@@ -94,23 +145,45 @@ export function searchKnowledgePage(input: {
   offset: number
   limit: number
 }) {
-  const items = input.hits.map((hit) => {
-    const workspace = input.workspaces.find((w) => w.id === hit.workspaceId)
+  const words = queryWords(input.query)
+  const several = input.workspaces.length > 1
+  const slugOf = (id: string) => {
+    const workspace = input.workspaces.find((w) => w.id === id)
     if (!workspace) throw new Error("Search returned an unknown Workspace")
-    const claims = claimSummary(hit.claims)
+    return workspace.slug
+  }
+  // A linked item that is a hit of the page comes after the others: the
+  // agent sees that hit already.
+  const shown = new Set(
+    input.hits
+      .slice(input.offset, input.offset + input.limit)
+      .map((hit) => JSON.stringify([hit.workspaceId, hit.path])),
+  )
+  const items = input.hits.map((hit) => {
+    const linked = [...hit.linked]
+      .sort(
+        (a, b) =>
+          Number(shown.has(JSON.stringify([hit.workspaceId, a.path]))) -
+          Number(shown.has(JSON.stringify([hit.workspaceId, b.path]))),
+      )
+      .slice(0, HIT_LINKED_ITEMS)
+      .map((item) => ({
+        ref: item.path,
+        title: item.title && truncateText(item.title, 120),
+        relation: item.relation,
+      }))
     return {
-      workspace: workspace.slug,
+      ...(several ? { workspace: slugOf(hit.workspaceId) } : {}),
       ref: hit.path,
       title: hit.title,
       kind: hit.kind,
       source: hit.source,
       ...documentTimesOutput(hit),
-      snippet: truncateText(hit.text, 600),
+      snippet: snippetOf(hit.text, words),
       startLine: hit.startLine,
       endLine: hit.endLine,
       score: hit.score,
-      ...(claims ? { claims } : {}),
-      served: { ...workspace.served, sha: hit.projectionSha },
+      ...(linked.length ? { linked } : {}),
     }
   })
   const { skipped } = input
@@ -118,25 +191,45 @@ export function searchKnowledgePage(input: {
   const lead = input.noRelevantMatch
     ? { noRelevantMatch: input.noRelevantMatch }
     : {}
+  const served = input.workspaces.map((workspace) => ({
+    workspace: workspace.slug,
+    ...workspace.served,
+  }))
   const annotations = {
     ...(input.partialReason
       ? { partial: true, partialReason: input.partialReason }
       : {}),
     ...(input.notices?.length ? { notices: input.notices } : {}),
   }
+  const build = (page: typeof items) => {
+    const next = nextLine(
+      page.map((hit) => ({
+        workspace: hit.workspace ?? input.workspaces[0]?.slug ?? "",
+        ref: hit.ref,
+      })),
+    )
+    return {
+      ...lead,
+      served,
+      hits: page,
+      skipped,
+      ...annotations,
+      ...(next ? { next } : {}),
+    }
+  }
   const { page, nextOffset, truncated } = fitPage(items, {
     offset: input.offset,
     limit: input.limit,
     maxTokens: 4_000,
-    result: (fitted) => ({ ...lead, hits: fitted, skipped, ...annotations }),
+    result: build,
   })
+  const { next, ...fields } = build(page)
   return {
     page: {
-      ...lead,
-      hits: page,
-      skipped,
-      ...annotations,
+      ...fields,
       ...(truncated ? { truncated } : {}),
+      // The last line of the text that the agent reads.
+      ...(next ? { next } : {}),
     },
     nextOffset,
   }
@@ -255,7 +348,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .min(1)
       .max(20)
       .default(SEARCH_PAGE_LIMIT)
-      .describe("Hits in one page. Default 8, at most 20."),
+      .describe("Hits in one page. Default 6, at most 20."),
     cursor: z
       .string()
       .max(2_048)
@@ -269,16 +362,20 @@ export const searchKnowledgeTool = defineMcpReadTool({
       .describe(
         "Set on the first page when the search found no unit, or when no hit is likely to answer (a low p(answers)). The hits stay.",
       ),
+    served: z
+      .array(servedSchema.extend({ workspace: z.string() }))
+      .describe("The branch and SHA of each Workspace that the search read."),
     hits: z.array(hitSchema),
     skipped: z.array(skippedSchema),
-    cursor: z.string().optional(),
-    truncated: z.boolean().optional(),
     partial: z
       .boolean()
       .optional()
       .describe("True when the hits are in the search order only."),
     partialReason: z.string().optional(),
     notices: knowledgeNoticesSchema,
+    cursor: z.string().optional(),
+    truncated: z.boolean().optional(),
+    next: z.string().optional().describe("The refs to open next, as one line."),
   }),
   describeResult: ({ hits }) => scoredResult(hits),
   async run(input, { org }) {
@@ -385,6 +482,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     const notices = legacyKnowledgeNotices(workspaces)
     const { page, nextOffset } = searchKnowledgePage({
       hits,
+      query: input.query,
       workspaces,
       skipped,
       partialReason,
@@ -419,14 +517,16 @@ export const searchKnowledgeTool = defineMcpReadTool({
       offset,
       limit: input.limit,
     })
-    // The cursor comes before `truncated`, as in each page of the tool.
-    const { truncated, ...fields } = page
+    // The cursor comes before `truncated` and the last line, as in each
+    // page of the tool.
+    const { truncated, next, ...fields } = page
     return {
       ...fields,
       ...(nextOffset === null
         ? {}
         : { cursor: encodeCursor({ ...binding, offset: nextOffset }) }),
       ...(truncated ? { truncated } : {}),
+      ...(next ? { next } : {}),
     }
   },
 })

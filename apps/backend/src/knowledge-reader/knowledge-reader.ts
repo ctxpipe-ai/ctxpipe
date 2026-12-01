@@ -7,6 +7,7 @@ import {
   knowledgeRunFailed,
   readyKnowledgeHeads,
 } from "../models/knowledge-state.js"
+import type { LinkedItem } from "./linked-items.js"
 
 /*
  * The requests and results of the knowledge plane reads, and the heads that
@@ -56,6 +57,8 @@ export type KnowledgeHit = {
   text: string
   /** The claims of the unit. Front matter can hold facts that no chunk states. */
   claims: Array<{ predicate: string | null; to: string }>
+  /** The linked items of the unit, best first (ADR-051 section 12). */
+  linked: LinkedItem[]
   score: number
 }
 

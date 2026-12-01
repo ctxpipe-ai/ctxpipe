@@ -155,9 +155,13 @@ describe("a missing workspace argument (Postgres + MCP SDK Client)", () => {
     })
     expect(read.isError).toBeFalsy()
     expect(read.structuredContent).toMatchObject({
-      ref: "knowledge/runbooks/deploy.md",
-      served: { branch: "main", sha },
-      content: "# Deploy\n\nRun the pipeline.",
+      files: [
+        {
+          ref: "knowledge/runbooks/deploy.md",
+          served: { branch: "main", sha },
+          content: "# Deploy\n\nRun the pipeline.",
+        },
+      ],
     })
     const list = await call("list_files", { path: "knowledge" })
     expect(list.isError).toBeFalsy()

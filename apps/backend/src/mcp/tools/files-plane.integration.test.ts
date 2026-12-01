@@ -123,12 +123,25 @@ const structured = (result: CallToolResult) =>
   }
 const errorCode = (result: CallToolResult) =>
   (result._meta?.[TOOL_ERROR_META_KEY] as { code?: string } | undefined)?.code
-const readFile = (args: Record<string, unknown>) =>
-  callTool(readClient, "read_file", {
+/**
+ * A `read_file` call with one ref: the result, with `structuredContent` set
+ * to the one entry of `files`.
+ */
+const readFile = async (
+  args: Record<string, unknown>,
+): Promise<CallToolResult> => {
+  const result = await callTool(readClient, "read_file", {
     org: seed.orgSlug,
     workspace: "plane-files",
     ...args,
   })
+  const files = result.structuredContent?.files as
+    | Record<string, unknown>[]
+    | undefined
+  if (result.isError || !files) return result
+  expect(files).toHaveLength(1)
+  return { ...result, structuredContent: files[0] }
+}
 const listFiles = (args: Record<string, unknown> = {}) =>
   callTool(listClient, "list_files", {
     org: seed.orgSlug,

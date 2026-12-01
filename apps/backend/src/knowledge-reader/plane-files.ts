@@ -21,6 +21,7 @@ import {
   workspaceRootPath,
 } from "../domain/workspaces/root-path.js"
 import type { DocumentTimes } from "../domain/workspaces/source-time.js"
+import { documentId } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
@@ -28,6 +29,12 @@ import {
   listMarkdownFilesAtGitSha,
   readFileAtGitSha,
 } from "../services/git/clone-tree.js"
+import {
+  LINKED_IN_PREDICATES,
+  type LinkedItem,
+  linkedItemsByDocument,
+  orderLinkedItems,
+} from "./linked-items.js"
 import { knowledgeStore } from "./plane-reader.js"
 
 /*
@@ -110,6 +117,8 @@ export async function readPlaneUnit(input: {
   unit: HydrateUnit
   times: DocumentTimes<Date>
   sha: string
+  /** The linked items of the unit, in the order of a read. */
+  linked: LinkedItem[]
 } | null> {
   const { orgId, workspaceId, head } = input
   const scope = scopeOf(orgId, workspaceId, head)
@@ -132,6 +141,22 @@ export async function readPlaneUnit(input: {
     // default branch (ADR-071 decision 6).
     if (row.branch !== head.branch) sha = head.base.sha
   }
+  // The linked items come from the plane, while Git gives the text.
+  const ref = {
+    workspaceId,
+    docKey:
+      document?.document.docKey ?? servingIdForKnowledgePath(workspaceId, path),
+  }
+  const linked = knowledgeStore()
+    .readFrontier(scope, [ref], "both", { inPredicates: LINKED_IN_PREDICATES })
+    .then((relations) =>
+      orderLinkedItems(
+        linkedItemsByDocument(relations).get(documentId(ref)) ?? [],
+      ),
+    )
+  // A read that ends before (a missing file, a Git failure) must not leave
+  // an unhandled rejection.
+  linked.catch(() => {})
   const repository = await workspaceRepository(orgId, workspaceId)
   // The `CHANGED` and `FROM_SOURCE` claims of a unit come from the files
   // under `sources/`, so the parse gets them too, as the hydrate does.
@@ -178,6 +203,7 @@ export async function readPlaneUnit(input: {
       expiresAt: document?.document.expiresAt ?? null,
     },
     sha,
+    linked: await linked,
   }
 }
 

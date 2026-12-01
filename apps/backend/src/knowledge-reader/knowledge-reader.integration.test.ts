@@ -833,9 +833,11 @@ describe("the plane reader through the MCP tools", () => {
     const related = structured(
       await relatedCall({ query: "who owns it", maxDepth: 1 }),
     )
-    const hits = searched.hits as { score: number; served: { sha: string } }[]
+    const hits = searched.hits as { score: number }[]
     const results = related.results as { score: number }[]
-    expect(hits[0]?.served.sha).toBe(planeSha)
+    expect(searched.served).toEqual([
+      { workspace: "ready", branch: "main", sha: planeSha },
+    ])
     expect(results.length).toBeGreaterThan(0)
     const attributes = (name: string) =>
       spans.spanNamed(`mcp.tool ${name}`)?.attributes ?? {}
@@ -869,8 +871,7 @@ describe("the plane reader through the MCP tools", () => {
       score: number
       startLine: number
       endLine: number
-      served: { branch: string; sha: string }
-      claims?: string
+      linked?: { ref: string; relation: string }[]
     }[]
     expect(jevRequests.length).toBe(1)
     // The two documents that answer come first, with p(answers) as score.
@@ -880,15 +881,19 @@ describe("the plane reader through the MCP tools", () => {
         .map((hit) => hit.ref)
         .sort(),
     ).toEqual(["knowledge/decisions/adr-7.md", "knowledge/teams/payments.md"])
-    expect(hits[0]).toMatchObject({
-      score: 0.9,
-      startLine: 3,
-      endLine: 4,
-      served: { branch: "main", sha: planeSha },
-    })
+    expect(hits[0]).toMatchObject({ score: 0.9, startLine: 3, endLine: 4 })
+    expect(structured(result).served).toEqual([
+      { workspace: "ready", branch: "main", sha: planeSha },
+    ])
+    // A relation of the unit is a linked item, with its title and no text.
     expect(
-      hits.find((hit) => hit.ref === "knowledge/teams/payments.md")?.claims,
-    ).toBe("OWNS knowledge/services/checkout.md")
+      hits.find((hit) => hit.ref === "knowledge/teams/payments.md")?.linked,
+    ).toEqual([
+      expect.objectContaining({
+        ref: "knowledge/services/checkout.md",
+        relation: "owns",
+      }),
+    ])
   })
 
   it("a branch reads its overlay on the default branch, and each reader of the Workspace reads the session branch of any conversation", async () => {
@@ -909,8 +914,7 @@ describe("the plane reader through the MCP tools", () => {
     // The overlay adds to the default branch: its files stay.
     expect(refsOf(onBranch)).toContain("knowledge/decisions/adr-7.md")
     expect(
-      (structured(onBranch).hits as { served: { branch: string } }[])[0]?.served
-        .branch,
+      (structured(onBranch).served as { branch: string }[])[0]?.branch,
     ).toBe("feature")
     // The default branch does not see the overlay.
     expect(refsOf(await searchCall({ workspaces: ["ready"] }))).not.toContain(

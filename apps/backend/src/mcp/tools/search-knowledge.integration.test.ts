@@ -66,7 +66,13 @@ type PlaneUnit = {
   kind?: string
   updatedAt: string
   body: string
-  claims?: Array<{ to: string; predicate: string }>
+  claims?: Array<{
+    to: string
+    predicate: string
+    /** The close time of a closing link (CTX-1516). */
+    validFrom?: string
+    source?: string
+  }>
 }
 
 /** Write `units` to the knowledge plane as documents of one Workspace. */
@@ -107,9 +113,9 @@ async function seedPlaneUnits(id: string, units: PlaneUnit[]) {
             predicate: claim.predicate,
             dstDoc: key(claim.to),
             confidence: 1,
-            validFrom: null,
+            validFrom: claim.validFrom ? new Date(claim.validFrom) : null,
             validTo: null,
-            source: "",
+            source: claim.source ?? "",
             altText: "",
             observedAt,
           })),
@@ -226,23 +232,58 @@ describe("search_knowledge through the MCP client", () => {
     modelServer.close()
     vi.unstubAllEnvs()
   })
-  it("returns the best chunk with a Workspace slug, file ref, and served revision", async () => {
+  it("returns the best chunk with a file ref, the served revision once, and the refs to open last", async () => {
     const result = await call({ workspaces: ["handbook"] })
     expect(result.isError).not.toBe(true)
-    expect(result.structuredContent).toMatchObject({
+    expect(result.structuredContent).toEqual({
+      served: [{ workspace: "handbook", branch: "main", sha }],
       hits: [
         {
-          workspace: "handbook",
           ref: "runbooks/gateway.md",
           title: "Gateway handbook",
+          kind: "Runbook",
+          source: "authored",
+          createdAt: null,
+          updatedAt: "2026-01-10T00:00:00.000Z",
           snippet: expect.stringContaining("Restart the gateway"),
-          served: { branch: "main", sha },
+          startLine: 1,
+          endLine: 3,
+          score: expect.any(Number),
         },
       ],
+      skipped: [],
+      partial: true,
+      partialReason: "judge_unavailable",
+      next: 'The snippets are previews. Open the hits that you rely on with read_file (refs ["runbooks/gateway.md"]), and their linked items the same way.',
     })
+    // The last line of the text that the agent reads names the refs.
+    const [text] = result.content as Array<{ text: string }>
+    expect(text?.text.trimEnd().split("\n").at(-1)).toContain("read_file (refs")
+    // A search over two Workspaces names the Workspace of each hit and of
+    // each ref to open.
+    const both = await call()
+    expect(both.structuredContent).toMatchObject({
+      served: [
+        { workspace: "decisions", branch: "main", sha },
+        { workspace: "handbook", branch: "main", sha },
+      ],
+      hits: expect.arrayContaining([
+        expect.objectContaining({
+          workspace: "handbook",
+          ref: "runbooks/gateway.md",
+        }),
+        expect.objectContaining({
+          workspace: "decisions",
+          ref: "linear/task.md",
+        }),
+      ]),
+    })
+    expect(both.structuredContent?.next).toMatch(
+      /workspace (handbook|decisions) refs \["[^"]+"\]; workspace (handbook|decisions) refs/,
+    )
   })
 
-  it("defaults to 8 hits, allows at most 20, and sums up the claims of each hit", async () => {
+  it("defaults to 6 hits and allows at most 20", async () => {
     await seedPlaneUnits(
       workspaceId,
       Array.from({ length: 10 }, (_, index) => ({
@@ -250,38 +291,136 @@ describe("search_knowledge through the MCP client", () => {
         title: `Handbook ${index}`,
         updatedAt: "2026-01-01T00:00:00Z",
         body: `# Handbook ${index}\n\nThe handbook page ${index}.`,
-        claims: Array.from({ length: index === 0 ? 7 : 0 }, (_, claim) => ({
-          to: `knowledge/teams/team-${claim}.md`,
-          predicate: "OWNED_BY",
-        })),
       })),
     )
-    // The plane gives a claim when its target is a document of the view.
-    await seedPlaneUnits(
-      workspaceId,
-      Array.from({ length: 7 }, (_, index) => ({
-        path: `knowledge/teams/team-${index}.md`,
-        title: `Team ${index}`,
-        updatedAt: "2026-01-01T00:00:00Z",
-        body: `# Team ${index}`,
-      })),
-    )
-    const result = await call({ pathPrefix: "limit/" })
-    const hits = result.structuredContent?.hits as Array<{
-      ref: string
-      claims?: string
-    }>
-    expect(hits).toHaveLength(8)
-    for (const hit of hits)
-      if (hit.ref !== "limit/0.md") expect(hit.claims).toBeUndefined()
-    const [claimed] = (await call({ pathPrefix: "limit/0" })).structuredContent
-      ?.hits as Array<{ claims?: string }>
-    // Five of the seven claims, in the order of the plane, then the count
-    // of the others.
-    expect(claimed?.claims).toMatch(
-      /^(OWNED_BY knowledge\/teams\/team-[0-6]\.md; ){5}\+2 more$/,
-    )
+    expect(
+      (await call({ pathPrefix: "limit/" })).structuredContent?.hits,
+    ).toHaveLength(6)
+    expect(
+      (await call({ pathPrefix: "limit/", limit: 20 })).structuredContent?.hits,
+    ).toHaveLength(10)
     expect((await call({ limit: 21 })).isError).toBe(true)
+  })
+
+  it("lists up to 3 linked items of each hit: the closing pull request, then the links by the query (CTX-1907)", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "github/issues/acme/api/7.md",
+        title: "Gateway crash on deploy",
+        kind: "Issue",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Gateway crash on deploy\n\nThe gateway crashes.",
+        claims: [
+          {
+            to: "github/pulls/acme/api/9.md",
+            predicate: "LINKS_TO",
+            validFrom: "2026-01-02T00:00:00Z",
+            source: "git",
+          },
+          { to: "docs/unrelated.md", predicate: "LINKS_TO" },
+          { to: "docs/gateway-crash.md", predicate: "LINKS_TO" },
+          { to: "people/alice.md", predicate: "MENTIONS" },
+          { to: "labels/bug.md", predicate: "HAS_LABEL" },
+        ],
+      },
+      {
+        path: "github/pulls/acme/api/9.md",
+        title: "Fix the restart order",
+        kind: "PullRequest",
+        updatedAt: "2026-01-02T00:00:00Z",
+        body: "# Fix the restart order",
+      },
+      {
+        path: "docs/unrelated.md",
+        title: "Office plants",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Office plants",
+      },
+      {
+        path: "docs/gateway-crash.md",
+        title: "Gateway crash design",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Gateway crash design",
+      },
+      {
+        path: "chat/crash-thread.md",
+        title: "A crash in chat",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# A crash in chat\n\nSee the issue.",
+        claims: [{ to: "github/issues/acme/api/7.md", predicate: "LINKS_TO" }],
+      },
+      {
+        path: "people/alice.md",
+        title: "Alice",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Alice",
+      },
+      {
+        path: "labels/bug.md",
+        title: "bug",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# bug",
+      },
+    ])
+    const result = await call({
+      query: "gateway crash",
+      workspaces: ["handbook"],
+      pathPrefix: "github/issues/",
+    })
+    expect(result.isError).not.toBe(true)
+    // The closing pull request first; then the links in both directions by
+    // the share of the query words in their title. No mention, no label,
+    // and never the text of an item.
+    expect(result.structuredContent?.hits).toMatchObject([
+      {
+        ref: "github/issues/acme/api/7.md",
+        linked: [
+          {
+            ref: "github/pulls/acme/api/9.md",
+            title: "Fix the restart order",
+            relation: "closed by",
+          },
+          {
+            ref: "docs/gateway-crash.md",
+            title: "Gateway crash design",
+            relation: "links to",
+          },
+          {
+            ref: "chat/crash-thread.md",
+            title: "A crash in chat",
+            relation: "linked from",
+          },
+        ],
+      },
+    ])
+    // The pull request lists the issue that it closes.
+    const pull = await call({
+      query: "restart order",
+      workspaces: ["handbook"],
+      pathPrefix: "github/pulls/",
+    })
+    expect(pull.structuredContent?.hits).toMatchObject([
+      {
+        ref: "github/pulls/acme/api/9.md",
+        linked: [{ ref: "github/issues/acme/api/7.md", relation: "closes" }],
+      },
+    ])
+  })
+
+  it("cuts the snippet to 300 characters around the first query word", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "long/page.md",
+        title: "Long page",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: `# Long page\n\n${"Filler text about other topics. ".repeat(30)}The zeppelin limit is 40 knots. ${"More filler. ".repeat(30)}`,
+      },
+    ])
+    const [hit] = (await call({ query: "zeppelin", pathPrefix: "long/" }))
+      .structuredContent?.hits as Array<{ snippet: string }>
+    expect(hit?.snippet.length).toBeLessThanOrEqual(300)
+    expect(hit?.snippet).toContain("The zeppelin limit is 40 knots.")
+    expect(hit?.snippet.startsWith("…")).toBe(true)
   })
   it("applies each filter and limits the call to selected Workspaces", async () => {
     expect((await call()).structuredContent?.hits).toHaveLength(2)
@@ -440,7 +579,7 @@ describe("search_knowledge through the MCP client", () => {
       }>
       expect(hits.length).toBeGreaterThan(0)
       for (const hit of hits)
-        expect(hit.snippet.length).toBeLessThanOrEqual(600)
+        expect(hit.snippet.length).toBeLessThanOrEqual(300)
       found.push(...hits.map((hit) => hit.ref))
       cursor = result.structuredContent?.cursor
       if (!cursor) break

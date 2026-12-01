@@ -45,8 +45,8 @@ export function truncateText(text: string, maxChars: number): string {
 }
 
 /** Room for the `cursor` and `truncated` fields that a tool adds after the fit. */
-const RESERVED_TOKENS = 100
-const RESERVED_CHARS = 600
+export const RESERVED_TOKENS = 100
+export const RESERVED_CHARS = 600
 
 /** A string shorter than this does not shrink any more. */
 const SHRINK_FLOOR = 16
@@ -96,6 +96,8 @@ export function fitPage<T>(
     offset?: number
     limit: number
     maxTokens: number
+    /** A smaller cap than {@link HARD_CAP_CHARS}, for a part of a result. */
+    maxChars?: number
     result: (page: T[]) => Record<string, unknown>
     shrink?: (item: T) => T | null
   },
@@ -111,11 +113,12 @@ export function fitPage<T>(
 } {
   const start = options.offset ?? 0
   const shrink = options.shrink ?? shrinkItem
+  const maxChars = Math.min(options.maxChars ?? HARD_CAP_CHARS, HARD_CAP_CHARS)
   const fits = (page: T[]): boolean => {
     const size = measureResult(options.result(page))
     return (
       size.tokens <= options.maxTokens - RESERVED_TOKENS &&
-      size.chars <= HARD_CAP_CHARS - RESERVED_CHARS
+      size.chars <= maxChars - RESERVED_CHARS
     )
   }
 
@@ -131,7 +134,7 @@ export function fitPage<T>(
     const item = items[index] as T
     candidates.push(item)
     floor += JSON.stringify(item).length
-    if (floor > HARD_CAP_CHARS) break
+    if (floor > maxChars) break
   }
   if (candidates.length === 0) {
     return {

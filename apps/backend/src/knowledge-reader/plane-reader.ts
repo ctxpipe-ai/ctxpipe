@@ -56,6 +56,11 @@ import type {
   SearchResult,
 } from "./knowledge-reader.js"
 import {
+  LINKED_IN_PREDICATES,
+  linkedItemsByDocument,
+  orderLinkedItems,
+} from "./linked-items.js"
+import {
   beforeDeadline,
   callTimeLimitMs,
   evidenceText,
@@ -279,13 +284,16 @@ async function search(
       else throw error
       return null
     }),
-    // The claims of the hits: their out-relations only (CTX-1688). With no
-    // time left, the hits have none.
+    // The claims of the hits are their out-relations. The linked items
+    // also take the in-relations of `LINKED_IN_PREDICATES`, not each
+    // in-relation of a hub (CTX-1688, CTX-1907). With no time left, the
+    // hits have neither.
     beforeDeadline(deadline, () =>
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
-        "out",
+        "both",
+        { inPredicates: LINKED_IN_PREDICATES },
       ),
     ).catch((error: unknown) => {
       if (!isBudgetSpent(error, deadline)) throw error
@@ -293,6 +301,7 @@ async function search(
     }),
   ])
   const claimsOf = claimsByDocument(relations)
+  const linkedOf = linkedItemsByDocument(relations)
   const hits = found.flatMap(
     (hit, index): (KnowledgeHit & { order: number })[] => {
       const chunk = hit.chunks[0]
@@ -315,6 +324,7 @@ async function search(
           endLine: chunk.endLine,
           text: chunk.text,
           claims: claimsOf.get(documentId(refOf(hit))) ?? [],
+          linked: linkedOf.get(documentId(refOf(hit))) ?? [],
           score: judged ? (judged[index]?.pAnswers ?? 0) : chunk.score,
         },
       ]
@@ -322,10 +332,47 @@ async function search(
   )
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
+  // A linked item that the search scored goes by its score; the others go
+  // after it, by the share of the query words in their title.
+  const pathKey = (workspaceId: string, path: string) =>
+    JSON.stringify([workspaceId, path])
+  const scoreOf = new Map(
+    hits.map((hit) => [pathKey(hit.workspaceId, hit.path), hit.score]),
+  )
+  const words = queryWords(query)
+  const titleShare = (title: string | null) => {
+    const text = title?.toLowerCase() ?? ""
+    return words.length
+      ? words.filter((word) => text.includes(word)).length / words.length
+      : 0
+  }
   return {
-    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => hit),
+    hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => ({
+      ...hit,
+      linked: orderLinkedItems(
+        hit.linked,
+        (item) =>
+          scoreOf.get(pathKey(hit.workspaceId, item.path)) ??
+          titleShare(item.title) - 1,
+      ),
+    })),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }
+}
+
+/**
+ * The words of a query in lower case, each one time: letters and digits of
+ * at least three characters. They place a snippet and rank linked items.
+ */
+export function queryWords(query: string): string[] {
+  return [
+    ...new Set(
+      query
+        .toLowerCase()
+        .split(/[^\p{L}\p{N}]+/u)
+        .filter((word) => word.length > 2),
+    ),
+  ]
 }
 
 type SearchHits = Awaited<ReturnType<KnowledgeStore["search"]>>
