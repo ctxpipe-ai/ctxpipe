@@ -348,6 +348,16 @@ describe("the knowledge plane check at synth", () => {
       /providerAllowlist.*openrouter\.ai/s,
     ],
     [
+      "an allowlist entry that is not a provider slug",
+      { modelProvider: { ...openRouter, providerAllowlist: ["typesafe", ""] } },
+      /providerAllowlist must hold OpenRouter provider slugs.*""/s,
+    ],
+    [
+      "an allowlist entry with capitals",
+      { modelProvider: { ...openRouter, providerAllowlist: ["Azure"] } },
+      /providerAllowlist must hold OpenRouter provider slugs.*"Azure"/s,
+    ],
+    [
       "a base URL that is not a URL",
       { modelProvider: { ...openRouter, baseUrl: "openrouter" } },
       /knowledge plane.*modelProvider\.baseUrl/s,

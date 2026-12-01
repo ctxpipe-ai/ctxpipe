@@ -1,6 +1,9 @@
 import { z } from "zod"
 
-import { OPENROUTER_DEFAULT_URL } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
+import {
+  OPENROUTER_DEFAULT_URL,
+  OPENROUTER_PROVIDER_SLUG,
+} from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
 
 /** The OpenRouter base URL, the default of `MODEL_PROVIDER_URL`. */
 export const DEFAULT_OPENROUTER_BASE = OPENROUTER_DEFAULT_URL
@@ -37,7 +40,7 @@ export function providerAllowlist(
 ): string[] | undefined {
   if (!value?.trim()) return undefined
   const slugs = value.split(",").map((slug) => slug.trim())
-  if (!slugs.every((slug) => /^[a-z0-9][a-z0-9-]*$/.test(slug)))
+  if (!slugs.every((slug) => OPENROUTER_PROVIDER_SLUG.test(slug)))
     throw new Error(
       `MODEL_PROVIDER_ALLOWLIST must be OpenRouter provider slugs separated by commas, for example "openai,anthropic". Got "${value}".`,
     )

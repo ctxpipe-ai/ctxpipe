@@ -24,6 +24,22 @@ export const OPENROUTER_DEFAULT_URL = "https://openrouter.ai/api/v1"
 export const JEV_PROVIDER = "typesafe"
 
 /**
+ * An OpenRouter provider slug of `MODEL_PROVIDER_ALLOWLIST`: a base provider
+ * slug of the OpenRouter provider list (`GET /api/v1/providers`), for
+ * example `google-vertex`.
+ */
+export const OPENROUTER_PROVIDER_SLUG = /^[a-z0-9][a-z0-9-]*$/
+
+/** True for a URL on the host of the OpenRouter API. */
+export function isOpenRouterUrl(url: string): boolean {
+  try {
+    return new URL(url).hostname === "openrouter.ai"
+  } catch {
+    return false
+  }
+}
+
+/**
  * The geography of the Bedrock inference profiles of an AWS Region (the
  * prefix of a profile id, as in `us.openai.gpt-6.1-terra`), or undefined
  * for a Region outside these geographies. A geographic profile can process
@@ -115,17 +131,16 @@ export function knowledgePlaneSettingsProblem(
     )
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
-    let host: string
+    const url = env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL
     try {
-      host = new URL(env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL)
-        .hostname
+      new URL(url)
     } catch {
       return "bad-url"
     }
     if (!env.MODEL_PROVIDER_API_KEY?.trim()) return "no-api-key"
     // The kind `openrouter` takes any URL, for a gateway in front of
     // OpenRouter.
-    openRouter = kind === "openrouter" || host === "openrouter.ai"
+    openRouter = kind === "openrouter" || isOpenRouterUrl(url)
   } else return "unsupported-provider"
   const decisionProvider = env.DECISION_MODEL_PROVIDER?.trim() || "openrouter"
   if (
