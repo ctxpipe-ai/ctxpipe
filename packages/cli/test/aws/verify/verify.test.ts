@@ -594,8 +594,10 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
   })
 
   it("gives the records of the output DnsRecords when the origin does not answer", async () => {
-    // A stack with external DNS has the output DnsRecords (ADR-076 decision
-    // 7.2). The recorded stack has a Route 53 zone, so the test adds it.
+    // Hand-written: the recorded stack has a Route 53 zone, and no recorded
+    // stack has external DNS. The test adds the output DnsRecords (ADR-076
+    // decision 7.2) in the shape that the construct gives
+    // (packages/aws-cdk/src/existing-setup.test.ts).
     const records = [
       {
         name: "ctxpipe.example.com",

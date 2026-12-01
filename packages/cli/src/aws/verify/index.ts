@@ -83,7 +83,7 @@ export async function runVerify(
     progress(`Running the target checks against ${origin}`)
     // External DNS (ADR-076 decision 7.2): the output DnsRecords holds the
     // records that the stack cannot write itself. When the origin does not
-    // answer, the DNS admin may not have added them yet.
+    // answer, possibly the DNS admin did not add them yet.
     const records = recordLines(
       parseDnsRecords(stackOutput(stack, "DnsRecords")),
     )
