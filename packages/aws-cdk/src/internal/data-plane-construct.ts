@@ -76,9 +76,10 @@ export class DataPlaneConstruct extends Construct {
       "CodesearchAccessPoint",
       {
         path: "/codesearch",
+        // codesearch runs as root: a new root folder belongs to root.
         createAcl: {
-          ownerUid: "1000",
-          ownerGid: "1000",
+          ownerUid: "0",
+          ownerGid: "0",
           permissions: "755",
         },
         // No fixed POSIX user: the access point keeps the uids of the
