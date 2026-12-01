@@ -5,20 +5,20 @@
 
 import questionsFile from "../../../packages/cli/src/aws/questions.json" with { type: "json" }
 
-interface Node {
+interface MdastNode {
   type: string
   name?: string | null
   value?: string
   align?: null[]
-  children?: Node[]
+  children?: MdastNode[]
 }
 
-const text = (value: string): Node => ({ type: "text", value })
-const code = (value: string): Node => ({ type: "inlineCode", value })
-const cell = (...children: Node[]): Node => ({ type: "tableCell", children })
-const row = (...cells: Node[]): Node => ({ type: "tableRow", children: cells })
+const text = (value: string): MdastNode => ({ type: "text", value })
+const code = (value: string): MdastNode => ({ type: "inlineCode", value })
+const cell = (...children: MdastNode[]): MdastNode => ({ type: "tableCell", children })
+const row = (...cells: MdastNode[]): MdastNode => ({ type: "tableRow", children: cells })
 
-function questionsTable(): Node {
+function questionsTable(): MdastNode {
   const header = row(
     cell(text("Question")),
     cell(text("Flag")),
@@ -42,7 +42,7 @@ function questionsTable(): Node {
 
 /** Replaces each `<AwsAllowedQuestions />` with the table of questions.json. */
 export function remarkAwsQuestions() {
-  const replace = (node: Node) => {
+  const replace = (node: MdastNode) => {
     if (!node.children) return
     node.children = node.children.map((child) =>
       child.type === "mdxJsxFlowElement" && child.name === "AwsAllowedQuestions"
@@ -51,7 +51,7 @@ export function remarkAwsQuestions() {
     )
     node.children.forEach(replace)
   }
-  return (tree: Node) => {
+  return (tree: MdastNode) => {
     replace(tree)
   }
 }

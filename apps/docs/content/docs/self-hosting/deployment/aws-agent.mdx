@@ -7,7 +7,7 @@ You are an agent, and the user wants ctxpipe in their own AWS account. Follow th
 
 Rules:
 
-- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
+- Run only the `ctxpipe` commands of this page, with `npx ctxpipe@latest aws …`, and the `fix.command` of a check when the next section allows it. Do not use the AWS CLI `aws` for the deploy, and do not write your own pre-flight script.
 - Ask only the questions in the table below.
 - Never ask the user to paste a secret (an AWS key, an OpenRouter key) into the chat. The user enters a key in a terminal of their own or in the AWS console, never in a command that you run. This rule is stronger than each `fix.say`.
 - Get the user's approval of the monthly cost before `aws deploy`.
@@ -23,7 +23,7 @@ Each other setting has a default. Do not ask about these settings:
 
 - The stack name: `Ctxpipe`.
 - The chat models: `openai.gpt-oss-120b-1:0` on Bedrock. A new AWS account can call it.
-- The embedding model: `cohere.embed-v4:0` on Bedrock, through the inference profile of the geography.
+- The embedding model: Cohere Embed v4 on Bedrock, through the inference profile of the geography in a US or EU region (`us.cohere.embed-v4:0`, `eu.cohere.embed-v4:0`), else `cohere.embed-v4:0`. Outside the US and EU, the knowledge plane uses Titan Text Embeddings V2.
 - The image model: Amazon Nova 2 Lite on Bedrock in a US or EU region (`us.amazon.nova-2-lite-v1:0`), else GPT-6.1 Terra.
 - The decision model: Jev on OpenRouter.
 - The chat sandbox host: on.
@@ -49,7 +49,7 @@ Give `--json` to each command. The command prints progress on stderr, and one JS
 
 For each check:
 
-- `fix.command`: a command that you can run.
+- `fix.command`: the command of the fix. You run it only for a `fail` or `warn` check, and only when it does not sign in, ask for a key, or delete a resource. Else the user runs it in a terminal of their own.
 - `fix.say`: the words to tell the user. Give them as they are.
 - `fix.url`: the page where the user does the step.
 - `fix.byDeploy: true`: `aws deploy` does this fix after the approval. Do nothing now.
@@ -108,7 +108,7 @@ With external DNS, the exit code is `2` two times: `dns.certificate` before `cdk
 npx ctxpipe@latest aws verify --dir ctxpipe-aws --json
 ```
 
-It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP, OpenAPI) and the SES identity of the admin address. When it passes, give the user its next steps: open the origin, sign up with the admin address, and connect the GitHub App in the product's setup wizard.
+It checks the stack, the services, the DNS records of an external DNS domain (`dns.resolve`), the public endpoints (status, UI, OAuth, MCP, OpenAPI; `target`) and the SES identity of the admin address (`ses.admin`). Each of these three checks can be `needs_person`: see the table below. When no check is `fail`, the result holds `nextSteps`: give them to the user (open the origin, sign up with the admin address, and connect the GitHub App in the product's setup wizard).
 
 ## Steps that need a person
 
@@ -117,11 +117,14 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | AWS sign-in | `aws.credentials` | "Sign in to AWS in a terminal of your own (`aws sso login --profile …`, or `aws configure` for an access key), then tell me when you are done. Do not type a key in a command that I run." The session must last the deploy. | Minutes |
 | Domain in Route 53 | `dns.zone`, `dns.delegation` | "Set the NS records at your registrar to the zone's NS set." | Minutes to 48 hours |
 | External DNS records | `dns.certificate`, `dns.records` | `fix.say`: the DNS admin adds the records that it names | Minutes |
-| Decision-model key | `decision.key` | "Make an API key at openrouter.ai. Put it in Secrets Manager at `ctxpipe/<stack name>/decision-model-api-key` (AWS console), or export `OPENROUTER_API_KEY` in your terminal before you start me. Do not paste the key here, and do not type it in a command that I run." | Minutes |
+| Decision-model key | `decision.key` | The decision-key question of the table above. Never read or print your environment to find the key | Minutes |
 | SES verification link | `ses.sandbox` | "Click the link in the mail from AWS to the admin address. For teammates, ask for SES production access on the SES account page." Not needed when the admin address is in the email domain of the stack. | Link: minutes. Production access: about 24 hours |
 | Bedrock model access | `bedrock.models` | Normally none: the defaults are models that a new account can call. For an "explicit deny", the admin of the AWS Organization must allow the model. | Minutes to days |
 | Service quotas | `quotas.compute`, `bedrock.quotas` | "Ask AWS for a higher quota in Service Quotas" (the check gives the quota code and the value). | Hours to days |
-| First sign-up | `verify` | "Open the origin, and sign up with the admin address." | Minutes |
+| DNS records not resolved yet | `dns.resolve` | `fix.say`: the DNS admin adds the records that it names | Minutes, up to the TTL |
+| Login of a proxy (for example Cloudflare Access) | `target` | `fix.say`: the user signs in at the origin | Minutes |
+| Admin verification link | `ses.admin` | `fix.say`: the user clicks the link in the mail from AWS | Minutes |
+| First sign-up | — (`nextSteps` of `verify`) | "Open the origin, and sign up with the admin address." | Minutes |
 
 ## Known failures
 
@@ -132,7 +135,7 @@ It checks the stack, the services, the public endpoints (status, UI, OAuth, MCP,
 | `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
 | `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe | Give the user `fix.say`. Then run `init` again with the answer, or with no `--vpc-id` for a new VPC |
-| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Run the `fix.command`, or give the user `fix.say` |
+| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say` and the `fix.command`. The user checks that it is the failed ctxpipe stack, and deletes it in a terminal of their own |
 | `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
 | `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` in the app folder |
 | `aurora.version` | The region no longer offers the pinned Aurora version | Install a newer `@ctxpipe/aws-cdk` in the app folder (`npm install @ctxpipe/aws-cdk@<version>`) |
