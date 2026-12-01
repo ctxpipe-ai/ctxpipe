@@ -9,6 +9,8 @@ the activity after T.
 
   python3 mine_gitlab.py pull --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py closure --scope gitlab-scope.json --out DIR
+  python3 mine_gitlab.py visibility --scope gitlab-scope.json --out DIR
+  python3 mine_gitlab.py authors --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py labels --scope gitlab-scope.json --out DIR
   python3 mine_gitlab.py freeze --scope gitlab-scope.json --out DIR
 
@@ -17,6 +19,12 @@ Each request is cached under DIR/raw/http, so a second run makes no request.
 `closure` pulls each item of a scoped project or of the epic group that a
 pulled item references and the pull did not get (one hop: the label filter
 and the window leave such items out).
+`visibility` asks gitlab.com, with no token and a cache of its own, which
+namespace of the pulled items the public sees: DIR/visibility.json. The freeze
+keeps only the items of a public namespace, so a token never adds text that
+the public cannot read.
+`authors` gives the GitLab login of each handbook commit that the translation
+names (DIR/notes/handbook-commits.json): DIR/handbook-authors.json.
 `labels` writes DIR/labels.json (the label ids of the system notes to titles).
 `freeze` writes the view at T of each item created at or before T to
 DIR/raw/frozen/ in the same shape, and DIR/raw/frozen/report.json with the
@@ -29,6 +37,7 @@ import collections
 import html
 import json
 import re
+import shutil
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -61,13 +70,10 @@ WORK_ITEM = f"""id iid title state createdAt updatedAt closedAt webUrl confident
     ... on WorkItemWidgetNotes {{ discussions(first: 30) {{ {DISCUSSIONS} }} }}
   }}"""
 
-# The query text is part of the cache key of each page: a change of it pulls
-# each page again. Thus `approvedBy` stays, though the freeze reads the
-# approvals from the system notes.
 MERGE_REQUEST = f"""id iid title description state draft createdAt updatedAt mergedAt closedAt webUrl
   sourceBranch targetBranch mergeCommitSha
   author {{ username }} mergeUser {{ username }}
-  reviewers {{ nodes {{ username }} }} approvedBy {{ nodes {{ username }} }} assignees {{ nodes {{ username }} }}
+  reviewers {{ nodes {{ username }} }} assignees {{ nodes {{ username }} }}
   labels {{ nodes {{ title }} }} milestone {{ title }}
   diffStats {{ path additions deletions }}
   discussions(first: 30) {{ {DISCUSSIONS} }}"""
@@ -244,8 +250,8 @@ def missing_references(out, scope):
         texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
     scoped = {p["path"] for p in scope["projects"]}
     wanted = collections.defaultdict(set)
-    for text, home, in_group in texts:
-        for _, key, *_ in refs(text, home, in_group):
+    for text, home, is_group in texts:
+        for _, key, *_ in refs(text, home, is_group):
             kind, path, number = key
             if key in have:
                 continue
@@ -307,6 +313,37 @@ def pull_labels(puller, scope):
     return labels
 
 
+HANDBOOK_PROJECT = "gitlab-com/content-sites/handbook"
+
+
+def pull_visibility(out, budget):
+    """The visibility of each namespace of the pulled items, as an anonymous reader sees it."""
+    client = Client(Path(out) / "raw" / "http-anonymous", budget, anonymous=True)
+    homes = sorted({path.parent.name.replace("__", "/") for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
+    visibility = {}
+    for start in range(0, len(homes), 20):
+        batch = homes[start : start + 20]
+        fields = " ".join(f'p{i}: project(fullPath: {json.dumps(h)}) {{ visibility }} g{i}: group(fullPath: {json.dumps(h)}) {{ visibility }}' for i, h in enumerate(batch))
+        data = client.graphql(f"{{ {fields} }}")["data"]
+        for i, home in enumerate(batch):
+            node = data.get(f"p{i}") or data.get(f"g{i}") or {}
+            visibility[home] = node.get("visibility")
+    return visibility
+
+
+def pull_authors(puller, out):
+    """The GitLab login of each handbook commit that the translation names, or None."""
+    shas = json.loads((Path(out) / "notes" / "handbook-commits.json").read_text())
+    authors = {}
+    for start in range(0, len(shas), 20):
+        batch = shas[start : start + 20]
+        fields = " ".join(f'c{i}: commit(ref: "{sha}") {{ sha author {{ username }} }}' for i, sha in enumerate(batch))
+        repository = puller.query(f'{{ project(fullPath: "{HANDBOOK_PROJECT}") {{ repository {{ {fields} }} }} }}')["project"]["repository"]
+        for i, sha in enumerate(batch):
+            authors[sha] = ((repository.get(f"c{i}") or {}).get("author") or {}).get("username")
+    return authors
+
+
 def ref_kind(folder):
     """The reference kind (`gitlab_refs`) of the items of a folder of raw/items."""
     return {"merge_requests": "mr", "epics": "epic"}.get(folder, "issue")
@@ -347,12 +384,22 @@ def code_text(fragment):
 
 
 def title_at(item, after):
-    """The title at T: the `from` text of the first title change after T."""
+    """The title at T: the `from` text of the first title change after T.
+
+    GraphQL gives the note as HTML (`changed title from <code>OLD</code> to
+    <code>NEW</code>`, the changed part in a span). The Markdown form of the
+    same note is `changed title from **O{-L-}D** to **N{+E+}W**`: the old
+    title keeps the `{- -}` part and leaves out the `{+ +}` part."""
     for note in after:
-        if note["systemNoteMetadata"]["action"] == "title":
-            codes = re.findall(r"<code[^>]*>(.*?)</code>", note["body"], re.S)
-            if codes:
-                return code_text(codes[0])
+        if note["systemNoteMetadata"]["action"] != "title":
+            continue
+        codes = re.findall(r"<code[^>]*>(.*?)</code>", note["body"], re.S)
+        if codes:
+            return code_text(codes[0])
+        markdown = re.search(r"changed title from \*\*(.*?)\*\* to \*\*", note["body"], re.S)
+        if markdown:
+            old = re.sub(r"\{\+.*?\+\}", "", markdown.group(1), flags=re.S)
+            return re.sub(r"\{-(.*?)-\}", r"\1", old, flags=re.S)
     return item["title"]
 
 
@@ -555,10 +602,17 @@ def freeze(out, T, names):
     out = Path(out)
     counts = collections.Counter()
     items = out / "raw" / "items"
+    # A clean folder: an item that a rule now leaves out must not stay from an earlier run.
+    shutil.rmtree(out / "raw" / "frozen", ignore_errors=True)
+    visibility = json.loads((out / "visibility.json").read_text())
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
+        home = path.parent.name.replace("__", "/")
+        if visibility.get(home) != "public":
+            counts["items of a namespace that is not public (left out)"] += 1
+            continue
         item = json.loads(path.read_text())
-        frozen = freeze_item(item, kind, path.parent.name.replace("__", "/"), T, names, counts)
+        frozen = freeze_item(item, kind, home, T, names, counts)
         counts[f"{kind}: pulled"] += 1
         if frozen is None:
             counts[f"{kind}: created after T"] += 1
@@ -574,7 +628,7 @@ def freeze(out, T, names):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument("command", choices=["pull", "closure", "labels", "freeze"])
+    parser.add_argument("command", choices=["pull", "closure", "visibility", "authors", "labels", "freeze"])
     parser.add_argument("--scope", required=True)
     parser.add_argument("--out", required=True)
     parser.add_argument("--workers", type=int, default=12)
@@ -586,7 +640,19 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
+    if args.command == "visibility":
+        try:
+            (out / "visibility.json").write_text(json.dumps(pull_visibility(out, args.budget), indent=1))
+        except BudgetExhausted:
+            return 75
+        return 0
     puller = Puller(args.out, args.budget)
+    if args.command == "authors":
+        try:
+            (out / "handbook-authors.json").write_text(json.dumps(pull_authors(puller, out), indent=1))
+        except BudgetExhausted:
+            return 75
+        return 0
     if args.command == "labels":
         try:
             (out / "labels.json").write_text(json.dumps(pull_labels(puller, scope), indent=1))

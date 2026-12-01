@@ -33,7 +33,7 @@ class BudgetExhausted(Exception):
 
 
 class Client:
-    def __init__(self, cache, budget=None):
+    def __init__(self, cache, budget=None, anonymous=False):
         self.cache = Path(cache)
         self.cache.mkdir(parents=True, exist_ok=True)
         self.last = 0.0
@@ -43,7 +43,8 @@ class Client:
         self.budget = budget
         self.lock = threading.Lock()
         self.headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
-        if os.environ.get("GITLAB_TOKEN"):
+        # `anonymous`: a check of what the public sees never sends the token.
+        if os.environ.get("GITLAB_TOKEN") and not anonymous:
             self.headers["Authorization"] = f"Bearer {os.environ['GITLAB_TOKEN']}"
 
     def _fetch(self, url, data=None):

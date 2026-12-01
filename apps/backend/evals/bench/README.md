@@ -387,7 +387,7 @@ GitLab has no Jira and no Confluence. The twin translates its data into the vend
 | File | What it does |
 | --- | --- |
 | `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional. Without a token, `--budget` stops a run after a number of requests, so that the pull keeps part of the anonymous quota of the host. |
-| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `freeze`: the view at T of each item, from its system notes. |
+| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `visibility`: the namespaces that an anonymous reader sees (asked with no token). `freeze`: the view at T of each public item, from its system notes. `authors`: the GitLab login of each handbook commit that the translation names (git holds only the names). |
 | `translate_gitlab.py` | The store from the view at T. Issues and epics become Jira issues, merge requests become GitHub pull requests, and handbook pages become Confluence pages. Markdown becomes Jira wiki markup and storage XHTML through pandoc. |
 | `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL and a handbook URL. |
 | `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. With `--refs`, the gold names context paths. |
@@ -400,7 +400,10 @@ The steps:
 python3 evals/bench/mine_gitlab.py pull --scope SCOPE --out DIR [--budget 60]
 python3 evals/bench/mine_gitlab.py closure --scope SCOPE --out DIR
 python3 evals/bench/mine_gitlab.py labels --scope SCOPE --out DIR
+python3 evals/bench/mine_gitlab.py visibility --scope SCOPE --out DIR
 python3 evals/bench/mine_gitlab.py freeze --scope SCOPE --out DIR
+python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
+python3 evals/bench/mine_gitlab.py authors --scope SCOPE --out DIR
 python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
 python3 evals/bench/store_check.py DIR/store
 bun evals/bench/store-to-context.ts --store DIR/store --out DIR/context --refs DIR/refs.json
@@ -412,9 +415,10 @@ python3 evals/bench/mine_gitlab_tasks.py --scope SCOPE --dir DIR --out candidate
 The pull gets the items as they are now. The freeze makes the view at T:
 
 - An item made after T, and each note after T, is not in the view.
+- Only public text enters the view. A token can read more, so the freeze leaves out a confidential item, an internal note, and each item of a namespace that an anonymous reader does not see.
 - The description at T comes from the version that the last description note at or before T holds. When the first edit is after T, GitLab gives no older text: the item stays with an empty body.
 - A comment edited after T is left out, because GitLab keeps no history of a comment.
-- The title, the labels and the approvals at T come from the system notes after T, undone in reverse order.
+- The title, the labels, the assignees, the reviewers, the parent, the children and the linked items at T come from the system notes after T, undone in reverse order. A note that names no person (`removed assignee`) makes the assignees at T unknown: the view has none.
 - GitLab writes no system note for a merge. A merge request is merged at T when its merge time is at or before T.
 - The changed files of a merge request that got commits after T are left out.
 
@@ -428,6 +432,7 @@ The pull gets the items as they are now. The freeze makes the view at T:
 - Nested paths become one repository name: `gitlab-org/charts/gitlab` is `gitlab-org/charts-gitlab`.
 - Each reference to an item of the store is rewritten to the form of the target system. A reference to an item outside the store stays as it is. `notes/translate-report.json` counts each form.
 - A deleted user is the login `ghost`, as GitLab shows it.
+- The author of a handbook page version is the GitLab login of its commit (`authors`), with the git name as the display name.
 
 ### Known limits
 

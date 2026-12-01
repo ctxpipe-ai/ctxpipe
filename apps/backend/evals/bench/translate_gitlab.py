@@ -101,6 +101,10 @@ class Store:
             home = path.parent.name.replace("__", "/")
             kind = ref_kind(kind)
             in_scope = in_group(home, self.epic_group) if kind == "epic" else home in self.projects
+            if item.get("confidential"):
+                # The freeze leaves them out; a frozen file of another run must not bring one back.
+                self.counts["confidential items (left out)"] += 1
+                continue
             if not in_scope:
                 self.counts["items outside the scope (left out)"] += 1
                 continue
@@ -563,14 +567,14 @@ def git(handbook, *args):
 
 
 def page_history(handbook, files):
-    """The commits (time, author) of each file at the checkout, newest first, in one git log."""
+    """The commits (time, author name, sha) of each file at the checkout, newest first, in one git log."""
     history = collections.defaultdict(list)
     wanted = set(files)
-    output = git(handbook, "log", "--format=@%cI\t%an", "--name-only", "HEAD", "--", *sorted({str(Path(f).parent) for f in files}))
+    output = git(handbook, "log", "--format=@%cI\t%an\t%H", "--name-only", "HEAD", "--", *sorted({str(Path(f).parent) for f in files}))
     commit = None
     for line in output.splitlines():
         if line.startswith("@"):
-            commit = tuple(line[1:].split("\t", 1))
+            commit = tuple(line[1:].split("\t", 2))
         elif line in wanted:
             history[line].append(commit)
     return history
@@ -593,6 +597,10 @@ def write_confluence(store):
     root = store.handbook / "content" / "handbook"
     # Each design document page, and each page that the items link (found by rewrite).
     for path in sorted((store.handbook / DESIGN_DOCS).rglob("*.md")):
+        # A symlink of the checkout must not bring in a file outside the handbook pages.
+        if path.is_symlink() or not path.resolve().is_relative_to(root.resolve()):
+            store.counts["handbook files outside the pages (left out)"] += 1
+            continue
         relative = str(path.relative_to(root))[:-3]
         page = re.sub(r"/(_index|index)$", "", relative)
         store.pages.setdefault(page, path)
@@ -611,10 +619,23 @@ def write_confluence(store):
         sources.append(rewrite_handbook_links(store, body, page))
     bodies = pandoc(sources, "html")
     history = page_history(store.handbook, [str(r["path"].relative_to(store.handbook)) for r in records.values()])
+    # The GitLab login of each commit (`mine_gitlab.py authors`): git holds only names.
+    needed = sorted({c[2] for log in history.values() for c in (log[0], log[-1]) if log})
+    (store.base / "notes").mkdir(exist_ok=True)
+    (store.base / "notes" / "handbook-commits.json").write_text(json.dumps(needed, indent=1))
+    authors_file = store.base / "handbook-authors.json"
+    logins = json.loads(authors_file.read_text()) if authors_file.exists() else {}
+
+    def person(commit):
+        login = logins.get(commit[2])
+        if not login:
+            store.counts["handbook commits with no GitLab login"] += 1
+        return {"username": login, "displayName": commit[1]}
+
     for (page, record), body in zip(sorted(records.items()), bodies):
         log = history.get(str(record["path"].relative_to(store.handbook)), [])
-        when, author = log[0] if log else (store.T, "")
-        created, creator = log[-1] if log else (store.T, "")
+        last, first = (log[0], log[-1]) if log else ((store.T, "", ""), (store.T, "", ""))
+        when, created = last[0], first[0]
         ancestors = []
         parts = page.split("/")
         for i in range(1, len(parts)):
@@ -631,8 +652,8 @@ def write_confluence(store):
                 "status": "current",
                 "title": record["title"],
                 "space": {"key": SPACE, "name": "GitLab Handbook"},
-                "version": {"number": len(log) or 1, "when": utc(when), "by": {"username": None, "displayName": author}},
-                "history": {"createdDate": utc(created), "createdBy": {"username": None, "displayName": creator}},
+                "version": {"number": len(log) or 1, "when": utc(when), "by": person(last)},
+                "history": {"createdDate": utc(created), "createdBy": person(first)},
                 "ancestors": ancestors,
                 "body": {"storage": {"value": body, "representation": "storage"}},
                 "metadata": {"labels": {"results": [{"name": l} for l in labels_of(record["meta"])]}},
