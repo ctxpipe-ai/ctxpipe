@@ -275,8 +275,10 @@ def pull_closure(puller, scope):
 
 
 def jobs_of(scope):
+    """The lists of the scope. The label lists of a project with labels (the
+    main project) go last: they are the slowest queries."""
     jobs = []
-    for project in scope["projects"]:
+    for project in sorted(scope["projects"], key=lambda p: bool(p.get("labels"))):
         for labels in project.get("labels") or [None]:
             label_list = [labels] if labels else None
             jobs.append(("work_items", project["path"], label_list))
