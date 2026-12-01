@@ -9,6 +9,7 @@ pub fn main(args: &[String]) -> i32 {
     let arg = args.get(1).map(String::as_str).unwrap_or("");
     let works = match args.first().map(String::as_str) {
         Some("read") => std::fs::read(arg).is_ok(),
+        Some("stat") => std::fs::symlink_metadata(arg).is_ok(),
         Some("write") => std::fs::write(arg, b"x").is_ok(),
         Some("socket") => {
             let (family, kind) = match arg {
@@ -41,9 +42,13 @@ pub fn main(args: &[String]) -> i32 {
     if works { 0 } else { 1 }
 }
 
-/// The job runs as `uid` (each uid and gid) with no supplementary group, no
-/// capability and `no_new_privs`.
-fn identity(uid: &str) -> bool {
+/// The job runs as `<uid>:<group>`: each uid and gid is `uid`, its one
+/// supplementary group is the scope gid `group`, with no capability and
+/// `no_new_privs`.
+fn identity(arg: &str) -> bool {
+    let Some((uid, group)) = arg.split_once(':') else {
+        return false;
+    };
     let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
         return false;
     };
@@ -54,7 +59,7 @@ fn identity(uid: &str) -> bool {
         .collect();
     ids.len() == 8
         && ids.iter().all(|id| *id == uid)
-        && field("Groups:").is_empty()
+        && field("Groups:") == group
         && field("CapEff:") == "0000000000000000"
         && field("CapPrm:") == "0000000000000000"
         && field("CapBnd:") == "0000000000000000"

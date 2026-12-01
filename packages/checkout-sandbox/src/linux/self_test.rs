@@ -7,7 +7,12 @@ use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
 
 use super::{confine, reap, run, unavailable};
-use crate::grants::{Grants, reaper_uid};
+use crate::grants::{Grants, SCOPE_GIDS, reaper_uid};
+
+/// The scope gid of the self-test job, and the gid of the scope that it must
+/// not reach.
+const GROUP: u32 = *SCOPE_GIDS.end() - 1;
+const OTHER_GROUP: u32 = *SCOPE_GIDS.end();
 
 pub fn main(uid: &str) -> i32 {
     let Ok(uid) = uid.parse::<u32>() else {
@@ -65,6 +70,17 @@ fn make_base() -> Result<PathBuf, String> {
     )
     .map_err(io)?;
     symlink(base.join("ws-b/secret"), base.join("ws-a/link")).map_err(io)?;
+    // A folder of the own scope and one of another scope (CTX-1893): only
+    // the scope gid lets a job pass through, as the broker layout does.
+    for (dir, group) in [("scope-own", GROUP), ("scope-other", OTHER_GROUP)] {
+        let folder = base.join(dir);
+        std::fs::create_dir(&folder).map_err(io)?;
+        std::fs::write(folder.join("file"), b"scope").map_err(io)?;
+        std::fs::set_permissions(folder.join("file"), std::fs::Permissions::from_mode(0o644))
+            .map_err(io)?;
+        std::os::unix::fs::chown(&folder, Some(0), Some(group)).map_err(io)?;
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(0o710)).map_err(io)?;
+    }
     Ok(base)
 }
 
@@ -81,7 +97,12 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
     }
     let grants = Grants {
         uid,
-        read: vec![base.join("ws-a")],
+        group: GROUP,
+        read: vec![
+            base.join("ws-a"),
+            base.join("scope-own"),
+            base.join("scope-other"),
+        ],
         write: vec![job.clone()],
         sockets: vec![],
         env: vec![],
@@ -107,8 +128,18 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
         ),
         (
             "run as the job uid with no capability",
-            vec!["identity".into(), uid.to_string()],
+            vec!["identity".into(), format!("{uid}:{GROUP}")],
             true,
+        ),
+        (
+            "read a file through a folder of the own scope",
+            vec!["read".into(), p("scope-own/file")],
+            true,
+        ),
+        (
+            "stat a path in a folder of another scope",
+            vec!["stat".into(), p("scope-other/file")],
+            false,
         ),
         (
             "follow a symlink out of the checkout",

@@ -64,9 +64,14 @@ const SYSTEM_READ: &[&str] = &[
 /// that a job can start, so that a fork loop cannot fill the process table.
 const JOB_PROCESS_LIMIT: libc::rlim_t = 512;
 
-/// Clears the supplementary groups and the ambient capabilities, then sets
-/// the uids and the gids. The job and the reaper both use it.
-pub fn set_identity((ruid, euid, suid): (u32, u32, u32), gid: u32) -> Result<(), String> {
+/// Clears the ambient capabilities, sets the supplementary groups to
+/// `groups`, then sets the uids and the gids. The job (with its scope gid)
+/// and the reaper (with no group) both use it.
+pub fn set_identity(
+    (ruid, euid, suid): (u32, u32, u32),
+    gid: u32,
+    groups: &[u32],
+) -> Result<(), String> {
     unsafe {
         check(
             libc::prctl(
@@ -78,7 +83,10 @@ pub fn set_identity((ruid, euid, suid): (u32, u32, u32), gid: u32) -> Result<(),
             ) as _,
             "clear the ambient capabilities",
         )?;
-        check(libc::setgroups(0, std::ptr::null()) as _, "setgroups")?;
+        check(
+            libc::setgroups(groups.len(), groups.as_ptr()) as _,
+            "setgroups",
+        )?;
         check(libc::setresgid(gid, gid, gid) as _, "setresgid")?;
         check(libc::setresuid(ruid, euid, suid) as _, "setresuid")?;
         let (mut r, mut e, mut s) = (0, 0, 0);
@@ -112,7 +120,11 @@ pub fn become_job_user(grants: &Grants) -> Result<(), String> {
             "set RLIMIT_NPROC",
         )?;
     }
-    set_identity((grants.uid, grants.uid, grants.uid), grants.uid)?;
+    set_identity(
+        (grants.uid, grants.uid, grants.uid),
+        grants.uid,
+        &[grants.group],
+    )?;
     check(
         unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } as _,
         "set no_new_privs",

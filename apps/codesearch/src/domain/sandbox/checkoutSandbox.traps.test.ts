@@ -73,8 +73,11 @@ async function nextJob() {
   return { uid, folder }
 }
 
+// The scope gid of the job: its one supplementary group (CTX-1893).
+const scopeGid = 2_000_001
+
 function grants(jobUid: number, folder: string) {
-  return `uid ${jobUid}\nread ${checkout}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
+  return `uid ${jobUid}\ngroup ${scopeGid}\nread ${checkout}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
 }
 
 /**
@@ -182,7 +185,7 @@ describe("checkout-sandbox", () => {
     ])
     expect(result).toMatchObject({
       code: 0,
-      stdout: `own\n${jobUid}\n${jobUid}\nout\n`,
+      stdout: `own\n${jobUid}\n${jobUid} ${scopeGid}\nout\n`,
       status: "exit 0\n",
     })
   })
@@ -207,6 +210,36 @@ describe("checkout-sandbox", () => {
       "echo 'checkout sandbox reaper: processes of uid 1 are left' >&2; exit 124",
     ])
     expect(result).toMatchObject({ code: 124, status: "exit 124\n" })
+  })
+
+  it("passes through the folders of its own scope group, and cannot stat a path in the folder of another scope", async () => {
+    // Landlock does not control stat and readlink, so the folder modes close
+    // the folders of the other scopes (CTX-1893). Both folders are granted
+    // here, so that only the modes and the group decide.
+    const { uid: jobUid, folder } = await nextJob()
+    const own = join(base, `own-scope-${jobUid}`)
+    const other = join(base, `other-scope-${jobUid}`)
+    for (const [dir, gid] of [
+      [own, scopeGid],
+      [other, scopeGid + 1],
+    ] as const) {
+      await mkdir(dir)
+      await writeFile(join(dir, "file.txt"), "scope file")
+      await chmod(join(dir, "file.txt"), 0o644)
+      await chown(dir, 0, gid)
+      await chmod(dir, 0o710)
+    }
+    const result = await run(
+      `${grants(jobUid, folder)}read ${own}\nread ${other}\n`,
+      [
+        "sh",
+        "-c",
+        `cat ${own}/file.txt; echo; stat -c %s ${own}/file.txt; stat -c %s ${other}/file.txt; readlink -v ${other}/file.txt; ls ${own}`,
+      ],
+    )
+    expect(result.stdout).toBe("scope file\n10\n")
+    expect(result.stderr).toContain(`${other}/file.txt': Permission denied`)
+    expect(result.stderr).toContain(`ls: cannot open directory '${own}'`)
   })
 
   it("reads nothing out of the checkout through a symlink or ..", async () => {

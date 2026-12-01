@@ -92,7 +92,7 @@ pub fn reap(job_uid: u32, limit: Duration) -> Result<(), Failure> {
 /// of the job uid until none is left.
 fn sweep(job_uid: u32, reaper: u32, limit: Duration) -> Result<(), Failure> {
     // All three uids are not root, so the process has no capability.
-    confine::set_identity((reaper, job_uid, reaper), job_uid).map_err(Failure::Setup)?;
+    confine::set_identity((reaper, job_uid, reaper), job_uid, &[]).map_err(Failure::Setup)?;
     let me = std::process::id() as i32;
     let deadline = Instant::now() + limit;
     loop {

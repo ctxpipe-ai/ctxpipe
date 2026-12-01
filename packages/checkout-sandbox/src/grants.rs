@@ -6,6 +6,7 @@
 //!
 //! ```text
 //! uid 160001
+//! group 2000001
 //! read /data/repos/<org>/<repo>/checkouts/default
 //! write /data/indexer-cache/<org>/<repo>/cache
 //! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
@@ -14,6 +15,10 @@
 //!
 //! - `uid`: the job uid, also the job gid. It is required, from 100000 (no
 //!   user or group of the image), and below the reaper uids.
+//! - `group`: the scope gid of the repository (CTX-1893), the one
+//!   supplementary group of the job. It is required, from 2000000. Only a job
+//!   of the scope can pass through its folders (`root:<gid> 0710`), so a job
+//!   cannot `stat` or `readlink` a path of another scope.
 //! - `read`: read and execute below this path.
 //! - `write`: read, write, make and remove below this path, but no FIFO,
 //!   device or UNIX socket file.
@@ -28,9 +33,14 @@ use std::path::PathBuf;
 /// the reaper can signal only the processes of its job (ADR-079, decision 2).
 pub const REAPER_UID_OFFSET: u32 = 1_000_000;
 
+/// The scope gids: above the job uids and the reaper uids, so that no scope
+/// gid is the gid of a job or of a reaper.
+pub const SCOPE_GIDS: std::ops::RangeInclusive<u32> = 2_000_000..=2_147_483_647;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct Grants {
     pub uid: u32,
+    pub group: u32,
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
     pub sockets: Vec<PathBuf>,
@@ -50,6 +60,7 @@ pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
 
 pub fn parse(text: &str) -> Result<Grants, String> {
     let mut uid = None;
+    let mut group = None;
     let (mut read, mut write, mut sockets, mut env) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
     for (index, line) in text.lines().enumerate() {
@@ -65,6 +76,20 @@ pub fn parse(text: &str) -> Result<Grants, String> {
                 let number = value.parse::<u32>();
                 uid = Some(number.map_err(|_| format!("{}: {value:?} is not a number", at()))?);
             }
+            "group" => {
+                let number = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("{}: {value:?} is not a number", at()))?;
+                if !SCOPE_GIDS.contains(&number) {
+                    return Err(format!(
+                        "{}: the group {number} must be from {} to {}",
+                        at(),
+                        SCOPE_GIDS.start(),
+                        SCOPE_GIDS.end()
+                    ));
+                }
+                group = Some(number);
+            }
             "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "sockets" => sockets.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -74,8 +99,10 @@ pub fn parse(text: &str) -> Result<Grants, String> {
     }
     let uid = uid.ok_or("the grants have no uid")?;
     reaper_uid(uid)?;
+    let group = group.ok_or("the grants have no group")?;
     Ok(Grants {
         uid,
+        group,
         read,
         write,
         sockets,
@@ -115,13 +142,14 @@ mod tests {
     #[test]
     fn parses_a_full_grant_set() {
         let grants = parse(
-            "uid 160001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
+            "uid 160001\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
         )
         .unwrap();
         assert_eq!(
             grants,
             Grants {
                 uid: 160001,
+                group: 2000001,
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
                 sockets: vec!["/data/a/job/tmp".into()],
@@ -130,6 +158,23 @@ mod tests {
                     ("EMPTY".into(), String::new()),
                 ],
             }
+        );
+    }
+
+    #[test]
+    fn requires_a_scope_group_in_the_range_of_the_scope_gids() {
+        assert!(parse("uid 100001\n").unwrap_err().contains("no group"));
+        for gid in ["0", "100001", "1999999", "2147483648"] {
+            assert!(
+                parse(&format!("uid 100001\ngroup {gid}\n"))
+                    .unwrap_err()
+                    .contains("from 2000000"),
+                "{gid}"
+            );
+        }
+        assert_eq!(
+            parse("uid 100001\ngroup 2147483647\n").unwrap().group,
+            2_147_483_647
         );
     }
 
@@ -146,7 +191,7 @@ mod tests {
         );
         assert!(parse("read /a\n").unwrap_err().contains("no uid"));
         assert!(
-            parse("uid 100001\ngid 1\n")
+            parse("uid 100001\ngroup 2000001\ngid 1\n")
                 .unwrap_err()
                 .contains("unknown")
         );
