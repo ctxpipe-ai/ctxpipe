@@ -12,9 +12,8 @@ vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
 
 const { runScipIndexer } = await import("./scipIndexers.js")
 
-const scopeDir = join(root, "indexer-cache", "org_a", "repo_a")
-const jobsDir = join(scopeDir, "jobs")
-const cacheDir = join(scopeDir, "cache")
+const jobsDir = join(root, "repo-cache", "org_a", "repo_a", "jobs")
+const cacheDir = join(root, "indexer-cache", "org_a", "repo_a", "cache")
 
 afterEach(() => vi.unstubAllGlobals())
 afterAll(async () => {

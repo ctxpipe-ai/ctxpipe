@@ -21,16 +21,30 @@ import {
   withIndexerJobDir,
 } from "./indexerCache.js"
 
+let base: string
 let cacheRoot: string
+let repoCacheRoot: string
 
 beforeEach(async () => {
-  cacheRoot = await mkdtemp(join(tmpdir(), "indexer-cache-"))
+  base = await mkdtemp(join(tmpdir(), "indexer-cache-"))
+  cacheRoot = join(base, "indexer-cache")
+  repoCacheRoot = join(base, "repo-cache")
+  await mkdir(cacheRoot)
 })
 
 afterEach(async () => {
-  await removeIndexerJobDirs(cacheRoot)
+  await removeIndexerJobDirs({
+    indexerCacheDir: cacheRoot,
+    repoCacheDir: repoCacheRoot,
+  })
   await boundIndexerCache(cacheRoot, 0)
-  await rm(cacheRoot, { recursive: true, force: true })
+  await rm(base, { recursive: true, force: true })
+})
+
+/** The job folders and the cache of a repository. */
+const scope = (orgId: string, repoId: string) => ({
+  jobsDir: join(repoCacheRoot, orgId, repoId, "jobs"),
+  cacheDir: join(cacheRoot, orgId, repoId, "cache"),
 })
 
 /**
@@ -61,27 +75,27 @@ async function caches(): Promise<string[]> {
 }
 
 describe("withIndexerJobDir", () => {
-  it("gives the job an empty temp folder in a job folder of its repository, and removes the job folder after success", async () => {
-    const scopeDir = join(cacheRoot, "org_a", "repo_a")
+  it("gives the job an empty temp folder in a job folder beside the checkouts of its repository, and removes the job folder after success", async () => {
+    const { jobsDir, cacheDir } = scope("org_a", "repo_a")
     let seen = ""
-    const result = await withIndexerJobDir(scopeDir, async (tempDir) => {
-      seen = tempDir
-      expect(await readdir(tempDir)).toEqual([])
-      await writeFile(join(tempDir, "scratch"), "x")
-      return 42
-    })
-    expect(result).toBe(42)
-    expect(seen).toMatch(
-      new RegExp(`^${join(scopeDir, "jobs")}/[0-9a-f-]{36}/tmp$`),
+    const result = await withIndexerJobDir(
+      scope("org_a", "repo_a"),
+      async (tempDir) => {
+        seen = tempDir
+        expect(await readdir(tempDir)).toEqual([])
+        await writeFile(join(tempDir, "scratch"), "x")
+        return 42
+      },
     )
-    expect(await readdir(join(scopeDir, "jobs"))).toEqual([])
-    expect(await readdir(join(scopeDir, "cache"))).toEqual([])
+    expect(result).toBe(42)
+    expect(seen).toMatch(new RegExp(`^${jobsDir}/[0-9a-f-]{36}/tmp$`))
+    expect(await readdir(jobsDir)).toEqual([])
+    expect(await readdir(cacheDir)).toEqual([])
   })
 
   it("removes the job folder after a failure, also with read-only content", async () => {
-    const scopeDir = join(cacheRoot, "org_a", "repo_a")
     await expect(
-      withIndexerJobDir(scopeDir, async (tempDir) => {
+      withIndexerJobDir(scope("org_a", "repo_a"), async (tempDir) => {
         const locked = join(tempDir, "locked")
         await mkdir(locked)
         await writeFile(join(locked, "f"), "x")
@@ -89,14 +103,14 @@ describe("withIndexerJobDir", () => {
         throw new Error("indexer failed")
       }),
     ).rejects.toThrow("indexer failed")
-    expect(await readdir(join(scopeDir, "jobs"))).toEqual([])
+    expect(await readdir(scope("org_a", "repo_a").jobsDir)).toEqual([])
   })
 
   it("marks the cache of the repository as used now", async () => {
     await writeRepositoryCache("org_a/repo_old", 256 * 1024, 30)
     await writeRepositoryCache("org_a/repo_new", 256 * 1024, 1)
 
-    await withIndexerJobDir(join(cacheRoot, "org_a", "repo_old"), async () => 0)
+    await withIndexerJobDir(scope("org_a", "repo_old"), async () => 0)
     await boundIndexerCache(cacheRoot, 400 * 1024)
 
     expect(await caches()).toEqual(["org_a/repo_old"])
@@ -136,20 +150,37 @@ describe("boundIndexerCache", () => {
 })
 
 describe("removeIndexerJobDirs", () => {
-  it("removes the job folders that a crash left and the folders of the shared layout, and keeps the caches of the repositories", async () => {
-    const leftover = join(cacheRoot, "org_a", "repo_a", "jobs", "j", "tmp")
+  it("removes the job folders that a crash left and the folders of the earlier layouts, and keeps the caches and the checkouts of the repositories", async () => {
+    const leftover = join(scope("org_a", "repo_a").jobsDir, "j", "tmp")
     await mkdir(leftover, { recursive: true })
     await chmod(leftover, 0o555)
+    await mkdir(
+      join(repoCacheRoot, "org_a", "repo_a", "checkouts", "default"),
+      {
+        recursive: true,
+      },
+    )
     await mkdir(join(cacheRoot, "org_a", "repo_a", "cache", "npm"), {
+      recursive: true,
+    })
+    // The job folders in the indexer cache, before they moved beside the
+    // checkouts, and the shared cache before that.
+    await mkdir(join(cacheRoot, "org_a", "repo_a", "jobs", "j"), {
       recursive: true,
     })
     for (const legacy of ["go", "go-build", "npm", "xdg", "runs"])
       await mkdir(join(cacheRoot, legacy, "x"), { recursive: true })
 
-    await removeIndexerJobDirs(cacheRoot)
+    await removeIndexerJobDirs({
+      indexerCacheDir: cacheRoot,
+      repoCacheDir: repoCacheRoot,
+    })
 
     expect(await readdir(cacheRoot)).toEqual(["org_a"])
     expect(await readdir(join(cacheRoot, "org_a", "repo_a"))).toEqual(["cache"])
+    expect(await readdir(join(repoCacheRoot, "org_a", "repo_a"))).toEqual([
+      "checkouts",
+    ])
   })
 })
 
@@ -157,7 +188,7 @@ describe("indexerCacheEnv", () => {
   it("gives a real JVM the home folder in the cache of the repository and the temp folder of the job", async () => {
     // The codesearch lanes run this test in the test image, which has Java.
     const cacheDir = join(cacheRoot, "org_a", "repo_a", "cache")
-    const tempDir = join(cacheRoot, "org_a", "repo_a", "jobs", "j", "tmp")
+    const tempDir = join(scope("org_a", "repo_a").jobsDir, "j", "tmp")
     const { stderr } = await promisify(execFile)(
       "java",
       ["-XshowSettings:properties", "-version"],

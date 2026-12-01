@@ -13,7 +13,11 @@ import { basename, dirname, join, posix, relative, resolve } from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
-import { INDEXER_CACHE_DIR } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  repositoryIndexerCacheDir,
+  repositoryJobsDir,
+} from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import {
   mergeScipShardFiles,
@@ -21,7 +25,6 @@ import {
 } from "../graph/scipProto.js"
 import {
   findSymlinksOutsideCheckout,
-  indexerScopeDir,
   readContainedFile,
 } from "../repositories/paths.js"
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
@@ -184,9 +187,13 @@ async function runIndexerProcess(input: {
     // The layout and the scope gid of the repository (ADR-079): the checkout
     // sandbox runs the job with this gid as its one supplementary group.
     await prepareRepositoryScope(input.orgId, input.repoId)
+    const cacheDir = repositoryIndexerCacheDir(input.orgId, input.repoId)
     await withIndexerJobDir(
-      indexerScopeDir(input.orgId, input.repoId),
-      (tempDir, cacheDir) =>
+      {
+        jobsDir: repositoryJobsDir(input.orgId, input.repoId),
+        cacheDir,
+      },
+      (tempDir) =>
         trace.getTracer("codesearch").startActiveSpan(
           "scip.indexer.process",
           {

@@ -12,7 +12,7 @@ import {
 } from "node:fs/promises"
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
 
-import { INDEXER_CACHE_DIR, REPO_CACHE_DIR } from "../../config/paths.js"
+import { REPO_CACHE_DIR } from "../../config/paths.js"
 
 /** Matches backend `DEFAULT_CHECKOUT_KEY` for the primary branch checkout. */
 export const DEFAULT_CHECKOUT_KEY = "default"
@@ -25,14 +25,6 @@ export const DEFAULT_CHECKOUT_KEY = "default"
  */
 export function repoSharedClonePath(orgId: string, repoId: string): string {
   return `${REPO_CACHE_DIR}/${orgId}/${repoId}/shared.git`
-}
-
-/**
- * The indexer folder of a repository: its cache (`cache/`) and the job folders
- * of its indexer runs (`jobs/`). ADR-079, decision 6.
- */
-export function indexerScopeDir(orgId: string, repoId: string): string {
-  return join(INDEXER_CACHE_DIR, orgId, repoId)
 }
 
 /** The directory of a repository that holds its checkouts and `.scip` files. */
