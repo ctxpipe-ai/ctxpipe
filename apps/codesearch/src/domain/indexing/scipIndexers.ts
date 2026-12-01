@@ -974,7 +974,7 @@ async function runGoIndexer(input: {
 }
 
 type RootOutcome =
-  | { status: "indexed" }
+  | { status: "indexed"; lean: boolean }
   | { status: "skipped"; reason: SkipReason; error: unknown }
   | { status: "failed"; error: unknown }
 
@@ -984,6 +984,9 @@ type RootOutcome =
  * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
  * is a clean skip. When no root indexed and none failed, the shard is empty.
+ * A root whose first run does not fit in memory runs again with `leanArgv`,
+ * when the indexer has one; the roots event counts it in `lean` and
+ * `leanRoots`.
  */
 async function runRootIndexer(input: {
   indexerId: ScipIndexerId
@@ -1017,6 +1020,7 @@ async function runRootIndexer(input: {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
   let skipped = 0
+  const leanRoots: string[] = []
   await rm(input.shardPath, { force: true })
   try {
     for (const root of input.roots) {
@@ -1025,8 +1029,10 @@ async function runRootIndexer(input: {
         `.${basename(input.shardPath)}.${randomUUID()}.tmp`,
       )
       const outcome = await indexRoot({ ...input, root, shard })
-      if (outcome.status === "indexed") shards.push(shard)
-      else if (outcome.status === "failed")
+      if (outcome.status === "indexed") {
+        shards.push(shard)
+        if (outcome.lean) leanRoots.push(root)
+      } else if (outcome.status === "failed")
         failed.push({ root, error: outcome.error })
       else {
         skipped += 1
@@ -1051,6 +1057,8 @@ async function runRootIndexer(input: {
       roots: total,
       indexed: shards.length,
       skipped,
+      lean: leanRoots.length,
+      leanRoots: leanRoots.map((root) => root || "."),
       failed: failed.length,
       failedRoots: failed.map(({ root }) => root || "."),
     })
@@ -1092,6 +1100,7 @@ async function indexRoot(
       async (span): Promise<RootOutcome> => {
         const run = input.runIn?.(input.root)
         const prefix = run ? run.dir : input.root
+        let lean = false
         const runProcess = (argv: string[]) =>
           runIndexerProcess({
             indexerId: input.indexerId,
@@ -1105,13 +1114,10 @@ async function indexRoot(
             await runProcess(input.argv(input.root, input.shard))
           } catch (error) {
             if (!input.leanArgv || !isMemoryFitFailure(error)) throw error
-            tryEmitIndexEvent(
-              `codesearch.index.scip.${input.indexerId}_root_lean`,
-              { root: input.root || "." },
-            )
             span.setAttribute("scip.lean", true)
             await removeFileBestEffort(input.shard)
             await runProcess(input.leanArgv(input.root, input.shard))
+            lean = true
           }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
@@ -1121,7 +1127,7 @@ async function indexRoot(
             )
           }
           span.setAttribute("scip.outcome", "indexed")
-          return { status: "indexed" }
+          return { status: "indexed", lean }
         } catch (error) {
           await removeFileBestEffort(input.shard)
           const reason = input.skipReason?.(error)
