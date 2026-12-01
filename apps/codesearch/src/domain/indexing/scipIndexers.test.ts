@@ -213,7 +213,11 @@ describe("runScipIndexer", () => {
     const generatedPath = join(checkoutPath, "index.scip")
     const firstShard = join(directory, "shards", "php-1.scip")
     const secondShard = join(directory, "shards", "php-2.scip")
-    await mkdir(checkoutPath)
+    // scip-php runs only with the vendor folder of the checkout.
+    writeFiles(checkoutPath, {
+      "vendor/autoload.php": "<?php\n",
+      "vendor/composer/installed.php": "<?php\n",
+    })
     writeFileSync(generatedPath, "stale")
 
     const exits: Array<() => void> = []
@@ -1096,6 +1100,52 @@ describe("runScipIndexer", () => {
       await rm(directory, { recursive: true, force: true })
     }
   })
+
+  it.each([
+    ["no vendor folder", {}],
+    [
+      "a vendor folder with no installed packages list",
+      { "vendor/autoload.php": "<?php\n" },
+    ],
+  ])(
+    "skips scip-php cleanly when the checkout has %s",
+    async (_, vendor: Record<string, string>) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", "php.scip")
+      writeFiles(checkoutPath, {
+        "composer.json": '{ "name": "acme/app" }',
+        "src/App.php": "<?php\n",
+        ...vendor,
+      })
+      const info = vi
+        .spyOn(observability.log, "info")
+        .mockImplementation(() => undefined)
+      const spawn = vi.fn()
+      vi.stubGlobal("Bun", { spawn })
+
+      try {
+        await expect(
+          runScipIndexer({ indexerId: "php", checkoutPath, shardPath }),
+        ).resolves.toEqual({})
+        expect(spawn).not.toHaveBeenCalled()
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId: "php",
+            reason: "no_vendor_directory",
+          }),
+        )
+      } finally {
+        vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("runs scip-dotnet for each solution or project in its folder, and skips a checkout with none", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

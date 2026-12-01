@@ -400,6 +400,26 @@ export async function runScipIndexer(input: {
     return {}
   }
 
+  // scip-php reads the dependencies from the vendor folder of the checkout,
+  // and gives no index without it. The indexers download no dependency
+  // (ADR-079), so a checkout without the folder is a clean skip.
+  if (
+    input.indexerId === "php" &&
+    !(await Promise.all(
+      ["vendor/autoload.php", "vendor/composer/installed.php"].map((path) =>
+        stat(join(input.checkoutPath, path)).then(
+          () => true,
+          () => false,
+        ),
+      ),
+    ).then((found) => found.every(Boolean)))
+  ) {
+    await mkdir(dirname(shardPath), { recursive: true })
+    skipIndexer({ indexerId: "php" }, "no_vendor_directory")
+    await writeEmptyShard(shardPath)
+    return {}
+  }
+
   if (outputFlag) {
     await mkdir(dirname(shardPath), { recursive: true })
     const argv = [...SCIP_INDEXER_ARGV[input.indexerId], outputFlag, shardPath]
@@ -674,6 +694,7 @@ async function indexTypeScriptProject(input: {
  */
 type SkipReason =
   | "no_compilation_database"
+  | "no_vendor_directory"
   | "no_build_root"
   | "build_failed"
   | "no_semanticdb"

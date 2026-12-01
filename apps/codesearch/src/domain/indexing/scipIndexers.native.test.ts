@@ -115,6 +115,13 @@ it(
     const runs: Promise<unknown>[] = []
     try {
       await writeFile(join(f.checkoutPath, "index.scip"), "stale")
+      // scip-php runs only with the vendor folder of the checkout.
+      await mkdir(join(f.checkoutPath, "vendor/composer"), { recursive: true })
+      await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
+      await writeFile(
+        join(f.checkoutPath, "vendor/composer/installed.php"),
+        "<?php\n",
+      )
       await f.command(
         "scip-php",
         `test ! -e index.scip
