@@ -708,6 +708,60 @@ describe("search", () => {
       expect(query).toMatchObject({ maxTime: "10", maxMemory: "2147483648" })
   })
 
+  it("lexical: when the lexical query passes the memory limit, it runs again with the 16 rarest terms, and the search still gives hits (CTX-1909)", async () => {
+    // The data of the test of the 32 rarest terms, in another org of the
+    // database of the reader. A memory limit for all queries of the reader
+    // stops the lexical query of 32 terms, but not the one of 16 terms.
+    // Two threads keep the memory of a query the same on each host. With
+    // no limit, the lexical query of 32 terms took 267 MB, the one of 16
+    // terms 16 MB, and the count of the terms 81 MB.
+    const tight = { orgId: "org_read_tight", workspaceId: "ws_tight" }
+    const fill = filler(storeUrl, tight)
+    const common = Array.from({ length: 300 }, (_, i) => `common${i}`)
+    const rare = Array.from({ length: 20 }, (_, i) => `zebracornrare${i}`)
+    await fill("guide", "v-near-", 60, "plain words", nearQuery(1))
+    await fill("guide", "m-common-", 500, common.join(" "), opposite)
+    await fill("guide", "z-rare-", 1, [...common, ...rare].join(" "), opposite)
+    const admin = rawClient(storeUrl)
+    await admin.command({
+      query: `ALTER USER ctxpipe_reader SETTINGS max_threads = 2,
+        max_memory_usage_for_user = 150000000`,
+    })
+    try {
+      const hits = await store.search(
+        {
+          orgId: tight.orgId,
+          heads: [
+            { workspaceId: tight.workspaceId, branch: "main", treeVersion: 1 },
+          ],
+        },
+        {
+          vector: queryVector,
+          terms: [...common, ...rare],
+          chunksPerDocument: 2,
+        },
+      )
+      expect(hitKeys(hits).slice(0, 2)).toContain("z-rare-00000.md")
+    } finally {
+      await admin.command({ query: "ALTER USER ctxpipe_reader SETTINGS NONE" })
+    }
+    // The first lexical query passed the memory limit.
+    const failed = async () => {
+      await admin.command({ query: "SYSTEM FLUSH LOGS" })
+      const [row] = await (
+        await admin.query({
+          query: `SELECT count() AS count FROM system.query_log
+            WHERE exception_code = 241 AND user = 'ctxpipe_reader'
+              AND position(Settings['${ORG_SETTING}'], {orgId:String}) > 0`,
+          query_params: tight,
+          format: "JSONEachRow",
+        })
+      ).json<{ count: string }>()
+      return Number(row?.count)
+    }
+    await expect.poll(failed, { timeout: 10_000 }).toBe(1)
+  })
+
   describe("term weights over the tree view (CTX-1773)", () => {
     // Tree version 1 has 30 documents with the term "alpha". Tree version 2
     // gives each of them a new file version without it, and adds one

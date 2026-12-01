@@ -1963,7 +1963,7 @@ const termCounts = (count: number) =>
   ).join(" UNION ALL ")
 
 /**
- * The `SEARCH_TERMS` terms of `queryTerms` that the fewest chunks of the
+ * The `keep` terms of `queryTerms` that the fewest chunks of the
  * Workspaces have. A term that no chunk has comes last. A common term
  * weighs almost nothing (BM25 IDF), so the rarest terms decide the lexical
  * order. The counts read only the text index, and they do not use the tree
@@ -1980,6 +1980,7 @@ async function rarestTerms(
   scope: KnowledgeReadScope,
   queryTerms: string[],
   limits: QueryLimits,
+  keep: number,
 ): Promise<string[]> {
   // A stable sort: of two terms of the same length, the first in the query.
   const terms = [...queryTerms]
@@ -1998,7 +1999,7 @@ async function rarestTerms(
   // A stable sort: of two terms with the same count, the first in the query.
   return [...terms]
     .sort((a, b) => (rank(a) === rank(b) ? 0 : rank(a) - rank(b)))
-    .slice(0, SEARCH_TERMS)
+    .slice(0, keep)
 }
 
 /**
@@ -2180,14 +2181,9 @@ async function search(
       limits,
     )
   }
-  // The lexical order. The count of the terms of a long query
-  // (`rarestTerms`) runs in it, so the vector order does not wait for it.
-  const lexicalOrder = async () => {
-    const searchTerms =
-      uniqueTerms.length > SEARCH_TERMS
-        ? await rarestTerms(client, scope, uniqueTerms, limits)
-        : uniqueTerms
-    return selectIn<ChunkKey & { share: number }>(
+  // The lexical order of the terms `searchTerms`.
+  const lexicalQuery = (searchTerms: string[]) =>
+    selectIn<ChunkKey & { share: number }>(
       client,
       scope,
       "search.lexical",
@@ -2243,6 +2239,36 @@ async function search(
       },
       limits,
     )
+  // The lexical order. The count of the terms of a long query
+  // (`rarestTerms`) runs in it, so the vector order does not wait for it.
+  // The memory of the lexical query grows with the corpus, but slower: on
+  // 1.6M chunks, 4 times the corpus of `SEARCH_TERMS`, 32 terms took up to
+  // 1.4 GiB, against 1.1 GiB, and 16 terms up to 0.4 GiB. When the query
+  // passes the memory limit, it runs again with the 16 rarest terms. When
+  // that also passes the limit, the search has only the vector order, so
+  // it still gives hits (CTX-1909).
+  const lexicalOrder = async () => {
+    let searchTerms =
+      uniqueTerms.length > SEARCH_TERMS
+        ? await rarestTerms(client, scope, uniqueTerms, limits, SEARCH_TERMS)
+        : uniqueTerms
+    for (;;) {
+      try {
+        return await lexicalQuery(searchTerms)
+      } catch (error) {
+        // MEMORY_LIMIT_EXCEEDED
+        if (!(error instanceof ClickHouseError && error.code === "241"))
+          throw error
+        if (searchTerms.length <= SEARCH_TERMS / 2) return []
+        searchTerms = await rarestTerms(
+          client,
+          scope,
+          searchTerms,
+          limits,
+          SEARCH_TERMS / 2,
+        )
+      }
+    }
   }
   const [vectorRows, lexicalRows] = await Promise.all([
     vectorOrder(),
