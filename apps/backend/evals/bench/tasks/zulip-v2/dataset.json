@@ -1560,7 +1560,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": false
+      "one_tracker": false,
+      "headroom": 0.95,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-flutter-2431",
@@ -1634,7 +1641,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": false
+      "one_tracker": false,
+      "headroom": 0.925,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.025,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-2985ce8ee285",
@@ -1712,7 +1726,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": true
+      "one_tracker": true,
+      "headroom": 0.9583,
+      "headroomRun": {
+        "oracle": 0.9583,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-03b9919d30c9",
@@ -1754,7 +1775,14 @@
       },
       "probeScore": 0.2,
       "probeRecall": 0.4,
-      "one_tracker": false
+      "one_tracker": false,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-sealed-2af0fa5318f7",
@@ -1796,7 +1824,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": true
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.9,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-39961",
@@ -1832,7 +1867,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": false
+      "one_tracker": false,
+      "headroom": 0.8,
+      "headroomRun": {
+        "oracle": 0.8,
+        "checkout": 0.0,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-39974",
@@ -1944,7 +1986,14 @@
       },
       "probeScore": 0.15,
       "probeRecall": 0.3,
-      "one_tracker": false
+      "one_tracker": false,
+      "headroom": 0.775,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.175,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-flutter-2424",
@@ -1982,7 +2031,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": true
+      "one_tracker": true,
+      "headroom": 0.875,
+      "headroomRun": {
+        "oracle": 1,
+        "checkout": 0.125,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     },
     {
       "id": "zulip-t5-zulip-terminal-1657",
@@ -2056,7 +2112,14 @@
       },
       "probeScore": 0,
       "probeRecall": 0,
-      "one_tracker": true
+      "one_tracker": true,
+      "headroom": 0.9,
+      "headroomRun": {
+        "oracle": 0.95,
+        "checkout": 0.05,
+        "checkoutRuns": 2,
+        "folder": "step-21-headroom"
+      }
     }
   ]
 }

@@ -252,7 +252,7 @@ ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… CTXPIPE_AP
 | `holdout` | The holdout split; the report gives aggregates only | The non-inferiority guard |
 | `release` | Each split, also `sealed`; aggregates only | Claims and publication |
 | `t5-pilot` | The fixed list of the T5 pilot (dev tasks), the arm tools, B1+ and CTX with Sonnet, 2 trials, cap $15 | Measure the trial σ and τ of T5 before the full 60 tasks (CTX-1865) |
-| `headroom` | The multi-source dev tasks, the arms `checkout` and ORACLE with Sonnet, 2 trials (ORACLE 1), cap $12 | The headroom check: keep a multi-source question only when the ORACLE score is 0.2 or more above the mean `checkout` score. `dataset.json` records the headroom of each task (`headroom`) |
+| `headroom` | The multi-source dev tasks, the arms `checkout` and ORACLE with Sonnet, 2 trials (ORACLE 1), cap $12 | The headroom check: keep a multi-source question only when the ORACLE score is 0.2 or more above the mean `checkout` score. `dataset.json` records the headroom of each task (`headroom`, with the scores and the run folder in `headroomRun`). The run of 2026-12-02 kept 9 of 9 dev tasks (headroom 0.78 to 0.96): with the checkout only, the agent writes `NO ANSWER` or cites only code |
 | `multi-source` | The multi-source dev tasks that pass the headroom check, the arms `checkout`, `tools` and `ctx` with Sonnet, 3 trials, cap $40 | The comparison of ctxpipe with the repo + tools baseline and the floor (Step 21 and after). Run it with `--kept REF`: the CTX arm then reads that build on the bench stack, and the other arms run live |
 
 A tier with a list `tasks` takes those tasks, not the tasks of its splits.
