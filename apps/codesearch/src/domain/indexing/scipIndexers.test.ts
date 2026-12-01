@@ -37,6 +37,20 @@ import {
   slotCpuShare,
 } from "./scipIndexers.js"
 
+// config/paths.js reads REPO_CACHE_DIR when it loads: the checkouts, job
+// folders and caches of these tests are in a temp root.
+const { cacheRoot } = await vi.hoisted(async () => {
+  const { mkdtempSync } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const root = mkdtempSync(join(tmpdir(), "scip-indexers-cache-"))
+  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
+})
+afterAll(async () => {
+  await rm(cacheRoot, { recursive: true, force: true })
+})
+
 function fakeSubprocess(
   exited: Promise<number>,
   stdout?: string,
@@ -343,7 +357,7 @@ describe("runScipIndexer", () => {
       basename(directory),
     )
     const shardPath = join(directory, "shards", "python.scip")
-    await mkdir(checkoutPath)
+    await mkdir(checkoutPath, { recursive: true })
     vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
     vi.spyOn(process, "constrainedMemory").mockReturnValue(6 * 1024 ** 3)
     // The run config is in the temp directory of the run, which is removed

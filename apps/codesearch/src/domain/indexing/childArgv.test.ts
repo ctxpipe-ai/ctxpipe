@@ -27,6 +27,7 @@ describe("childArgv", () => {
           `--config=${join(scope, "jobs", "a1", "tmp", "pyrefly.toml")}`,
           join(checkout, "cmd", "api"),
           checkout,
+          join(checkout, "-client", "tsconfig.json"),
           "./relative",
         ],
         { ...ids, cwd: checkout },
@@ -37,8 +38,9 @@ describe("childArgv", () => {
       "--output",
       "../default.go.scip",
       "--config=../../jobs/a1/tmp/pyrefly.toml",
-      "cmd/api",
+      "./cmd/api",
       ".",
+      "./-client/tsconfig.json",
       "./relative",
     ])
   })

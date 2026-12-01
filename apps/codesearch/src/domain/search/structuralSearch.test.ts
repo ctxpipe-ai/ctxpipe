@@ -1,4 +1,4 @@
-import { execFileSync, spawn } from "node:child_process"
+import { execFileSync, spawn, spawnSync } from "node:child_process"
 import {
   closeSync,
   mkdtempSync,
@@ -168,6 +168,96 @@ describe("runStructuralSearch", () => {
       await rm(root, { recursive: true, force: true })
     }
   })
+})
+
+describe("the pattern check without a language", () => {
+  it("fails the search when a check fails for another reason than a pattern that does not parse", async () => {
+    // A check that ast-grep cannot run, for example after a kill.
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => ({
+        stdout: new Response("").body,
+        stderr: new Response("killed").body,
+        exited: Promise.resolve(137),
+      })),
+    })
+
+    try {
+      await expect(
+        runStructuralSearch({
+          checkoutPath: tmpdir(),
+          pattern: "f($A)",
+          paths: [tmpdir()],
+          limit: 10,
+        }),
+      ).rejects.toThrow(/exit code 137 when it checked the pattern/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe("runStructuralSearch and ast-grep run", () => {
+  // `scan` with a rule on stdin replaces `run --pattern`; each search finds
+  // the files that `run` finds. With a language, neither searches a file
+  // whose name has no extension of that language, also when it is named.
+  it.each([
+    { lang: "bash", paths: ["bin/script"] },
+    { lang: "bash", paths: ["."] },
+    { lang: undefined, paths: ["."] },
+  ])(
+    "finds the files of ast-grep run: $lang $paths",
+    async ({ lang, paths }) => {
+      const root = await realpath(
+        await mkdtemp(join(tmpdir(), "structural-search-")),
+      )
+      const checkoutPath = join(root, "checkout")
+      await mkdir(join(checkoutPath, "bin"), { recursive: true })
+      await writeFile(
+        join(checkoutPath, "bin", "script"),
+        "#!/bin/sh\necho hi\n",
+      )
+      await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
+      await writeFile(join(checkoutPath, "main.py"), "print(1)\n")
+      const pattern = "echo $A"
+      // `run` exits with 1 when it finds nothing.
+      const runFiles = spawnSync(
+        "ast-grep",
+        [
+          "run",
+          "--config",
+          "/dev/null",
+          "--pattern",
+          pattern,
+          ...(lang ? ["--lang", lang] : []),
+          "--json=stream",
+          "--",
+          ...paths,
+        ],
+        { cwd: checkoutPath, encoding: "utf8" },
+      )
+        .stdout.split("\n")
+        .filter(Boolean)
+        .map((line) => (JSON.parse(line) as { file: string }).file)
+      stubBunSpawnWithNode()
+
+      try {
+        const matches = await runStructuralSearch({
+          checkoutPath,
+          pattern,
+          lang,
+          paths: paths.map((path) => join(checkoutPath, path)),
+          limit: 10,
+        })
+
+        expect(
+          matches.map((match) => relative(checkoutPath, String(match.file))),
+        ).toEqual(runFiles)
+      } finally {
+        vi.unstubAllGlobals()
+        await rm(root, { recursive: true, force: true })
+      }
+    },
+  )
 })
 
 describe("structural search path containment", () => {
