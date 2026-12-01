@@ -218,9 +218,16 @@ describe("the verifier of an OrgBench task", () => {
       { length: 9 },
       (_, n) => `https://github.com/zulip/zulip/issues/${n + 1}`,
     )
+    // Up to twice the gold plus two citations in all cost nothing: here
+    // three related records beside the one gold record.
+    expect(
+      grade(gold, `chat/zulip/378/2538271.md\n${dump.slice(0, 3).join("\n")}`)
+        .citation,
+    ).toBe(1)
+    // A dump of each hit scores low: 4 free citations of 10.
     expect(
       grade(gold, `chat/zulip/378/2538271.md\n${dump.join("\n")}`).citation,
-    ).toBeCloseTo(3 / 10, 3)
+    ).toBeCloseTo(4 / 10, 3)
   })
 })
 

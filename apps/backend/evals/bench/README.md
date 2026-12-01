@@ -123,7 +123,7 @@ The recorder reserves $0.25 for each chat call before it sends it, so a cap must
 factory eval knowledge:orgbench --repo CHECKOUT --out judged.json --max-cost 0.5 -- judge --task tasks/zulip-v2/ID --answer ANSWER.md
 ```
 
-Before the panel judges, `judge` changes the citations of each arm to source URLs (a corpus path to its GitHub or chat URL, a mounted repository file to its GitHub URL at the SHA of T) and removes the names of the tools and the layout of each arm. Each panel model gives each claim `full`, `partial` or `none`; the score of a claim is the median, and the rubric score is the mean. The reward of T3 is half its citation score and half its rubric score. The citation score is the recall of the gold records, scaled down when the answer cites more than two other records.
+Before the panel judges, `judge` changes the citations of each arm to source URLs (a corpus path to its GitHub or chat URL, a mounted repository file to its GitHub URL at the SHA of T) and removes the names of the tools and the layout of each arm. Each panel model gives each claim `full`, `partial` or `none`; the score of a claim is the median, and the rubric score is the mean. The reward of T3 is half its citation score and half its rubric score. The citation score is the recall of the gold records, scaled down when the answer cites more records in all than twice the gold plus two: a few related records cost nothing, and a list of each search hit scores low.
 
 ## The arms
 

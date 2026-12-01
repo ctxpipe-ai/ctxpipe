@@ -504,7 +504,7 @@ const python = (code: string, ...args: string[]) =>
   )
 
 describe("the runner, recorder and analyzer of the arm tools", () => {
-  it("mounts only the repositories, adds the source tools, and keys the cache on the twin", () => {
+  it("mounts only the repositories of the question, adds the source tools, and keys the cache on the twin", () => {
     const result = JSON.parse(
       python(
         `import run
@@ -515,7 +515,7 @@ twin = config["twins"]["zulip-v2"]
 args = SimpleNamespace(out=Path("/runs/x"))
 model = config["models"]["haiku"]
 corpus = Path("/corpus/view")
-task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t1-python-zulip-api-938"
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
 job = run.job_config(args, config, twin, "tools", config["arms"]["tools"], model, task, "r1", corpus)
 import os
 os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
@@ -523,7 +523,7 @@ env = run.harbor_env(args, config, config["arms"]["tools"], model, "r1", None, c
 print(json.dumps({
   "job": job,
   "env": {k: v for k, v in env.items() if k.startswith(("SOURCE_TWIN", "GITHUB_SNAPSHOT", "MCP_PROXY"))},
-  "preamble": run.preamble(config, twin, config["arms"]["tools"]),
+  "preamble": run.preamble(config, twin, config["arms"]["tools"], run.task_repos(task)),
   # The Harbor of the host is no part of the key that this test checks.
   "keys": [(setattr(run, "version", lambda name: "1.0"), run.cache_key(config, twin, arm, model, task, 1, None))[1] for arm in ("tools", "b1plus")],
 }))`,
@@ -533,8 +533,14 @@ print(json.dumps({
     expect(job.environment.mounts).toEqual([
       {
         type: "bind",
-        source: "/corpus/view/repos",
-        target: "/app/org/repos",
+        source: "/corpus/view/repos/zulip",
+        target: "/app/org/repos/zulip",
+        read_only: true,
+      },
+      {
+        type: "bind",
+        source: "/corpus/view/repos/zulip-terminal",
+        target: "/app/org/repos/zulip-terminal",
         read_only: true,
       },
     ])
@@ -571,6 +577,50 @@ print(json.dumps({
     expect(preamble).toContain("GET /api/v1/users/me/{channel_id}/topics")
     expect(preamble).not.toMatch(/\/app\/org\/(github|chat)|ctxpipe/)
     expect(keys[0]).not.toBe(keys[1])
+  })
+
+  it("gives the arms checkout, tools and ctx the same checkout, and the same words except the sources", () => {
+    const result = JSON.parse(
+      python(
+        `import run
+from pathlib import Path
+from types import SimpleNamespace
+config = json.load(open(run.BENCH / "arms.json"))
+twin = config["twins"]["zulip-v2"]
+args = SimpleNamespace(out=Path("/runs/x"))
+model = config["models"]["haiku"]
+task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t5-zulip-terminal-1663"
+print(json.dumps({arm: {
+  "mounts": run.job_config(args, config, twin, arm, config["arms"][arm], model, task, "r1", Path("/corpus/view"))["environment"]["mounts"],
+  "preamble": run.preamble(config, twin, config["arms"][arm], run.task_repos(task)),
+} for arm in ("checkout", "tools", "ctx")}))`,
+      ),
+    )
+    const checkout =
+      "The repositories of the question are checked out at the snapshot commit: https://github.com/zulip/zulip in /app/org/repos/zulip, https://github.com/zulip/zulip-terminal in /app/org/repos/zulip-terminal."
+    for (const arm of ["checkout", "tools", "ctx"]) {
+      expect(result[arm].mounts).toEqual(result.checkout.mounts)
+      expect(result[arm].preamble).toContain(checkout)
+      expect(result[arm].preamble).toMatch(
+        /Use only those sources, not the web\./,
+      )
+    }
+    expect(result.checkout.preamble).not.toMatch(
+      /GitHub MCP|ctxpipe|Zulip REST/,
+    )
+    expect(result.ctx.preamble).toContain("ctxpipe MCP tools")
+    expect(result.ctx.preamble).not.toContain("/app is empty")
+    // Only the sentence of the sources differs: the text before and after it is the same.
+    const around = (text: string) => [
+      text.slice(0, text.indexOf(checkout)),
+      text.slice(text.indexOf("Use only those sources")),
+    ]
+    expect(around(result.tools.preamble)).toEqual(
+      around(result.checkout.preamble),
+    )
+    expect(around(result.ctx.preamble)).toEqual(
+      around(result.checkout.preamble),
+    )
   })
 
   it("sees a gold issue or chat topic through its source record, and counts the source calls", () => {

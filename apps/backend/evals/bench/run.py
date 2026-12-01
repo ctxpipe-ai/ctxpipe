@@ -124,8 +124,19 @@ def check_task(task_dir):
         raise SystemExit(f'{task_dir.name}: task.toml must set [agent] network_mode = "allowlist", allowed_hosts = [] and [verifier] network_mode = "no-network"')
 
 
-def preamble(config, twin, arm):
-    where = arm["where"].format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"])
+def task_repos(task_dir):
+    """The repositories of a question (`repos` of task.toml, as `owner/name`): the checkout of an arm with `mountRepos`."""
+    return task_config(task_dir)["metadata"]["repos"]
+
+
+def checkout(repos):
+    """The sentence that names the checkout of each repository of the question, with its git remote."""
+    places = ", ".join(f"https://github.com/{repo} in /app/org/repos/{repo.split('/')[1]}" for repo in repos)
+    return f"The repositories of the question are checked out at the snapshot commit: {places}."
+
+
+def preamble(config, twin, arm, repos):
+    where = arm["where"].format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
     return config["preamble"].format(about=twin["about"], where=where)
 
 
@@ -160,8 +171,12 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     if arm["mountCorpus"]:
         environment["mounts"] = [{"type": "bind", "source": str(corpus_dir), "target": "/app/org", "read_only": True}]
     if arm.get("mountRepos"):
-        # Only the repositories of the corpus: no file of the context repo.
-        environment["mounts"] = [{"type": "bind", "source": str(corpus_dir / "repos"), "target": "/app/org/repos", "read_only": True}]
+        # The checkout of each repository of the question: no other
+        # repository, and no file of the context repo.
+        environment["mounts"] = [
+            {"type": "bind", "source": str(corpus_dir / "repos" / repo.split("/")[1]), "target": f"/app/org/repos/{repo.split('/')[1]}", "read_only": True}
+            for repo in task_repos(task_dir)
+        ]
     if arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
@@ -175,7 +190,7 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             # The server takes a token of each request; the twin needs none, so this one is not a credential.
             "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
         }]
-    instructions = [preamble(config, twin, arm)]
+    instructions = [preamble(config, twin, arm, task_repos(task_dir))]
     if arm["goldContext"]:
         instructions.append(gold_context(task_dir, corpus_dir))
     return {
@@ -254,7 +269,7 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "snapshot": corpus.snapshot(twin, size),
         "harness": {"harbor": version("harbor"), "claudeCode": config["claudeCodeVersion"], "maxTurns": config["maxTurns"]},
         "model": model,
-        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm)},
+        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, task_repos(task_dir))},
         "trial": trial,
     }
     if arm.get("sourceTools"):
@@ -412,7 +427,7 @@ def main():
     parser.add_argument("--mcp-url", default="https://app.ctxpipe.ai/mcp", help="the MCP of the CTX arm with no --candidate (D4: production)")
     parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans (local-bench: the span files of the bench stack)")
     parser.add_argument("--candidate", action="append", default=[], metavar="REF", help="a generation: a candidate build (a git ref) against the kept build on the bench stack; give it once for each candidate")
-    parser.add_argument("--kept", default="origin/main", metavar="REF", help="the kept build of a generation (default: origin/main)")
+    parser.add_argument("--kept", metavar="REF", help="the kept build of a generation (default: origin/main); alone, the CTX arm runs this build on the bench stack, and the other arms run too")
     parser.add_argument("--no-tool-search-arm", action="store_true", help="a generation also runs the diagnostic arm: the kept build with Claude Code tool search off")
     parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {MAX_AGENTS} in a generation, else 1; at most {MAX_AGENTS})")
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a generation: B1+ runs again on the first N tasks (default: tiers.json)")
@@ -447,13 +462,13 @@ def main():
             raise SystemExit("--server-reserve-usd can lower the reserve of a CTX run, never raise it")
         server_reserve = args.server_reserve_usd
     builds = {}
-    if args.candidate:
+    if args.candidate or args.kept:
         # Production cannot serve unmerged code (D4): each build of a
         # generation, the kept one too, is a backend of the bench stack on the
         # same hydrated store (README.md, "Generations").
         if "ctx" not in arms:
-            raise SystemExit("--candidate needs the arm ctx")
-        builds = {build_of(KEPT): args.kept} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
+            raise SystemExit("--candidate and --kept need the arm ctx")
+        builds = {build_of(KEPT): args.kept or "origin/main"} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
         ctx_arms = [f"ctx:{name}" for name in builds] + ([NO_TOOL_SEARCH] if args.no_tool_search_arm else [])
         arms = [a for a in arms if a != "ctx"] + ctx_arms
     elif args.no_tool_search_arm:
@@ -594,7 +609,7 @@ def main():
         endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
         key = os.environ.get("CTXPIPE_API_KEY") if arm["mcp"] else None
         task_dir = args.tasks_dir / task
-        files = corpus_dir() if arm["mountCorpus"] or arm["goldContext"] or arm.get("sourceTools") else None
+        files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
         run = None
         for attempt in range(1, 4):
             if attempt > 1:
@@ -726,7 +741,7 @@ def main():
                         append({**cached, "cached": True})
                         print(f"cached {model_name} {arm_name} {task} trial {trial}", flush=True)
                         continue
-                    if builds and not fresh:
+                    if args.candidate and not fresh:
                         print(f"skip {model_name} {arm_name} {task} trial {trial}: not in the cache, and a generation takes its baselines from the cache", flush=True)
                         continue
                 # The model gateway stops the agent at the cap of the run. The
