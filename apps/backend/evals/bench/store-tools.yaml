@@ -11,8 +11,8 @@
 #   8082, as in source-tools.yaml.
 # - ctxpipe-atlassian-mcp is the open-source Atlassian MCP server
 #   (sooperset/mcp-atlassian), read-only, on port 8083, with the Jira and
-#   Confluence of the twin as its Server/DC sites. The token is no
-#   credential: the twin takes any token.
+#   Confluence of the twin as its Server/DC sites. The token
+#   (ATLASSIAN_SNAPSHOT_TOKEN of run.py) is no credential: the twin takes any token.
 #
 # The egress allowlist of the agent holds github-snapshot,
 # atlassian-snapshot and lists-snapshot (aliases of the twin), never a real
@@ -42,9 +42,9 @@ services:
     depends_on: [ctxpipe-store-twin]
     environment:
       JIRA_URL: http://localhost/jira
-      JIRA_PERSONAL_TOKEN: orgbench-snapshot
+      JIRA_PERSONAL_TOKEN: ${ATLASSIAN_SNAPSHOT_TOKEN:?}
       CONFLUENCE_URL: http://localhost/confluence
-      CONFLUENCE_PERSONAL_TOKEN: orgbench-snapshot
+      CONFLUENCE_PERSONAL_TOKEN: ${ATLASSIAN_SNAPSHOT_TOKEN:?}
       READ_ONLY_MODE: "true"
       # Over HTTP the server takes the credentials of its environment only with this flag.
       ALLOW_GLOBAL_CRED_FALLBACK: "true"

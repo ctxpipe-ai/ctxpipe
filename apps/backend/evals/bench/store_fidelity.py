@@ -59,7 +59,7 @@ def get(url, pace=1.0, token=None):
 
 
 def jira(base, words, real, pace):
-    window = f' AND created < "{T}" AND updated >= "{SINCE}"' if real else ""
+    window = f' AND created < "{T}"' if real else ""
     jql = f'project = FLINK AND text ~ "{words}"{window}'
     data = get(f"{base}/rest/api/2/search?" + urllib.parse.urlencode({"jql": jql, "fields": "key", "maxResults": 10}), pace)
     return data["total"], [issue["key"] for issue in data["issues"]]

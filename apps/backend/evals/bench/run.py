@@ -206,8 +206,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     }
 
 
-# The token that the GitHub MCP server needs in each request. The twin needs
-# no token, so it is no credential; the server checks only its prefix.
+# The token that the GitHub MCP server needs in each request, and that the
+# Atlassian MCP server sends. The twin needs no token, so it is no
+# credential; the GitHub server checks only its prefix.
 SNAPSHOT_TOKEN = "ghp_orgbench-snapshot"
 
 
@@ -246,6 +247,7 @@ def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None
     if arm.get("sourceTools") and twin.get("store"):
         env.update(
             GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            ATLASSIAN_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             STORE_TWIN_SCRIPT=str(BENCH / "store_twin.py"),
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
             STORE_TWIN_STORE=str(Path(twin["store"]).expanduser()),

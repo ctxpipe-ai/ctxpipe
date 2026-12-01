@@ -78,14 +78,14 @@ def write(path, value):
 
 
 def pull_jira(raw):
-    """Each FLINK issue updated since SINCE, with all fields, comments and the changelog; then the project and the fields."""
+    """Each FLINK issue, with all fields, comments and the changelog; then the project and the fields."""
     out = raw / "jira"
     write(out / "fields.json", get_json(f"{JIRA}/rest/api/2/field"))
     write(out / "project-FLINK.json", get_json(f"{JIRA}/rest/api/2/project/FLINK"))
-    jql = f'project = FLINK AND updated >= "{SINCE}" ORDER BY key ASC'
+    jql = "project = FLINK ORDER BY key ASC"
     start, total = 0, None
     while total is None or start < total:
-        page_file = out / "pages" / f"{start:06d}.json"
+        page_file = out / "pages-all" / f"{start:06d}.json"
         if page_file.exists():
             page = json.loads(page_file.read_text())
         else:
