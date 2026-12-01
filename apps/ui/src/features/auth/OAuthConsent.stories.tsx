@@ -191,7 +191,33 @@ export const ConsentSkeletonMatchesLoaded = meta.story({
   },
   render: (args) => (
     <SkeletonMatchFrame
-      skeleton={<OAuthConsentSkeleton />}
+      skeleton={
+        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+      }
+      loaded={<OAuthConsent {...args} />}
+    />
+  ),
+  play: async ({ canvasElement }) => {
+    await document.fonts.ready
+    await expectSkeletonMatchesLoaded(canvasElement)
+  },
+})
+
+/**
+ * OAuth consent screen on a phone while the session and the organizations
+ * load: the texts wrap to more lines, and the skeleton keeps the box.
+ */
+export const ConsentSkeletonMatchesLoadedNarrow = meta.story({
+  parameters: {
+    intent:
+      "Catches a consent loading panel that jumps on a phone, where the texts wrap to more lines. Not for the consent choices.",
+  },
+  render: (args) => (
+    <SkeletonMatchFrame
+      className="max-w-sm"
+      skeleton={
+        <OAuthConsentSkeleton clientId={args.clientId} scopes={args.scopes} />
+      }
       loaded={<OAuthConsent {...args} />}
     />
   ),

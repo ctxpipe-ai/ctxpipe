@@ -39,11 +39,7 @@ export function OAuthOrganizationSelector({
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel>
-        <TitleBlock
-          size="page"
-          title="Choose an organization"
-          description="Claude will use ctxpipe data from this organization. The choice is bound to this connection and will not change when you switch organizations later."
-        />
+        <SelectorTitle />
 
         {organizations.length > 0 ? (
           <RadioGroup
@@ -111,21 +107,25 @@ export function OAuthOrganizationSelector({
   )
 }
 
+function SelectorTitle() {
+  return (
+    <TitleBlock
+      size="page"
+      title="Choose an organization"
+      description="Claude will use ctxpipe data from this organization. The choice is bound to this connection and will not change when you switch organizations later."
+    />
+  )
+}
+
 /**
- * The box of the organization choice while the organizations load: the
- * title, two option rows and Continue.
+ * The organization choice while the organizations load: the title as text
+ * (it wraps as on the loaded page), two option rows and Continue as bones.
  */
 export function OAuthOrganizationSelectorSkeleton() {
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel aria-label="Loading organizations">
-        <div aria-hidden className="flex flex-col gap-pair">
-          <SkeletonCapLine className="type-title" boneClassName="w-56" />
-          <SkeletonCapLine
-            className="type-body"
-            boneClassName={["w-full", "w-2/3"]}
-          />
-        </div>
+        <SelectorTitle />
         <div aria-hidden className="flex flex-col gap-2">
           {[0, 1].map((row) => (
             <div

@@ -3,11 +3,7 @@ import { useState } from "react"
 import { Button } from "@/components/ui/Button"
 import { Checkbox } from "@/components/ui/Checkbox"
 import { InlineAlert } from "@/components/ui/InlineAlert"
-import {
-  Skeleton,
-  SkeletonButton,
-  SkeletonCapLine,
-} from "@/components/ui/Skeleton"
+import { SkeletonButton } from "@/components/ui/Skeleton"
 import { TitleBlock } from "@/components/ui/TitleBlock"
 import {
   OrganizationPicker,
@@ -66,17 +62,13 @@ export function OAuthConsent({
 }) {
   const [allowWrite, setAllowWrite] = useState(false)
   const [organizationIds, setOrganizationIds] = useState(defaultOrganizationIds)
-  const fixedScopes = scopes.filter((scope) => scope !== WRITE_SCOPE)
-  const requestsWrite = scopes.includes(WRITE_SCOPE)
-  const allowedScopes = allowWrite ? scopes : fixedScopes
+  const allowedScopes = allowWrite
+    ? scopes
+    : scopes.filter((scope) => scope !== WRITE_SCOPE)
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel>
-        <TitleBlock
-          size="page"
-          title="Authorize client"
-          description="The client below asks for access to ctxpipe data. It can reach only the organizations you select. You can change them later in Connected apps."
-        />
+        <ConsentTitle />
 
         {organizations.length > 0 ? (
           <OrganizationPicker
@@ -159,44 +151,83 @@ export function OAuthConsent({
   )
 }
 
+function ConsentTitle() {
+  return (
+    <TitleBlock
+      size="page"
+      title="Authorize client"
+      description="The client below asks for access to ctxpipe data. It can reach only the organizations you select. You can change them later in Connected apps."
+    />
+  )
+}
+
+/** The client and the scopes it asks for, with the write choice. */
+function RequestedAccess(props: {
+  clientId: string | null
+  scopes: string[]
+  allowWrite: boolean
+  onAllowWriteChange: (allowWrite: boolean) => void
+  isDisabled?: boolean
+}) {
+  const fixedScopes = props.scopes.filter((scope) => scope !== WRITE_SCOPE)
+  const requestsWrite = props.scopes.includes(WRITE_SCOPE)
+  return (
+    <div className="space-y-related">
+      <p className="type-body">
+        <span className="text-muted-foreground">Client ID:</span>{" "}
+        <span className="font-mono">{props.clientId ?? "unknown"}</span>
+      </p>
+      <div className="flex flex-col gap-pair">
+        <p className="type-body text-muted-foreground">Requested access:</p>
+        {fixedScopes.length > 0 ? (
+          <ul className="flex list-disc flex-col gap-pair pl-5 text-foreground">
+            {fixedScopes.map((scope) => (
+              <li key={scope} className="type-body">
+                {SCOPE_TEXT[scope] ?? (
+                  <span className="font-mono text-xs">{scope}</span>
+                )}
+              </li>
+            ))}
+          </ul>
+        ) : requestsWrite ? null : (
+          <p className="type-body">No access requested.</p>
+        )}
+        {requestsWrite ? (
+          <Checkbox
+            isSelected={props.allowWrite}
+            onChange={props.onAllowWriteChange}
+            isDisabled={props.isDisabled}
+          >
+            Also allow changes: propose and record knowledge in the selected
+            organizations. Leave this off for read-only access.
+          </Checkbox>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
 /**
- * The box of the consent page while the session and the organizations load:
- * the title, the organization picker, the request and the two actions.
+ * The consent page while the session and the organizations load. The title
+ * and the request come from the URL, so they show as text, and they wrap as
+ * on the loaded page. The organizations and the actions are bones.
  */
-export function OAuthConsentSkeleton() {
+export function OAuthConsentSkeleton(props: {
+  clientId: string | null
+  scopes: string[]
+}) {
   return (
     <main className="mx-auto max-w-xl px-6 py-16 text-foreground">
       <AuthPanel aria-label="Loading authorization">
-        <div aria-hidden className="flex flex-col gap-pair">
-          <SkeletonCapLine className="type-title" boneClassName="w-56" />
-          <SkeletonCapLine
-            className="type-body"
-            boneClassName={["w-full", "w-2/3"]}
-          />
-        </div>
+        <ConsentTitle />
         <OrganizationPickerSkeleton />
-        <div aria-hidden className="space-y-related">
-          <SkeletonCapLine className="type-body" boneClassName="w-56" />
-          {/* The usual request of the plugin: read (two lines), offline
-              access and the write choice. */}
-          <div className="flex flex-col gap-pair">
-            <SkeletonCapLine className="type-body" boneClassName="w-36" />
-            <div className="flex flex-col gap-pair pl-5">
-              <SkeletonCapLine
-                className="type-body"
-                boneClassName={["w-full", "w-1/3"]}
-              />
-              <SkeletonCapLine className="type-body" boneClassName="w-72" />
-            </div>
-            <div className="flex items-center gap-2">
-              <Skeleton className="size-4.5 shrink-0" />
-              <SkeletonCapLine
-                className="min-w-0 flex-1 type-body"
-                boneClassName={["w-full", "w-1/2"]}
-              />
-            </div>
-          </div>
-        </div>
+        <RequestedAccess
+          clientId={props.clientId}
+          scopes={props.scopes}
+          allowWrite={false}
+          onAllowWriteChange={() => undefined}
+          isDisabled
+        />
         <div aria-hidden className="flex justify-end gap-3">
           <SkeletonButton label="Deny" />
           <SkeletonButton label="Allow" />

@@ -89,7 +89,7 @@ export function ConsentPage() {
   }
 
   if (sessionPending || organizationsPending) {
-    return <OAuthConsentSkeleton />
+    return <OAuthConsentSkeleton clientId={clientId} scopes={scopes} />
   }
 
   return (

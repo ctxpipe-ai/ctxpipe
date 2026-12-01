@@ -2,7 +2,6 @@ import {
   type ComponentProps,
   type CSSProperties,
   createContext,
-  Fragment,
   type ReactNode,
   Suspense,
   use,
@@ -355,27 +354,15 @@ export function SkeletonText(props: {
  * A bone on one line of text with a `type-*` role. The role trims the line to
  * the cap height, so the line has the box of the loaded text, and the bone is
  * one cap high on the baseline. Put the role in `className` and the bone width
- * in `boneClassName`. For a paragraph of more lines, give one width for each
- * line: the bones are then one line height apart in one trimmed block, as the
- * lines of the loaded paragraph are. Use `SkeletonText` for text with no role.
+ * in `boneClassName`. Use `SkeletonText` for text with no role.
  */
 export function SkeletonCapLine(props: {
   className: string
-  boneClassName: string | readonly string[]
+  boneClassName: string
 }) {
-  const lines =
-    typeof props.boneClassName === "string"
-      ? [props.boneClassName]
-      : props.boneClassName
   return (
     <span className={cn("block", props.className)}>
-      {lines.map((line, index) => (
-        // oxlint-disable-next-line react/no-array-index-key -- fixed lines
-        <Fragment key={index}>
-          {index > 0 ? <br /> : null}
-          <Skeleton className={cn("h-[1cap]", line)} />
-        </Fragment>
-      ))}
+      <Skeleton className={cn("h-[1cap]", props.boneClassName)} />
     </span>
   )
 }
