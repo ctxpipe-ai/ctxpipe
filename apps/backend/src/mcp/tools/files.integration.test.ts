@@ -1,5 +1,6 @@
 import { rmSync } from "node:fs"
-import { type AddressInfo, createServer } from "node:http"
+import { createServer } from "node:http"
+import type { AddressInfo } from "node:net"
 import { matchesGlob } from "node:path"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
