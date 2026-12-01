@@ -76,8 +76,12 @@ async function nextJob() {
 // The scope gid of the job: its one supplementary group (CTX-1893).
 const scopeGid = 2_000_001
 
-function grants(jobUid: number, folder: string) {
-  return `uid ${jobUid}\ngroup ${scopeGid}\nread ${checkout}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
+function grants(
+  jobUid: number,
+  folder: string,
+  { group = scopeGid, read = checkout } = {},
+) {
+  return `uid ${jobUid}\ngroup ${group}\nread ${read}\nwrite ${folder}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`
 }
 
 /**
@@ -126,8 +130,8 @@ function run(
   })
 }
 
-function python(source: string) {
-  return ["python3", "-I", "-c", source]
+function python(source: string, ...args: string[]) {
+  return ["python3", "-I", "-c", source, ...args]
 }
 
 /** The live processes (not zombies) whose real, effective or saved uid is `jobUid`. */
@@ -631,8 +635,8 @@ for case in json.loads(sys.argv[1]):
 print(json.dumps(worked))
 `
     const result = await run(
-      `uid ${jobUid}\ngroup ${own.gid}\nread ${ownCheckout}\nwrite ${ownJob}\nenv PATH=/usr/local/bin:/usr/bin:/bin\n`,
-      ["python3", "-I", "-c", probe, JSON.stringify(cases)],
+      grants(jobUid, ownJob, { group: own.gid, read: ownCheckout }),
+      python(probe, JSON.stringify(cases)),
     )
     expect(result.status).toBe("exit 0\n")
     return JSON.parse(result.stdout) as string[]
@@ -704,12 +708,12 @@ print(json.dumps(worked))
   }
 
   it("reaches the paths of its own scope", async () => {
-    const own_ = targets(own)
+    const ownTargets = targets(own)
     const worked = await reachable([
-      { op: "stat", path: own_.files[0] as string },
-      { op: "open", path: own_.files[0] as string },
+      { op: "stat", path: ownTargets.files[0] as string },
+      { op: "open", path: ownTargets.files[0] as string },
       { op: "list", path: ownCheckout },
-      { op: "readlink", path: own_.links[0] as string },
+      { op: "readlink", path: ownTargets.links[0] as string },
     ])
     expect(worked).toHaveLength(4)
   })
