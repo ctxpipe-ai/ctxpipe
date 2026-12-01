@@ -563,7 +563,7 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("indexes each Cargo workspace root with the lean config, again without dependencies when it does not fit, and reports the roots that failed", async () => {
+  it("indexes each Cargo workspace root with the lean config, again without dependencies when it does not fit, and reports the roots that failed and the roots without dependencies", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     const shardPath = join(directory, "shards", "rust.scip")
@@ -580,7 +580,7 @@ describe("runScipIndexer", () => {
       server: ["crates/core/src/lib.rs"],
       "tools/cli": ["src/main.rs"],
     }
-    const leanDocuments: Record<string, string[]> = {
+    const withoutDependencies: Record<string, string[]> = {
       "tools/big": ["src/lib.rs"],
     }
     const runs: Array<[string, boolean]> = []
@@ -600,7 +600,7 @@ describe("runScipIndexer", () => {
       )
       const root = (argv[2] as string).slice(2)
       runs.push([root, noDeps])
-      const paths = (noDeps ? leanDocuments : documents)[root]
+      const paths = (noDeps ? withoutDependencies : documents)[root]
       // The kernel stops a root that does not fit with SIGKILL.
       if (!paths) return fakeSubprocess(Promise.resolve(137))
       writeFileSync(
@@ -612,6 +612,9 @@ describe("runScipIndexer", () => {
       return fakeSubprocess(Promise.resolve(0))
     })
     vi.stubGlobal("Bun", { spawn })
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => {})
 
     try {
       const result = await runScipIndexer({
@@ -649,7 +652,18 @@ describe("runScipIndexer", () => {
         "tools/big/src/lib.rs",
         "tools/cli/src/main.rs",
       ])
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.rust_roots",
+          roots: 4,
+          indexed: 3,
+          withoutDependencies: 1,
+          rootsWithoutDependencies: ["tools/big"],
+          failed: 1,
+        }),
+      )
     } finally {
+      vi.restoreAllMocks()
       await rm(directory, { recursive: true, force: true })
     }
   })
