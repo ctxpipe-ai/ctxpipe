@@ -327,3 +327,21 @@ it(
     expect(paths).toEqual(["lib/greet/greet.go"])
   },
 )
+
+it(
+  // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
+  // which the SDK of the image does not satisfy.
+  "indexes a net11.0 project with the real scip-dotnet, also when global.json pins an older SDK",
+  { timeout: 300_000 },
+  async () => {
+    const { result, paths, symbols } = await indexFixture(
+      "scip-dotnet",
+      "dotnet",
+    )
+    expect(result).toEqual({})
+    expect(paths).toContain("src/Greeter/Greeter.cs")
+    expect(symbols).toContainEqual(
+      expect.stringContaining("Fixture/Greeter#Greet()."),
+    )
+  },
+)
