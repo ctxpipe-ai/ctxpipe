@@ -1817,19 +1817,19 @@ export const AutomaticUpgradesOnAndOff = meta.story({
 export const MemberSeesAutomaticUpgrades = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await waitFor(() =>
-      expect(
-        canvas.getByRole("switch", { name: "Automatic upgrades" }),
-      ).toBeDisabled(),
-    )
+    // The switch is also disabled while the role loads, so wait for the text
+    // of the member state first.
     expect(
-      canvas.getByRole("switch", { name: "Automatic upgrades" }),
-    ).not.toBeChecked()
-    expect(
-      canvas.getByText(
+      await canvas.findByText(
         "An owner or admin starts each upgrade, and can turn this on.",
       ),
     ).toBeVisible()
+    expect(
+      canvas.getByRole("switch", { name: "Automatic upgrades" }),
+    ).toBeDisabled()
+    expect(
+      canvas.getByRole("switch", { name: "Automatic upgrades" }),
+    ).not.toBeChecked()
   },
   beforeEach: ({ msw }) => {
     msw.use(
