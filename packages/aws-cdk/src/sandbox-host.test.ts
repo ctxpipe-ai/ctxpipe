@@ -6,7 +6,7 @@ import { describe, expect, it } from "vitest"
 import { CtxPipe } from "./ctxpipe"
 import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { AGENT_VAULT_IMAGE } from "./internal/sandbox-host-construct"
-import { testDomain } from "./test-fixtures"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 function synth(overrides: Partial<CtxPipeProps> = {}): Template {
@@ -20,6 +20,7 @@ function synth(overrides: Partial<CtxPipeProps> = {}): Template {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
     ...overrides,
   })
   return Template.fromStack(stack)

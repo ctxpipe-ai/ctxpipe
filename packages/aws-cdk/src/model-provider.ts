@@ -7,6 +7,9 @@ import type { Construct } from "constructs"
 import {
   bedrockPlaneEmbeddingModel,
   bedrockProfileGeography,
+  JEV_PROVIDER,
+  knowledgePlaneSettingsProblem,
+  OPENROUTER_DEFAULT_URL,
 } from "./internal/knowledge-plane-settings"
 import type {
   CtxPipeDecisionModelProps,
@@ -37,6 +40,8 @@ export interface ResolvedModelProviderConfig {
   readonly highModel: string
   readonly embeddingModel?: string
   readonly visionModel?: string
+  /** Value for MODEL_PROVIDER_ALLOWLIST (OpenRouter provider slugs). */
+  readonly providerAllowlist?: string
   readonly consumerApiKey?: cdk.SecretValue
   readonly consumerApiKeyBinding?: ModelProviderSecretBinding
   readonly taskRolePolicy?: iam.PolicyStatement
@@ -49,7 +54,7 @@ export interface ResolvedDecisionModelConfig {
   readonly baseUrl?: string
 }
 
-interface ModelContainerConfig {
+export interface ModelContainerConfig {
   readonly environment: Record<string, string>
   readonly secrets: Record<string, ecs.Secret>
 }
@@ -154,6 +159,21 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
       "OpenAI-like modelProvider requires models.fast (non-empty model ID)",
     )
   }
+
+  // The backend does not start with an allowlist on another API.
+  if (props.providerAllowlist?.length && !onOpenRouter(props.baseUrl)) {
+    throw new Error(
+      `modelProvider.providerAllowlist filters OpenRouter providers, so it needs a baseUrl on openrouter.ai; got ${JSON.stringify(props.baseUrl)}`,
+    )
+  }
+}
+
+function onOpenRouter(url: string): boolean {
+  try {
+    return new URL(url.trim()).hostname === "openrouter.ai"
+  } catch {
+    return false
+  }
 }
 
 /**
@@ -206,6 +226,7 @@ export function resolveModelProvider(
     highModel: tiers.high,
     embeddingModel,
     visionModel: props.models.vision?.trim() || undefined,
+    providerAllowlist: props.providerAllowlist?.join(",") || undefined,
     consumerApiKey: props.apiKey,
   }
 }
@@ -252,6 +273,10 @@ export function buildModelContainerConfig(
     environment.MODEL_EMBEDDING_NAME = resolved.embeddingModel
   }
 
+  if (resolved.providerAllowlist) {
+    environment.MODEL_PROVIDER_ALLOWLIST = resolved.providerAllowlist
+  }
+
   const secrets: Record<string, ecs.Secret> = {}
 
   if (resolved.kind === "openai-like" && resolved.consumerApiKeyBinding) {
@@ -272,4 +297,42 @@ export function buildModelContainerConfig(
   }
 
   return { environment, secrets }
+}
+
+/**
+ * A value that the containers get at deploy (a secret or a token): set, and
+ * not on OpenRouter. A base URL that the app makes, for example of a model
+ * gateway, is not `openrouter.ai`.
+ */
+const DEPLOY_TIME_VALUE = "https://deploy-time.invalid/"
+
+/** The props to change for each problem of `knowledgePlaneSettingsProblem`. */
+const PLANE_SETTINGS_FIXES: Record<
+  NonNullable<ReturnType<typeof knowledgePlaneSettingsProblem>>,
+  string
+> = {
+  "unsupported-provider": "use an openai-like or a bedrock modelProvider",
+  "bad-url": "set modelProvider.baseUrl to a URL",
+  "no-api-key": "set modelProvider.apiKey",
+  "no-region": "set modelProvider.region",
+  "no-decision-key": `set decisionModel. Only an openai-like modelProvider with the base URL ${OPENROUTER_DEFAULT_URL} serves the default decision model (Jev); Bedrock and another base URL have none`,
+  "allowlist-without-jev": `add "${JEV_PROVIDER}" (the OpenRouter provider of Jev, the default decision model) to modelProvider.providerAllowlist, or set decisionModel`,
+}
+
+/**
+ * Throws when the model settings in `config` cannot serve the knowledge
+ * plane. Such a stack deploys with no error, but no Workspace becomes ready.
+ */
+export function checkKnowledgePlaneSettings(
+  config: ModelContainerConfig,
+): void {
+  const env: Record<string, string> = {}
+  for (const [name, value] of Object.entries(config.environment))
+    env[name] = cdk.Token.isUnresolved(value) ? DEPLOY_TIME_VALUE : value
+  for (const name of Object.keys(config.secrets)) env[name] = DEPLOY_TIME_VALUE
+  const problem = knowledgePlaneSettingsProblem(env)
+  if (problem)
+    throw new Error(
+      `The model settings cannot serve the knowledge plane (${problem}): ${PLANE_SETTINGS_FIXES[problem]}.`,
+    )
 }

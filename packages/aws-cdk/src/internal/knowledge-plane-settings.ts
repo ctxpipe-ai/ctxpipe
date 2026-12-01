@@ -11,7 +11,8 @@
  * before each projection (`apps/backend/src/knowledge-plane/model-settings.ts`);
  * the backend images copy this file for that. The env contract test
  * (`apps/backend/src/config/deploy-env-contract.ts`) applies it to the
- * construct and to Compose, and the synth check of CTX-1738 can call it.
+ * construct and to Compose, and the construct applies it at synth
+ * (`checkKnowledgePlaneSettings`).
  * Keep the file free of imports. The values are environment values, as a
  * backend process gets them; an empty value is unset, as in `parseEnv`.
  */

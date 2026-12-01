@@ -14,6 +14,8 @@
     "modelMedium": "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
     "modelHigh": "openai.gpt-oss-120b-1:0?reasoning.effort=high",
     "modelEmbedding": "cohere.embed-v4:0",
+    "decisionProvider": "openrouter",
+    "decisionApiKeySecretArn": "arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe-decision-api-key",
     "@aws-cdk/aws-iam:minimizePolicies": true,
     "@aws-cdk/core:newStyleStackSynthesis": true,
     "@aws-cdk/aws-ecs:disableExplicitDeploymentControllerForCircuitBreaker": true

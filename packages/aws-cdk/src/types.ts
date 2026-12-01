@@ -66,6 +66,15 @@ export interface CtxPipeOpenAiLikeModelProviderProps {
    * Tier model IDs (`fast` required; medium/high/embedding optional).
    */
   readonly models: CtxPipeModelTiers
+  /**
+   * The OpenRouter providers that each model call may go to
+   * (`MODEL_PROVIDER_ALLOWLIST`): provider slugs of the OpenRouter provider
+   * list, for example `["azure", "amazon-bedrock", "google-vertex",
+   * "typesafe"]`. Only with a `baseUrl` on `openrouter.ai`. With the default
+   * decision model (Jev), the list must hold `typesafe`, the provider of Jev.
+   * Default: each provider.
+   */
+  readonly providerAllowlist?: readonly string[]
 }
 
 /**
@@ -88,8 +97,8 @@ export interface CtxPipeBedrockModelProviderProps {
  * The decision model of the knowledge plane: the model that answers its
  * yes/no questions with a probability. Omit it to use Jev on OpenRouter
  * through an `openai-like` `modelProvider` with the OpenRouter base URL.
- * Set it to use another decision provider. Bedrock has no decision model,
- * so a `bedrock` install must set it.
+ * Set it to use another decision provider. Bedrock and another base URL
+ * have no decision model, so such an install must set it: else synth fails.
  */
 export interface CtxPipeDecisionModelProps {
   /** `openrouter` (Jev), `openai` (or a compatible server) or `gemini`. */
@@ -283,7 +292,10 @@ export interface CtxPipeProps {
    */
   readonly orgSlug?: string
   readonly modelProvider: CtxPipeModelProviderProps
-  /** The decision model of the knowledge plane (`DECISION_MODEL_*`). */
+  /**
+   * The decision model of the knowledge plane (`DECISION_MODEL_*`). Required
+   * unless `modelProvider` is `openai-like` on OpenRouter.
+   */
   readonly decisionModel?: CtxPipeDecisionModelProps
   readonly customDomain: CtxPipeCustomDomainProps
   /** A VPC that you have. Default: a new VPC. */
