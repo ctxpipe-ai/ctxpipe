@@ -314,9 +314,6 @@ def pull_labels(puller, scope):
     return labels
 
 
-HANDBOOK_PROJECT = "gitlab-com/content-sites/handbook"
-
-
 def pull_visibility(out, budget):
     """What an anonymous reader sees of each namespace of the pulled items: the
     visibility of the project or group, and for a project the access level of
@@ -370,7 +367,7 @@ def pull_authors(puller, out):
     for start in range(0, len(shas), 20):
         batch = shas[start : start + 20]
         fields = " ".join(f'c{i}: commit(ref: "{sha}") {{ sha author {{ username }} }}' for i, sha in enumerate(batch))
-        repository = puller.query(f'{{ project(fullPath: "{HANDBOOK_PROJECT}") {{ repository {{ {fields} }} }} }}')["project"]["repository"]
+        repository = puller.query(f'{{ project(fullPath: "gitlab-com/content-sites/handbook") {{ repository {{ {fields} }} }} }}')["project"]["repository"]
         for i, sha in enumerate(batch):
             authors[sha] = ((repository.get(f"c{i}") or {}).get("author") or {}).get("username")
     return authors
@@ -672,25 +669,21 @@ def main():
         names = json.loads((out / "labels.json").read_text()) if (out / "labels.json").exists() else {}
         print(json.dumps(freeze(out, scope["T"], names), indent=1))
         return 0
-    if args.command == "visibility":
+    def write(name, make):
+        """Write DIR/<name> from make(); exit 75 when the budget stops it."""
         try:
-            (out / "visibility.json").write_text(json.dumps(pull_visibility(out, args.budget), indent=1))
+            (out / name).write_text(json.dumps(make(), indent=1))
         except BudgetExhausted:
             return 75
         return 0
+
+    if args.command == "visibility":
+        return write("visibility.json", lambda: pull_visibility(out, args.budget))
     puller = Puller(args.out, args.budget)
     if args.command == "authors":
-        try:
-            (out / "handbook-authors.json").write_text(json.dumps(pull_authors(puller, out), indent=1))
-        except BudgetExhausted:
-            return 75
-        return 0
+        return write("handbook-authors.json", lambda: pull_authors(puller, out))
     if args.command == "labels":
-        try:
-            (out / "labels.json").write_text(json.dumps(pull_labels(puller, scope), indent=1))
-        except BudgetExhausted:
-            return 75
-        return 0
+        return write("labels.json", lambda: pull_labels(puller, scope))
     if args.command == "closure":
         jobs, run = pull_closure(puller, scope)
         with ThreadPoolExecutor(args.workers) as pool:
