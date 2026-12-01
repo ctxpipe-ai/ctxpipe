@@ -220,6 +220,25 @@ describe("the broker runs git on explicit repositories only", () => {
     await expect(readFile(marker)).rejects.toThrow()
   })
 
+  it("does not move an HTTPS remote to HTTP through the config of a shared clone", async () => {
+    const ctx = context("repo_downgrade")
+    await phaseCloneCheckout(ctx, { targetHash: shas[1] })
+    // The config that a job wrote sends the HTTPS URL of the remote to a
+    // plain HTTP server.
+    const https = "https://plain-git.invalid/team/app.git"
+    await git(
+      ["config", `url.${ctx.repoGitUrl}.insteadOf`, https],
+      ctx.sharedClonePath,
+    )
+
+    await expect(
+      phaseCloneCheckout(
+        { ...ctx, repoGitUrl: https, plainGit: { url: https, http: false } },
+        { targetHash: shas[2], fromHash: shas[1] },
+      ),
+    ).rejects.toThrow()
+  })
+
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
     const ctx = context("repo_argv")
     const calls = await gitCalls(async () => {

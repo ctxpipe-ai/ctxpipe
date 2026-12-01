@@ -12,6 +12,7 @@ import { dirname, join, posix, relative, resolve, sep } from "node:path"
 import {
   readCheckoutText,
   readContainedDirectory,
+  readContainedFile,
   replaceCheckoutFile,
 } from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
@@ -229,15 +230,26 @@ export async function prepareTypeScriptWorkspace(
       }
     }
 
-    // Keep a package.json only when it is a file inside the checkout.
-    // Replace anything else, such as a symlink that ends outside.
-    const rootManifest = join(checkoutPath, "package.json")
-    const existing = await readCheckoutText(checkoutPath, "package.json").catch(
-      () => null,
-    )
-    if (existing === null || existing === ROOT_PACKAGE_MARKER) {
-      created.push(rootManifest)
-      await replaceCheckoutFile(rootManifest, ROOT_PACKAGE_MARKER)
+    // Keep a package.json when it is a regular file inside the checkout, at
+    // any size. Replace anything else, such as a symlink that ends outside,
+    // and the marker of an earlier run.
+    const existing = await readContainedFile(
+      checkoutPath,
+      "package.json",
+      "",
+      ROOT_PACKAGE_MARKER.length,
+    ).catch(() => null)
+    if (
+      existing === null ||
+      (!("tooLarge" in existing) &&
+        existing.toString("utf8") === ROOT_PACKAGE_MARKER)
+    ) {
+      created.push(join(checkoutPath, "package.json"))
+      await replaceCheckoutFile(
+        checkoutPath,
+        "package.json",
+        ROOT_PACKAGE_MARKER,
+      )
     }
 
     const configPaths = new Map<string, string>()
@@ -255,7 +267,11 @@ export async function prepareTypeScriptWorkspace(
       }
       const derived = join(projectDir, DERIVED_CONFIG)
       created.push(derived)
-      await replaceCheckoutFile(derived, JSON.stringify(config))
+      await replaceCheckoutFile(
+        checkoutPath,
+        posix.join(project.dir, DERIVED_CONFIG),
+        JSON.stringify(config),
+      )
       configPaths.set(project.dir, derived)
     }
     const standaloneConfig = async (dir: string) => {
@@ -264,7 +280,11 @@ export async function prepareTypeScriptWorkspace(
       const path = join(checkoutPath, dir, STANDALONE_CONFIG)
       created.push(path)
       const { config } = await derivedConfig(checkoutPath, project, true)
-      await replaceCheckoutFile(path, JSON.stringify(config))
+      await replaceCheckoutFile(
+        checkoutPath,
+        posix.join(dir, STANDALONE_CONFIG),
+        JSON.stringify(config),
+      )
       return path
     }
     return { configPaths, standaloneConfig, cleanup }

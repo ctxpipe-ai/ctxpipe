@@ -1436,7 +1436,8 @@ async function indexRoot(
           if (prefix !== "") {
             // Never read or write through a symlink at the output.
             await replaceCheckoutFile(
-              input.shard,
+              dirname(input.shard),
+              basename(input.shard),
               prefixScipDocumentPaths(
                 await readJobOutputFile(input.shard),
                 prefix,

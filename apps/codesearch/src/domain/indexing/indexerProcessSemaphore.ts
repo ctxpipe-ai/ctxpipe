@@ -105,7 +105,8 @@ export function withScipIndexerSlot<T>(fn: () => Promise<T>): Promise<T> {
 }
 
 /**
- * A git network command (`clone`, `fetch`, `ls-remote`): it runs beside
+ * A git command with the remote URL in its argv (`clone`, `fetch`,
+ * `ls-remote`, `remote set-url`): it runs beside
  * other network commands, but never while a SCIP indexer runs.
  */
 export function withGitNetworkCommand<T>(fn: () => Promise<T>): Promise<T> {

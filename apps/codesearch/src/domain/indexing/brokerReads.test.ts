@@ -16,7 +16,10 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import { publishMergedScipIndex } from "./phases.js"
-import { scanTypeScriptWorkspace } from "./typeScriptProjects.js"
+import {
+  prepareTypeScriptWorkspace,
+  scanTypeScriptWorkspace,
+} from "./typeScriptProjects.js"
 
 /*
  * The broker traps of reads (ADR-079, decision 4). A job can write its own
@@ -126,5 +129,12 @@ describe("the broker reads checkouts and outputs as hostile data", () => {
     const workspace = await scanTypeScriptWorkspace(checkout)
 
     expect(workspace.monorepo).toBe(false)
+    // The manifest itself stays: the run neither replaces nor removes it.
+    const before = await readFile(join(checkout, "package.json"))
+    const { cleanup } = await prepareTypeScriptWorkspace(checkout, workspace)
+    await cleanup()
+    expect(
+      Buffer.compare(await readFile(join(checkout, "package.json")), before),
+    ).toBe(0)
   })
 })

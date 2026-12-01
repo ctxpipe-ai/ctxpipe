@@ -1,4 +1,4 @@
-import { lstat, mkdir, realpath, rm, rmdir, writeFile } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm, rmdir } from "node:fs/promises"
 import { join, posix, relative } from "node:path"
 
 import { parse } from "yaml"
@@ -7,6 +7,7 @@ import { z } from "zod"
 import {
   readCheckoutText,
   readContainedDirectory,
+  replaceCheckoutFile,
 } from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
@@ -276,15 +277,16 @@ export async function writeDartPackageConfigs(
           },
         ]
       })
-      await writeFile(
-        configPath,
+      // A contained write: a symlink that appeared since the `lstat` is
+      // replaced, not followed.
+      await replaceCheckoutFile(
+        checkoutPath,
+        relative(checkoutPath, configPath),
         JSON.stringify({
           configVersion: 2,
           generator: GENERATOR,
           packages: entries,
         }),
-        // Fail on a file that appeared since the `lstat`, also a symlink.
-        { flag: "wx" },
       )
     }
   } catch (error) {

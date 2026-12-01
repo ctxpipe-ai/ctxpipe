@@ -10,7 +10,15 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path"
+import {
+  basename,
+  dirname,
+  isAbsolute,
+  join,
+  relative,
+  resolve,
+  sep,
+} from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
 
@@ -367,21 +375,42 @@ export async function readJobOutputFile(
 }
 
 /**
- * Writes a file without following a symlink at `path`: writes a new file
- * beside it, then renames the new file over the old entry. The parent
- * directory must be a real directory that only the broker can change, or the
- * checkout.
+ * Writes the file `relativePath` below the folder `root` as the broker writes
+ * into a folder that a job can change (ADR-079, decision 4). The parent
+ * folder is opened without following a symlink, and it must be the real
+ * folder `<real root>/<parent>`: a symlink at any segment fails with ENOENT.
+ * On Linux, the write goes through the open descriptor of the parent, so a
+ * job that replaces a segment after the check does not move the write. Other
+ * platforms have only the check. The new file is written beside the old
+ * entry and renamed over it, so a symlink or a FIFO at the entry is replaced,
+ * never followed.
  */
 export async function replaceCheckoutFile(
-  path: string,
+  root: string,
+  relativePath: string,
   content: string | Uint8Array,
 ): Promise<void> {
-  const temporaryPath = join(dirname(path), `.ctxpipe-${randomUUID()}.tmp`)
-  await writeFile(temporaryPath, content, { flag: "wx" })
+  const target = resolveSafePath(await realpath(root), relativePath)
+  const parent = dirname(target)
+  const handle = await open(
+    parent,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
+  )
   try {
-    await rename(temporaryPath, path)
-  } catch (error) {
-    await rm(temporaryPath, { force: true })
-    throw error
+    let dir = parent
+    if (process.platform === "linux") {
+      dir = `/proc/self/fd/${handle.fd}`
+      if ((await readlink(dir)) !== parent) throw notFound()
+    } else if ((await realpath(parent)) !== parent) throw notFound()
+    const temporaryPath = join(dir, `.ctxpipe-${randomUUID()}.tmp`)
+    await writeFile(temporaryPath, content, { flag: "wx" })
+    try {
+      await rename(temporaryPath, join(dir, basename(target)))
+    } catch (error) {
+      await rm(temporaryPath, { force: true })
+      throw error
+    }
+  } finally {
+    await handle.close()
   }
 }

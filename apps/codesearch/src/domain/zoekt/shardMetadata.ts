@@ -55,7 +55,9 @@ async function readShardRepositories(
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   )
   try {
-    const { size } = await handle.stat()
+    const stats = await handle.stat()
+    if (!stats.isFile()) throw new Error(`${path} is not a regular file`)
+    const { size } = stats
     const toc = await readSection(handle, size, size - 8)
     const reader = new SectionReader(await readAt(handle, toc.off, toc.sz))
     if (reader.u32() !== 0)

@@ -173,10 +173,11 @@ export function repositoryGitRemote(input: {
  * variables of the allow-list, or the env of `remote` for a network command,
  * and never a secret of the service. The config from the environment wins
  * over the config of the repository, so no hook and no fsmonitor command
- * runs, and git uses only the HTTP and HTTPS transports: a `url.*.insteadOf`
- * in the repository config cannot send a command to `ext::` or a local path.
- * The config of each protocol is set, because a `protocol.<name>.allow` in
- * the repository config wins over `protocol.allow`. `gitDir` is absent only
+ * runs, and git uses only HTTPS, or HTTP for a remote with an `http://` URL:
+ * a `url.*.insteadOf` in the repository config cannot send a command to
+ * `ext::` or a local path, or move an HTTPS remote to HTTP. The config of
+ * each protocol is set, because a `protocol.<name>.allow` in the repository
+ * config wins over `protocol.allow`. `gitDir` is absent only
  * for `clone` and `ls-remote`.
  */
 export function brokerGitEnv(input: {
@@ -191,10 +192,13 @@ export function brokerGitEnv(input: {
     ["core.hooksPath", devNull],
     ["core.fsmonitor", "false"],
     ["protocol.allow", "never"],
-    ...["ext", "file", "git", "ssh"].map(
+    ...["ext", "file", "ftp", "ftps", "git", "ssh"].map(
       (name) => [`protocol.${name}.allow`, "never"] as [string, string],
     ),
-    ["protocol.http.allow", "always"],
+    [
+      "protocol.http.allow",
+      input.remote?.url.startsWith("http://") ? "always" : "never",
+    ],
     ["protocol.https.allow", "always"],
   ])
 }
