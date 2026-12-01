@@ -955,7 +955,7 @@ it.each([
                   "sh",
                   [
                     "-c",
-                    `ls -la --time-style=+%T ~/.cache ~/.cache/opencode 2>&1 | head -40; find $HOME /tmp -xdev -newermt "-${Math.ceil((Date.now() - T0) / 1000) + 2} seconds" -type f -not -path "*/ctxpipe-opencode-ask-*" -not -path "*/node_modules/*" -not -path "*/.git/*" -printf "%TT %s %p\\n" 2>/dev/null | sort | tail -60`,
+                    `ls -la --time-style=+%T ~/.cache ~/.cache/opencode 2>&1 | head -40; find $HOME /tmp -xdev -newermt "${Math.ceil((Date.now() - T0) / 1000) + 2} seconds ago" -type f -not -path "*/ctxpipe-opencode-ask-*" -not -path "*/node_modules/*" -not -path "*/.git/*" -printf "%TT %s %p\\n" 2>/dev/null | sort | tail -60`,
                   ],
                   { encoding: "utf8", timeout: 20_000 },
                 ),
