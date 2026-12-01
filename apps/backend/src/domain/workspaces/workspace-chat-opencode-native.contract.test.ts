@@ -695,6 +695,13 @@ it.each([
     judged: true,
   },
   {
+    name: "the judge does not answer DBG-no-models-fetch",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
     // The handler stops waiting for the judge after 10 s.
     name: "the judge does not answer",
     file: "notes.md",
@@ -730,7 +737,7 @@ it.each([
     let sampler: ReturnType<typeof setInterval> | undefined
     let perfReady = false
     let perfDone = false
-    if (dbg && process.env.CI) {
+    if (dbg && process.env.CI && process.env.DBG1886_PERF) {
       const install = spawn(
         "sh",
         [
@@ -822,6 +829,9 @@ it.each([
         throw new Error("model fixture did not bind")
       await sandbox.env.set({
         ...(dbg ? { PATH: `${shim}:${process.env.PATH ?? ""}` } : {}),
+        ...(name.endsWith("DBG-no-models-fetch")
+          ? { OPENCODE_DISABLE_MODELS_FETCH: "1" }
+          : {}),
         ...syntheticOpencodeEnv(
           directory,
           `http://127.0.0.1:${address.port}/model/v1`,
@@ -936,6 +946,23 @@ it.each([
         expect(reply).not.toBe("hung")
       } finally {
         L("cleanup")
+        if (dbg)
+          try {
+            L(
+              "files",
+              "\n" +
+                execFileSync(
+                  "sh",
+                  [
+                    "-c",
+                    `ls -la --time-style=+%T ~/.cache ~/.cache/opencode 2>&1 | head -40; find $HOME /tmp -xdev -newermt "-${Math.ceil((Date.now() - T0) / 1000) + 2} seconds" -type f -not -path "*/ctxpipe-opencode-ask-*" -not -path "*/node_modules/*" -not -path "*/.git/*" -printf "%TT %s %p\\n" 2>/dev/null | sort | tail -60`,
+                  ],
+                  { encoding: "utf8", timeout: 20_000 },
+                ),
+            )
+          } catch (e) {
+            L("files failed", String(e).slice(0, 300))
+          }
         if (dbg) {
           const logs = join(directory, "data", "opencode", "log")
           for (const f of await readdir(logs).catch(() => [] as string[])) {
