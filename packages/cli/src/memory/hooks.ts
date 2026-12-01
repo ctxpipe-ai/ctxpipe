@@ -15,7 +15,7 @@ import {
   createOperationContext,
 } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
-import { captureRunner } from "./capture-runner.js"
+import { captureRunner, withCaptureRunner } from "./capture-runner.js"
 import { activeTomlCommands, hookCommands } from "./harness.js"
 import {
   AI_MEMORY_RULE_BODY,
@@ -93,7 +93,7 @@ function vscodeHooks(script: string | null) {
  * OpenCode: observe each user prompt. Observe is not awaited so npx start-up
  * never delays a prompt. Nothing runs at the end of a turn (ADR-024).
  */
-export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`npx ctxpipe memory init\`; edits are overwritten.
+export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`ctxpipe memory init\`; edits are overwritten.
 export const CtxpipeMemory = async ({ $, directory }) => {
   const observe = (payload) => {
     const input = new Response(JSON.stringify({ cwd: directory, ...payload }))
@@ -425,7 +425,7 @@ function buildOpenCodePluginOperation({
     type: "write-text",
     path,
     description: `install OpenCode memory capture plugin at ${relativePath(path, context.cwd)}`,
-    content: () => OPENCODE_PLUGIN,
+    content: () => withCaptureRunner(OPENCODE_PLUGIN, context.captureScript),
   }
 }
 

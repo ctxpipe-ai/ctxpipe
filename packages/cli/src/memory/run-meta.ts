@@ -6,6 +6,7 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
+import { storedCaptureScript, withCaptureRunner } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook } from "./harness.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
@@ -106,14 +107,23 @@ type DoctorCheck = {
   detail: string
 }
 
+/** The advice names the capture script of the repository, which pins the CLI, when it has one. */
 function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
+  const script = storedCaptureScript(status.cwd)
+  return doctorChecks(status).map((check) => ({
+    ...check,
+    detail: withCaptureRunner(check.detail, script),
+  }))
+}
+
+function doctorChecks(status: StatusSnapshot): DoctorCheck[] {
   return [
     {
       name: "memory-root",
       status: status.memoryRootExists ? "ok" : "warn",
       detail: status.memoryRootExists
         ? `${status.memoryRoot} present`
-        : `${status.memoryRoot} missing — run \`npx ctxpipe memory init\``,
+        : `${status.memoryRoot} missing — run \`npx -y ctxpipe memory init\``,
     },
     {
       name: "index",
@@ -138,7 +148,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
       detail:
         status.openCandidates === 0
           ? "no open candidates"
-          : `${status.openCandidates} open — review with \`npx ctxpipe memory capture summary\``,
+          : `${status.openCandidates} open — review with \`npx -y ctxpipe memory capture summary\``,
     },
   ]
 }
@@ -149,7 +159,7 @@ function captureHooksCheck(hosts: Client[]): DoctorCheck {
       name: "capture-hooks",
       status: "warn",
       detail:
-        "no agent host has a memory capture hook — run `npx ctxpipe memory init`",
+        "no agent host has a memory capture hook — run `npx -y ctxpipe memory init`",
     }
   }
   return {
@@ -171,7 +181,7 @@ function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
   return {
     name: "layout",
     status: "warn",
-    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`npx ctxpipe memory init\` to move them into lessons-learned.md and decisions/`,
+    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`npx -y ctxpipe memory init\` to move them into lessons-learned.md and decisions/`,
   }
 }
 
