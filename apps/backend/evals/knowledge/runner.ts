@@ -487,8 +487,7 @@ async function ask(
     const page = searchKnowledgePage({
       hits: result.hits,
       query: question.text,
-      workspaces: [{ ...target.workspace, served: target.served }],
-      skipped: [],
+      workspace: { ...target.workspace, served: target.served },
       partialReason: result.partialReason,
       offset: 0,
       limit: SEARCH_PAGE_LIMIT,

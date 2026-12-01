@@ -24,14 +24,11 @@ exports[`the plane reader through the MCP tools > the output of both tools keeps
     },
   ],
   "next": "string",
-  "served": [
-    {
-      "branch": "string",
-      "sha": "string",
-      "workspace": "string",
-    },
-  ],
-  "skipped": [],
+  "served": {
+    "branch": "string",
+    "sha": "string",
+    "workspace": "string",
+  },
 }
 `;
 

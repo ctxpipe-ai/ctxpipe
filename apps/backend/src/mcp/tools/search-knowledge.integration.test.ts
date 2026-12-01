@@ -145,7 +145,12 @@ async function call(
 ): Promise<CallToolResult> {
   return (await client.callTool({
     name: "search_knowledge",
-    arguments: { org: seed.orgSlug, query: "handbook", ...args },
+    arguments: {
+      org: seed.orgSlug,
+      query: "handbook",
+      workspace: "handbook",
+      ...args,
+    },
   })) as CallToolResult
 }
 
@@ -233,10 +238,10 @@ describe("search_knowledge through the MCP client", () => {
     vi.unstubAllEnvs()
   })
   it("returns the best chunk with a file ref, the served revision once, and the refs to open last", async () => {
-    const result = await call({ workspaces: ["handbook"] })
+    const result = await call({ workspace: "handbook" })
     expect(result.isError).not.toBe(true)
     expect(result.structuredContent).toEqual({
-      served: [{ workspace: "handbook", branch: "main", sha }],
+      served: { workspace: "handbook", branch: "main", sha },
       hits: [
         {
           ref: "runbooks/gateway.md",
@@ -251,43 +256,27 @@ describe("search_knowledge through the MCP client", () => {
           score: expect.any(Number),
         },
       ],
-      skipped: [],
       partial: true,
       partialReason: "judge_unavailable",
-      next: 'The snippets are previews. Open the hits that you rely on with read_file (workspace handbook refs ["runbooks/gateway.md"]), and their linked items the same way.',
+      next: 'The snippets are previews. Open the hits that you rely on with read_file (workspace handbook; refs ["runbooks/gateway.md"]), and their linked items the same way.',
     })
     // The last line of the text that the agent reads names the refs.
     const [text] = result.content as Array<{ text: string }>
     expect(text?.text.trimEnd().split("\n").at(-1)).toContain(
-      "read_file (workspace handbook refs",
+      "read_file (workspace handbook; refs",
     )
     // A search of a named branch names the branch for read_file too.
-    const onBranch = await call({ workspaces: ["handbook"], branch: "main" })
+    const onBranch = await call({ workspace: "handbook", branch: "main" })
     expect(onBranch.structuredContent?.next).toContain(
-      'read_file (workspace handbook branch main refs ["runbooks/gateway.md"])',
+      'read_file (workspace handbook branch main; refs ["runbooks/gateway.md"])',
     )
-    // A search over two Workspaces names the Workspace of each hit and of
-    // each ref to open.
-    const both = await call()
-    expect(both.structuredContent).toMatchObject({
-      served: [
-        { workspace: "decisions", branch: "main", sha },
-        { workspace: "handbook", branch: "main", sha },
-      ],
-      hits: expect.arrayContaining([
-        expect.objectContaining({
-          workspace: "handbook",
-          ref: "runbooks/gateway.md",
-        }),
-        expect.objectContaining({
-          workspace: "decisions",
-          ref: "linear/task.md",
-        }),
-      ]),
+    // One search reads one Workspace: with two in the org, the call must
+    // name one (ADR-051 section 12).
+    const unnamed = await call({ workspace: undefined })
+    expect(unnamed._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "invalid_argument",
+      message: expect.stringMatching(/needs workspace.*decisions.*handbook/s),
     })
-    expect(both.structuredContent?.next).toMatch(
-      /workspace (handbook|decisions) refs \["[^"]+"\]; workspace (handbook|decisions) refs/,
-    )
   })
 
   it("defaults to 6 hits and allows at most 20", async () => {
@@ -387,7 +376,7 @@ describe("search_knowledge through the MCP client", () => {
     ])
     const result = await call({
       query: "gateway crash",
-      workspaces: ["handbook"],
+      workspace: "handbook",
       pathPrefix: "github/issues/",
     })
     expect(result.isError).not.toBe(true)
@@ -419,7 +408,7 @@ describe("search_knowledge through the MCP client", () => {
     // The pull request lists the issue that it closes.
     const pull = await call({
       query: "restart order",
-      workspaces: ["handbook"],
+      workspace: "handbook",
       pathPrefix: "github/pulls/",
     })
     expect(pull.structuredContent?.hits).toMatchObject([
@@ -433,7 +422,7 @@ describe("search_knowledge through the MCP client", () => {
     ])
     const plan = await call({
       query: "release plan",
-      workspaces: ["handbook"],
+      workspace: "handbook",
       pathPrefix: "docs/release-plan",
     })
     expect(plan.structuredContent?.hits).toMatchObject([
@@ -468,10 +457,11 @@ describe("search_knowledge through the MCP client", () => {
     ).structuredContent?.hits as Array<{ snippet: string }>
     expect(question?.snippet).toContain("The zeppelin limit is 40 knots.")
   })
-  it("applies each filter and limits the call to selected Workspaces", async () => {
-    expect((await call()).structuredContent?.hits).toHaveLength(2)
+  it("applies each filter in the Workspace of the call", async () => {
+    expect((await call()).structuredContent?.hits).toMatchObject([
+      { ref: "runbooks/gateway.md" },
+    ])
     for (const filter of [
-      { workspaces: ["handbook"] },
       { kinds: ["Runbook"] },
       { pathPrefix: "runbooks/" },
       { sources: ["authored"] },
@@ -484,23 +474,27 @@ describe("search_knowledge through the MCP client", () => {
       ])
       expect(result.structuredContent?.hits).toHaveLength(1)
     }
-    expect(
-      (await call({ pathPrefix: "missing/" })).structuredContent?.hits,
-    ).toEqual([])
+    for (const filter of [
+      { kinds: ["Decision"] },
+      { pathPrefix: "missing/" },
+      { sources: ["linear"] },
+      { updatedAfter: "2026-02-01T00:00:00Z" },
+    ])
+      expect((await call(filter)).structuredContent?.hits).toEqual([])
   })
 
   it("says plainly when no unit matches; a partial result gets no line (CTX-1665)", async () => {
     const none = await call({
-      workspaces: ["handbook"],
+      workspace: "handbook",
       pathPrefix: "missing/",
     })
     expect(none.structuredContent).toMatchObject({
       hits: [],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
+        'No relevant match: no unit in Workspace handbook with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. If none matches, the knowledge has no answer.',
     })
     // Jev does not answer, so the hits have the search order: no line.
-    const found = await call({ workspaces: ["handbook"] })
+    const found = await call({ workspace: "handbook" })
     expect(found.structuredContent?.hits).toHaveLength(1)
     expect(found.structuredContent?.partial).toBe(true)
     expect(found.structuredContent?.noRelevantMatch).toBeUndefined()
@@ -508,7 +502,7 @@ describe("search_knowledge through the MCP client", () => {
     const many = (prefix: string) =>
       Array.from({ length: 50 }, (_, i) => `${prefix}-${i}-${"x".repeat(60)}`)
     const most = await call({
-      workspaces: ["handbook"],
+      workspace: "handbook",
       kinds: many("kind"),
       sources: many("source"),
     })
@@ -517,29 +511,6 @@ describe("search_knowledge through the MCP client", () => {
     expect(
       (most.structuredContent?.noRelevantMatch as string).length,
     ).toBeLessThanOrEqual(600)
-    // A Workspace that is not ready is skipped: the line does not say that
-    // the knowledge has no answer.
-    await withOrgDbContext(seed.orgId, (db) =>
-      db
-        .update(workspaces)
-        .set({ activeProjectionSha: null, activeRevision: null })
-        .where(eq(workspaces.id, workspaceId)),
-    )
-    const skipped = await call({ pathPrefix: "missing/" })
-    expect(skipped.structuredContent).toMatchObject({
-      hits: [],
-      skipped: [{ workspace: "handbook", reason: "not_ready" }],
-      noRelevantMatch:
-        'No relevant match: no unit in Workspaces decisions with pathPrefix "missing/" matches the query. pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository. Try other words or fewer filters. The skipped Workspaces and the notices name what the search did not read.',
-    })
-    // An org with no Workspace.
-    await withOrgDbContext(seed.orgId, (db) =>
-      db.delete(workspaces).where(eq(workspaces.orgId, seed.orgId)),
-    )
-    expect((await call()).structuredContent).toMatchObject({
-      hits: [],
-      noRelevantMatch: "No relevant match: the org has no Workspace to search.",
-    })
   })
 
   it("names the kinds and sources that the query matches when the kinds or sources filter removes each hit", async () => {
@@ -547,7 +518,7 @@ describe("search_knowledge through the MCP client", () => {
     expect(guessed.structuredContent).toMatchObject({
       hits: [],
       noRelevantMatch:
-        'No relevant match: no unit in Workspaces decisions, handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Decision","Runbook"] and sources ["authored","linear"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
+        'No relevant match: no unit in Workspace handbook with kinds ["Chat"], sources ["slack"] matches the query. Without the kinds and sources filters, the query matches units of kinds ["Runbook"] and sources ["authored"]: use these values, or send no kinds and no sources. Try other words or fewer filters.',
     })
     // A filter that no unit of the query passes for another reason: the
     // line stays as before.
@@ -561,6 +532,14 @@ describe("search_knowledge through the MCP client", () => {
   })
 
   it("walks cursor pages without duplicates and rejects changed queries and projections", async () => {
+    await seedPlaneUnits(workspaceId, [
+      {
+        path: "runbooks/restart.md",
+        title: "Restart handbook",
+        updatedAt: "2026-01-01T00:00:00Z",
+        body: "# Restart handbook\n\nThe handbook of a restart.",
+      },
+    ])
     const first = await call({ limit: 1 })
     const cursor = first.structuredContent?.cursor
     expect(cursor).toEqual(expect.any(String))
@@ -574,7 +553,7 @@ describe("search_knowledge through the MCP client", () => {
         ),
       )
       .sort()
-    expect(refs).toEqual(["linear/task.md", "runbooks/gateway.md"])
+    expect(refs).toEqual(["runbooks/gateway.md", "runbooks/restart.md"])
     expect(second.structuredContent?.cursor).toBeUndefined()
     expect(
       (await call({ limit: 1, cursor, query: "different" }))._meta?.[
@@ -634,92 +613,38 @@ describe("search_knowledge through the MCP client", () => {
     expect(found).toHaveLength(20)
     expect(new Set(found).size).toBe(20)
   })
-  it("skips a Workspace with no projection, and fails only when the call names it", async () => {
+  it("gives workspace_not_ready for a Workspace with no projection", async () => {
     await withOrgDbContext(seed.orgId, (db) =>
       db
         .update(workspaces)
         .set({ activeProjectionSha: null, activeRevision: null })
         .where(eq(workspaces.id, workspaceId)),
     )
-    const byDefault = await call()
-    expect(byDefault.isError).not.toBe(true)
-    expect(byDefault.structuredContent?.hits).toMatchObject([
-      { ref: "linear/task.md" },
-    ])
-    expect(byDefault.structuredContent?.skipped).toEqual([
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(
-      (await call({ workspaces: ["handbook"] }))._meta?.["ai.ctxpipe/error"],
-    ).toMatchObject({ code: "workspace_not_ready", retryable: true })
-    const ready = await call({ workspaces: ["decisions"] })
+    expect((await call())._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "workspace_not_ready",
+      retryable: true,
+    })
+    const ready = await call({ workspace: "decisions" })
     expect(ready.isError).not.toBe(true)
-    expect(ready.structuredContent?.skipped).toEqual([])
     expect(ready.structuredContent?.hits).toMatchObject([
       { ref: "linear/task.md" },
     ])
   })
 
-  it("skips a Workspace that the plane does not serve yet, and fails only when the call names it", async () => {
+  it("gives workspace_not_ready for a Workspace that the plane does not serve yet", async () => {
     await withOrgDbContext(seed.orgId, (db) =>
       db
         .delete(knowledgeBranchHeads)
         .where(eq(knowledgeBranchHeads.workspaceId, workspaceId)),
     )
-    const byDefault = await call()
-    expect(byDefault.isError).not.toBe(true)
-    expect(byDefault.structuredContent?.hits).toMatchObject([
-      { ref: "linear/task.md" },
-    ])
-    expect(byDefault.structuredContent?.skipped).toEqual([
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(
-      (await call({ workspaces: ["handbook"] }))._meta?.["ai.ctxpipe/error"],
-    ).toMatchObject({ code: "workspace_not_ready", retryable: true })
-  })
-
-  it("gives no hits and the skipped list when no Workspace is ready", async () => {
-    await withOrgDbContext(seed.orgId, (db) =>
-      db
-        .update(workspaces)
-        .set({ activeProjectionSha: null, activeRevision: null })
-        .where(eq(workspaces.orgId, seed.orgId)),
-    )
-    const result = await call()
-    expect(result.isError).not.toBe(true)
-    expect(result.structuredContent?.hits).toEqual([])
-    expect(result.structuredContent?.skipped).toEqual([
-      { workspace: "decisions", reason: "not_ready" },
-      { workspace: "handbook", reason: "not_ready" },
-    ])
-    expect(result.structuredContent?.noRelevantMatch).toBe(
-      "No relevant match: no Workspace was ready to search (skipped: decisions not_ready, handbook not_ready).",
-    )
-  })
-
-  it("refuses more than eight Workspaces without an explicit selection", async () => {
-    for (let index = 0; index < 7; index++) {
-      const extraId = `${workspaceId}_extra_${index}`
-      await seedKnowledgeWorkspace(seed.orgId, extraId, sha)
-      await withOrgDbContext(seed.orgId, (db) =>
-        db
-          .update(workspaces)
-          .set({ slug: `extra-${index}`, desiredDefaultBranch: "main" })
-          .where(eq(workspaces.id, extraId)),
-      )
-    }
-    const refused = await call()
-    expect(refused._meta?.["ai.ctxpipe/error"]).toMatchObject({
-      code: "invalid_argument",
-      retryable: false,
+    expect((await call())._meta?.["ai.ctxpipe/error"]).toMatchObject({
+      code: "workspace_not_ready",
+      retryable: true,
     })
-    const named = await call({ workspaces: ["handbook", "decisions"] })
-    expect(named.isError).not.toBe(true)
   })
 
   it("does not disclose a foreign Workspace or search an unknown org", async () => {
-    const missing = await call({ workspaces: ["foreign"] })
+    const missing = await call({ workspace: "foreign" })
     expect(missing._meta?.["ai.ctxpipe/error"]).toMatchObject({
       code: "workspace_not_found",
     })
@@ -733,7 +658,7 @@ describe("search_knowledge through the MCP client", () => {
           .set({ slug: "foreign", desiredDefaultBranch: "main" })
           .where(eq(workspaces.id, foreignId)),
       )
-      const denied = await call({ workspaces: ["foreign"] })
+      const denied = await call({ workspace: "foreign" })
       expect(denied._meta?.["ai.ctxpipe/error"]).toEqual(
         missing._meta?.["ai.ctxpipe/error"],
       )

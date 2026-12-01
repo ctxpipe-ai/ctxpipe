@@ -50,8 +50,7 @@ const pageOf = (hits: KnowledgeHit[]) => {
   const page = searchKnowledgePage({
     hits,
     query: "the question",
-    workspaces: [workspace],
-    skipped: [],
+    workspace,
     offset: 0,
     limit: 8,
   })
