@@ -38,6 +38,8 @@ from record import process_facts, run_cost, run_key, task_config, transcript
 BASELINE = "b1plus"
 # The primary comparator: the repositories and the vendor source tools.
 TOOLS = "tools"
+# The floor: the checkout of the question's repositories, and no context tool.
+CHECKOUT = "checkout"
 # The kept build of a generation, and the diagnostic arm: the kept build with
 # Claude Code tool search off. Each candidate build is `ctx:c1`, `ctx:c2`, ...
 KEPT, NO_TOOL_SEARCH = "ctx:kept", "ctx:kept-no-tool-search"
@@ -349,7 +351,7 @@ def paired(runs_by_arm, arm, tasks_meta, baseline=BASELINE):
     base, other = task_score(runs_by_arm[baseline]), task_score(runs_by_arm[arm])
     deltas = {t: round(other[t] - base[t], 4) for t in sorted(base.keys() & other.keys())}
     strata = {}
-    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket"), ("unlinkedHops", "unlinked_hops")):
+    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket"), ("unlinkedHops", "unlinked_hops"), ("oneTracker", "one_tracker")):
         groups = collections.defaultdict(list)
         for t, d in deltas.items():
             groups[str(tasks_meta[t].get(key))].append(d)
@@ -375,6 +377,8 @@ def task_metadata(tasks_dir, task):
         "probe_hit": meta.get("probe_hit"),
         # T5: the gold records that only a semantic hop reaches (CTX-1865).
         "unlinked_hops": meta.get("unlinked_hops"),
+        # T5: the gold needs only the issues and pull requests of one tracker.
+        "one_tracker": meta.get("one_tracker"),
         "repoBucket": ("3+" if count >= 3 else str(count)) if count else None,
     }
 
@@ -421,6 +425,7 @@ def analyze(folder, pass_at, l0_wins=()):
             "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm},
             # The primary comparator (ADR-075, revision 2026-12-01).
             "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm},
+            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
                 | {"goldOpened": with_facts(r, invocation["tasksDir"])["goldOpened"]}
@@ -439,7 +444,7 @@ def analyze(folder, pass_at, l0_wins=()):
         if aggregate_only:
             # A holdout or sealed task gives no result of its own (ADR-075
             # decision 12); a stratum can hold one task, so it goes too.
-            for p in [*entry["paired"].values(), *entry["pairedTools"].values()]:
+            for p in [*entry["paired"].values(), *entry["pairedTools"].values(), *entry["pairedCheckout"].values()]:
                 del p["perTask"], p["strata"]
         report["groups"].append(entry)
     return report
@@ -485,7 +490,7 @@ def markdown(report):
                     cells += [str(a[metric]), f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—"]
                 lines.append(f"| {arm} | " + " | ".join(cells) + " |")
             lines.append("")
-        for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (BASELINE, g["paired"])):
+        for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (CHECKOUT, g.get("pairedCheckout", {})), (BASELINE, g["paired"])):
             for arm, p in pairs.items():
                 lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
                 for name, strata in p.get("strata", {}).items():
