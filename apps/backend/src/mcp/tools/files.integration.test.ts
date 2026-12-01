@@ -703,7 +703,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         )
       await setRemote(`http://127.0.0.1:${port}/workspace.git`)
       try {
-        // The tool gives 8 s; this read gives 0.2 s.
+        // The tool gives 8 s; this read gives 1 s.
         const started = Date.now()
         const result = await readFilesByRefs(
           { id: seed.orgId, slug: seed.orgSlug },
@@ -714,9 +714,9 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
               `${handle("payments-api")}:src/limits.ts`,
             ],
           },
-          200,
+          1_000,
         )
-        expect(Date.now() - started).toBeLessThan(2_000)
+        expect(Date.now() - started).toBeLessThan(3_000)
         expect(result).toEqual({
           files: [
             {
@@ -724,7 +724,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
               error: {
                 code: "internal",
                 message:
-                  "The read of this ref did not end in 0.2 s. Read it again.",
+                  "The read of this ref did not end in 1 s. Read it again.",
                 retryable: true,
               },
             },

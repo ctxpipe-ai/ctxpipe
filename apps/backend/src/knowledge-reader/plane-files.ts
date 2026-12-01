@@ -28,6 +28,7 @@ import {
   linkedItemsByDocument,
   orderLinkedItems,
 } from "./linked-items.js"
+import { beforeDeadline } from "./orchestrator.js"
 import { knowledgeStore } from "./plane-reader.js"
 
 /*
@@ -113,7 +114,7 @@ export type PlaneUnit = {
  *
  * All the paths share one read of the documents, one read of the links and
  * one Git fetch for each tip, because each Git fetch gets the whole tree of
- * the tip (CTX-1907).
+ * the tip (CTX-1907). On a branch head, each path also reads its view row.
  */
 export async function readPlaneUnits(input: {
   orgId: string
@@ -169,20 +170,12 @@ export async function readPlaneUnits(input: {
   const kinds = new Map(
     found.map((read) => [documentId(refOf(read)), read.document?.kind]),
   )
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const linked = Promise.race([
-    knowledgeStore()
-      .readFrontier(scope, found.map(refOf), "links")
-      .then((relations) =>
-        linkedItemsByDocument(relations, (key) => kinds.get(key)),
-      ),
-    new Promise<never>((_, reject) => {
-      timer = setTimeout(
-        () => reject(new Error("The read of the links took more than 3 s")),
-        3_000,
-      )
-    }),
-  ])
+  const linked = beforeDeadline(performance.now() + 3_000, () =>
+    knowledgeStore().readFrontier(scope, found.map(refOf), "links"),
+  )
+    .then((relations) =>
+      linkedItemsByDocument(relations, (key) => kinds.get(key)),
+    )
     .catch((error: unknown) => {
       log.warn({
         step: "mcp.read_file.links_failed",
@@ -191,7 +184,6 @@ export async function readPlaneUnits(input: {
       })
       return new Map<string, LinkedItem[]>()
     })
-    .finally(() => clearTimeout(timer))
   const repository = await workspaceRepository(orgId, workspaceId)
   // One fetch for each tip: the unit files, and the files under `sources/`
   // (the `CHANGED` and `FROM_SOURCE` claims of a unit come from them, so

@@ -230,7 +230,7 @@ export const readFileInputShape = {
 const READ_DEADLINE_MS = 8_000
 
 /** Refs that one `read_file` call reads (ADR-051 section 12). */
-const MAX_READ_REFS = 8
+export const MAX_READ_REFS = 8
 
 /**
  * The budget of one `read_file` result: 6,000 tokens (ADR-051 section 5),
