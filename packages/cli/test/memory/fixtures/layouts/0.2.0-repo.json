@@ -1,0 +1,13 @@
+{
+  "cli": "ctxpipe@0.2.0",
+  "command": "memory init --agents claude,codex,cursor,vscode,opencode --scope repo --non-interactive",
+  "scope": "repo",
+  "files": {
+    "repo/.ai/memory/README.md": "# .ai/memory\n\nThis folder is **canonical** ctx| project memory. It is the source of truth for\ndurable knowledge across coding-agent sessions: architecture decisions,\npatterns, lessons, and curated session summaries.\n\nThe local `ctxpipe-memory` MCP server hydrates these Markdown files into a\nper-repo AgentMemory cache so agents can search and recall them. The\nAgentMemory cache is disposable \u2014 anything we want to keep belongs here, in\nMarkdown, and is reviewed via the normal Git diff workflow.\n\n## Record shape\n\nEvery `.md` file under this tree carries YAML frontmatter so the hydration\nlayer can give each record a stable identity across renames, branch switches,\nand merges:\n\n```md\n---\nid: mem-auth-session-refresh\ntype: architecture\nconcepts: [auth, sessions, better-auth]\nfiles:\n  - apps/backend/src/auth.ts\ncreatedAt: 2026-05-25T00:00:00.000Z\nupdatedAt: 2026-05-25T00:00:00.000Z\n---\n\n# Auth Session Refresh\n\nWe refresh Better Auth sessions through ...\n```\n\n## Rules\n\n- `id` is the stable key \u2014 never rename it.\n- Do not commit secrets, credentials, or private customer data here.\n- Raw session logs and tool observations are local-only cache and must NOT be\n  committed under this tree.\n- See [ADR-021](decisions/ADR-021-local-agent-memory-agentmemory-hybrid-mcp-proxy.md)\n  for the full design.\n",
+    "repo/.ctxpipe/config.json": "{}\n",
+    "repo/.cursor/mcp.json": "{\n  \"mcpServers\": {\n    \"ctxpipe-memory\": {\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"ctxpipe\",\n        \"memory\",\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
+    "repo/.mcp.json": "{\n  \"mcpServers\": {\n    \"ctxpipe-memory\": {\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"ctxpipe\",\n        \"memory\",\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
+    "repo/.vscode/mcp.json": "{\n  \"servers\": {\n    \"ctxpipe-memory\": {\n      \"type\": \"stdio\",\n      \"command\": \"npx\",\n      \"args\": [\n        \"-y\",\n        \"ctxpipe\",\n        \"memory\",\n        \"mcp\"\n      ]\n    }\n  }\n}\n",
+    "repo/opencode.json": "{\n  \"mcp\": {\n    \"ctxpipe-memory\": {\n      \"type\": \"local\",\n      \"command\": [\n        \"npx\",\n        \"-y\",\n        \"ctxpipe\",\n        \"memory\",\n        \"mcp\"\n      ],\n      \"enabled\": true\n    }\n  }\n}\n"
+  }
+}
