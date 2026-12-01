@@ -203,7 +203,14 @@ export function searchKnowledgePage(input: {
     ...(input.notices?.length ? { notices: input.notices } : {}),
   }
   const build = (page: typeof items) => {
-    const next = nextLine(page)
+    // The line always names the Workspace: read_file needs it when the org
+    // has more than one, also when the search read only one of them.
+    const next = nextLine(
+      page.map((hit) => ({
+        ref: hit.ref,
+        workspace: hit.workspace ?? input.workspaces[0]?.slug,
+      })),
+    )
     return {
       ...lead,
       served,

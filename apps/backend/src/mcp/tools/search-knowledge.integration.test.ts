@@ -254,11 +254,13 @@ describe("search_knowledge through the MCP client", () => {
       skipped: [],
       partial: true,
       partialReason: "judge_unavailable",
-      next: 'The snippets are previews. Open the hits that you rely on with read_file (refs ["runbooks/gateway.md"]), and their linked items the same way.',
+      next: 'The snippets are previews. Open the hits that you rely on with read_file (workspace handbook refs ["runbooks/gateway.md"]), and their linked items the same way.',
     })
     // The last line of the text that the agent reads names the refs.
     const [text] = result.content as Array<{ text: string }>
-    expect(text?.text.trimEnd().split("\n").at(-1)).toContain("read_file (refs")
+    expect(text?.text.trimEnd().split("\n").at(-1)).toContain(
+      "read_file (workspace handbook refs",
+    )
     // A search over two Workspaces names the Workspace of each hit and of
     // each ref to open.
     const both = await call()

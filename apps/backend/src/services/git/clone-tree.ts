@@ -562,7 +562,7 @@ export async function listMarkdownFilesAtGitSha(input: {
    * files under `prefix`. The fetch then gets the trees and only the blobs
    * to read.
    */
-  paths?: readonly string[]
+  readPaths?: readonly string[]
   /**
    * Read only these Markdown paths (relative to `root`). The fetch then gets
    * the trees and only their blobs.
@@ -584,7 +584,7 @@ export async function listMarkdownFilesAtGitSha(input: {
   }>
 > {
   const { prefix, onlyPaths } = input
-  const paths = new Set(input.paths?.filter(isSafeGitPath))
+  const paths = new Set(input.readPaths?.filter(isSafeGitPath))
   const scoped = !!prefix || paths.size > 0
   return withFetchedGitSha(
     { ...input, treesOnly: scoped || !!onlyPaths },

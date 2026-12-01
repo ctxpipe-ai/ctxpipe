@@ -184,49 +184,49 @@ export async function readPlaneUnits(input: {
       return new Map<string, LinkedItem[]>()
     })
   const repository = await workspaceRepository(orgId, workspaceId)
-  // One fetch for each tip: the unit files, and the files under `sources/`
-  // (the `CHANGED` and `FROM_SOURCE` claims of a unit come from them, so
-  // the parse gets them too, as the hydrate does).
-  const trees = new Map(
-    [...new Set(found.map((read) => read.sha))].map((sha) => [
-      sha,
-      gitRead("mcp.read_file.git_failed", workspaceId, () =>
+  // One fetch and one parse for each tip: the unit files, and the files
+  // under `sources/` (the `CHANGED` and `FROM_SOURCE` claims of a unit come
+  // from them, so the parse gets them too, as the hydrate does).
+  const unitsAt = new Map(
+    [...new Set(found.map((read) => read.sha))].map((sha) => {
+      const paths = new Set(
+        found.filter((read) => read.sha === sha).map((read) => read.path),
+      )
+      const parsed = gitRead("mcp.read_file.git_failed", workspaceId, () =>
         listMarkdownFilesAtGitSha({
           ...SOURCES_TREE_READ,
           prefix: SOURCES_FOLDER_PREFIX,
-          paths: found
-            .filter((read) => read.sha === sha)
-            .map((read) => read.path),
+          readPaths: [...paths],
           url: repository.url,
           sha,
           token: repository.token,
           root: repository.root,
         }),
-      ),
-    ]),
+      ).then((tree) => {
+        const sources = splitSourcesTree(
+          tree.filter((file) => file.path.startsWith(SOURCES_FOLDER_PREFIX)),
+        )
+        return new Map(
+          hydrateKnowledgeTree({
+            workspaceId,
+            workspaceUrl: repository.url,
+            files: [
+              ...tree.filter((file) => paths.has(file.path)),
+              ...sources.files.filter((source) => !paths.has(source.path)),
+            ].map(({ path, content }) => ({ path, content })),
+            sourceFiles: sources.sourceFiles,
+            anyCase: true,
+          }).units.map((unit) => [unit.path, unit]),
+        )
+      })
+      return [sha, parsed] as const
+    }),
   )
   return reads.map(async (read) => {
     if (!read) return null
     const { path, document, sha } = read
-    const tree = (await trees.get(sha)) ?? []
+    const unit = (await unitsAt.get(sha))?.get(path)
     const linkedOf = await linked
-    const file = tree.find((candidate) => candidate.path === path)
-    if (!file) return null
-    const sources = splitSourcesTree(
-      tree.filter((candidate) =>
-        candidate.path.startsWith(SOURCES_FOLDER_PREFIX),
-      ),
-    )
-    const unit = hydrateKnowledgeTree({
-      workspaceId,
-      workspaceUrl: repository.url,
-      files: [
-        { path, content: file.content },
-        ...sources.files.filter((source) => source.path !== path),
-      ],
-      sourceFiles: sources.sourceFiles,
-      anyCase: true,
-    }).units.find((parsed) => parsed.path === path)
     if (!unit) return null
     return {
       unit,

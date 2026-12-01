@@ -284,7 +284,9 @@ type LoadedFile = {
  * published checkout. All the units share one read (`readPlaneUnits`), and
  * the repository files are read in parallel. A ref that is not read when
  * `deadlineMs` (from the start of the call) ends gives a retryable error,
- * so that the call answers before a client stops to wait (CTX-1907).
+ * so that the call answers before a client closes the connection
+ * (CTX-1907). When the deadline ends before the refs are known, the call
+ * fails with that error.
  */
 async function loadFiles(
   org: CallOrg,
@@ -294,7 +296,40 @@ async function loadFiles(
   },
   deadlineMs: number,
 ): Promise<PromiseSettledResult<LoadedFile>[]> {
-  const started = Date.now()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new McpToolError(
+            "internal",
+            `The read of this ref did not end in ${deadlineMs / 1_000} s. Read it again.`,
+          ),
+        ),
+      deadlineMs,
+    )
+  })
+  // The rejection goes to each ref, also when the call has ended.
+  late.catch(() => undefined)
+  try {
+    return await Promise.allSettled(
+      (await Promise.race([readRefs(org, workspace, input), late])).map(
+        (task) => Promise.race([task, late]),
+      ),
+    )
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+/** One read for each of `input.refs`, as `loadFiles` gives them. */
+async function readRefs(
+  org: CallOrg,
+  workspace: CallWorkspace,
+  input: Pick<ReadFileInput, "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+): Promise<Promise<LoadedFile>[]> {
   const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
   const parsed = input.refs.map((asked) => {
     try {
@@ -315,7 +350,8 @@ async function loadFiles(
   const tasks = parsed.map(async ({ asked, ref, error }) => {
     if (!ref) throw error
     if (ref.kind === "unit") {
-      const { files, notices } = await (units as NonNullable<typeof units>)
+      if (!units) throw new Error("A unit ref has no read of the units")
+      const { files, notices } = await units
       const file = await files.get(ref.path)
       if (!file) throw unknownRef(asked, notices)
       return file
@@ -344,26 +380,9 @@ async function loadFiles(
       lineOffset: 0,
     }
   })
-  let timer: ReturnType<typeof setTimeout> | undefined
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(
-      () =>
-        reject(
-          new McpToolError(
-            "internal",
-            `The read of this ref did not end in ${deadlineMs / 1_000} s. Read it again.`,
-          ),
-        ),
-      Math.max(0, started + deadlineMs - Date.now()),
-    )
-  })
-  try {
-    return await Promise.allSettled(
-      tasks.map((task) => Promise.race([task, late])),
-    )
-  } finally {
-    clearTimeout(timer)
-  }
+  // A rejection after the deadline goes to no ref.
+  for (const task of tasks) task.catch(() => undefined)
+  return tasks
 }
 
 /**
