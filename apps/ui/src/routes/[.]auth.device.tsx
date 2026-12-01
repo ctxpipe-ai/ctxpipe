@@ -103,7 +103,7 @@ export function DeviceAuthorizationPage() {
       <div className="mx-auto flex min-h-screen max-w-md items-center px-6 py-16">
         <div className="relative mx-auto w-full max-w-sm">
           <AuthLogoBadge />
-          <section className="ctx-border ctx-surface px-6 pt-24 pb-6 shadow-none">
+          <section className="ctx-border ctx-surface px-6 pt-21 pb-6 shadow-none">
             <div className="flex flex-col gap-related text-center">
               <TitleBlock
                 size="page"

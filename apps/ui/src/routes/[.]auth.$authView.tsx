@@ -361,7 +361,7 @@ function EmailVerificationSent() {
       <div className="mx-auto max-w-md px-6 py-16">
         <div className="relative mx-auto max-w-sm">
           <AuthLogoBadge />
-          <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6 text-center">
+          <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6 text-center">
             <h2 className="trim-cap text-lg font-medium text-teal-400">
               Email verification sent
             </h2>
@@ -477,7 +477,7 @@ function AuthViewRoute() {
         <div className="mx-auto max-w-md px-6 py-16">
           <div className="relative mx-auto max-w-sm">
             <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6">
+            <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6">
               <h2 className="mb-related trim-cap text-lg font-medium text-zinc-100">
                 Accept invitation
               </h2>
@@ -494,7 +494,7 @@ function AuthViewRoute() {
         <div className="mx-auto max-w-md px-6 py-16">
           <div className="relative mx-auto max-w-sm">
             <AuthLogoBadge />
-            <div className="ctx-border ctx-surface shadow-none px-6 pt-24 pb-6">
+            <div className="ctx-border ctx-surface shadow-none px-6 pt-21 pb-6">
               <h2 className="mb-related trim-cap text-lg font-medium text-zinc-100">
                 Join organization
               </h2>
@@ -523,7 +523,7 @@ function AuthViewRoute() {
               redirectTo={continuation?.redirectTo ?? "/onboarding"}
               // The verification link sent at sign-up returns here too.
               callbackURL={continuation?.redirectTo}
-              className={showBranding ? "pt-24" : undefined}
+              className={showBranding ? "pt-21" : undefined}
               classNames={betterAuthAuthViewClassNames}
               localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
             />
