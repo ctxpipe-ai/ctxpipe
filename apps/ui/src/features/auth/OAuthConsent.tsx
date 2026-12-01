@@ -83,17 +83,17 @@ export function OAuthConsent({
           </InlineAlert>
         )}
 
-        <div className="space-y-2 text-sm">
-          <p>
+        <div className="space-y-related">
+          <p className="type-body">
             <span className="text-muted-foreground">Client ID:</span>{" "}
             <span className="font-mono">{clientId ?? "unknown"}</span>
           </p>
-          <div className="space-y-1">
-            <p className="text-muted-foreground">Requested access:</p>
+          <div className="flex flex-col gap-pair">
+            <p className="type-body text-muted-foreground">Requested access:</p>
             {fixedScopes.length > 0 ? (
-              <ul className="list-disc pl-5 text-foreground">
+              <ul className="flex list-disc flex-col gap-pair pl-5 text-foreground">
                 {fixedScopes.map((scope) => (
-                  <li key={scope}>
+                  <li key={scope} className="type-body">
                     {SCOPE_TEXT[scope] ?? (
                       <span className="font-mono text-xs">{scope}</span>
                     )}
@@ -101,7 +101,7 @@ export function OAuthConsent({
                 ))}
               </ul>
             ) : requestsWrite ? null : (
-              <p>No access requested.</p>
+              <p className="type-body">No access requested.</p>
             )}
             {requestsWrite ? (
               // The write choice is apart from the list of fixed scopes.

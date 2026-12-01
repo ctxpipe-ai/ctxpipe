@@ -52,11 +52,11 @@ export function OAuthOrganizationSelector({
                 value={organization.id}
                 className="rounded-md border border-border bg-background/35 p-3 hover:bg-foreground/[0.04]"
               >
-                <span className="min-w-0">
-                  <span className="block font-medium text-foreground">
+                <span className="flex min-w-0 flex-col gap-pair">
+                  <span className="type-label text-foreground">
                     {organization.name}
                   </span>
-                  <span className="block font-mono text-xs text-muted-foreground">
+                  <span className="type-meta font-mono text-muted-foreground">
                     {organization.slug}
                   </span>
                 </span>

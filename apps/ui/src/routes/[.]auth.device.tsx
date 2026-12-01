@@ -7,6 +7,7 @@ import { AuthLogoBadge } from "@/components/Logo/Logo"
 import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { Spinner } from "@/components/ui/spinner"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient, useSession } from "@/lib/auth-client"
 
 export const Route = createFileRoute("/.auth/device")({
@@ -103,16 +104,15 @@ export function DeviceAuthorizationPage() {
         <div className="relative mx-auto w-full max-w-sm">
           <AuthLogoBadge />
           <section className="ctx-border ctx-surface px-6 pt-24 pb-6 shadow-none">
-            <div className="space-y-2 text-center">
-              <h1 className="text-lg font-semibold text-zinc-100">
-                Authorize ctxpipe CLI
-              </h1>
-              <p className="text-sm text-zinc-400">
-                Approve this request to let the CLI load your organizations for
-                setup.
-              </p>
+            <div className="flex flex-col gap-related text-center">
+              <TitleBlock
+                size="page"
+                title="Authorize ctxpipe CLI"
+                description="Approve this request to let the CLI load your organizations for setup."
+                className="justify-center"
+              />
               {session && typeof session.user.email === "string" ? (
-                <p className="text-xs text-zinc-500">
+                <p className="type-meta text-zinc-500">
                   Signed in as{" "}
                   <span className="font-mono text-zinc-400">
                     {session.user.email}
@@ -129,9 +129,9 @@ export function DeviceAuthorizationPage() {
             </div>
 
             {hasPrefilledCode ? null : (
-              <form onSubmit={submitCode} className="mt-6 grid gap-3">
-                <label className="grid gap-1 text-sm">
-                  <span className="text-zinc-300">Device code</span>
+              <form onSubmit={submitCode} className="mt-group grid gap-related">
+                <label className="grid gap-pair text-sm">
+                  <span className="type-label text-zinc-300">Device code</span>
                   <input
                     value={inputCode}
                     onChange={(event) => setInputCode(event.target.value)}
@@ -151,27 +151,29 @@ export function DeviceAuthorizationPage() {
             )}
 
             {submittedCode && codeQuery.isPending ? (
-              <div className="mt-5 flex items-center justify-center gap-2 text-sm text-zinc-400">
+              <div className="mt-group flex items-center justify-center gap-2 text-zinc-400">
                 <Spinner className="h-4 w-4" />
-                Checking request...
+                <span className="type-body">Checking request...</span>
               </div>
             ) : null}
 
             {codeQuery.error ? (
-              <p className="mt-4 text-sm text-red-400">
+              <p className="mt-related type-body text-red-400">
                 {extractErrorMessage(codeQuery.error)}
               </p>
             ) : null}
 
             {codeQuery.data ? (
-              <div className="mt-5 grid gap-4">
+              <div className="mt-group grid gap-related">
                 {/* A link can carry a code that another person's CLI started
                     (GHSA-q84f-53jg-9ppm), so the page never approves by
                     itself: the person compares the code with their terminal
                     and presses Approve. */}
-                <div className="rounded-md border border-zinc-800 bg-zinc-950 p-3 text-sm trim-cap">
-                  <p className="text-zinc-400">Request code</p>
-                  <p className="font-mono text-zinc-100">{submittedCode}</p>
+                <div className="flex flex-col gap-pair rounded-md border border-zinc-800 bg-zinc-950 p-3">
+                  <p className="type-body text-zinc-400">Request code</p>
+                  <p className="type-body font-mono text-zinc-100">
+                    {submittedCode}
+                  </p>
                 </div>
                 <InlineAlert variant="warning">
                   Approve only if you started the sign-in in your own terminal
@@ -179,17 +181,17 @@ export function DeviceAuthorizationPage() {
                 </InlineAlert>
 
                 {sessionPending ? (
-                  <div className="flex items-center justify-center gap-2 text-sm text-zinc-400">
+                  <div className="flex items-center justify-center gap-2 text-zinc-400">
                     <Spinner className="h-4 w-4" />
-                    Checking sign-in...
+                    <span className="type-body">Checking sign-in...</span>
                   </div>
                 ) : session ? (
                   approveMutation.isSuccess || deviceStatus === "approved" ? (
-                    <p className="text-sm text-teal-400">
+                    <p className="type-body text-teal-400">
                       Approved. Return to your terminal to continue setup.
                     </p>
                   ) : denyMutation.isSuccess || deviceStatus === "denied" ? (
-                    <p className="text-sm text-zinc-400">
+                    <p className="type-body text-zinc-400">
                       Denied. You can close this tab.
                     </p>
                   ) : (
@@ -223,7 +225,7 @@ export function DeviceAuthorizationPage() {
                 )}
 
                 {mutationError ? (
-                  <p className="text-sm text-red-400">
+                  <p className="type-body text-red-400">
                     {extractErrorMessage(mutationError)}
                   </p>
                 ) : null}

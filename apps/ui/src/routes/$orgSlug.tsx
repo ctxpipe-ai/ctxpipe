@@ -2,6 +2,7 @@ import { type QueryClient, useSuspenseQuery } from "@tanstack/react-query"
 import { createFileRoute, Link, Outlet, redirect } from "@tanstack/react-router"
 
 import { AppShell } from "@/components/AppShell"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { OrgGateError } from "@/features/org/OrgGateError"
 import { isWorkspaceConversationDocument } from "@/features/workspaces/ensure-route-data"
 import { workspaceListOptions } from "@/features/workspaces/queries"
@@ -73,15 +74,18 @@ function OrgScopedLayout() {
     return (
       <main className="min-h-screen bg-background text-foreground">
         <div className="mx-auto max-w-lg px-6 py-16">
-          <h1 className="text-xl font-medium tracking-tight text-foreground">
-            You do not have access to this organization
-          </h1>
-          <p className="mt-3 text-sm leading-relaxed text-muted-foreground">
-            The URL may be wrong, or you may have been removed from{" "}
-            <span className="font-mono text-foreground">{orgSlug}</span>. Check
-            the address or open a workspace you belong to.
-          </p>
-          <p className="mt-6">
+          <TitleBlock
+            size="page"
+            title="You do not have access to this organization"
+            description={
+              <>
+                The URL may be wrong, or you may have been removed from{" "}
+                <span className="font-mono text-foreground">{orgSlug}</span>.
+                Check the address or open a workspace you belong to.
+              </>
+            }
+          />
+          <p className="mt-related type-body">
             <Link
               to="/"
               search={{
@@ -89,7 +93,7 @@ function OrgScopedLayout() {
                 error_description: undefined,
                 pendingAccountClaim: undefined,
               }}
-              className="text-sm text-teal-400 no-underline hover:text-teal-300 hover:underline"
+              className="text-teal-400 no-underline hover:text-teal-300 hover:underline"
             >
               Go to home
             </Link>
