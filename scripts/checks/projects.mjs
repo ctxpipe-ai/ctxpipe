@@ -599,6 +599,46 @@ const definitions = () => [
       ),
     ],
   },
+  // The pyrefly accuracy harness (ADR-078, decision 6): it indexes public
+  // Python repositories with scip-python 0.6.8, the pinned pyrefly and the
+  // candidate pyrefly of release-assets.txt, and applies the bar of a pin
+  // change. It needs large checkouts and Docker on the default Colima VM,
+  // so only a host runs it (`selectBy`), never CI. It has no `ownInputs`:
+  // release-assets.txt must still select the other checks that read it.
+  // The age check of the pins is not an input: it does not change the
+  // accuracy result, and it has its own policy check.
+  // A host turn takes some minutes; the oracle indexes come from a cache.
+  {
+    family: "build",
+    lane: "pyrefly-accuracy",
+    file: "apps/codesearch/src/scipAccuracy/harness.ts",
+    root: "",
+    timeoutMinutes: 90,
+    inputs: [
+      "apps/codesearch/release-assets.txt",
+      "apps/codesearch/src/scipAccuracy/**",
+      "apps/codesearch/src/domain/indexing/pyreflyRun.ts",
+      "scripts/checks/projects.mjs",
+      "packages/scip-diff/src/**",
+      "packages/scip-diff/Cargo.toml",
+      "packages/scip-diff/Cargo.lock",
+      "packages/scip-diff/rust-toolchain.toml",
+    ],
+    selectBy: "inputs",
+    prerequisites: ["bun", "cargo", "docker"],
+    intent:
+      "Catches a pyrefly pin or run config that loses accuracy against scip-python or the pinned pyrefly, uses more memory, or fails to index a harness repository. Run it when the pin, the run config or the harness changes; never otherwise.",
+    // The check writes its report beside its log; a person commits the
+    // report of a pin change (apps/codesearch/PYREFLY-ACCURACY.md).
+    commands: [
+      [
+        "bun",
+        "apps/codesearch/src/scipAccuracy/harness.ts",
+        "--report",
+        ".ci-results/checks/pyrefly-accuracy.md",
+      ],
+    ],
+  },
   // The Rust packages (ADR-077, decision 2): one check for each Cargo
   // package under packages/. Cargo runs in the package folder, so rustup
   // takes the pin of its rust-toolchain.toml. Build scripts and procedural

@@ -110,7 +110,7 @@ export function OnboardingCreateOrgSlide({
         <p className="mx-auto mb-6 text-zinc-300">
           Set up your organization. Your team will join here.
         </p>
-        <div className="mx-auto max-w-md rounded-md border border-border bg-zinc-950/70 p-6 text-left">
+        <div className="mx-auto max-w-md rounded-md border border-border bg-zinc-950/70 p-6 text-left trim-cap-start">
           <label
             className="mb-2 block text-sm text-zinc-200"
             htmlFor={orgNameFieldId}

@@ -117,6 +117,8 @@ configs:
               headers["x-api-key"] = KEY
               headers["x-ctxpipe-conversation-id"] = CONVERSATION
               connection = http.client.HTTPSConnection if UPSTREAM.scheme == "https" else http.client.HTTPConnection
+              # The read timeout of a call: readTimeout of the egress sidecar
+              # (egress-sidecar.yaml) has the same value.
               upstream = connection(UPSTREAM.hostname, UPSTREAM.port, timeout=300)
               try:
                   upstream.request(self.command, UPSTREAM.path, body, headers)

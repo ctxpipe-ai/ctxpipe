@@ -14,6 +14,7 @@ import { Button as AriaButton } from "react-aria-components"
 import { AlertDialog } from "@/components/ui/AlertDialog"
 import { Button } from "@/components/ui/Button"
 import { Card } from "@/components/ui/Card"
+import { DescriptionList } from "@/components/ui/DescriptionList"
 import {
   Disclosure,
   DisclosurePanel,
@@ -298,12 +299,9 @@ export function ConnectorListItem({
             <div className="space-y-4 border-t border-white/[0.06] px-3 py-4 sm:pl-14">
               {children}
               {usedIn}
-              <dl className="grid gap-4 text-sm sm:grid-cols-2">
-                <div>
-                  <dt className="text-muted-foreground">Account</dt>
-                  <dd className="mt-1 text-foreground">{workspace}</dd>
-                </div>
-              </dl>
+              <DescriptionList
+                items={[{ label: "Account", value: workspace }]}
+              />
               {action && !pending && !failed ? (
                 <div className="flex justify-end">
                   <AriaButton

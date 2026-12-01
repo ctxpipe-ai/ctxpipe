@@ -404,10 +404,12 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The checks with the path guard: the only eval check, and the release
-  // test on AWS, which only the changelog of a release selects.
+  // The checks with the path guard: the only eval check, the release test
+  // on AWS, which only the changelog of a release selects, and the pyrefly
+  // accuracy harness, which needs Docker and large checkouts on a host.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:pyrefly-accuracy:apps/codesearch/src/scipAccuracy/harness.ts",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
     "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
   ])
@@ -759,6 +761,9 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     notPortable,
     [
       "build:image",
+      // The pyrefly accuracy harness measures memory and time in a container
+      // of the host.
+      "build:pyrefly",
       // Cargo builds native code for the host.
       "cargo:test",
       // The files of the denylist: one contracts file, and the backend

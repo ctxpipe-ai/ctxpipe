@@ -14,9 +14,9 @@ import {
   DisclosureStateContext,
   Heading,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 const disclosure = tv({
   base: "group min-w-50 font-sans rounded-md text-foreground",
