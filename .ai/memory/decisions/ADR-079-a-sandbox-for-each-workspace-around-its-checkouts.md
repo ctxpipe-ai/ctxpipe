@@ -1,6 +1,6 @@
 # ADR-079: A sandbox for each Workspace around its checkouts
 
-**Status:** Accepted; amended 2026-12-02 (CTX-1890): the wrapper interface, its status pipe and the job env | **Date:** 2026-12-01 | **Tags:** codesearch, scip, zoekt, security, sandbox, landlock, seccomp, self-host
+**Status:** Accepted; amended 2026-12-02 (CTX-1890): the wrapper interface, its status pipe and the job env; amended 2026-12-02 (CTX-1893): the scope group and the folder modes | **Date:** 2026-12-01 | **Tags:** codesearch, scip, zoekt, security, sandbox, landlock, seccomp, self-host
 
 Ticket: [CTX-1864](https://linear.app/ctxpipe/issue/CTX-1864). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Found by: the Security review of [ADR-078](ADR-078-pyrefly-report-scip-for-python-in-codesearch.md) ([CTX-1841](https://linear.app/ctxpipe/issue/CTX-1841)).
 
@@ -22,6 +22,8 @@ On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/i
 - two rows of the seccomp table.
 
 No decision of the CTO changed.
+
+On 2026-12-02, the build of the repository caches ([CTX-1893](https://linear.app/ctxpipe/issue/CTX-1893)) added the scope group to decisions 2 and 6. Landlock does not control `stat` and `readlink`, so the folder modes close the folders of other scopes to a job. No decision of the CTO changed.
 
 ## Context
 
@@ -164,7 +166,7 @@ An ECS task definition cannot set a seccomp profile or `systempaths` for a conta
 - A new static binary in a new Rust crate `packages/checkout-sandbox`. It uses the `landlock` crate (by the Landlock maintainers) and a seccomp BPF filter. The broker gives the job uid and the grants to the wrapper through an inherited pipe, not in argv, because the paths hold the org and repository ids (decision 7). The broker calls `checkout-sandbox run -- <argv of the command>`, with the grants on file descriptor 3 and a status pipe on file descriptor 4. The binary also has `checkout-sandbox reap <job uid>` (below) and `checkout-sandbox self-test --uid <job uid>` (decision 8).
 - The wrapper starts as root. It reads the grants from the pipe (fd 3), then closes that pipe. It marks the status pipe (fd 4) close-on-exec. It closes each file descriptor above the status pipe (`close_range(5, ~0U)`). Thus the job gets no socket or file of the server. It makes a close-on-exec failure pipe and forks. The child never writes the status pipe, and the status pipe closes at `exec`. The child does these steps in this order. When a step fails, the child writes the reason on the failure pipe and stops. Data on the failure pipe gives the `unavailable` result. End of file without data means that `exec` worked:
   1. `setsid`, so that the job is in a new session;
-  2. `setgroups([])`, `setgid` and `setuid` to the job uid, and drop all capabilities. The job gid is the job uid;
+  2. `setgroups([scope gid])`, `setgid` and `setuid` to the job uid, and drop all capabilities. The job gid is the job uid. The one supplementary group is the scope gid of the repository of the job (decision 6). The reaper keeps `setgroups([])`;
   3. set `RLIMIT_NPROC` for the job uid, so that a job cannot start processes without limit;
   4. set `no_new_privs`;
   5. apply the Landlock ruleset of decision 3;
@@ -242,6 +244,12 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
 
 - The indexer cache moves to `indexer-cache/<orgId>/<repoId>/cache/` (GOPATH, the Go caches, the npm cache, XDG, HOME, `CARGO_TARGET_DIR`). A job writes only the cache of its own repository. The 20 GB limit applies to the full tree; the cleanup removes the least recently used repository folders.
 - `TMPDIR`, `JAVA_TOOL_OPTIONS=-Djava.io.tmpdir=…` and the temp settings of the other indexers point to the temp folder of the job. `/tmp` is not granted, because a shared `/tmp` lets a job read the files of another job.
+- The job folder is `indexer-cache/<orgId>/<repoId>/jobs/<job id>/`, and its `tmp/` folder is the temp folder of the job. The broker removes the job folder after the job, and each job folder that a crash left at startup.
+- **The scope group.** Landlock does not control `stat` and `readlink`, so a job could test a path of another scope and read the target of a symlink there. The folder modes close this:
+  - Each repository scope has a **scope gid** from 2000000 to 2147483647, above the job uids and the reaper uids. The broker makes a marker `<gid>` with `O_EXCL` in `/data/.codesearch-scope-gids/` (`root 0700`), so two tasks on one volume never give the same gid. A gid is never given again, and its marker is never removed: no new scope gets the group of files that an old scope left. The group owner of the scope folders records the gid.
+  - The cache roots and the organization folders are `root:root 0711`: a job can pass through them, but it cannot list them.
+  - The scope folders `<orgId>/<repoId>` of the repository cache and of the indexer cache, and their `checkouts` and `jobs` folders, are `root:<scope gid> 0710`. The shared clone is `root:root 0700`. The Zoekt folders are `0700`.
+  - The broker sets these owners and modes before each job, so a folder from before the sandbox gets them too. A job of another scope gets EACCES on each path below a scope folder. It can still test if an organization or a scope folder exists, as the ids are opaque.
 - On Landlock below ABI 6, a job can connect to an abstract or a path AF_UNIX socket of another job (probed). Thus at most one job that can run repository code (a SCIP indexer job) is alive in a container at a time. The SCIP slot (`withScipIndexerSlot`) gives this today, and the reaper of decision 2 ends each process that a job leaves. `zoekt-index`, `ast-grep` and the broker listen on no UNIX socket. On ABI 6 or later, the wrapper also sets `LANDLOCK_SCOPE_ABSTRACT_UNIX_SOCKET` and `LANDLOCK_SCOPE_SIGNAL`. A change that runs two SCIP jobs at once needs ABI 6 or a change to this ADR.
 
 ### 7. No tenant data in argv

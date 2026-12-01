@@ -23,6 +23,7 @@ import {
   findSymlinksOutsideCheckout,
   readContainedFile,
 } from "../repositories/paths.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   findDartPackages,
   findDotnetRoots,
@@ -179,6 +180,9 @@ async function runIndexerProcess(input: {
 }): Promise<void> {
   await withScipIndexerSlot(async () => {
     await boundIndexerCacheBestEffort()
+    // The layout and the scope gid of the repository (ADR-079): the checkout
+    // sandbox runs the job with this gid as its one supplementary group.
+    await prepareRepositoryScope(input.orgId, input.repoId)
     await withIndexerJobDir(
       join(INDEXER_CACHE_DIR, input.orgId, input.repoId),
       (tempDir) =>

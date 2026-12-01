@@ -13,6 +13,7 @@ import {
 } from "./config/paths.js"
 import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
 import { resetCacheForLayout } from "./domain/repositories/layoutReset.js"
+import { closeZoektDirs } from "./domain/repositories/scopeLayout.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
 import { flushEvlog, initEvlog } from "./observability/logger.js"
 import { initOtel, shutdownOtel } from "./observability/otel.js"
@@ -32,6 +33,8 @@ await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
 })
 // A crash leaves the temp directories of its indexer runs behind.
 await removeIndexerJobDirs(INDEXER_CACHE_DIR)
+// No job of the checkout sandbox can stat or list a Zoekt shard (ADR-079).
+await closeZoektDirs()
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
 shardStore()
