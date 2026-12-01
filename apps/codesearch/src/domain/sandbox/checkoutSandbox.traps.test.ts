@@ -36,7 +36,7 @@ let base = ""
 let checkout = ""
 let sibling = ""
 let job = ""
-let uid = 61000
+let uid = 161000
 
 beforeAll(async () => {
   base = await mkdtemp("/tmp/checkout-sandbox-traps-")
@@ -163,7 +163,7 @@ function alive(pid: number) {
 
 describe("checkout-sandbox", () => {
   it("passes its self-test", () => {
-    const result = spawnSync(binary, ["self-test", "--uid", "60999"], {
+    const result = spawnSync(binary, ["self-test", "--uid", "160999"], {
       encoding: "utf8",
     })
     expect(result.stderr).toBe("")
@@ -472,7 +472,7 @@ int main(int argc, char **argv) {
     expect(await readdir(folder)).toEqual([])
     const selfTest = spawnSync(
       helper,
-      [binary, "self-test", "--uid", "60998"],
+      [binary, "self-test", "--uid", "160998"],
       { encoding: "utf8" },
     )
     expect(selfTest.status).toBe(125)
