@@ -97,7 +97,8 @@ services:
   # The codesearch of a twin of another org (stack.sh up TWIN): a Compose
   # project of its own (`ctxpipe-bench-<org>`), so its volumes are its own,
   # and the services of the project ctxpipe-bench do not change. It runs the
-  # image of the codesearch above, and it reads the database of its twin
+  # image `codesearchImage` of its twin (ORGBENCH_TWIN_CODESEARCH_IMAGE), else
+  # the image of the codesearch above, and it reads the database of its twin
   # (ORGBENCH_TWIN_DB) through the host port of Postgres. stack.sh gives its
   # port (ORGBENCH_TWIN_CODESEARCH_PORT). Compose fills the values of each
   # service, also in the project ctxpipe-bench, so these values have defaults
@@ -106,7 +107,7 @@ services:
   codesearch-twin:
     extends: { service: codesearch }
     profiles: [twin]
-    image: ctxpipe-bench-codesearch
+    image: ${ORGBENCH_TWIN_CODESEARCH_IMAGE:-ctxpipe-bench-codesearch}
     environment:
       DATABASE_URL: postgresql://ctxpipe_app:ctxpipe@host.docker.internal:5660/${ORGBENCH_TWIN_DB:-no_twin_database}
       OTEL_EXPORTER_OTLP_TRACES_ENDPOINT: http://host.docker.internal:4360/v1/traces
@@ -114,6 +115,13 @@ services:
     extra_hosts: ["host.docker.internal:host-gateway"]
     depends_on: !reset {}
     ports: !override ["127.0.0.1:${ORGBENCH_TWIN_CODESEARCH_PORT:-0}:3001"]
+    # The limits of hosted production: the codesearch container has 8192 MiB
+    # hard and 5120 MiB reserved memory, on a host with 2 vCPUs. The bench
+    # indexes as production does, so a repository that production cannot
+    # index gets no index here either.
+    mem_limit: 8g
+    mem_reservation: 5g
+    cpus: 2
 
 volumes:
   postgres:

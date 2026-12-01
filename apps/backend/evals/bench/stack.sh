@@ -75,6 +75,7 @@ twin_place() {
     slug="$(echo "${org#orgbench-}" | tr -c 'a-z0-9\n' _)"
     t_own=1 t_db="twin_$slug" t_sfx="_$org" t_keyitem="orgbench-local-api-key-$org" t_userkey="orgbench-local-user-key-$org-" t_plane="plane_${slug}_"
     t_project="ctxpipe-bench-$slug" t_cs_port="$(twin_value "$1" t.codesearchPort)"
+    t_cs_image="$(twin_value "$1" "t.codesearchImage || 'ctxpipe-bench-codesearch'")"
     t_codesearch="http://127.0.0.1:$t_cs_port"
   fi
   t_ch="$clickhouse_server/$t_db"
@@ -85,7 +86,7 @@ twin_place() {
 twin_compose() {
   env -i PATH="$PATH" HOME="$HOME" ${DOCKER_HOST:+DOCKER_HOST="$DOCKER_HOST"} ${DOCKER_CONTEXT:+DOCKER_CONTEXT="$DOCKER_CONTEXT"} \
     ORGBENCH_STACK_GIT="$state/git" ORGBENCH_STACK_OTEL="$state/otel" ORGBENCH_AUTH_SECRET="$(auth_secret)" \
-    ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" \
+    ORGBENCH_TWIN_DB="$t_db" ORGBENCH_TWIN_CODESEARCH_PORT="$t_cs_port" ORGBENCH_TWIN_CODESEARCH_IMAGE="$t_cs_image" \
     docker compose -p "$t_project" --env-file /dev/null -f "$bench/stack.yaml" --profile twin "$@"
 }
 
@@ -438,8 +439,13 @@ up() {
   fi
   # The codesearch of a twin of another org reads the database of its twin.
   # Only the runs of that twin use it, so a change of its configuration (for
-  # example its port) recreates it.
-  [ -z "$t_own" ] || twin_compose up --detach --wait codesearch-twin >&2
+  # example its port or its image) recreates it. Its image must exist: a
+  # build here would take the code of this checkout, not the code of the tag.
+  if [ -n "$t_own" ]; then
+    docker image inspect "$t_cs_image" >/dev/null 2>&1 ||
+      fail "no image $t_cs_image (codesearchImage of $twin): build it with docker build -f apps/codesearch/Dockerfile -t $t_cs_image . in a checkout of the commit that it names"
+    twin_compose up --detach --wait codesearch-twin >&2
+  fi
 
   # A repository that serves its pin already is not indexed again, unless
   # codesearch or Postgres has a new volume since the last index. A gap in

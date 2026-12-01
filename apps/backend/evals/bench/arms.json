@@ -81,6 +81,7 @@
       "ctxOrg": "orgbench-flink",
       "ctxWorkspace": "flink",
       "codesearchPort": 7690,
+      "codesearchImage": "ctxpipe-bench-codesearch:main-e5dc343c6",
       "workspaceSha": "5aaf0d86d81d6350e25b98e11bc4ef0516bb57e5",
       "where": {
         "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
