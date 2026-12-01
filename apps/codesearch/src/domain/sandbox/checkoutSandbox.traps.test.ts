@@ -19,7 +19,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 // 5 and 8). They run the binary of the codesearch image as root, as the
 // broker does, and check each result with plain tools (sh, python3), not with
 // the probes of the wrapper. The trap tests of the full codesearch path
-// (ADR-079, decision 9) come with the integration (CTX-1891).
+// (ADR-079, decision 9) are CTX-1894.
 
 const binary = "/usr/local/bin/checkout-sandbox"
 const secret = "secret-of-another-scope"
