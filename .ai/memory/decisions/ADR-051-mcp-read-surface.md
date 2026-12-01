@@ -1,6 +1,6 @@
 # ADR-051: MCP read surface: small read tools, slugs, scopes, and an org set per grant
 
-**Status:** Accepted (amended 2026-11-26 by [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): the knowledge plane of [ADR-066](ADR-066-knowledge-content-in-clickhouse.md) and [ADR-068](ADR-068-knowledge-retrieval-jev-layers.md) answers `search_knowledge` and `get_related`; the Postgres search, the FalkorDB walk, the PageRank ranking, its tuning parameters of `get_related` (`predicateWeights`, `recencyHalfLifeDays`, `restart`, `queryWeight`, `hubPenalty`, `diversity`, `maxPerKind`), the result field `queryMatch`, and the `test:latency` check of `get_related` in section 6 are removed) | **Date:** 2026-10-13 | **Tags:** mcp, oauth, multi-tenant, graph, search, observability
+**Status:** Accepted (amended 2026-11-26 by [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713): the knowledge plane of [ADR-066](ADR-066-knowledge-content-in-clickhouse.md) and [ADR-068](ADR-068-knowledge-retrieval-jev-layers.md) answers `search_knowledge` and `get_related`; the Postgres search, the FalkorDB walk, the PageRank ranking, its tuning parameters of `get_related` (`predicateWeights`, `recencyHalfLifeDays`, `restart`, `queryWeight`, `hubPenalty`, `diversity`, `maxPerKind`), the result field `queryMatch`, and the `test:latency` check of `get_related` in section 6 are removed; amended 2026-12-01 by [CTX-1907](https://linear.app/ctxpipe/issue/CTX-1907), section 12: the model "ask, open, follow", linked items in the search and read results, `read_file` with `refs`, upfront loading of three tools, new server instructions, `get_related` renamed to `follow_links`, and `org` optional for a connection with one org) | **Date:** 2026-10-13 | **Tags:** mcp, oauth, multi-tenant, graph, search, observability
 
 ## Context
 
@@ -31,7 +31,7 @@ The client agent is the reasoner. ctxpipe returns facts with stable refs. It run
 | `find_symbol` | SCIP lookup: definition, references, callers, callees. |
 | `read_file` | Read a knowledge unit or a repository file by ref, with line ranges. |
 | `list_files` | Folder tree of a Workspace repository or a linked repository. |
-| `get_related` | Units near one or more seeds in the graph **and** relevant to a query: ranked, explained, bounded (section 6). |
+| `get_related` | Units near one or more seeds in the graph **and** relevant to a query: ranked, explained, bounded (section 6). Renamed to `follow_links` (section 12). |
 
 - The release that adds these tools removes `ctx_advisor`: its tool code, `mcp/advisorThread.ts`, its tests, its Langfuse session, its progress notifications, and the plugin skill `ctx-advisor`. No release has both, and no release has neither. Workspace chat in the product stays.
 - The plugin goes to 0.2.0. A `ctxpipe-context` skill replaces the `ctx-advisor` skill. The plugin URL stays `https://app.ctxpipe.ai/mcp`, with no `?orgSlug=` ([ADR-026](ADR-026-claude-plugin-mcp-distribution.md) Decision item 2).
@@ -54,7 +54,7 @@ The client agent is the reasoner. ctxpipe returns facts with stable refs. It run
 
 ### 3. Several orgs: an org set per grant, one org per call
 
-- **One tool call = one org.** The `org` slug argument names it. `org` is necessary on every tool except `list_workspaces`. On `list_workspaces` it is optional; without it, the tool lists each org of the grant set. A session can call several orgs, but no call mixes orgs. So RLS ([ADR-042](ADR-042-postgres-rls-app-role.md)) stays one org per request.
+- **One tool call = one org.** The `org` slug argument names it. `org` is necessary on every tool except `list_workspaces` (amended in section 12: a call can omit `org` when the connection has exactly one org). On `list_workspaces` it is optional; without it, the tool lists each org of the grant set. A session can call several orgs, but no call mixes orgs. So RLS ([ADR-042](ADR-042-postgres-rls-app-role.md)) stays one org per request.
 - **Consent** lists the orgs of the user with check boxes. The org of the current session is ticked. At least one org is necessary.
 - **Storage:** the table `oauth_grant_organizations (grant_id, api_key_id, organization_id, created_at)`. A grant row sets `grant_id`; a personal API key row sets `api_key_id` (see API keys below). The grant `referenceId` becomes a grant id that points to the set. The JWT carries `https://ctxpipe.ai/grant_id`. The set is not in the JWT, so a change applies on the next call.
 - **Each call:** resolve the `org` slug to an org id. Allow the call only when the org is in the grant set **and** the membership of the user is active (one indexed query). Then set the RLS org context for that request.
@@ -77,8 +77,8 @@ This section amends [ADR-026](ADR-026-claude-plugin-mcp-distribution.md) Decisio
 
 ### 5. Discovery, responses, and the current repository
 
-- **Server instructions** are dynamic for each principal: the rules first (the first 512 characters stand alone), then each org of the set with its Workspace slugs, under 2,048 characters in total. The rules say: ctxpipe serves the default branch; do not use it for the working repository; send independent calls in parallel; search knowledge before a design choice; name one org for each call; cite refs. The last rule gives the docs index for agents (`https://docs.ctxpipe.ai/llms.txt`), so that a client can answer a question about ctxpipe itself.
-- `list_workspaces` has `_meta["anthropic/alwaysLoad"]: true`. List mode is about 20 tokens for each Workspace (slug, title, repository count, readiness), with 100 Workspaces per page. Detail mode is for one named Workspace (at most about 600 tokens).
+- **Server instructions** (the rules are replaced in section 12) are dynamic for each principal: the rules first (the first 512 characters stand alone), then each org of the set with its Workspace slugs, under 2,048 characters in total. The rules say: ctxpipe serves the default branch; do not use it for the working repository; send independent calls in parallel; search knowledge before a design choice; name one org for each call; cite refs. The last rule gives the docs index for agents (`https://docs.ctxpipe.ai/llms.txt`), so that a client can answer a question about ctxpipe itself.
+- `list_workspaces` has `_meta["anthropic/alwaysLoad"]: true` (replaced in section 12: `search_knowledge`, `read_file` and `search_code` load upfront, and `list_workspaces` does not). List mode is about 20 tokens for each Workspace (slug, title, repository count, readiness), with 100 Workspaces per page. Detail mode is for one named Workspace (at most about 600 tokens).
 - Resources come later, only for `@`-mention. They do not reach the model on their own.
 - **Parallel calls:** the instructions and the tool descriptions tell the client to send independent calls in parallel.
 - **Responses:** `structuredContent` and compact TOON text. Each response states the served branch and SHA (`served { branch, sha }`). Each tool has a token budget, in TOON tokens of the whole result, inside the 24,000-character cap: `read_file` 6,000; `get_related` 3,000 by default and 8,000 at most (`maxTokens`); `list_files` 3,000; `list_workspaces` detail 600; each other tool 4,000. The hard cap for each response is 24,000 characters, counted as the TOON text and `structuredContent` together. One helper (`fitPage`) measures that real size and shrinks a page until it fits both limits, so a tool that can page never returns `response_too_large`. An item that does not fit alone is cut and the result says `truncated: true`. Cursors are opaque and bound to the projection SHA (`stale_cursor` after a change). Errors have `isError: true` and `{ code, message, retryable }`. An unknown Workspace and a Workspace outside the grant give the same error.
@@ -178,6 +178,61 @@ The CTX-586 design v2 sets the limits below. The code is different, and we accep
 | `find_symbol` | `language` input | The file extension decides, else the SCIP indexer scheme. With `language`, each repository gives its full 200 rows before the filter | Codesearch has no language filter for SCIP. |
 
 - **Amended for the document times** (the CTO, 2026-11-26, [CTX-1710](https://linear.app/ctxpipe/issue/CTX-1710)). `search_knowledge` has no `validAt`, and `get_related` has no `validAt` and no `validBetween`: a document has no valid window, and no time filters the hits or the relations. Each relation keeps its `validFrom` and `validTo`. Each result of `search_knowledge` and `get_related`, and the front matter of `read_file`, gives `createdAt` (when the item began in its source), `updatedAt` (when its content last changed in its source) and `expiresAt` (only when the author sets it, a hint and not a verdict). `updatedAfter` filters on `updatedAt`. The meaning and the source of each time are in [ADR-071](ADR-071-knowledge-plane-branches.md) decision 2.
+
+### 12. Amendment 2026-12-01: ask, open, follow ([CTX-1907](https://linear.app/ctxpipe/issue/CTX-1907))
+
+The CTO approved the model and the rename on 2026-12-01 ("this model sounds good, rename as well"). The rule "search knowledge before a design choice" came from the advisor design. The agent must ask each time it needs to do something.
+
+**Evidence.** OrgBench Steps 19 and 20 ([ADR-075](ADR-075-orgbench-org-scale-agent-benchmark.md)), 179 runs of the main version:
+
+| Fact | Number |
+| --- | --- |
+| Calls of `search_knowledge` / `read_file` / `search_code` | 507 / 393 / 292 |
+| Calls of `get_related` / `find_symbol` | 0 / 0 |
+| Tool search round trips (to load a deferred tool) | 166 |
+| Input validation errors (most of them on a tool that was not loaded) | 100 |
+| `read_file` calls with `path` in place of `ref` | 49 |
+| Calls that failed on a missing `org` | 34 |
+| Hits for each search, and the size of one result | 8.9 hits, 8.3 KB |
+| Distinct hit refs that the agent opened | 9% |
+| Queries written as a question | 2% |
+| Runs on multi-source questions that cite all gold sources | 45% |
+
+The research behind each rule:
+
+- Before a client loads a deferred tool, the model sees only the server instructions and the tool names (Claude Code, Codex, Cursor). Anthropic advises 3 to 5 tools that load upfront: https://code.claude.com/docs/en/mcp, https://platform.claude.com/docs/en/agents-and-tools/tool-use/tool-search-tool, https://cursor.com/blog/dynamic-context-discovery.
+- Codex keeps the first 512 characters of the instructions on its own; an older Claude Code keeps 2,048. One workflow line in the instructions raised the wanted call pattern from 60% to 85%: https://developers.openai.com/codex/mcp, https://blog.modelcontextprotocol.io/posts/2025-11-03-using-server-instructions/.
+- A search result is a preview that leads to an open: an open tool gave 8.2 more points on BrowseComp-Plus (https://arxiv.org/abs/2508.06600). A few typed relations in each result help, and the text of a neighbor does not (https://arxiv.org/abs/2502.06864, https://arxiv.org/abs/2601.13969).
+- Plain "Use it when …" and "Do not use it for …" texts. Strong words ("CRITICAL", "MUST", "if in doubt") cause over-calls and loops: https://platform.claude.com/docs/en/build-with-claude/prompt-engineering/claude-prompting-best-practices, https://sourcegraph.com/blog/codescalebench-testing-coding-agents-on-large-codebases-and-multi-repo-software-engineering-tasks.
+- A tool name says what the tool returns: https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools, https://www.anthropic.com/engineering/writing-tools-for-agents.
+
+**The model: ask, open, follow.** The server instructions, the tool descriptions, the plugin skill and the docs state one loop:
+
+1. **Ask.** Search with a full question. A question that spans sources needs several searches.
+2. **Open.** A hit is a preview. Open each hit that the answer relies on.
+3. **Follow.** Each hit and each opened unit lists its linked items. Open them, or walk further with `follow_links`.
+
+Code in the other repositories is a second entry to the same loop (`search_code`, then `read_file`).
+
+**Linked items.** A linked item is a ref to another unit, with its title and its relation: `{ ref, title, relation }`. The relation is a short phrase from the edge and its direction, for example `closed by` and `closes` (the closing pull request of an issue), `links to` and `linked from` (`LINKS_TO`). A closing link is a `LINKS_TO` from an issue to a pull request that has the close time as its start; hydrate gives a link a start time only for a close. A result never holds the text of a linked item.
+
+- The order: the explicit links first (the closing pull request, then `LINKS_TO` in both directions), then the other relations of the unit. In `search_knowledge`, items of the same group go by their relevance to the query: the p(answers) of the item when the search judged it, then the share of the query words in its title. In its group, an item that is also a hit of the page (the hits before the budget cut) comes last, because the agent sees it already. In `read_file`, they go by confidence, then by ref.
+- Not a linked item: `MENTIONS` (a name of a symbol or a person), `EMBEDS_IMAGE`, `FROM_SOURCE` and `HAS_LABEL`, and a relation to a key with no unit.
+- At most 3 linked items for each hit of `search_knowledge`, and at most 8 for each unit of `read_file`. A repository file has no linked items.
+
+**`search_knowledge` result.** 6 hits by default (was 8), at most 20. A snippet is at most 300 characters around the first match of a query word (was 600 from the start of the chunk). `served` and the Workspace come once for the result, with one entry for each Workspace that the search read. A hit names its Workspace only when the result covers more than one. The last field is one line that names the refs to open. The token budget of section 5 (4,000, `fitPage`) stays. A hit no longer has its own `served`, and no `claims` summary: its linked items take that place, and `read_file` still gives each claim of a unit in its front matter.
+
+**`read_file` with `refs`.** `refs` takes up to 8 refs of one Workspace in one call, and `ref` stays for one ref. `path` is an alias of `ref`. A line range applies only to a call with one ref. The result has one entry for each ref, in the order of the call. The budget of section 5 (6,000 tokens and the hard cap) is for the whole result: in tokens and in characters, a short file takes what it needs, and the files that are left share the rest. A file that does not fit in full gives `nextStartLine`. When the front matter and the linked items leave no room for a line of the file in its share, the front matter goes first (`frontMatterOmitted`), then the linked items. A ref that fails gives its error in its own entry, and the other refs still come. When each ref fails, the call fails with the error of the first ref, as a call with one ref did before.
+
+**Upfront loading.** `search_knowledge`, `read_file` and `search_code` have `_meta["anthropic/alwaysLoad"]: true`. `list_workspaces` does not: the server instructions already list the orgs and their Workspaces. The other tools stay deferred.
+
+**Server instructions.** They replace the rules of section 5. The first two lines say what ctxpipe holds (issues, pull requests, chat threads, docs, decisions, and the code of the other repositories) and when to use it, also when the task does not name ctxpipe. Then one line says what it is not for (the repository that is open, general programming facts), and the loop above as numbered steps. The limits stay: the first 512 characters stand alone, and the whole text with the org list is under 2,048 characters. The texts use "Use it when …" and "Do not use it for …", and no "ALWAYS", "MUST", "CRITICAL" or "if in doubt".
+
+**`get_related` is `follow_links`.** The new name says what the tool returns. Its description says only its job: from an issue, a pull request, a thread or a doc, find what it links to and what links to it. Its parameters and section 6 do not change. There is no alias and no transition release: the next release has only `follow_links`, and the plugin skill, the docs and `llms.txt` change in the same release. The older text of this ADR and of other ADRs keeps the old name as history.
+
+**`org`.** A call can omit `org` when the connection has exactly one org. With more than one org, a call without `org` fails with `org_required`, which names the orgs. The Workspace rule stays: each read names a Workspace or defaults to the only one (section 4, CTX-1848).
+
+**Not decided here.** A `question` field and a `keywords` field on `search_knowledge` wait for an offline check: the same questions as keyword phrases and as full questions against the bench index, with the rank of the gold sources. They ship only when the question form ranks better. An "ask" tool that writes an answer stays out (section 1).
 
 ## Consequences
 
