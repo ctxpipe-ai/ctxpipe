@@ -9,10 +9,8 @@ use std::path::{Path, PathBuf};
 use super::{confine, reap, run, unavailable};
 use crate::grants::{Grants, SCOPE_GIDS, reaper_uid};
 
-/// The scope gid of the self-test job, and the gid of the scope that it must
-/// not reach.
+/// The scope gid of the self-test job.
 const GROUP: u32 = *SCOPE_GIDS.end() - 1;
-const OTHER_GROUP: u32 = *SCOPE_GIDS.end();
 
 pub fn main(uid: &str) -> i32 {
     let Ok(uid) = uid.parse::<u32>() else {
@@ -72,7 +70,8 @@ fn make_base() -> Result<PathBuf, String> {
     symlink(base.join("ws-b/secret"), base.join("ws-a/link")).map_err(io)?;
     // A folder of the own scope and one of another scope (CTX-1893): only
     // the scope gid lets a job pass through, as the broker layout does.
-    for (dir, group) in [("scope-own", GROUP), ("scope-other", OTHER_GROUP)] {
+    // The other scope has the last scope gid, which the job does not have.
+    for (dir, group) in [("scope-own", GROUP), ("scope-other", *SCOPE_GIDS.end())] {
         let folder = base.join(dir);
         std::fs::create_dir(&folder).map_err(io)?;
         std::fs::write(folder.join("file"), b"scope").map_err(io)?;
