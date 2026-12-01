@@ -31,9 +31,8 @@ If your deployment sets global **`ATLASSIAN_CLIENT_ID`** and
 Otherwise, the wizard shows **Register Atlassian OAuth app**. Register a 3LO
 app for the Forge connection in the
 [Atlassian developer console](https://developer.atlassian.com/cloud/oauth-2-3lo-apps).
-Save its client ID and secret in that step. On Docker Compose, the
-`ATLASSIAN_*` values need an override file (see
-[Docker](/docs/self-hosting/deployment/docker#settings-that-need-an-override-file)).
+Save its client ID and secret in that step. On Docker Compose, set the
+`ATLASSIAN_*` values in `.env`.
 On AWS CDK, use `connectorSecrets.atlassianClientId` and
 `connectorSecrets.atlassianClientSecret`.
 

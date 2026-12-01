@@ -45,19 +45,22 @@
     "pretest": "pnpm run build",
     "prepack": "pnpm run build",
     "test": "vitest run",
-    "test:all": "pnpm run test",
-    "test:memory-live": "CTXPIPE_MEMORY_LIVE_EVAL=1 vitest run test/memory/evals"
+    "test:all": "pnpm run test"
   },
   "dependencies": {
+    "@aws-sdk/client-acm": "^3.1175.0",
+    "@aws-sdk/client-auto-scaling": "^3.1175.0",
     "@aws-sdk/client-bedrock-runtime": "^3.1175.0",
     "@aws-sdk/client-cloudformation": "^3.1175.0",
     "@aws-sdk/client-cloudwatch": "^3.1175.0",
+    "@aws-sdk/client-ec2": "^3.1175.0",
     "@aws-sdk/client-ecs": "^3.1175.0",
     "@aws-sdk/client-elastic-load-balancing-v2": "^3.1175.0",
     "@aws-sdk/client-rds": "^3.1175.0",
     "@aws-sdk/client-route-53": "^3.1175.0",
     "@aws-sdk/client-secrets-manager": "^3.1175.0",
     "@aws-sdk/client-service-quotas": "^3.1175.0",
+    "@aws-sdk/client-servicediscovery": "^3.1175.0",
     "@aws-sdk/client-sesv2": "^3.1175.0",
     "@aws-sdk/client-ssm": "^3.1175.0",
     "@aws-sdk/client-sts": "^3.1175.0",
@@ -67,10 +70,13 @@
     "@smithy/node-http-handler": "^4.14.2",
     "@smithy/shared-ini-file-loader": "^4.7.2",
     "chalk": "^6.0.1",
-    "commander": "^15.1.0"
+    "commander": "^15.1.0",
+    "smol-toml": "^1.9.1"
   },
   "devDependencies": {
     "@types/node": "^26.0.0",
+    "aws-cdk-lib": "^2.260.0",
+    "constructs": "^10.6.0",
     "msw": "^3.0.7",
     "typescript": "^6.0.3",
     "vitest": "^5.1.0"

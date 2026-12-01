@@ -14,6 +14,7 @@
     "schema.graphql",
     "**/routeTree.gen.ts",
     "apps/backend/src/services/linear/documents.generated.ts",
+    "packages/scip-tsrs/tests/snapshots",
     "**/*.md",
     "**/*.yaml",
     "**/*.yml",

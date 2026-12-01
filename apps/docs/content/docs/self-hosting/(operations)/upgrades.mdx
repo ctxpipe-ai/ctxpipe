@@ -9,9 +9,10 @@ back in.
 
 ## Upgrade checklist
 
-1. Read release notes or the relevant pull request.
+1. Read the release notes. To upgrade from 3.2.0, follow
+   [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2).
 2. Back up Postgres. A ClickHouse backup is optional: see
-   [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store).
+   [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 3. Keep the current deployment secrets and image tags or commit SHA.
 4. Confirm that no connector or ingestion job that runs for a long time must finish first.
 5. Run migrations against the target database (AWS CDK: this is part of
@@ -19,48 +20,22 @@ back in.
 6. Deploy backend, worker, UI, and codesearch from the same commit or release.
 7. Validate health, sign-in, repository indexing, Chat/MCP, and connectors.
 
-## Upgrade from main to Workspaces
+## Upgrade to Workspaces
 
-This release is a minor upgrade. You change the version number and deploy. The SQL only
-adds to your database, with one exception. The migration deletes orphan rows
+Workspaces come with version 4.0.0 of `@ctxpipe/aws-cdk`, and with the
+Docker Compose checkout of that release. This section tells what changes.
+The SQL of Workspaces only adds to your database,
+with one exception. The migration deletes orphan rows
 that have no organization (see [What the SQL changes](#what-the-sql-changes)).
 Nothing runs on its own after the deploy. Each change to a Workspace
 repository and each paid run waits for a click in the UI. Hosted and
 self-hosted deployments use the same UI workflow.
 
-### Before you start
+### Steps
 
-1. **Take a database snapshot.** The upgrade deletes orphan rows. A
-   schema rollback is possible only from a snapshot. Take the snapshot of
-   Postgres before you deploy.
-2. **Check the GitHub App permissions.** Workspace writes need **Contents:
-   Read and write** and **Pull requests: Read and write**. Without them, a
-   Workspace shows `blocked: write_access`. The upgrade pull request
-   then cannot open. Update the permissions in the GitHub App settings. Then
-   accept the change for each installation.
-3. **Note your current image tag or release.** You need it for a rollback.
-
-### Deploy
-
-Use the flow for your platform below. Every platform runs the same single
-migrate command, `bun run apps/backend/src/db/migrate.ts`.
-
-- **Docker Compose:** pull the new release, then run
-  `docker compose --profile deploy build` and
-  `docker compose --profile deploy up -d`. The `migrate` service runs before
-  the app services. `chat-sandbox-image` builds the new chat image in
-  `dind`. Set `POSTGRES_PASSWORD` in your `.env` (Compose sends it to migrate
-  as the `ctxpipe_app` password). Check `docker compose logs migrate`.
-  Before the Workspaces release, the deploy profile published Postgres on host
-  port 5433 (`CTXPIPE_POSTGRES_HOST_PORT`). From the Workspaces release, it
-  publishes no Postgres port. If a backup job or a tool on the host uses port
-  5433, change it to
-  `docker compose exec postgres pg_dump -U ctxpipe ctxpipe > backup.sql`.
-- **AWS CDK:** run `pnpm update @ctxpipe/aws-cdk`, then `cdk deploy`. See
-  [the sandbox host](#aws-cdk-sandbox-host) for the cost of the new host.
-- **Image-based:** run migrate once with the owner `DATABASE_URL`. Pass the
-  app password as `DATABASE_APP_PASSWORD`, or make sure the `ctxpipe_app`
-  role exists. Then start the new images with the `ctxpipe_app` URL.
+Follow [Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2) for each
+step on AWS CDK and Docker Compose. With images of your own, see
+[Image-based flow](#image-based-flow).
 
 ### What the SQL changes
 
@@ -311,54 +286,16 @@ To turn the host off, set `sandboxHost: { enabled: false }` on `CtxPipe`. The
 deploy then adds no EC2 host and gives the services no sandbox host settings.
 Without the host, chat is off. It answers "sandbox unavailable" (503).
 
-## The switch to the new knowledge store
+## The switch to the knowledge plane
 
-The release with the new knowledge store turns it on for each organization.
-You do not do a step for this.
-
-1. The deploy runs the migrations. Then it queues one index run for each
-   Workspace that has a commit.
-2. The worker runs these index runs. Each run reads the files of the
-   Workspace, embeds them, and writes them to ClickHouse.
-3. When the run of a Workspace is complete, chat and MCP read that Workspace
-   from the new knowledge store. Before 4.0.0, the old knowledge store
-   answers for a Workspace until its run is complete. From 4.0.0, there is
-   no old knowledge store: until the run is complete, the knowledge tools
-   give `workspace_not_ready`.
-
-On our hosted service, the first index run of a Workspace took about
-3 minutes at the median, and up to about 30 minutes for a large Workspace. The
-worker runs other jobs at the same time. A Workspace with no commit yet gets
-its index run after its first hydrate.
-
-The index runs and the searches send content to three models: the text of
-each Workspace file to the embedding model, each image to the image model
-(`MODEL_VISION_NAME`), and the questions and candidate text to the decision
-model (Jev by default; see
-[Model configuration](/docs/self-hosting/models#the-knowledge-store)). Each
-call to OpenRouter asks for an endpoint with zero data retention. On
-Docker Compose, set `MODEL_PROVIDER_ALLOWLIST` before the deploy to limit the
-upstream providers that OpenRouter can use (see
-[Model configuration](/docs/self-hosting/models)).
-
-Before you deploy, make sure that:
-
-- the model settings can serve the new knowledge store
-  ([Model configuration](/docs/self-hosting/models#the-knowledge-store)). If
-  they do not, the worker logs `knowledge_plane.model_settings`, and no
-  Workspace becomes ready. Before 4.0.0, the old knowledge store continues to
-  answer. From 4.0.0, the knowledge tools give `workspace_not_ready`;
-- ClickHouse has disk space for the content of each Workspace. Docker Compose
-  generates the ClickHouse passwords at the first deploy (see
-  [Docker Compose](/docs/self-hosting/deployment/docker#clickhouse-users)).
-
-A failed index run is queued again at the next deploy, and at the next commit
-of the Workspace. The migrate log has `knowledge_plane.backfill` with the
-queued Workspace ids.
+From 4.0.0, the knowledge plane serves each organization. You do not do a
+step for this. After each deploy, migrate queues the first projection of each
+Workspace. See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what
+it needs, how long the first projection takes, and what goes to the models.
 
 ## AWS CDK flow
 
-To upgrade a self-hosted AWS stack, update `@ctxpipe/aws-cdk` and deploy again. The published package pins the backend, worker, UI, codesearch, and migrate images to the same git SHA. It also applies the Fargate size profiles of that release.
+To upgrade a self-hosted AWS stack, update `@ctxpipe/aws-cdk` and deploy again. The published package pins the backend, worker, UI, codesearch, and migrate images to the same git SHA. It also applies the Fargate size profiles of that release. `pnpm update` stays in the major version of your `package.json` range: to move to a new major version, name it, for example `pnpm add @ctxpipe/aws-cdk@^4.0.0`.
 
 Before the first deploy of a new version, read the Aurora PostgreSQL minor
 version of your cluster. CloudFormation cannot move a cluster to a lower minor
@@ -405,35 +342,12 @@ services roll. See
 [the knowledge store](/docs/self-hosting/deployment/aws#knowledge-store) for
 the larger sizes and for recovery.
 
-### Upgrade to 4.0.0: the old knowledge stack is removed
+### Upgrade to 4.0.0
 
-Version 4.0.0 is a major release. The knowledge plane (ClickHouse) now serves
-all knowledge, and the old knowledge stack is removed.
-
-Before you deploy, make sure that the model settings can serve the knowledge
-plane (see [Model configuration](/docs/self-hosting/models#the-knowledge-store)).
-With `azure`, with `bedrock` and no AWS region, with `openrouter` or
-`openai-like` and no model provider key, or with no decision model key (when
-the provider is not OpenRouter), no Workspace becomes ready, and knowledge
-search, related-item lookups, and the graph stop working. The worker log
-`knowledge_plane.model_settings` names the problem.
-
-1. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
-   and AWS keeps a final snapshot of the cluster. The `orgSlug` prop is
-   deprecated and has no effect: you can remove it from your props.
-2. The migrate task drops the Postgres knowledge chunk tables. A rollback to
-   3.x after this step needs the database backup.
-3. Until the knowledge projection of a Workspace ends, its knowledge tools give
-   `workspace_not_ready`, and the graph view shows that the graph is building.
-   The knowledge from before Workspaces comes back only with the re-ingestion
-   of the Workspace (see [Re-ingestion](#re-ingestion)).
-4. When the plane serves each Workspace, delete the final Neptune snapshot. It
-   holds a copy of the old knowledge graph of each organization, also of an
-   organization that you delete later, and nothing removes that copy for you.
-
-On Docker Compose, the release has no FalkorDB service. When your
-`docker-compose.override.yml` adds a `falkordb` service or volume, remove it.
-Then remove the old FalkorDB container and its volume.
+Version 4.0.0 is a major release. The knowledge plane (ClickHouse) serves all
+knowledge, and 4.0.0 removes the old knowledge stack (Neptune, FalkorDB). Follow
+[Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2): it holds each
+step of this upgrade, for AWS CDK and for Docker Compose.
 
 #### Bedrock model defaults in 4.0.0
 
@@ -460,11 +374,20 @@ Do these steps before you deploy:
 ## Docker Compose flow
 
 For source-based Compose deployments, keep your `docker-compose.override.yml`
-(named volumes, extra environment variables, port bindings) in place, then run:
+(named volumes, extra environment variables, port bindings) in place.
+Check out the target release:
 
 ```bash
 git fetch origin
 git checkout <target-ref>
+```
+
+If the Postgres data of your deployment is on an anonymous volume, copy it to
+`postgres_data` now, before you start the stack: see
+[Move the Postgres data to the named volume](/docs/self-hosting/deployment/docker#move-the-postgres-data-to-the-named-volume).
+Then build the images and start the stack:
+
+```bash
 docker compose --profile deploy build
 docker compose --profile deploy up -d
 ```
@@ -491,8 +414,10 @@ For platforms that run prebuilt images:
 1. Build images for backend, worker, UI, and codesearch from the same commit.
 2. Push images with an immutable tag, such as a commit SHA.
 3. Run migrations using the backend image for that same commit, with the
-   **owner** Postgres URL. Then point backend, worker, and codesearch at the
-   `ctxpipe_app` URL (AWS CDK does this inside `cdk deploy`).
+   **owner** Postgres URL. Pass the app password as `DATABASE_APP_PASSWORD`,
+   or make sure that the `ctxpipe_app` role exists. Then point backend,
+   worker, and codesearch at the `ctxpipe_app` URL (AWS CDK does this inside
+   `cdk deploy`).
 4. Update all app services to the new image tags.
 5. Keep the previous image tags available until validation completes.
 
@@ -505,9 +430,9 @@ After deployment:
 | Backend | `GET /.status` returns `status: "ok"` |
 | Auth | Sign in with the configured provider |
 | UI | Open app through `AUTH_BASE_URL`; do not bypass backend proxy |
-| Repositories | Existing repository list loads; new or reindexed repository succeeds |
+| Repositories | A repository that a Workspace links reaches **Indexed**; a reindex succeeds |
 | Codesearch | Search and file retrieval work for an indexed repository |
-| Graph | Knowledge graph page loads for an organization with indexed data |
+| Knowledge plane | After the first projection, `search_knowledge` returns results, and the graph of the Workspace loads |
 | MCP | MCP client connects using OAuth |
 | Workspace chat | A conversation answers, and its sandbox shows on the Docker daemon (see [Operations](/docs/self-hosting/operations)) |
 | Connectors | GitHub webhooks, scoped mirrors, and Slack thread capture still work |
@@ -523,20 +448,20 @@ Rollback depends on whether the upgrade ran database migrations.
 | Forward-compatible migrations ran | Revert services only if the previous version can tolerate the new schema. |
 | Breaking migrations ran | Restore Postgres from backup, then redeploy the previous version. |
 
-### Roll back from Workspaces to main
+### Roll back from Workspaces
 
-The SQL of this release is expand-only, so the previous (`main`) image can run
-on the upgraded database. Do all of these steps:
+The SQL of Workspaces is expand-only, so the image of the previous release can
+run on the upgraded database. Do all of these steps:
 
 1. Put back the previous image tag on every runtime service.
-2. **Put back the owner `DATABASE_URL`** on every runtime service. The `main`
-   image does not set `app.organization_id`. On the `ctxpipe_app` role,
+2. **Put back the owner `DATABASE_URL`** on every runtime service. An image
+   from before Workspaces does not set `app.organization_id`. On the `ctxpipe_app` role,
    row-level security hides all organization rows, so the app sees no data.
    On AWS CDK, deploy the previous `@ctxpipe/aws-cdk` version and restore the
    previous runtime secret.
 3. Start the services.
 
-After a rollback, the `main` image writes `repository_checkouts`,
+After a rollback, the previous image writes `repository_checkouts`,
 `confluence_spaces`, and `claim_evidence` rows with no `org_id`. A trigger
 fills `org_id` from the parent row, and the next migrate run repairs the
 rest. You do not need to do anything for these rows.

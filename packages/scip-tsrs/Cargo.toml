@@ -1,0 +1,32 @@
+[package]
+name = "scip-tsrs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "A SCIP indexer for TypeScript and JavaScript on the tsrs compiler crates"
+license = "Apache-2.0"
+
+[[bin]]
+name = "scip-tsrs"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+protobuf = "3"
+scip = "0.10"
+serde_json = "1"
+tsrs_ast = "=7.1.0-beta.tsrs5"
+tsrs_checker = "=7.1.0-beta.tsrs5"
+tsrs_compiler = "=7.1.0-beta.tsrs5"
+tsrs_core = "=7.1.0-beta.tsrs5"
+tsrs_ls = "=7.1.0-beta.tsrs5"
+tsrs_printer = "=7.1.0-beta.tsrs5"
+tsrs_scanner = "=7.1.0-beta.tsrs5"
+tsrs_tsoptions = "=7.1.0-beta.tsrs5"
+tsrs_vfs = "=7.1.0-beta.tsrs5"
+
+[profile.release]
+debug = "line-tables-only"
+
+[dev-dependencies]
+similar = "3.2.1"

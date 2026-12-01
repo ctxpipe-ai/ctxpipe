@@ -146,6 +146,14 @@ Examples (non-interactive):
           "--no-memory",
           "Skip local memory setup even if interactive selection would suggest it",
         )
+        .option(
+          "--keep-host-memory",
+          "With --memory: keep Claude Code auto memory and Codex memories on (in this repo, and in your user settings at user or both scope)",
+        )
+        .option(
+          "--keep-claude-instruction-files",
+          "With --memory at user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is",
+        )
         .addHelpText(
           "after",
           `
@@ -169,6 +177,8 @@ MCP auth:
       json: boolean
       mcp: boolean
       memory?: boolean
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       auth?: string
     }
     const agents = [
@@ -186,6 +196,8 @@ MCP auth:
       nonInteractive: resolveNonInteractive(rawOpts),
       mcp: opts.mcp,
       memory: opts.memory,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       auth: opts.auth,
     })
   })
@@ -414,6 +426,18 @@ MCP auth:
         collectList,
         [] as string[],
       )
+      .option(
+        "--capture-script <path>",
+        "A script of the repository that runs the CLI for the hooks and the capture commands (for example to pin its version); stored in .ctxpipe/config.json",
+      )
+      .option(
+        "--keep-host-memory",
+        "Keep Claude Code auto memory and Codex memories on, in this repo and at user or both scope in your user settings (by default init turns them off, so that .ai/memory is the one agent memory)",
+      )
+      .option(
+        "--keep-claude-instruction-files",
+        "At user scope: leave the Claude Code setting that loads AGENTS.md beside CLAUDE.md as it is (by default init sets it in ~/.claude/settings.json)",
+      )
       .option("--dry-run", "Print planned changes without writing files", false)
       .option(
         "--json",
@@ -425,6 +449,9 @@ MCP auth:
       org?: string
       baseUrl: string
       scope?: string
+      captureScript?: string
+      keepHostMemory?: boolean
+      keepClaudeInstructionFiles?: boolean
       agents: string[]
       agent: string[]
       client: string[]
@@ -440,6 +467,9 @@ MCP auth:
       baseUrl: opts.baseUrl,
       org: opts.org,
       scope: opts.scope,
+      captureScript: opts.captureScript,
+      keepHostMemory: opts.keepHostMemory,
+      keepClaudeInstructionFiles: opts.keepClaudeInstructionFiles,
       agents,
       dryRun: opts.dryRun,
       json: opts.json,
@@ -471,7 +501,7 @@ MCP auth:
   capture
     .command("summary")
     .description(
-      "Print unsummarized memory candidates as JSON for the host stop hook (does not write durable Markdown).",
+      "Print the open memory candidates for a review (does not write durable Markdown).",
     )
     .action(async () => {
       await runMemoryCaptureSummary()
@@ -480,22 +510,18 @@ MCP auth:
   capture
     .command("finalize")
     .description(
-      "Observe stdin JSON then print a candidate summary (serialized Stop hook for Claude).",
+      "Retired Stop hook of an older memory init: prints {} so that the turn ends.",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
-    .option("--event <type>", "Host event type", "Stop")
-    .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as { host: string; event: string }
-      await runMemoryCaptureFinalize({ host: opts.host, event: opts.event })
+    .option("--host <name>", "Ignored")
+    .option("--event <type>", "Ignored")
+    .action(async () => {
+      await runMemoryCaptureFinalize()
     })
 
   capture
     .command("promote")
     .description(
-      "Mark candidate ids as promoted into durable Markdown (pending/surfaced → promoted).",
+      "Mark candidate ids as promoted into durable Markdown (open → promoted).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {
@@ -505,7 +531,7 @@ MCP auth:
   capture
     .command("dismiss")
     .description(
-      "Mark candidate ids as dismissed without promoting (pending/surfaced → dismissed).",
+      "Mark candidate ids as dismissed without promoting (open → dismissed).",
     )
     .argument("<ids...>", "Candidate ids from capture summary")
     .action(async (ids: string[]) => {

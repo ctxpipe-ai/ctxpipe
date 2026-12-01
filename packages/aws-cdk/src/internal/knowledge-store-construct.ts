@@ -20,6 +20,9 @@ const CLICKHOUSE_PORT = 8123
 /** The prefix of the cold parts in the bucket: the host reaches only it. */
 const COLD_PREFIX = "clickhouse"
 const DISCOVERY_INSTANCE_ID = "clickhouse-node"
+/** The host publishes the age of the oldest pending mutation here. */
+const METRIC_NAMESPACE = "ctxpipe/KnowledgeStore"
+const MUTATION_AGE_METRIC = "MutationsPendingOldestSeconds"
 
 /**
  * The knowledge store (ADR-066 decision 10): one ClickHouse node on one
@@ -41,7 +44,7 @@ export class KnowledgeStoreConstruct extends Construct {
     props: KnowledgeStoreConstructProps,
   ) {
     super(scope, id)
-    const { vpc, cluster } = props.networking
+    const { vpc, cluster, privateSubnets } = props.networking
 
     const user = (logicalId: string, username: string): ClickHouseUser => ({
       username,
@@ -101,9 +104,7 @@ export class KnowledgeStoreConstruct extends Construct {
     })
 
     // The host and its volume must be in one zone: the first private subnet.
-    const subnet = vpc.selectSubnets({
-      subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-    }).subnets[0]
+    const subnet = vpc.selectSubnets(privateSubnets).subnets[0]
     if (!subnet) throw new Error("The knowledge store needs a private subnet")
     // Not on the launch template: a replacement host attaches this volume
     // again, so the data outlives the host.
@@ -186,6 +187,16 @@ export class KnowledgeStoreConstruct extends Construct {
         resources: [cdk.Stack.of(this).stackId],
       }),
     )
+    // The metric of the mutations alarm, in its own namespace only.
+    role.addToPrincipalPolicy(
+      new iam.PolicyStatement({
+        actions: ["cloudwatch:PutMetricData"],
+        resources: ["*"],
+        conditions: {
+          StringEquals: { "cloudwatch:namespace": METRIC_NAMESPACE },
+        },
+      }),
+    )
     const discovery = hostDiscovery(
       this,
       cluster,
@@ -250,6 +261,8 @@ export class KnowledgeStoreConstruct extends Construct {
     cdk.Tags.of(autoScalingGroup).add(nodeTag, this.node.addr)
     autoScalingGroup.node.addDependency(discovery.deregistration)
 
+    // A fifth of the volume: the cold parts that active Workspaces read.
+    const cacheSizeGiB = Math.floor(props.dataVolumeSizeGiB / 5)
     userData.addCommands(
       ...nodeBootstrapScript({
         region: cdk.Stack.of(this).region,
@@ -266,8 +279,10 @@ export class KnowledgeStoreConstruct extends Construct {
         storageXml: storageXml({
           endpoint: `https://${coldBucket.bucketRegionalDomainName}/${COLD_PREFIX}/`,
           region: cdk.Stack.of(this).region,
-          // A fifth of the volume: the cold parts that active Workspaces read.
-          cacheSizeGiB: Math.floor(props.dataVolumeSizeGiB / 5),
+          cacheSizeGiB,
+          // The cache holds each entry in memory (the default is 10 million):
+          // as on the hosted node, 262144 for 20 GiB.
+          cacheMaxElements: Math.round((cacheSizeGiB * 262144) / 20),
         }),
       }),
     )
@@ -290,10 +305,34 @@ export class KnowledgeStoreConstruct extends Construct {
       comparisonOperator:
         cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
     })
+    // ADR-066: each DELETE of the knowledge projection is a mutation, and the
+    // mutations of a run end within minutes. New mutations queue behind a
+    // stuck one. With no data (host or ClickHouse down), the alarm has
+    // insufficient data; the status check alarm covers the host.
+    const mutationsStuckAlarm = new cloudwatch.Alarm(
+      this,
+      "MutationsStuckAlarm",
+      {
+        alarmDescription:
+          "ctxpipe knowledge store: a ClickHouse mutation has been pending for an hour or more, and new mutations queue behind it. Open a Session Manager shell on the host, read system.mutations as the admin user (docker exec ctxpipe-clickhouse clickhouse-client; rows with is_done = 0: latest_fail_reason, parts_to_do), then fix the cause or KILL MUTATION.",
+        metric: new cloudwatch.Metric({
+          namespace: METRIC_NAMESPACE,
+          metricName: MUTATION_AGE_METRIC,
+          dimensionsMap: { VolumeId: dataVolume.volumeId },
+          statistic: cloudwatch.Stats.MAXIMUM,
+          period: cdk.Duration.minutes(5),
+        }),
+        threshold: 3600,
+        evaluationPeriods: 1,
+        comparisonOperator:
+          cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
+      },
+    )
 
     this.resources = {
       autoScalingGroup,
-      alarms: [statusCheckAlarm],
+      dataVolumeId: dataVolume.volumeId,
+      alarms: [statusCheckAlarm, mutationsStuckAlarm],
       clientSecurityGroup,
       host: discovery.hostname,
       port: CLICKHOUSE_PORT,
@@ -314,6 +353,7 @@ function storageXml(input: {
   endpoint: string
   region: string
   cacheSizeGiB: number
+  cacheMaxElements: number
 }): string {
   return `<clickhouse>
   <storage_configuration>
@@ -331,6 +371,7 @@ function storageXml(input: {
         <!-- Relative: /var/lib/clickhouse/caches/cold/. Under disks/, the image makes the folder as root. -->
         <path>cold</path>
         <max_size>${input.cacheSizeGiB}Gi</max_size>
+        <max_elements>${input.cacheMaxElements}</max_elements>
         <!-- The search reads small ranges of the vector column. -->
         <boundary_alignment>131072</boundary_alignment>
       </cold>
@@ -353,6 +394,31 @@ function storageXml(input: {
       </default>
     </policies>
   </storage_configuration>
+</clickhouse>`
+}
+
+/**
+ * The memory limits of the hosted node (factory `machines/hosted`,
+ * `clickhouse/config.d/memory.xml`). The cap leaves the rest of the host to
+ * the OS, Docker and the page cache, so that ClickHouse refuses a query
+ * before the kernel kills the server. The caches fit under the cap of the
+ * smallest host: the defaults reserve several GiB each.
+ */
+function memoryXml(): string {
+  return `<clickhouse>
+  <!-- 70% of the host: on the t4g.large of size small, about the 5.5 GiB of the hosted node, which has the same 8 GiB. -->
+  <max_server_memory_usage_to_ram_ratio>0.7</max_server_memory_usage_to_ram_ratio>
+  <mark_cache_size>1073741824</mark_cache_size>
+  <index_mark_cache_size>268435456</index_mark_cache_size>
+  <primary_index_cache_size>268435456</primary_index_cache_size>
+  <!-- The text index on chunks.text serves the keyword half of the search (ADR-068). -->
+  <text_index_postings_cache_size>536870912</text_index_postings_cache_size>
+  <text_index_tokens_cache_size>268435456</text_index_tokens_cache_size>
+  <text_index_header_cache_size>67108864</text_index_header_cache_size>
+  <uncompressed_cache_size>0</uncompressed_cache_size>
+  <query_condition_cache_size>67108864</query_condition_cache_size>
+  <!-- One move at a time, so that an upload to the bucket does not stack buffers on the cap. -->
+  <background_move_pool_size>1</background_move_pool_size>
 </clickhouse>`
 }
 
@@ -418,8 +484,8 @@ interface NodeBootstrapInput {
 /**
  * Boot script for Amazon Linux 2023. Attaches and mounts the data volume
  * (it formats only an empty volume), starts ClickHouse in Docker on the host
- * network, waits until it answers, registers the Cloud Map name, then signals
- * CloudFormation.
+ * network, waits until it answers, starts the timer of the mutation metric,
+ * registers the Cloud Map name, then signals CloudFormation.
  */
 function nodeBootstrapScript(input: NodeBootstrapInput): string[] {
   const configDir = "/etc/ctxpipe-clickhouse"
@@ -464,6 +530,9 @@ function nodeBootstrapScript(input: NodeBootstrapInput): string[] {
     `cat > ${configDir}/logs.xml <<'XML'`,
     logsXml(),
     "XML",
+    `cat > ${configDir}/memory.xml <<'XML'`,
+    memoryXml(),
+    "XML",
 
     "# The image's entrypoint makes the admin user (with SQL access management)",
     "# and the database, as in Docker Compose. The password stays off the command line.",
@@ -478,6 +547,7 @@ function nodeBootstrapScript(input: NodeBootstrapInput): string[] {
       "-v /var/lib/clickhouse:/var/lib/clickhouse",
       `-v ${configDir}/storage.xml:/etc/clickhouse-server/config.d/storage.xml:ro`,
       `-v ${configDir}/logs.xml:/etc/clickhouse-server/config.d/logs.xml:ro`,
+      `-v ${configDir}/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro`,
       `-e CLICKHOUSE_USER=${input.admin} -e CLICKHOUSE_PASSWORD -e CLICKHOUSE_DB=${input.database} -e CLICKHOUSE_DEFAULT_ACCESS_MANAGEMENT=1`,
       // The same server as Docker Compose (ADR-066 decision 8).
       "clickhouse/clickhouse-server:26.10.6.18@sha256:9c55d8d8a77e03e1fd399d59e4d0a1c7a5e42df70098ff1c5d8bd18eb1a5d106",
@@ -485,6 +555,29 @@ function nodeBootstrapScript(input: NodeBootstrapInput): string[] {
     "unset CLICKHOUSE_PASSWORD",
     "# ClickHouse checks the bucket when it starts, so this also proves the instance role.",
     `curl -sf --max-time 5 --retry 60 --retry-all-errors --retry-delay 2 http://127.0.0.1:${CLICKHOUSE_PORT}/ping`,
+
+    "# Each minute: the age of the oldest mutation that is not done (0: none), for the mutations alarm.",
+    "# clickhouse-client in the container logs in with the admin user of its environment.",
+    "cat > /usr/local/bin/ctxpipe-clickhouse-mutations <<'SCRIPT'",
+    "#!/bin/bash",
+    "set -euo pipefail",
+    `AGE="$(docker exec ctxpipe-clickhouse clickhouse-client --query "SELECT if(count() = 0, 0, dateDiff('second', min(create_time), now())) FROM system.mutations WHERE NOT is_done")"`,
+    `aws cloudwatch put-metric-data --region '${input.region}' --namespace ${METRIC_NAMESPACE} --metric-name ${MUTATION_AGE_METRIC} --dimensions VolumeId=${input.dataVolumeId} --unit Seconds --value "$AGE"`,
+    "SCRIPT",
+    "chmod 755 /usr/local/bin/ctxpipe-clickhouse-mutations",
+    "cat > /etc/systemd/system/ctxpipe-clickhouse-mutations.service <<'UNIT'",
+    "[Service]",
+    "Type=oneshot",
+    "ExecStart=/usr/local/bin/ctxpipe-clickhouse-mutations",
+    "UNIT",
+    "cat > /etc/systemd/system/ctxpipe-clickhouse-mutations.timer <<'UNIT'",
+    "[Timer]",
+    "OnCalendar=minutely",
+    "[Install]",
+    "WantedBy=timers.target",
+    "UNIT",
+    "systemctl daemon-reload",
+    "systemctl enable --now ctxpipe-clickhouse-mutations.timer",
 
     `aws servicediscovery register-instance --region "$REGION" --service-id '${input.discoveryServiceId}' --instance-id '${DISCOVERY_INSTANCE_ID}' --attributes "AWS_INSTANCE_IPV4=$PRIVATE_IP"`,
     "signal SUCCESS",

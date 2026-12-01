@@ -2,7 +2,7 @@
 "@ctxpipe/aws-cdk": major
 ---
 
-feature!: The new `deploymentNeeds(props, { region, hostedZoneName })` function gives the facts of this release for a set of props, with no AWS call: the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
+feature!: The new `deploymentNeeds(props, { region })` function gives the facts of this release for a set of props, with no AWS call: the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
 
 On Bedrock, each model is now optional. The defaults are models that a new AWS account can call:
 

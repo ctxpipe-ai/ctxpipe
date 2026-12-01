@@ -2,6 +2,8 @@
 .cursor/rules/openmemory.mdc
 .cursor/plans
 node_modules
+# The vendored type packages of the scip-tsrs snapshot fixtures.
+!packages/scip-tsrs/tests/snapshots/node_modules/
 .env
 .pnpm-store
 AGENTS.md
@@ -10,6 +12,7 @@ AGENTS.md
 !apps/backend/AGENTS.md
 !apps/codesearch/AGENTS.md
 !apps/docs/AGENTS.md
+!packages/scip-tsrs/AGENTS.md
 **/tsconfig.tsbuildinfo
 apps/codesearch/.env.local
 apps/codesearch/.data/
@@ -30,7 +33,7 @@ examples/aws-cdk-self-host/release-test-report.json
 examples/**/.cdk.staging
 packages/aws-cdk/src/pinned-service-image-tag.ts
 
-# ctxpipe local memory candidate inbox (ADR-024)
+# ctxpipe local memory candidate inbox
 .ai/memory/events/**
 !.ai/memory/events/.gitkeep
 

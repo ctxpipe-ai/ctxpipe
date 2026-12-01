@@ -5,8 +5,9 @@
 # separate from application dependencies. The image builds for linux/amd64 and
 # linux/arm64 with the complete indexer matrix. Upstream publishes scip-clang
 # and scip-ruby only for x86_64. Thus apps/codesearch/indexers/Dockerfile
-# builds both for each platform, and release-assets.txt pins the release of
-# that build. Railway pulls linux/amd64, and the AWS hosts pull linux/arm64.
+# builds both for each platform, with scip-tsrs (packages/scip-tsrs), and
+# release-assets.txt pins the release of that build. Railway pulls
+# linux/amd64, and the AWS hosts pull linux/arm64.
 #
 # The runtime is Debian 13 (Trixie, GLIBC 2.41). The toolchain stages stay on
 # Debian 12 images: a binary that links GLIBC 2.36 also runs on 2.41.
@@ -26,6 +27,8 @@ RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|d
     exit 1
 
 # ── Stage 2: Node toolchain and npm-distributed SCIP tools ───────────────────
+# scip-typescript indexes only the TypeScript projects that have .svelte
+# files. scip-tsrs (release-assets.txt) indexes the others (ADR-077).
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node-tools
 RUN npm install --global \
     @ast-grep/cli@0.51.3 \
@@ -47,11 +50,20 @@ RUN cargo install \
     --root /opt/debian-lsp \
     debian-lsp \
   && rm -rf /usr/local/cargo/git /usr/local/cargo/registry
+# Ship rust-src in the image so std resolves without a download.
+RUN rustup component add rust-src \
+  && test -d "$(rustc --print sysroot)/lib/rustlib/src/rust/library"
 
 # ── Stage 4: .NET SDK and scip-dotnet ────────────────────────────────────────
-FROM mcr.microsoft.com/dotnet/sdk:8.0.428-bookworm-slim@sha256:1b955f179b02df4f0eb5fadedaa898cbe44d620a64aab52eec72c8e91d1355b5 AS dotnet-tools
-ARG SCIP_DOTNET_VERSION=0.2.14
+# SDK 11 restores net8 to net11 projects. Microsoft publishes it on no
+# Debian image; the SDK is portable and runs on the Debian runtime below.
+# scip-dotnet has no net11 build: --allow-roll-forward runs its net10 build
+# on runtime 11. A global.json that pins an older SDK rolls forward for the
+# run (src/domain/indexing/dotnetSdkPin.ts).
+FROM mcr.microsoft.com/dotnet/sdk:11.0.100-resolute@sha256:2794448a07118a6eaf00f29ab5d2bf44928517ce5ff86505a63a69230374f599 AS dotnet-tools
+ARG SCIP_DOTNET_VERSION=0.2.16
 RUN dotnet tool install \
+    --allow-roll-forward \
     --tool-path /opt/dotnet-tools \
     --version "${SCIP_DOTNET_VERSION}" \
     scip-dotnet
@@ -87,6 +99,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
   && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
   && cp "scip-ruby-${TARGETARCH}" /out/scip-ruby \
+  && cp "scip-tsrs-${TARGETARCH}" /out/scip-tsrs \
   && tar -xzf "versitygw-${TARGETARCH}.tar.gz" -C /test-out --strip-components=1 --wildcards '*/versitygw' \
   && chmod +x /out/* /test-out/*
 
@@ -154,16 +167,29 @@ COPY --from=java-tools /opt/java/openjdk /opt/java/openjdk
 COPY --from=java-tools /usr/share/maven /usr/share/maven
 COPY --from=release-tools /out/ /usr/local/bin/
 
+# The RUSTUP_* and RUSTC* variables pin the Rust toolchain and the compiler of
+# the indexer to the ones of this image. RUSTUP_TOOLCHAIN is the version of
+# the rust-tools stage: `rustc --version` below fails the build when they
+# differ. CTX-1864 tracks the isolation of indexer processes.
+# GOTOOLCHAIN=local: the indexers use the Go toolchain of the image.
 ENV CARGO_HOME=/usr/local/cargo \
     COMPOSER_ALLOW_SUPERUSER=1 \
     COMPOSER_HOME=/opt/composer \
     DOTNET_ROOT=/usr/share/dotnet \
     JAVA_HOME=/opt/java/openjdk \
     PUB_CACHE=/opt/pub-cache \
+    CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER="" \
+    CARGO_BUILD_RUSTC_WRAPPER="" \
+    RUSTC=/usr/local/cargo/bin/rustc \
+    RUSTC_WORKSPACE_WRAPPER="" \
+    RUSTC_WRAPPER="" \
+    RUSTUP_AUTO_INSTALL=0 \
     RUSTUP_HOME=/usr/local/rustup \
+    RUSTUP_TOOLCHAIN=1.99.1 \
     GOPATH=/tmp/ctxpipe-go \
     GOMODCACHE=/tmp/ctxpipe-go/pkg/mod \
     GOCACHE=/tmp/ctxpipe-go/cache \
+    GOTOOLCHAIN=local \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/dotnet-tools:/opt/pub-cache/bin:${PATH}"
 
 ARG SCIP_PHP_VERSION=0.0.2
@@ -186,9 +212,9 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \
     scip-go scip-typescript scip-python scip-java \
     scip-dotnet scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
-    scip-clang scip-ruby; \
+    scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-clang --version && scip-ruby --version \
+  && scip-clang --version && scip-ruby --version && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
 

@@ -109,9 +109,27 @@ export function goesThroughSymlink(root: string, path: string): boolean {
 }
 
 /** The real path of `path`, also when it does not exist yet (the real path of its nearest existing parent). */
-export function realTarget(path: string): string {
+function realTarget(path: string): string {
   if (existsSync(path)) return realpathSync(path)
   const parent = dirname(path)
   if (parent === path) return path
   return join(realTarget(parent), basename(path))
+}
+
+/**
+ * Drops each repository item whose file is also the file of a home item.
+ * When the repository is the home directory, such a file counts as a home
+ * file (`memory init`, its repair and `memory doctor` agree on this).
+ */
+export function withoutHomeFiles<
+  T extends { path: string; scope: "repo" | "user" },
+>(items: T[]): T[] {
+  const homeFiles = new Set(
+    items
+      .filter(({ scope }) => scope === "user")
+      .map(({ path }) => realTarget(path)),
+  )
+  return items.filter(
+    ({ path, scope }) => scope === "user" || !homeFiles.has(realTarget(path)),
+  )
 }

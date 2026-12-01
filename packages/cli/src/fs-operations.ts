@@ -2,19 +2,23 @@ import { spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   readFileSync,
+  readlinkSync,
   realpathSync,
   renameSync,
   rmSync,
   statSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { dirname } from "node:path"
 
 import type { JsonObject } from "./mcp/json.js"
-import { parseJsonObject } from "./mcp/json.js"
+import { isObject, parseJsonObject } from "./mcp/json.js"
 import type { Operation } from "./mcp/mcp-operations.js"
+import { relativePath } from "./mcp/paths.js"
 
 export type ApplyOperationResult =
   | {
@@ -30,6 +34,48 @@ type ApplyResult = {
 
 export function readJsonObject(path: string): JsonObject {
   return parseJsonObject(existsSync(path) ? readFileSync(path, "utf8") : null)
+}
+
+/**
+ * Whether the file exists and has text that is not a JSON object, for
+ * example because of a comment or a typo. An empty file, or one with only
+ * white space, holds no user data: init writes it as {} (lead decision).
+ */
+export function isUnreadableJson(path: string): boolean {
+  if (!existsSync(path)) return false
+  try {
+    const text = readFileSync(path, "utf8")
+    return text.trim() !== "" && !isObject(JSON.parse(text))
+  } catch {
+    return true
+  }
+}
+
+/**
+ * Whether the operation would write over a file that is not valid JSON.
+ * A write-json reads such a file as {}. A write that keeps {} as it is
+ * (a strip of a legacy entry) changes nothing, so it does not count.
+ */
+export function writesOverUnreadableJson(op: Operation): boolean {
+  return (
+    op.type === "write-json" &&
+    isUnreadableJson(op.path) &&
+    JSON.stringify(op.content({})) !== "{}"
+  )
+}
+
+/** For a file that is not valid JSON, change nothing and name the step. */
+export function withoutUnreadableJsonWrite(
+  op: Operation,
+  cwd: string,
+): Operation {
+  if (op.type !== "write-json" || !writesOverUnreadableJson(op)) return op
+  const file = relativePath(op.path, cwd)
+  return {
+    type: "manual",
+    description: `change nothing in ${file}: it is not valid JSON`,
+    detail: `${file} is not valid JSON, so init did not change it. Fix the file, and run init again.`,
+  }
 }
 
 export function applyOperations(operations: Operation[]): ApplyResult {
@@ -65,25 +111,63 @@ function writeFileAtomic(path: string, content: string): void {
   }
 }
 
-export function applyOperation(op: Operation): ApplyOperationResult {
+/** The new text of a write operation, or null when the file stays as it is. */
+function plannedWrite(op: Operation): string | null {
   if (op.type === "write-json") {
     const existing = readJsonObject(op.path)
-    const next = `${JSON.stringify(op.content(existing), null, 2)}\n`
-    const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
-    if (previous === next) {
-      return { status: "unchanged", path: op.path }
+    const next = op.content(existing)
+    // Equal in content: keep the file with its own format.
+    if (
+      existsSync(op.path) &&
+      JSON.stringify(next) === JSON.stringify(existing)
+    ) {
+      return null
     }
-    writeFileAtomic(op.path, next)
-    return { status: "written", path: op.path }
+    return `${JSON.stringify(next, null, 2)}\n`
   }
   if (op.type === "write-text") {
-    if (op.skipIfExists && existsSync(op.path)) {
-      return { status: "skipped", path: op.path }
-    }
     const previous = existsSync(op.path) ? readFileSync(op.path, "utf8") : null
+    if (previous !== null && op.skipIfExists) return null
     const next = op.content(previous)
-    if (previous === next) {
-      return { status: "unchanged", path: op.path }
+    return next === previous ? null : next
+  }
+  return null
+}
+
+export function entryExists(path: string): boolean {
+  try {
+    lstatSync(path)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/** Whether applying the operation changes a file or runs a step. */
+export function operationChanges(op: Operation): boolean {
+  if (op.type === "write-json" || op.type === "write-text") {
+    return plannedWrite(op) !== null
+  }
+  if (op.type === "mkdir") return !existsSync(op.path)
+  if (op.type === "remove-path") return existsSync(op.path)
+  if (op.type === "symlink") return !isLinkTo(op.path, op.target)
+  return true
+}
+
+function isLinkTo(path: string, target: string): boolean {
+  try {
+    return lstatSync(path).isSymbolicLink() && readlinkSync(path) === target
+  } catch {
+    return false
+  }
+}
+
+export function applyOperation(op: Operation): ApplyOperationResult {
+  if (op.type === "write-json" || op.type === "write-text") {
+    const next = plannedWrite(op)
+    if (next === null) {
+      const skipped = op.type === "write-text" && op.skipIfExists
+      return { status: skipped ? "skipped" : "unchanged", path: op.path }
     }
     writeFileAtomic(op.path, next)
     return { status: "written", path: op.path }
@@ -96,11 +180,17 @@ export function applyOperation(op: Operation): ApplyOperationResult {
     return { status: "created", path: op.path }
   }
   if (op.type === "remove-path") {
-    if (!existsSync(op.path)) {
+    if (!existsSync(op.path) || (op.onlyIf && !op.onlyIf())) {
       return { status: "unchanged", path: op.path }
     }
     rmSync(op.path, { recursive: true, force: true })
     return { status: "removed", path: op.path }
+  }
+  if (op.type === "symlink") {
+    if (entryExists(op.path)) return { status: "unchanged", path: op.path }
+    mkdirSync(dirname(op.path), { recursive: true })
+    symlinkSync(op.target, op.path, "dir")
+    return { status: "created", path: op.path }
   }
   if (op.type === "run") {
     const command = op.command[0]

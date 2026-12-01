@@ -1,6 +1,6 @@
 # ADR-077: scip-tsrs, a SCIP indexer for TypeScript and JavaScript in Rust on the tsrs compiler crates
 
-**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
+**Status:** Accepted | **Date:** 2026-11-30 (amended 2026-11-30: the CTO's decision on the name and the publication; features from the prior art; the tsrs pin is tsrs5, because tsrs6 is younger than the 7-day age rule; amended 2026-12-01: how the snapshot tests show the additions) | **Tags:** codesearch, scip, typescript, rust, tsrs, packaging, release
 
 Ticket: [CTX-1829](https://linear.app/ctxpipe/issue/CTX-1829). Epic: [CTX-1828](https://linear.app/ctxpipe/issue/CTX-1828). Evidence: the spike [CTX-1827](https://linear.app/ctxpipe/issue/CTX-1827).
 
@@ -103,7 +103,7 @@ The parity harness names a local by the range of its definition, and it compares
 
 ### 4. The tsrs dependency
 
-- **Pins.** Each tsrs crate has an exact pin (`=7.1.0-beta.tsrs6`), and all tsrs crates have the same version. `Cargo.lock` is committed.
+- **Pins.** Each tsrs crate has an exact pin (`=7.1.0-beta.tsrs5`), and all tsrs crates have the same version. `Cargo.lock` is committed.
 - **Upgrade.** An upgrade is one pull request that changes all the pins together. That pull request runs the snapshot tests and the parity harness. A change of a snapshot is part of the review. When the crate API changes, the same pull request changes `tsrs.rs`.
 - **APIs that are not public.** When the indexer needs a function that is `pub(crate)`, the first choice is the public `_exported` wrapper or the `tsrs_ls` function that does the same work. If neither exists, the package copies the smallest logic it needs into `tsrs.rs`, with a comment that names the upstream function. Each such gap goes to the tsrs maintainers as an issue (an outward-facing step, so the CTO approves it first).
 - **Age.** A tsrs upgrade follows the age rule of all crates (decision 2): the tsrs release must be on crates.io for at least 7 days.
@@ -131,7 +131,7 @@ The parity harness names a local by the range of its definition, and it compares
   - `--max-file-byte-size` (default 1 MB), because scip-typescript skips a larger file by default, and the same default keeps the same documents.
 
   The package is not published, so its callers are known. Another flag of scip-typescript comes only when a caller needs it. The command lists the workspaces with the same package-manager commands as scip-typescript (`pnpm ls`, `yarn workspaces`, and the `workspaces` field for npm).
-- **Snapshot tests.** The tests port the snapshot inputs of scip-typescript 0.6.2 and the expected outputs of 0.6.2. The format is the format of scip-typescript: each source line, followed by its occurrences. The test compares the scip-tsrs output with the 0.6.2 output. The test fails on a difference that is not in a committed list of known differences, and each entry in that list names its class from decision 3. The additions of decision 9 (difference 8) are not in that list: the snapshot shows them in lines of their own, so that a review sees each addition.
+- **Snapshot tests.** The tests port the snapshot inputs of scip-typescript 0.6.2 and the expected outputs of 0.6.2. The format is the format of scip-typescript: each source line, followed by its occurrences. The test compares the scip-tsrs output with the 0.6.2 output. The test fails on a difference that is not in a committed list of known differences, and each entry in that list names its class from decision 3. The additions of decision 9 (difference 8) are not in that list. The snapshot shows the fields that only scip-tsrs writes (`display_name`, `enclosing_symbol`) on lines of their own, so that a review sees each addition. SCIP has no field that marks an inherited comment or a relationship that only the checker resolves, so `tests/additions.rs` tests these additions through the binary.
 - **Parity harness.** The harness runs scip-tsrs and scip-typescript 0.6.2 on public repositories at fixed commits. It compares the occurrences by file, range, role and symbol, and it writes `PARITY.md` with the classes of differences. The harness runs on the host through `factory`, not in PR CI, because it needs large checkouts and Node.
 - **Validity.** Each test output passes `scip lint` of the pinned `scip` command-line tool.
 - **Benchmarks.** `BENCHMARKS.md` gives the method and the results (peak RSS, wall time, CPU time, index size, counts, and the result at fixed memory limits) for large public repositories ([CTX-1833](https://linear.app/ctxpipe/issue/CTX-1833)).

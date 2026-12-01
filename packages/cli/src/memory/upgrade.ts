@@ -7,7 +7,6 @@ import { isObject } from "../mcp/json.js"
 import type {
   Operation,
   OperationContext,
-  WriteJsonOperation,
   WriteTextOperation,
 } from "../mcp/mcp-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
@@ -122,7 +121,14 @@ function stripLegacyMemoryMcp(
   const next = { ...existing }
   for (const key of ["mcpServers", "servers", "mcp"] as const) {
     if (isObject(next[key])) {
-      next[key] = stripServerMap(next[key] as Record<string, unknown>)
+      const servers = next[key] as Record<string, unknown>
+      const kept = stripServerMap(servers)
+      // A server table that held only the memory MCP goes too.
+      if (Object.keys(kept).length === 0 && Object.keys(servers).length > 0) {
+        delete next[key]
+      } else {
+        next[key] = kept
+      }
     }
   }
   if ("memory" in next) {
@@ -131,11 +137,16 @@ function stripLegacyMemoryMcp(
   return next
 }
 
-function stripMcpJsonOperation(
+/**
+ * Strips the memory MCP. A file that held only it is then removed, but only
+ * when it is still empty as the removal runs: another step of the same run
+ * can have added a server. Not the config file of init.
+ */
+function stripMcpJsonOperations(
   path: string,
   context: OperationContext,
-): WriteJsonOperation {
-  return {
+): Operation[] {
+  const strip: Operation = {
     type: "write-json",
     path,
     description: `remove legacy ctxpipe-memory MCP from ${relativePath(path, context.cwd)}`,
@@ -143,6 +154,21 @@ function stripMcpJsonOperation(
       return stripLegacyMemoryMcp(existing)
     },
   }
+  const existing = readJsonObject(path)
+  const onlyMemoryMcp =
+    path !== resolve(context.cwd, ".ctxpipe", "config.json") &&
+    Object.keys(existing).length > 0 &&
+    Object.keys(stripLegacyMemoryMcp(existing)).length === 0
+  if (!onlyMemoryMcp) return [strip]
+  return [
+    strip,
+    {
+      type: "remove-path",
+      path,
+      description: `remove ${relativePath(path, context.cwd)}, which held only the legacy ctxpipe-memory MCP`,
+      onlyIf: () => Object.keys(readJsonObject(path)).length === 0,
+    },
+  ]
 }
 
 function isLegacyMemoryHookCommand(cmd: string): boolean {
@@ -190,9 +216,6 @@ function migratePatternsToLessonsOperation(
     path: lessonsPath,
     description: "migrate patterns.md into lessons-learned.md when present",
     content(existing) {
-      if (!existsSync(patternsPath)) {
-        return existing ?? LESSONS_SEED
-      }
       const patterns = readFileSync(patternsPath, "utf8")
       if (!patterns.trim()) return existing ?? LESSONS_SEED
       if (existing?.includes("Migrated from former `patterns.md`")) {
@@ -206,10 +229,16 @@ function migratePatternsToLessonsOperation(
   }
 }
 
+/**
+ * Removes only what exists. The 0.2.0 repair refuses each planned path that
+ * goes through a symlink, also a path that does not exist, and init links
+ * `.cursor/skills` to `.agents/skills`.
+ */
 function pushRetiredSkillAndRuleRemovals(ops: Operation[], root: string): void {
   const skillsRoot = resolve(root, "skills")
   const rulesRoot = resolve(root, "rules")
   for (const name of RETIRED_SKILLS) {
+    if (!existsSync(resolve(skillsRoot, name))) continue
     ops.push({
       type: "remove-path",
       path: resolve(skillsRoot, name),
@@ -217,6 +246,7 @@ function pushRetiredSkillAndRuleRemovals(ops: Operation[], root: string): void {
     })
   }
   for (const name of RETIRED_RULES) {
+    if (!existsSync(resolve(rulesRoot, name))) continue
     ops.push({
       type: "remove-path",
       path: resolve(rulesRoot, name),
@@ -316,7 +346,7 @@ export function buildMemoryUpgradeOperations({
 
   // MCP / config cleanup — only touch files that already exist (do not create empties).
   for (const { path } of mcpFiles) {
-    if (existsSync(path)) ops.push(stripMcpJsonOperation(path, context))
+    if (existsSync(path)) ops.push(...stripMcpJsonOperations(path, context))
   }
 
   // Codex TOML (user + repo): strip ctxpipe-memory MCP tables from `codex mcp add`.
@@ -386,12 +416,14 @@ export function buildMemoryUpgradeOperations({
   }
 
   // Migrate patterns → lessons, then remove patterns.md
-  ops.push(migratePatternsToLessonsOperation(context))
-  ops.push({
-    type: "remove-path",
-    path: resolve(memoryRoot, "patterns.md"),
-    description: "remove legacy patterns.md after migration",
-  })
+  if (existsSync(resolve(memoryRoot, "patterns.md"))) {
+    ops.push(migratePatternsToLessonsOperation(context))
+    ops.push({
+      type: "remove-path",
+      path: resolve(memoryRoot, "patterns.md"),
+      description: "remove legacy patterns.md after migration",
+    })
+  }
 
   // Retired ConKeeper skills / rule — both Cursor-primary and legacy .agents roots
   pushRetiredSkillAndRuleRemovals(ops, resolve(cwd, ".cursor"))

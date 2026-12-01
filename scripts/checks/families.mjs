@@ -17,6 +17,7 @@ export const runners = {
   lint: runProjects,
   policy: runProjects,
   build: runProjects,
+  cargo: runProjects,
   eval: runEvals,
 }
 

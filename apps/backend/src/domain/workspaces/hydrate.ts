@@ -99,6 +99,12 @@ export type HydrateUnit = {
    */
   merged?: boolean
   /**
+   * The state of the file in its source: `merged` when the front-matter
+   * `merged` is true (a pull request mirror file), else the front-matter
+   * `state`, for example `open` or `closed`. Null when the file states none.
+   */
+  state?: string | null
+  /**
    * ISO time of the last change: the source's own time of a mirror file
    * (`sourceTimes.updatedAt`), else the time of the last commit that
    * changed the path, when known.
@@ -295,6 +301,12 @@ export function hydrateKnowledgeTree(input: {
       title: unitTitle(parsed.attributes.title, parsed.body),
       source: connectorMirrorRoot(path) ?? "authored",
       merged: parsed.attributes.merged === true,
+      state:
+        parsed.attributes.merged === true
+          ? "merged"
+          : typeof parsed.attributes.state === "string"
+            ? parsed.attributes.state
+            : null,
       updatedAt: sourceTimes.updatedAt ?? file.lastCommitTimestamp ?? null,
       sourceTimes,
       bodyStartLine: file.content

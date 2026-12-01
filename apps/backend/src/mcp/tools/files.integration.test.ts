@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs"
+import { matchesGlob } from "node:path"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js"
@@ -205,12 +206,38 @@ function codesearch() {
       },
     ),
     http.post(`${CODESEARCH}/:repoId/glob`, async ({ request, params }) => {
-      const body = (await request.json()) as { path: string; pattern: string }
+      const body = (await request.json()) as {
+        path: string
+        pattern: string
+        onlyFiles?: boolean
+      }
       captured.push({ path: new URL(request.url).pathname, body })
       const files = Object.keys(
         REPOSITORY_FILES[repositoryOf(String(params.repoId))] ?? {},
       )
       const prefix = body.path ? `${body.path}/` : ""
+      if (body.onlyFiles) {
+        // A glob of files, at any depth below the folder.
+        if (!files.some((file) => file.startsWith(prefix))) {
+          return HttpResponse.json({ error: "Path not found" }, { status: 404 })
+        }
+        const entries = files
+          .filter(
+            (file) =>
+              file.startsWith(prefix) &&
+              matchesGlob(file.slice(prefix.length), body.pattern),
+          )
+          .map((file) => ({
+            name: file.split("/").at(-1),
+            path: file,
+            type: "file",
+          }))
+        return HttpResponse.json({
+          entries,
+          truncated: false,
+          matched: entries.length,
+        })
+      }
       // "*" lists one level; "{*,*/*}" lists two, and so on.
       const depth = body.pattern === "*" ? 1 : body.pattern.split(",").length
       const children = new Map<string, "file" | "dir">()
@@ -560,6 +587,23 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       })
     })
 
+    it("reads and lists a repository by its name alone when one linked repository has that name", async () => {
+      const read = await call("read_file", { ref: "payments-api:README.md" })
+      expect(read.structuredContent).toMatchObject({
+        ref: `${handle("payments-api")}:README.md`,
+        content: "# payments-api",
+      })
+      const listed = await call("list_files", { repository: "payments-api" })
+      expect(listed.structuredContent).toMatchObject({
+        repository: handle("payments-api"),
+        entries: expect.arrayContaining([
+          expect.objectContaining({
+            ref: `${handle("payments-api")}:README.md`,
+          }),
+        ]),
+      })
+    })
+
     it("pages a long file with nextStartLine and gives each line once", async () => {
       const lines: string[] = []
       let startLine: number | null = 1
@@ -636,33 +680,42 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       })
     })
 
-    it("reads a prefix as a unit path when the Workspace does not link that repository", async () => {
+    it("refuses a repository ref that the Workspace does not link, and names the linked repositories", async () => {
       const result = await call("read_file", {
         ref: `${handle("other-api")}:README.md`,
       })
-      expect(errorCode(result)).toBe("unknown_ref")
+      expect(errorCode(result)).toBe("repository_not_found")
+      expect(result.content?.[0]?.text).toContain(
+        `It links: ${handle("huge-api")}, ${handle("ledger")}, ${handle("payments-api")}, ${handle("unindexed")}.`,
+      )
       expect(captured).toEqual([])
     })
 
-    it("reads a repository file with no workspace, at org level, from the published checkout", async () => {
+    it("needs workspace for each read when the org has more than one Workspace", async () => {
+      // The org has more than one Workspace: the call does not guess, and
+      // the error names the valid values.
+      for (const ref of [
+        `${handle("other-api")}:README.md`,
+        "knowledge/runbooks/deploy.md",
+      ]) {
+        const result = await call("read_file", { workspace: undefined, ref })
+        expect(errorCode(result)).toBe("invalid_argument")
+        expect(result.content?.[0]?.text).toContain(
+          "This call needs workspace. Valid values: paging, payments, platform, sizes.",
+        )
+      }
+      expect(captured).toEqual([])
+    })
+
+    it("names the valid Workspaces for an unknown workspace", async () => {
       const result = await call("read_file", {
-        workspace: undefined,
-        ref: `${handle("other-api")}:README.md`,
+        workspace: "paymnts",
+        ref: "knowledge/runbooks/deploy.md",
       })
-      expect(result.isError).toBeFalsy()
-      expect(result.structuredContent).toMatchObject({
-        ref: `${handle("other-api")}:README.md`,
-        served: { branch: "main", sha: sha2 },
-        content: "# other",
-      })
-      expect(
-        errorCode(
-          await call("read_file", {
-            workspace: undefined,
-            ref: "knowledge/runbooks/deploy.md",
-          }),
-        ),
-      ).toBe("invalid_argument")
+      expect(errorCode(result)).toBe("workspace_not_found")
+      expect(result.content?.[0]?.text).toContain(
+        "Valid values: paging, payments, platform, sizes.",
+      )
     })
 
     it("sends the served SHA to the repository read", async () => {
@@ -960,7 +1013,7 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       })
       const runbooks = await call("list_files", {
         path: "knowledge",
-        depth: 5,
+        depth: 1,
         glob: "**/d*.md",
       })
       expect(runbooks.structuredContent).toMatchObject({
@@ -1014,16 +1067,39 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         ).entries.map((entry) => entry.path),
       ).toEqual(["src/limits.ts"])
       expect(globbed.structuredContent).not.toHaveProperty("truncated")
-      // A folder at the last level may hold files that the depth hides.
-      const shallow = await call("list_files", {
+      // A glob matches at any depth: depth does not hide a deeper file.
+      const deep = await call("list_files", {
         repository: handle("payments-api"),
         depth: 1,
         glob: "**/*.ts",
       })
-      expect(shallow.structuredContent).toMatchObject({
-        entries: [],
-        truncated: true,
+      expect(deep.structuredContent).toMatchObject({
+        entries: [
+          {
+            path: "src/index.ts",
+            type: "file",
+            ref: `${handle("payments-api")}:src/index.ts`,
+          },
+          {
+            path: "src/limits.ts",
+            type: "file",
+            ref: `${handle("payments-api")}:src/limits.ts`,
+          },
+        ],
       })
+      expect(deep.structuredContent).not.toHaveProperty("truncated")
+      expect(captured.at(-1)?.body).toMatchObject({
+        pattern: "**/*.ts",
+        onlyFiles: true,
+      })
+      // A glob that matches no file of a folder that exists is an empty list.
+      const none = await call("list_files", {
+        repository: handle("payments-api"),
+        path: "src",
+        glob: "**/*.py",
+      })
+      expect(none.isError).toBeFalsy()
+      expect(none.structuredContent).toMatchObject({ entries: [] })
       const src = await call("list_files", {
         repository: handle("payments-api"),
         path: "src",
@@ -1159,18 +1235,22 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       },
     )
 
-    it("gives unknown_ref for a folder that does not exist", async () => {
-      expect(
-        errorCode(await call("list_files", { path: "nothing-here" })),
-      ).toBe("unknown_ref")
-      expect(
-        errorCode(
-          await call("list_files", {
-            repository: handle("payments-api"),
-            path: "nothing-here",
-          }),
-        ),
-      ).toBe("unknown_ref")
+    it("gives unknown_ref for a folder that does not exist, and names the repository argument for a Workspace folder", async () => {
+      const text = (result: ToolResult) =>
+        (result._meta?.[TOOL_ERROR_META_KEY] as { message?: string })?.message
+      const unit = await call("list_files", { path: "nothing-here" })
+      expect(errorCode(unit)).toBe("unknown_ref")
+      expect(text(unit)).toContain(
+        'No folder "nothing-here" in the Workspace repository (knowledge units). For a folder of a linked repository, send repository.',
+      )
+      const linked = await call("list_files", {
+        repository: handle("payments-api"),
+        path: "nothing-here",
+      })
+      expect(errorCode(linked)).toBe("unknown_ref")
+      expect(text(linked)).toContain(
+        'No folder "nothing-here". Call list_files without path',
+      )
     })
 
     it("never lists a unit of another org", async () => {

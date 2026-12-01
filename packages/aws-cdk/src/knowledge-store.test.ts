@@ -3,6 +3,7 @@ import { Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 const templates = new Map<CtxPipeSize, Template>()
@@ -15,11 +16,9 @@ function template(size: CtxPipeSize = "small"): Template {
     })
     new CtxPipe(stack, "CtxPipe", {
       size,
-      customDomain: {
-        domainName: "app.example.com",
-        hostedZoneId: "Z0123456789ABCDEF",
-      },
+      customDomain: testDomain(stack),
       modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
+      decisionModel: TEST_DECISION_MODEL,
     })
     found = Template.fromStack(stack)
     templates.set(size, found)
@@ -142,20 +141,54 @@ describe("knowledge store", () => {
   })
 
   it.each([
-    ["small", "t4g.large", 50, 10],
-    ["medium", "r7g.large", 100, 20],
-    ["large", "r7g.xlarge", 200, 40],
+    ["small", "t4g.large", 50, 10, 131072],
+    ["medium", "r7g.large", 100, 20, 262144],
+    ["large", "r7g.xlarge", 200, 40, 524288],
   ] as const)(
-    "size %s runs on %s with a %d GiB volume and a %d GiB cold cache",
-    (size, instanceType, volumeGiB, cacheGiB) => {
+    "size %s runs on %s with a %d GiB volume and a %d GiB cold cache of at most %d entries",
+    (size, instanceType, volumeGiB, cacheGiB, cacheEntries) => {
       const t = template(size)
       expect(
         node(t, "AWS::EC2::LaunchTemplate")[1].Properties.LaunchTemplateData,
       ).toMatchObject({ InstanceType: instanceType })
       expect(node(t, "AWS::EC2::Volume")[1].Properties.Size).toBe(volumeGiB)
       expect(userData(t)).toContain(`<max_size>${cacheGiB}Gi</max_size>`)
+      // The cache holds each entry in memory: as on the hosted node, 262144
+      // entries for 20 GiB.
+      expect(userData(t)).toContain(
+        `<max_elements>${cacheEntries}</max_elements>`,
+      )
     },
   )
+
+  it("caps the server's memory under the host's and sizes its caches as on the hosted node", () => {
+    const script = userData(template())
+    expect(script).toContain(
+      "-v /etc/ctxpipe-clickhouse/memory.xml:/etc/clickhouse-server/config.d/memory.xml:ro",
+    )
+    const memoryXml = script.match(
+      /memory\.xml <<'XML'\n([\s\S]*?)\nXML\n/,
+    )?.[1]
+    // 70% of the host: on the t4g.large of `small`, about the 5.5 GiB of the
+    // hosted node, which has the same 8 GiB.
+    const settings = Object.fromEntries(
+      [...(memoryXml ?? "").matchAll(/<(\w+)>([^<]+)<\/\1>/g)].map(
+        ([, name, value]) => [name, value],
+      ),
+    )
+    expect(settings).toEqual({
+      max_server_memory_usage_to_ram_ratio: "0.7",
+      mark_cache_size: "1073741824",
+      index_mark_cache_size: "268435456",
+      primary_index_cache_size: "268435456",
+      text_index_postings_cache_size: "536870912",
+      text_index_tokens_cache_size: "268435456",
+      text_index_header_cache_size: "67108864",
+      uncompressed_cache_size: "0",
+      query_condition_cache_size: "67108864",
+      background_move_pool_size: "1",
+    })
+  })
 
   it("admits only backend, worker and migrate, on 8123", () => {
     const t = template()
@@ -330,6 +363,76 @@ describe("knowledge store", () => {
       )
   })
 
+  it("runs migrate again when the data volume is new, so that it makes the tables and users on the empty server", () => {
+    const t = template()
+    const [volumeId] = node(t, "AWS::EC2::Volume")
+    const [, migrate] = one(
+      t,
+      "AWS::CloudFormation::CustomResource",
+      "CtxPipeMigrateOnDeployRunMigrations",
+    )
+    // A new volume id changes the properties, so CloudFormation sends the
+    // custom resource an update, which runs the migrate task.
+    expect(migrate.Properties.DataVolumeId).toEqual({ Ref: volumeId })
+  })
+
+  it("alarms when a mutation has been pending for an hour, from a metric that the host publishes each minute", () => {
+    const t = template()
+    const [volumeId] = node(t, "AWS::EC2::Volume")
+    expect(
+      one(
+        t,
+        "AWS::CloudWatch::Alarm",
+        "CtxPipeKnowledgeStoreMutationsStuckAlarm",
+      )[1].Properties,
+    ).toMatchObject({
+      Namespace: "ctxpipe/KnowledgeStore",
+      MetricName: "MutationsPendingOldestSeconds",
+      Dimensions: [{ Name: "VolumeId", Value: { Ref: volumeId } }],
+      Statistic: "Maximum",
+      Threshold: 3600,
+      ComparisonOperator: "GreaterThanOrEqualToThreshold",
+    })
+
+    const script = userData(t)
+    // The age of the oldest mutation that is not done, as the hosted node's
+    // telemetry gives it.
+    expect(script).toContain(
+      "docker exec ctxpipe-clickhouse clickhouse-client --query \"SELECT if(count() = 0, 0, dateDiff('second', min(create_time), now())) FROM system.mutations WHERE NOT is_done\"",
+    )
+    expect(script).toMatch(
+      /aws cloudwatch put-metric-data --region '[^']+' --namespace ctxpipe\/KnowledgeStore --metric-name MutationsPendingOldestSeconds --dimensions VolumeId=<token> --unit Seconds --value "\$AGE"/,
+    )
+    expect(script).toContain("OnCalendar=minutely")
+    expect(script).toContain(
+      "systemctl enable --now ctxpipe-clickhouse-mutations.timer",
+    )
+
+    // The host may publish metrics only in its own namespace.
+    const statements = Object.entries(t.findResources("AWS::IAM::Policy"))
+      .filter(([id]) => id.startsWith("CtxPipeKnowledgeStoreInstanceRole"))
+      .flatMap(
+        ([, policy]) =>
+          (
+            policy.Properties as {
+              PolicyDocument: { Statement: Array<Record<string, unknown>> }
+            }
+          ).PolicyDocument.Statement,
+      )
+      .filter((statement) =>
+        JSON.stringify(statement.Action).includes("cloudwatch:"),
+      )
+    expect(statements).toEqual([
+      expect.objectContaining({
+        Action: "cloudwatch:PutMetricData",
+        Resource: "*",
+        Condition: {
+          StringEquals: { "cloudwatch:namespace": "ctxpipe/KnowledgeStore" },
+        },
+      }),
+    ])
+  })
+
   it("keeps cold parts on a private, retained bucket that the host reaches only under its prefix", () => {
     const t = template()
     const [bucketId, bucket] = node(t, "AWS::S3::Bucket")
@@ -394,7 +497,13 @@ describe("knowledge store", () => {
     expect(
       node(t, "AWS::EC2::LaunchTemplate")[1].Properties.LaunchTemplateData,
     ).toMatchObject({ Monitoring: { Enabled: true } })
-    expect(node(t, "AWS::CloudWatch::Alarm")[1].Properties).toMatchObject({
+    expect(
+      one(
+        t,
+        "AWS::CloudWatch::Alarm",
+        "CtxPipeKnowledgeStoreStatusCheckAlarm",
+      )[1].Properties,
+    ).toMatchObject({
       Namespace: "AWS/EC2",
       MetricName: "StatusCheckFailed",
       Dimensions: [{ Name: "AutoScalingGroupName", Value: { Ref: groupId } }],

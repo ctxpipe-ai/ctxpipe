@@ -1,4 +1,11 @@
 {
   "title": "Configuration",
-  "pages": ["configuration", "authentication", "models", "mcp"]
+  "pages": [
+    "configuration",
+    "authentication",
+    "models",
+    "knowledge-plane",
+    "secret-scrub",
+    "mcp"
+  ]
 }

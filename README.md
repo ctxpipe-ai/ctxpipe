@@ -106,7 +106,7 @@ Nothing that your agents read is hidden from you.
 | Feature | What it does |
 |---|---|
 | Git-backed Workspaces | One Markdown repository per team or product, in your git. |
-| Six connectors | GitHub, Linear, Notion, Confluence, PagerDuty, and Slack. |
+| Eight connectors | GitHub, Linear, Notion, Confluence, PagerDuty, Slack, Buildkite, and Plain. |
 | Background upkeep | Reads code on every push, and expires facts that lose their source. |
 | Knowledge graph | Typed links between facts, code, and their sources. |
 | Inspectable views | Files, Diff, Graph, and the history of every commit. |
@@ -130,9 +130,11 @@ zero-data-retention endpoints, and ctxpipe does not train on your code.
 ### Self-host
 
 The MIT core runs on Docker Compose for evaluation, and on AWS CDK in
-production. It works with any OpenAI-compatible model provider, including
-Azure and Bedrock. When you self-host, the servers of ctxpipe are not in the
-data path. Use the self-hosting docs as the deployment runbook, not this README:
+production. It works with any OpenAI-compatible model provider, and with
+Bedrock. The knowledge plane also needs a decision model (Jev on OpenRouter by
+default), and Azure has no models for it. When you self-host, the servers of
+ctxpipe are not in the data path. Use the self-hosting docs as the deployment
+runbook, not this README:
 
 - [Self-hosting overview](https://docs.ctxpipe.ai/docs/self-hosting)
 - [Quickstart](https://docs.ctxpipe.ai/docs/self-hosting/quickstart)

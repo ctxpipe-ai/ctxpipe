@@ -1,24 +1,32 @@
-// `ctxpipe aws init` (ADR-076 decision 2.1): writes the CDK app of ctxpipe
-// in a new folder, then runs `npm install` and `cdk synth`. Its only AWS
-// calls are reads: the region of the profile and the Route 53 hosted zones.
+// `ctxpipe aws init` (ADR-076 decisions 2.1 and 7.2): writes the CDK app of
+// ctxpipe in a new folder, then runs `npm install` and `cdk synth`. Its only
+// AWS calls are reads: the region of the profile, the Route 53 hosted zones,
+// the ACM certificates, and the VPC of `--vpc-id` with its subnets.
 
 import { existsSync, mkdirSync, readdirSync, writeFileSync } from "node:fs"
 import { join, resolve } from "node:path"
 
-import {
-  paginateListHostedZones,
-  Route53Client,
-} from "@aws-sdk/client-route-53"
+import { Route53Client } from "@aws-sdk/client-route-53"
 import { fromNodeProviderChain } from "@aws-sdk/credential-providers"
 
 import {
   type AppSize,
   appConfigFile,
   type AwsAppConfig,
+  certificateArnPattern,
+  isIpv4Cidr,
   profileName,
   sizes,
+  vpcIdPattern,
+  writeAppConfig,
 } from "./app-config.js"
 import { appTs, cdkJson, packageJson } from "./app-template.js"
+import {
+  findCertificate,
+  findHostedZone,
+  noCertificate,
+} from "./doctor/checks/dns.js"
+import { networkOfVpc } from "./doctor/checks/network.js"
 import {
   type CheckResult,
   type CommandOutput,
@@ -36,6 +44,12 @@ export interface InitFlags {
   size?: string
   stackName?: string
   dir?: string
+  vpcId?: string
+  /** Comma-separated ids of the private subnets of `--vpc-id` that only ctxpipe uses. */
+  privateSubnetIds?: string
+  certificateArn?: string
+  /** Comma-separated CIDRs; the word `cloudflare` gives the published Cloudflare ranges. */
+  allowedCidrs?: string
 }
 
 const constructPackage = "@ctxpipe/aws-cdk"
@@ -80,6 +94,34 @@ export async function initApp(
     throw new UsageError(
       "--stack-name must start with a letter and hold only letters, digits and hyphens",
     )
+  if (flags.vpcId !== undefined && !vpcIdPattern.test(flags.vpcId))
+    throw new UsageError("--vpc-id must be a VPC id, for example vpc-0abc123")
+  const privateSubnetIds = listOf(flags.privateSubnetIds)
+  if (
+    privateSubnetIds &&
+    (!flags.vpcId ||
+      privateSubnetIds.length === 0 ||
+      !privateSubnetIds.every((id) => /^subnet-[0-9a-f]+$/.test(id)))
+  )
+    throw new UsageError(
+      "--private-subnet-ids must be subnet ids of --vpc-id, separated by commas, for example subnet-0abc1,subnet-0abc2",
+    )
+  if (
+    flags.certificateArn !== undefined &&
+    !certificateArnPattern.test(flags.certificateArn)
+  )
+    throw new UsageError(
+      "--certificate-arn must be the ARN of an ACM certificate, for example arn:aws:acm:us-east-1:111122223333:certificate/…",
+    )
+  const cidrItems = listOf(flags.allowedCidrs)
+  if (
+    cidrItems &&
+    (cidrItems.length === 0 ||
+      !cidrItems.every((item) => item === "cloudflare" || isIpv4Cidr(item)))
+  )
+    throw new UsageError(
+      "--allowed-cidrs must be IPv4 CIDRs separated by commas (for example 203.0.113.0/24), or the word cloudflare",
+    )
   if (
     existsSync(dir) &&
     readdirSync(dir).length > 0 &&
@@ -97,11 +139,88 @@ export async function initApp(
       .region()
       .catch(() => undefined)) ??
     "us-east-1"
+  const certificateRegion = flags.certificateArn?.split(":")[3]
+  if (certificateRegion && certificateRegion !== region)
+    throw new UsageError(
+      `--certificate-arn must be a certificate of the region of the stack, ${region} (it is of ${certificateRegion})`,
+    )
   progress(`Region: ${region}. Finding the Route 53 hosted zone of ${domain}.`)
 
-  const zone = await findHostedZone(domain, profile)
+  // The credentials of the profile, as doctor uses them.
+  const aws = { region, credentials: fromNodeProviderChain({ profile }) }
+  const zone = await findHostedZone(domain, aws).catch((err: unknown) => ({
+    check: awsErrorCheck(err, profile, "dns.zone", "Route 53 ListHostedZones"),
+    found: undefined,
+  }))
   checks.push(zone.check)
-  if (!zone.found) return { checks }
+  if (zone.check.status !== "pass" && zone.check.status !== "skip")
+    return { checks }
+
+  let network: AwsAppConfig["network"]
+  if (flags.vpcId) {
+    progress(`Reading the VPC ${flags.vpcId} and its subnets.`)
+    const read = await networkOfVpc(
+      aws,
+      flags.vpcId,
+      privateSubnetIds,
+      stackName,
+    ).catch((err: unknown) => ({
+      check: awsErrorCheck(err, profile, "network.vpc", "Reading the VPC"),
+      network: undefined,
+    }))
+    checks.push(read.check)
+    if (!read.network) return { checks }
+    network = read.network
+  }
+
+  // External DNS: the stack cannot make the certificate, so the app
+  // names an issued certificate of the domain, if one is there.
+  let certificateArn = flags.certificateArn
+  if (!certificateArn && !zone.found) {
+    progress(`Finding an issued ACM certificate of ${domain}.`)
+    const found = await findCertificate(aws, domain).catch((err: unknown) =>
+      awsErrorCheck(
+        err,
+        profile,
+        "dns.certificate",
+        "Listing the ACM certificates",
+      ),
+    )
+    if (found && "id" in found) {
+      checks.push(found)
+      return { checks }
+    }
+    if (found?.status === "ISSUED") certificateArn = found.arn
+    checks.push(
+      certificateArn
+        ? {
+            id: "dns.certificate",
+            status: "pass",
+            detail: `External DNS: the issued certificate ${certificateArn} covers ${domain}.`,
+          }
+        : noCertificate(domain, region),
+    )
+  }
+
+  let allowedCidrs: string[] | undefined
+  if (cidrItems) {
+    const cidrs = await expandCidrs(cidrItems)
+    if (!Array.isArray(cidrs)) {
+      checks.push(cidrs)
+      return { checks }
+    }
+    allowedCidrs = cidrs
+    if (cidrItems.includes("cloudflare"))
+      checks.push({
+        id: "network.cidrs",
+        status: "warn",
+        detail:
+          "The load balancer admits only the Cloudflare IPv4 ranges. Each Cloudflare account shares them, so they do not prove that a request came through your zone: a person with another Cloudflare zone can reach the load balancer without your Cloudflare Access or WAF.",
+        fix: {
+          say: "Keep the sign-in of ctxpipe on. Do not rely on Cloudflare Access as the only lock of the origin.",
+        },
+      })
+  }
 
   progress(`Finding the newest stable ${constructPackage} on npm.`)
   const construct = await newestConstruct()
@@ -115,14 +234,15 @@ export async function initApp(
     domain,
     adminEmail,
     size,
-    hostedZoneId: zone.found.id,
-    hostedZoneName: zone.found.name,
+    ...(zone.found
+      ? { hostedZoneId: zone.found.id, hostedZoneName: zone.found.name }
+      : {}),
+    ...(certificateArn ? { certificateArn } : {}),
+    ...(network ? { network } : {}),
+    ...(allowedCidrs ? { allowedCidrs } : {}),
   }
   mkdirSync(join(dir, "bin"), { recursive: true })
-  writeFileSync(
-    join(dir, appConfigFile),
-    `${JSON.stringify(config, null, 2)}\n`,
-  )
+  writeAppConfig(dir, config)
   writeFileSync(join(dir, "bin", "app.ts"), appTs)
   writeFileSync(join(dir, "cdk.json"), cdkJson)
   writeFileSync(
@@ -155,6 +275,16 @@ export async function initApp(
   )
   if (install.code !== 0) return output
 
+  if (!zone.found && !certificateArn) {
+    checks.push({
+      id: "cdk.synth",
+      status: "skip",
+      detail:
+        "Not run: with external DNS, the stack needs a certificate, and there is none yet. ctxpipe aws deploy requests it first; cdk deploy then makes the template.",
+    })
+    return output
+  }
+
   progress("Running cdk synth.")
   const synth = await runProcess(
     "npx",
@@ -184,76 +314,17 @@ export async function initApp(
   return output
 }
 
+/** The items of a flag that takes a list separated by commas. */
+function listOf(value: string | undefined): string[] | undefined {
+  return value
+    ?.split(",")
+    .map((item) => item.trim())
+    .filter(Boolean)
+}
+
 // A POSIX shell word for a fix command that an agent runs.
 function shellQuote(value: string): string {
   return `'${value.replaceAll("'", `'\\''`)}'`
-}
-
-interface HostedZone {
-  id: string
-  name: string
-}
-
-// The public hosted zone whose name is the longest suffix of the domain.
-export async function findHostedZone(
-  domain: string,
-  profile: string | undefined,
-): Promise<{ check: CheckResult; found?: HostedZone }> {
-  // Route 53 is a global service; its API is in us-east-1. The credentials
-  // of the profile, as doctor uses them.
-  const client = new Route53Client({
-    region: "us-east-1",
-    credentials: fromNodeProviderChain({ profile }),
-  })
-  const zones: HostedZone[] = []
-  try {
-    for await (const page of paginateListHostedZones({ client }, {}))
-      for (const zone of page.HostedZones ?? [])
-        if (!zone.Config?.PrivateZone && zone.Id && zone.Name)
-          zones.push({
-            id: zone.Id.replace(/^\/hostedzone\//, ""),
-            name: zone.Name.toLowerCase().replace(/\.$/, ""),
-          })
-  } catch (err) {
-    return { check: awsErrorCheck(err, profile) }
-  }
-  const matches = zones
-    .filter((z) => domain === z.name || domain.endsWith(`.${z.name}`))
-    .sort((a, b) => b.name.length - a.name.length)
-  const best = matches[0]
-  if (!best)
-    return {
-      check: {
-        id: "dns.zone",
-        status: "needs_person",
-        detail: `No public Route 53 hosted zone of this account holds ${domain}`,
-        fix: {
-          say: `Make a public Route 53 hosted zone for ${domain} (or for a parent domain) in this AWS account and delegate it, or choose a domain under a zone that is there.`,
-          url: "https://docs.aws.amazon.com/Route53/latest/DeveloperGuide/CreatingHostedZone.html",
-          wait: "Minutes to 48 hours (DNS)",
-        },
-      },
-    }
-  const twins = matches.filter((z) => z.name === best.name)
-  if (twins.length > 1)
-    return {
-      check: {
-        id: "dns.zone",
-        status: "fail",
-        detail: `More than one public hosted zone has the name ${best.name}: ${twins.map((z) => z.id).join(", ")}`,
-        fix: {
-          say: `Delete the public hosted zone ${best.name} that the registrar does not delegate to, then run init again.`,
-        },
-      },
-    }
-  return {
-    check: {
-      id: "dns.zone",
-      status: "pass",
-      detail: `The public hosted zone ${best.name} (${best.id}) holds ${domain}`,
-    },
-    found: best,
-  }
 }
 
 const credentialErrors = new Set([
@@ -265,7 +336,13 @@ const credentialErrors = new Set([
   "TokenProviderError",
 ])
 
-function awsErrorCheck(err: unknown, profile: string | undefined): CheckResult {
+/** The check of an AWS error of init: a sign-in for an expired or missing credential, else a failure of the read. */
+function awsErrorCheck(
+  err: unknown,
+  profile: string | undefined,
+  id: string,
+  read: string,
+): CheckResult {
   const name = err instanceof Error ? err.name : "Error"
   const message = err instanceof Error ? err.message : String(err)
   if (credentialErrors.has(name))
@@ -280,12 +357,47 @@ function awsErrorCheck(err: unknown, profile: string | undefined): CheckResult {
       },
     }
   return {
-    id: "dns.zone",
+    id,
     status: "fail",
-    detail: `Route 53 ListHostedZones failed: ${name}: ${message}`,
+    detail: `${read} failed: ${name}: ${message}`,
     fix: {
-      say: "Use AWS credentials that can call route53:ListHostedZones.",
+      say: "Use AWS credentials that can make the read calls of ctxpipe aws init (Route 53, ACM and EC2).",
     },
+  }
+}
+
+/** The published IP ranges of Cloudflare, for an origin that admits only Cloudflare. */
+const cloudflareRanges = "https://api.cloudflare.com/client/v4/ips"
+
+/**
+ * The CIDRs of --allowed-cidrs, with the word `cloudflare` replaced by the
+ * IPv4 ranges of Cloudflare. The load balancer has IPv4 addresses only, so
+ * Cloudflare connects to it over IPv4.
+ */
+async function expandCidrs(items: string[]): Promise<string[] | CheckResult> {
+  const cidrs = items.filter((item) => item !== "cloudflare")
+  if (cidrs.length === items.length) return [...new Set(cidrs)]
+  try {
+    const response = await fetch(cloudflareRanges, {
+      signal: AbortSignal.timeout(10_000),
+    })
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+    const body = (await response.json()) as {
+      result?: { ipv4_cidrs?: string[] }
+    }
+    const ranges = body.result?.ipv4_cidrs ?? []
+    if (ranges.length === 0 || !ranges.every(isIpv4Cidr))
+      throw new Error("the answer has no list of CIDRs")
+    return [...new Set([...ranges, ...cidrs])]
+  } catch (err) {
+    return {
+      id: "network.cidrs",
+      status: "fail",
+      detail: `Could not read the Cloudflare IP ranges from ${cloudflareRanges}: ${(err as Error).message}`,
+      fix: {
+        say: "Run init again in a minute, or give the IPv4 CIDRs of https://www.cloudflare.com/ips/ to --allowed-cidrs.",
+      },
+    }
   }
 }
 

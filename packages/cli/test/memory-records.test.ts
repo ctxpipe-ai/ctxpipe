@@ -426,7 +426,7 @@ describe("a 0.2.0 repository moves its lesson and decision records into the curr
       name: "layout",
       status: "warn",
       detail:
-        "0.2.0 records in .ai/memory/decision/ (1), .ai/memory/lesson/ (2) — run `npx ctxpipe memory init` to move them into lessons-learned.md and decisions/",
+        "0.2.0 records in .ai/memory/decision/ (1), .ai/memory/lesson/ (2) — run `npx -y ctxpipe memory init` to move them into lessons-learned.md and decisions/",
     })
 
     runInit(cwd, home)

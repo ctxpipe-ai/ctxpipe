@@ -66,6 +66,11 @@ ctxpipe reads nothing that you did not connect.
 ctxpipe does not send a whole repository to a model in one request. Retrieval
 and tools select the context.
 
+Before each model call, ctxpipe finds the secrets in the text with the
+open-source scanner Kingfisher, and replaces each one with a placeholder,
+for example `[REDACTED:betterleaks.github-pat]`. When the scan cannot run,
+the call fails. The scan does not read images.
+
 On hosted ctxpipe, each model call goes through OpenRouter to
 [zero data retention (ZDR)](https://openrouter.ai/docs/guides/features/zdr)
 endpoints only. Our OpenRouter account enforces this, so the model providers do
