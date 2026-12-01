@@ -419,8 +419,11 @@ def bound_host_disk():
     The runs build an image each and fill the Docker disk of the host. The
     host disk run keeps the disk below its limit, removes what nothing used
     for 7 days, and gives the space that Docker freed back to the host. It
-    runs at most once an hour, so a call that is not due ends at once. It gets
-    only PATH, HOME and DOCKER_HOST: no key of this script.
+    runs at most once an hour, so a call that is not due ends at once and
+    prints nothing. A run prints its line (what it freed, and a warning for
+    the lead when the host disk has little free space) into the output of
+    this script. It gets only PATH, HOME and DOCKER_HOST: no key of this
+    script. Test: python3 host_disk_test.py
     """
     factory = shutil.which("factory")
     if not factory:
@@ -430,8 +433,6 @@ def bound_host_disk():
         [factory, "agent-host", "disk", "--repo", str(BENCH)],
         env={**env, "FACTORY_NO_UPDATE": "1"},
         stdin=subprocess.DEVNULL,
-        stdout=subprocess.DEVNULL,
-        stderr=subprocess.DEVNULL,
         start_new_session=True,
     )
 
