@@ -64,7 +64,7 @@ export function TitleBlock(props: {
           </SectionHeading>
         )}
         {props.description ? (
-          <div className="max-w-prose type-body text-muted-foreground">
+          <div className="max-w-prose type-body text-pretty text-muted-foreground">
             {props.description}
           </div>
         ) : null}
