@@ -714,7 +714,11 @@ async function writeEmptyShard(shardPath: string): Promise<void> {
  * settings are for a rust-analyzer that reads them (CTX-1861). The image env
  * pins the Rust toolchain and the compiler. The real-indexer test proves both.
  * rust-analyzer has no heap flag, so a root stops as a memory-fit failure
- * above the memory of one SCIP indexer.
+ * above the memory of one SCIP indexer. Then the root runs again without its
+ * dependencies (`cargo.noDeps`): on apache/opendal, the `core` root needed
+ * 5938 MB, and 1209 MB without its dependencies (CTX-1880). Its index then
+ * has no reference into a dependency, and fewer references into the
+ * workspace, because the types of the dependencies are unknown.
  */
 async function runRustIndexer(input: {
   checkoutPath: string
@@ -726,13 +730,31 @@ async function runRustIndexer(input: {
     dirname(input.shardPath),
     `.rust-analyzer.${randomUUID()}.json`,
   )
+  const leanConfigPath = join(
+    dirname(input.shardPath),
+    `.rust-analyzer.${randomUUID()}.json`,
+  )
+  const cargo = {
+    buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+  }
+  const argv = (root: string, shard: string, config: string) => [
+    ...SCIP_INDEXER_ARGV.rust,
+    // `./` so that a folder name is never read as a flag.
+    `./${root}`,
+    "--output",
+    shard,
+    "--config-path",
+    config,
+  ]
   try {
     await writeFile(
       configPath,
+      JSON.stringify({ cargo, procMacro: { enable: false } }),
+    )
+    await writeFile(
+      leanConfigPath,
       JSON.stringify({
-        cargo: {
-          buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
-        },
+        cargo: { ...cargo, noDeps: true },
         procMacro: { enable: false },
       }),
     )
@@ -747,18 +769,11 @@ async function runRustIndexer(input: {
       issueLabel: "Rust code intelligence",
       rootsLabel: "Cargo workspace roots",
       rssLimitMb: indexerProcessMemoryMb(),
-      // `./` so that a folder name is never read as a flag.
-      argv: (root, shard) => [
-        ...SCIP_INDEXER_ARGV.rust,
-        `./${root}`,
-        "--output",
-        shard,
-        "--config-path",
-        configPath,
-      ],
+      argv: (root, shard) => argv(root, shard, configPath),
+      leanArgv: (root, shard) => argv(root, shard, leanConfigPath),
     })
   } finally {
-    await removeFileBestEffort(configPath)
+    await Promise.all([configPath, leanConfigPath].map(removeFileBestEffort))
   }
 }
 
@@ -992,6 +1007,11 @@ async function runRootIndexer(input: {
   }
   rssLimitMb?: number
   argv: (root: string, shard: string) => string[]
+  /**
+   * The command of a second, lighter run of a root whose first run does not
+   * fit in memory. Its index has less detail, but the root is indexed.
+   */
+  leanArgv?: (root: string, shard: string) => string[]
   skipReason?: (error: unknown) => SkipReason | undefined
 }): Promise<{ issue?: string }> {
   const shards: string[] = []
@@ -1072,14 +1092,27 @@ async function indexRoot(
       async (span): Promise<RootOutcome> => {
         const run = input.runIn?.(input.root)
         const prefix = run ? run.dir : input.root
-        try {
-          await runIndexerProcess({
+        const runProcess = (argv: string[]) =>
+          runIndexerProcess({
             indexerId: input.indexerId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
             rssLimitMb: input.rssLimitMb,
-            argv: input.argv(input.root, input.shard),
+            argv,
           })
+        try {
+          try {
+            await runProcess(input.argv(input.root, input.shard))
+          } catch (error) {
+            if (!input.leanArgv || !isMemoryFitFailure(error)) throw error
+            tryEmitIndexEvent(
+              `codesearch.index.scip.${input.indexerId}_root_lean`,
+              { root: input.root || "." },
+            )
+            span.setAttribute("scip.lean", true)
+            await removeFileBestEffort(input.shard)
+            await runProcess(input.leanArgv(input.root, input.shard))
+          }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
             await writeFile(
