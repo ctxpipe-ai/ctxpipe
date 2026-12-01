@@ -289,7 +289,7 @@ new CtxPipe(stack, "CtxPipe", {
 | `customDomain.certificate` | An issued ACM certificate in the stack Region that covers the domain. Default: a new certificate, validated in `hostedZone`. Synth fails when you give neither `hostedZone` nor `certificate`. |
 | `email.domain` | The SES domain identity. Default: the name of the zone, else the domain name. |
 | `email.fromAddress` | The sender, in `email.domain` or a subdomain of it. Default: `ctxpipe-noreply@<email.domain>`. |
-| `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. Default: all addresses. |
+| `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. This prop limits who can reach the load balancer; it is not authentication. Default: all addresses. |
 | `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services. Do not set it together with `allowedCidrs`. |
 
 Without a hosted zone, the stack output `DnsRecords` is a JSON list of the

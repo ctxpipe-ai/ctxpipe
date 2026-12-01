@@ -587,13 +587,8 @@ describe("ctxpipe aws verify, on the recorded answers of a live stack", () => {
       status: "fail",
       detail: "GET /.status gave 503",
     })
-    // The records of a stack with external DNS (ADR-076 decision 7.2).
-    expect(status?.fix).toEqual({
-      command: `aws cloudformation describe-stacks --stack-name Ctxpipe --query 'Stacks[0].Outputs[?contains(OutputKey, '\\''DnsRecords'\\'')].OutputValue' --output text --region ${REGION}`,
-      say: expect.stringContaining(
-        "If the DNS of ctxpipe.example.com is not in Route 53, the records of the stack output DnsRecords must be in DNS.",
-      ),
-    })
+    // No DNS hint: the failure gives only the answer of the URL.
+    expect(status?.fix).toBeUndefined()
     expect(exitCodeOf(output.checks)).toBe(1)
     expect(output.nextSteps).toBeUndefined()
   })
