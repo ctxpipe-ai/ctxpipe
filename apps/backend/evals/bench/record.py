@@ -422,11 +422,15 @@ def gold_items(task_dir):
             item["patterns"] = [re.compile(rf"{re.escape(key)}(?![\d])")]
             if match := re.fullmatch(r"chat/zulip/\d+/(\d+)\.md", path):
                 item["patterns"].append(re.compile(rf"(?<!\d){match.group(1)}(?!\d)"))
-            if match := re.fullmatch(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", urls.get(ref, "")):
+            if match := GITHUB_RECORD.fullmatch(urls.get(ref, "")):
                 item["patterns"].append(re.compile(rf"github\.com/{re.escape(match.group(1))}/(?:issues|pull)/{match.group(2)}(?!\d)"))
                 item["github"] = (match.group(1), int(match.group(2)), None)
         items.append(item)
     return items
+
+
+# The URL of a GitHub issue or pull request of the org.
+GITHUB_RECORD = re.compile(r"https://github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)")
 
 
 def named(item, text):
@@ -475,7 +479,7 @@ def opens(item, call):
         return named(item, result)
     if (text := read_content(call)) is not None:
         return named(item, text)
-    if GITHUB_READ.search(name) and item["github"]:
+    if GITHUB_READ.search(name) and item["github"] and result.strip():
         repo, number, path = github_target(arguments)
         want_repo, want_number, want_path = item["github"]
         return repo == want_repo and (number == want_number if want_number is not None else path == want_path)
@@ -509,9 +513,9 @@ def process_facts(calls, task_dir):
     - `goldListed`: the gold sources that a tool result named (a search hit,
       a list, a link in a record), or that the run opened.
     - `searches`: for each search (ctxpipe; GitHub search), its tool, the
-      count of the distinct refs that it returned, and how many of them the
-      run read after it (`read_file`, a GitHub MCP read, `Read` or a Bash
-      read that names the ref).
+      distinct refs that it returned, and those of them that the run read
+      after it (`read_file`, a GitHub MCP read, `Read` or a Bash read that
+      names the ref). Each read counts only when it returned content.
     - `linkedOpened`: the refs that the run read after a result gave them as
       a linked item (`linked`, or a result of `follow_links` or `get_related`).
     - `followLinksCalls`, `toolSearchCalls`, `inputErrors` (a tool input that
@@ -525,8 +529,9 @@ def process_facts(calls, task_dir):
         short = call["name"].split("__")[-1]
         if call["error"]:
             continue
-        if (text := read_content(call)) is not None:
-            texts.append((index, text))
+        content = read_content(call)
+        if content is not None:
+            texts.append((index, content))
         if short in FOLLOW_TOOLS:
             for ref in result_refs(call["result"], "items")[0]:
                 linked.setdefault(ref, index)
@@ -535,7 +540,7 @@ def process_facts(calls, task_dir):
             searches.append((index, short, refs))
             for ref in more:
                 linked.setdefault(ref, index)
-        elif short == "read_file":
+        elif short == "read_file" and content is not None:
             for ref in result_refs(call["result"], None)[1]:
                 linked.setdefault(ref, index)
             arguments = call["input"]
@@ -543,9 +548,9 @@ def process_facts(calls, task_dir):
                 if isinstance(ref, str):
                     reads.setdefault(ref, []).append(index)
         elif re.search(r"mcp__github__(search_issues|search_pull_requests|list_issues|list_pull_requests)$", call["name"]):
-            found = {f"{repo}#{n}" for repo, n in re.findall(r"github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", call["result"])}
+            found = {f"{repo}#{n}" for repo, n in GITHUB_RECORD.findall(call["result"])}
             searches.append((index, short, found))
-        elif GITHUB_READ.search(call["name"]):
+        elif GITHUB_READ.search(call["name"]) and call["result"].strip():
             repo, number, _ = github_target(call["input"])
             if number is not None:
                 reads.setdefault(f"{repo}#{number}", []).append(index)
@@ -561,7 +566,7 @@ def process_facts(calls, task_dir):
         "goldListed": listed,
         "goldOpened": opened,
         "goldCount": len(items),
-        "searches": [{"tool": tool, "refs": len(refs), "opened": sum(read_after(ref, index) for ref in refs)} for index, tool, refs in searches],
+        "searches": [{"tool": tool, "refs": sorted(refs), "opened": sorted(ref for ref in refs if read_after(ref, index))} for index, tool, refs in searches],
         "linkedOpened": sum(read_after(ref, index) for ref, index in linked.items()),
         "followLinksCalls": sum(c["name"].split("__")[-1] in FOLLOW_TOOLS for c in calls),
         "toolSearchCalls": sum(c["name"] == "ToolSearch" for c in calls),
@@ -660,7 +665,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         else:
             if server["toolSpans"] < expected_spans:
                 invalid.append(f"{server['toolSpans']} tool spans for {expected_spans} answered calls with valid arguments")
-    facts_of_process = process_facts(calls, task_dir)
+    # With no transcript, the run has no process facts (not zero).
+    stream = trial_dir / "agent" / "claude-code.txt"
+    facts_of_process = process_facts(calls, task_dir) if stream.is_file() else dict.fromkeys(("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors"))
     return {
         "runId": run_id,
         "model": model,

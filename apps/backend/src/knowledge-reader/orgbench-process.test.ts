@@ -228,8 +228,16 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
       // Two ctxpipe hits and one GitHub result; the issue and the pull
       // request opened after their search.
       searches: [
-        { tool: "search_knowledge", refs: 2, opened: 1 },
-        { tool: "search_pull_requests", refs: 1, opened: 1 },
+        {
+          tool: "search_knowledge",
+          refs: [issue, "github/issues/zulip/zulip/24044.md"],
+          opened: [issue],
+        },
+        {
+          tool: "search_pull_requests",
+          refs: ["zulip/zulip#77"],
+          opened: ["zulip/zulip#77"],
+        },
       ],
       linkedOpened: 1,
       followLinksCalls: 1,
@@ -292,7 +300,13 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
         goldListed: i === 9 ? [] : kept ? ["a"] : ["a", "b"],
         goldOpened: i === 9 || kept ? [] : ["a"],
         goldCount: i === 9 ? 0 : 4,
-        searches: [{ tool: "search_knowledge", refs: 4, opened: kept ? 1 : 2 }],
+        searches: [
+          {
+            tool: "search_knowledge",
+            refs: ["a", "b", "c", "d"],
+            opened: kept ? ["a"] : ["a", "b"],
+          },
+        ],
         linkedOpened: 0,
         followLinksCalls: 0,
         toolSearchCalls: kept ? 1 : 0,

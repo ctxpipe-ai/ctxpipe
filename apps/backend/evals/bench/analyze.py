@@ -5,7 +5,8 @@ and corpus size (the scale sweep):
 
 - the continuous score, pass@1 and pass^k of each arm;
 - the paired delta of each arm against the arm tools (the primary
-  comparator, ADR-075 revision 2026-12-01) and against B1+ for each task,
+  comparator, ADR-075 revision 2026-12-01), against the arm checkout (the
+  floor) and against B1+ for each task,
   with a bootstrap confidence interval over the tasks;
 - the strata by family, lexical hook, probe hit, repository count and unlinked hops (T5) of the task;
 - the cost ($/task, $/success), the tokens and the time;
@@ -62,7 +63,11 @@ def failure_class(run, arm):
         return "tool not used"
     if arm.get("sourceTools") and not source_calls(run):
         return "tool not used"
-    if run["goldOpened"] or arm["goldContext"]:
+    if arm["goldContext"]:
+        return "reasoning with gold opened"
+    if run["goldOpened"] is None:
+        return "no transcript"
+    if run["goldOpened"]:
         return "reasoning with gold opened"
     if run["argErrors"]:
         return "bad args"
@@ -265,9 +270,6 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
     return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
 
 
-FACTS = ("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors")
-
-
 def with_facts(run, tasks_dir):
     """The run with its process facts and empty results.
 
@@ -279,23 +281,20 @@ def with_facts(run, tasks_dir):
         return run
     path = Path(run.get("trialDir", "")) / "agent" / "claude-code.txt"
     if not path.is_file():
-        return {**run, **dict.fromkeys(FACTS), "emptyResults": run.get("emptyResults")}
+        facts = ("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors")
+        return {**run, **dict.fromkeys(facts), "emptyResults": run.get("emptyResults")}
     parsed = transcript(path)
     return {**run, **process_facts(parsed[4], Path(tasks_dir) / run["task"]), "emptyResults": run.get("emptyResults", parsed[6])}
 
 
-def share(part, whole):
-    return part / whole if whole else None
-
-
 def gold_share(run, key):
     """The share of the gold sources of the task in `key`; none for a task with no gold source or a run with no facts."""
-    return share(len(run[key]), run["goldCount"]) if run[key] is not None else None
+    return len(run[key]) / run["goldCount"] if run[key] is not None and run["goldCount"] else None
 
 
 def hits_opened(run):
     """The mean over the searches of a run of the share of the refs of each search that the run read after it."""
-    shares = [s["opened"] / s["refs"] for s in run["searches"] or [] if s["refs"]]
+    shares = [len(s["opened"]) / len(s["refs"]) for s in run["searches"] or [] if s["refs"]]
     return statistics.fmean(shares) if shares else None
 
 
@@ -445,7 +444,8 @@ def analyze(folder, pass_at, l0_wins=()):
             "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
-                | {"goldOpened": r["goldOpened"] or []}
+                # Each search with its refs and the opened ones.
+                | {"goldOpened": r["goldOpened"], "searches": r["searches"]}
                 | {"usd": round(run_cost(r), 4), "workspaceShas": workspace_shas(r)}
                 | {"failure": failure_class(r, arm_config(config, r["arm"])) if r["score"] < pass_at else None}
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
@@ -566,7 +566,7 @@ def markdown(report):
             continue
         lines += ["| Task | Arm | Trial | Score | MCP calls | Arg errors | Gold opened | $ | Failure | Workspace SHA read |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in g["runs"]:
-            lines.append(f"| {r['task']} | {r['arm']} | {r['trial']} | {r['score']} | {r['mcpCalls']} | {r['argErrors']} | {len(r['goldOpened'])} | {r['usd']} | {r['failure'] or ''} | {' '.join(sha[:8] for sha in r['workspaceShas'])} |")
+            lines.append(f"| {r['task']} | {r['arm']} | {r['trial']} | {r['score']} | {r['mcpCalls']} | {r['argErrors']} | {'—' if r['goldOpened'] is None else len(r['goldOpened'])} | {r['usd']} | {r['failure'] or ''} | {' '.join(sha[:8] for sha in r['workspaceShas'])} |")
         lines.append("")
     return "\n".join(lines)
 
