@@ -196,26 +196,60 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // the runner files, the definitions of checks, and a ci.yaml change only
   // in the steps of check jobs, of `offPullRequestJobs` and of
   // `sameInEachRunJobs`.
-  // A committed package folder outside the gate folders (below) is a lane
-  // input only when the base revision has it as a folder too. A test of the
-  // merge gate keeps each such folder of main in the key of the checks that
-  // can load it, and a new file in it matches the same inputs. A new package
-  // folder gives the full run once: no key holds it yet, and the selector
-  // widens no lane for a code file that no check reaches.
+  // A committed package folder (a node_modules folder, or a link with that
+  // name) is a gate input in a gate folder. Node loads a bare import only
+  // from the node_modules folder of the folder of the importing file, and of
+  // each parent folder. A gate step runs code of the checkout only from the
+  // folders that hold a gate input, such as the listing of the manifest job
+  // (the plan trusts it when no definition changed), toolchain.mjs and the
+  // local actions. Thus the gate folders are those folders and their
+  // parents, and a test derives them from the tree. The files of
+  // .github/actions and patches are gate inputs at any depth.
+  const gateFolders = [
+    "",
+    ".github",
+    ".github/workflows",
+    ".github/actions",
+    "apps",
+    "apps/codesearch",
+    "apps/codesearch/scripts",
+    "apps/ui",
+    "apps/ui/.storybook",
+    "patches",
+    "scripts",
+    "scripts/checks",
+    "scripts/checks/prerequisites",
+    "scripts/checks/schema",
+    "scripts/ci",
+  ]
+  // A package folder elsewhere, such as a test fixture, is a lane input when
+  // the base revision has it as a folder too: no gate step loads a package
+  // through it. A test keeps each such folder of main in the key of the
+  // checks that can load it, and a new file in it matches the same inputs. A
+  // new package folder, also one in another package folder, gives the full
+  // run once: no key holds it yet, and the selector widens no lane for a code
+  // file that no check reaches.
   const known = new Map()
-  const newPackageFolder = (path) => {
-    const folder = /^(?:[^/]+\/)*?node_modules(?=\/|$)/.exec(path)?.[0]
-    if (!folder) return false
-    if (!known.has(folder)) {
-      let base = ""
-      try {
-        base = read(folder, "base")
-      } catch {
-        // No such path in the base revision.
+  const packageInput = (path) => {
+    const parts = path.split("/")
+    const folders = parts.flatMap((part, i) =>
+      part === "node_modules" ? [parts.slice(0, i + 1).join("/")] : [],
+    )
+    if (!folders.length) return false
+    if (gateFolders.includes(parts.slice(0, parts.indexOf("node_modules")).join("/")))
+      return true
+    return folders.some((folder) => {
+      if (!known.has(folder)) {
+        let base = ""
+        try {
+          base = read(folder, "base")
+        } catch {
+          // No such path in the base revision.
+        }
+        known.set(folder, !base.startsWith("tree "))
       }
-      known.set(folder, !base.startsWith("tree "))
-    }
-    return known.get(folder)
+      return known.get(folder)
+    })
   }
   let inputs = changed.filter((path) =>
     [
@@ -227,20 +261,9 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
       /^\.npmrc$/,
       /^patches\//,
-      // A committed package folder, or a link with that name, in a folder
-      // that a gate step can load a package through. Node loads a bare import
-      // only from the node_modules folder of the folder of the importing file
-      // and of each parent folder. A gate step runs code of the checkout only
-      // from the folders that hold a gate input. Examples are the listing of
-      // the manifest job (the plan trusts it when no definition changed),
-      // toolchain.mjs and the local actions. Thus the rule holds those folders
-      // and their parents, and a test derives them from the tree. A
-      // node_modules folder elsewhere, such as a test fixture, is a lane
-      // input: no gate step loads a package through it.
-      /^(?:(?:\.github(?:\/workflows|\/actions(?:\/[^/]+)*)?|scripts(?:\/checks(?:\/schema|\/prerequisites)?|\/ci)?|patches(?:\/[^/]+)*|apps(?:\/ui(?:\/\.storybook)?|\/codesearch(?:\/scripts)?)?)\/)?node_modules(?:\/|$)/,
       /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
       /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
-    ].some((input) => input.test(path)) || newPackageFolder(path),
+    ].some((input) => input.test(path)) || packageInput(path),
   )
   // The gate inputs whose PR version no job of a PR run executes: the gate
   // jobs of ci.yaml run the gate code and read the pin of the base revision

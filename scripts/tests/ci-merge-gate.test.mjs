@@ -512,6 +512,13 @@ test("a committed node_modules folder gives a full run only in a folder that a g
       // A link or a file at that path in the base revision is no folder.
       assert.deepEqual(mode(path, () => "../elsewhere"), full, path)
     }
+    // A new package folder in a known one gives the full run too.
+    const nested = `${at}/x/node_modules/y/index.js`
+    assert.deepEqual(
+      mode(nested, (folder) => (folder === at ? folderInBase() : noPathInBase())),
+      { mode: "full", reason: `gate inputs changed: ${nested}` },
+      nested,
+    )
   }
   // A lane input selects only the checks whose key holds it. The selector
   // widens a lane for an uncovered file only when the file is not code, and a
