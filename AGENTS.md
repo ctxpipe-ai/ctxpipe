@@ -106,7 +106,7 @@ Customer-facing documentation lives in [`apps/docs/content/docs/`](apps/docs/con
 
 Every adversarial review of a diff is three axes — **Standards**, **Spec**, and **Simplicity** — and Security when triggered. `factory check` runs these critics ([`code-review`](.agents/skills/code-review/SKILL.md)) and stores verdicts for the merge gate. Do not start review sub-agents or run `/code-review` by hand, and never review spec-only. Simplicity names the job, the thinnest machine, and leftover machinery; spec-match is not a defense ([`simplicity-audit`](.agents/skills/simplicity-audit/SKILL.md)).
 
-Fix or dispute each finding. A hold ends when a later review no longer raises the finding (Security too). Ask [the CTO](.ai/agents/working-with-the-cto.md) only about an escalated finding that you do not fix: the lead records a dismissal in `## Decisions`; an accepted Security risk: `factory risk propose`. Never open a PR or edit a ticket, AGENTS.md, an ADR or a skill to avoid a finding. The CTO changes rules.
+Fix or dispute each finding. A hold ends when a later review no longer raises the finding (Security too). Ask [the CTO](.ai/agents/working-with-the-cto.md) only on an escalated finding you do not fix: a CTO dismissal goes to `## Decisions`; an accepted Security risk: `factory risk propose`. Never open a PR or edit a ticket, AGENTS.md, ADR or skill to avoid a finding. The CTO changes rules.
 
 ## Architecture decisions & ADRs
 
