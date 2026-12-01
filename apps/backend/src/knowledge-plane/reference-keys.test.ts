@@ -290,3 +290,72 @@ describe("issue mentions in code and plain product names (CTX-1579)", () => {
     ).toEqual([])
   })
 })
+
+/** The `LINKS_TO` keys of a file to a GitHub issue or pull request. */
+function githubLinkKeys(path: string, content: string) {
+  return referencesOf(path, content)
+    .links.filter(
+      (link) => link.predicate === "LINKS_TO" && link.key.startsWith("ghn:"),
+    )
+    .map((link) => link.key)
+}
+
+describe("GitHub cross-references in the text (CTX-1900)", () => {
+  it("#N and GH-N name an issue or a pull request of the repository of the file, and owner/repo#N one of any repository", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "This may depend on elements of #1164, see also (#12).",
+        "Upstream: zulip/zulip#24044 and Acme/Docs.Site#3.",
+        "Reported first as GH-77.",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content).sort()).toEqual([
+      "ghn:acme/docs.site#3",
+      "ghn:acme/shop#1164",
+      "ghn:acme/shop#12",
+      "ghn:acme/shop#77",
+      "ghn:zulip/zulip#24044",
+    ])
+  })
+
+  it("#N, owner/repo#N and the full URL of one item give one link", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "See #9, acme/shop#9, GH-9 and https://github.com/acme/shop/pull/9.",
+        "The issue itself, #5, is not a link.",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual(["ghn:acme/shop#9"])
+  })
+
+  it("code, a hex color, a heading, an HTML entity and a URL fragment make no link", () => {
+    const { path, content } = issue({
+      number: 5,
+      title: "Checkout totals",
+      body: [
+        "## 12 steps",
+        "The color #fff, #a1b2c3 or #12abef is wrong, and #0 is no issue.",
+        "In code: `fix #33` and `acme/shop#34`.",
+        "An entity &#35; and C#7 and issue#8.",
+        "The anchor https://example.com/docs#41 names no issue.",
+        "```",
+        "see #44 and GH-45 and acme/shop#46",
+        "```",
+      ].join("\n"),
+    })
+    expect(githubLinkKeys(path, content)).toEqual([])
+  })
+
+  it("a chat thread has no repository, so only owner/repo#N names an item", () => {
+    expect(
+      githubLinkKeys(
+        "slack/channels/eng--C1/threads/2026/09/1700000000.000100/thread.md",
+        "# Thread\n\nIs #1164 fixed? It blocks zulip/zulip#24044.\n",
+      ),
+    ).toEqual(["ghn:zulip/zulip#24044"])
+  })
+})

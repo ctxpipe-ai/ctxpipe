@@ -214,6 +214,40 @@ const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
 
 /**
+ * The GitHub cross-references of a text with no URLs, as `[text, key]`
+ * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
+ * a repository (`owner/repo`). A file with no repository, for example a
+ * chat thread, cannot say which repository a bare `#N` names. The key is the
+ * key of the URL of the item, so a reference and the URL give one link. Code
+ * is not a reference, and neither is a hex color (`#a1b2c3`), an HTML entity
+ * (`&#35;`) or a word before `#` (`C#7`).
+ */
+function githubReferences(
+  text: string,
+  repository: string | null,
+): [string, string][] {
+  const prose = withoutFences(text).replace(/`[^`\n]*`/g, " ")
+  const found: [string, string][] = []
+  const add = (reference: string, repo: string, number: string) => {
+    const key = githubIssueOrPullDedupKey(
+      `https://github.com/${repo}/issues/${number}`,
+    )
+    if (key) found.push([reference, key])
+  }
+  for (const [reference, repo = "", number = ""] of prose.matchAll(
+    /(?<![\w./-])([A-Za-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*)(?!\w)/g,
+  ))
+    add(reference, repo, number)
+  if (repository)
+    for (const [reference, number = ""] of [
+      ...prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g),
+      ...prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g),
+    ])
+      add(reference, repository, number)
+  return found
+}
+
+/**
  * The knowledge units that the text of an issue names, as `MENTIONS` links
  * with the confidence of the rule that found each one (CTX-1502). The
  * rules use only the issue file, so its rows do not depend on other files
@@ -467,6 +501,16 @@ export function fileReferences(input: {
     const key = linearIssueKey(match[0])
     if (key) linkTo(key, match[0])
   }
+  // The repository of a GitHub mirror file names the repository of a bare
+  // `#N` (CTX-1900).
+  const repository =
+    connectorMirrorRoot(path) === "github" &&
+    typeof attributes.repository === "string" &&
+    /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
+      ? attributes.repository
+      : null
+  for (const [reference, key] of githubReferences(text, repository))
+    linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.
