@@ -44,26 +44,6 @@ pub fn abi_message(abi: i32) -> String {
     )
 }
 
-/// The system paths that each job may read and execute (ADR-079, decision 3).
-const SYSTEM_READ: &[&str] = &[
-    "/usr",
-    "/lib",
-    "/lib64",
-    "/bin",
-    "/sbin",
-    "/opt",
-    "/etc",
-    "/proc",
-    "/sys",
-    "/dev/zero",
-    "/dev/urandom",
-    "/dev/random",
-];
-
-/// The process limit of a job uid (`RLIMIT_NPROC`). It caps the processes
-/// that a job can start, so that a fork loop cannot fill the process table.
-const JOB_PROCESS_LIMIT: libc::rlim_t = 512;
-
 /// Clears the ambient capabilities, sets the supplementary groups to
 /// `groups`, then sets the uids and the gids. The job (with its scope gid)
 /// and the reaper (with no group) both use it.
@@ -103,6 +83,9 @@ pub fn set_identity(
 /// Changes to the job uid. The caller is root. It drops each capability from
 /// the bounding set first, so that no `exec` can get one back.
 pub fn become_job_user(grants: &Grants) -> Result<(), String> {
+    /// The process limit of a job uid (`RLIMIT_NPROC`). It caps the processes
+    /// that a job can start, so that a fork loop cannot fill the process table.
+    const JOB_PROCESS_LIMIT: libc::rlim_t = 512;
     unsafe {
         let mut cap = 0;
         while libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) == 0 {
@@ -142,6 +125,21 @@ pub fn apply_landlock(grants: &Grants) -> Result<(), String> {
         AccessFs::MakeFifo | AccessFs::MakeBlock | AccessFs::MakeChar | AccessFs::MakeSock;
     let write = all & !special;
     let error = |e: landlock::RulesetError| format!("Landlock: {e}");
+    /// The system paths that each job may read and execute (ADR-079, decision 3).
+    const SYSTEM_READ: &[&str] = &[
+        "/usr",
+        "/lib",
+        "/lib64",
+        "/bin",
+        "/sbin",
+        "/opt",
+        "/etc",
+        "/proc",
+        "/sys",
+        "/dev/zero",
+        "/dev/urandom",
+        "/dev/random",
+    ];
     let mut rules: Vec<(&std::path::Path, BitFlags<AccessFs>)> = SYSTEM_READ
         .iter()
         .map(std::path::Path::new)
