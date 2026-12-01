@@ -1,6 +1,8 @@
 import { lstat, readFile, realpath, rm, stat } from "node:fs/promises"
 import { dirname, join, resolve } from "node:path"
 
+import { gitEnvWithoutHooks } from "../../utils/git.js"
+
 const queues = new Map<string, Promise<unknown>>()
 
 /**
@@ -81,7 +83,7 @@ async function runGit(
     stdout: "pipe",
     stderr: "pipe",
     // A worktree command never asks for a credential or reads a remote.
-    env: { ...process.env, GIT_TERMINAL_PROMPT: "0" },
+    env: gitEnvWithoutHooks({ ...process.env, GIT_TERMINAL_PROMPT: "0" }),
   })
   const [stdout, stderr, exitCode] = await Promise.all([
     new Response(subprocess.stdout).text(),
