@@ -47,7 +47,7 @@ export class SandboxUnavailableError extends Error {
  * Processes or files of a job uid can be left. The uid stays out of the
  * pool. The caller fails the phase, and codesearch must exit.
  */
-export class SandboxFatalError extends Error {}
+class SandboxFatalError extends Error {}
 
 export type SandboxJob = {
   kind: SandboxJobKind
@@ -69,7 +69,6 @@ export type SandboxJob = {
   cwd: string
   /** The only env of the job. */
   env: Record<string, string | undefined>
-  timeoutMs?: number
   /** Stop the job above this RSS, summed over the processes of its uid. */
   rssLimitMb?: number
   /** Keep at most this many bytes of the end of stdout and of stderr. */
@@ -81,33 +80,46 @@ export type SandboxResult = {
   exitCode: number
   stdout: string
   stderr: string
-  timedOut: boolean
   overMemoryLimit: boolean
   /** The highest summed RSS of the job that the watch saw. */
   peakRssMb: number
 }
 
-type Dependencies = { pool: JobUidPool; binary: string }
+type Dependencies = {
+  pool: JobUidPool
+  binary: string
+  /**
+   * Processes or files of a job uid can be left: codesearch must exit. The
+   * returned promise does not settle in production, so the caller keeps its
+   * locks and its job folder until the exit.
+   */
+  onFatal: (error: SandboxFatalError) => Promise<never>
+}
 
-export function createCheckoutSandbox({ pool, binary }: Dependencies) {
+export function createCheckoutSandbox({ pool, binary, onFatal }: Dependencies) {
+  let fatal: SandboxFatalError | undefined
   return async function run(job: SandboxJob): Promise<SandboxResult> {
+    // After a fatal error, no new job starts.
+    if (fatal) return onFatal(fatal)
     if (job.scopeGid === undefined)
       throw new SandboxUnavailableError(
         "the repository has no scope gid: codesearch must run as root",
       )
     refuseControlCharacters(job)
     const uid = await pool.take(job.kind, job.orgId)
-    const result = await runJob(binary, job, uid).catch(
+    let result = await runJob(binary, job, uid).catch(
       (error: unknown) => error as Error,
     )
     // The uid stays out of the pool: processes of it can be left.
-    if (result instanceof SandboxFatalError) throw result
-    try {
-      await giveBackToRoot(job.write)
-    } catch (error) {
-      throw new SandboxFatalError(
-        `the walk back to root failed for job uid ${uid}: ${errorText(error)}`,
-      )
+    if (!(result instanceof SandboxFatalError))
+      await giveBackToRoot(job.write).catch((error: unknown) => {
+        result = new SandboxFatalError(
+          `the walk back to root failed for job uid ${uid}: ${error instanceof Error ? error.message : String(error)}`,
+        )
+      })
+    if (result instanceof SandboxFatalError) {
+      fatal = result
+      return onFatal(result)
     }
     await pool.give(uid)
     if (result instanceof Error) throw result
@@ -121,32 +133,37 @@ async function runJob(
   uid: number,
 ): Promise<SandboxResult> {
   await giveToJob(job.write, uid)
-  const outcome = await startWrapper(binary, job, uid)
-  if (outcome.status === undefined) {
-    // The wrapper is gone: its reaper may not have run.
-    const reaped = await runCommand(binary, ["reap", String(uid)])
+  const wrapper = startWrapper(binary, job, uid)
+  const status = await wrapper.exited
+  if (status === undefined) {
+    // The wrapper is gone: its reaper may not have run, and a process of the
+    // job can hold the output pipes. Reap before the pipes are drained.
+    const reaped = await runCommand(binary, ["reap", String(uid)]).catch(
+      (error: unknown) => ({
+        code: null,
+        stderr: error instanceof Error ? error.message : String(error),
+      }),
+    )
     if (reaped.code !== 0)
       throw new SandboxFatalError(
         `the sandbox wrapper ended with no result, and the reaper of job uid ${uid} failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
       )
+    await wrapper.drained
     throw new Error(`the sandbox wrapper ended with no result (job uid ${uid})`)
   }
-  const line = outcome.status.trim()
+  const line = status.trim()
   if (line.startsWith("reaper:"))
     throw new SandboxFatalError(
       `processes of job uid ${uid} can be left: ${line}`,
     )
+  // The reaper of the wrapper ended each process of the job: the pipes close.
+  const output = await wrapper.drained
   if (line.startsWith("unavailable:"))
     throw new SandboxUnavailableError(line.slice("unavailable:".length).trim())
   const code = /^exit (\d+)$/.exec(line)?.[1]
   if (code === undefined)
     throw new Error(`the sandbox wrapper wrote an unknown result: ${line}`)
-  const { status: _, ...rest } = outcome
-  return { ...rest, exitCode: Number(code) }
-}
-
-function errorText(error: unknown): string {
-  return error instanceof Error ? error.message : String(error)
+  return { ...output, exitCode: Number(code) }
 }
 
 /**
@@ -179,87 +196,79 @@ function grantsText(job: SandboxJob, uid: number): string {
   return `${lines.join("\n")}\n`
 }
 
-type WrapperOutcome = Omit<SandboxResult, "exitCode"> & {
-  /** The status line, or undefined when the wrapper wrote none. */
-  status: string | undefined
+type Wrapper = {
+  /**
+   * The status line, when the wrapper has exited and its status pipe has
+   * closed; undefined when it wrote none. A process of the job can hold the
+   * output pipes after the wrapper is gone, so this does not wait for them.
+   */
+  exited: Promise<string | undefined>
+  /** The output of the job, when its pipes have closed. */
+  drained: Promise<Omit<SandboxResult, "exitCode">>
 }
 
-function startWrapper(
-  binary: string,
-  job: SandboxJob,
-  uid: number,
-): Promise<WrapperOutcome> {
+function startWrapper(binary: string, job: SandboxJob, uid: number): Wrapper {
   const tailBytes = job.outputTailBytes ?? 64 * 1024
-  return new Promise((resolve, reject) => {
-    const child = spawnBrokerChild([binary, "run", "--", ...job.argv], {
-      cwd: job.cwd,
-      // The wrapper needs no env, and it clears it for the job.
-      env: {},
-      stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
-    })
-    const tail = (stream: NodeJS.ReadableStream | null | undefined) => {
-      let text = ""
-      stream?.setEncoding("utf8")
-      stream?.on("data", (data: string) => {
-        text = (text + data).slice(-tailBytes)
-      })
-      return () => text
-    }
-    const stdout = tail(child.stdout)
-    const stderr = tail(child.stderr)
-    let status = ""
-    const statusPipe = child.stdio[4] as NodeJS.ReadableStream
-    statusPipe.setEncoding("utf8")
-    statusPipe.on("data", (data: string) => (status += data))
-    const grantPipe = child.stdio[3] as NodeJS.WritableStream
-    // A wrapper that ends before it reads the grants closes the pipe; its
-    // missing status line then gives the result.
-    grantPipe.on("error", () => {})
-    grantPipe.end(grantsText(job, uid))
-
-    let timedOut = false
-    let overMemoryLimit = false
-    let peakRssMb = 0
-    const stop = () => child.kill("SIGTERM")
-    const timer =
-      job.timeoutMs === undefined
-        ? undefined
-        : setTimeout(() => {
-            timedOut = true
-            stop()
-          }, job.timeoutMs)
-    const watch = setInterval(() => {
-      void rssOfUid(uid).then((mb) => {
-        peakRssMb = Math.max(peakRssMb, mb)
-        if (
-          job.rssLimitMb !== undefined &&
-          mb > job.rssLimitMb &&
-          !overMemoryLimit
-        ) {
-          overMemoryLimit = true
-          stop()
-        }
-      })
-    }, 200)
-
-    child.on("error", (error) => {
-      clearTimeout(timer)
-      clearInterval(watch)
-      reject(error)
-    })
-    child.on("close", () => {
-      clearTimeout(timer)
-      clearInterval(watch)
-      resolve({
-        status: status === "" ? undefined : status,
-        stdout: stdout(),
-        stderr: stderr(),
-        timedOut,
-        overMemoryLimit,
-        peakRssMb,
-      })
-    })
+  const child = spawnBrokerChild([binary, "run", "--", ...job.argv], {
+    cwd: job.cwd,
+    // The wrapper needs no env, and it clears it for the job.
+    env: {},
+    stdio: ["ignore", "pipe", "pipe", "pipe", "pipe"],
   })
+  const tail = (stream: NodeJS.ReadableStream | null | undefined) => {
+    let text = ""
+    stream?.setEncoding("utf8")
+    stream?.on("data", (data: string) => {
+      text = (text + data).slice(-tailBytes)
+    })
+    return new Promise<string>((resolve) => {
+      if (!stream) resolve("")
+      stream?.on("close", () => resolve(text))
+    })
+  }
+  const stdout = tail(child.stdout)
+  const stderr = tail(child.stderr)
+  const statusPipe = child.stdio[4] as NodeJS.ReadableStream
+  const status = tail(statusPipe)
+  const grantPipe = child.stdio[3] as NodeJS.WritableStream
+  // A wrapper that ends before it reads the grants closes the pipe; its
+  // missing status line then gives the result.
+  grantPipe.on("error", () => {})
+  grantPipe.end(grantsText(job, uid))
+
+  let overMemoryLimit = false
+  let peakRssMb = 0
+  const watch = setInterval(() => {
+    void rssOfUid(uid).then((mb) => {
+      peakRssMb = Math.max(peakRssMb, mb)
+      if (
+        job.rssLimitMb !== undefined &&
+        mb > job.rssLimitMb &&
+        !overMemoryLimit
+      ) {
+        overMemoryLimit = true
+        // The wrapper ends the job and runs its reaper.
+        child.kill("SIGTERM")
+      }
+    })
+  }, 200)
+
+  const exit = new Promise<void>((resolve, reject) => {
+    child.on("error", reject)
+    child.on("exit", () => resolve())
+  })
+  const exited = Promise.all([exit, status]).then(([, line]) => {
+    clearInterval(watch)
+    return line === "" ? undefined : line
+  })
+  exited.catch(() => clearInterval(watch))
+  const drained = Promise.all([stdout, stderr]).then(([out, err]) => ({
+    stdout: out,
+    stderr: err,
+    overMemoryLimit,
+    peakRssMb,
+  }))
+  return { exited, drained }
 }
 
 /** The summed RSS in MB of the processes whose real uid is `uid`. */
@@ -307,6 +316,7 @@ let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
 export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
   defaultSandbox ??= createCheckoutSandbox({
     binary: CHECKOUT_SANDBOX_BINARY,
+    onFatal: exitOnSandboxFatal,
     pool: createJobUidPool(
       createVolumeLock(
         join(DATA_DIR, ".codesearch-lock"),
@@ -317,10 +327,7 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
       ),
     ),
   })
-  return defaultSandbox(job).catch((error: unknown) => {
-    if (error instanceof SandboxFatalError) void exitOnSandboxFatal(error)
-    throw error
-  })
+  return defaultSandbox(job)
 }
 
 /**
@@ -329,10 +336,9 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
  * process in it, and the recovery at the next lock gives each file of a job
  * uid back to root.
  */
-export async function exitOnSandboxFatal(
-  error: SandboxFatalError,
-): Promise<never> {
+async function exitOnSandboxFatal(error: SandboxFatalError): Promise<never> {
   log.error({
+    step: "codesearch.sandbox.fatal_exit",
     message: "checkout sandbox: codesearch exits",
     error: error.message,
   })

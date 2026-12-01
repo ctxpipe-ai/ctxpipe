@@ -13,6 +13,7 @@ import { join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { processesOf } from "../../test/processes.js"
 import {
   CHECKOUT_SANDBOX_BINARY,
   createCheckoutSandbox,
@@ -52,7 +53,17 @@ function sandbox(binary = CHECKOUT_SANDBOX_BINARY) {
       astgrep: { first: 170_100, size: 2, perOrg: 1 },
     },
   )
-  return { pool, run: createCheckoutSandbox({ pool, binary }) }
+  const fatal: Error[] = []
+  const run = createCheckoutSandbox({
+    pool,
+    binary,
+    // Production exits here; the test records the error and rejects.
+    onFatal: async (error) => {
+      fatal.push(error)
+      throw error
+    },
+  })
+  return { pool, run, fatal }
 }
 
 /** A scope folder (root:<scope gid> 0710) with a checkout and a job folder. */
@@ -92,23 +103,6 @@ async function owner(path: string) {
   return `${stats.uid}:${stats.gid}`
 }
 
-/** The live processes whose real uid is `uid`. */
-async function processesOf(uid: number) {
-  const pids: string[] = []
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue
-    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
-      () => "",
-    )
-    if (
-      /^Uid:\s+(\d+)/m.exec(status)?.[1] === String(uid) &&
-      !/^State:\s+[ZX]/m.test(status)
-    )
-      pids.push(entry)
-  }
-  return pids
-}
-
 describe("runInCheckoutSandbox", () => {
   it("runs a writer as a job uid with its scope group, gives the written paths back to root, and frees the uid", async () => {
     const paths = await scope("writer")
@@ -125,7 +119,6 @@ describe("runInCheckoutSandbox", () => {
     expect(result).toMatchObject({
       exitCode: 0,
       stdout: `170000\n170000 ${scopeGid}\n1\nmain170000\n`,
-      timedOut: false,
       overMemoryLimit: false,
     })
     expect(await readFile(join(paths.job, "out.txt"), "utf8")).toBe("out\n")
@@ -176,18 +169,6 @@ describe("runInCheckoutSandbox", () => {
       stdout: "unavailable: fake\n",
       stderr: "to-stderr\n",
     })
-  })
-
-  it("stops the job at its time limit and ends each process that it left", async () => {
-    const paths = await scope("timeout")
-    const { run } = sandbox()
-    const result = await run(
-      job(paths, ["sh", "-c", "setsid sleep 300 & sleep 300"], {
-        timeoutMs: 1_000,
-      }),
-    )
-    expect(result).toMatchObject({ exitCode: 143, timedOut: true })
-    expect(await processesOf(170_000)).toEqual([])
   })
 
   it("stops the job above its memory limit, summed over its processes", async () => {
@@ -243,20 +224,44 @@ describe("runInCheckoutSandbox", () => {
     },
   )
 
-  it("runs the reaper when the wrapper ends with no result", async () => {
+  it("runs the reaper when the wrapper ends with no result, also when a process of the job holds the output pipes", async () => {
     const paths = await scope("gone")
-    // A wrapper that is gone before it writes a result; `reap` is the real one.
+    // A wrapper that is gone before it writes a result, and leaves a process
+    // of the job uid that holds stdout and stderr; `reap` is the real one.
     const gone = join(base, "gone-wrapper")
     await writeFile(
       gone,
-      `#!/bin/sh\nif [ "$1" = reap ]; then exec ${CHECKOUT_SANDBOX_BINARY} "$@"; fi\nexit 3\n`,
+      `#!/bin/sh
+if [ "$1" = reap ]; then exec ${CHECKOUT_SANDBOX_BINARY} "$@"; fi
+setpriv --reuid 170000 --regid 170000 --clear-groups setsid sleep 300 &
+exit 3
+`,
     )
     await chmod(gone, 0o755)
     const { pool, run } = sandbox(gone)
     await expect(run(job(paths, ["true"]))).rejects.toThrow(
       "ended with no result",
     )
+    expect(await processesOf(170_000)).toEqual([])
     expect(await pool.take("scip", "org_a")).toBe(170_000)
     await pool.give(170_000)
+  })
+
+  it("keeps the uid, starts no other job, and calls onFatal when the reaper cannot start", async () => {
+    const paths = await scope("noreaper")
+    // A wrapper that is gone with no result, and a reaper that cannot start.
+    const broken = join(base, "broken-wrapper")
+    await writeFile(
+      broken,
+      `#!/bin/sh
+if [ "$1" = reap ]; then exit 126; fi
+exit 3
+`,
+    )
+    await chmod(broken, 0o755)
+    const { run, fatal } = sandbox(broken)
+    await expect(run(job(paths, ["true"]))).rejects.toThrow("reaper")
+    await expect(run(job(paths, ["true"]))).rejects.toThrow("reaper")
+    expect(fatal).toHaveLength(2)
   })
 })

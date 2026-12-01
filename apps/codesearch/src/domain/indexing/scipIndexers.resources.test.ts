@@ -61,7 +61,6 @@ it("records the peak memory of each indexer job on a span", async () => {
       exitCode: 0,
       stdout: "",
       stderr: "",
-      timedOut: false,
       overMemoryLimit: false,
       peakRssMb: 3072,
     }
@@ -143,7 +142,6 @@ it("fails with the memory-fit error when the sandbox stops the job above its mem
     exitCode: 137,
     stdout: "",
     stderr: "",
-    timedOut: false,
     overMemoryLimit: true,
     peakRssMb: 900,
   })
