@@ -22,17 +22,22 @@ Then install:
 pnpm add @ctxpipe/aws-cdk aws-cdk-lib constructs
 ```
 
-### 2) Create or reuse a Route 53 hosted zone
+### 2) Choose the DNS of your domain
 
-You need a hosted zone for your custom domain because the construct configures
-DNS and TLS from it.
+ctxpipe needs one domain name (example: `app.example.com`). Use one of these
+paths:
 
-- Reuse an existing public hosted zone if you already manage your domain in
-  Route 53.
-- Or create a new hosted zone and delegate your domain or subdomain to it.
-- Keep both values ready:
-  - `customDomain.domainName` (example: `app.example.com`)
-  - `customDomain.hostedZoneId` (example: `Z0123456789ABCDEF`)
+- **A Route 53 hosted zone of the account.** Import the public zone that holds
+  the domain with `HostedZone.fromHostedZoneAttributes` (its id and its name)
+  or `HostedZone.fromLookup`, and give it as `customDomain.hostedZone`. The
+  stack writes the certificate validation record, the alias records, and the
+  SES DKIM records in the zone.
+- **External DNS** (for example Cloudflare, or a zone of another account).
+  Request an ACM certificate for the domain in the stack Region, write its
+  validation record, and give the issued certificate as
+  `customDomain.certificate`. After the deploy, write the records of the stack
+  output `DnsRecords`. See
+  [Use an existing VPC, certificate, and DNS](#use-an-existing-vpc-certificate-and-dns).
 
 ### 3) Import `CtxPipe` and configure it
 
@@ -41,14 +46,24 @@ Add the construct to your stack. Follow the same pattern as
 
 `modelProvider` is a union of two variants: **openai-like** (default) and **bedrock**. Both variants set the tiers through the same `models` prop (`fast` is required).
 
+We recommend Bedrock for an AWS install. Chat, the embeddings, and the image
+model then use the task role of the services, and the stack keeps no model
+key. Only the decision model of the knowledge plane (Jev) uses OpenRouter. See
+[Recommended setups](/docs/self-hosting/models#recommended-setups).
+
 #### OpenAI-compatible provider
 
 ```ts
 import * as cdk from "aws-cdk-lib";
+import * as route53 from "aws-cdk-lib/aws-route53";
 import { CtxPipe } from "@ctxpipe/aws-cdk";
 
 const app = new cdk.App();
 const stack = new cdk.Stack(app, "CtxPipeStack");
+const hostedZone = route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+  hostedZoneId: "Z0123456789ABCDEF",
+  zoneName: "example.com",
+});
 const modelApiKey = app.node.tryGetContext("modelApiKey");
 
 if (!modelApiKey) {
@@ -57,25 +72,24 @@ if (!modelApiKey) {
 
 new CtxPipe(stack, "CtxPipe", {
   size: "medium",
-  customDomain: {
-    domainName: "app.example.com",
-    hostedZoneId: "Z0123456789ABCDEF",
-  },
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
-    baseUrl: "https://api.openai.com/v1",
+    baseUrl: "https://openrouter.ai/api/v1",
     apiKey: cdk.SecretValue.unsafePlainText(String(modelApiKey)),
     models: {
-      fast: "gpt-4.1-mini",
-      embedding: "text-embedding-3-large",
-      // Optional: medium, high
-      // medium: "gpt-4.1",
-      // high: "gpt-4.1",
+      fast: "openai/gpt-6-luna?reasoning.effort=high",
+      // Optional: medium, high, embedding, vision
     },
   },
 });
 ```
 
-Set `models.embedding` for an OpenAI-compatible provider. Without it, the
+With the OpenRouter base URL, the decision model of the knowledge plane is
+Jev with the same key. With another base URL, also set `decisionModel` (see
+[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane)).
+To limit the OpenRouter providers of each call, see `providerAllowlist` in
+[the `modelProvider` union](#modelprovider-union).
+Set `models.embedding` for a provider that is not OpenRouter. Without it, the
 backend uses `openai/text-embedding-3-large`, an OpenRouter model id that other
 providers do not know.
 
@@ -85,10 +99,10 @@ For Bedrock, set `kind: "bedrock"` and the tier model IDs only. The construct gr
 
 Enable each model ID in the [Amazon Bedrock console](https://console.aws.amazon.com/bedrock/) for your stack region before you use chat or embeddings.
 
-Workspace chat and ingestion on Bedrock need an OpenAI model for each tier, for example `openai.gpt-oss-120b-1:0`. See [Workspace chat on Bedrock](/docs/self-hosting/models).
+Each chat tier on Bedrock must be an OpenAI model. Each model is optional. The defaults are models that a new AWS account can call: the chat tiers `openai.gpt-oss-120b-1:0`, the embedding model `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`, and the image model `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`. See [Workspace chat on Bedrock](/docs/self-hosting/models).
 
 <Callout type="info" title="Bedrock embeddings of the model proxy (Cohere only)">
-  `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store uses Cohere Embed v4 on Bedrock in a US or EU stack region, through the inference profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). In another region, it uses Titan Text Embeddings V2 in the region, so the text stays in the region. The model proxy supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
+  `models.embedding` sets the embedding model of the model proxy (`/v1/embeddings`). The knowledge store uses Cohere Embed v4 on Bedrock in a US or EU stack region, through the inference profile of the geography (`us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`). In another region, it uses Titan Text Embeddings V2 in the region, so the text stays in the region. The model proxy supports only **Cohere** embed models. The backend uses the Cohere invoke format. When you omit `models.embedding`, the default is Cohere Embed v4 through the inference profile of the geography in a US or EU region, else `cohere.embed-v4:0`. You can also use inference-profile IDs such as `global.cohere.embed-v4:0`. Non-Cohere Bedrock embed models (for example Titan) are not supported yet.
 </Callout>
 
 <Callout type="warn" title="Organizations SCPs can still block Bedrock">
@@ -97,34 +111,34 @@ Workspace chat and ingestion on Bedrock need an OpenAI model for each tier, for 
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  customDomain: {
-    domainName: "app.example.com",
-    hostedZoneId: "Z0123456789ABCDEF",
-  },
+  customDomain: { domainName: "app.example.com", hostedZone },
   modelProvider: {
     kind: "bedrock",
     region: "us-east-1", // optional; defaults to stack region
+    // optional; omit `models` to use the defaults
     models: {
       fast: "openai.gpt-oss-120b-1:0?reasoning.effort=low",
       medium: "openai.gpt-oss-120b-1:0?reasoning.effort=medium",
       high: "openai.gpt-oss-120b-1:0?reasoning.effort=high",
-      embedding: "cohere.embed-v4:0", // optional; Cohere models only (e.g. global.cohere.embed-v4:0)
     },
   },
+  // decisionModel: required with Bedrock, see the next section
 });
 ```
 
 #### Decision model of the knowledge plane
 
-The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock has no decision model, so a Bedrock install must set `decisionModel`. Its embeddings (Cohere Embed v4 with up to 96 texts in each call in a US or EU region, else Titan Text Embeddings V2) and its image reading stay on Bedrock: enable both models in the Amazon Bedrock console for the stack region. The image model is GPT-6.1 Terra through the geographic inference profile of the region (for example `us.openai.gpt-6.1-terra`), which can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
+The knowledge plane needs a decision model: a model that answers yes/no questions with a probability. With no `decisionModel`, the decision model is Jev on OpenRouter, with the key of an `openai-like` `modelProvider` on the OpenRouter base URL. Set `decisionModel` to use another decision provider. Bedrock and another base URL have no decision model, so such an install must set `decisionModel`. Else `cdk synth` fails, and the message names the props to change.
+
+The embeddings and the image reading of a Bedrock install stay on Bedrock. The embedding model is Cohere Embed v4 in a US or EU region, with up to 96 texts in each call. In another region, it is Titan Text Embeddings V2. Enable both models in the Amazon Bedrock console of the stack region. The default image model is Amazon Nova 2 Lite through the inference profile of the geography in a US or EU region (`us.amazon.nova-2-lite-v1:0`), and GPT-6.1 Terra through the geographic inference profile in another region. A geographic profile can process an image in another region of the same geography. Set `modelProvider.models.vision` (`MODEL_VISION_NAME`) to choose another model.
 
 ```ts
 new CtxPipe(stack, "CtxPipe", {
-  // ...orgSlug, customDomain, modelProvider (kind: "bedrock")
+  // ...customDomain, modelProvider (kind: "bedrock")
   decisionModel: {
-    provider: "gemini", // "openrouter" | "openai" | "gemini"
+    provider: "openrouter", // "openrouter" | "openai" | "gemini"
     apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
-    model: "gemini-decision-1", // optional; the default model of the provider
+    model: "typesafe/jev-1.14", // optional; the default model of the provider
     // baseUrl: optional, for example of an OpenAI-compatible server
   },
 });
@@ -143,20 +157,25 @@ cdk deploy -c modelApiKey="$OPENAI_API_KEY"
 
 For **Bedrock**, use the example app in
 [`examples/aws-cdk-self-host`](https://github.com/ctxpipe-ai/ctxpipe/tree/main/examples/aws-cdk-self-host).
-It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `size`,
+It always uses Bedrock. It reads `domainName`, `hostedZoneId`, `hostedZoneName`, `size`,
 `stackName`, `modelFast`, `modelMedium`, `modelHigh`,
 `modelEmbedding`, and `modelVision` from the context. Bedrock has no decision
-model for the knowledge plane, so give one with `decisionProvider`
-(`openrouter`, `openai`, or `gemini`) and `decisionApiKeySecretArn` (the ARN
-of the Secrets Manager secret that holds its API key). `auroraEngineVersion`
+model for the knowledge plane, and `cdk synth` fails without one. Thus the
+example also reads the required `decisionProvider` (`openrouter`, `openai`,
+or `gemini`; default `openrouter`) and
+`decisionApiKeySecretArn` (the ARN of the Secrets Manager secret that holds
+its API key). The ARN in `cdk.json` is a placeholder: give the ARN of your
+secret with `-c decisionApiKeySecretArn`. `auroraEngineVersion`
 is only for an older version whose pinned Aurora minor AWS no longer offers
 for a new cluster. The README of the example lists each value:
 
 ```bash
 cdk deploy \
-  -c modelFast="anthropic.claude-sonnet-4-20250514-v1:0" \
+  -c decisionProvider=openrouter \
+  -c decisionApiKeySecretArn=arn:aws:secretsmanager:us-east-1:123456789012:secret:ctxpipe/decision-model-api-key \
   -c domainName=app.example.com \
-  -c hostedZoneId=Z0123456789ABCDEF
+  -c hostedZoneId=Z0123456789ABCDEF \
+  -c hostedZoneName=example.com
 ```
 
 ### 5) Wait for deployment and open your custom domain
@@ -171,7 +190,10 @@ stack uses it. You can remove it from your `CtxPipe` props.
 
 ### 7) Upgrade an existing stack
 
-A new `@ctxpipe/aws-cdk` version on npm is the release unit. It pins the backend, worker, UI, codesearch, and migrate images to one git SHA. It also includes the Fargate size profiles of that release. After npm publishes the version:
+To upgrade from 3.2.0 to 4.0.0, follow
+[Upgrading from 3.2.0](/docs/self-hosting/upgrade-from-3-2).
+
+A new `@ctxpipe/aws-cdk` version on npm is the release unit. It pins the backend, worker, UI, codesearch, and migrate images to one git SHA. It also includes the Fargate size profiles of that release. After npm publishes the version, run these commands. For a new major version, see the [AWS CDK flow](/docs/self-hosting/upgrades#aws-cdk-flow).
 
 ```bash
 pnpm update @ctxpipe/aws-cdk
@@ -192,9 +214,11 @@ replaces nothing that holds data. It waits until the host reports ready.
 Then it rolls the backend and the worker.
 
 The first upgrade to a version with the [knowledge store](#knowledge-store)
-also adds it with no new required props, and replaces nothing that holds
-data. The deploy waits until ClickHouse answers. Then the migrate task makes
-the ClickHouse tables and users, and the deploy rolls the services.
+also adds it, and replaces nothing that holds data. A `bedrock` install must
+now set `decisionModel` (see
+[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane)).
+The deploy waits until ClickHouse answers. Then the migrate task makes the
+ClickHouse tables and users, and the deploy rolls the services.
 
 Version 4.0.0 removes the Neptune cluster of earlier versions. CloudFormation
 keeps a final snapshot of it, but ctxpipe does not use that data. ClickHouse
@@ -203,9 +227,116 @@ an index run of the knowledge store for each Workspace. Until the first run of a
 Workspace is complete, knowledge search for that Workspace returns a "not
 ready" error, and the graph in the app shows that it is building.
 
+Version 4.0.0 replaces `customDomain.hostedZoneId` with
+`customDomain.hostedZone`. Change one line of your app:
+
+```ts
+// 3.x
+customDomain: { domainName: "app.example.com", hostedZoneId: "Z0123456789ABCDEF" },
+// 4.0.0
+customDomain: {
+  domainName: "app.example.com",
+  hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+    hostedZoneId: "Z0123456789ABCDEF",
+    zoneName: "example.com",
+  }),
+},
+```
+
+The upgrade keeps the certificate, the alias records, the SES identity, and
+its DKIM records. It deletes the lookup of the zone name, the SES SMTP IAM user
+and its access key, and the SMTP secret: the backend sends mail through the
+SES API with its task role. The `smtpSecret` property and the
+`SmtpSecretArn` output are gone.
+
 To automate upgrades, let Renovate or Dependabot open a pull request for each
 new `@ctxpipe/aws-cdk` version, and run `cdk synth` and `cdk deploy` from your
 pipeline.
+
+## Use an existing VPC, certificate, and DNS
+
+The construct can use an AWS setup that you have. Each of these props takes
+a resource that you have. The stack makes the resource only when you omit the
+prop.
+
+```ts
+import * as acm from "aws-cdk-lib/aws-certificatemanager";
+import * as ec2 from "aws-cdk-lib/aws-ec2";
+
+new CtxPipe(stack, "CtxPipe", {
+  customDomain: {
+    domainName: "ctxpipe.example.com",
+    // No hostedZone: the DNS of the domain is not in Route 53 of the account.
+    certificate: acm.Certificate.fromCertificateArn(stack, "Cert", certificateArn),
+  },
+  network: {
+    vpc: ec2.Vpc.fromLookup(stack, "Vpc", { vpcId: "vpc-0123456789abcdef0" }),
+    // Subnets that only ctxpipe uses. publicSubnets defaults to the public subnets.
+    privateSubnets: { subnetGroupName: "ctxpipe" },
+  },
+  loadBalancer: { allowedCidrs: ["203.0.113.0/24"] },
+  modelProvider: { kind: "bedrock" },
+  // ...decisionModel
+});
+```
+
+| Prop | Behavior |
+|---|---|
+| `network.vpc` | The VPC of the stack. Default: a new VPC with public and private subnets, one NAT gateway, and an S3 gateway endpoint. One ctxpipe stack fits in a VPC, because the stack makes the Cloud Map namespace `ctxpipe.local`. |
+| `network.publicSubnets` | The subnets of the load balancer. Default: the public subnets of the VPC. |
+| `network.privateSubnets` | The subnets of the services, the database, EFS, the knowledge store, and the sandbox host. They need a route to the internet, for example a NAT gateway. Each subnet needs its IPv4 CIDR (`Vpc.fromLookup` gives it). Agent Vault on the sandbox host may connect to each address of these subnets. Thus, give subnets that only ctxpipe uses. With `network.vpc`, this prop is required while the sandbox host is on. With `sandboxHost.enabled: false`, the default is the private subnets with egress of the VPC. |
+| `customDomain.hostedZone` | A public Route 53 zone that holds the domain. The construct reads its name, so import it with `fromHostedZoneAttributes` or `fromLookup`. |
+| `customDomain.certificate` | An issued ACM certificate in the stack Region that covers the domain. Default: a new certificate, validated in `hostedZone`. Synth fails when you give neither `hostedZone` nor `certificate`. |
+| `email.domain` | The SES domain identity. Default: the name of the zone, else the domain name. |
+| `email.fromAddress` | The sender, in `email.domain` or a subdomain of it. Default: `ctxpipe-noreply@<email.domain>`. |
+| `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. Default: all addresses. |
+| `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services. Do not set it together with `allowedCidrs`. |
+
+Without a hosted zone, the stack output `DnsRecords` is a JSON list of the
+records that your DNS admin writes after the deploy:
+
+- the domain as a CNAME to the DNS name of the load balancer;
+- the three DKIM CNAMEs of the SES identity (also when the email domain is
+  not in the zone).
+
+Each record is `{ "name": …, "type": "CNAME", "value": … }`. SES verifies the
+domain when it finds the DKIM records.
+
+The construct gives the VPC, the load balancer, and the ECS cluster as the
+read-only properties `vpc`, `loadBalancer`, and `cluster`. Use them to add a
+WAF web ACL, alarms, or listener rules.
+
+## Email and the SES sandbox
+
+The backend sends its mail through the Amazon SES API with its task role,
+from `email.fromAddress` (default `ctxpipe-noreply@<email domain>`). The email
+domain is `email.domain`, else the name of the hosted zone, else the domain
+name. SES verifies the email domain when it finds its DKIM records. With a
+hosted zone, the stack writes them. With external DNS, your DNS admin writes
+them from the output `DnsRecords`.
+
+With a mail transport, a user who signs up or signs in with an email and a
+password must verify the address. Thus each such user must get mail from SES.
+
+SES in a new AWS account is in the **sandbox**: it sends only to verified
+identities. In the sandbox, SES sends to:
+
+- each address of the email domain, after SES verified the domain;
+- each address that is an SES email identity of its own, after its owner
+  clicked the link in the mail from AWS. To make one, run
+  `aws sesv2 create-email-identity --email-identity <address>` in the stack
+  region.
+
+Thus the first user can sign up with an address of the email domain, or with
+an address that you made an identity. Each other user gets no mail, and
+cannot sign up, until the account has SES **production access** in the stack
+region. Ask for it in the Amazon SES console of the stack region: **Account
+dashboard**, then **Request production access**. AWS answers in about 24
+hours. To see the state, run:
+
+```bash
+aws sesv2 get-account --region <stack region> --query ProductionAccessEnabled
+```
 
 ## Why each prop exists
 
@@ -213,7 +344,7 @@ pipeline.
 
 | Prop | Why it is required |
 |---|---|
-| `customDomain` | ctxpipe needs one stable public HTTPS origin for browser traffic, auth, API routes, connector callbacks, and MCP. The construct uses this to configure DNS + TLS + ALB listeners. |
+| `customDomain` | ctxpipe needs one stable public HTTPS origin for browser traffic, auth, API routes, connector callbacks, and MCP. The construct uses this to configure TLS and the ALB listeners, and the DNS records when you give a hosted zone. |
 | `modelProvider` | Backend and worker need model IDs and either an OpenAI-compatible endpoint + API key, or Bedrock via ECS task role. See union below. |
 
 ### Optional props
@@ -224,16 +355,21 @@ pipeline.
 | `otel` | Optional OTLP export. Omit it and the tasks export nothing. The construct does not deploy a collector or ClickStack. |
 | `sandboxHost` | The [chat sandbox host](#chat-sandbox-host): `instanceType`, `dockerVolumeSizeGiB` (a whole number, at least 20), `agentVaultNetworkAllowlist` for a [private git server](#private-git-servers), and `enabled`. The host is on by default. `enabled: false` creates no host, and turns chat off. |
 | `connectorSecrets` | Deployment-wide connector credentials. See [Optional connector secrets](#optional-connector-secrets). |
-| `decisionModel` | The decision model of the knowledge plane: `provider`, `apiKey`, and optional `model` and `baseUrl`. A Bedrock install must set it. See [Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane). |
+| `decisionModel` | The decision model of the knowledge plane: `provider`, `apiKey`, and optional `model` and `baseUrl`. Required with Bedrock, and with an `openai-like` `baseUrl` that is not on `openrouter.ai`: else `cdk synth` fails. See [Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane). |
+| `network` | A VPC that you have, and its subnets. Default: a new VPC. See [Use an existing VPC, certificate, and DNS](#use-an-existing-vpc-certificate-and-dns). |
+| `email` | The SES domain and the sender address. |
+| `loadBalancer` | The CIDRs or the security group that can reach the load balancer. Default: all addresses. |
 
 ### `modelProvider` union
 
 | Variant | `kind` | Required nested fields | Runtime auth |
 |---|---|---|---|
 | OpenAI-compatible | omitted or `openai-like` | `baseUrl`, `apiKey`, `models.fast` | `MODEL_PROVIDER_API_KEY` in Secrets Manager |
-| Amazon Bedrock | `bedrock` | `models.fast` | ECS task role → native Bedrock Runtime (SigV4); no model API key secret |
+| Amazon Bedrock | `bedrock` | none | ECS task role → native Bedrock Runtime (SigV4); no model API key secret |
 
-Optional on both variants: `models.medium`, `models.high`, and `models.embedding`.
+Optional on both variants: `models.medium`, `models.high`, `models.embedding`, and `models.vision`. Optional on `openai-like` with a `baseUrl` on `openrouter.ai`: `providerAllowlist`, the OpenRouter provider slugs that each model call may go to (`MODEL_PROVIDER_ALLOWLIST`). With Jev as the decision model, the list must hold `typesafe`. `cdk synth` fails for an empty list, for an entry that is not a provider slug, and for a `baseUrl` that is not on `openrouter.ai`.
+
+On Bedrock, each model is optional. The defaults are models that a new AWS account can call. The chat tiers default to `openai.gpt-oss-120b-1:0`. In a US or EU region, the embedding model defaults to `us.cohere.embed-v4:0` or `eu.cohere.embed-v4:0`, and the image model of the knowledge plane defaults to `us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`. In another region, the embedding model defaults to `cohere.embed-v4:0`, and the image model defaults to GPT-6.1 Terra. Enable the models in the Amazon Bedrock console before you deploy.
 
 Omitted tier IDs cascade: **medium** → **fast**, **high** → **medium**. The construct maps them to `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME`, and `MODEL_EMBEDDING_NAME`. See [Model configuration](/docs/self-hosting/models) for what each tier is used for.
 
@@ -244,6 +380,8 @@ For **bedrock**, `modelProviderSecret` / `modelProviderSecretArn` stack outputs 
 | Removed | Replacement |
 |---|---|
 | `modelProvider.defaultModel` | `modelProvider.models.fast` (required) |
+| `customDomain.hostedZoneId` (4.0.0) | `customDomain.hostedZone`: `HostedZone.fromHostedZoneAttributes(stack, "Zone", { hostedZoneId, zoneName })` |
+| `smtpSecret`, output `SmtpSecretArn` (4.0.0) | None: the backend sends mail through the SES API with its task role |
 
 Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
 
@@ -252,7 +390,7 @@ Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
 | Field | Why it is required |
 |---|---|
 | `customDomain.domainName` | Becomes the public app origin (`AUTH_BASE_URL` / `CTXPIPE_PUBLIC_APP_URL`) served over HTTPS. This is the URL users visit for sign-in and onboarding. |
-| `customDomain.hostedZoneId` | Used to create/validate Route 53 records for ACM certificate validation, ALB alias records, and SES domain identity/DKIM records. |
+| `customDomain.hostedZone` or `customDomain.certificate` | With `hostedZone`, the stack writes the Route 53 records for ACM certificate validation, the ALB alias records, and the SES DKIM records. With only `certificate`, the output `DnsRecords` gives the records. |
 | `modelProvider.baseUrl` | Endpoint for OpenAI-compatible model APIs used by backend and worker. |
 | `modelProvider.apiKey` | Secret used to authenticate model API requests at runtime. |
 | `modelProvider.models.fast` | Model ID for the fast tier (`MODEL_FAST_NAME`). |
@@ -262,8 +400,7 @@ Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
 | Field | Why it is required |
 |---|---|
 | `customDomain.domainName` | Same as openai-like — public HTTPS origin. |
-| `customDomain.hostedZoneId` | Same as openai-like — DNS/TLS/SES records. |
-| `modelProvider.models.fast` | Bedrock model ID for the fast tier (`MODEL_FAST_NAME`). Enable it in the Bedrock console for the stack region. |
+| `customDomain.hostedZone` or `customDomain.certificate` | Same as openai-like — DNS/TLS/SES records. |
 
 ### Optional connector secrets
 
@@ -302,14 +439,14 @@ settings.
 
 | Layer | What is provisioned | Purpose |
 |---|---|---|
-| Network | VPC with public/private subnets, NAT egress, and an S3 gateway endpoint | Isolates internal services while allowing controlled outbound access. S3 traffic does not go through the NAT gateway. |
-| Edge + ingress | Public ALB + ACM certificate + Route 53 records | Exposes one HTTPS origin and routes public traffic to backend. |
+| Network | VPC with public/private subnets, NAT egress, and an S3 gateway endpoint, or the VPC of `network` | Isolates internal services while allowing controlled outbound access. S3 traffic does not go through the NAT gateway. |
+| Edge + ingress | Public ALB + ACM certificate + Route 53 records (with a hosted zone) | Exposes one HTTPS origin and routes public traffic to backend. |
 | Compute | ECS cluster + Fargate services (`backend`, `worker`, `ui`, `codesearch`) | Runs application APIs, background jobs, UI, and code indexing/search workloads. |
 | Chat sandboxes | One EC2 Docker host in an Auto Scaling group, Docker volume, TLS secrets, CloudWatch alarms | Runs each Workspace conversation's agent in its own container. |
 | Stateful data | Aurora PostgreSQL 16, EFS for `/data` | Persists relational state and codesearch cache/indexes. |
 | Knowledge store | One EC2 ClickHouse host in an Auto Scaling group, an EBS data volume, an S3 bucket for old parts | Holds the content of the [knowledge store](/docs/self-hosting/configuration#knowledge-store): knowledge search, related items, and the graph. |
 | Secrets + identity | Secrets Manager secrets, generated `AUTH_SECRET`, optional connector secrets | Stores runtime credentials and injects them into tasks securely. |
-| Email delivery | SES domain identity, DKIM, SMTP credentials | Enables transactional email from backend (`ctxpipe-noreply@<hosted-zone-apex>`). |
+| Email delivery | SES domain identity and DKIM; the backend task role sends through the SES API | Enables transactional email from the backend (`ctxpipe-noreply@<email domain>`). No IAM user. |
 | Deploy safety | Migration custom resource (one-off ECS task) + ECS deployment rollback controls | Runs migrations during deploy and prevents partial/broken rollouts. |
 
 Only the backend is public. UI and codesearch stay internal and are reached
@@ -319,10 +456,12 @@ through backend routing.
 
 `CtxPipe` deploys ClickHouse 26.10 for the
 [knowledge store](/docs/self-hosting/configuration#knowledge-store). The stack
-has no other graph or knowledge database. The knowledge store needs an
-OpenRouter key: see [Model configuration](/docs/self-hosting/models#the-knowledge-store).
-With `modelProvider.kind: "bedrock"`, no Workspace becomes ready, and the
-knowledge tools give `workspace_not_ready`.
+has no other graph or knowledge database. The knowledge store needs a
+decision model: see
+[Decision model of the knowledge plane](#decision-model-of-the-knowledge-plane).
+See [Knowledge plane](/docs/self-hosting/knowledge-plane) for the first
+projection, and
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ### What it sets up
 
@@ -369,9 +508,7 @@ smaller `size`: EBS cannot make a volume smaller, and the deploy fails.
 ClickHouse holds only content that ctxpipe makes from the Workspace
 repositories. A replacement host attaches the same volume, so it keeps the
 data. If the volume is lost, follow
-[Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store).
-On AWS, the next `cdk deploy` that changes the migrate task runs the
-migrations.
+[Rebuild on AWS](/docs/self-hosting/knowledge-store-backups#rebuild-on-aws).
 
 A single host is a single point of failure: while it is replaced, the
 knowledge store does not answer.
@@ -491,7 +628,7 @@ for (const alarm of ctxPipe.sandboxHostAlarms) {
 ## What this gives you by default
 
 - Internal service routing (`UI_PROXY_URL`, `CODESEARCH_URL`) so only backend is public
-- Generated `AUTH_SECRET` and managed `DATABASE_URL` (runtime `ctxpipe_app`) / SMTP secrets
+- Generated `AUTH_SECRET` and managed `DATABASE_URL` (runtime `ctxpipe_app`) secrets
 - A `CLICKHOUSE_URL` for each of backend, worker, and migrate, each with its own ClickHouse user
 - Public app URL output and secret ARN outputs for operations
 

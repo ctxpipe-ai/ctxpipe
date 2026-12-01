@@ -25,9 +25,13 @@ export class OutputsConstruct extends Construct {
         value: props.modelProviderSecretArn,
       })
     }
-    new cdk.CfnOutput(this, "SmtpSecretArn", {
-      value: props.smtpSecretArn,
-    })
+    if (props.dnsRecords.length) {
+      new cdk.CfnOutput(this, "DnsRecords", {
+        description:
+          "The DNS records that the DNS admin of the domain writes: a JSON list of { name, type, value }",
+        value: cdk.Stack.of(this).toJsonString(props.dnsRecords),
+      })
+    }
 
     if (props.connectorSecretArn) {
       new cdk.CfnOutput(this, "ConnectorSecretArn", {

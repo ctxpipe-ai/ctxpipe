@@ -4,6 +4,7 @@ import type * as rds from "aws-cdk-lib/aws-rds"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 
 type CfnResource = {
   Type: string
@@ -21,14 +22,12 @@ function rdsResources(
     env: { account: "123456789012", region: "us-east-1" },
   })
   const ctxpipe = new CtxPipe(stack, "CtxPipe", {
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
   })
   customize?.(ctxpipe)
   const resources = Template.fromStack(stack).toJSON().Resources as Record<

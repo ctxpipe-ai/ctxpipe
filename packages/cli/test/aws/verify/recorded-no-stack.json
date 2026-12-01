@@ -1,0 +1,16 @@
+[
+  {
+    "call": "sts:GetCallerIdentity",
+    "request": "Action=GetCallerIdentity&Version=2011-06-15",
+    "status": 200,
+    "contentType": "text/xml",
+    "body": "<GetCallerIdentityResponse xmlns=\"https://sts.amazonaws.com/doc/2011-06-15/\">\n  <GetCallerIdentityResult>\n    <Arn>arn:aws:sts::111122223333:assumed-role/Admin/person</Arn>\n    <UserId>AROAEXAMPLE:person</UserId>\n    <Account>111122223333</Account>\n  </GetCallerIdentityResult>\n  <ResponseMetadata>\n    <RequestId>040c7a8e-a468-4f5f-a66f-b52984c7536e</RequestId>\n  </ResponseMetadata>\n</GetCallerIdentityResponse>\n"
+  },
+  {
+    "call": "cloudformation:DescribeStacks",
+    "request": "Action=DescribeStacks&Version=2010-05-15&StackName=Ctxpipe",
+    "status": 400,
+    "contentType": "text/xml",
+    "body": "<ErrorResponse xmlns=\"http://cloudformation.amazonaws.com/doc/2010-05-15/\">\n  <Error>\n    <Type>Sender</Type>\n    <Code>ValidationError</Code>\n    <Message>Stack with id Ctxpipe does not exist</Message>\n  </Error>\n  <RequestId>f23507e9-62ad-4f47-a21f-a69c3d1dc4b9</RequestId>\n</ErrorResponse>\n"
+  }
+]

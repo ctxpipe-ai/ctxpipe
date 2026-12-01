@@ -15,7 +15,10 @@ function dirs(prefix: string): { repo: string; home: string } {
 
 function writeCaptureHook(path: string): void {
   mkdirSync(join(path, ".."), { recursive: true })
-  writeFileSync(path, '{"command":"npx -y ctxpipe memory capture finalize"}')
+  writeFileSync(
+    path,
+    '{"hooks":{"stop":[{"command":"npx -y ctxpipe memory capture finalize"}]}}',
+  )
 }
 
 describe("memory/harness", () => {

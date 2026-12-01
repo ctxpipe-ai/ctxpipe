@@ -4,8 +4,8 @@ description: Checklist for running ctxpipe behind a real public origin.
 ---
 
 Use this checklist before you make a self-hosted deployment available to a team.
-The reference Compose stack is a first draft. A production deployment must
-define the network boundary, persistence, secrets, and rollback process.
+A production deployment must define the network boundary, persistence,
+secrets, and rollback process.
 
 ## Public origin
 
@@ -73,13 +73,13 @@ Register callback and webhook URLs against your public origin.
 ## Persistence
 
 Do not treat the reference Compose volumes as disposable in production. On
-Compose, mount a named volume for Postgres before the first start.
+Compose, Postgres keeps its data on the `postgres_data` volume.
 See [Docker: Persistent state](/docs/self-hosting/deployment/docker#persistent-state).
 
 | State | Production expectation |
 |---|---|
 | Postgres | Managed backups, restore test, monitoring, and storage alerts |
-| ClickHouse (`clickhouse_data` on Compose) | Backup for fast recovery, or a full rebuild from the Workspace repositories (see [Recover the knowledge store](/docs/self-hosting/configuration#recover-the-knowledge-store)). Disk alerts. |
+| ClickHouse (`clickhouse_data` on Compose) | Backup for fast recovery, or a full rebuild from the Workspace repositories (see [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups)). Disk alerts. |
 | `repo_cache` | Persistent volume if recloning large repositories is expensive |
 | `zoekt_index_deploy` | Persistent volume if rebuilding indexes is expensive |
 | Secrets | Stored in a secret manager or platform secret store, not committed files |
@@ -136,9 +136,12 @@ Protect and rotate:
 - Slack client secret, signing secret, and stored bot-token encryption material
 - Linear OAuth client and webhook secrets, or the shared encryption key used to decrypt connection-stored Linear app secrets
 - Notion OAuth client and webhook secrets
-- Model provider API keys
+- Model provider API keys, and the API key of the decision model
 - SMTP credentials
 - OTLP exporter credentials
+- The ClickHouse passwords (`CLICKHOUSE_PASSWORD`, `CLICKHOUSE_READER_PASSWORD`,
+  `CLICKHOUSE_WRITER_PASSWORD`, or the generated ones)
+- The Agent Vault master and owner passwords
 
 <Callout type="warn" title="Changing encryption secrets">
   `AUTH_SECRET` and `CONNECTION_SECRETS_ENCRYPTION_KEY` can affect sessions and
@@ -178,7 +181,8 @@ Before inviting users:
   Without one, Plain sources use the daily sync and **Sync now**.
 - Confirm the worker can run connector jobs.
 - Confirm `codesearch` can clone the expected repositories.
-- Confirm model provider credentials work for both chat and embedding calls.
+- Confirm model provider credentials work for chat, embedding, image, and
+  decision calls. The worker logs no `knowledge_plane.model_settings` error.
 
 ## Preflight checklist
 
@@ -192,6 +196,13 @@ Before inviting users:
   sandbox checks.
 - Backend, worker, and codesearch logs are collected.
 - Postgres backups are configured.
+- A ClickHouse backup is configured, or you accept a full rebuild of the
+  knowledge store (see
+  [Back up the knowledge store](/docs/self-hosting/knowledge-store-backups)).
+- `search_knowledge` returns results for a Workspace, not
+  `workspace_not_ready`.
+- On AWS CDK, SES can send to each user (see
+  [Email and the SES sandbox](/docs/self-hosting/deployment/aws#email-and-the-ses-sandbox)).
 - Upgrade and rollback steps are written down for the current deployment shape.
 
 ## Related pages

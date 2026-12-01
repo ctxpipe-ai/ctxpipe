@@ -14,6 +14,7 @@ These lessons moved to the instructions that agents always read. Do not add them
 | `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
 | Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
 | Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and root [AGENTS.md](../../AGENTS.md) Local agent memory |
+| Memory capture hooks observe only a person's prompt; `finalize` is a retired no-op that prints `{}` and never continues a turn | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences and the two 2026-12-01 amendments |
 | `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
 | Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
 | `rounded-md`, React Aria first, CSS-first responsive layout, selected chrome on the click, no shell remount | [apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) |
@@ -422,12 +423,6 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Date:** 2026-08-19
 - **Source:** slack-connector PR-267 live diagnosis (`SlackTest` environment PEM valid; stored connection PEM failed with `ERR_OSSL_NO_START_LINE`)
 
-### Claude Code Stop hooks cannot use additionalContext
-- **Rule:** Emit top-level `decision: "block"` + `reason` on Claude Code Stop (same as Codex). Do **not** emit `hookSpecificOutput.additionalContext` on Stop: older CLIs and stale long-lived sessions reject the whole object (non-blocking → turn ends). Fresh 2.1.163+ accepts `additionalContext`, but the portable contract must not require it. Claude capture is **UserPromptSubmit + Stop** only — do not install `PostToolUse` observe (tool dumps become fake lessons). Stop continuation is **one-shot**: already-surfaced ids must not `decision: block` again on later turns.
-- **Category:** convention
-- **Date:** 2026-08-31
-- **Source:** Claude Code 2.1.251 Stop hook validation failure after `npx ctxpipe init`; [anthropics/claude-code#50682](https://github.com/anthropics/claude-code/issues/50682)
-
 ### Distributed OAuth connectors require a clean external-workspace acceptance test
 - **Rule:** Never treat a provider workspace that already hosts the development app as proof that a new customer installation works. OAuth grants can be workspace-specific, additive, and contaminated by dashboard installs or earlier re-authorisations; Slack can also silently suppress Events API delivery when the installed token lacks an event scope. Before shipping a distributed connector, install it through the product OAuth flow into a fresh second workspace, inspect the returned and live token scopes, exercise the real webhook-to-durable-output path, and test re-authorisation after a required scope changes. Keep provider app configuration in a committed manifest and CI-check its scopes against the backend request.
 - **Category:** testing
@@ -624,7 +619,97 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Source:** CTO review of the case-duplicate pattern for the GitHub mirror cleanup (CTX-1691, CTX-1693)
 
 ### Model calls go through TanStack AI's provider-neutral activities
-- **Rule:** Model calls go through TanStack AI's provider-neutral activities (chat, embed, decide) with a provider adapter; do not write a client for one provider's endpoint. Then an operator can change the provider with a setting, and our logic around a call (a hedge, a time limit, spans, cost) stays in one place. When an adapter cannot send a field that we need (for example the OpenRouter ZDR block), patch the adapter with a pnpm patch. Do not write a client of our own around it. Examples: `decideNoul` (decide), and the plane's text embeddings and image reading (`apps/backend/src/retrieval/services/planeModels.ts`: embed and chat, CTX-1733). When an adapter has an option that does not fit a call (for example a streamed answer), a small subclass of the adapter sets it, with a why-comment. The one exception is the visual critic: it keeps its own Jev client, because `decide()` has no Box question ([ADR-063](decisions/ADR-063-visual-critic-decides-with-jev.md), amendment 2026-11-26).
+- **Rule:** Model calls go through TanStack AI's provider-neutral activities (chat, embed, decide) with a provider adapter; do not write a client for one provider's endpoint. Then an operator can change the provider with a setting, and our logic around a call (a hedge, a time limit, spans, cost) stays in one place. When an adapter cannot send a field that we need (for example the OpenRouter ZDR block), patch the adapter with a pnpm patch. Do not write a client of our own around it. Examples: `decideNoul` (decide), and the plane's text embeddings and image reading (`apps/backend/src/retrieval/services/planeModels.ts`: embed and chat, CTX-1733). When an adapter has an option that does not fit a call (for example a streamed answer), a small subclass of the adapter sets it, with a why-comment. The one exception is the visual critic: it keeps its own Jev client, because `decide()` has no Box question ([ADR-063](decisions/ADR-063-visual-critic-decides-with-jev.md), amendment 2026-11-26). Do not propose the Vercel AI SDK (`@ai-sdk/*`). OpenCode stays on v1 until `@tanstack/ai-opencode` supports v2.
 - **Category:** architecture
-- **Date:** 2026-11-26
-- **Source:** CTO review 2026-11-26 of the plane's hand-made Jev client (CTX-1721)
+- **Date:** 2026-11-26, amended 2026-11-27
+- **Source:** CTO review 2026-11-26 of the plane's hand-made Jev client (CTX-1721); CTO decision 2026-11-27 on one AI stack
+
+### Agents read outside systems themselves
+- **Rule:** When a task needs a value from an outside system (DNS records, zone ids, account settings, logs), do not ask a person for it. Read it through a read-only MCP server or a read-only credential. If no such access exists, add it: the person creates the token one time. Do not ask again for each value.
+- **Category:** tooling
+- **Date:** 2026-11-11
+- **Source:** CTO correction, after an agent asked for two Cloudflare zone ids
+
+### A plan for a new system starts with the architecture
+- **Rule:** When a ticket asks for a plan for a new system, write the architecture first: the components, the processes, and the open decisions, each with a recommendation. Record the decisions as ADRs. Write a delivery plan in phases only after that. Read the Linear documents of the ticket first: the concept is often there, not in the description. Prefer the simple design.
+- **Category:** workflow
+- **Date:** 2026-11-18
+- **Source:** CTO correction on CTX-996, when a delivery plan came before the architecture
+
+### Fix a tooling defect; do not record it in memory
+- **Rule:** When our own tooling (the factory CLI, the harness config, a script) does not work correctly, start a fix: an issue and a PR. Do not record the defect in memory, and do not ask a person to work around it. Memory is for rules that stay true.
+- **Category:** tooling
+- **Date:** 2026-11-12
+- **Source:** CTO correction, when an agent recorded a critic login defect as a memory
+
+### Make the target design work; no fallback to the old provider
+- **Rule:** When a part of the target design of a migration fails (for example SES on AWS with an unverified domain or a sandboxed account), make that part work: DNS records, verification, requests to AWS. Test inside the target design (for example a recipient on the verified domain while SES is in the sandbox). Do not build a fallback through the old provider. Ask the CTO before any workaround through the old platform.
+- **Category:** architecture
+- **Date:** 2026-11-15
+- **Source:** CTO correction during the AWS cutover; a fallback to the old email provider had to be reverted
+
+### Keep the old platform monitored until the cutover ends
+- **Rule:** During a move to a new platform, keep the health alerts of the old platform on until the final go decision of the cutover. Put "the workers of the old platform process jobs" in the readiness check. Before you compare load with a baseline period, make sure that the system was healthy in that period.
+- **Category:** operations
+- **Date:** 2026-11-15
+- **Source:** AWS migration: the telemetry of the old platform went off one day early, its worker stopped, and no background job ran for about 23 hours
+
+### Stop only your own processes on a shared agent host
+- **Rule:** Many agents run the same command lines on one agent host. Never stop a process by a pattern (`pkill -f`, `killall`). Stop your own background task by its task id, or `kill` a pid that you started or that `pgrep` finds under your own worktree path.
+- **Category:** tooling
+- **Date:** 2026-12-01
+- **Source:** a `pkill -f "factory check …"` of one agent stopped the checks of three other agents
+
+### A PR names the ticket that it completes, never the epic
+- **Rule:** When a PR merges, the Linear GitHub integration closes each issue that its title, branch name, or a closing keyword names. When an epic closes, all its sub-issues close too. Name only the sub-issue that the PR completes, never the epic. When a ticket takes more than one PR, write "(part of CTX-n)" in the earlier titles; only the last PR names the id alone. After a merge, look at the states of the sub-issues of the epic.
+- **Category:** workflow
+- **Date:** 2026-11-07, amended 2026-12-01
+- **Source:** a merged PR with an epic id in its title closed the epic and its 23 sub-issues; a "(CTX-n loop 1)" title closed its ticket at the first of several PRs
+
+### Do not use the word "golden" in names
+- **Rule:** Do not name a test, a story, an image, or a script "golden". Use plain names: "baseline" for a committed screenshot, "required stories" for a fixed set of stories.
+- **Category:** naming
+- **Date:** 2026-11-06
+- **Source:** CTO: the word is unclear
+
+### No scheduled upkeep jobs on the agent host
+- **Rule:** Do not keep a tool up to date with a cron or launchd job on the agent host. The tool checks its own state when it starts (cached, fail-open). For example, the factory CLI compares its commit with `main` and updates itself.
+- **Category:** tooling
+- **Date:** 2026-11-18
+- **Source:** CTO rejected a launchd job that built the factory CLI again every 10 minutes
+
+### Our own code is not a constraint
+- **Rule:** When a fix looks complex because "the factory accepts only X" or "the check needs the git diff or live data", first question that premise: it is usually a choice in our own code. Prefer local work through `factory check`, cache keys from file hashes, and committed data tables to live inputs. Before you brief a builder, list each constraint and mark the ones that we own.
+- **Category:** architecture
+- **Date:** 2026-11-16
+- **Source:** CTO review of a poll-and-run-again design for preview images, and of a cost check with a cache key from the git diff
+
+### Public repository and private factory
+- **Rule:** A fork of this public repository must be able to validate a change and run the critics alone. Code that decides an answer is public: checks, runners, critic prompts and rubrics, and the facts about a check. Code that only makes the answer faster, cheaper, or enforced is in the private factory repository: selection, the result store, verdict reuse, spend limits, the gate, telemetry, and evals with their data. The factory calls the public entry point through a thin hook, so no logic exists two times. Some gate code is public today (`scripts/checks/plan.mjs`, `gate.mjs`, `shard.mjs`); a move of it is a separate decision.
+- **Category:** architecture
+- **Date:** 2026-11-06, refined 2026-11-15
+- **Source:** CTO decision for the visual review epic
+
+### AWS test fakes replay answers from a real stack
+- **Rule:** An AWS API fake in a test (msw handlers for CloudFormation, ECS, SES, SSM, and others) gives answers that were recorded from a real deployed stack. Write a fixture by hand only for a failure state that a healthy stack cannot show, and mark it as such. When no stack exists, deploy one in the sandbox account for a short time to record the answers. Remove account ids, IP addresses and secrets from the recordings.
+- **Category:** testing
+- **Date:** 2026-12-01
+- **Source:** CTO decision on CTX-1818: "verify with actual stack and not some agent assumption"
+
+### Jobs run on the agent host through the factory CLI, not in CI
+- **Rule:** Build a job such as an eval, a sweep, or a labeling run into the `factory` CLI (`factory eval <name>`), and run it on the agent host. Do not add a workflow (a schedule or `workflow_dispatch`) that runs it in CI: CI almost always only reuses stored results. A check runs for each change, is selected, and is cached. An eval runs on purpose, with no selection and no cache, and never in CI. An eval that must run regularly becomes a check.
+- **Category:** tooling
+- **Date:** 2026-11-15
+- **Source:** CTO rejected a sweep mode in a CI workflow: "we never rely on CI to run the jobs"
+
+### Run again only the newest deploy
+- **Rule:** A deploy run deploys the images of its own commit (`IMAGE_TAG` is `github.sha`). When you run an older deploy run again, production goes back to that commit. To deploy again, run the newest deploy run of `main` again, or start the workflow on `main`. Never write the id of an older run into instructions.
+- **Category:** operations
+- **Date:** 2026-11-14
+- **Source:** a script that ran an old deploy run again almost rolled production back
+
+### Ingestion fixes cover all orgs
+- **Rule:** Do not tune ingestion (skills, limits, validator rules, gates) for only the org that you watch. Before you act on a finding or a fix, check it against the data of each org with ingestion v2 activity (the internal test org too) and against public fixture repositories. Group each telemetry query that motivates a change by org, and report the split. Prefer limits and rules from percentiles across orgs. Prove a change with a clean ingestion of more than one org and of a fixture repository.
+- **Category:** ingestion
+- **Date:** 2026-10-30
+- **Source:** team lead warning while following the re-ingestion of one org: the repository shapes of one org are not the general case

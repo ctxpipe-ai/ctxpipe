@@ -1,4 +1,3 @@
-import { execFileSync } from "node:child_process"
 import {
   existsSync,
   mkdirSync,
@@ -12,30 +11,13 @@ import { join } from "node:path"
 import { describe, expect, it } from "vitest"
 
 import {
-  acknowledgeSurfaced,
   classifyText,
-  formatStopHookOutput,
   markDismissed,
   markPromoted,
   observeCapture,
   redactText,
   summarizeCapture,
 } from "../../src/memory/capture.js"
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync(
-    "git",
-    ["-c", "user.email=agent@example.com", "-c", "user.name=agent", ...args],
-    { cwd, stdio: "pipe" },
-  )
-}
-
-function gitRepo(prefix: string): string {
-  const cwd = mkdtempSync(join(tmpdir(), prefix))
-  git(cwd, "init", "-q", "-b", "feature/memory")
-  git(cwd, "commit", "-q", "--allow-empty", "-m", "init")
-  return cwd
-}
 
 describe("memory/capture", () => {
   it("redacts common secrets", () => {
@@ -71,70 +53,90 @@ describe("memory/capture", () => {
     expect(text).toContain("[REDACTED_CONNECTION_STRING]")
   })
 
-  it("does not capture edit text from denied secret paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-env-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: "apps/billing/.env",
-        edits: [
-          {
-            old_string: "",
-            new_string:
-              "We decided DATABASE_URL=postgres://user:hunter2@localhost/db",
-          },
-        ],
-      },
-    })
-    expect(result.wrote).toBe(false)
+  it("records only a person's prompt, not assistant text, tool output, or edits", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-sources-"))
+    const rule = "From now on always use pnpm, never npm."
+    for (const [eventType, payload] of [
+      ["Stop", { last_assistant_message: rule }],
+      [
+        "PostToolUse",
+        { tool_name: "Bash", tool_input: rule, tool_output: rule },
+      ],
+      [
+        "afterFileEdit",
+        { file_path: "README.md", edits: [{ new_string: rule }] },
+      ],
+    ] as const) {
+      expect(
+        observeCapture({ host: "claude", eventType, cwd, payload }).wrote,
+      ).toBe(false)
+    }
     expect(
-      existsSync(join(cwd, ".ai", "memory", "events", "candidates.jsonl")),
-    ).toBe(false)
+      observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd,
+        payload: { prompt: rule },
+      }).wrote,
+    ).toBe(true)
   })
 
-  it("does not capture tool_input contents for denied secret paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-tool-env-"))
-    const result = observeCapture({
-      host: "claude",
-      eventType: "PostToolUse",
-      cwd,
-      payload: {
-        tool_name: "Edit",
-        tool_input: {
-          file_path: "apps/billing/.env",
-          new_string:
-            "We decided DATABASE_URL=postgres://user:hunter2@localhost/db",
+  it("records a person's rule about memory capture itself", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-about-capture-"))
+    expect(
+      observeCapture({
+        host: "claude",
+        eventType: "UserPromptSubmit",
+        cwd,
+        payload: {
+          prompt: "From now on, memory capture must skip orchestrator text.",
         },
-      },
-    })
-    expect(result.wrote).toBe(false)
-    expect(
-      existsSync(join(cwd, ".ai", "memory", "events", "candidates.jsonl")),
-    ).toBe(false)
+      }).wrote,
+    ).toBe(true)
   })
 
-  it("does not capture long serialized tool_input mentioning .env paths", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-long-env-"))
-    const padding = "x".repeat(600)
-    const result = observeCapture({
-      host: "claude",
-      eventType: "PostToolUse",
-      cwd,
-      payload: {
-        tool_name: "Edit",
-        tool_input: `${padding} path=apps/billing/.env We decided secret=opaquevalue`,
-      },
-    })
-    expect(result.wrote).toBe(false)
+  it("does not record a program's envelope or memory upkeep as a prompt", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-envelope-"))
+    const rule = "We don't want count limits in ingest; never add one again."
+    for (const prompt of [
+      `<paseo-system version="1" kind="agent-message">\n${rule}\n</paseo-system>`,
+      `<task-notification>\n<result>${rule}</result>\n</task-notification>`,
+      `<system-reminder>${rule}</system-reminder>`,
+      `<command-name>/review</command-name>\n${rule}`,
+      `Memory candidates (2 open). ${rule}`,
+      `Run npx ctxpipe memory capture dismiss abc. ${rule}`,
+      `/capture-lesson ${rule}`,
+    ]) {
+      expect(
+        observeCapture({
+          host: "claude",
+          eventType: "UserPromptSubmit",
+          cwd,
+          payload: { prompt },
+        }).wrote,
+      ).toBe(false)
+    }
   })
 
-  it("classifies lesson-shaped prompts", () => {
-    const hits = classifyText(
-      "From now on always use Zod schemas collocated with routes",
-    )
-    expect(hits.some((h) => h.kind === "lesson")).toBe(true)
+  it("classifies a person's rule or correction, not a task, a retry, or a question", () => {
+    for (const rule of [
+      "From now on always colocate Zod with routes",
+      "We don't use that hosting provider anymore, remove those steps",
+      "I've told you before: you should be able to merge it yourself",
+      "Why did you ask me to run that? Don't ask me for ids again",
+      "That's wrong, preview stacks should never be in the core account",
+      "I didn't ask for an auto-connect timer",
+    ]) {
+      expect(classifyText(rule)?.kind).toBe("lesson")
+    }
+    for (const task of [
+      "Try again, the key is set now",
+      "Can you check the CI run of the last commit?",
+      "Add a retry to the webhook handler and open a PR",
+      "Use the second account for the reviewer this time",
+    ]) {
+      expect(classifyText(task)).toBeUndefined()
+    }
   })
 
   it("writes candidates for decision-shaped observe events", () => {
@@ -150,7 +152,6 @@ describe("memory/capture", () => {
       },
     })
     expect(result.wrote).toBe(true)
-    expect(result.candidateCount).toBeGreaterThan(0)
     const candidates = join(cwd, ".ai", "memory", "events", "candidates.jsonl")
     expect(existsSync(candidates)).toBe(true)
     const line = readFileSync(candidates, "utf8").trim().split("\n")[0]
@@ -161,15 +162,71 @@ describe("memory/capture", () => {
     expect(parsed.destination).toContain("decisions")
   })
 
+  it("records one candidate with only the rule sentence, and the summary shows it for promotion", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-one-rule-"))
+    const result = observeCapture({
+      host: "claude",
+      eventType: "UserPromptSubmit",
+      cwd,
+      payload: {
+        prompt:
+          "Look at the failing build first.\nFrom now on, we decided that every package release goes through a changeset. Reply OK only.",
+      },
+    })
+    expect(result.wrote).toBe(true)
+    const summary = summarizeCapture({ cwd })
+    expect(summary.candidates).toEqual([
+      expect.objectContaining({
+        kind: "lesson",
+        excerpt:
+          "From now on, we decided that every package release goes through a changeset.",
+      }),
+    ])
+  })
+
+  it("keeps a rule that runs over more than one line, and splits list items", () => {
+    expect(
+      classifyText("From now on, use\npnpm instead of npm. Reply OK only.")
+        ?.excerpt,
+    ).toBe("From now on, use pnpm instead of npm.")
+    expect(
+      classifyText("From now on:\nUse pnpm for every package install.")
+        ?.excerpt,
+    ).toBe("From now on: Use pnpm for every package install.")
+    expect(
+      classifyText(
+        "From now on:\n- Use pnpm for all installs.\n- Pin each version.\n\nThen fix the build.",
+      )?.excerpt,
+    ).toBe("From now on: - Use pnpm for all installs. - Pin each version.")
+    expect(
+      classifyText(
+        "1. yes, raise the cap\n2. we don't want a manual approval step\n3. ok",
+      )?.excerpt,
+    ).toBe("2. we don't want a manual approval step")
+    expect(
+      classifyText(
+        "From now on, pin dependencies (e.g. React) to exact versions. Reply OK only.",
+      )?.excerpt,
+    ).toBe("From now on, pin dependencies (e.g. React) to exact versions.")
+    // A "don't" cue stops at a sentence end, so this task is not a rule.
+    expect(
+      classifyText("Don't worry. Use the staging key. Then open the PR."),
+    ).toBeUndefined()
+    // A cue that spans a sentence end keeps the two sentences that hold it.
+    expect(
+      classifyText(
+        "Prefer small PRs. Open three of them instead of one big PR. Then merge.",
+      )?.excerpt,
+    ).toBe("Prefer small PRs. Open three of them instead of one big PR.")
+  })
+
   it("classifies decisions, not pull request approvals", () => {
     expect(
       classifyText("Christian approved #8, but it still can't be merged."),
-    ).toEqual([])
-    expect(
-      classifyText("We decided to use Zod for route schemas.").map(
-        (h) => h.kind,
-      ),
-    ).toContain("decision")
+    ).toBeUndefined()
+    expect(classifyText("We decided to use Zod for route schemas.")?.kind).toBe(
+      "decision",
+    )
   })
 
   it("does not observe subagent reports that Claude Code sends as prompts", () => {
@@ -197,356 +254,104 @@ describe("memory/capture", () => {
     ).toBe(true)
   })
 
-  it(
-    "summary lists pending candidates and marks only surfaced ones after ack",
-    { timeout: 15_000 },
-    () => {
-      const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-sum-"))
+  it("summary lists the open candidates on request and changes no state", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-sum-"))
+    observeCapture({
+      host: "claude",
+      eventType: "UserPromptSubmit",
+      cwd,
+      payload: {
+        prompt: "Never commit secrets into .ai/memory",
+        sessionId: "s2",
+      },
+    })
+    const first = summarizeCapture({ cwd })
+    expect(first.open).toBe(1)
+    expect(first.candidates).toHaveLength(1)
+    expect(first.message).toContain("Memory candidates (1 open)")
+    expect(first.message).toContain(first.candidates[0]?.candidateId)
+    expect(first.message).toContain("memory capture promote <id>")
+    // A summary is a read: it marks nothing, so a second one shows the same.
+    expect(summarizeCapture({ cwd })).toEqual(first)
+    expect(
+      existsSync(join(cwd, ".ai", "memory", "events", "lifecycle.json")),
+    ).toBe(false)
+  })
+
+  it("summary shows the first 8 open candidates and counts the rest", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-batch-"))
+    for (let i = 0; i < 10; i++) {
       observeCapture({
-        host: "claude",
-        eventType: "UserPromptSubmit",
+        host: "cursor",
+        eventType: "beforeSubmitPrompt",
         cwd,
         payload: {
-          prompt: "Never commit secrets into .ai/memory",
-          sessionId: "s2",
+          prompt: `We decided uniquely-${i} that option ${i} is approved for the roadmap`,
+          sessionId: `batch-${i}`,
         },
       })
-      const first = summarizeCapture({ cwd, host: "claude" })
-      expect(first.candidates.length).toBeGreaterThan(0)
-      expect(first.candidates[0]?.candidateId).toBeTruthy()
-      expect(first.surfacedIds.length).toBe(first.candidates.length)
-      expect(first.priority).not.toBe("low")
-      // Before ack, candidates remain pending (delivery may have failed).
-      expect(
-        summarizeCapture({ cwd, host: "claude" }).candidates.length,
-      ).toBeGreaterThan(0)
-      acknowledgeSurfaced(first.surfacedIds, { cwd })
-      // Claude Stop is one-shot: already-shown ids stay pending but must not
-      // decision:block every later turn.
-      const second = summarizeCapture({ cwd, host: "claude" })
-      expect(second.candidates).toEqual([])
-      expect(second.priority).toBe("low")
-      expect(formatStopHookOutput("claude", second, {})).toEqual({})
-      expect(
-        existsSync(join(cwd, ".ai", "memory", "events", "lifecycle.json")),
-      ).toBe(true)
-    },
-  )
-
-  it(
-    "second summary still surfaces candidates beyond the first batch of 8",
-    { timeout: 15_000 },
-    () => {
-      const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-batch-"))
-      for (let i = 0; i < 10; i++) {
-        observeCapture({
-          host: "cursor",
-          eventType: "beforeSubmitPrompt",
-          cwd,
-          payload: {
-            prompt: `We decided uniquely-${i} that option ${i} is approved for the roadmap`,
-            sessionId: `batch-${i}`,
-          },
-        })
-      }
-      const first = summarizeCapture({ cwd })
-      expect(first.candidates.length).toBe(8)
-      expect(first.message).toMatch(/more pending/i)
-      const firstIds = new Set(first.surfacedIds)
-      acknowledgeSurfaced(first.surfacedIds, { cwd })
-      const second = summarizeCapture({ cwd })
-      // Prefer the two never-shown ids before re-listing the first batch.
-      expect(second.candidates.length).toBeGreaterThan(0)
-      expect(second.candidates.length).toBeLessThanOrEqual(8)
-      expect(second.candidates.some((c) => !firstIds.has(c.candidateId))).toBe(
-        true,
-      )
-      acknowledgeSurfaced(second.surfacedIds, { cwd })
-      // Cursor: do not recycle follow-ups after every never-shown id was shown.
-      const third = summarizeCapture({ cwd, host: "cursor" })
-      expect(third.candidates).toEqual([])
-      expect(third.priority).toBe("low")
-      // Claude must not re-block Stop for unresolved surfaced ids either.
-      const claudeAgain = summarizeCapture({ cwd, host: "claude" })
-      expect(claudeAgain.candidates).toEqual([])
-      expect(claudeAgain.priority).toBe("low")
-      expect(formatStopHookOutput("claude", claudeAgain, {})).toEqual({})
-    },
-  )
-
-  it("ignores legacy summarized.json wipe so unsurfaced candidates remain pending", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-legacy-"))
-    observeCapture({
-      host: "cursor",
-      eventType: "beforeSubmitPrompt",
-      cwd,
-      payload: {
-        prompt: "We decided that legacy wipe must not hide pending candidates",
-        sessionId: "legacy-1",
-      },
-    })
-    const candidatesPath = join(
-      cwd,
-      ".ai",
-      "memory",
-      "events",
-      "candidates.jsonl",
-    )
-    const firstLine = readFileSync(candidatesPath, "utf8").trim().split("\n")[0]
-    expect(firstLine).toBeTruthy()
-    if (!firstLine) throw new Error("expected candidate line")
-    const candidateId = (
-      JSON.parse(firstLine) as {
-        candidateId: string
-      }
-    ).candidateId
-    const eventsDir = join(cwd, ".ai", "memory", "events")
-    mkdirSync(eventsDir, { recursive: true })
-    writeFileSync(
-      join(eventsDir, "summarized.json"),
-      JSON.stringify({ ids: [candidateId] }, null, 2),
-      "utf8",
-    )
-    const summary = summarizeCapture({ cwd })
-    expect(summary.candidates.length).toBeGreaterThan(0)
-    expect(summary.priority).not.toBe("low")
-    acknowledgeSurfaced(summary.surfacedIds, { cwd })
-    expect(existsSync(join(eventsDir, "lifecycle.json"))).toBe(true)
-  })
-
-  it("promoted and dismissed candidates leave the pending summary set", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-resolve-"))
-    observeCapture({
-      host: "cursor",
-      eventType: "beforeSubmitPrompt",
-      cwd,
-      payload: {
-        prompt:
-          "We decided that promote and dismiss are terminal lifecycle states",
-        sessionId: "resolve-1",
-      },
-    })
-    const summary = summarizeCapture({ cwd })
-    const id = summary.surfacedIds[0]
-    expect(id).toBeTruthy()
-    if (!id) throw new Error("expected surfaced id")
-    acknowledgeSurfaced([id], { cwd })
-    markPromoted([id], { cwd })
-    expect(summarizeCapture({ cwd }).candidates).toEqual([])
-
-    observeCapture({
-      host: "cursor",
-      eventType: "beforeSubmitPrompt",
-      cwd,
-      payload: {
-        prompt: "We decided that dismiss uniquely-xyz should drop a candidate",
-        sessionId: "resolve-2",
-      },
-    })
-    const again = summarizeCapture({ cwd })
-    const dismissId = again.surfacedIds[0]
-    expect(dismissId).toBeTruthy()
-    if (!dismissId) throw new Error("expected dismiss id")
-    acknowledgeSurfaced([dismissId], { cwd })
-    markDismissed([dismissId], { cwd })
-    expect(summarizeCapture({ cwd }).candidates).toEqual([])
-  })
-
-  it("does not mint candidates from afterFileEdit bodies", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-edit-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: `${cwd}/apps/backend/src/server.ts`,
-        edits: [
-          {
-            old_string: "listen(3000)",
-            new_string: "// billing service runs on port 4000\nlisten(4000)",
-          },
-        ],
-        cwd,
-      },
-    })
-    expect(result.wrote).toBe(false)
-    expect(result.candidateCount).toBe(0)
-  })
-
-  it("captures Claude Stop with last_assistant_message facts", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-claude-"))
-    const result = observeCapture({
-      host: "claude",
-      eventType: "Stop",
-      cwd,
-      payload: {
-        last_assistant_message:
-          "Prefer ADRs in .ai/memory/decisions/ as the canonical source of truth.",
-        cwd,
-      },
-    })
-    expect(result.wrote).toBe(true)
-    const firstLine = readFileSync(
-      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
-      "utf8",
-    )
-      .trim()
-      .split("\n")[0]
-    expect(firstLine).toBeTruthy()
-    if (!firstLine) throw new Error("expected candidate line")
-    const candidate = JSON.parse(firstLine) as { excerpt: string }
-    expect(candidate.excerpt).toContain(".ai/memory/decisions/")
-  })
-
-  it("does not capture pure deletion edits as facts", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-del-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "afterFileEdit",
-      cwd,
-      payload: {
-        file_path: `${cwd}/apps/backend/src/server.ts`,
-        edits: [
-          {
-            old_string: "billing service runs on port 4000",
-            new_string: "",
-          },
-        ],
-        cwd,
-      },
-    })
-    expect(result.wrote).toBe(false)
-  })
-
-  it("skips self-capture loops", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-self-"))
-    const result = observeCapture({
-      host: "cursor",
-      eventType: "postToolUse",
-      cwd,
-      payload: {
-        toolName: "Shell",
-        toolInput: "npx ctxpipe memory capture observe --host cursor",
-      },
-    })
-    expect(result.wrote).toBe(false)
-  })
-
-  it("formats Cursor Stop output with followup_message", () => {
-    const out = formatStopHookOutput(
-      "cursor",
-      {
-        priority: "medium",
-        message: "Promote candidate abc",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      {},
-    )
-    expect(out.followup_message).toContain("Promote candidate abc")
-  })
-
-  it("formats Claude Stop output with decision block + reason", () => {
-    const out = formatStopHookOutput(
-      "claude",
-      {
-        priority: "medium",
-        message: "Promote candidate abc",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      {},
-    )
-    expect(out).toEqual({
-      decision: "block",
-      reason: "Promote candidate abc",
-    })
-  })
-
-  it("suppresses Claude Stop follow-up when stop_hook_active", () => {
-    const out = formatStopHookOutput(
-      "claude",
-      {
-        priority: "high",
-        message: "Promote candidate abc",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      { stop_hook_active: true },
-    )
-    expect(out).toEqual({})
-  })
-
-  it("suppresses Cursor Stop follow-up on aborted status", () => {
-    const out = formatStopHookOutput(
-      "cursor",
-      {
-        priority: "medium",
-        message: "Promote candidate abc",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      { status: "aborted" },
-    )
-    expect(out).toEqual({})
-  })
-
-  it("suppresses Cursor Stop follow-up when loop_count is already 1", () => {
-    const out = formatStopHookOutput(
-      "cursor",
-      {
-        priority: "high",
-        message:
-          "Memory candidates (2 pending). Promote via skills/rules — do not auto-write ADRs from hooks.",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      { status: "completed", loop_count: 1 },
-    )
-    expect(out).toEqual({})
-  })
-
-  it("formats VS Code Stop output as hookSpecificOutput", () => {
-    const summary = {
-      priority: "medium" as const,
-      message: "Promote candidate abc",
-      candidates: [],
-      surfacedIds: ["abc"],
-      parseErrors: 0,
     }
-    expect(formatStopHookOutput("vscode", summary, {})).toEqual({
-      hookSpecificOutput: {
-        hookEventName: "Stop",
-        decision: "block",
-        reason: "Promote candidate abc",
-      },
-    })
-    expect(
-      formatStopHookOutput("vscode", summary, { stop_hook_active: true }),
-    ).toEqual({})
+    const summary = summarizeCapture({ cwd })
+    expect(summary.open).toBe(10)
+    expect(summary.candidates).toHaveLength(8)
+    expect(summary.message).toContain("Memory candidates (10 open, showing 8)")
   })
 
-  it("formats Codex Stop output with decision block + reason", () => {
-    const out = formatStopHookOutput(
-      "codex",
-      {
-        priority: "medium",
-        message: "Promote candidate abc",
-        candidates: [],
-        surfacedIds: ["abc"],
-        parseErrors: 0,
-      },
-      {},
+  it("promoted and dismissed candidates leave the open set", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-resolve-"))
+    for (const [i, prompt] of [
+      "We decided that promote and dismiss are terminal lifecycle states",
+      "We decided that dismiss uniquely-xyz should drop a candidate",
+    ].entries()) {
+      observeCapture({
+        host: "cursor",
+        eventType: "beforeSubmitPrompt",
+        cwd,
+        payload: { prompt, sessionId: `resolve-${i}` },
+      })
+    }
+    const [promoted, dismissed] = summarizeCapture({ cwd }).candidates.map(
+      (c) => c.candidateId,
     )
-    expect(out).toEqual({
-      decision: "block",
-      reason: "Promote candidate abc",
+    if (!promoted || !dismissed) throw new Error("expected two candidates")
+    markPromoted([promoted], { cwd })
+    markDismissed([dismissed], { cwd })
+    const after = summarizeCapture({ cwd })
+    expect(after.open).toBe(0)
+    expect(after.candidates).toEqual([])
+    expect(after.message).toBe("No open memory candidates.")
+  })
+
+  it("summary leaves out candidates that a Stop or tool event of an older init wrote", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-tool-src-"))
+    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
+      ["postToolUse", "PostToolUse", "afterFileEdit", "Stop", "stop"]
+        .map((sourceEventType, i) =>
+          JSON.stringify({
+            schemaVersion: 1,
+            candidateId: `toolsrc00000000${i}`,
+            kind: "lesson",
+            destination: ".ai/memory/lessons-learned.md",
+            excerpt: "From now on always use a fake tool-sourced fact",
+            sourceEventType,
+          }),
+        )
+        .map((line) => `${line}\n`)
+        .join(""),
+      "utf8",
+    )
+    expect(summarizeCapture({ cwd }).open).toBe(0)
+    // The hidden candidate does not stop the same rule from a person's prompt.
+    const fromPerson = observeCapture({
+      host: "claude",
+      eventType: "UserPromptSubmit",
+      cwd,
+      payload: { prompt: "From now on always use a fake tool-sourced fact" },
     })
+    expect(fromPerson.wrote).toBe(true)
+    expect(summarizeCapture({ cwd }).open).toBe(1)
   })
 
   it("does not classify docs, compiler dumps, Stop follow-ups, or grep payloads", () => {
@@ -554,27 +359,27 @@ describe("memory/capture", () => {
       classifyText(
         "Use `@pierre/trees` for FileTree when composing search, flatten, and git status.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Use React Aria Tabs when composing a keyboard-accessible tab strip.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "src/foo.ts(12,5): error TS2307: Cannot find module '@pierre/trees'",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "src/foo.ts(12,5): error TS2307: Cannot find module 'react-aria-components'",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Memory candidates (2 pending). Promote via skills/rules — do not auto-write ADRs from hooks.\nThen mark ids promoted/dismissed.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         JSON.stringify({
@@ -582,7 +387,7 @@ describe("memory/capture", () => {
           path: ".ai/memory/lessons-learned.md",
         }),
       ),
-    ).toEqual([])
+    ).toBeUndefined()
   })
 
   it("classifies glossary requests, not mentions of the glossary", () => {
@@ -590,109 +395,12 @@ describe("memory/capture", () => {
       classifyText(
         "The top-level index.md is a map of the memory sections: lessons, glossary, PRDs, decisions, sessions.",
       ),
-    ).toEqual([])
+    ).toBeUndefined()
     expect(
       classifyText(
         "Add 'context repository' to the glossary: the GitHub repo a connector mirrors into.",
-      ).map((h) => h.kind),
-    ).toContain("glossary")
-  })
-
-  it("surfaces uncommitted durable memory once per commit and file set", () => {
-    const cwd = gitRepo("ctxpipe-capture-uncommitted-")
-    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
-    writeFileSync(join(cwd, ".ai", "memory", "events", "candidates.jsonl"), "")
-    writeFileSync(join(cwd, ".ai", "memory", "lessons-learned.md"), "### A\n")
-
-    const first = summarizeCapture({ cwd, host: "cursor" })
-    expect(first.priority).toBe("medium")
-    expect(first.message).toContain(
-      "Uncommitted memory (1 file on `feature/memory`): .ai/memory/lessons-learned.md.",
-    )
-    expect(first.message).toContain("pull request description")
-    expect(first.message).not.toContain("candidates.jsonl")
-    expect(formatStopHookOutput("cursor", first, {}).followup_message).toBe(
-      first.message,
-    )
-    expect(formatStopHookOutput("claude", first, {})).toEqual({
-      decision: "block",
-      reason: first.message,
-    })
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "beforeSubmitPrompt",
-        cwd,
-        payload: { prompt: first.message },
-      }).wrote,
-    ).toBe(false)
-    acknowledgeSurfaced(first.surfacedIds, {
-      cwd,
-      uncommittedKey: first.uncommittedKey,
-    })
-    expect(
-      formatStopHookOutput("cursor", summarizeCapture({ cwd, host: "cursor" })),
-    ).toEqual({})
-
-    git(cwd, "commit", "-q", "--allow-empty", "-m", "code without memory")
-    expect(summarizeCapture({ cwd, host: "cursor" }).message).toContain(
-      "Uncommitted memory (1 file",
-    )
-
-    git(cwd, "add", ".ai/memory/lessons-learned.md")
-    git(cwd, "commit", "-q", "-m", "code with memory")
-    expect(summarizeCapture({ cwd, host: "cursor" }).priority).toBe("low")
-  })
-
-  it("still classifies user-preference lessons", () => {
-    const hits = classifyText("From now on always colocate Zod with routes")
-    expect(hits.some((h) => h.kind === "lesson")).toBe(true)
-  })
-
-  it("does not observe Stop follow-up prompts, memory-file edits, or tsc dumps", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-noise-"))
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "beforeSubmitPrompt",
-        cwd,
-        payload: {
-          prompt:
-            "Memory candidates (2 pending). Promote via skills/rules — do not auto-write ADRs from hooks.",
-        },
-      }).wrote,
-    ).toBe(false)
-
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "afterFileEdit",
-        cwd,
-        payload: {
-          file_path: join(cwd, ".ai", "memory", "lessons-learned.md"),
-          edits: [
-            {
-              old_string: "",
-              new_string:
-                "### Example\n- **Rule:** From now on always use Zod schemas collocated with routes\n",
-            },
-          ],
-        },
-      }).wrote,
-    ).toBe(false)
-
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "postToolUse",
-        cwd,
-        payload: {
-          toolName: "Shell",
-          toolOutput:
-            "src/foo.ts(12,5): error TS2307: Cannot find module '@pierre/trees'",
-        },
-      }).wrote,
-    ).toBe(false)
+      )?.kind,
+    ).toBe("glossary")
   })
 
   it("writes a lesson candidate for a user-preference prompt and dedups the same excerpt", () => {
@@ -708,7 +416,6 @@ describe("memory/capture", () => {
       payload,
     })
     expect(first.wrote).toBe(true)
-    expect(first.candidateCount).toBeGreaterThan(0)
     const second = observeCapture({
       host: "cursor",
       eventType: "beforeSubmitPrompt",
@@ -716,7 +423,6 @@ describe("memory/capture", () => {
       payload,
     })
     expect(second.wrote).toBe(false)
-    expect(second.candidateCount).toBe(0)
     const lines = readFileSync(
       join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
       "utf8",
@@ -724,149 +430,5 @@ describe("memory/capture", () => {
       .trim()
       .split("\n")
     expect(lines).toHaveLength(1)
-  })
-
-  it("does not emit a Claude follow-up for leftover PostToolUse candidates", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-claude-tool-"))
-    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
-    writeFileSync(
-      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
-      `${JSON.stringify({
-        schemaVersion: 1,
-        candidateId: "claudetool0000001",
-        kind: "lesson",
-        destination: ".ai/memory/lessons-learned.md",
-        action: "Append a lesson",
-        excerpt: "From now on always use a fake Claude tool-sourced fact",
-        sourceEventType: "PostToolUse",
-        sourceHost: "claude",
-      })}\n`,
-      "utf8",
-    )
-    const summary = summarizeCapture({ cwd, host: "claude" })
-    expect(summary.priority).toBe("low")
-    expect(summary.candidates).toEqual([])
-    expect(formatStopHookOutput("claude", summary, {})).toEqual({})
-    const lifecycle = JSON.parse(
-      readFileSync(
-        join(cwd, ".ai", "memory", "events", "lifecycle.json"),
-        "utf8",
-      ),
-    ) as { dismissed?: string[] }
-    expect(lifecycle.dismissed).toContain("claudetool0000001")
-  })
-
-  it("does not emit a Cursor follow-up for tool-sourced pending candidates", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-tool-src-"))
-    mkdirSync(join(cwd, ".ai", "memory", "events"), { recursive: true })
-    writeFileSync(
-      join(cwd, ".ai", "memory", "events", "candidates.jsonl"),
-      `${JSON.stringify({
-        schemaVersion: 1,
-        candidateId: "toolsrc000000001",
-        kind: "lesson",
-        destination: ".ai/memory/lessons-learned.md",
-        action: "Append a lesson",
-        excerpt: "From now on always use a fake tool-sourced fact",
-        sourceEventType: "postToolUse",
-        sourceHost: "cursor",
-      })}\n`,
-      "utf8",
-    )
-    const summary = summarizeCapture({ cwd, host: "cursor" })
-    expect(summary.priority).toBe("low")
-    expect(summary.candidates).toEqual([])
-    expect(formatStopHookOutput("cursor", summary, {})).toEqual({})
-    const lifecycle = JSON.parse(
-      readFileSync(
-        join(cwd, ".ai", "memory", "events", "lifecycle.json"),
-        "utf8",
-      ),
-    ) as { dismissed?: string[] }
-    expect(lifecycle.dismissed).toContain("toolsrc000000001")
-  })
-
-  it("emits a Cursor follow-up once for a never-shown user-prompt candidate", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-once-"))
-    observeCapture({
-      host: "cursor",
-      eventType: "beforeSubmitPrompt",
-      cwd,
-      payload: {
-        prompt: "From now on always colocate Zod with routes",
-        sessionId: "once-1",
-      },
-    })
-    const first = summarizeCapture({ cwd, host: "cursor" })
-    expect(first.priority).not.toBe("low")
-    expect(first.candidates.length).toBeGreaterThan(0)
-    expect(first.message).toContain(
-      "Reply to the user with one short sentence naming only what was learned; if nothing was promoted, say nothing about memory.",
-    )
-    expect(
-      formatStopHookOutput("cursor", first, {}).followup_message,
-    ).toBeTruthy()
-    acknowledgeSurfaced(first.surfacedIds, { cwd })
-    const second = summarizeCapture({ cwd, host: "cursor" })
-    expect(second.priority).toBe("low")
-    expect(second.candidates).toEqual([])
-    expect(formatStopHookOutput("cursor", second, {})).toEqual({})
-  })
-
-  it("does not recapture an injected Cursor Stop follow-up as a new lesson", () => {
-    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-capture-recapture-"))
-    const firstObserve = observeCapture({
-      host: "cursor",
-      eventType: "beforeSubmitPrompt",
-      cwd,
-      payload: {
-        prompt: "From now on always colocate Zod with routes",
-        sessionId: "recapture",
-      },
-    })
-    expect(firstObserve.wrote).toBe(true)
-    const first = summarizeCapture({ cwd, host: "cursor" })
-    const injected = formatStopHookOutput("cursor", first, {
-      status: "completed",
-      loop_count: 0,
-    })
-    expect(injected.followup_message).toBeTruthy()
-    acknowledgeSurfaced(first.surfacedIds, { cwd })
-
-    const followUpPrompt = String(injected.followup_message)
-    expect(followUpPrompt).toContain("Memory candidates (")
-    expect(followUpPrompt).toContain(
-      "one short sentence naming only what was learned",
-    )
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "beforeSubmitPrompt",
-        cwd,
-        payload: { prompt: followUpPrompt, sessionId: "recapture" },
-      }).wrote,
-    ).toBe(false)
-
-    expect(
-      observeCapture({
-        host: "cursor",
-        eventType: "beforeSubmitPrompt",
-        cwd,
-        payload: {
-          prompt: {
-            content: [{ type: "text", text: followUpPrompt }],
-          },
-          sessionId: "recapture",
-        },
-      }).wrote,
-    ).toBe(false)
-
-    const second = summarizeCapture({ cwd, host: "cursor" })
-    expect(
-      formatStopHookOutput("cursor", second, {
-        status: "completed",
-        loop_count: 1,
-      }),
-    ).toEqual({})
   })
 })

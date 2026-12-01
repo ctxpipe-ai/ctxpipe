@@ -15,6 +15,7 @@ import {
  * setting of `SERVICE_SETTINGS`.
  */
 import { parseEnv as parseCodesearchEnv } from "../../../codesearch/src/config/env.js"
+import { isOpenRouterCall } from "../retrieval/services/openRouterProvider.js"
 import { parseEnv } from "./env.js"
 
 type Deployment = "construct" | "compose"
@@ -50,7 +51,6 @@ const SERVICE_SETTINGS: Record<
       "CODESEARCH_URL",
       "CLICKHOUSE_URL",
       "MODEL_PROVIDER_ALLOWLIST",
-      "SMTP_CONNECTION_URL",
       "EMAIL_FROM_ADDRESS",
       "GITHUB_CLIENT_ID",
       "GITHUB_CLIENT_SECRET",
@@ -59,8 +59,12 @@ const SERVICE_SETTINGS: Record<
       "GITHUB_WEBHOOK_SECRET",
       "GITHUB_APP_SLUG",
     ],
-    // The construct and its docs page offer GitHub sign-in only.
+    // The construct sends mail through the SES API with the task role.
+    construct: ["EMAIL_TRANSPORT"],
     compose: [
+      // The construct sends mail through the SES API, not SMTP.
+      "SMTP_CONNECTION_URL",
+      // The construct and its docs page offer GitHub sign-in only.
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
       "MICROSOFT_CLIENT_ID",
@@ -104,42 +108,19 @@ const SERVICE_SETTINGS: Record<
 const KNOWN_GAPS: ReadonlyArray<{
   readonly issue: string
   readonly findings: readonly `${Deployment} ${string}`[]
-}> = [
-  {
-    // The construct sets no allowlist.
-    issue: "CTX-1738",
-    findings: [
-      "construct backend: missing MODEL_PROVIDER_ALLOWLIST",
-      "construct worker: missing MODEL_PROVIDER_ALLOWLIST",
-    ],
-  },
-  {
-    issue: "CTX-1739",
-    findings: ["construct backend: missing GITHUB_APP_SLUG"],
-  },
-  {
-    // Compose does not pass the vision model, email, social sign-in and the
-    // GitHub App settings.
-    issue: "CTX-1740",
-    findings: [
-      "compose backend: missing EMAIL_FROM_ADDRESS",
-      "compose backend: missing GITHUB_APP_ID",
-      "compose backend: missing GITHUB_APP_SLUG",
-      "compose backend: missing GITHUB_CLIENT_ID",
-      "compose backend: missing GITHUB_CLIENT_SECRET",
-      "compose backend: missing GITHUB_PRIVATE_KEY",
-      "compose backend: missing GITHUB_WEBHOOK_SECRET",
-      "compose backend: missing GOOGLE_CLIENT_ID",
-      "compose backend: missing GOOGLE_CLIENT_SECRET",
-      "compose backend: missing MICROSOFT_CLIENT_ID",
-      "compose backend: missing MICROSOFT_CLIENT_SECRET",
-      "compose backend: missing SMTP_CONNECTION_URL",
-      "compose worker: missing GITHUB_APP_ID",
-      "compose worker: missing GITHUB_PRIVATE_KEY",
-      "compose worker: missing MODEL_VISION_NAME",
-    ],
-  },
-]
+}> = []
+
+/**
+ * False for a setting that the model settings of `env` cannot take: the
+ * allowlist filters OpenRouter providers, and the backend does not start
+ * with it on other model settings (`allowlistSettingsProblem`).
+ */
+function takesSetting(env: Record<string, string>, name: string): boolean {
+  return (
+    name !== "MODEL_PROVIDER_ALLOWLIST" ||
+    isOpenRouterCall(env.MODEL_PROVIDER, env.MODEL_PROVIDER_URL)
+  )
+}
 
 /** The known findings of a deployment, sorted. */
 export function knownFindings(deployment: Deployment): string[] {
@@ -197,6 +178,6 @@ export function serviceFindings(
   }
   const { all = [], [deployment]: own = [] } = SERVICE_SETTINGS[service]
   for (const name of [...all, ...own])
-    if (!env[name]?.trim()) add(`missing ${name}`)
+    if (!env[name]?.trim() && takesSetting(env, name)) add(`missing ${name}`)
   return findings
 }

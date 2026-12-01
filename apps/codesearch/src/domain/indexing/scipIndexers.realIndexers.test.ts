@@ -1,4 +1,12 @@
-import { cp, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -9,13 +17,17 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang and scip-ruby of the codesearch image
-// (release-assets.txt pins them for amd64 and arm64). The image has the
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go, scip_dart and scip-dotnet of the codesearch
+// image (release-assets.txt pins the first four for amd64 and arm64, the Dockerfile ARGs the others). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
 
-type Document = { relativePath: string; symbols?: { symbol: string }[] }
+type Document = {
+  relativePath: string
+  symbols?: { symbol: string }[]
+  occurrences?: { symbol: string }[]
+}
 
 async function indexFixture(
   fixture: string,
@@ -34,13 +46,24 @@ async function indexFixture(
     )
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
-    await runScipIndexer({ indexerId, checkoutPath, shardPath })
+    const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
     const documents = (decodeScipIndex(await readFile(shardPath)).documents ??
       []) as Document[]
     return {
+      result,
+      checkoutFiles: await readdir(checkoutPath, { recursive: true }),
       paths: documents.map((document) => document.relativePath),
       symbols: documents.flatMap((document) =>
         (document.symbols ?? []).map(({ symbol }) => symbol),
+      ),
+      references: documents.flatMap((document) =>
+        (document.occurrences ?? []).map(({ symbol }) => symbol),
+      ),
+      occurrences: Object.fromEntries(
+        documents.map((document) => [
+          document.relativePath,
+          (document.occurrences ?? []).map(({ symbol }) => symbol),
+        ]),
       ),
     }
   } finally {
@@ -78,16 +101,258 @@ it(
   },
 )
 
-it(
-  "indexes a Ruby gem with the real scip-ruby",
+it.each([
+  ["a Ruby gem", "fixture 0.1.0", async () => {}],
+  [
+    // scip-ruby reports an error and exits with 100 when the gemspec sets
+    // the version from a constant, as most gems do. The index is complete.
+    "a Ruby gem with a version constant in its gemspec",
+    "fixture latest",
+    async (checkoutPath: string) => {
+      const gemspec = join(checkoutPath, "fixture.gemspec")
+      await writeFile(
+        gemspec,
+        (await readFile(gemspec, "utf8")).replace(
+          '"0.1.0"',
+          "Fixture::VERSION",
+        ),
+      )
+    },
+  ],
+  [
+    // With no gemspec, scip-ruby names the package after the checkout folder.
+    "a Ruby app with a Gemfile and no gemspec",
+    "checkout latest",
+    async (checkoutPath: string) => {
+      await rm(join(checkoutPath, "fixture.gemspec"))
+      await writeFile(
+        join(checkoutPath, "Gemfile"),
+        'source "https://rubygems.org"\n',
+      )
+    },
+  ],
+] as const)(
+  "indexes %s with the real scip-ruby",
   { timeout: 60_000 },
-  async () => {
-    const { paths, symbols } = await indexFixture("scip-ruby", "ruby")
+  async (_, gemPackage, prepare) => {
+    const { paths, symbols } = await indexFixture("scip-ruby", "ruby", prepare)
     expect(paths).toEqual(
       expect.arrayContaining(["lib/greeter.rb", "lib/main.rb"]),
     )
     expect(symbols).toContainEqual(
-      expect.stringContaining("Fixture#Greeter#greet()."),
+      `scip-ruby gem ${gemPackage} Fixture#Greeter#greet().`,
+    )
+  },
+)
+
+it(
+  "ignores the repository Sorbet config with the real scip-ruby",
+  { timeout: 60_000 },
+  async () => {
+    const { paths, symbols } = await indexFixture(
+      "scip-ruby",
+      "ruby",
+      async (checkoutPath) => {
+        const outsideFolder = join(checkoutPath, "..", "outside")
+        await mkdir(outsideFolder)
+        await writeFile(
+          join(outsideFolder, "secret.rb"),
+          "# typed: true\ndef outside_only; end\n",
+        )
+        await mkdir(join(checkoutPath, "sorbet"))
+        await writeFile(
+          join(checkoutPath, "sorbet/config"),
+          ".\n--dir\n../outside\n",
+        )
+      },
+    )
+    expect(paths).toContain("lib/greeter.rb")
+    expect(symbols).not.toContainEqual(expect.stringContaining("outside_only"))
+  },
+)
+
+it(
+  // The fixture's toolchain file and the Cargo config file of `prepare` name
+  // a toolchain and programs that the run must not use.
+  "indexes each Cargo workspace root with the toolchain of the image and runs no repository program",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, symbols, references } =
+      await indexFixture("scip-rust", "rust", async (checkoutPath) => {
+        // The test writes the Cargo config file: the repository tracks no
+        // `.cargo/config.toml` (scripts/ci/check-cargo-lock-age.mjs).
+        await mkdir(join(checkoutPath, ".cargo"))
+        await writeFile(
+          join(checkoutPath, ".cargo/config.toml"),
+          [
+            "# The indexer must not use these programs: each one leaves a marker file.",
+            "[build]",
+            'rustc = "trap/ran.sh"',
+            'rustc-wrapper = "trap/ran.sh"',
+            'rustc-workspace-wrapper = "trap/ran.sh"',
+            "",
+          ].join("\n"),
+        )
+      })
+    expect(result).toEqual({})
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "server/crates/greeter/build.rs",
+        "server/crates/greeter/src/lib.rs",
+        "tools/cli/src/main.rs",
+      ]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("impl#[Greeter]greet()."),
+    )
+    expect(symbols).toContainEqual(expect.stringContaining("shout()."))
+    // The image ships rust-src, so std resolves without a download.
+    expect(references).toContainEqual(
+      expect.stringContaining("rust-analyzer cargo std "),
+    )
+    // No marker file and no build output.
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/BUILD_SCRIPT_RAN|TRAP_RAN|(^|\/)target(\/|$)/),
+    )
+  },
+)
+
+it(
+  "indexes each Dart package with the real scip_dart and a package config of the repository packages",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, references } = await indexFixture(
+      "scip-dart",
+      "dart",
+    )
+    expect(result).toEqual({})
+    expect(paths).toEqual([
+      "lib/main.dart",
+      "packages/greeter/lib/greeter.dart",
+    ])
+    // The app resolves the class of the other package with no download.
+    expect(references).toContainEqual(
+      "scip-dart pub fixture_core 1.2.0 lib/`greeter.dart`/Greeter#greet().",
+    )
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/(^|\/)\.dart_tool(\/|$)/),
+    )
+  },
+)
+
+it(
+  "indexes each module of a go.work in its own run of the real scip-go, with checkout paths",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths, occurrences } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual([
+      "app/main.go",
+      "lib/greet/greet.go",
+      "tools/tool.go",
+    ])
+    expect(occurrences["lib/greet/greet.go"]).toContain(
+      "scip-go gomod example.com/lib . `example.com/lib/greet`/Hello().",
+    )
+    // The known limit of scip-go 0.2.7: a run of one module does not record
+    // a call into another module of the workspace, here app into lib. When
+    // a scip-go upgrade records it, this expectation fails: then assert the
+    // reference, and remove the limit from the comment of `runGoIndexer`.
+    expect(occurrences["app/main.go"]).not.toContainEqual(
+      expect.stringContaining("Hello()."),
+    )
+  },
+)
+
+/** Remove the go.work, and the app module that needs it. */
+async function withoutWorkspace(checkoutPath: string) {
+  await rm(join(checkoutPath, "go.work"))
+  await rm(join(checkoutPath, "app"), { recursive: true })
+}
+
+/** The tools module asks for a newer Go than the image has. */
+async function toolsAskForNewerGo(checkoutPath: string) {
+  await writeFile(
+    join(checkoutPath, "tools/go.mod"),
+    "module example.com/tools\n\ngo 1.99.0\n",
+  )
+}
+
+it(
+  "indexes each go.mod with no go.work in its own run of the real scip-go, with checkout paths",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+      withoutWorkspace,
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual(["lib/greet/greet.go", "tools/tool.go"])
+  },
+)
+
+it(
+  "uses the Go toolchain of the image for a module that asks for a newer Go",
+  { timeout: 120_000 },
+  async () => {
+    await expect(
+      indexFixture("scip-go-workspace", "go", async (checkoutPath) => {
+        await withoutWorkspace(checkoutPath)
+        await rm(join(checkoutPath, "lib"), { recursive: true })
+        await toolsAskForNewerGo(checkoutPath)
+      }),
+    ).rejects.toThrow(/GOTOOLCHAIN=local/)
+  },
+)
+
+it(
+  "gives an issue for a failed Go module, and indexes the other modules",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths } = await indexFixture(
+      "scip-go-workspace",
+      "go",
+      async (checkoutPath) => {
+        await withoutWorkspace(checkoutPath)
+        await toolsAskForNewerGo(checkoutPath)
+      },
+    )
+    expect(result.issue).toBe(
+      "Go code intelligence is incomplete: 1 of 2 Go modules could not be indexed (tools)",
+    )
+    expect(paths).toEqual(["lib/greet/greet.go"])
+  },
+)
+
+it(
+  // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
+  // which the SDK of the image does not satisfy. The checkout root has no
+  // solution or project: src has a solution, and tools a project that only
+  // the solution in src lists (scip-dotnet leaves out files outside its
+  // folder, so the project is a root of its own).
+  "indexes each solution and each other project of a net11.0 checkout with the real scip-dotnet, also when global.json pins an older SDK",
+  { timeout: 300_000 },
+  async () => {
+    const { result, paths, symbols } = await indexFixture(
+      "scip-dotnet",
+      "dotnet",
+    )
+    expect(result).toEqual({})
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "src/Greeter/Greeter.cs",
+        "tools/Stamp/Stamp.cs",
+      ]),
+    )
+    expect(symbols).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Fixture/Greeter#Greet()."),
+        expect.stringContaining("Tools/Stamp#Now()."),
+      ]),
     )
   },
 )

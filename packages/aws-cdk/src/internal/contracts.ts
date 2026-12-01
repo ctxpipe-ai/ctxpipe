@@ -17,22 +17,39 @@ import type {
 } from "../model-provider"
 import type {
   CtxPipeConnectorSecretsProps,
-  CtxPipeCustomDomainProps,
+  CtxPipeLoadBalancerProps,
+  CtxPipeNetworkProps,
   CtxPipeOtelProps,
 } from "../types"
 import type { CtxPipeSize } from "../types"
 
-export interface ResolvedCtxPipeCustomDomainProps extends CtxPipeCustomDomainProps {
-  readonly hostedZone: route53.IHostedZone
-  readonly hostedZoneName: string
+export interface ResolvedCtxPipeCustomDomainProps {
+  readonly domainName: string
+  /** Absent when the DNS of the domain is not in Route 53 (external DNS). */
+  readonly hostedZone?: route53.IHostedZone
   readonly certificate: acm.ICertificate
+}
+
+/** The SES sender of the stack. */
+export interface ResolvedCtxPipeEmail {
+  /** The SES domain identity. */
+  readonly domain: string
+  readonly fromAddress: string
+  /** The hosted zone that holds `domain`; absent: `DnsRecords` gives the DKIM records. */
+  readonly hostedZone?: route53.IHostedZone
+}
+
+/** A DNS record that a DNS admin writes (the output `DnsRecords`). */
+export interface CtxPipeDnsRecord {
+  readonly name: string
+  readonly type: "CNAME"
+  readonly value: string
 }
 
 export interface CtxPipeResolvedDefaults {
   readonly databaseName: string
   readonly backupRetentionDays: number
   readonly defaultImageTag: string
-  readonly emailFromAddress: string
 }
 
 export interface CtxPipeTaskSize {
@@ -90,13 +107,17 @@ export interface CtxPipeSandboxHostProfile {
 }
 
 export interface NetworkingResources {
-  readonly vpc: ec2.Vpc
+  readonly vpc: ec2.IVpc
+  /** The subnets of everything but the load balancer. */
+  readonly privateSubnets: ec2.SubnetSelection
   readonly appSecurityGroup: ec2.SecurityGroup
   readonly dbSecurityGroup: ec2.SecurityGroup
   readonly efsSecurityGroup: ec2.SecurityGroup
   readonly cluster: ecs.Cluster
   readonly alb: elbv2.ApplicationLoadBalancer
   readonly httpListener: elbv2.ApplicationListener
+  /** True when the listeners admit all addresses (no `loadBalancer` limit). */
+  readonly listenersOpen: boolean
 }
 
 export interface DataPlaneResources {
@@ -124,7 +145,8 @@ export interface SecretsResources {
   readonly runtimeDatabaseUrlWriter: cdk.CustomResource
   readonly modelProviderSecret?: secretsmanager.Secret
   readonly decisionModelSecret?: secretsmanager.Secret
-  readonly smtpSecret: secretsmanager.Secret
+  /** The DKIM records that are not in a hosted zone of the stack. */
+  readonly externalDkimRecords: CtxPipeDnsRecord[]
   readonly connectorSecret?: secretsmanager.Secret
   readonly connectorEnv: Record<string, ecs.Secret>
   /** `CLICKHOUSE_URL` of each ClickHouse user, written at deploy. */
@@ -168,7 +190,12 @@ export interface SandboxHostResources {
 
 export interface KnowledgeStoreResources {
   readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** EC2 status checks of the host, by group; no actions. */
+  /** The volume of the ClickHouse data. A new, empty volume needs migrate again. */
+  readonly dataVolumeId: string
+  /**
+   * EC2 status checks of the host, by group, and a mutation that is pending
+   * for an hour or more; no actions.
+   */
   readonly alarms: cloudwatch.Alarm[]
   /** The backend, the worker and the migrate task join it to reach ClickHouse. */
   readonly clientSecurityGroup: ec2.SecurityGroup
@@ -199,6 +226,10 @@ export interface MigrateOnDeployResources {
 }
 
 export interface NetworkingConstructProps {
+  /** The VPC of the stack; absent for a new VPC. */
+  readonly network?: CtxPipeNetworkProps
+  readonly loadBalancer?: CtxPipeLoadBalancerProps
+  /** The size of a new VPC. */
   readonly maxAzs: number
   readonly natGateways: number
 }
@@ -216,9 +247,8 @@ export interface SecretsConstructProps {
   readonly modelProviderApiKey?: cdk.SecretValue
   /** The key of the decision model, when `decisionModel` is set. */
   readonly decisionModelApiKey?: cdk.SecretValue
-  readonly hostedZone: route53.IHostedZone
+  readonly email: ResolvedCtxPipeEmail
   readonly connectorSecrets?: CtxPipeConnectorSecretsProps
-  readonly emailFromAddress: string
   readonly knowledgeStore: KnowledgeStoreResources
 }
 
@@ -235,11 +265,14 @@ export interface TaskDefinitionsConstructProps {
   readonly dataPlane: DataPlaneResources
   readonly secrets: SecretsResources
   readonly customDomain: ResolvedCtxPipeCustomDomainProps
+  readonly email: ResolvedCtxPipeEmail
   readonly resolvedModel: ResolvedModelProviderConfig
   readonly resolvedDecisionModel?: ResolvedDecisionModelConfig
   readonly defaultImageTag: string
   readonly sizeProfile: CtxPipeSizeProfile
   readonly otel?: CtxPipeOtelProps
+  /** `GITHUB_APP_SLUG` of the backend: the operator's GitHub App. */
+  readonly githubAppSlug?: string
   /** Absent when the host is turned off. */
   readonly sandboxHost?: SandboxHostResources
   readonly knowledgeStore: KnowledgeStoreResources
@@ -275,8 +308,9 @@ export interface OutputsConstructProps {
   readonly albDnsName: string
   readonly databaseUrlSecretArn: string
   readonly modelProviderSecretArn?: string
-  readonly smtpSecretArn: string
   readonly connectorSecretArn?: string
+  /** The records for the DNS admin; the output is absent when it is empty. */
+  readonly dnsRecords: CtxPipeDnsRecord[]
   readonly sandboxHostAutoScalingGroupName?: string
   readonly knowledgeStoreAutoScalingGroupName: string
 }

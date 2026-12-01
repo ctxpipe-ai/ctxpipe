@@ -1,5 +1,4 @@
 import * as cdk from "aws-cdk-lib"
-import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as iam from "aws-cdk-lib/aws-iam"
 import * as lambda from "aws-cdk-lib/aws-lambda"
 import * as cr from "aws-cdk-lib/custom-resources"
@@ -183,13 +182,16 @@ exports.isComplete = async (event) => {
       properties: {
         ClusterArn: props.networking.cluster.clusterArn,
         TaskDefinitionArn: props.tasks.migrateTask.taskDefinitionArn,
-        SubnetIds: props.networking.vpc.selectSubnets({
-          subnetType: ec2.SubnetType.PRIVATE_WITH_EGRESS,
-        }).subnetIds,
+        SubnetIds: props.networking.vpc.selectSubnets(
+          props.networking.privateSubnets,
+        ).subnetIds,
         SecurityGroupIds: [
           props.networking.appSecurityGroup.securityGroupId,
           props.knowledgeStore.clientSecurityGroup.securityGroupId,
         ],
+        // A new, empty volume (a replaced one) changes this property, so
+        // migrate runs again and makes the tables and the users on it.
+        DataVolumeId: props.knowledgeStore.dataVolumeId,
       },
     })
 

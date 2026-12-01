@@ -208,7 +208,7 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   })
   expect(requests).toHaveLength(1)
   expect(requests[0]).toMatchObject({
-    Q: '"charge(1)"',
+    Q: '"charge\\\\(1\\\\)"',
     RepoIDs: [zoektRepoId],
   })
   // Retrieval facts (CTX-1137): names, lengths and counts, no query text.
@@ -222,13 +222,52 @@ it("searches literal text and returns a file ref, served revision, and skipped r
   expect(JSON.stringify(attributes)).not.toContain("charge")
 })
 
-it("sends regex syntax unchanged and reports rejected syntax without a literal retry", async () => {
+it("sends a literal query that Zoekt reads as exact text", async () => {
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({ Result: { Files: [] } })
+    }),
+  )
+  // Zoekt reads a quoted string as a regex: it removes the quotes and each
+  // backslash escape, and then compiles the rest.
+  const zoektRegex = (q: string) =>
+    new RegExp(q.slice(1, -1).replace(/\\(.)/g, "$1"))
+  for (const query of [
+    "register(",
+    "tippy-box[data-placement",
+    "docs/**/*.md",
+    'endsWith("topic:")',
+    "a|b",
+    "settings.X ^ $y + {1}?",
+    "C:\\path",
+  ]) {
+    const result = await callTool({
+      name: "search_code",
+      arguments: {
+        org: seed.orgSlug,
+        query,
+        mode: "literal",
+        excludeRepositories: [],
+      },
+    })
+    expect(result.isError).not.toBe(true)
+    const regex = zoektRegex(String(requests.at(-1)?.Q))
+    expect(regex.test(`x ${query} y`)).toBe(true)
+    // The regex has no operator left: it is the exact text.
+    expect(regex.source.replace(/\\(.)/g, "$1")).toBe(query)
+    if (query === "a|b") expect(regex.test("a")).toBe(false)
+  }
+})
+
+it("sends a regex as one quoted Zoekt term and reports rejected syntax without a literal retry", async () => {
   requests = []
   server.use(
     http.post("http://codesearch.test/search", async ({ request }) => {
       const body = (await request.json()) as Record<string, unknown>
       requests.push(body)
-      return body.Q === "charge(("
+      return body.Q === '"charge(("'
         ? HttpResponse.json(
             { code: "query_rejected", error: "Missing closing parenthesis" },
             { status: 400 },
@@ -253,7 +292,19 @@ it("sends regex syntax unchanged and reports rejected syntax without a literal r
     code: "invalid_argument",
     retryable: false,
   })
-  expect(requests.map((body) => body.Q)).toEqual(["charge\\(.*\\)", "charge(("])
+  // A space stays in the expression: the alternation spans both sides.
+  expect((await call("def a|def b")).isError).not.toBe(true)
+  expect(requests.map((body) => body.Q)).toEqual([
+    '"charge\\\\(.*\\\\)"',
+    '"charge(("',
+    '"def a|def b"',
+  ])
+  // Zoekt reads a quoted string as a regex: it removes the quotes and each
+  // backslash escape, and then compiles the rest.
+  const zoektRegex = (q: unknown) =>
+    new RegExp(String(q).slice(1, -1).replace(/\\(.)/g, "$1"))
+  expect(zoektRegex(requests[0]?.Q).test("charge(1)")).toBe(true)
+  expect(zoektRegex(requests[2]?.Q).test("    def b():")).toBe(true)
 })
 
 it("narrows a search to a path glob and sets the case rule", async () => {
@@ -294,7 +345,7 @@ it("narrows a search to a path glob and sets the case rule", async () => {
     expect((await call(args)).isError).not.toBe(true)
   expect(requests.map((body) => body.Q ?? body)).toEqual([
     '"Charge" file:"^src/(?:.*/)?[^/]*\\\\.(?:ts|tsx)$" case:yes',
-    "(a|b) case:no",
+    '"a|b" case:no',
     {
       pattern: "charge($A)",
       lang: "typescript",
@@ -313,7 +364,7 @@ it("narrows a search to a path glob and sets the case rule", async () => {
     (await call({ query: "x", mode: "literal", pathGlob: "*.ts" })).isError,
   ).not.toBe(true)
   expect(requests.at(-1)?.Q).toBe('"x" file:"^(?:.*/)?[^/]*\\\\.ts$"')
-  // No ! negation in any mode, and a regex cannot close the (...) group early.
+  // No ! negation in any mode.
   for (const args of [
     { query: "x", mode: "literal", pathGlob: "!*.ts" },
     {
@@ -322,8 +373,6 @@ it("narrows a search to a path glob and sets the case rule", async () => {
       language: "typescript",
       pathGlob: "!*.ts",
     },
-    { query: "a) file:x (b", mode: "regex", caseSensitive: true },
-    { query: "a\\", mode: "regex", pathGlob: "*.ts" },
   ]) {
     const refused = await call(args)
     expect(refused._meta?.["ai.ctxpipe/error"]).toMatchObject({
@@ -331,6 +380,16 @@ it("narrows a search to a path glob and sets the case rule", async () => {
     })
   }
   expect(requests).toHaveLength(4)
+  // The text of a regex cannot add an atom or escape the quotes.
+  for (const args of [
+    { query: "a) file:x (b", mode: "regex", caseSensitive: true },
+    { query: "a\\", mode: "regex", pathGlob: "*.ts" },
+  ])
+    await call(args)
+  expect(requests.slice(-2).map((body) => body.Q)).toEqual([
+    '"a) file:x (b" case:yes',
+    '"a\\\\" file:"^(?:.*/)?[^/]*\\\\.ts$"',
+  ])
 })
 
 it("requires a language for structural search and converts ast-grep matches to file refs", async () => {
@@ -888,6 +947,144 @@ it("resolves search refs with the shared file resolver and refuses unknown scope
   expect(repository._meta?.["ai.ctxpipe/error"]).toMatchObject({
     code: "repository_not_found",
   })
+})
+
+it("resolves a Workspace for each code search, and takes a repository by its name alone among the links of that Workspace", async () => {
+  requests = []
+  server.use(
+    http.post("http://codesearch.test/search", async ({ request }) => {
+      requests.push((await request.json()) as Record<string, unknown>)
+      return HttpResponse.json({
+        Result: {
+          Files: [
+            {
+              FileName: "src/index.ts",
+              RepositoryID: zoektRepoId,
+              LineMatches: [
+                {
+                  LineNumber: 1,
+                  Line: Buffer.from("charge(1)").toString("base64"),
+                },
+              ],
+            },
+          ],
+        },
+      })
+    }),
+  )
+  const args = {
+    org: seed.orgSlug,
+    query: "charge",
+    mode: "literal",
+    excludeRepositories: [],
+  }
+  // With no workspace and one Workspace in the org, the call uses it.
+  for (const name of ["alpha", "Alpha"]) {
+    const result = await callTool({
+      name: "search_code",
+      arguments: { ...args, repositories: [name] },
+    })
+    expect(result.isError).not.toBe(true)
+    expect(result.structuredContent).toMatchObject({
+      files: [
+        { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
+      ],
+      skipped: [],
+    })
+    expect(requests.at(-1)).toMatchObject({ RepoIDs: [zoektRepoId] })
+  }
+
+  // Another Workspace links other/alpha, and a third links both.
+  const otherId = generateObjectId("ws")
+  const bothId = generateObjectId("ws")
+  await withOrgDbContext(seed.orgId, async (db) => {
+    await db.insert(workspaces).values(
+      [
+        { id: otherId, slug: "other" },
+        { id: bothId, slug: "both" },
+      ].map(({ id, slug }) => ({
+        id,
+        orgId: seed.orgId,
+        slug,
+        displayName: slug,
+        workspaceRepositoryUrl: `/tmp/${id}`,
+      })),
+    )
+    await insertLinkedRepositoryRows(db, [
+      {
+        orgId: seed.orgId,
+        workspaceId: otherId,
+        gitUrl: "https://github.com/other/alpha.git",
+      },
+      ...["example", "other"].map((owner) => ({
+        orgId: seed.orgId,
+        workspaceId: bothId,
+        gitUrl: `https://github.com/${owner}/alpha.git`,
+      })),
+    ])
+  })
+  try {
+    // With no workspace and more than one Workspace, the call fails and
+    // names the valid slugs: there is no org-level search.
+    for (const name of ["search_code", "find_symbol"]) {
+      const result = await callTool({
+        name,
+        arguments:
+          name === "search_code"
+            ? args
+            : {
+                org: seed.orgSlug,
+                symbol: "charge",
+                relation: "definition",
+                excludeRepositories: [],
+              },
+      })
+      expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
+        code: "invalid_argument",
+        message: expect.stringMatching(/both.*other.*payments/),
+      })
+    }
+    // A Workspace limits the search to its links: the name alone resolves
+    // to example/alpha in payments, and other searches only other/alpha.
+    const inWorkspace = await callTool({
+      name: "search_code",
+      arguments: { ...args, workspace: "payments", repositories: ["alpha"] },
+    })
+    expect(inWorkspace.isError).not.toBe(true)
+    expect(inWorkspace.structuredContent).toMatchObject({
+      files: [
+        { repository: "example/alpha", ref: "example/alpha:src/index.ts" },
+      ],
+    })
+    requests = []
+    const other = await callTool({
+      name: "search_code",
+      arguments: { ...args, workspace: "other" },
+    })
+    expect(other.structuredContent).toMatchObject({
+      files: [],
+      skipped: [{ repository: "other/alpha", reason: "not_indexed" }],
+    })
+    expect(requests).toEqual([])
+    // A Workspace that links both gives ambiguous_repository; the call does
+    // not guess.
+    for (const name of ["repositories", "excludeRepositories"]) {
+      const result = await callTool({
+        name: "search_code",
+        arguments: { ...args, workspace: "both", [name]: ["alpha"] },
+      })
+      expect(result._meta?.["ai.ctxpipe/error"]).toMatchObject({
+        code: "ambiguous_repository",
+        message: expect.stringMatching(/example\/alpha, other\/alpha/),
+      })
+    }
+  } finally {
+    await withOrgDbContext(seed.orgId, async (db) => {
+      await db
+        .delete(workspaces)
+        .where(inArray(workspaces.id, [otherId, bothId]))
+    })
+  }
 })
 
 it("reports a missing SCIP index and a rejected structural pattern", async () => {

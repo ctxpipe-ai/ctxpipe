@@ -26,7 +26,7 @@ function stubSpawn(exitCode: number) {
     spawn: vi.fn((argv: string[], options: { env: Record<string, string> }) => {
       seen.env = options.env
       seen.existed = existsSync(options.env.TMPDIR ?? "")
-      writeFileSync(argv[argv.indexOf("--output") + 1] as string, "index")
+      writeFileSync(argv.at(-1) as string, "index")
       return {
         exited: Promise.resolve(exitCode),
         stdout: null,
@@ -38,19 +38,19 @@ function stubSpawn(exitCode: number) {
   return seen
 }
 
-async function runGo() {
+async function runDebian() {
   const checkoutPath = join(root, "checkout")
   await mkdir(checkoutPath, { recursive: true })
   return runScipIndexer({
-    indexerId: "go",
+    indexerId: "debian",
     checkoutPath,
-    shardPath: join(root, "shards", "go.scip"),
+    shardPath: join(root, "shards", "debian.scip"),
   })
 }
 
 it("puts the caches and its own temp directory in the indexer cache, and removes the temp directory after success", async () => {
   const seen = stubSpawn(0)
-  await runGo()
+  await runDebian()
   expect(seen.env?.TMPDIR?.startsWith(runsDir)).toBe(true)
   expect(seen.env?.GOTMPDIR).toBe(seen.env?.TMPDIR)
   const cacheDir = join(root, "indexer-cache")
@@ -66,7 +66,7 @@ it("puts the caches and its own temp directory in the indexer cache, and removes
 
 it("removes the temp directory after a failed indexer", async () => {
   const seen = stubSpawn(1)
-  await expect(runGo()).rejects.toThrow(/exit code 1/)
+  await expect(runDebian()).rejects.toThrow(/exit code 1/)
   expect(seen.existed).toBe(true)
   expect(await readdir(runsDir)).toEqual([])
 })

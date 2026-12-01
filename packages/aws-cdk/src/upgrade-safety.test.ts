@@ -6,9 +6,11 @@ import type { CtxPipeProps as ReleasedCtxPipeProps } from "@ctxpipe/aws-cdk-base
 import * as cdk from "aws-cdk-lib"
 import { Template } from "aws-cdk-lib/assertions"
 import type * as rds from "aws-cdk-lib/aws-rds"
+import * as route53 from "aws-cdk-lib/aws-route53"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { TEST_DECISION_MODEL } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 // An upgrade from the construct that operators run now (npm `latest`, the
@@ -142,9 +144,39 @@ const HOLDS_DATA = new Set([
 ])
 
 type UpgradeCase = {
-  props: CtxPipeProps & ReleasedCtxPipeProps
+  props: ReleasedCtxPipeProps
   context?: Record<string, unknown>
 }
+
+/**
+ * The props of this construct for the props of a released app: the changes
+ * of the release notes of 4.0.0. `hostedZoneId` becomes `hostedZone`, and a
+ * Bedrock install sets `decisionModel`.
+ */
+function upgradedProps(
+  stack: cdk.Stack,
+  { customDomain, ...props }: ReleasedCtxPipeProps,
+  zoneName = ZONE_NAME,
+): CtxPipeProps {
+  return {
+    ...props,
+    ...(props.modelProvider.kind === "bedrock" && {
+      decisionModel: TEST_DECISION_MODEL,
+    }),
+    customDomain: {
+      domainName: customDomain.domainName,
+      hostedZone: route53.HostedZone.fromHostedZoneAttributes(
+        stack,
+        "HostedZone",
+        { hostedZoneId: customDomain.hostedZoneId, zoneName },
+      ),
+    },
+  }
+}
+
+// The name of the zone of the cases. The released construct finds it at
+// deploy time with a lookup.
+const ZONE_NAME = "example.com"
 
 // The smallest set of props.
 const REQUIRED_PROPS: UpgradeCase = {
@@ -158,9 +190,8 @@ const REQUIRED_PROPS: UpgradeCase = {
   },
 }
 
-// The props cases. Each one uses only props that both constructs accept. The
-// typecheck skips test files, and the released construct ignores a prop that
-// it does not know, so keep a new prop out of these cases.
+// The props cases, as the released construct takes them. upgradedProps gives
+// them to this construct.
 const CASES: UpgradeCase[] = [
   REQUIRED_PROPS,
   // The props and the feature flags of examples/aws-cdk-self-host.
@@ -274,7 +305,7 @@ function upgrade(
   return replacements(
     resources((stack) => new ReleasedCtxPipe(stack, "CtxPipe", props), context),
     resources((stack) => {
-      const ctxpipe = new CtxPipe(stack, "CtxPipe", props)
+      const ctxpipe = new CtxPipe(stack, "CtxPipe", upgradedProps(stack, props))
       customize?.(ctxpipe)
     }, context),
   )
@@ -294,6 +325,49 @@ describe("upgrade from the released construct", { timeout: 60_000 }, () => {
     for (const [finding, reason] of Object.entries(EXPECTED_REPLACEMENTS))
       expect(reason.trim(), `the reason of ${finding}`).not.toBe("")
   })
+
+  // A zone name from the Route 53 API ends in a dot.
+  it.each([ZONE_NAME, `${ZONE_NAME}.`])(
+    "keeps the certificate, the SES identity and the records of the zone path (zone %s)",
+    (zoneName) => {
+      // The released construct finds the zone name with a lookup at deploy
+      // time; this construct takes it from the props. The value is the same.
+      const lookedUp = (value: unknown): unknown => {
+        if (Array.isArray(value)) return value.map(lookedUp)
+        if (!value || typeof value !== "object") return value
+        const getAtt = (value as Record<string, unknown>)["Fn::GetAtt"]
+        if (Array.isArray(getAtt) && getAtt[1] === "HostedZoneName")
+          return ZONE_NAME
+        return Object.fromEntries(
+          Object.entries(value).map(([key, inner]) => [key, lookedUp(inner)]),
+        )
+      }
+      const zonePath = new Set([
+        "AWS::CertificateManager::Certificate",
+        "AWS::SES::EmailIdentity",
+        "AWS::Route53::RecordSet",
+      ])
+      const released = resources(
+        (stack) => new ReleasedCtxPipe(stack, "CtxPipe", REQUIRED_PROPS.props),
+      )
+      const candidate = resources(
+        (stack) =>
+          new CtxPipe(
+            stack,
+            "CtxPipe",
+            upgradedProps(stack, REQUIRED_PROPS.props, zoneName),
+          ),
+      )
+      const kept = Object.entries(released).filter(([, resource]) =>
+        zonePath.has(resource.Type),
+      )
+
+      // The certificate, the identity, the two alias records and three DKIM records.
+      expect(kept).toHaveLength(7)
+      for (const [logicalId, resource] of kept)
+        expect(candidate[logicalId], logicalId).toEqual(lookedUp(resource))
+    },
+  )
 
   it("finds a changed logical id of a resource that holds data", () => {
     const found = upgrade(REQUIRED_PROPS, (ctxpipe) =>

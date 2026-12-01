@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest"
 import { CtxPipe } from "./ctxpipe"
 import { AGENT_VAULT_RATE_LIMIT_ENV } from "./internal/agent-vault-limits"
 import { AGENT_VAULT_IMAGE } from "./internal/sandbox-host-construct"
+import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
 import type { CtxPipeProps } from "./types"
 
 function synth(overrides: Partial<CtxPipeProps> = {}): Template {
@@ -14,14 +15,12 @@ function synth(overrides: Partial<CtxPipeProps> = {}): Template {
     env: { account: "123456789012", region: "us-east-1" },
   })
   new CtxPipe(stack, "CtxPipe", {
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
     },
+    decisionModel: TEST_DECISION_MODEL,
     ...overrides,
   })
   return Template.fromStack(stack)
