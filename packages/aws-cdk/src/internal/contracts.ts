@@ -190,8 +190,8 @@ export interface SandboxHostResources {
 
 export interface KnowledgeStoreResources {
   readonly autoScalingGroup: autoscaling.AutoScalingGroup
-  /** The data of ClickHouse. A new, empty volume needs migrate again. */
-  readonly dataVolume: ec2.Volume
+  /** The volume of the ClickHouse data. A new, empty volume needs migrate again. */
+  readonly dataVolumeId: string
   /**
    * EC2 status checks of the host, by group, and a mutation that is pending
    * for an hour or more; no actions.

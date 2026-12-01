@@ -191,7 +191,7 @@ exports.isComplete = async (event) => {
         ],
         // A new, empty volume (a replaced one) changes this property, so
         // migrate runs again and makes the tables and the users on it.
-        DataVolumeId: props.knowledgeStore.dataVolume.volumeId,
+        DataVolumeId: props.knowledgeStore.dataVolumeId,
       },
     })
 

@@ -3,7 +3,11 @@ import { Match, Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
-import { TEST_DECISION_MODEL, testDomain } from "./test-fixtures"
+import {
+  backendEnvironment,
+  TEST_DECISION_MODEL,
+  testDomain,
+} from "./test-fixtures"
 import type { CtxPipeConnectorSecretsProps, CtxPipeProps } from "./types"
 
 const BEDROCK: Pick<CtxPipeProps, "modelProvider" | "decisionModel"> = {
@@ -399,31 +403,6 @@ describe("SecretsConstruct connector secrets", () => {
     }
   })
 
-  it("gives the backend the slug of the operator's GitHub App, so that install links name that app", () => {
-    const backendEnvironment = (template: Template) =>
-      Object.values(template.findResources("AWS::ECS::TaskDefinition"))
-        .flatMap(
-          (resource) =>
-            (
-              resource.Properties as {
-                ContainerDefinitions: Array<{
-                  Name: string
-                  Environment?: Array<{ Name: string; Value: unknown }>
-                }>
-              }
-            ).ContainerDefinitions,
-        )
-        .find((container) => container.Name === "backend")?.Environment ?? []
-
-    expect(
-      backendEnvironment(synthCtxPipe({ githubAppSlug: "example-ctxpipe" })),
-    ).toContainEqual({ Name: "GITHUB_APP_SLUG", Value: "example-ctxpipe" })
-    // Without it, the backend uses the slug of the hosted app.
-    expect(
-      backendEnvironment(synthCtxPipe()).map((variable) => variable.Name),
-    ).not.toContain("GITHUB_APP_SLUG")
-  })
-
   it("injects PagerDuty OAuth secrets into service tasks", () => {
     const template = synthCtxPipe({
       pagerdutyClientId: cdk.SecretValue.unsafePlainText("pagerduty-client-id"),
@@ -453,5 +432,18 @@ describe("SecretsConstruct connector secrets", () => {
         ]),
       })
     }
+  })
+})
+
+describe("the GitHub App slug of the backend", () => {
+  it("is a plain variable from connectorSecrets.githubAppSlug, so that install links open the operator's app", () => {
+    expect(
+      backendEnvironment(synthCtxPipe({ githubAppSlug: "example-ctxpipe" }))
+        .GITHUB_APP_SLUG,
+    ).toBe("example-ctxpipe")
+    // Without it, the backend uses the slug of the hosted app.
+    expect(backendEnvironment(synthCtxPipe())).not.toHaveProperty(
+      "GITHUB_APP_SLUG",
+    )
   })
 })

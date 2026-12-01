@@ -331,7 +331,7 @@ export class KnowledgeStoreConstruct extends Construct {
 
     this.resources = {
       autoScalingGroup,
-      dataVolume,
+      dataVolumeId: dataVolume.volumeId,
       alarms: [statusCheckAlarm, mutationsStuckAlarm],
       clientSecurityGroup,
       host: discovery.hostname,
