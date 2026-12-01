@@ -212,8 +212,8 @@ def github_forms(word):
     `proxied`, `rename` matches `renamed` and `renaming`, `quick` matches
     `quickly`, `easy` matches `easier`, `duplicate` matches `duplication`.
     An inflection matches only itself (`renamed` does not match `rename`),
-    and a word is no prefix (`per` does not match `person`). The replay of
-    real queries in WP4 step 5 showed this.
+    and a word is no prefix (`per` does not match `person`). A replay of
+    real queries against GitHub showed this ([CTX-1901](https://linear.app/ctxpipe/issue/CTX-1901)).
     """
     forms = {word, word + "s", word + "es", word + "ed", word + "d", word + "ing", word + "er", word + "ers", word + "est", word + "ly"}
     if word.endswith("e"):

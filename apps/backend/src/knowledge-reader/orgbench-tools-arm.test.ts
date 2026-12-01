@@ -335,14 +335,15 @@ describe("the source twin of the arm tools", () => {
     expect(diff.status).toBe(404)
   })
 
+  const search = async (q: string) =>
+    (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
+      total_count: number
+      items: Array<{ number: number }>
+    }
+  const numbers = async (q: string) =>
+    (await search(q)).items.map((i) => i.number)
+
   it("searches issues with the AND of the words and the qualifiers, best match first", async () => {
-    const search = async (q: string) =>
-      (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
-        total_count: number
-        items: Array<{ number: number }>
-      }
-    const numbers = async (q: string) =>
-      (await search(q)).items.map((i) => i.number)
     // A base form matches its inflections ("key" matches "keys"); the title
     // weighs more: both words are in the title of the pull request.
     expect(await numbers("repo:acme/server key cache")).toEqual([9, 7])
@@ -359,11 +360,6 @@ describe("the source twin of the arm tools", () => {
   })
 
   it("matches the words as real GitHub search does", async () => {
-    const numbers = async (q: string) =>
-      (
-        (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`))
-          .body as { items: Array<{ number: number }> }
-      ).items.map((i) => i.number)
     // An inflection matches only itself, and a word is no prefix.
     expect(await numbers("repo:acme/server keys")).toEqual([7])
     expect(await numbers("repo:acme/server keyed")).toEqual([])

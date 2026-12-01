@@ -125,13 +125,13 @@ def check_task(task_dir):
 
 
 def task_repos(task_dir):
-    """The repositories of a question (`repos` of task.toml, as `owner/name`): the checkout of an arm with `mountRepos`."""
-    return task_config(task_dir)["metadata"]["repos"]
+    """The repositories of a question (`repos` of task.toml), each as (`owner/name`, the folder of its checkout)."""
+    return [(repo, repo.split("/")[1]) for repo in task_config(task_dir)["metadata"]["repos"]]
 
 
 def checkout(repos):
     """The sentence that names the checkout of each repository of the question, with its git remote."""
-    places = ", ".join(f"https://github.com/{repo} in /app/org/repos/{repo.split('/')[1]}" for repo in repos)
+    places = ", ".join(f"https://github.com/{repo} in /app/org/repos/{name}" for repo, name in repos)
     return f"The repositories of the question are checked out at the snapshot commit: {places}."
 
 
@@ -174,8 +174,8 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # The checkout of each repository of the question: no other
         # repository, and no file of the context repo.
         environment["mounts"] = [
-            {"type": "bind", "source": str(corpus_dir / "repos" / repo.split("/")[1]), "target": f"/app/org/repos/{repo.split('/')[1]}", "read_only": True}
-            for repo in task_repos(task_dir)
+            {"type": "bind", "source": str(corpus_dir / "repos" / name), "target": f"/app/org/repos/{name}", "read_only": True}
+            for _, name in task_repos(task_dir)
         ]
     if arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
