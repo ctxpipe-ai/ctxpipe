@@ -28,6 +28,8 @@ async function fixture() {
   const bin = join(directory, "bin")
   await mkdir(checkoutPath)
   await mkdir(bin)
+  // scip-dotnet runs only for a solution or project file.
+  await writeFile(join(checkoutPath, "App.csproj"), "<Project />")
   const env = { PATH: `${bin}:${process.env.PATH ?? "/usr/bin:/bin"}` }
   return {
     directory,

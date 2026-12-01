@@ -1,7 +1,9 @@
 
 Microsoft Visual Studio Solution File, Format Version 12.00
 # Visual Studio Version 17
-Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Greeter", "src\Greeter\Greeter.csproj", "{6C1E4F7A-3B2D-4E5F-9A8B-1C2D3E4F5A6B}"
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Greeter", "Greeter\Greeter.csproj", "{6C1E4F7A-3B2D-4E5F-9A8B-1C2D3E4F5A6B}"
+EndProject
+Project("{9A19103F-16F7-4668-BE54-9A1E7A4F7556}") = "Stamp", "..\tools\Stamp\Stamp.csproj", "{7D2F5A8B-4C3E-4F60-AB9C-2D3E4F5A6B7C}"
 EndProject
 Global
 	GlobalSection(SolutionConfigurationPlatforms) = preSolution
@@ -10,5 +12,7 @@ Global
 	GlobalSection(ProjectConfigurationPlatforms) = postSolution
 		{6C1E4F7A-3B2D-4E5F-9A8B-1C2D3E4F5A6B}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
 		{6C1E4F7A-3B2D-4E5F-9A8B-1C2D3E4F5A6B}.Debug|Any CPU.Build.0 = Debug|Any CPU
+		{7D2F5A8B-4C3E-4F60-AB9C-2D3E4F5A6B7C}.Debug|Any CPU.ActiveCfg = Debug|Any CPU
+		{7D2F5A8B-4C3E-4F60-AB9C-2D3E4F5A6B7C}.Debug|Any CPU.Build.0 = Debug|Any CPU
 	EndGlobalSection
 EndGlobal

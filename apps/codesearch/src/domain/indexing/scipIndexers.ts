@@ -20,6 +20,7 @@ import {
 } from "../graph/scipProto.js"
 import {
   findDartPackages,
+  findDotnetRoots,
   findJavaRoots,
   writeDartPackageConfigs,
 } from "./buildRoots.js"
@@ -372,6 +373,10 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     return runJavaIndexer({ ...input, shardPath })
   }
+  if (input.indexerId === "dotnet") {
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runDotnetIndexer({ ...input, shardPath })
+  }
   if (input.indexerId === "go") {
     await mkdir(dirname(shardPath), { recursive: true })
     return runGoIndexer({ ...input, shardPath })
@@ -399,10 +404,6 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     const argv = [...SCIP_INDEXER_ARGV[input.indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
-    const restoreSdkPin =
-      input.indexerId === "dotnet"
-        ? await relaxDotnetSdkPin(input.checkoutPath)
-        : undefined
     try {
       await runIndexerProcess({
         ...input,
@@ -415,8 +416,6 @@ export async function runScipIndexer(input: {
     } catch (error) {
       await removeFileBestEffort(shardPath)
       throw error
-    } finally {
-      await restoreSdkPin?.()
     }
     return {}
   }
@@ -814,6 +813,44 @@ async function runJavaIndexer(input: {
 }
 
 /**
+ * Run scip-dotnet in the folder of each solution or project
+ * (`findDotnetRoots`), with the SDK pin relaxed (`relaxDotnetSdkPin`). A
+ * checkout with no solution or project is a clean skip. A root that does not
+ * restore or build is a failure.
+ */
+async function runDotnetIndexer(input: {
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+}): Promise<{ issue?: string }> {
+  const roots = await findDotnetRoots(input.checkoutPath)
+  if (roots.length === 0) {
+    skipIndexer({ indexerId: "dotnet" }, "no_build_root")
+    await writeEmptyShard(input.shardPath)
+    return {}
+  }
+  const restoreSdkPin = await relaxDotnetSdkPin(input.checkoutPath)
+  try {
+    return await runRootIndexer({
+      ...input,
+      indexerId: "dotnet",
+      roots,
+      issueLabel: "C# code intelligence",
+      rootsLabel: "solutions or projects",
+      runIn: (root) => ({ dir: posix.dirname(root).replace(/^\.$/, "") }),
+      argv: (root, shard) => [
+        ...SCIP_INDEXER_ARGV.dotnet,
+        posix.basename(root),
+        SCIP_INDEXER_OUTPUT_FLAG.dotnet as string,
+        shard,
+      ],
+    })
+  } finally {
+    await restoreSdkPin()
+  }
+}
+
+/**
  * Run scip_dart in each Dart package (`findDartPackages`). scip_dart needs a
  * package config, and `dart pub get` downloads. So the run writes one that
  * names only the packages of the checkout (`writeDartPackageConfigs`), and
@@ -927,9 +964,9 @@ type RootOutcome =
   | { status: "failed"; error: unknown }
 
 /**
- * Index each root (a checkout-relative folder, `""` for the checkout root)
- * in its own indexer process, then merge the shards with the root as the
- * path prefix. A root that fails gives an `issue`, and the other roots
+ * Index each root (a checkout-relative folder, `""` for the checkout root,
+ * or a build file when `runIn` gives its folder) in its own indexer process,
+ * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
  * is a clean skip. When no root indexed and none failed, the shard is empty.
  */
