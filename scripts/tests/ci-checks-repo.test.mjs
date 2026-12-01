@@ -196,7 +196,8 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
   // An expensive check states its intent in under about 40 words. A check
   // that calls a model or a wall clock is stochastic; a check that reads
-  // remote state or base images by tag is not cacheable.
+  // remote state or base images by tag (an image build, the Compose boot) is
+  // not cacheable.
   for (const check of manifest.checks) {
     const expensive =
       check.lane === "required" ||
@@ -218,7 +219,7 @@ test("the manifest matches its schema and lists each check of each family", asyn
     )
     assert.equal(
       check.cacheable ?? true,
-      !check.lane.startsWith("image-"),
+      !/^(image-|compose-boot$)/.test(check.lane),
       check.id,
     )
   }
@@ -797,6 +798,8 @@ test("the manifest marks exactly the platform-independent checks portable", () =
   assert.deepEqual(
     notPortable,
     [
+      // The image builds and the Compose boot run on the host's Docker.
+      "build:compose",
       "build:image",
       // Cargo builds native code for the host.
       "cargo:test",

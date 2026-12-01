@@ -9,46 +9,37 @@
 # 2. It makes a user, an organization and an API key, then runs
 #    validateTarget: the status, the UI, the OAuth metadata, the MCP
 #    challenge, the OpenAPI spec and an MCP read (list_workspaces).
-# 3. It always removes the project, with its volumes and its images.
+# 3. It always removes its project, with its volumes and its images.
 #
-# No step calls a model, so the stack has no model provider. The `sandbox`
-# network has a fixed subnet, so only one deploy stack can run on a Docker
-# host: a second run waits for the lock of the first. Another deploy stack on
-# the host (`pnpm start`) makes `up` fail with "Pool overlaps".
+# No step calls a model, so the stack has no model provider. Each run has its
+# own project name, ports and `sandbox` subnet, so it touches no other run and
+# no other stack on the host.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 
-project=ctxpipe-compose-boot
-lock="/tmp/$project.lock"
-until mkdir "$lock" 2>/dev/null; do
-  owner="$(cat "$lock/pid" 2>/dev/null || true)"
-  if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
-    # The lock of a run that is gone.
-    rm -rf "$lock"
-  elif [ "$SECONDS" -gt 600 ]; then
-    echo "compose-boot: run ${owner:-?} has held $lock for 10 minutes" >&2
-    exit 1
-  else
-    sleep 5
-  fi
-done
-echo "$$" >"$lock/pid"
-
+project="ctxpipe-compose-boot-$$"
 work="$(mktemp -d)"
+# The Compose file of the checkout with a `sandbox` subnet of this run. The
+# file fixes 172.30.99.0/24 and the addresses in it, and two networks of a
+# Docker host cannot share a subnet.
+sed "s/172\.30\.99\./172.30.$((100 + $$ % 100))./g" docker-compose.yml >"$work/compose.yml"
 port="$(node -e 'const s = require("node:net").createServer().listen(0, "127.0.0.1", () => { console.log(s.address().port); s.close() })')"
 base="http://127.0.0.1:$port"
 # The UI and codesearch get a free port from Docker; only the backend's port
 # must be known before the start, because it is AUTH_BASE_URL.
-cat >"$work/env" <<EOF
+cat >"$work/env" <<ENV
 AUTH_SECRET=$(node -p 'require("node:crypto").randomBytes(32).toString("hex")')
 AUTH_BASE_URL=$base
 CTXPIPE_BACKEND_HOST_PORT=$port
 CTXPIPE_UI_HOST_PORT=0
 CTXPIPE_CODESEARCH_HOST_PORT=0
-EOF
+ENV
 
+# The relative paths of the file (build contexts, mounts, configs) resolve
+# against the repo root.
 compose() {
-  docker compose --progress plain --project-name "$project" --profile deploy \
+  docker compose --progress plain --project-name "$project" \
+    --project-directory . --file "$work/compose.yml" --profile deploy \
     --env-file "$work/env" "$@"
 }
 
@@ -59,14 +50,12 @@ finish() {
     compose logs --no-color --tail 100 || true
   fi
   compose down --volumes --remove-orphans --rmi local || true
-  rm -rf "$work" "$lock"
+  rm -rf "$work"
   exit "$status"
 }
 trap finish EXIT
 trap 'exit 1' INT TERM HUP
 
-# The stack of a run that was killed.
-compose down --volumes --remove-orphans --rmi local
 compose up --build --wait --wait-timeout 300
 
 post() {
