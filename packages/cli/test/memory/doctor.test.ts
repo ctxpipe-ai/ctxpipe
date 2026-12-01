@@ -167,7 +167,15 @@ describe("memory doctor: always-loaded instructions", () => {
       "local/AGENTS.md": 9_000,
       "node_modules/pkg/AGENTS.md": 40_000,
     })
+    // repoWithAgents staged every file; unstage these two, so git ignores them.
+    git(cwd, "rm", "-r", "-q", "--cached", "local", "node_modules")
     writeFileSync(join(cwd, ".gitignore"), "local/\nnode_modules/\n")
+    expect(
+      execFileSync("git", ["check-ignore", "local/AGENTS.md"], {
+        cwd,
+        encoding: "utf8",
+      }),
+    ).toContain("local/AGENTS.md")
     const check = doctorChecks(cwd)["instruction-size"]
     expect(check?.status).toBe("warn")
     expect(check?.detail).toContain("local 32.2 KiB")
