@@ -468,6 +468,7 @@ That deploy:
 - creates the `ctxpipe_console` LOGIN role (no password, `rds_iam`) for an operator console, its schemas `console` and `console_read`, and the row-level security on `openworkflow.workflow_runs` that limits it to `admin.*` jobs. With no console, the role is not used.
 - adds the chat sandbox host on the first upgrade that includes it (new resources only; nothing that holds data is replaced). The deploy waits for the host to report ready before it rolls backend and worker.
 - adds the ClickHouse knowledge store on the first upgrade that includes it (new resources only). The deploy waits until ClickHouse answers; then migrate makes its tables and the two users, before the services roll.
+- runs codesearch as root on the first upgrade with the code indexer sandbox. CloudFormation replaces the codesearch EFS access point (it has no fixed POSIX user now); the file system and its data stay.
 
 ### Bedrock model defaults in 4.0.0
 

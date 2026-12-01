@@ -86,9 +86,10 @@ docker_build_image --platform "${platform}" ${context[@]+"${context[@]}"} ${imag
 # No network: the indexers run with none in the checkout sandbox (ADR-079,
 # decision 5), so each test of the image runs with none too
 # (scipIndexers.realIndexers.test.ts checks it).
-# The capabilities of the codesearch task (ADR-079): the broker changes the
-# uid and the owner of job files, ends the processes of a job uid, and the
-# wrapper drops its capabilities. No other capability.
+# The capabilities of the codesearch container at the sandbox go-live (the
+# capability drops of CTX-1898, which deploys with this change): the broker
+# changes the uid and the owner of job files, ends the processes of a job
+# uid, and the wrapper drops its capabilities. No DAC_OVERRIDE.
 caps=(--cap-drop ALL --cap-add SETUID --cap-add SETGID --cap-add CHOWN --cap-add FOWNER --cap-add KILL --cap-add SETPCAP)
 docker run --platform "${platform}" --init --rm --network none "${caps[@]}" --name "${name}" "${label[@]}" ${mount[@]+"${mount[@]}"} "${IMAGE}" ${args[@]+"${args[@]}"}
 if [ "$selected" -eq 0 ]; then
