@@ -729,8 +729,18 @@ export async function runProjects(checks) {
     }
   }
   return {
+    // An error of one check (a check id with no definition) fails only it.
     records: await Promise.all(
-      checks.map((check) => withSlot(() => runOne(check))),
+      checks.map((check) =>
+        withSlot(() => runOne(check)).catch((error) => ({
+          id: check.id,
+          status: "error",
+          durationMs: 0,
+          cases: [],
+          origin: "runner",
+          message: error.message,
+        })),
+      ),
     ),
   }
 }

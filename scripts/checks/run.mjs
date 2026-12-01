@@ -33,15 +33,16 @@ import { writeTrace } from "./trace.mjs"
 Object.assign(process.env, hostPins)
 // The phase of a check. The phases run in the order of the loop below; the
 // checks of a phase can run at the same time. A package build writes the
-// checkout (`writesCheckout`), so it runs alone, first. The lint and policy
-// checks run together, as in the Lint job of CI: some tests of the CI scripts
-// write fixtures into apps/ui, which the other families read. The OrgBench
-// smoke tier waits in blocking calls, so it runs last.
+// checkout (`writesCheckout`), so it runs alone, first. The tests of the CI
+// scripts (`policy:tests-*`) write fixtures into the checkout (apps/ui), which
+// the other checks read, so they run together before them, as CI runs them
+// three at a time. The OrgBench smoke tier waits in blocking calls, so it runs
+// last.
 const phaseOf = (check) =>
   writesCheckout(check)
     ? "writes"
-    : check.family === "lint" || check.family === "policy"
-      ? "lint"
+    : check.family === "policy" && check.lane.startsWith("tests-")
+      ? "tests"
       : check.family === "eval"
         ? "eval"
         : "other"
@@ -130,7 +131,7 @@ try {
         unrun(id, `The ${family} run failed: ${error.message}`, "runner")
     }
   }
-  for (const phase of ["writes", "lint", "other", "eval"]) {
+  for (const phase of ["writes", "tests", "other", "eval"]) {
     const inPhase = groups.filter((group) => group.phase === phase)
     if (hostWorkers() > 1 && phase !== "writes")
       await Promise.all(inPhase.map(runGroup))
