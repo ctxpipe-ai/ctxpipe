@@ -108,3 +108,52 @@ describe("memory doctor", () => {
     )
   })
 })
+
+// Agents load every AGENTS.md from the root to the folder they work in, and
+// Codex reads at most 32 KiB of them; the text after that is lost.
+describe("memory doctor: always-loaded instructions", () => {
+  function repoWithAgents(files: Record<string, number>): string {
+    const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-doctor-agents-"))
+    git(cwd, "init", "-q")
+    for (const [path, bytes] of Object.entries(files)) {
+      mkdirSync(dirname(join(cwd, path)), { recursive: true })
+      writeFileSync(join(cwd, path), `# Rules\n${"x".repeat(bytes - 8)}`)
+    }
+    git(cwd, "add", "-A")
+    return cwd
+  }
+
+  it("names the folder whose AGENTS.md files near the Codex limit", () => {
+    const cwd = repoWithAgents({
+      "AGENTS.md": 24_000,
+      "apps/ui/AGENTS.md": 6_500,
+      "apps/docs/AGENTS.md": 1_000,
+    })
+    const check = doctorChecks(cwd)["instruction-size"]
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("apps/ui")
+    expect(check?.detail).toContain("apps/ui 29.8 KiB")
+    expect(check?.detail).not.toContain("apps/docs")
+  })
+
+  it("says that Codex cuts the text over the limit", () => {
+    const cwd = repoWithAgents({
+      "AGENTS.md": 24_000,
+      "apps/backend/AGENTS.md": 10_000,
+    })
+    const check = doctorChecks(cwd)["instruction-size"]
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("apps/backend")
+    expect(check?.detail).toMatch(/Codex reads only the first 32 KiB/)
+  })
+
+  it("is ok with room to spare", () => {
+    const cwd = repoWithAgents({
+      "AGENTS.md": 4_000,
+      "apps/ui/AGENTS.md": 2_000,
+    })
+    const check = doctorChecks(cwd)["instruction-size"]
+    expect(check?.status).toBe("ok")
+    expect(check?.detail).toContain("5.9 KiB")
+  })
+})
