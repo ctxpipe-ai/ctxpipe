@@ -51,8 +51,10 @@ import {
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
  *
- * - Go, TypeScript, Python, Java, Clang, Ruby, and .NET are the scip-code /
- *   Sourcegraph indexers.
+ * - Go, Python, Java, Clang, Ruby, and .NET are the scip-code / Sourcegraph
+ *   indexers.
+ * - TypeScript uses scip-tsrs (packages/scip-tsrs, ADR-077). A project with
+ *   `.svelte` files uses scip-typescript (`indexTypeScriptProject`).
  * - Rust uses rust-analyzer's built-in `scip` command.
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
@@ -67,7 +69,7 @@ export const SCIP_INDEXER_ARGV: Readonly<
   Record<ScipIndexerId, readonly string[]>
 > = {
   go: ["scip-go", "index"],
-  typescript: ["scip-typescript", "index"],
+  typescript: ["scip-tsrs", "index"],
   python: ["scip-python", "index", "."],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip"],
@@ -168,24 +170,30 @@ async function runIndexerProcess(input: {
   await withScipIndexerSlot(async () => {
     await boundIndexerCacheBestEffort()
     await withIndexerRunDir(INDEXER_CACHE_DIR, (tempDir) =>
-      trace
-        .getTracer("codesearch")
-        .startActiveSpan(
-          "scip.indexer.process",
-          { attributes: { "scip.indexer": input.indexerId } },
-          async (span) => {
-            try {
-              await runIndexerSubprocess({ ...input, tempDir }, span)
-            } catch (error) {
-              const message = errorMessage(error)
-              span.recordException(error instanceof Error ? error : message)
-              span.setStatus({ code: SpanStatusCode.ERROR, message })
-              throw error
-            } finally {
-              span.end()
-            }
+      trace.getTracer("codesearch").startActiveSpan(
+        "scip.indexer.process",
+        {
+          attributes: {
+            "scip.indexer": input.indexerId,
+            ...(input.heapMb ? { "scip.process.heap_mb": input.heapMb } : {}),
+            ...(input.rssLimitMb === undefined
+              ? {}
+              : { "scip.process.rss_limit_mb": input.rssLimitMb }),
           },
-        ),
+        },
+        async (span) => {
+          try {
+            await runIndexerSubprocess({ ...input, tempDir }, span)
+          } catch (error) {
+            const message = errorMessage(error)
+            span.recordException(error instanceof Error ? error : message)
+            span.setStatus({ code: SpanStatusCode.ERROR, message })
+            throw error
+          } finally {
+            span.end()
+          }
+        },
+      ),
     )
   })
 }
@@ -477,10 +485,11 @@ function indexerProcessMemoryMb(): number | undefined {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-typescript, scip-python): the
- * process memory less 256 MB outside the heap (it was about 170 MB). In a
- * 6 GiB container with two slots, the heap is 2995 MB. With no memory limit,
- * the heap is 4096 MB. The heap is never less than 512 MB.
+ * The V8 heap of a Node-based indexer (scip-python, and scip-typescript for
+ * a Svelte project): the process memory less 256 MB outside the heap (it was
+ * about 170 MB). In a 6 GiB container with two slots, the heap is 2995 MB.
+ * With no memory limit, the heap is 4096 MB. The heap is never less than
+ * 512 MB.
  */
 function nodeIndexerHeapMb(): number {
   const memoryMb = indexerProcessMemoryMb()
@@ -494,9 +503,14 @@ type ProjectOutcome =
   | { status: "failed"; error: unknown }
 
 /**
- * Index every TypeScript project in its own process, so one project's heap or
- * config failure cannot sink the rest, then merge the per-project shards.
+ * Index each TypeScript project in its own process, so that a memory or
+ * config failure of one project does not stop the other projects. Then merge
+ * the shards of the projects.
  *
+ * - scip-tsrs indexes a project. It has no heap flag, so it stops as a
+ *   memory-fit failure above the memory of one SCIP indexer, as
+ *   rust-analyzer. A project with `.svelte` files runs scip-typescript with
+ *   the Node heap. Both write the same messages (ADR-077, decision 5).
  * - Projects without inputs are skipped.
  * - Some projects failing yields an `issue` for the repository status.
  * - All failing throws, except in a repository that only has nested configs
@@ -511,7 +525,6 @@ async function runTypeScriptIndexer(input: {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
     await prepareTypeScriptWorkspace(input.checkoutPath, workspace)
-  const heapMb = nodeIndexerHeapMb()
   const outcomes: Array<{ dir: string; outcome: ProjectOutcome }> = []
   await rm(input.shardPath, { force: true })
   try {
@@ -520,7 +533,7 @@ async function runTypeScriptIndexer(input: {
       let outcome = await indexTypeScriptProject({
         ...input,
         configPath,
-        heapMb,
+        svelte: project.svelte,
       })
       // A config error (usually an `extends` base only an install provides):
       // retry once with the project's own config without `extends`.
@@ -528,7 +541,7 @@ async function runTypeScriptIndexer(input: {
         const retry = await indexTypeScriptProject({
           ...input,
           configPath: await standaloneConfig(project.dir),
-          heapMb,
+          svelte: project.svelte,
         })
         if (retry.status !== "failed") {
           tryEmitIndexEvent(
@@ -565,7 +578,9 @@ async function runTypeScriptIndexer(input: {
       failed: failed.length,
       failedProjects: failed.map(({ dir }) => dir || "."),
       linkedPackages: workspace.packages.length,
-      heapMb,
+      svelteProjects: workspace.projects.filter(({ svelte }) => svelte).length,
+      heapMb: nodeIndexerHeapMb(),
+      rssLimitMb: indexerProcessMemoryMb(),
     })
 
     if (shards.length === 0 && failed.length > 0 && !incidental) {
@@ -609,63 +624,78 @@ async function runTypeScriptIndexer(input: {
   }
 }
 
+/**
+ * Index one TypeScript project with scip-tsrs, which stops above the memory
+ * of one SCIP indexer. A project with `.svelte` files runs scip-typescript
+ * with the Node heap: scip-tsrs does not index Svelte (ADR-077, decision 6),
+ * and scip-typescript writes the same symbol strings and messages.
+ */
 async function indexTypeScriptProject(input: {
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
   configPath: string
-  heapMb: number
+  svelte: boolean
 }): Promise<ProjectOutcome> {
+  const { argv, heapMb, rssLimitMb } = input.svelte
+    ? {
+        argv: ["scip-typescript", "index"],
+        heapMb: nodeIndexerHeapMb(),
+        rssLimitMb: undefined,
+      }
+    : {
+        argv: SCIP_INDEXER_ARGV.typescript,
+        heapMb: undefined,
+        rssLimitMb: indexerProcessMemoryMb(),
+      }
   const project = relative(input.checkoutPath, dirname(input.configPath)) || "."
   const shard = join(
     dirname(input.shardPath),
     `.${basename(input.shardPath)}.${randomUUID()}.tmp`,
   )
-  return trace
-    .getTracer("codesearch")
-    .startActiveSpan(
-      "scip.typescript.project",
-      { attributes: { "scip.project": project, "scip.heap_mb": input.heapMb } },
-      async (span): Promise<ProjectOutcome> => {
-        try {
-          await runIndexerProcess({
-            indexerId: "typescript",
-            checkoutPath: input.checkoutPath,
-            env: input.env,
-            heapMb: input.heapMb,
-            argv: [
-              ...SCIP_INDEXER_ARGV.typescript,
-              "--output",
-              shard,
-              input.configPath,
-            ],
-          })
-          await verifyShard("typescript", shard)
-          span.setAttribute("scip.outcome", "indexed")
-          return { status: "indexed", shard }
-        } catch (error) {
-          await removeFileBestEffort(shard)
-          const message = errorMessage(error)
-          // Nothing to index, as opposed to a config that failed to load
-          // (which also ends in "no files got indexed", after diagnostics).
-          if (
-            /no files got indexed|no indexable files in project/.test(
-              message,
-            ) &&
-            !hasConfigDiagnostics(error)
-          ) {
-            span.setAttribute("scip.outcome", "empty")
-            return { status: "empty" }
-          }
-          span.setAttribute("scip.outcome", "failed")
-          span.recordException(error instanceof Error ? error : message)
-          span.setStatus({ code: SpanStatusCode.ERROR, message })
-          return { status: "failed", error }
-        } finally {
-          span.end()
-        }
+  return trace.getTracer("codesearch").startActiveSpan(
+    "scip.typescript.project",
+    {
+      attributes: {
+        "scip.project": project,
+        "scip.typescript.indexer": argv[0],
+        ...(heapMb === undefined ? {} : { "scip.heap_mb": heapMb }),
       },
-    )
+    },
+    async (span): Promise<ProjectOutcome> => {
+      try {
+        await runIndexerProcess({
+          indexerId: "typescript",
+          checkoutPath: input.checkoutPath,
+          env: input.env,
+          heapMb,
+          rssLimitMb,
+          argv: [...argv, "--output", shard, input.configPath],
+        })
+        await verifyShard("typescript", shard)
+        span.setAttribute("scip.outcome", "indexed")
+        return { status: "indexed", shard }
+      } catch (error) {
+        await removeFileBestEffort(shard)
+        const message = errorMessage(error)
+        // Nothing to index, as opposed to a config that failed to load
+        // (which also ends in "no files got indexed", after diagnostics).
+        if (
+          /no files got indexed|no indexable files in project/.test(message) &&
+          !hasConfigDiagnostics(error)
+        ) {
+          span.setAttribute("scip.outcome", "empty")
+          return { status: "empty" }
+        }
+        span.setAttribute("scip.outcome", "failed")
+        span.recordException(error instanceof Error ? error : message)
+        span.setStatus({ code: SpanStatusCode.ERROR, message })
+        return { status: "failed", error }
+      } finally {
+        span.end()
+      }
+    },
+  )
 }
 
 /**

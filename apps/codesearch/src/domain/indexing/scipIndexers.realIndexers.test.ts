@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process"
 import {
   cp,
   mkdir,
@@ -17,8 +18,10 @@ import { decodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go, scip_dart and scip-dotnet of the codesearch
-// image (release-assets.txt pins the first four for amd64 and arm64, the Dockerfile ARGs the others). The image has the
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip-go,
+// scip-tsrs, scip-typescript, scip_dart and scip-dotnet of the codesearch
+// image (release-assets.txt pins the first five for amd64 and arm64, the
+// Dockerfile the others). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
@@ -27,6 +30,10 @@ type Document = {
   relativePath: string
   symbols?: { symbol: string }[]
   occurrences?: { symbol: string }[]
+}
+
+function documentsOf(index: Uint8Array): Document[] {
+  return (decodeScipIndex(index).documents ?? []) as Document[]
 }
 
 async function indexFixture(
@@ -47,8 +54,7 @@ async function indexFixture(
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
     const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
-    const documents = (decodeScipIndex(await readFile(shardPath)).documents ??
-      []) as Document[]
+    const documents = documentsOf(await readFile(shardPath))
     return {
       result,
       checkoutFiles: await readdir(checkoutPath, { recursive: true }),
@@ -353,6 +359,70 @@ it(
         expect.stringContaining("Fixture/Greeter#Greet()."),
         expect.stringContaining("Tools/Stamp#Now()."),
       ]),
+    )
+  },
+)
+
+/** The global symbols of the fixture package in the occurrences, sorted. */
+const fixtureSymbols = (references: string[]) =>
+  [
+    ...new Set(references.filter((symbol) => symbol.includes(" fixture "))),
+  ].sort()
+
+it(
+  "indexes a TypeScript project with the real scip-tsrs, with the symbols of scip-typescript",
+  { timeout: 120_000 },
+  async () => {
+    let reference: string[] = []
+    const { result, paths, symbols, references } = await indexFixture(
+      "scip-typescript",
+      "typescript",
+      // The same project with scip-typescript 0.6.2, the indexer before
+      // scip-tsrs, before codesearch runs. The index goes outside the
+      // checkout. Library symbols differ by design (ADR-077, decision 3), so
+      // the test compares only the symbols of the fixture package.
+      async (checkoutPath) => {
+        const output = join(checkoutPath, "..", "reference.scip")
+        execFileSync(
+          "scip-typescript",
+          ["index", "--output", output, "tsconfig.json"],
+          { cwd: checkoutPath, stdio: "pipe" },
+        )
+        reference = documentsOf(await readFile(output)).flatMap((document) =>
+          (document.occurrences ?? []).map(({ symbol }) => symbol),
+        )
+      },
+    )
+    expect(result).toEqual({})
+    expect(paths.sort()).toEqual(["src/greeter.ts", "src/main.ts"])
+    expect(symbols).toContain(
+      "scip-typescript npm fixture 0.1.0 src/`greeter.ts`/Greeter#greet().",
+    )
+    expect(fixtureSymbols(references)).toEqual(fixtureSymbols(reference))
+    expect(fixtureSymbols(references).length).toBeGreaterThan(5)
+  },
+)
+
+it(
+  "indexes a TypeScript project that has .svelte files with the real scip-typescript",
+  { timeout: 120_000 },
+  async () => {
+    const { result, paths, references } = await indexFixture(
+      "scip-typescript",
+      "typescript",
+      async (checkoutPath) => {
+        await writeFile(
+          join(checkoutPath, "src/Card.svelte"),
+          '<script lang="ts">\n  import { Greeter } from "./greeter.js"\n  export let name: string\n  const text = new Greeter(name).greet({ name: "card" })\n</script>\n\n<p>{text}</p>\n',
+        )
+      },
+    )
+    expect(result).toEqual({})
+    // scip-tsrs does not index Svelte: only scip-typescript writes this
+    // document (ADR-077, decision 6).
+    expect(paths).toContain("src/Card.svelte")
+    expect(references).toContain(
+      "scip-typescript npm fixture 0.1.0 src/`greeter.ts`/Greeter#greet().",
     )
   },
 )
