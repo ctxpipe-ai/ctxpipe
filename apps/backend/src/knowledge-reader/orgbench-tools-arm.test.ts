@@ -54,7 +54,7 @@ The preview cache keys on the URL only.
 
 ### 2026-03-02T10:00:00Z · person-0034
 
-We decided to key the cache on the content type too.
+We decided to key the cache on the content type too, in preview_key.
 
 ### 2026-03-03T10:00:00Z · ci-helper[bot] (bot)
 
@@ -286,7 +286,7 @@ describe("the source twin of the arm tools", () => {
       [
         "person-0034",
         "User",
-        "We decided to key the cache on the content type too.",
+        "We decided to key the cache on the content type too, in preview_key.",
       ],
       ["ci-helper[bot]", "Bot", "Labels updated."],
     ])
@@ -335,42 +335,51 @@ describe("the source twin of the arm tools", () => {
     expect(diff.status).toBe(404)
   })
 
-  it("searches issues with the AND of the stemmed words and the qualifiers, best match first", async () => {
+  it("searches issues with the AND of the words and the qualifiers, best match first", async () => {
     const search = async (q: string) =>
       (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`)).body as {
         total_count: number
         items: Array<{ number: number }>
       }
-    // "caches" and "keyed" match "cache" and "key"; the title weighs more:
-    // both words are in the title of the pull request.
-    expect(
-      (await search("repo:acme/server caches keyed")).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([9, 7])
+    const numbers = async (q: string) =>
+      (await search(q)).items.map((i) => i.number)
+    // A base form matches its inflections ("key" matches "keys"); the title
+    // weighs more: both words are in the title of the pull request.
+    expect(await numbers("repo:acme/server key cache")).toEqual([9, 7])
     expect(
       (await search("repo:acme/server cache kubernetes")).total_count,
     ).toBe(0)
-    expect(
-      (await search("repo:acme/server is:pr cache")).items.map((i) => i.number),
-    ).toEqual([9])
-    expect(
-      (await search('repo:acme/server label:"area: previews"')).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([7])
-    expect(
-      (await search("org:acme created:>2026-03-04")).items.map((i) => i.number),
-    ).toEqual([9])
-    expect(
-      (await search("org:acme cache -normalized")).items.map((i) => i.number),
-    ).toEqual([7])
-    expect(
-      (await search('org:acme "upstream server" in:title')).items.map(
-        (i) => i.number,
-      ),
-    ).toEqual([7])
+    expect(await numbers("repo:acme/server is:pr cache")).toEqual([9])
+    expect(await numbers('repo:acme/server label:"area: previews"')).toEqual([
+      7,
+    ])
+    expect(await numbers("org:acme created:>2026-03-04")).toEqual([9])
+    expect(await numbers('org:acme "upstream server" in:title')).toEqual([7])
     expect((await get("/api/v3/search/code?q=cache")).status).toBe(422)
+  })
+
+  it("matches the words as real GitHub search does", async () => {
+    const numbers = async (q: string) =>
+      (
+        (await get(`/api/v3/search/issues?q=${encodeURIComponent(q)}`))
+          .body as { items: Array<{ number: number }> }
+      ).items.map((i) => i.number)
+    // An inflection matches only itself, and a word is no prefix.
+    expect(await numbers("repo:acme/server keys")).toEqual([7])
+    expect(await numbers("repo:acme/server keyed")).toEqual([])
+    expect(await numbers("repo:acme/server previ")).toEqual([])
+    // A word with `_` or `.` is one word, not the AND of its parts.
+    expect(await numbers("repo:acme/server preview_key")).toEqual([7])
+    expect(await numbers("repo:acme/server key_preview")).toEqual([])
+    // A phrase matches across punctuation.
+    expect(await numbers('repo:acme/server "previews key"')).toEqual([9])
+    // A number matches the number of the item.
+    expect(await numbers("repo:acme/server 9")).toEqual([9])
+    expect(await numbers("repo:acme/server #9")).toEqual([9])
+    // `-` negates only a qualifier; NOT negates a word.
+    expect(await numbers("org:acme cache -normalized")).toEqual([9])
+    expect(await numbers("org:acme cache NOT normalized")).toEqual([7])
+    expect(await numbers("org:acme cache -is:pr")).toEqual([7])
   })
 
   it("answers the GraphQL queries of the GitHub MCP server as a server with no issue fields", async () => {
