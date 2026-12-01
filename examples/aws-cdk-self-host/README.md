@@ -163,6 +163,13 @@ The AWS credentials must stay valid for the whole run. An SSO session that ends 
 
 The release test is also the check `build:selfhost-release:packages/aws-cdk/CHANGELOG.md` ([`scripts/checks/README.md`](../../scripts/checks/README.md), "Builds"). Only a change to `packages/aws-cdk/CHANGELOG.md` selects it, and that file changes only in a version PR. On the version-PR branch, set the values of the table and `AWS_PROFILE`, then run `factory check`. It runs the release test with `--require-checkout-match`, and stores the pass for the merge gate.
 
+### Rules for test stacks
+
+- The sandbox account holds only ctxpipe stacks under test. The agents, evals, the release test runner and the scoring run on the agent host through the factory CLI, not in the sandbox account.
+- A test stack gets a name under `ctxpipe.dev`, behind Cloudflare Access. Do not add a new domain for tests. A person adds the DNS record, as the DNS administrator of a customer does.
+- Each feature works with `modelProvider` kind `bedrock`. Only the decision model uses OpenRouter. Release tests run at the default Bedrock quotas of a new account, never at raised quotas, so that they show what a new self-hoster gets.
+- The construct goes into a customer's existing setup. Accept existing resources (a VPC, a certificate, DNS outside Route 53, for example Cloudflare), and create one only as the default.
+
 ## Upgrading an existing stack
 
 Published `@ctxpipe/aws-cdk` versions are the upgrade unit. Bump the package and redeploy — no new `CtxPipe` props, no second `DATABASE_URL` in this example app, and no `psql`.

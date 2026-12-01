@@ -29,6 +29,8 @@ Connection **ctxpipe ClickHouse**. The dashboards, the saved searches and the de
 
 Sessions charts stay empty while browser replay is off.
 
+A false alert is a defect. When an alert fires on a normal event (a scale-up, a Spot replacement, a deploy restart, a preview clone), do not call it expected. Fix the alert at once (its threshold, its scope, or its filter), and prove the fix on recent data: it must not fire on the normal events and must still fire on a real failure. A watch also checks that production deploys land: the newest result of the factory `hosted` workflow, the migrate errors, and a running backend image from a recent `main`. Feature telemetry alone stays green while production runs old code.
+
 ## MCP
 
 Repo config: [`.mcp.json`](../../.mcp.json) (Claude Code), [`.codex/config.toml`](../../.codex/config.toml) (Codex) and [`.cursor/mcp.json`](../../.cursor/mcp.json) (Cursor). The server lists are the same.

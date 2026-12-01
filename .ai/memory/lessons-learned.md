@@ -707,3 +707,9 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** operations
 - **Date:** 2026-11-14
 - **Source:** a script that ran an old deploy run again almost rolled production back
+
+### Ingestion fixes cover all orgs
+- **Rule:** Do not tune ingestion (skills, limits, validator rules, gates) for only the org that you watch. Before you act on a finding or a fix, check it against the data of each org with ingestion v2 activity (the internal test org too) and against public fixture repositories. Group each telemetry query that motivates a change by org, and report the split. Prefer limits and rules from percentiles across orgs. Prove a change with a clean ingestion of more than one org and of a fixture repository.
+- **Category:** ingestion
+- **Date:** 2026-10-30
+- **Source:** team lead warning while following the re-ingestion of one org: the repository shapes of one org are not the general case
