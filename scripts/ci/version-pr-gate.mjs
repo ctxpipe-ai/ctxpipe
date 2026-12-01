@@ -30,7 +30,7 @@ const read = (side, path) => git("cat-file", "blob", `${commits[side]}:${path}`)
 const regular = "100644"
 
 // Why the diff does more than release versions, or undefined.
-function versionOnly() {
+function notVersionOnly() {
   const parents = git("rev-list", "--parents", "-n", "1", commits.head)
     .trim()
     .split(" ")
@@ -82,7 +82,7 @@ function versionOnly() {
 
 // Why the release notes of @ctxpipe/aws-cdk have no section for its new
 // version, or undefined.
-function changelogSection() {
+function noChangelogSection() {
   const version = (side) =>
     JSON.parse(read(side, "packages/aws-cdk/package.json")).version
   const next = version("head")
@@ -94,13 +94,13 @@ function changelogSection() {
   return undefined
 }
 
-const only = versionOnly()
+const notOnly = notVersionOnly()
 const failures = [
-  only,
+  notOnly,
   // The section check reads the files that the first check judged.
-  only
+  notOnly
     ? "not checked, because the diff does more than release versions"
-    : changelogSection(),
+    : noChangelogSection(),
 ]
 const names = [
   "The diff only releases versions",

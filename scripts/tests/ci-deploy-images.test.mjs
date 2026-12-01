@@ -682,17 +682,16 @@ test("a push to main runs the deploy, also when no image builds", () => {
 test("a push to main checks the version PR only when release opened or updated it (CTX-1736)", () => {
   const run = (options) =>
     jobsThatRun({ event: "push", build: '[{"image":"ui"}]', ...options })
-  const gate = ["version_pr_gate"]
-  const has = (jobs) => gate.filter((name) => jobs.includes(name))
-  assert.deepEqual(has(run({ versionPr: "432" })), gate)
+  const gate = (jobs) => jobs.includes("version_pr_gate")
+  assert.equal(gate(run({ versionPr: "432" })), true)
   // A push that builds no image skips the build jobs before Release.
-  assert.deepEqual(has(run({ versionPr: "432", build: "[]" })), gate)
+  assert.equal(gate(run({ versionPr: "432", build: "[]" })), true)
   // A run that published has no version PR.
-  assert.deepEqual(has(run({})), [])
-  assert.deepEqual(has(run({ versionPr: "432", broken: ["release"] })), [])
+  assert.equal(gate(run({})), false)
+  assert.equal(gate(run({ versionPr: "432", broken: ["release"] })), false)
   // A dispatch runs no release job.
-  assert.deepEqual(
-    has(
+  assert.equal(
+    gate(
       jobsThatRun({
         event: "workflow_dispatch",
         deploy: true,
@@ -700,7 +699,7 @@ test("a push to main checks the version PR only when release opened or updated i
         versionPr: "432",
       }),
     ),
-    [],
+    false,
   )
 })
 
