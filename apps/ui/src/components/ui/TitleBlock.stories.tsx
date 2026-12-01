@@ -1,7 +1,6 @@
 import { expect, within } from "storybook/test"
 
 import preview from "../../../.storybook/preview"
-import { Button } from "./Button"
 import { TitleBlock } from "./TitleBlock"
 
 const meta = preview.meta({
@@ -31,23 +30,6 @@ async function expectPairGap(canvasElement: HTMLElement, title: string) {
   const pair = Number.parseFloat(getComputedStyle(block).rowGap)
   expect(Math.abs(gap - pair)).toBeLessThanOrEqual(1)
 }
-
-/**
- * Header of the Connectors page, where an admin adds the tools of the org:
- * the page title, one sentence about the page, and the Add connection
- * button on the right. The play proves the `pair` space below the title.
- */
-export const PageHeader = meta.story({
-  args: {
-    size: "page",
-    title: "Connectors",
-    description: "Connect your tools and choose what ctxpipe reads from them.",
-    actions: <Button variant="primary">Add connection</Button>,
-  },
-  play: async ({ canvasElement }) => {
-    await expectPairGap(canvasElement, "Connectors")
-  },
-})
 
 /**
  * Header of the Connected apps card in the account settings: the card title

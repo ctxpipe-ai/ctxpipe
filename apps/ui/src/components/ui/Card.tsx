@@ -45,13 +45,16 @@ function CardHeader(props: { title: ReactNode; description?: ReactNode }) {
 
 /**
  * The body of a `Card`, with the side padding of the card. Put the main content
- * of the card in it.
+ * of the card in it. The body has the cap trim at its top: when it starts with
+ * a text block, that text starts at the `related` gap below the header. A
+ * flex or a grid child stops the trim, so give the text in it a `type-*` role
+ * (as `CardEmpty` does).
  */
 function CardContent({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       data-slot="card-content"
-      className={twMerge("px-5 last:pb-5", className)}
+      className={twMerge("px-5 last:pb-5 trim-cap-start", className)}
       {...props}
     />
   )

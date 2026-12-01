@@ -15,7 +15,7 @@ export function AuthPanel(
       {...props}
       // A named panel (a loading state) is a region, as a named section is.
       role={props["aria-label"] ? "region" : undefined}
-      className="block space-y-6 p-6 trim-cap-start"
+      className="block space-y-group p-6 trim-cap-start"
     />
   )
 }
