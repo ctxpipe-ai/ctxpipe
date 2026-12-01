@@ -5,7 +5,10 @@ state, with no freeze. Only the freeze step (`flink_freeze.py`) and the task
 miner read `raw/`. Each step resumes: a page or a message that is on disk is
 not fetched again.
 
-  python flink_pull.py --root ~/.cache/ctxpipe-bench/flink jira|confluence|mail|github|repos
+  python flink_pull.py --root ~/.cache/ctxpipe-bench/flink STEP
+
+STEP is jira, jira-old, jira-remotelinks, confluence, confluence-versions,
+mail, github, github-extra or repos.
 
 The anonymous APIs of the ASF get at most one call each second, with a
 descriptive User-Agent. GitHub uses the token of `gh auth token`.
@@ -16,7 +19,6 @@ import email
 import email.policy
 import json
 import mailbox
-import os
 import subprocess
 import sys
 import time
@@ -179,10 +181,11 @@ def pull_confluence_versions(raw, snapshot_t):
         write(target, found or {"id": page["id"], "missing": True})
 
 
-def is_automatic(email):
-    subject = email.get("subject") or ""
-    sender = email.get("from") or ""
-    return subject.startswith("[jira]") or "(Jira)" in sender or sender.startswith("GitBox") or subject.startswith("[GitHub]")
+def is_automatic(item):
+    """True for an automatic notice of the list: a Jira, GitBox or GitHub mail."""
+    subject = (item.get("subject") or "").strip().lower()
+    sender = (item.get("from") or "").strip()
+    return subject.startswith(("[jira]", "[github]")) or "(Jira)" in sender or sender.startswith("GitBox")
 
 
 def mbox_parts(path):
@@ -288,11 +291,11 @@ def graphql(token, query, variables):
     result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
     if result.get("errors"):
         raise RuntimeError(json.dumps(result["errors"])[:500])
-    limit = result["data"]["rateLimit"]
-    if limit["remaining"] < 200:
+    limit = result["data"].get("rateLimit")
+    if limit and limit["remaining"] < 200:
         print(f"GitHub rate limit low ({limit}); wait for the reset", file=sys.stderr)
         time.sleep(600)
-    return result["data"]["repository"]
+    return result["data"]
 
 
 def pull_github(raw):
@@ -310,7 +313,7 @@ def pull_github(raw):
                 if page_file.exists():
                     page = json.loads(page_file.read_text())
                 else:
-                    page = graphql(token, query, {"owner": "apache", "name": name, "after": after})[("pullRequests" if kind == "pulls" else "issues")]
+                    page = graphql(token, query, {"owner": "apache", "name": name, "after": after})["repository"][("pullRequests" if kind == "pulls" else "issues")]
                     write(page_file, page)
                 nodes = page["nodes"]
                 print(f"github {name} {kind} page {index}: {len(nodes)} (oldest {nodes[-1]['createdAt'] if nodes else '-'})", file=sys.stderr)
@@ -331,29 +334,25 @@ ISSUE_EVENT_FIELDS = """
   ... on ClosedEvent { createdAt }
   ... on ReopenedEvent { createdAt }
 """
-EVENT_FIELDS = """
-  __typename
-  ... on LabeledEvent { createdAt label { name } }
-  ... on UnlabeledEvent { createdAt label { name } }
-  ... on AssignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
-  ... on UnassignedEvent { createdAt assignee { ... on User { login } ... on Bot { login } } }
+EVENT_FIELDS = ISSUE_EVENT_FIELDS + """
   ... on ReviewRequestedEvent { createdAt requestedReviewer { ... on User { login } } }
   ... on ReviewRequestRemovedEvent { createdAt requestedReviewer { ... on User { login } } }
   ... on ReadyForReviewEvent { createdAt }
   ... on ConvertToDraftEvent { createdAt }
-  ... on ClosedEvent { createdAt }
-  ... on ReopenedEvent { createdAt }
   ... on HeadRefForcePushedEvent { createdAt }
   ... on PullRequestCommit { commit { committedDate pushedDate } }
 """
 
 
 def github_nodes(raw):
+    """Each pull request and issue of the GraphQL pages that was created since
+    SINCE. The last page of a list also holds older items: they are left out."""
     for folder in sorted((raw / "github" / "apache").glob("*")):
         for kind in ("pulls", "issues"):
             for page in sorted((folder / kind).glob("[0-9]*.json")):
                 for node in json.loads(page.read_text())["nodes"]:
-                    yield folder.name, kind, node
+                    if node["createdAt"][:10] >= SINCE:
+                        yield folder.name, kind, node
 
 
 def truncated(node):
@@ -401,16 +400,12 @@ def pull_github_extra(raw, snapshot_t):
     for start in range(0, len(changed), 25):
         batch = changed[start : start + 25]
         query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, ISSUE_EVENT_FIELDS)
-        body = json.dumps({"query": query, "variables": {"ids": [node["id"] for _, _, node in batch]}}).encode()
-        result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
-        if result.get("errors"):
-            raise RuntimeError(json.dumps(result["errors"])[:500])
-        for (repo, kind, node), timeline in zip(batch, result["data"]["nodes"]):
+        data = graphql(token, query, {"ids": [node["id"] for _, _, node in batch]})
+        for (repo, kind, node), timeline in zip(batch, data["nodes"]):
             # More than 100 events after T: the next pages of the same list.
             while timeline["after"]["pageInfo"]["hasNextPage"]:
                 more = "query($id: ID!, $after: String) { node(id: $id) { ... on %s { after: timelineItems(since: \"%s\", first: 100, after: $after, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } } } }" % ("PullRequest" if kind == "pulls" else "Issue", snapshot_t, PULL_EVENTS if kind == "pulls" else ISSUE_EVENTS, EVENT_FIELDS if kind == "pulls" else ISSUE_EVENT_FIELDS)
-                page = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=json.dumps({"query": more, "variables": {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]}}).encode(), pace=0.3)
-                after = page["data"]["node"]["after"]
+                after = graphql(token, more, {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]})["node"]["after"]
                 timeline["after"]["nodes"].extend(after["nodes"])
                 timeline["after"]["pageInfo"] = after["pageInfo"]
             write(raw / "github" / "apache" / repo / "timeline" / f"{node['number']}.json", timeline)

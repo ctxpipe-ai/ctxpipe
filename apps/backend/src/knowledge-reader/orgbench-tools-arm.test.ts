@@ -519,11 +519,11 @@ task = run.BENCH / "tasks" / "zulip-v2" / "zulip-t1-python-zulip-api-938"
 job = run.job_config(args, config, twin, "tools", config["arms"]["tools"], model, task, "r1", corpus)
 import os
 os.environ.update(ANTHROPIC_BASE_URL="https://example.invalid", ANTHROPIC_AUTH_TOKEN="model-key")
-env = run.harbor_env(args, config, config["arms"]["tools"], model, "r1", None, corpus)
+env = run.harbor_env(args, config, twin, config["arms"]["tools"], model, "r1", None, corpus)
 print(json.dumps({
   "job": job,
   "env": {k: v for k, v in env.items() if k.startswith(("SOURCE_TWIN", "GITHUB_SNAPSHOT", "MCP_PROXY"))},
-  "preamble": run.preamble(config, twin, config["arms"]["tools"]),
+  "preamble": run.preamble(config, twin, config["arms"]["tools"], "tools"),
   # The Harbor of the host is no part of the key that this test checks.
   "keys": [(setattr(run, "version", lambda name: "1.0"), run.cache_key(config, twin, arm, model, task, 1, None))[1] for arm in ("tools", "b1plus")],
 }))`,

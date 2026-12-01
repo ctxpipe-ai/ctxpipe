@@ -28,6 +28,7 @@ import re
 import shutil
 from pathlib import Path
 
+from flink_pull import github_nodes, is_automatic
 from store_check import when
 
 SITES = {
@@ -224,13 +225,6 @@ class Freeze:
 
     # GitHub
 
-    def github_nodes(self):
-        for folder in sorted((self.raw / "github" / "apache").glob("*")):
-            for kind in ("pulls", "issues"):
-                for page in sorted((folder / kind).glob("[0-9]*.json")):
-                    for node in json.loads(page.read_text())["nodes"]:
-                        yield folder.name, kind, node
-
     @staticmethod
     def user(actor):
         if actor is None:
@@ -323,9 +317,9 @@ class Freeze:
     def github(self):
         count = 0
         # Each item made at or before T is in the store, so these are its URLs.
-        self.github_kept = {node["url"] for _, _, node in self.github_nodes() if self.before(node["createdAt"])}
+        self.github_kept = {node["url"] for _, _, node in github_nodes(self.raw) if self.before(node["createdAt"])}
         status_names = {"ADDED": "added", "DELETED": "removed", "RENAMED": "renamed", "COPIED": "copied", "CHANGED": "changed"}
-        for repo, kind, node in self.github_nodes():
+        for repo, kind, node in github_nodes(self.raw):
             if not self.before(node["createdAt"]):
                 self.drops["github: item after T"] += 1
                 continue
@@ -469,7 +463,7 @@ class Freeze:
         for path in sorted((folder / "messages").glob("*.json")):
             message = json.loads(path.read_text())
             # The pull keeps only human mail; an automatic notice is left out here too.
-            if "id" not in message or (message.get("subject") or "").startswith("[jira]") or "(Jira)" in (message.get("from") or ""):
+            if "id" not in message or is_automatic(message):
                 continue
             if int(message["epoch"]) > self.t.timestamp():
                 self.drops["mail: message after T"] += 1
