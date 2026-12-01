@@ -135,8 +135,11 @@ def checkout(repos):
     return f"The repositories of the question are checked out at the snapshot commit: {places}."
 
 
-def preamble(config, twin, arm, repos):
-    where = arm["where"].format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
+def preamble(config, twin, arm, arm_name, repos):
+    # A twin can give an arm its own sources text (`where` of the twin). A
+    # build of a generation (`ctx:kept`, `ctx:c1`) is its arm (`ctx`).
+    where = twin.get("where", {}).get(arm_name.split(":")[0], arm["where"])
+    where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
     return config["preamble"].format(about=twin["about"], where=where)
 
 
@@ -177,7 +180,22 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             {"type": "bind", "source": str(corpus_dir / "repos" / name), "target": f"/app/org/repos/{name}", "read_only": True}
             for _, name in task_repos(task_dir)
         ]
-    if arm.get("sourceTools"):
+    if arm.get("sourceTools") and twin.get("store"):
+        # The store twin with the GitHub and Atlassian MCP servers
+        # (store-tools.yaml): the agent reaches no real host of the org.
+        environment["extra_docker_compose"].append(str(BENCH / "store-tools.yaml"))
+        hosts += ["github-snapshot", "atlassian-snapshot", "lists-snapshot"]
+        agent["mcp_servers"] = [
+            {
+                "name": "github",
+                "transport": "streamable-http",
+                "url": "http://github-snapshot:8082/",
+                # The server takes a token of each request; the twin needs none, so this one is not a credential.
+                "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
+            },
+            {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"},
+        ]
+    elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
         # reaches no real GitHub or Zulip host.
@@ -190,7 +208,7 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             # The server takes a token of each request; the twin needs none, so this one is not a credential.
             "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
         }]
-    instructions = [preamble(config, twin, arm, task_repos(task_dir))]
+    instructions = [preamble(config, twin, arm, arm_name, task_repos(task_dir))]
     if arm["goldContext"]:
         instructions.append(gold_context(task_dir, corpus_dir))
     return {
@@ -205,20 +223,24 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     }
 
 
-# The token that the GitHub MCP server needs in each request. The twin needs
-# no token, so it is no credential; the server checks only its prefix.
+# The token that the GitHub MCP server needs in each request, and that the
+# Atlassian MCP server sends. The twin needs no token, so it is no
+# credential; the GitHub server checks only its prefix.
 SNAPSHOT_TOKEN = "ghp_orgbench-snapshot"
 
 
-def source_tools_hash():
-    """The hash of the source twin and its Compose file: a part of the cache key of an arm with source tools."""
+def source_tools_hash(twin):
+    """The hash of the source twin and its Compose file (and the manifest of a store): a part of the cache key of an arm with source tools."""
     digest = hashlib.sha256()
-    for name in ("source_twin.py", "source-tools.yaml", "twin-frontmatter.ts"):
+    names = ("source_twin.py", "store_twin.py", "store-tools.yaml") if twin.get("store") else ("source_twin.py", "source-tools.yaml", "twin-frontmatter.ts")
+    for name in names:
         digest.update(name.encode() + b"\0" + (BENCH / name).read_bytes() + b"\0")
+    if twin.get("store"):
+        digest.update((Path(twin["store"]).expanduser() / "manifest.json").read_bytes())
     return digest.hexdigest()
 
 
-def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
+def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None):
     """The environment of Harbor: a small allowlist, not a copy of the host environment.
 
     The model key goes only to the model gateway, and the bench key only to
@@ -239,7 +261,16 @@ def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
         MODEL_GATEWAY_BUDGET_USD=str(model["runCapUsd"]),
         MODEL_GATEWAY_OUT=str(args.out / "gateway" / run_id),
     )
-    if arm.get("sourceTools"):
+    if arm.get("sourceTools") and twin.get("store"):
+        env.update(
+            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            ATLASSIAN_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            STORE_TWIN_SCRIPT=str(BENCH / "store_twin.py"),
+            SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
+            STORE_TWIN_STORE=str(Path(twin["store"]).expanduser()),
+            SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
+        )
+    elif arm.get("sourceTools"):
         env.update(
             GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
@@ -269,12 +300,12 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "snapshot": corpus.snapshot(twin, size),
         "harness": {"harbor": version("harbor"), "claudeCode": config["claudeCodeVersion"], "maxTurns": config["maxTurns"]},
         "model": model,
-        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, task_repos(task_dir))},
+        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, arm_name, task_repos(task_dir))},
         "trial": trial,
     }
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
-        key["sourceTools"] = source_tools_hash()
+        key["sourceTools"] = source_tools_hash(twin)
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
@@ -577,7 +608,7 @@ def main():
         with lock:
             if state["corpus"] is None:
                 state["corpus"] = corpus.build(twin, args.repos)
-                if any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
+                if not twin.get("store") and any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
                     corpus.twin_frontmatter(state["corpus"])
             return state["corpus"]
 
@@ -637,7 +668,7 @@ def main():
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint, files),
+                    check=False, env=harbor_env(args, config, twin, arm, model, run_id, endpoint, files),
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()
