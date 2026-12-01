@@ -1,10 +1,10 @@
 import { expect } from "storybook/test"
 
 /** A spacing token by relation (styles.css, `--spacing-*`). */
-export type SpacingToken = "pair" | "related" | "group" | "section"
+type SpacingToken = "pair" | "related" | "group" | "section"
 
 /** The value of a spacing token in px, from the computed style of the page. */
-export function spacingTokenPx(token: SpacingToken): number {
+function spacingTokenPx(token: SpacingToken): number {
   const root = document.documentElement
   const value = getComputedStyle(root)
     .getPropertyValue(`--spacing-${token}`)
