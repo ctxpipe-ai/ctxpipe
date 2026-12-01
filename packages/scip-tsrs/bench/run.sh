@@ -127,7 +127,7 @@ for run in $(seq 1 "$runs"); do
         docker run --rm --network none --memory "$limit" --memory-swap "$limit" \
           -v "$src_volume:/src:ro" -v "$out_volume:/out" -v "$results/runs:/results" \
           -w "/src/$name-$sha" ${env[@]+"${env[@]}"} "$image" \
-          measure.py "/results/$id.measure.json" \
+          python3 /usr/local/bin/measure.py "/results/$id.measure.json" \
           "$indexer" index --output "/out/$id.scip" $args \
           > "$results/runs/$id.log" 2>&1 || true
         cat "$results/runs/$id.measure.json"; echo
@@ -137,7 +137,7 @@ for run in $(seq 1 "$runs"); do
           "$image" sh -ec "
             rm -f /results/$id.counts.json
             if grep -q '\"exitCode\": 0,' /results/$id.measure.json; then
-              count.py /out/$id.scip /results/$id.counts.json
+              python3 /usr/local/bin/count.py /out/$id.scip /results/$id.counts.json
             fi
             rm -f /out/$id.scip"
         printf '{"repo": "%s", "github": "%s", "commit": "%s", "args": "%s", "indexer": "%s", "limitMb": %s, "heapMb": %s, "run": %s, "scipTsrsCommit": "%s"}\n' \
@@ -150,5 +150,5 @@ for run in $(seq 1 "$runs"); do
 done
 
 docker run --rm --network none -v "$results:/results" "$image" \
-  report.py /results/runs /results/machine.txt > "$results/report.md"
+  python3 /usr/local/bin/report.py /results/runs /results/machine.txt > "$results/report.md"
 echo "The report is in $results/report.md"
