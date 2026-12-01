@@ -35,7 +35,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use anyhow::{Context as _, Result};
 use protobuf::Message;
@@ -106,10 +106,30 @@ fn is_fallback_local(symbol: &str) -> bool {
     symbol.starts_with("local ")
 }
 
-/// Reads the lines of a source file.
+/// Reads the lines of a source file. The document path comes from an index,
+/// and an index can come from an untrusted indexer. Thus the path must be a
+/// relative path to a regular file inside `root`, also after the symbolic
+/// links resolve.
 fn read_lines(root: &Path, path: &str) -> Result<Vec<String>> {
-    let text = fs::read_to_string(root.join(path))
+    let relative = Path::new(path);
+    if relative
+        .components()
+        .any(|part| !matches!(part, Component::Normal(_) | Component::CurDir))
+    {
+        anyhow::bail!("{path}: not a relative path inside the source root");
+    }
+    let base = root
+        .canonicalize()
+        .with_context(|| format!("read {}", root.display()))?;
+    let full = base
+        .join(relative)
+        .canonicalize()
         .with_context(|| format!("read the source text of {path}"))?;
+    if !full.starts_with(&base) || !fs::metadata(&full)?.is_file() {
+        anyhow::bail!("{path}: not a regular file inside the source root");
+    }
+    let text =
+        fs::read_to_string(&full).with_context(|| format!("read the source text of {path}"))?;
     Ok(text.lines().map(str::to_owned).collect())
 }
 
@@ -839,6 +859,24 @@ mod tests {
         assert_eq!(as_written.all.same, 0);
         assert_eq!(as_characters.all.same, 1);
         assert!(error.to_string().contains("b.py"));
+    }
+
+    #[test]
+    fn a_source_path_stays_inside_the_source_root() {
+        let base = std::env::temp_dir().join(format!("scip-diff-root-{}", std::process::id()));
+        let root = base.join("checkout");
+        fs::create_dir_all(root.join("pkg")).unwrap();
+        fs::write(root.join("pkg/a.py"), "x = 1\n").unwrap();
+        fs::write(base.join("secret"), "token\n").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(base.join("secret"), root.join("link.py")).unwrap();
+        assert_eq!(read_lines(&root, "pkg/a.py").unwrap(), ["x = 1"]);
+        for path in ["../secret", "/etc/hosts", "/dev/zero", "pkg"] {
+            assert!(read_lines(&root, path).is_err(), "{path}");
+        }
+        #[cfg(unix)]
+        assert!(read_lines(&root, "link.py").is_err());
+        fs::remove_dir_all(&base).unwrap();
     }
 
     #[test]

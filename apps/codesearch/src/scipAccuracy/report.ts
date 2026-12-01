@@ -57,8 +57,6 @@ export type RepositoryResult = {
   candidateVersusPinned?: Diff
 }
 
-const empty: Counts = { same: 0, different: 0, missing: 0, extra: 0 }
-
 function counts(line: string | undefined): Counts {
   const match =
     line &&
@@ -82,7 +80,7 @@ export function parseDiff(text: string): Diff {
   // A role line: scip_diff leaves it out when the role has no occurrence.
   const optional = (prefix: string) => {
     const line = find(prefix)
-    return line ? counts(line) : empty
+    return line ? counts(line) : { same: 0, different: 0, missing: 0, extra: 0 }
   }
   const header =
     /^reference: (\d+) documents, \d+ occurrences; candidate: (\d+) documents/.exec(
