@@ -148,7 +148,7 @@ Examples (non-interactive):
         )
         .option(
           "--keep-host-memory",
-          "With --memory: keep Claude Code auto memory and Codex memories on in this repo",
+          "With --memory: keep Claude Code auto memory and Codex memories on (in this repo, and in your user settings at user or both scope)",
         )
         .option(
           "--keep-claude-instruction-files",
@@ -432,7 +432,7 @@ MCP auth:
       )
       .option(
         "--keep-host-memory",
-        "Keep Claude Code auto memory and Codex memories on in this repo (by default init turns them off, so that .ai/memory is the one agent memory)",
+        "Keep Claude Code auto memory and Codex memories on, in this repo and at user or both scope in your user settings (by default init turns them off, so that .ai/memory is the one agent memory)",
       )
       .option(
         "--keep-claude-instruction-files",

@@ -51,7 +51,13 @@ it("records peak memory and CPU time of each indexer process on a span", async (
     }),
   })
   try {
-    await runScipIndexer({ indexerId: "debian", checkoutPath, shardPath })
+    await runScipIndexer({
+      orgId: "org_test",
+      repoId: "repo_test",
+      indexerId: "debian",
+      checkoutPath,
+      shardPath,
+    })
     const span = exporter
       .getFinishedSpans()
       .find((s) => s.name === "scip.indexer.process")
@@ -79,6 +85,8 @@ async function processSpanOf(spawn: () => unknown) {
   try {
     await expect(
       runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
         indexerId: "debian",
         checkoutPath,
         shardPath: join(directory, "debian.scip"),

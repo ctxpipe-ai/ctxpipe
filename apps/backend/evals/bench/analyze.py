@@ -4,19 +4,29 @@ It reads the records of one run folder (record.py), and reports for each model
 and corpus size (the scale sweep):
 
 - the continuous score, pass@1 and pass^k of each arm;
-- the paired delta of each arm against B1+ for each task, with a bootstrap
-  confidence interval over the tasks;
-- the strata by family, lexical hook, probe hit and repository count of the task;
+- the paired delta of each arm against the arm tools (the primary
+  comparator, ADR-075 revision 2026-12-01), against the arm checkout (the
+  floor) and against B1+ for each task,
+  with a bootstrap confidence interval over the tasks;
+- the strata by family, lexical hook, probe hit, repository count and unlinked hops (T5) of the task;
 - the cost ($/task, $/success), the tokens and the time;
-- the process: MCP adoption, argument errors, own-service errors;
+- the process: MCP adoption, argument errors, own-service errors, and the
+  GitHub and Zulip requests of the arm tools;
 - the failure class of each failed run;
-- for a candidate run: the keep rule (ADR-075 decision 9) and the B1+ sentinel.
+- the process metrics of each arm (gold listed and opened, hits opened for
+  each search, linked items opened, `follow_links` calls, tool-search round
+  trips, input errors, failed tool calls, empty results, turns, time,
+  tokens, cost), and with the kept build, the delta of each arm against it,
+  paired by task;
+- for a generation: one row for each candidate build with the keep rule
+  (ADR-075 decision 9) against the kept build, the top candidates for the
+  holdout confirmation, and the B1+ sentinel.
 
 A CTX run with no D5 proof is not valid: the report lists it and leaves it out.
 A run with an infrastructure error that did not run again is left out too. A
 tier with aggregate results only (holdout, release) gives no result of a task.
 
-  python analyze.py RUN_FOLDER [--pass-at 1.0] [--l0-win]
+  python analyze.py RUN_FOLDER [--pass-at 1.0] [--l0-win c1,c2]
 """
 
 import argparse
@@ -26,10 +36,21 @@ import random
 import statistics
 from pathlib import Path
 
-from record import run_cost, run_key, task_config
+from record import process_facts, run_cost, run_key, task_config, transcript
 
 BASELINE = "b1plus"
-CANDIDATE, KEPT = "ctx:candidate", "ctx:kept"
+# The primary comparator: the repositories and the vendor source tools.
+TOOLS = "tools"
+# The floor: the checkout of the question's repositories, and no context tool.
+CHECKOUT = "checkout"
+# The kept build of a generation, and the diagnostic arm: the kept build with
+# Claude Code tool search off. Each candidate build is `ctx:c1`, `ctx:c2`, ...
+KEPT, NO_TOOL_SEARCH = "ctx:kept", "ctx:kept-no-tool-search"
+
+
+def build_of(arm):
+    """The build that a CTX arm reads: `kept` for the kept arm, the diagnostic arm and the arm `ctx` of a run with no generation, else the name of the candidate."""
+    return "kept" if arm in ("ctx", KEPT, NO_TOOL_SEARCH) else arm.split(":")[1]
 
 
 def failure_class(run, arm):
@@ -40,11 +61,22 @@ def failure_class(run, arm):
         return "infra"
     if arm["mcp"] and run["mcpCalls"] == 0:
         return "tool not used"
-    if run["goldSeen"] or arm["goldContext"]:
-        return "reasoning with gold seen"
+    if arm.get("sourceTools") and not source_calls(run):
+        return "tool not used"
+    if arm["goldContext"]:
+        return "reasoning with gold opened"
+    if run["goldOpened"] is None:
+        return "no transcript"
+    if run["goldOpened"]:
+        return "reasoning with gold opened"
     if run["argErrors"]:
         return "bad args"
     return "retrieval miss"
+
+
+def source_calls(run):
+    """The calls of a run of the arm tools to its source tools: the MCP calls (GitHub, Atlassian), and the requests to the Zulip API and the list archive (curl)."""
+    return run["mcpCalls"] + sum(sum((run.get("sources") or {}).get(service, {}).values()) for service in ("zulip", "mail"))
 
 
 def bootstrap_ci(values, rounds=10000, seed=0):
@@ -88,7 +120,18 @@ def arm_summary(runs, pass_at, arm):
         # Runs that stopped at a limit: the gateway cap, the turn, dollar or time limit.
         "limitStops": sum(bool(r.get("gatewayRefused")) or str(r.get("stopReason") or "").startswith("error_max") for r in runs),
         "failureClasses": dict(collections.Counter(failure_class(r, arm) for r in runs if r["score"] < pass_at)),
+        # The runs with Claude Code tool search on (`ToolSearch` in the session tools).
+        "toolSearchRuns": sum(bool(r.get("toolSearch")) for r in runs),
     }
+    if arm.get("sourceTools"):
+        sum_routes = lambda service: dict(sum((collections.Counter((r.get("sources") or {}).get(service, {})) for r in runs), collections.Counter()))
+        summary["sources"] = {
+            "githubMcpCalls": mcp_calls,
+            "zulipRequests": sum(sum((r.get("sources") or {}).get("zulip", {}).values()) for r in runs),
+            "tasksWithZeroSourceCalls": sum(all(source_calls(r) == 0 for r in rs) for rs in by_task.values()),
+            "githubRoutes": sum_routes("github"),
+            "zulipRoutes": sum_routes("zulip"),
+        }
     if arm["mcp"]:
         summary["mcp"] = {
             "calls": mcp_calls,
@@ -105,7 +148,7 @@ def arm_summary(runs, pass_at, arm):
 
 
 def arm_config(config, arm):
-    """The config of an arm in arms.json: `ctx:candidate` and `ctx:kept` are the arm `ctx`."""
+    """The config of an arm in arms.json: `ctx:kept`, `ctx:c1`, … are the arm `ctx`."""
     return config["arms"][arm.split(":")[0]]
 
 
@@ -136,15 +179,14 @@ def win(name, deltas):
     return {"metric": name, "tasks": len(values), "gain": mean(values), "ci95": ci, "win": bool(ci and ci[0] > 0)}
 
 
-def keep_rule(by_arm, tasks_meta, rules, l0_win):
-    """The keep rule of ADR-075 decision 9 for a candidate CTX against the kept CTX of the same batch.
+def keep_rule(candidate, kept, tasks_meta, rules, l0_win):
+    """The keep rule of ADR-075 decision 9 for a candidate build against the kept build of the same batch.
 
     Keep: an L0 win (given) or an L2-process win (argument errors, tool adoption), and
     non-inferiority on success, cost and harm: the 95% bound of each excludes a loss larger
     than its margin. Reject: a bound shows a loss larger than its margin. Else inconclusive,
     which does not keep the change.
     """
-    candidate, kept = by_arm[CANDIDATE], by_arm[KEPT]
     tasks = sorted(set(group(candidate, "task")) & set(group(kept, "task")))
     pick = lambda runs: [r for r in runs if r["task"] in tasks]
     candidate, kept = pick(candidate), pick(kept)
@@ -185,8 +227,128 @@ def keep_rule(by_arm, tasks_meta, rules, l0_win):
     return {"verdict": verdict, "reasons": reasons, "tasks": len(tasks), "l0Win": l0_win, "guards": guards, "process": process}
 
 
+def generation(by_arm, tasks_meta, rules, l0_wins, builds):
+    """One row for each candidate build of a generation (and the diagnostic arm), each against the kept build.
+
+    A row has the keep rule with its guards and process gains, the score and
+    the cost of the arm, its tool adoption (the share of runs with an MCP
+    call) and its argument error rate. The top candidates are the kept ones
+    first, then the inconclusive ones, each by the delta of the score; a
+    rejected candidate is never a top one. They go to the holdout confirmation.
+    """
+    rows = []
+    for arm in sorted(a for a in by_arm if a.startswith("ctx:") and a != KEPT):
+        name = build_of(arm)
+        runs = by_arm[arm]
+        mcp_calls = sum(r["mcpCalls"] for r in runs)
+        rule = keep_rule(runs, by_arm[KEPT], tasks_meta, rules, name in l0_wins)
+        build = (builds or {}).get(name, {})
+        rows.append({
+            "arm": arm,
+            "ref": build.get("ref"),
+            "sha": build.get("sha"),
+            # The diagnostic arm changes the harness, not the build: no verdict.
+            "verdict": "diagnostic" if arm == NO_TOOL_SEARCH else rule["verdict"],
+            "score": mean(r["score"] for r in runs),
+            "usdPerTask": round(sum(run_cost(r) for r in runs) / len(runs), 4),
+            "adoption": mean(float(r["mcpCalls"] > 0) for r in runs),
+            "argErrorRate": round(sum(r["argErrors"] for r in runs) / mcp_calls, 4) if mcp_calls else None,
+            "keep": rule,
+        })
+    # A candidate of the invocation with no counted run (each run invalid, or
+    # an unresolved infrastructure error) has a row too: it is inconclusive.
+    for name, build in sorted((builds or {}).items()):
+        if name != build_of(KEPT) and f"ctx:{name}" not in by_arm:
+            rows.append({
+                "arm": f"ctx:{name}", "ref": build.get("ref"), "sha": build.get("sha"), "verdict": "inconclusive",
+                "score": None, "usdPerTask": None, "adoption": None, "argErrorRate": None, "keep": None,
+                "reason": "no counted run: each run is invalid or has an unresolved infrastructure error",
+            })
+    order = {"keep": 0, "inconclusive": 1}
+    ranked = sorted((r for r in rows if r["verdict"] in order and r["keep"]), key=lambda r: (order[r["verdict"]], -(r["keep"]["guards"][0]["delta"] or 0)))
+    # The top two go to the holdout confirmation.
+    return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
+
+
+def with_facts(run, tasks_dir):
+    """The run with its process facts and empty results.
+
+    A record of an earlier recorder reads them from its transcript and its
+    task; with no transcript, each fact is None, and the metrics leave the
+    run out.
+    """
+    if isinstance(run.get("searches"), list) and "emptyResults" in run:
+        return run
+    path = Path(run.get("trialDir", "")) / "agent" / "claude-code.txt"
+    if not path.is_file():
+        facts = ("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors")
+        return {**run, **dict.fromkeys(facts), "emptyResults": run.get("emptyResults")}
+    parsed = transcript(path)
+    return {**run, **process_facts(parsed[4], Path(tasks_dir) / run["task"]), "emptyResults": run.get("emptyResults", parsed[6])}
+
+
+def gold_share(run, key):
+    """The share of the gold sources of the task in `key`; none for a task with no gold source or a run with no facts."""
+    return len(run[key]) / run["goldCount"] if run[key] is not None and run["goldCount"] else None
+
+
+def hits_opened(run):
+    """The mean over the searches of a run of the share of the refs of each search that the run read after it."""
+    shares = [len(s["opened"]) / len(s["refs"]) for s in run["searches"] or [] if s["refs"]]
+    return statistics.fmean(shares) if shares else None
+
+
+# The process metrics of a run: facts of the run with less noise than its
+# score. Each has its label in report.md.
+PROCESS_METRICS = {
+    "goldListed": ("Gold listed", lambda r: gold_share(r, "goldListed")),
+    "goldOpened": ("Gold opened", lambda r: gold_share(r, "goldOpened")),
+    "hitsOpened": ("Hits opened per search", hits_opened),
+    "linkedOpened": ("Linked items opened", lambda r: r["linkedOpened"]),
+    "followLinksCalls": ("follow_links calls", lambda r: r["followLinksCalls"]),
+    "toolSearchCalls": ("Tool-search round trips", lambda r: r["toolSearchCalls"]),
+    "inputErrors": ("Input errors", lambda r: r["inputErrors"]),
+    # The MCP error results: tool errors and argument errors.
+    "failedToolCalls": ("Failed tool calls", lambda r: sum(r.get("mcpErrors", {}).values())),
+    "emptyResults": ("Empty results", lambda r: r["emptyResults"]),
+    "turns": ("Turns", lambda r: r.get("turns")),
+    "agentSeconds": ("Agent seconds", lambda r: r.get("agentSeconds")),
+    "tokens": ("Tokens", lambda r: sum((r.get("tokens") or {}).values())),
+    "costUsd": ("$/run", run_cost),
+}
+
+
+def process_metrics(by_arm):
+    """The process metrics of each arm, and, when the kept build ran, the delta of each other arm against it, paired by task.
+
+    A delta is the mean over the paired tasks of (mean of the arm's trials -
+    mean of the kept trials), with a 95% bootstrap interval over the tasks. A
+    run with no value (a task with no gold source, a run with no transcript)
+    is left out.
+    """
+    values = {arm: [(r["task"], {m: f(r) for m, (_, f) in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
+
+    def per_task(arm, metric):
+        tasks = collections.defaultdict(list)
+        for task, v in values[arm]:
+            if v[metric] is not None:
+                tasks[task].append(v[metric])
+        return {t: statistics.fmean(v) for t, v in tasks.items()}
+
+    # The kept build first: the row that each delta compares with.
+    arms = {arm: {m: mean(v[m] for _, v in values[arm]) for m in PROCESS_METRICS} for arm in sorted(by_arm, key=lambda a: (a != KEPT, a))}
+    paired = {}
+    for arm in sorted(a for a in by_arm if a != KEPT and KEPT in by_arm):
+        paired[arm] = {}
+        for metric in PROCESS_METRICS:
+            other, kept = per_task(arm, metric), per_task(KEPT, metric)
+            deltas = [other[t] - kept[t] for t in sorted(other.keys() & kept.keys())]
+            paired[arm][metric] = {"tasks": len(deltas), "delta": mean(deltas), "ci95": bootstrap_ci(deltas)}
+    return {"arms": arms, "paired": paired}
+
+
 def sentinel_drift(runs, rules):
-    """The B1+ sentinel: the fresh B1+ runs of a candidate batch against their cached records."""
+    """The B1+ sentinel: the fresh B1+ runs of a generation against their cached records."""
     pairs = [(r["score"], r["cachedScore"]) for r in runs if r.get("sentinel")]
     compared = [abs(a - b) for a, b in pairs if b is not None]
     drift = mean(compared)
@@ -198,13 +360,13 @@ def workspace_shas(run):
     return sorted({ref.split("@")[1] for ref in run.get("served", {}) if ref.split("@")[0] != ref.split("@")[1]})
 
 
-def paired(runs_by_arm, arm, tasks_meta):
-    """The per-task delta of `arm` against B1+ (the mean score of the trials of each task)."""
+def paired(runs_by_arm, arm, tasks_meta, baseline=BASELINE):
+    """The per-task delta of `arm` against `baseline` (B1+, or the arm tools), the mean score of the trials of each task."""
     task_score = lambda runs: {t: statistics.fmean(r["score"] for r in rs) for t, rs in group(runs, "task").items()}
-    base, other = task_score(runs_by_arm[BASELINE]), task_score(runs_by_arm[arm])
+    base, other = task_score(runs_by_arm[baseline]), task_score(runs_by_arm[arm])
     deltas = {t: round(other[t] - base[t], 4) for t in sorted(base.keys() & other.keys())}
     strata = {}
-    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket")):
+    for name, key in (("family", "family"), ("lexicalHook", "lexical_hook"), ("probeHit", "probe_hit"), ("repoCount", "repoBucket"), ("unlinkedHops", "unlinked_hops"), ("oneTracker", "one_tracker")):
         groups = collections.defaultdict(list)
         for t, d in deltas.items():
             groups[str(tasks_meta[t].get(key))].append(d)
@@ -228,11 +390,15 @@ def task_metadata(tasks_dir, task):
         "lexical_hook": meta.get("lexical_hook"),
         # The probe named a part of the gold from the task text alone (v2).
         "probe_hit": meta.get("probe_hit"),
+        # T5: the gold records that only a semantic hop reaches (CTX-1865).
+        "unlinked_hops": meta.get("unlinked_hops"),
+        # T5: the gold needs only the issues and pull requests of one tracker.
+        "one_tracker": meta.get("one_tracker"),
         "repoBucket": ("3+" if count >= 3 else str(count)) if count else None,
     }
 
 
-def analyze(folder, pass_at, l0_win=False):
+def analyze(folder, pass_at, l0_wins=()):
     invocation = json.loads((folder / "invocation.json").read_text())
     config = json.loads((Path(__file__).resolve().parent / "arms.json").read_text())
     rules = json.loads((Path(__file__).resolve().parent / "tiers.json").read_text())
@@ -244,14 +410,15 @@ def analyze(folder, pass_at, l0_win=False):
         latest[run_key(r)] = r
     invalid = [r for r in latest.values() if not r["valid"]]
     infra = [r for r in latest.values() if r["valid"] and r["errorClass"] == "infra"]
-    counted = [r for r in latest.values() if r["valid"] and r["errorClass"] != "infra"]
+    # Each counted run with its process facts (a record of an earlier recorder reads them from its transcript).
+    counted = [with_facts(r, invocation["tasksDir"]) for r in latest.values() if r["valid"] and r["errorClass"] != "infra"]
     tasks_meta = {t: task_metadata(invocation["tasksDir"], t) for t in {r["task"] for r in records}}
     report = {
         "twin": invocation["twin"],
         "tier": invocation.get("tier"),
         "aggregateOnly": aggregate_only,
         "mcpUrl": invocation["mcpUrl"],
-        "candidate": invocation.get("candidate"),
+        "builds": invocation.get("builds"),
         # The snapshot of the baseline arms; each CTX run names the snapshot it read (`served`).
         "contextSha": config["twins"][invocation["twin"]]["context"]["sha"],
         "passAt": pass_at,
@@ -272,21 +439,28 @@ def analyze(folder, pass_at, l0_win=False):
             "repos": repos,
             "arms": {arm: arm_summary(rs, pass_at, arm_config(config, arm)) for arm, rs in sorted(by_arm.items())},
             "paired": {arm: paired(by_arm, arm, tasks_meta) for arm in sorted(by_arm) if arm != BASELINE and BASELINE in by_arm},
+            # The primary comparator (ADR-075, revision 2026-12-01).
+            "pairedTools": {arm: paired(by_arm, arm, tasks_meta, TOOLS) for arm in sorted(by_arm) if arm != TOOLS and TOOLS in by_arm},
+            "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
             "runs": [] if aggregate_only else [
-                {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "goldSeen", "errorClass")}
+                {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
+                # Each search with its refs and the opened ones.
+                | {"goldOpened": r["goldOpened"], "searches": r["searches"]}
                 | {"usd": round(run_cost(r), 4), "workspaceShas": workspace_shas(r)}
                 | {"failure": failure_class(r, arm_config(config, r["arm"])) if r["score"] < pass_at else None}
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
             ],
         }
-        if CANDIDATE in by_arm and KEPT in by_arm:
-            entry["keep"] = keep_rule(by_arm, tasks_meta, rules["keep"], l0_win)
+        entry["processMetrics"] = process_metrics(by_arm)
+        candidates = [name for name in invocation.get("builds") or {} if name != build_of(KEPT)]
+        if KEPT in by_arm and (candidates or len([a for a in by_arm if a.startswith("ctx:")]) > 1):
+            entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))
         if any(r.get("sentinel") for r in runs):
             entry["sentinel"] = sentinel_drift(runs, rules["sentinel"])
         if aggregate_only:
             # A holdout or sealed task gives no result of its own (ADR-075
             # decision 12); a stratum can hold one task, so it goes too.
-            for p in entry["paired"].values():
+            for p in [*entry["paired"].values(), *entry["pairedTools"].values(), *entry["pairedCheckout"].values()]:
                 del p["perTask"], p["strata"]
         report["groups"].append(entry)
     return report
@@ -299,8 +473,12 @@ def markdown(report):
         lines.append(f"Tier: {report['tier']}{' (aggregate results only)' if report['aggregateOnly'] else ''}.")
     if report["aggregateOnly"]:
         lines.append(f"Invalid runs (left out): {report['invalidRunCount']}. Infrastructure errors that did not run again (left out): {report['unresolvedInfraRunCount']}.")
-    if report["candidate"]:
-        lines.append(f"Candidate MCP: `{report['candidate']['mcpUrl']}` (`{report['candidate']['telemetryEnv']}`); kept MCP: `{report['mcpUrl']}`.")
+    if report["builds"]:
+        # A run folder of an earlier runner has no plane for each build.
+        lines.append("Builds of the generation (backends of the bench stack): " + "; ".join(
+            f"`{name}` {b['ref']} at `{b['sha'][:12]}` ({b['mcpUrl']}, `{b['telemetryEnv']}`" + (f", knowledge plane `{b['plane']}`" if b.get("plane") else "") + ")"
+            for name, b in report["builds"].items()
+        ) + ".")
     lines.append("")
     if report["invalidRuns"]:
         lines += ["**Invalid runs (left out):**", ""] + [f"- `{r['runId']}`: {'; '.join(r['reasons'])}" for r in report["invalidRuns"]] + [""]
@@ -315,12 +493,32 @@ def markdown(report):
             t = s["tokens"]
             lines.append(f"| {arm} | {s['runs']} | {s['tasks']} | {s['score']} | {s['pass@1']} | {s[k]} ({k}) | {s['usdPerTask']} | {s['usdPerSuccess']} | {t['input']} | {t['output']} | {t['cacheRead']} | {t['cacheWrite']} | {s['wallSeconds']} | {s['turns']} | {s['cachedRuns']} |")
         lines.append("")
-        for arm, p in g["paired"].items():
-            lines.append(f"**{arm} − {BASELINE}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
-            for name, strata in p.get("strata", {}).items():
-                lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
-            lines.append("")
+        pm = g["processMetrics"]
+        deltas = bool(pm["paired"])
+        lines.append("**Process metrics:** the mean of a run" + (f", and the delta of the arm − {KEPT}, paired by task, with its 95% bootstrap interval over the tasks (n paired tasks)" if deltas else "") + ". Gold listed and gold opened are the shares of the gold sources of the task that a tool result named and that a read returned. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
+        lines.append("")
+        heads = [label for label, _ in PROCESS_METRICS.values() for label in ([label, "Δ (95% CI)"] if deltas else [label])]
+        lines += ["| Arm | " + " | ".join(heads) + " |", "| --- " * (len(heads) + 1) + "|"]
+        for arm, a in pm["arms"].items():
+            cells = []
+            for metric in PROCESS_METRICS:
+                cells.append(str(a[metric]))
+                if deltas:
+                    d = pm["paired"].get(arm, {}).get(metric)
+                    cells.append(f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—")
+            lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+        lines.append("")
+        for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (CHECKOUT, g.get("pairedCheckout", {})), (BASELINE, g["paired"])):
+            for arm, p in pairs.items():
+                lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")
+                for name, strata in p.get("strata", {}).items():
+                    lines.append(f"- {name}: " + ", ".join(f"{k} {v['delta']} (n={v['tasks']})" for k, v in strata.items()))
+                lines.append("")
         for arm, s in g["arms"].items():
+            if "sources" in s:
+                src = s["sources"]
+                lines.append(f"**{arm} process:** {src['githubMcpCalls']} GitHub MCP calls, {src['zulipRequests']} Zulip requests, {src['tasksWithZeroSourceCalls']} tasks with no source call, {s['ownServiceErrorRuns']} runs with an own-service error. GitHub routes {src['githubRoutes']}, Zulip routes {src['zulipRoutes']}.")
+                lines.append("")
             if "mcp" in s:
                 m = s["mcp"]
                 lines.append(f"**{arm} process:** {m['calls']} MCP calls ({m['shareOfToolCalls']} of the tool calls), {m['tasksWithZeroMcpCalls']} tasks with no MCP call, {m['argErrors']} argument errors (rate {m['argErrorRate']}), {s['ownServiceErrorRuns']} runs with an own-service error. Server tools {m['serverTools']}, Jev calls {m['jevCalls']}.")
@@ -331,30 +529,50 @@ def markdown(report):
         if classes:
             lines.append("**Failure classes:** " + "; ".join(f"{arm}: {c}" for arm, c in classes.items()))
             lines.append("")
-        if "keep" in g:
-            k = g["keep"]
-            lines.append(f"**Keep rule ({CANDIDATE} against {KEPT}): {k['verdict']}** over {k['tasks']} paired tasks. " + ("; ".join(k["reasons"]) + "." if k["reasons"] else ""))
+        if "generation" in g:
+            gen = g["generation"]
+            kept = g["arms"][KEPT]
+            lines.append(f"**Generation: each candidate against {KEPT}** (score {kept['score']}, ${kept['usdPerTask']}/task). Keep rule of ADR-075 decision 9; a delta is candidate − kept over the paired tasks, with its 95% bootstrap interval.")
             lines.append("")
-            lines += ["| Guard | Delta | 95% CI | Margin | State |", "| --- | --- | --- | --- | --- |"]
-            lines += [f"| {x['metric']} (n={x['tasks']}) | {x['delta']} | {x['ci95']} | {x['margin']} | {x['state']} |" for x in k["guards"]]
-            lines += ["", "| Process | Gain | 95% CI | Win |", "| --- | --- | --- | --- |"]
-            lines += [f"| {x['metric']} (n={x['tasks']}) | {x['gain']} | {x['ci95']} | {x['win']} |" for x in k["process"]]
-            lines += ["", f"L0 win (given): {k['l0Win']}.", ""]
+            lines += ["| Arm | Build | Verdict | Paired tasks | Score | Score Δ (95% CI) | $/task | $ Δ (95% CI) | Harm Δ (95% CI) | Adoption | Adoption gain (95% CI) | Arg error rate | Arg error gain (95% CI) | L0 win |",
+                      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+            for r in gen["rows"]:
+                if not r["keep"]:
+                    lines.append(f"| {r['arm']} | {r['ref']} `{(r['sha'] or '')[:8]}` | **{r['verdict']}** | 0 | | | | | | | | | | |")
+                    continue
+                score, cost, harm = r["keep"]["guards"]
+                args_gain, adoption = r["keep"]["process"]
+                lines.append(
+                    f"| {r['arm']} | {r['ref']} `{(r['sha'] or '')[:8]}` | **{r['verdict']}** | {r['keep']['tasks']} | {r['score']} | {score['delta']} {score['ci95']} | {r['usdPerTask']} | {cost['delta']} {cost['ci95']} |"
+                    f" {harm['delta']} {harm['ci95']} (n={harm['tasks']}) | {r['adoption']} | {adoption['gain']} {adoption['ci95']} | {r['argErrorRate']} | {args_gain['gain']} {args_gain['ci95']} | {r['keep']['l0Win']} |"
+                )
+            lines.append("")
+            for r in gen["rows"]:
+                if reasons := (r["keep"] or {}).get("reasons") or ([r["reason"]] if r.get("reason") else []):
+                    lines.append(f"- {r['arm']}: " + "; ".join(reasons) + ".")
+            lines.append("")
+            if gen["top"]:
+                refs = " ".join(f"--candidate {next(r['ref'] for r in gen['rows'] if r['arm'] == arm)}" for arm in gen["top"])
+                kept_ref = (report["builds"] or {}).get("kept", {}).get("ref")
+                lines.append(f"**Top candidates for the holdout confirmation:** {', '.join(gen['top'])}. Run them on the holdout split (aggregates only): `run.py --tier holdout --kept {kept_ref} {refs} --out RUN`.")
+            else:
+                lines.append("**No candidate for the holdout confirmation:** each candidate was rejected.")
+            lines.append("")
         if "sentinel" in g:
             x = g["sentinel"]
             lines.append(f"**B1+ sentinel:** {x['runs']} fresh runs, {x['compared']} with a cached record, mean drift {x['drift']} (limit {x['maxDrift']}). " + ("The cache drifted: run the baselines again with --no-cache." if x["drifted"] else "No drift above the limit."))
             lines.append("")
         if report["aggregateOnly"]:
             continue
-        lines += ["| Task | Arm | Trial | Score | MCP calls | Arg errors | Gold seen | $ | Failure | Workspace SHA read |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
+        lines += ["| Task | Arm | Trial | Score | MCP calls | Arg errors | Gold opened | $ | Failure | Workspace SHA read |", "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
         for r in g["runs"]:
-            lines.append(f"| {r['task']} | {r['arm']} | {r['trial']} | {r['score']} | {r['mcpCalls']} | {r['argErrors']} | {len(r['goldSeen'])} | {r['usd']} | {r['failure'] or ''} | {' '.join(sha[:8] for sha in r['workspaceShas'])} |")
+            lines.append(f"| {r['task']} | {r['arm']} | {r['trial']} | {r['score']} | {r['mcpCalls']} | {r['argErrors']} | {'—' if r['goldOpened'] is None else len(r['goldOpened'])} | {r['usd']} | {r['failure'] or ''} | {' '.join(sha[:8] for sha in r['workspaceShas'])} |")
         lines.append("")
     return "\n".join(lines)
 
 
-def write_report(folder, pass_at=1.0, l0_win=False):
-    report = analyze(folder, pass_at, l0_win)
+def write_report(folder, pass_at=1.0, l0_wins=()):
+    report = analyze(folder, pass_at, l0_wins)
     (folder / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     text = markdown(report)
     (folder / "report.md").write_text(text + "\n")
@@ -365,6 +583,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("folder", type=Path)
     parser.add_argument("--pass-at", type=float, default=1.0, help="the score at which a run passes")
-    parser.add_argument("--l0-win", action="store_true", help="the L0 eval (evals/knowledge, holdout) kept the change: an input of the keep rule")
+    parser.add_argument("--l0-win", default="", help="the builds (c1,c2,...) whose change the L0 eval (evals/knowledge, holdout) kept: an input of the keep rule")
     args = parser.parse_args()
-    print(write_report(args.folder, args.pass_at, args.l0_win))
+    print(write_report(args.folder, args.pass_at, [b for b in args.l0_win.split(",") if b]))

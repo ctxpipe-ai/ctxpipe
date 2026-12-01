@@ -4,6 +4,7 @@ import { join, resolve } from "node:path"
 import { parse } from "smol-toml"
 
 import type { Client, Scope } from "../constants.js"
+import { withoutUnreadableJsonWrite } from "../fs-operations.js"
 import { isObject } from "../mcp/json.js"
 import type { Operation } from "../mcp/mcp-operations.js"
 import { relativePath, scopesFor } from "../mcp/paths.js"
@@ -22,18 +23,22 @@ type HostMemory = {
   file: string
   /** The step that turns the memory off by hand. */
   step: string
-  /** The operation that turns the memory off in the repository at `cwd`, or null when it is off. */
-  offOperation: (cwd: string) => Operation | null
   /**
-   * Whether the committed config of the repository turns the memory on. The
-   * doctor reports only this: a user setting or an environment variable can
-   * still change it on a machine (lead decision, CTX-1851).
+   * The operation that turns the memory off in the settings under `root` (the
+   * repository, or the home directory), or null when it is off. `cwd` is for
+   * the path in the description.
    */
-  committed: (repoRoot: string) => CommittedSetting
+  offOperation: (root: string, cwd: string) => Operation | null
+  /**
+   * The setting in the config under `root`: the committed config of a
+   * repository, or the user config of the home directory.
+   */
+  committed: (root: string) => CommittedSetting
 }
 
-const CODEX_STEP =
-  "set `memories = false` under `[features]` in .codex/config.toml"
+function codexStep(file: string): string {
+  return `set \`memories = false\` under \`[features]\` in ${file}`
+}
 
 /**
  * The hosts that keep their own memory beside `.ai/memory`: Claude Code auto
@@ -48,14 +53,20 @@ export const HOST_MEMORY = {
     folder: ".claude",
     file: ".claude/settings.json",
     step: 'set "autoMemoryEnabled": false in .claude/settings.json',
-    offOperation(cwd) {
-      const path = resolve(cwd, ".claude", "settings.json")
-      return {
-        type: "write-json",
-        path,
-        description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
-        content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
-      }
+    offOperation(root, cwd) {
+      const path = resolve(root, ".claude", "settings.json")
+      return withoutUnreadableJsonWrite(
+        {
+          type: "write-json",
+          path,
+          description: `turn off Claude Code auto memory at ${relativePath(path, cwd)}`,
+          content: (existing = {}) => ({
+            ...existing,
+            autoMemoryEnabled: false,
+          }),
+        },
+        cwd,
+      )
     },
     committed(repoRoot) {
       const text = readText(join(repoRoot, ".claude", "settings.json"))
@@ -76,7 +87,7 @@ export const HOST_MEMORY = {
     verb: "are",
     folder: ".codex",
     file: ".codex/config.toml",
-    step: CODEX_STEP,
+    step: codexStep(".codex/config.toml"),
     offOperation: codexOffOperation,
     committed: (repoRoot) => codexSetting(readCodexConfig(repoRoot)),
   },
@@ -89,10 +100,13 @@ function hostsWithOwnMemory(clients: readonly Client[]): MemoryHost[] {
 }
 
 /**
- * The host memory part of init: the off operations and a summary line. They
- * change only repository files: a home file would turn the memory off in each
- * other project of the user too. When the user gave no flag, the wizard asks;
- * without a wizard, init turns the memory off. `--keep-host-memory` keeps it.
+ * The host memory part of init: the off operations and a summary line. At
+ * repository scope, they change the committed settings of the repository; it
+ * reaches a checkout only when that checkout has the commit. At user scope,
+ * they change the user settings, which reach each new session at once; a
+ * value that the user set there stays. When the user gave no flag, the wizard
+ * asks; without a wizard, init turns the memory off. `--keep-host-memory`
+ * keeps it.
  */
 export async function planHostMemory({
   interactive,
@@ -100,37 +114,58 @@ export async function planHostMemory({
   clients,
   scope,
   cwd,
+  homeDir,
 }: {
   interactive: boolean
   keepHostMemory: boolean | undefined
   clients: Client[]
   scope: Scope
   cwd: string
+  homeDir: string
 }): Promise<{ operations: Operation[]; summary: string[] }> {
-  const hosts = scopesFor(scope).includes("repo")
-    ? hostsWithOwnMemory(clients)
-    : []
-  if (hosts.length === 0) return { operations: [], summary: [] }
-  const labels = hosts.map((host) => HOST_MEMORY[host].label).join(" and ")
+  const hosts = hostsWithOwnMemory(clients)
+  const scopes = scopesFor(scope)
+  const targets = [
+    ...(scopes.includes("repo")
+      ? hosts.map((host) => ({ host, root: cwd, where: "in this repo" }))
+      : []),
+    ...(scopes.includes("user")
+      ? hosts
+          // A value that the user set stays; a file that init cannot read gets the manual step.
+          .filter(
+            (host) => typeof HOST_MEMORY[host].committed(homeDir) !== "boolean",
+          )
+          .map((host) => ({
+            host,
+            root: homeDir,
+            where: "in your user settings",
+          }))
+      : []),
+  ]
+  if (targets.length === 0) return { operations: [], summary: [] }
+  const labels = [
+    ...new Set(targets.map(({ host }) => HOST_MEMORY[host].label)),
+  ].join(" and ")
+  const places = [...new Set(targets.map(({ where }) => where))].join(" and ")
   const keep =
     keepHostMemory ??
     (interactive &&
       !(await promptConfirm(
-        `Turn off ${labels} in this repo, so that .ai/memory is the one agent memory?`,
+        `Turn off ${labels} ${places}, so that .ai/memory is the one agent memory?`,
         true,
       )))
   if (keep) return { operations: [], summary: [`${labels} kept on`] }
-  const planned = hosts.map((host) => ({
-    host,
-    operation: HOST_MEMORY[host].offOperation(cwd),
+  const planned = targets.map((target) => ({
+    ...target,
+    operation: HOST_MEMORY[target.host].offOperation(target.root, cwd),
   }))
   return {
     operations: planned.flatMap(({ operation }) => operation ?? []),
     // A manual step is not done yet: the plan lists it, and the summary does not claim it.
-    summary: planned.map(({ host, operation }) =>
+    summary: planned.map(({ host, operation, where }) =>
       operation?.type === "manual"
-        ? `${HOST_MEMORY[host].label} not changed: turn them off by hand`
-        : `${HOST_MEMORY[host].label} off in this repo`,
+        ? `${HOST_MEMORY[host].label} not changed ${where}: turn them off by hand`
+        : `${HOST_MEMORY[host].label} off ${where}`,
     ),
   }
 }
@@ -185,18 +220,19 @@ function codexMemories(
  * `memories` value, a file that is not valid TOML), init changes nothing and
  * names the step for the user.
  */
-function codexOffOperation(cwd: string): Operation | null {
-  const path = resolve(cwd, ".codex", "config.toml")
-  const toml = readCodexConfig(cwd)
+function codexOffOperation(root: string, cwd: string): Operation | null {
+  const path = resolve(root, ".codex", "config.toml")
+  const toml = readCodexConfig(root)
   if (codexSetting(toml) === false) return null
   if (
     toml === "unread" ||
     withCodexMemoriesOff(toml?.text ?? "", toml?.config ?? {}) === null
   ) {
+    const step = codexStep(relativePath(path, cwd))
     return {
       type: "manual",
-      description: `turn off Codex memories by hand: ${CODEX_STEP}`,
-      detail: `memory init changes only a simple [features] table: ${CODEX_STEP}.`,
+      description: `turn off Codex memories by hand: ${step}`,
+      detail: `memory init changes only a simple [features] table: ${step}.`,
     }
   }
   return {

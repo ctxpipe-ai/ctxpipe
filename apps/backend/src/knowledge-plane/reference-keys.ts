@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown"
+
 import { asStringArray } from "../domain/codeIngestion/connectorFrontmatter.js"
 import { connectorMirrorRoot } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import {
@@ -212,6 +214,59 @@ function mentionTargetKeys(
 /** The text with each fenced code block made empty. */
 const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
+
+/**
+ * The prose of a Markdown text: each text node, with no code, no HTML and no
+ * link. Text in a link is the label of the link destination, which makes
+ * its own link.
+ */
+function proseOf(text: string): string {
+  const parts: string[] = []
+  type Node = { type: string; value?: unknown; children?: Node[] }
+  const visit = (node: Node) => {
+    if (node.type === "text" && typeof node.value === "string")
+      parts.push(node.value)
+    else if (node.type !== "link")
+      for (const child of node.children ?? []) visit(child)
+  }
+  visit(fromMarkdown(text))
+  return parts.join("\n")
+}
+
+/**
+ * The GitHub cross-references of a text with no URLs, as `[text, key]`
+ * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
+ * a repository (`owner/repo`). A file with no repository, for example a
+ * chat thread, cannot say which repository a bare `#N` names. The key is the
+ * key of the URL of the item, so a reference and the URL give one link. Code
+ * and the text of a link are not a reference, and neither is a hex color
+ * (`#a1b2c3`), an HTML entity (`&#35;`) or a word before `#` (`C#7`).
+ */
+function githubReferences(
+  text: string,
+  repository: string | null,
+): [string, string][] {
+  if (!/#[1-9]|GH-[1-9]/.test(text)) return []
+  const prose = proseOf(text)
+  const found: [string, string][] = []
+  const add = (reference: string, repo: string, number: string) => {
+    const key = githubIssueOrPullDedupKey(
+      `https://github.com/${repo}/issues/${number}`,
+    )
+    if (key) found.push([reference, key])
+  }
+  for (const [reference, repo = "", number = ""] of prose.matchAll(
+    /(?<![\w./-])([A-Za-z0-9][\w.-]*\/[\w.-]+)#([1-9]\d*)(?!\w)/g,
+  ))
+    add(reference, repo, number)
+  if (repository)
+    for (const [reference, number = ""] of [
+      ...prose.matchAll(/(?<![\w&#./-])#([1-9]\d*)(?!\w)/g),
+      ...prose.matchAll(/(?<![\w-])GH-([1-9]\d*)(?![\w-])/g),
+    ])
+      add(reference, repository, number)
+  return found
+}
 
 /**
  * The knowledge units that the text of an issue names, as `MENTIONS` links
@@ -452,14 +507,18 @@ export function fileReferences(input: {
     if (!URL.canParse(url)) continue
     for (const key of referenceKeysOfUrl(url)) linkTo(key, url)
   }
-  // An identifier in a URL or in a Linear link is part of that link.
-  const text = urls.reduce(
-    (body, url) => body.replaceAll(url, " "),
-    input.body.replace(
-      /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
-      " ",
-    ),
-  )
+  // An identifier in a URL or in a Linear link is part of that link. The
+  // longest URL goes first, so that no URL leaves the tail of a longer one
+  // (`#41` of `…/docs#41` after `…/docs`).
+  const text = [...urls]
+    .sort((a, b) => b.length - a.length)
+    .reduce(
+      (body, url) => body.replaceAll(url, " "),
+      input.body.replace(
+        /\[[^\]]*\]\((https?:\/\/linear\.app\/[^)\s]*)\)/gi,
+        " ",
+      ),
+    )
   // A file names no Linear team, so each identifier in capitals is a key.
   // An identifier that names no file (for example `SHA-256`) is a `missing`
   // target when it is read, and it stores no placeholder row.
@@ -467,6 +526,20 @@ export function fileReferences(input: {
     const key = linearIssueKey(match[0])
     if (key) linkTo(key, match[0])
   }
+  // The repository of a GitHub mirror file names the repository of a bare
+  // `#N` (CTX-1900).
+  // A file with no valid `repository` takes it from its mirror path.
+  const repository =
+    connectorMirrorRoot(path) === "github"
+      ? typeof attributes.repository === "string" &&
+        /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
+        ? attributes.repository
+        : (/^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(
+            path,
+          )?.[1] ?? null)
+      : null
+  for (const [reference, key] of githubReferences(text, repository))
+    linkTo(key, reference)
   for (const link of linearIssueIdLinks(path, attributes)) add(link)
   // A relative link to a Confluence page also names the page id, so that it
   // finds the page after the page moved.

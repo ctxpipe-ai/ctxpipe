@@ -307,7 +307,7 @@ encrypted, for the connection.
 | `GITHUB_APP_ID` | Optional after migrations. GitHub App numeric ID. |
 | `GITHUB_PRIVATE_KEY` | Optional after migrations. PEM private key for the App. |
 | `GITHUB_WEBHOOK_SECRET` | Optional after migrations. Also used for the legacy webhook route. |
-| `GITHUB_APP_SLUG` | Optional. Public app slug used for default install URLs. |
+| `GITHUB_APP_SLUG` | Optional. The slug of the GitHub App, for the install links: the last part of `https://github.com/apps/<slug>`. Default: `ctxpipe-agent`, the app of hosted ctxpipe. Set it when you use your own app. On AWS CDK, set `connectorSecrets.githubAppSlug`. |
 | `CONNECTION_SECRETS_ENCRYPTION_KEY` | Optional 64-character hex key. When unset, encryption derives from `AUTH_SECRET`. |
 
 The wizard reserves the connection-specific webhook URL and gives the exact

@@ -5,9 +5,9 @@ import {
   type LinkProps as AriaLinkProps,
   composeRenderProps,
 } from "react-aria-components"
-import { tv } from "tailwind-variants"
 
 import { focusRing } from "@/lib/react-aria-utils"
+import { tv } from "@/lib/utils"
 
 interface LinkProps extends AriaLinkProps {
   variant?: "primary" | "secondary"

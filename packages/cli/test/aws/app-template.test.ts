@@ -134,7 +134,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
           subnet("subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"),
         ],
       },
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
+      allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
     })
     expect(props).toEqual({
       domainName: "ctxpipe.example.com",
@@ -154,7 +154,7 @@ describe("bin/app.ts of ctxpipe aws init", () => {
         ["subnet-0b2", "us-east-1b", "rtb-0c0c", "10.20.32.0/20"],
         ["subnet-0c2", "us-east-1c", "rtb-0d0d", "10.20.48.0/20"],
       ],
-      allowedCidrs: ["173.245.48.0/20", "103.21.244.0/22"],
+      allowedCidrs: ["203.0.113.0/24", "198.51.100.0/24"],
       size: "small",
     })
   })

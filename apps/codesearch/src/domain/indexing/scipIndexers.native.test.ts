@@ -57,7 +57,7 @@ it(
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
         ["scip-dotnet", "dotnet"],
-        ["scip-python", "python"],
+        ["debian-lsp", "debian"],
         ["scip-ruby", "ruby"],
       ] as const) {
         await f.command(
@@ -68,9 +68,11 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["dotnet", "python", "ruby"] as const)
+      for (const indexerId of ["dotnet", "debian", "ruby"] as const)
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId,
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(indexerId),
@@ -97,7 +99,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["dotnet", "python", "ruby"])
+      for (const name of ["dotnet", "debian", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()
@@ -115,6 +117,13 @@ it(
     const runs: Promise<unknown>[] = []
     try {
       await writeFile(join(f.checkoutPath, "index.scip"), "stale")
+      // scip-php runs only with the vendor folder of the checkout.
+      await mkdir(join(f.checkoutPath, "vendor/composer"), { recursive: true })
+      await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
+      await writeFile(
+        join(f.checkoutPath, "vendor/composer/installed.php"),
+        "<?php return array('root' => array('reference' => 'abc'));\n",
+      )
       await f.command(
         "scip-php",
         `test ! -e index.scip
@@ -125,6 +134,8 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(f.direct
       for (const name of ["first", "second"])
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId: "php",
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(name),
@@ -193,6 +204,8 @@ it.each([
       await f.command("scip-dotnet", command)
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "dotnet",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("dotnet"),
@@ -200,6 +213,79 @@ it.each([
         }),
       ).rejects.toThrow(message)
       if (absent) expect(await exists(f.shard("dotnet"))).toBe(false)
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+// A fake TypeScript indexer: it writes an index with one document, `<name>`,
+// after `--output`. The bytes are the SCIP protobuf of that index.
+const typeScriptIndexer = (bytes: string) =>
+  `while [ "$1" != --output ]; do shift; done
+printf '${bytes}' > "$2"`
+
+it(
+  "runs scip-tsrs for each TypeScript project and scip-typescript for a project with .svelte files",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      // Index { documents: [{ relativePath: "tsrs.ts" | "svelte.ts" }] }
+      await f.command(
+        "scip-tsrs",
+        typeScriptIndexer("\\022\\011\\012\\007tsrs.ts"),
+      )
+      await f.command(
+        "scip-typescript",
+        typeScriptIndexer("\\022\\013\\012\\011svelte.ts"),
+      )
+      for (const [path, text] of [
+        ["api/tsconfig.json", "{}"],
+        ["web/tsconfig.json", "{}"],
+        ["web/App.svelte", "<h1>Hi</h1>"],
+      ] as const) {
+        await mkdir(join(f.checkoutPath, path, ".."), { recursive: true })
+        await writeFile(join(f.checkoutPath, path), text)
+      }
+      await expect(
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath: f.checkoutPath,
+          shardPath: f.shard("typescript"),
+          env: f.env,
+        }),
+      ).resolves.toEqual({})
+      const shard = await readFile(f.shard("typescript"), "latin1")
+      expect(shard).toContain("tsrs.ts")
+      expect(shard).toContain("svelte.ts")
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+it(
+  "gives the memory-fit error when the kernel stops scip-tsrs",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      await f.command("scip-tsrs", "kill -KILL $$")
+      await writeFile(join(f.checkoutPath, "tsconfig.json"), "{}")
+      await expect(
+        runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
+          indexerId: "typescript",
+          checkoutPath: f.checkoutPath,
+          shardPath: f.shard("typescript"),
+          env: f.env,
+        }),
+      ).rejects.toThrow("Codebase didn't fit available memory")
+      expect(await exists(f.shard("typescript"))).toBe(false)
     } finally {
       await f.cleanup()
     }

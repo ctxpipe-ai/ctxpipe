@@ -4,6 +4,7 @@ import { basename, dirname, join } from "node:path"
 
 import { log } from "../../observability/logger.js"
 import { keyedMutex } from "../../utils/keyedMutex.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   downloadArtifact,
   publishArtifact,
@@ -98,6 +99,8 @@ async function fetchScipIndex(
   try {
     await scipLock.run(scipPath, async () => {
       if (await exists(scipPath)) return
+      // The folders of a new scope are closed before they are made.
+      await prepareRepositoryScope(checkout.orgId, checkout.repoId)
       const address = { ...checkout, kind: "scip" as const }
       const manifest = await readManifest(store, address)
       const file = manifest?.files[0]

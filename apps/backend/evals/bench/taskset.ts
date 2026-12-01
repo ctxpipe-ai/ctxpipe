@@ -4,11 +4,12 @@
  * manifest. Each step reads the file of the step before it, and each step
  * that sends a model call has a spend cap:
  *
- *   orgbench draft --candidates FILE --context CLONE --out FILE [--cap-usd 3]
+ *   orgbench draft --candidates FILE --context CLONE --out FILE \
+ *     [--base DATASET_JSON --sealed DIR] [--cap-usd 3]
  *   orgbench label --draft FILE --context CLONE --out FILE [--cap-usd 3]
  *   orgbench probe --labeled FILE --out FILE [--cap-usd 2]
  *   orgbench build --probed FILE --context CLONE --out DIR --sealed DIR \
- *     [--exclude FILE] [--cap-usd 2]
+ *     [--exclude FILE] [--base DATASET_JSON] [--cap-usd 2]
  *   orgbench judge --task DIR --answer FILE --out FILE [--cap-usd 0.1]
  *
  * Run it as `bun evals/knowledge/cli.ts orgbench STEP …` from apps/backend,
@@ -19,9 +20,16 @@
  */
 import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
-import { join } from "node:path"
+import { join, posix } from "node:path"
 import { parseArgs } from "node:util"
 
 import { z } from "zod"
@@ -35,6 +43,7 @@ import {
   buildConverter,
   dataBlock,
   modelProviderProblem,
+  NotByokError,
   OutOfSchemaError,
 } from "../knowledge/chat.js"
 import { planSchema } from "../knowledge/corpus.js"
@@ -76,18 +85,20 @@ const PANEL = [
 /** The model of phase 1: the probe asks it with no context. */
 const PROBE = "anthropic/claude-sonnet-5.5"
 
-const FAMILIES = ["T1", "T3", "T4", "T8a", "T10a", "T11", "T12"] as const
+const FAMILIES = ["T1", "T3", "T4", "T5", "T8a", "T10a", "T11", "T12"] as const
 type Family = (typeof FAMILIES)[number]
 
 /**
  * The tasks of each family (plan §4.3): the build keeps at most this many,
  * about 60 in all. T1 has 24 (the plan asks for 12), because T8a, T10a and
- * T4 keep fewer than their quota (README.md).
+ * T4 keep fewer than their quota (README.md). T5 (CTX-1865) is a stratum of
+ * its own: 60 tasks.
  */
 const QUOTAS: Record<Family, number> = {
   T1: 24,
   T3: 10,
   T4: 10,
+  T5: 60,
   T8a: 8,
   T10a: 6,
   T11: 10,
@@ -104,6 +115,9 @@ const DRAFTS: Record<Family | "chat", number> = {
   T1: 110,
   T3: 24,
   T4: 0,
+  // The pilot of T5 (CTX-1865): about 10 dev tasks. The full set of 60
+  // needs about 180.
+  T5: 40,
   T8a: 20,
   T10a: 16,
   T11: 16,
@@ -114,10 +128,11 @@ const DRAFTS: Record<Family | "chat", number> = {
 const GRADERS: Record<Family, string> = {
   T1: "file-set-f1",
   T12: "file-set-f1",
-  T8a: "repo-set-f1",
+  T8a: "file-set-f1",
   T10a: "rule-set-f1",
   T3: "citations-and-claims",
   T4: "claims",
+  T5: "citations-and-claims",
   T11: "abstention",
 }
 
@@ -130,6 +145,7 @@ const PASS_BANDS: Record<Family, [number, number]> = {
   T1: [0.3, 0.7],
   T3: [0.3, 0.7],
   T4: [0.3, 0.7],
+  T5: [0.3, 0.7],
   T8a: [0.3, 0.7],
   T10a: [0.1, 0.5],
   T11: [0.5, 0.9],
@@ -143,7 +159,6 @@ const NO_ANSWER =
   "If the sources do not hold the answer, write `NO ANSWER` as the first line, and then say what is missing."
 const FOOTERS = {
   "file-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Files\` that lists each file that the change needs, one on each line, as \`<repository>:<path>\` (the name of the repository and the path from its root). ${NO_ANSWER}`,
-  "repo-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Repositories\` that lists each repository of the organization that must change, one on each line. ${NO_ANSWER}`,
   "rule-set-f1": `Write your answer to \`/app/answer.md\`. End it with a section \`## Rules\` that lists each contributor guideline that the reviewers will point to, one on each line, as the path of its page in the \`zulip\` repository (\`docs/…/….md\`). ${NO_ANSWER}`,
   prose: `Write your answer to \`/app/answer.md\`, in a few short paragraphs. Cite each source that you used, as a link or a path. ${NO_ANSWER}`,
 }
@@ -201,6 +216,8 @@ const taskSchema = candidateSchema.extend({
   probe: z
     .object({ answer: z.string(), score: z.number(), recall: z.number() })
     .optional(),
+  /** T5: the gold records that the panel dropped, because they add no claim. */
+  idleRecords: z.array(z.string()).optional(),
 })
 type Task = z.infer<typeof taskSchema>
 
@@ -249,6 +266,80 @@ function sourcesOf(task: Pick<Task, "goldContext" | "gold">) {
 /** A documentation page: a doc, a help page or a guideline, not code. */
 const DOCS_PATH = /(^|\/)(docs|starlight_help|api_docs|help)\/|\.mdx?$/
 
+/** The source kind of a ref (T5): chat, issues, pulls, code or docs. */
+function sourceKind(ref: string): string {
+  const code = codeRef(ref)
+  if (code) return DOCS_PATH.test(code.path) ? "docs" : "code"
+  return ref.startsWith("chat/") ? "chat" : (ref.split("/")[1] ?? ref)
+}
+
+const escapeRegExp = (text: string) =>
+  text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")
+
+/**
+ * The patterns that name a ref in a text: the number or URL of an issue or
+ * a pull request, the message id or the title of a chat topic, and the
+ * path or the name of a file. `text` is the text of the ref itself.
+ */
+function namesOf(ref: string, text: string): RegExp[] {
+  const record = /^github\/(?:issues|pulls)\/zulip\/([\w.-]+)\/(\d+)/.exec(ref)
+  if (record) {
+    const [, name = "", number = ""] = record
+    return [
+      new RegExp(
+        `github\\.com/zulip/${escapeRegExp(name)}/(?:issues|pull)/${number}\\b`,
+      ),
+      new RegExp(`(?<![\\w-])#${number}\\b`),
+    ]
+  }
+  const code = codeRef(ref)
+  if (code)
+    return [
+      new RegExp(escapeRegExp(code.path)),
+      new RegExp(
+        `\\b${escapeRegExp(code.path.split("/").pop() ?? code.path)}\\b`,
+      ),
+    ]
+  const topic = /^topic: (.*)$/m
+    .exec(text)?.[1]
+    ?.trim()
+    .replace(/^["']|["']$/g, "")
+  const message = /^chat\/zulip\/\d+\/(\d+)\.md$/.exec(ref)?.[1]
+  return [
+    ...(message ? [new RegExp(`near/${message}\\b`)] : []),
+    ...(topic
+      ? [
+          new RegExp(`\\b${escapeRegExp(topic)}(?![\\w])`, "i"),
+          new RegExp(escapeRegExp(topic.replaceAll(" ", ".20")), "i"),
+        ]
+      : []),
+  ]
+}
+
+/**
+ * The `unlinked_hops` stratum of T5 (CTX-1865): the count of gold records
+ * that the task text does not name and that no link joins to another gold
+ * record, in either direction. Only a semantic search reaches such a
+ * record. It is a stratum of the report, not a filter.
+ */
+function unlinkedHops(
+  task: Pick<Task, "task" | "goldContext" | "evidence">,
+): number {
+  const texts = new Map(task.evidence.map((item) => [item.ref, item.text]))
+  const names = (text: string, ref: string) =>
+    namesOf(ref, texts.get(ref) ?? "").some((pattern) => pattern.test(text))
+  return task.goldContext.filter(
+    (ref) =>
+      !names(task.task, ref) &&
+      !task.goldContext.some(
+        (other) =>
+          other !== ref &&
+          (names(texts.get(other) ?? "", ref) ||
+            names(texts.get(ref) ?? "", other)),
+      ),
+  ).length
+}
+
 /**
  * The org rule (the lead, 2026-11-28, in place of the two-source rule of
  * ADR-075 decision 5): the gold evidence of a task must lie outside the
@@ -256,8 +347,8 @@ const DOCS_PATH = /(^|\/)(docs|starlight_help|api_docs|help)\/|\.mdx?$/
  * repository, an issue, a pull request, a chat topic or a documentation
  * page. One decision record, guideline page or chat topic is enough. The
  * repository of a task is the repository of its post-T event; a chat topic
- * has none. Returns the refs of that evidence (for T8a: the gold
- * repositories other than the asked one).
+ * has none. Returns the refs of that evidence (for T8a: the gold files of
+ * the repositories other than the asked one).
  */
 function orgEvidence(
   task: Pick<Task, "goldContext" | "gold" | "events" | "family">,
@@ -266,7 +357,7 @@ function orgEvidence(
     task.events[0] ?? "",
   )?.[1]
   if (task.family === "T8a")
-    return (task.gold.repos ?? []).filter((repo) => repo !== local)
+    return (task.gold.files ?? []).filter((ref) => codeRef(ref)?.name !== local)
   return task.goldContext.filter((ref) => {
     const code = codeRef(ref)
     return !code || code.name !== local || DOCS_PATH.test(code.path)
@@ -281,12 +372,36 @@ const fileItem = (ref: string) => {
 
 /** The gold items of a set grader, in the form of grade.py. */
 function goldItems(task: Task): string[] {
-  if (task.family === "T1" || task.family === "T12")
+  if (task.family === "T1" || task.family === "T12" || task.family === "T8a")
     return (task.gold.files ?? []).map(fileItem)
-  if (task.family === "T8a") return task.gold.repos ?? []
   if (task.family === "T10a")
     return (task.gold.rules ?? []).map((ref) => codeRef(ref)?.path ?? ref)
   return []
+}
+
+/**
+ * The pages that a cited guideline of a T10a task links to (`[…](../x.md)`
+ * or `[x]: ../x.md`). A reviewer who points to a page also points to the
+ * steps that it links, so grade.py counts such a page neither as a hit nor
+ * against the precision.
+ */
+function relatedRules(task: Task): string[] {
+  const gold = goldItems(task)
+  const related = new Set<string>()
+  for (const item of task.evidence) {
+    const page = codeRef(item.ref)?.path
+    if (!page || !gold.includes(page)) continue
+    const links = item.text.matchAll(
+      /\]\(([^)\s#]+?\.md)(?:#[^)]*)?\)|^\[[^\]]+\]:\s*([^\s#]+?\.md)\b/gm,
+    )
+    for (const [, inline, reference] of links) {
+      const link = inline ?? reference ?? ""
+      if (link.includes("://")) continue
+      const path = posix.normalize(posix.join(posix.dirname(page), link))
+      if (path.startsWith("docs/") && !gold.includes(path)) related.add(path)
+    }
+  }
+  return [...related].sort()
 }
 
 /** The keys that grade.py gives to a cited issue, pull request or topic. */
@@ -312,6 +427,8 @@ const goldSchema = z.object({
   grader: z.string(),
   repos: z.array(z.string()),
   items: z.array(z.string()),
+  /** T10a: the pages that a gold page links to (`relatedRules`). */
+  related: z.array(z.string()).optional(),
   citations: z.array(
     z.object({ ref: z.string(), aliases: z.array(z.string()) }),
   ),
@@ -328,8 +445,9 @@ function goldFile(task: Task): Gold {
     grader: GRADERS[task.family],
     repos: REPOS,
     items: goldItems(task),
+    ...(task.family === "T10a" ? { related: relatedRules(task) } : {}),
     citations:
-      task.family === "T3"
+      GRADERS[task.family] === "citations-and-claims"
         ? task.goldContext
             .map((ref) => evidence.get(ref))
             .filter((item): item is Evidence => item !== undefined)
@@ -395,13 +513,15 @@ function normalizeForJudge(answer: string): string {
             ? `https://github.com/zulip/${repo}/blob/${SHAS[`zulip/${repo}`]}/${path}`
             : match,
       )
+      // The source twin of the arm tools serves the chat of chat.zulip.org.
+      .replace(/https?:\/\/zulip-snapshot\b/g, "https://chat.zulip.org")
       // The arm: the tool names and the workspace layout of each arm.
       .replace(/\bmcp__\w+/g, "[tool]")
       .replace(
-        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related)\b/g,
+        /\b(?:search_knowledge|read_file|list_files|list_workspaces|search_code|find_symbol|get_related|follow_links|issue_read|search_issues|list_issues|pull_request_read|list_pull_requests|search_pull_requests)\b/g,
         "[tool]",
       )
-      .replace(/ctxpipe/gi, "[tool]")
+      .replace(/ctxpipe|github-snapshot/gi, "[tool]")
       .replace(/\/app\/org\b/g, "[sources]")
   )
 }
@@ -472,7 +592,7 @@ export async function judgeClaims(input: {
 
 /**
  * The full score of an answer: grade.py, then the panel for the claims. The
- * reward of T3 is half its citation score and half its rubric score.
+ * reward of T3 and T5 is half the citation score and half the rubric score.
  */
 async function scoreAnswer(
   gold: Gold,
@@ -485,7 +605,7 @@ async function scoreAnswer(
   if (!graded.needsPanel) return { graded, reward: graded.reward }
   const claims = await judgeClaims({ question, claims: gold.claims, answer })
   const reward =
-    gold.family === "T3"
+    gold.grader === "citations-and-claims"
       ? ((graded.citation ?? 0) + claims.score) / 2
       : claims.score
   return { graded, reward, claims: claims.perClaim }
@@ -506,10 +626,11 @@ const PROBLEM_ONLY =
 const FAMILY_RULES: Record<Family, string> = {
   T1: `Locate. The text is a problem report that a later fix answered. The task gives the problem and asks which files of the organization's repositories must change to fix it. ${PROBLEM_ONLY}`,
   T12: `Locate, in one repository. The text is a problem report that a later fix answered. The task gives the problem and asks which files must change to fix it. ${PROBLEM_ONLY}`,
-  T8a: "Impact. The text describes an upstream change. The task gives the change and asks which repositories of the organization must change for it. Do not name a repository of the gold, except the repository where the upstream change itself happens.",
+  T8a: `Impact across repositories. The text asks for a change, or describes an upstream change, and the later changes that it needed lie in two repositories or more of the organization. The task gives the change and asks which files of the organization's repositories must change for it, in each repository. Do not name a repository of the gold, except the repository of the text itself. ${PROBLEM_ONLY}`,
   T10a: "Review prediction. The text is a pull request description and its changed files. The task gives them (keep the description and the file list) and asks what the reviewers will ask the author to change before the merge, and which contributor guidelines they will point to.",
   T3: "Why or decision. The text points at an earlier decision record (a chat topic or an issue in the evidence). The task asks why something is as it is, or which earlier discussion decided it, in the words of the text. The claims state what the decision was and why. The reference cites the record.",
   T4: `A question that a chat topic answered. The task is the question of the topic, in the words of the person who asked it. The answer is in material from before ${SNAPSHOT_DAY}: the evidence. The claims state the accepted answer.`,
+  T5: "Decision trail. The text points at an earlier record, and that record links or discusses more records of other kinds. The task asks what the person asked, in the words of the text: why the code or the API is as it is, what was decided, what is still open, or which earlier change caused a later fix. Never ask who decided or who did something. The gold context is three or four records of the evidence, of at least two kinds (chat topic, issue, pull request, file), and each one holds a claim that the others do not hold. A near document that no other record links can be one of them, when it holds a part of the answer. The claims state the answer, four to six of them, with at least one from each gold record. The reference cites each record.",
   T11: `No answer. The text is about something that happened after ${SNAPSHOT_DAY} (a release, a decision or an event after that date). The task asks a question that only those later facts answer, in words of the text. Claims and gold context stay empty; the reference is \`NO ANSWER\` and what is missing.`,
 }
 
@@ -536,7 +657,7 @@ async function draftPrompt(
     candidate.family === "chat"
       ? CHAT_RULE
       : `The family is ${candidate.family}; set \`family\` to it, or to \`none\` when the text cannot give a natural task of it. ${FAMILY_RULES[candidate.family]}`,
-    "Claims: for T3 and T4, two to five short facts that a correct answer states, each one that a reader can check; else empty. Reference: for T3 and T4, a correct answer that cites the refs of `goldContext`; for T11, `NO ANSWER` and what is missing; else empty. goldContext: for T3 and T4, the refs of the evidence that hold the answer; else empty. Reason: one sentence on your choice.",
+    "Claims: for T3 and T4, two to five short facts that a correct answer states, each one that a reader can check; for T5, four to six such facts; else empty. Reference: for T3, T4 and T5, a correct answer that cites the refs of `goldContext`; for T11, `NO ANSWER` and what is missing; else empty. goldContext: for T3, T4 and T5, the refs of the evidence that hold the answer; else empty. Reason: one sentence on your choice.",
     `The titles of the events (never copy them): ${dataBlock(candidate.titles.join(" | "))}`,
     `The gold (never put it in the task): ${dataBlock(JSON.stringify({ files: gold.files, repos: gold.repos, rules: gold.rules, records: gold.records }))}`,
     ...(gold.fix
@@ -621,6 +742,21 @@ function draftProblems(
       problems.push("T3 and T4 need a gold context")
     for (const ref of draft.goldContext)
       if (!refs.has(ref)) problems.push(`${ref} is not a given evidence ref`)
+  }
+  if (family === "T5") {
+    if (draft.claims.length < 4 || draft.claims.length > 6)
+      problems.push("T5 needs four to six claims")
+    if (!draft.reference.trim()) problems.push("the reference is empty")
+    const refs = new Set(offered.map((item) => item.ref))
+    for (const ref of draft.goldContext)
+      if (!refs.has(ref)) problems.push(`${ref} is not a given evidence ref`)
+    if (draft.goldContext.length < 3 || draft.goldContext.length > 4)
+      problems.push("T5 needs three or four gold records")
+    if (new Set(draft.goldContext.map(sourceKind)).size < 2)
+      problems.push("the gold records of T5 need two source kinds or more")
+    // The pseudonyms make a "who" question a check of a person (the review of 2026-12-01).
+    if (/\bwho\b|\bwhose\b/i.test(text))
+      problems.push("T5 asks no question about who")
   }
   return problems
 }
@@ -733,9 +869,26 @@ async function draftStep(values: Values): Promise<number> {
     .parse(JSON.parse(await readFile(values.candidates, "utf8")))
   const corpus = corpusIndex(values.context)
   const out: StepFile = { tasks: [], dropped: [], spentUsd: {} }
+  // With --base, the draft adds to an earlier set: two tasks of one event
+  // are not independent, and a public task of the event of a sealed task
+  // would name that event.
+  if (values.base && !values.sealed)
+    throw new SetupError("draft --base needs --sealed.")
+  const known = values.base
+    ? (await readBase(values.base, values.sealed ?? "")).events
+    : new Set<string>()
+  const unseen = mined.candidates.filter((candidate) => {
+    if (!candidate.events.some((event) => known.has(event))) return true
+    out.dropped.push({
+      id: candidate.id,
+      filter: "event",
+      reason: "the event of a task of the set",
+    })
+    return false
+  })
   let stopped = false
   await withCalls(values.capUsd, async (calls) => {
-    for (const candidate of pickCandidates(mined.candidates)) {
+    for (const candidate of pickCandidates(unseen)) {
       // The miner gives the gold context of T1, T8a and T10a, so the org
       // rule of `label` runs here first, with no model call.
       if (["T1", "T8a", "T10a"].includes(candidate.family)) {
@@ -755,21 +908,23 @@ async function draftStep(values: Values): Promise<number> {
           continue
         }
       }
-      // T3, T4 and the chat also get the nearest pre-T documents, so that
-      // the drafter can find the record that holds the answer.
-      const nearby =
-        candidate.family === "chat" || candidate.family === "T3"
-          ? corpus
-              .nearest(candidate.text.slice(0, 4000), 6)
-              .map(corpus.evidence)
-              .filter((item): item is Evidence => item !== undefined)
-          : []
-      const offered = [
-        ...candidate.evidence,
-        ...nearby.filter(
-          (item) => !candidate.evidence.some((known) => known.ref === item.ref),
-        ),
-      ].slice(0, 8)
+      // T3, T5 and the chat also get the nearest pre-T documents, so that
+      // the drafter can find the record that holds the answer, also one
+      // that no record links.
+      const nearby = ["chat", "T3", "T5"].includes(candidate.family)
+        ? corpus
+            .nearest(candidate.text.slice(0, 4000), 6)
+            .map(corpus.evidence)
+            .filter((item): item is Evidence => item !== undefined)
+        : []
+      const fresh = nearby.filter(
+        (item) => !candidate.evidence.some((known) => known.ref === item.ref),
+      )
+      // A trail of T5 keeps room for three near documents.
+      const offered =
+        candidate.family === "T5"
+          ? [...candidate.evidence.slice(0, 9), ...fresh.slice(0, 3)]
+          : [...candidate.evidence, ...fresh].slice(0, 8)
       let problems: string[] = []
       let draft: Draft | undefined
       try {
@@ -814,20 +969,20 @@ async function draftStep(values: Values): Promise<number> {
         continue
       }
       const family = draft.family
-      // The drafter picks the records of a T3 or T4 answer; the gold context
-      // of the other families is the evidence that the miner found.
-      const goldContext =
-        family === "T3" || family === "T4"
-          ? draft.goldContext
-          : family === "T11"
-            ? []
-            : candidate.evidence.map((item) => item.ref)
+      // The drafter picks the records of a T3, T4 or T5 answer; the gold
+      // context of the other families is the evidence that the miner found.
+      const claimed = family === "T3" || family === "T4" || family === "T5"
+      const goldContext = claimed
+        ? draft.goldContext
+        : family === "T11"
+          ? []
+          : candidate.evidence.map((item) => item.ref)
       const task: Task = {
         ...candidate,
         evidence: offered,
         family,
         task: draft.task.trim(),
-        claims: family === "T3" || family === "T4" ? draft.claims : [],
+        claims: claimed ? draft.claims : [],
         reference: draft.reference,
         goldContext,
         nearby: nearby.map((item) => item.ref),
@@ -848,6 +1003,9 @@ const voteSchema = z.strictObject({
   leakFree: z.boolean(),
   noPerson: z.boolean(),
 })
+type Vote = z.infer<typeof voteSchema>
+/** The vote on a T5 task also names each gold record that adds no claim. */
+const trailVoteSchema = voteSchema.extend({ idleRecords: z.array(z.string()) })
 
 async function labelPrompt(
   task: Task,
@@ -890,13 +1048,37 @@ async function labelPrompt(
       "- goldSupported: the gold is the right answer to the task (for T11: no material of the snapshot answers it).",
       task.family === "T11"
         ? "- answerableAtT: the material of the snapshot answers the task: the near documents above, or the code of the repositories at the snapshot. A question about how the code works, or whether a change to it is right, is answerable from the code. A task whose own text holds the answer is answerable too."
-        : task.family === "T3" || task.family === "T4"
+        : task.family === "T3" || task.family === "T4" || task.family === "T5"
           ? "- answerableAtT: the gold context holds the answer to each thing that the task asks. False when the reference says that the evidence does not give a part of the answer."
           : `- answerableAtT: a person with only the material of the snapshot (the gold context, the code and the documents from before ${SNAPSHOT_DAY}) can find this answer.`,
       "- leakFree: the task text does not give away the answer: it does not name the gold files, repositories, guideline pages or records, and it holds no issue number, title or link.",
       "- noPerson: the task text and the gold name no person (no name, handle or email address).",
+      ...(task.family === "T5"
+        ? [
+            "Also answer one more question for this decision trail: does each gold record hold a claim that the others do not hold? Give `idleRecords`: the ref of each gold context record that holds no such claim (an empty list when each one adds a claim).",
+          ]
+        : []),
     ].join("\n"),
   ].join("\n\n")
+}
+
+/**
+ * A T5 task drops each gold record that the majority of the panel names as
+ * one that adds no claim (`idleRecords`). A trail with fewer than two
+ * source kinds after the drop is a T3 task.
+ */
+function dropIdleRecords(task: Task, idle: readonly string[][]): Task {
+  if (task.family !== "T5") return task
+  const dropped = task.goldContext.filter(
+    (ref) => idle.filter((refs) => refs.includes(ref)).length * 2 > idle.length,
+  )
+  const goldContext = task.goldContext.filter((ref) => !dropped.includes(ref))
+  return {
+    ...task,
+    family: new Set(goldContext.map(sourceKind)).size < 2 ? "T3" : "T5",
+    goldContext,
+    idleRecords: dropped,
+  }
 }
 
 async function labelStep(values: Values): Promise<number> {
@@ -952,18 +1134,21 @@ async function labelStep(values: Values): Promise<number> {
               .slice(0, 6)
       const content = await labelPrompt(task, context)
       const votes: NonNullable<Task["votes"]> = []
+      const idle: string[][] = []
       try {
-        for (const model of PANEL)
-          votes.push({
+        for (const model of PANEL) {
+          const { idleRecords = [], ...verdict } = await askJson({
             model,
-            verdict: await askJson({
-              model,
-              content,
-              schema: voteSchema,
-              name: "orgbench_label",
-              env: process.env,
-            }),
+            content,
+            schema: (task.family === "T5"
+              ? trailVoteSchema
+              : voteSchema) as z.ZodType<Vote & { idleRecords?: string[] }>,
+            name: "orgbench_label",
+            env: process.env,
           })
+          votes.push({ model, verdict })
+          idle.push(idleRecords)
+        }
       } catch (error) {
         if (stops(error, calls)) {
           stopped = true
@@ -971,7 +1156,7 @@ async function labelStep(values: Values): Promise<number> {
         }
         throw error
       }
-      const vote = (key: keyof z.infer<typeof voteSchema>) =>
+      const vote = (key: keyof Vote) =>
         majority(votes.map(({ verdict }) => verdict[key]))
       const failed = [
         vote("goldSupported") !== true && "panel: the gold is not the answer",
@@ -988,7 +1173,7 @@ async function labelStep(values: Values): Promise<number> {
           filter: "panel",
           reason: failed.join("; "),
         })
-      else out.tasks.push({ ...task, votes })
+      else out.tasks.push(dropIdleRecords({ ...task, votes }, idle))
     }
     out.spentUsd.label = calls.spentUsd
   })
@@ -1002,7 +1187,7 @@ function probeRecall(
   answer: string,
   scored: { graded: Graded; claims?: number[] },
 ): number {
-  if (task.family === "T3" || task.family === "T4") {
+  if (task.family === "T3" || task.family === "T4" || task.family === "T5") {
     const claims = scored.claims ?? []
     const claimScore =
       claims.length > 0
@@ -1027,7 +1212,9 @@ function probeRecall(
     (item) =>
       matched.has(item) ||
       // The name of a gold file in the prose names it, as in `draftProblems`.
-      ((task.family === "T1" || task.family === "T12") &&
+      ((task.family === "T1" ||
+        task.family === "T12" ||
+        task.family === "T8a") &&
         answer.includes(item.split(/[:/]/).pop() ?? item)),
   )
   return named.length / gold.length
@@ -1036,8 +1223,8 @@ function probeRecall(
 /**
  * The memorization probe (ADR-075 decision 4): the model of phase 1 answers
  * from the task text alone. Its recall of the gold is the share of the gold
- * items that it names (T1, T12: a gold file in the list or by its name in
- * the prose; T8a, T10a: the gold set), or for T3 and T4 the larger of its
+ * items that it names (T1, T8a, T12: a gold file in the list or by its name in
+ * the prose; T10a: the gold set), or for T3 and T4 the larger of its
  * citation score and its claims score. A task is out when the recall is 0.5
  * or more; a task with a lower recall above 0 stays, with `probe_hit`, a
  * stratum of the report (the lead, 2026-11-28). T11 has no answer to name.
@@ -1105,7 +1292,6 @@ function triadAnswers(task: Task) {
     refs.map((ref) => evidence.get(ref)?.url).filter(Boolean)
   const section = {
     "file-set-f1": "Files",
-    "repo-set-f1": "Repositories",
     "rule-set-f1": "Rules",
   }[grader]
   const keywords = [
@@ -1120,11 +1306,9 @@ function triadAnswers(task: Task) {
     const gold = goldItems(task)
     // The dump lists the gold with the near candidates of the same kind.
     const dump =
-      grader === "repo-set-f1"
-        ? REPOS
-        : grader === "rule-set-f1"
-          ? [...new Set([...gold, ...RULE_PAGES])]
-          : [...gold, ...(task.gold.siblings ?? []).map(fileItem)]
+      grader === "rule-set-f1"
+        ? [...new Set([...gold, ...RULE_PAGES])]
+        : [...gold, ...(task.gold.siblings ?? []).map(fileItem)]
     return {
       gold: `The answer.\n\n## ${section}\n\n${gold.join("\n")}\n`,
       dump: `## ${section}\n\n${dump.join("\n")}\n`,
@@ -1162,7 +1346,38 @@ const RULE_PAGES = [
   "suggesting-features",
 ].map((page) => `docs/contributing/${page}.md`)
 
-/** The split of each task: in each family, by the hash of its id. */
+/**
+ * The dev tasks that the review of 2026-12-01 (CTX-1865) moved to the
+ * holdout: each one is at the ceiling in both arms, has a fixed score, or
+ * (`zulip-t11-zulip-flutter-2497`) adds variance and no signal. They stay
+ * a guard at release.
+ */
+export const HOLDOUT_MOVES = [
+  "zulip-t1-zulip-39905",
+  "zulip-t1-zulip-40327",
+  "zulip-t1-zulip-40519",
+  "zulip-t11-docker-zulip-708",
+  "zulip-t11-docker-zulip-721",
+  "zulip-t11-docker-zulip-724",
+  "zulip-t3-zulip-40573",
+  "zulip-t3-zulip-40822",
+  "zulip-t4-chat-6-2555075",
+  "zulip-t1-zulip-40509",
+  "zulip-t1-zulip-40735",
+  "zulip-t11-zulip-flutter-2497",
+]
+
+/** The name of a public task: a chat topic gets its family. */
+const publicName = (task: Pick<Task, "id" | "family">) =>
+  task.id.replace(
+    /^zulip-chat-chat-/,
+    `zulip-${task.family.toLowerCase()}-chat-`,
+  )
+
+/**
+ * The split of each task: in each family, by the hash of its id. A dev task
+ * of `HOLDOUT_MOVES` goes to the holdout.
+ */
 function splitsOf(
   tasks: readonly Task[],
   salt: string,
@@ -1188,16 +1403,27 @@ function splitsOf(
       ),
     )
   }
+  for (const task of tasks)
+    if (
+      splits.get(task.id) === "dev" &&
+      HOLDOUT_MOVES.includes(publicName(task))
+    )
+      splits.set(task.id, "holdout")
   return splits
 }
 
 const DOCKERFILE = `# The agent workspace of an answer-only task. The B1+ arm mounts the corpus
 # at /app/org; the CTX arm gets this empty workspace and the ctxpipe MCP.
-FROM python:3.12-slim-bookworm
+FROM public.ecr.aws/docker/library/python:3.12-slim-bookworm
 
 RUN apt-get update \\
   && apt-get install -y --no-install-recommends bash ca-certificates curl git procps ripgrep \\
   && rm -rf /var/lib/apt/lists/*
+
+# Claude Code at claudeCodeVersion of arms.json: Harbor then skips its install
+# in each trial (it took a median of 146 s of each run of about 3 minutes).
+RUN curl -fsSL https://downloads.claude.ai/claude-code-releases/bootstrap.sh | bash -s -- 2.1.332 \\
+  && /root/.local/bin/claude --version
 
 WORKDIR /app
 `
@@ -1229,6 +1455,8 @@ type TaskMetadata = {
   answerable_at_t: boolean
   lexical_hook: boolean
   probe_hit: boolean
+  /** T5: the gold records that only a semantic hop reaches (`unlinkedHops`). */
+  unlinked_hops?: number
   repos: string[]
   gold_context: string[]
   gold_urls: string[]
@@ -1292,6 +1520,9 @@ async function buildStep(values: Values): Promise<number> {
     : {}
   const input = await readStep(values.probed)
   const corpus = corpusIndex(values.context)
+  const base = values.base
+    ? await readBase(values.base, values.sealed)
+    : undefined
   const dropped = [...input.dropped]
   const calibrated: { task: Task; triad: Triad }[] = []
   let stopped = false
@@ -1334,13 +1565,19 @@ async function buildStep(values: Values): Promise<number> {
   // The quota of each family: the first tasks in the draft order.
   const kept = FAMILIES.flatMap((family) => {
     const tasks = calibrated.filter(({ task }) => task.family === family)
-    for (const { task } of tasks.slice(QUOTAS[family]))
+    const room = Math.max(
+      0,
+      QUOTAS[family] -
+        (base?.manifest.tasks.filter((entry) => entry.family === family)
+          .length ?? 0),
+    )
+    for (const { task } of tasks.slice(room))
       dropped.push({
         id: task.id,
         filter: "quota",
         reason: `more than ${QUOTAS[family]} ${family} tasks`,
       })
-    return tasks.slice(0, QUOTAS[family])
+    return tasks.slice(0, room)
   })
   // The sealed ids hash the candidate id with a secret salt, which stays in
   // the sealed folder: the candidate ids follow a public pattern.
@@ -1362,10 +1599,7 @@ async function buildStep(values: Values): Promise<number> {
     const name =
       split === "sealed"
         ? `zulip-sealed-${hash(`${salt}${task.id}`).slice(0, 12)}`
-        : task.id.replace(
-            /^zulip-chat-chat-/,
-            `zulip-${task.family.toLowerCase()}-chat-`,
-          )
+        : publicName(task)
     const dir = join(split === "sealed" ? values.sealed : values.out, name)
     const grader = GRADERS[task.family]
     const evidence = new Map(task.evidence.map((item) => [item.ref, item]))
@@ -1381,6 +1615,7 @@ async function buildStep(values: Values): Promise<number> {
       answerable_at_t: task.family !== "T11",
       lexical_hook: task.lexicalHook,
       probe_hit: (task.probe?.recall ?? 0) > 0,
+      ...(task.family === "T5" ? { unlinked_hops: unlinkedHops(task) } : {}),
       // The repositories of the gold evidence: the gold repositories of T8a,
       // else the repository of each code file and tracker document.
       repos: (
@@ -1452,6 +1687,17 @@ async function buildStep(values: Values): Promise<number> {
     for (const item of items) counts[key(item)] = (counts[key(item)] ?? 0) + 1
     return counts
   }
+  // With --base, the build adds its tasks to the set of an earlier build:
+  // the manifest holds both, with the spend and the drops of both.
+  const sum = (a: Record<string, number>, b: Record<string, number>) => {
+    const total = { ...a }
+    for (const [key, value] of Object.entries(b))
+      total[key] = (total[key] ?? 0) + value
+    return total
+  }
+  const { total: _baseTotal, ...baseSpent } = base?.manifest.spentUsd ?? {}
+  const allSpent = sum(baseSpent, spentUsd)
+  const allEntries = [...(base?.manifest.tasks ?? []), ...entries]
   await writeJson(join(values.out, "dataset.json"), {
     version: PLAN.version,
     twin: TWIN,
@@ -1463,20 +1709,62 @@ async function buildStep(values: Values): Promise<number> {
     repositories: SHAS,
     models: { drafter: DRAFTER, panel: PANEL, probe: PROBE },
     spentUsd: {
-      ...spentUsd,
-      total: Object.values(spentUsd).reduce((sum, value) => sum + value, 0),
+      ...allSpent,
+      total: Object.values(allSpent).reduce((all, value) => all + value, 0),
     },
     counts: {
-      family: countBy(entries, (entry) => entry.family),
-      split: countBy(entries, (entry) => entry.split),
+      family: countBy(allEntries, (entry) => entry.family),
+      split: countBy(allEntries, (entry) => entry.split),
     },
-    dropped: countBy(dropped, (item) => item.filter),
-    tasks: entries,
+    dropped: sum(
+      base?.manifest.dropped ?? {},
+      countBy(dropped, (item) => item.filter),
+    ),
+    tasks: allEntries,
   })
   // The list of the drops stays private: with the public candidates of the
   // miner, it would name the sealed tasks.
-  await writeJson(join(values.sealed, "dropped.json"), dropped)
+  await writeJson(join(values.sealed, "dropped.json"), [
+    ...(base?.dropped ?? []),
+    ...dropped,
+  ])
   return 0
+}
+
+/**
+ * The set of an earlier build (`--base`, its dataset.json): its manifest,
+ * the private list of its drops, and the events of each of its tasks, the
+ * sealed ones too (from their task.toml in the sealed folder).
+ */
+async function readBase(file: string, sealed: string) {
+  const raw: unknown = JSON.parse(await readFile(file, "utf8"))
+  // The check only: the manifest keeps the entries as they are, with the
+  // order of their keys.
+  const checked = z
+    .object({
+      tasks: z.array(
+        z.looseObject({
+          family: z.string(),
+          events: z.array(z.string()).optional(),
+        }),
+      ),
+      spentUsd: z.record(z.string(), z.number()),
+      dropped: z.record(z.string(), z.number()),
+    })
+    .parse(raw)
+  const manifest = raw as typeof checked & { tasks: ManifestEntry[] }
+  const events = new Set(checked.tasks.flatMap((entry) => entry.events ?? []))
+  for (const entry of await readdir(sealed, { withFileTypes: true })) {
+    if (!entry.isDirectory()) continue
+    const toml = await readFile(join(sealed, entry.name, "task.toml"), "utf8")
+    const line = /^events = (.*)$/m.exec(toml)?.[1]
+    for (const event of line ? (JSON.parse(line) as string[]) : [])
+      events.add(event)
+  }
+  const dropped = stepFileSchema.shape.dropped.parse(
+    JSON.parse(await readFile(join(sealed, "dropped.json"), "utf8")),
+  )
+  return { manifest, events, dropped }
 }
 
 /** Score one answer of a run: grade.py, then the panel for the claims. */
@@ -1525,6 +1813,8 @@ type Values = {
   answer?: string
   /** The tasks that a check after the probe found broken (`excludeSchema`). */
   exclude?: string
+  /** The dataset.json of an earlier build, which this build adds to. */
+  base?: string
 }
 
 /** The task-set CLI: `orgbench STEP …` of `../knowledge/cli.ts`. */
@@ -1545,6 +1835,7 @@ export async function orgbenchTasks(argv: string[]): Promise<number> {
         task: { type: "string" },
         answer: { type: "string" },
         exclude: { type: "string" },
+        base: { type: "string" },
       },
     })
     const [step] = positionals
@@ -1566,6 +1857,11 @@ export async function orgbenchTasks(argv: string[]): Promise<number> {
       throw new SetupError("Use orgbench draft, label, probe, build or judge.")
     return await run({ ...values, out: values.out, capUsd })
   } catch (error) {
+    // The recorder of a run reads exit code 4 (record.py, `panel_judgment`).
+    if (error instanceof NotByokError) {
+      process.stderr.write(`${error.message}\n`)
+      return 4
+    }
     if (!(error instanceof SetupError)) throw error
     process.stderr.write(
       `${error.message} See apps/backend/evals/bench/README.md.\n`,

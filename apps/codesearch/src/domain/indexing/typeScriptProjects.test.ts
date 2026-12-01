@@ -46,17 +46,27 @@ describe("scanTypeScriptWorkspace", () => {
       "examples/basic/tsconfig.json": "{}",
       "web/jsconfig.json": "{}",
       "node_modules/dep/tsconfig.json": "{}",
+      // A project has Svelte files when one is in its directory, also in a
+      // subdirectory, and not in a nested project or in node_modules.
+      "web/src/lib/App.svelte": "<h1>Hi</h1>",
+      "node_modules/dep/Button.svelte": "<button />",
     })
 
     expect(await scanTypeScriptWorkspace(root)).toEqual({
       projects: [
-        { dir: "examples/basic", config: "tsconfig.json", nested: [] },
-        { dir: "test", config: "tsconfig.json", nested: [] },
-        { dir: "web", config: "jsconfig.json", nested: [] },
+        {
+          dir: "examples/basic",
+          config: "tsconfig.json",
+          nested: [],
+          svelte: false,
+        },
+        { dir: "test", config: "tsconfig.json", nested: [], svelte: false },
+        { dir: "web", config: "jsconfig.json", nested: [], svelte: true },
         {
           dir: "",
           config: "tsconfig.json",
           nested: ["test", "web", "examples/basic"],
+          svelte: false,
         },
       ],
       packages: [],

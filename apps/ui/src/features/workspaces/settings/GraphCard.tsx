@@ -73,7 +73,8 @@ export function GraphCard(props: {
       part="graph"
       needsYou={graphStatus(workspace, hydrate).needsYou}
     >
-      <div className="flex flex-col gap-3">
+      {/* Block boxes, so that the cap trim of the card reaches the last line. */}
+      <div className="space-y-3">
         {failed ? (
           // The amber edge of the card marks the block: no second frame.
           <InlineAlert
@@ -105,22 +106,25 @@ export function GraphCard(props: {
             />
           </InlineAlert>
         ) : (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             <span
               aria-hidden
-              className={cn("size-1.5 shrink-0 rounded-full", state.dot)}
+              className={cn(
+                "mr-2 inline-block size-1.5 rounded-full align-middle",
+                state.dot,
+              )}
             />
             {state.label}
           </p>
         )}
         {hydrate ? (
-          <p className="flex items-center gap-2 text-sm text-muted-foreground">
+          <p className="text-sm text-muted-foreground">
             <span
               aria-hidden
-              className="ctx-status-pulse size-1.5 shrink-0 rounded-full bg-teal-400"
+              className="ctx-status-pulse mr-2 inline-block size-1.5 rounded-full bg-teal-400 align-middle"
             />
-            Indexing the newest commit…
-            <span className="text-xs tabular-nums">
+            Indexing the newest commit…{" "}
+            <span className="ml-1 text-xs tabular-nums">
               {formatElapsed(hydrate.startedAt, now)}
             </span>
           </p>
