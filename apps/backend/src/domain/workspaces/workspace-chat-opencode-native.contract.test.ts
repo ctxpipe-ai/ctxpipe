@@ -695,15 +695,29 @@ it.each([
     judged: true,
   },
   {
-    // The handler stops waiting for the judge after 10 s.
-    name: "the judge does not answer",
+    name: "the judge does not answer DBG-title-text",
     file: "notes.md",
     judge: () => new Promise<"allow">(() => {}),
     answer: "reject",
     judged: true,
   },
   {
-    name: "the judge does not answer DBG-pure",
+    name: "the judge does not answer DBG-late-1s",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
+    name: "the judge does not answer DBG-late-5s",
+    file: "notes.md",
+    judge: () => new Promise<"allow">(() => {}),
+    answer: "reject",
+    judged: true,
+  },
+  {
+    // The handler stops waiting for the judge after 10 s.
+    name: "the judge does not answer",
     file: "notes.md",
     judge: () => new Promise<"allow">(() => {}),
     answer: "reject",
@@ -731,7 +745,7 @@ it.each([
     }).trim()
     await writeFile(
       join(shim, "opencode"),
-      `#!/bin/sh\nexec '${realOpenCode}' "$@" --log-level DEBUG${name.endsWith("DBG-pure") ? " --pure" : ""}\n`,
+      `#!/bin/sh\nexec '${realOpenCode}' "$@" --log-level DEBUG\n`,
       { mode: 0o755 },
     )
     let sampler: ReturnType<typeof setInterval> | undefined
@@ -761,7 +775,9 @@ it.each([
       })
       request.on("end", () => {
         if (body.includes("call_doom_")) resultRequests += 1
-        const chunks = body.includes("call_doom_")
+        L("model request", body.includes('"tools"'), body.slice(0, 300))
+        const chunks = body.includes("call_doom_") ||
+          (name.endsWith("DBG-title-text") && !body.includes('"tools"'))
           ? [
               completionChunk({ role: "assistant", content: "done" }),
               completionChunk({}, "stop"),
@@ -845,7 +861,6 @@ it.each([
           baseUrl: server.baseUrl,
           providerID: "synthetic",
           modelID: "probe",
-          onEvent: () => undefined,
           onEvent: (e) => L("event", e.type),
           onError: (e: unknown) => L("onError", String(e)),
           onPermissionRequest: async (request) => {
@@ -874,7 +889,11 @@ it.each([
               sample()
               sampler = setInterval(sample, 3_000)
             }
-            const reply = await handler(request)
+            const reply = name.endsWith("DBG-late-1s")
+              ? await new Promise<"reject">((r) => setTimeout(() => r("reject"), 1_000))
+              : name.endsWith("DBG-late-5s")
+                ? await new Promise<"reject">((r) => setTimeout(() => r("reject"), 5_000))
+                : await handler(request)
             L("answer", reply)
             answers.push(reply)
             return reply
