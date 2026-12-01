@@ -103,6 +103,20 @@ it("reads a quoted use path with Go string escapes", async () => {
   ])
 })
 
+it("reads a quoted use path that holds // as a path, not as a comment", async () => {
+  const root = await checkout({
+    "go.work":
+      'go 1.22\n\nuse "./a//b" // the a module\nuse (\n\t"./c" // the c module\n)\n',
+    "a/b/go.mod": goMod("ab"),
+    "c/go.mod": goMod("c"),
+  })
+
+  expect(await findGoRuns(root)).toEqual([
+    { module: "a/b", workspace: "" },
+    { module: "c", workspace: "" },
+  ])
+})
+
 it("finds no run in a checkout without go.mod or go.work", async () => {
   const root = await checkout({ "main.go": "package main\n" })
 

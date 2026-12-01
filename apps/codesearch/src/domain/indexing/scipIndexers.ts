@@ -780,7 +780,7 @@ async function runJavaIndexer(input: {
     roots,
     issueLabel: "Java code intelligence",
     rootsLabel: "build roots",
-    cwdInRoot: true,
+    runIn: (root) => ({ dir: root }),
     argv: (_, shard) => [
       ...SCIP_INDEXER_ARGV.java,
       SCIP_INDEXER_OUTPUT_FLAG.java as string,
@@ -836,7 +836,7 @@ async function runDartIndexer(input: {
       roots: packages.map(({ dir }) => dir),
       issueLabel: "Dart code intelligence",
       rootsLabel: "packages",
-      cwdInRoot: true,
+      runIn: (root) => ({ dir: root }),
       argv: (_, shard) => [
         ...SCIP_INDEXER_ARGV.dart,
         SCIP_INDEXER_OUTPUT_FLAG.dart as string,
@@ -936,12 +936,11 @@ async function runRootIndexer(input: {
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
   issueLabel: string
   rootsLabel: string
-  /** Run the indexer in the root folder, not in the checkout root. */
-  cwdInRoot?: boolean
   /**
    * The checkout-relative folder that the process of a root runs in, and that
-   * the paths of its shard are relative to, and the env of the process. It
-   * replaces `cwdInRoot` and the root as the path prefix.
+   * the paths of its shard are relative to, and the env of the process. By
+   * default, the process runs in the checkout root, and the paths are
+   * relative to the root.
    */
   runIn?: (root: string) => {
     dir: string
@@ -1032,10 +1031,7 @@ async function indexRoot(
         try {
           await runIndexerProcess({
             indexerId: input.indexerId,
-            checkoutPath: join(
-              input.checkoutPath,
-              run ? run.dir : input.cwdInRoot ? input.root : "",
-            ),
+            checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
             rssLimitMb: input.rssLimitMb,
             argv: input.argv(input.root, input.shard),

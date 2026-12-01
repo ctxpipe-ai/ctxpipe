@@ -50,19 +50,26 @@ export async function findGoRuns(checkoutPath: string): Promise<GoRun[]> {
   })
 }
 
-/** The `use` paths of a `go.work`, in the one-line and the block form. */
+/**
+ * The `use` paths of a `go.work`, in the one-line and the block form. A go.work
+ * has only `//` comments, and a `//` in a quoted path is not a comment.
+ */
 function workspaceUses(source: string): string[] {
   const uses: string[] = []
   let inBlock = false
   for (const line of source.split("\n")) {
-    const text = line.replace(/\/\/.*$/, "").trim()
+    const tokens = [
+      ...line.matchAll(/"(?:[^"\\]|\\.)*"|`[^`]*`|\/\/.*|[^\s"`]+/g),
+    ]
+      .map(([token]) => token)
+      .filter((token) => !token.startsWith("//"))
     if (inBlock) {
-      if (text === ")") inBlock = false
-      else if (text) uses.push(unquote(text))
-    } else if (/^use\s*\($/.test(text)) {
+      if (tokens[0] === ")") inBlock = false
+      else if (tokens[0] !== undefined) uses.push(unquote(tokens[0]))
+    } else if (tokens[0] === "use" && tokens[1] === "(") {
       inBlock = true
-    } else if (/^use\s+\S/.test(text)) {
-      uses.push(unquote(text.slice(3).trim()))
+    } else if (tokens[0] === "use" && tokens[1] !== undefined) {
+      uses.push(unquote(tokens[1]))
     }
   }
   return uses
