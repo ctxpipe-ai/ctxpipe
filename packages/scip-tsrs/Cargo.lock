@@ -404,6 +404,7 @@ dependencies = [
  "tsrs_compiler",
  "tsrs_core",
  "tsrs_ls",
+ "tsrs_printer",
  "tsrs_scanner",
  "tsrs_tsoptions",
  "tsrs_vfs",
