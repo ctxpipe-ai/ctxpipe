@@ -95,12 +95,11 @@ async function archive(
     [
       "-cvf",
       "-",
-      "-C",
-      dir,
       "--anchored",
       ...excluded.map((member) => `--exclude=${member}`),
       ".",
     ],
+    dir,
     "stderr",
   )
   tar.child.stdin.end()

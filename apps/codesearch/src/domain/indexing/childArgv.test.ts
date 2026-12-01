@@ -1,8 +1,9 @@
-import { join } from "node:path"
+import { join, relative } from "node:path"
 
 import { describe, expect, it } from "vitest"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
+import { REPO_CACHE_DIR, ZOEKT_INDEX_DIR } from "../../config/paths.js"
+import { assertBrokerArgv } from "../../utils/brokerSpawn.js"
 import { childArgv } from "./childArgv.js"
 
 /*
@@ -43,6 +44,17 @@ describe("childArgv", () => {
       "./-client/tsconfig.json",
       "./relative",
     ])
+  })
+
+  it("makes a path below another data folder relative to the cwd too", () => {
+    const staging = join(ZOEKT_INDEX_DIR, ".build", "a1")
+    const argv = childArgv(
+      ["zoekt-index", "-index", staging, "-meta", `${staging}.meta.json`, "."],
+      { ...ids, cwd: checkout },
+    )
+    expect(argv[2]).toBe(relative(checkout, staging))
+    expect(argv[4]).toBe(relative(checkout, `${staging}.meta.json`))
+    expect(() => assertBrokerArgv(argv, ids)).not.toThrow()
   })
 
   it("refuses an argv that still holds the org id or the repository id", () => {

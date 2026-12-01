@@ -1,6 +1,8 @@
 import { realpath } from "node:fs/promises"
 import { isAbsolute, relative, resolve, sep } from "node:path"
 
+import { spawnBroker } from "../../utils/brokerSpawn.js"
+import { withSandboxJob } from "../indexing/indexerProcessSemaphore.js"
 import {
   hasGitSegment,
   resolveContainedRealPath,
@@ -212,17 +214,20 @@ export async function runStructuralSearch(input: {
       (path) => relative(resolved.checkoutPath, path) || ".",
     ),
   })
-  const subprocess = Bun.spawn(argv, {
-    cwd: resolved.checkoutPath,
-    stdin,
-    stdout: "pipe",
-    stderr: "pipe",
+  // ast-grep reads repository files: a job (ADR-079, decision 7).
+  const [matches, stderr, exitCode] = await withSandboxJob(() => {
+    const subprocess = spawnBroker(argv, {
+      cwd: resolved.checkoutPath,
+      stdin,
+      stdout: "pipe",
+      stderr: "pipe",
+    })
+    return Promise.all([
+      readMatches(subprocess.stdout, input.limit, resolved.checkoutPath),
+      new Response(subprocess.stderr).text(),
+      subprocess.exited,
+    ])
   })
-  const [matches, stderr, exitCode] = await Promise.all([
-    readMatches(subprocess.stdout, input.limit, resolved.checkoutPath),
-    new Response(subprocess.stderr).text(),
-    subprocess.exited,
-  ])
   // `run` exits with 1 when it finds nothing.
   const noMatch = metavariable && exitCode === 1 && stderr.trim() === ""
   if (exitCode !== 0 && !noMatch) {
@@ -278,7 +283,7 @@ async function patternLanguages(pattern: string): Promise<string[]> {
     "zig",
   ]
   const parses = async (language: string) => {
-    const subprocess = Bun.spawn(astGrepScan(["/dev/null"]), {
+    const subprocess = spawnBroker(astGrepScan(["/dev/null"]), {
       cwd: "/",
       stdin: astGrepRules(pattern, [language]),
       stdout: "ignore",

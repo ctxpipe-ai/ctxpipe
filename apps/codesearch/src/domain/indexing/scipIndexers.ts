@@ -20,6 +20,7 @@ import {
   repositoryJobsDir,
 } from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
+import { spawnBroker } from "../../utils/brokerSpawn.js"
 import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
@@ -293,7 +294,7 @@ async function runIndexerSubprocess(
 ): Promise<void> {
   const subprocess = (() => {
     try {
-      return Bun.spawn(
+      return spawnBroker(
         childArgv(input.argv, { ...input, cwd: input.checkoutPath }),
         {
           cwd: input.checkoutPath,

@@ -20,6 +20,7 @@ import { Readable } from "node:stream"
 
 import { describe, expect, it, vi } from "vitest"
 
+import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 import {
   buildAstGrepArgv,
   resolveStructuralSearchPaths,
@@ -95,6 +96,38 @@ describe("buildAstGrepArgv", () => {
 })
 
 describe("runStructuralSearch", () => {
+  // git gives the remote URL to its HTTPS helper in argv, and a search reads
+  // repository files like a job (ADR-079, decision 7).
+  it("starts ast-grep only when no git network command runs", async () => {
+    const checkoutPath = await realpath(
+      await mkdtemp(join(tmpdir(), "structural-search-lock-")),
+    )
+    await writeFile(join(checkoutPath, "a.py"), "call(1)\n")
+    const calls = stubBunSpawnWithNode()
+    let endFetch!: () => void
+    const fetch = withGitNetworkCommand(
+      () => new Promise<void>((done) => (endFetch = done)),
+    )
+    try {
+      const search = runStructuralSearch({
+        checkoutPath,
+        pattern: "call($A)",
+        lang: "python",
+        paths: [checkoutPath],
+        limit: 10,
+      })
+      await new Promise((done) => setTimeout(done, 50))
+      expect(calls).toEqual([])
+      endFetch()
+      await fetch
+      expect(await search).toHaveLength(1)
+      expect(calls).toHaveLength(1)
+    } finally {
+      vi.unstubAllGlobals()
+      await rm(checkoutPath, { recursive: true, force: true })
+    }
+  })
+
   // ADR-079, decision 7: each process can read the argv of each other
   // process, so the argv holds no pattern and no org or repository id.
   it("gives ast-grep no pattern and no org or repository id in argv", async () => {

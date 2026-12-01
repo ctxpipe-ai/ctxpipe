@@ -12,7 +12,7 @@ On 2026-12-01, the CTO decided these points:
 - **No interim symlink check.** No indexer other than pyrefly gets a symlink check (pyrefly keeps the check of ADR-078 decision 3). The sandbox stops their symlink escapes.
 - **No rotation.** The clean start (item 9 of decision 11) rebuilds the data, and it does not rotate the secrets of the service.
 - **No dependency download, for each language.** The CTO chose one rule for all languages: either each indexer gets its dependencies, or none does. The CTO chose "none" after the dependency table and the risk of a download step: "none, it's not worth it, the time, the volume, the surface, it's just not worth it". No language gets a special case. The loss of each language is the accepted cost (decision 5).
-- **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and SCIP jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
+- **Accepted parts of this ADR:** the Workspace as the boundary (decision 1), the broker exception with its safeguards (decision 4), no overlap of git network commands and jobs (decision 7), and no start on a kernel without Landlock ABI 2 (decision 8).
 
 On 2026-12-02, the build of the wrapper ([CTX-1890](https://linear.app/ctxpipe/issue/CTX-1890)) added detail to decisions 2, 3, 5 and 8:
 
@@ -256,7 +256,8 @@ The filter of each job has an allow-list for sockets: only AF_UNIX. It refuses t
 
 - The argv of each process is readable by each other process (probed), and only a PID namespace hides it. No unprivileged PID namespace is possible on Fargate.
 - Thus the broker keeps tenant data out of the argv of each child: it gives a path through the cwd, and a URL, a search pattern or a rule through a file in the job folder, stdin or the env (the env is closed, decision 3).
-- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a SCIP job do not run at the same time in a container. The CTO accepted this rule on 2026-12-01.
+- git gives the remote URL to its HTTPS helper in argv. Thus a git network command (`clone`, `fetch`, `ls-remote`) and a job (a SCIP indexer, `zoekt-index` or ast-grep) do not run at the same time in a container. The CTO accepted this rule on 2026-12-01.
+- Each child of codesearch starts through one guard (`spawnBroker` and its siblings in `brokerSpawn.ts`). It refuses an argv with a path below a data folder or an org or repository id of the scope. A path below a data folder becomes relative to the cwd of the child (`childArgv`). A test fails when another file of codesearch starts a process.
 
 ### 8. Fail closed
 
@@ -308,7 +309,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 
 1. `packages/checkout-sandbox`: the wrapper crate, the reaper, its self-test, a release binary for linux x86_64 and arm64 in the codesearch image.
 2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the grants through a pipe; the exclusive job uid pool; writers and readers; the `lchown` walks; the volume lock and the recovery at start; the start self-test; the status pipe of the wrapper.
-3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv; no overlap of git network commands and SCIP jobs; the check of the repository id and the name of each Zoekt shard before install.
+3. codesearch broker: explicit `GIT_DIR` and `GIT_WORK_TREE` and the git env allow-list; the contained helpers for `detectLanguages.ts`, `typeScriptProjects.ts` and the shard reads; no tenant data in argv, with one guard for each child; no overlap of git network commands and jobs; the check of the repository id and the name of each Zoekt shard before install.
 4. codesearch: the indexer cache for each repository, the temp settings of each indexer, the job folder, and the scope folders and the scope gid (decision 6), so that a job cannot reach the folders of another scope.
 5. The trap tests of decision 9 in the codesearch image lane.
 6. The quality check: the real-indexer tests and the accuracy harnesses of each language, with the sandbox on, on public repositories. The result goes into the PR of item 2.

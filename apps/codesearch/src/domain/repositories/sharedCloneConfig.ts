@@ -3,6 +3,7 @@ import { readdir, rename, rm, writeFile } from "node:fs/promises"
 import { devNull } from "node:os"
 import { join } from "node:path"
 
+import { spawnBroker } from "../../utils/brokerSpawn.js"
 import { brokerGitEnv } from "../../utils/git.js"
 
 /**
@@ -24,7 +25,7 @@ export async function resetSharedCloneConfig(
   // The clone is the cwd: its path holds the org and repository ids, and
   // each process can read the argv (ADR-079, decision 7). `GIT_DIR` keeps git
   // from finding a repository; `--file` reads only that file.
-  const subprocess = Bun.spawn(
+  const subprocess = spawnBroker(
     ["git", "config", "--file", "config", "--no-includes", "--null", "--list"],
     {
       cwd: sharedPath,
