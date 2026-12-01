@@ -32,7 +32,7 @@ The command `bench/run.sh --results ~/.cache/ctxpipe-scip-tsrs/bench` made all t
 
 ```sh
 docker run --rm --network none --memory <limit> --memory-swap <limit> \
-  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out:/out -v <results>/<folder>/runs:/results \
+  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out-<folder>:/out -v <results>/<folder>/runs:/results \
   -w /src/<name>-<commit> [-e NODE_OPTIONS=--max-old-space-size=<heap>] scip-tsrs-bench:<commit> \
   python3 /usr/local/bin/measure.py /results/<id>.measure.json \
   <scip-tsrs|scip-typescript> index --output /out/<id>.scip <arguments of repos.tsv>
@@ -208,7 +208,7 @@ bench/run.sh --results ~/.cache/scip-tsrs-bench --repos vscode,next.js,typescrip
 - `bench/repos.tsv` also has the JavaScript repositories of the parity harness (`PARITY.md`). Without `--repos`, the script runs all of them.
 - A smaller run: `--repos next.js --limits 8g --runs 1`. Other options: `--indexers`, and `--limits "<n>g[:<heap MB>] ..."` (the default is `"2g 4g 8g 32g:16000"`).
 - The script uses the Docker of `DOCKER_HOST`, else the socket of the default Colima VM. It does not change the Docker context.
-- The script makes two Docker volumes: `scip-tsrs-bench-src` (the checkouts, about 1 GB) and `scip-tsrs-bench-out` (the index of the current run). Remove them with `docker volume rm` when you do not need them.
+- The script makes two Docker volumes: `scip-tsrs-bench-src` (the checkouts, about 1 GB) and `scip-tsrs-bench-out-<folder>` (the index of the current run). It removes the second volume at the end, so that two starts at the same time do not share it. Remove `scip-tsrs-bench-src` with `docker volume rm` when you do not need it.
 - The full run took 26 minutes on the machine above, after the image build (about 2 minutes) and the extraction of the tarballs into the volume (about 6 minutes).
 
 ### The pyrefly accuracy harness

@@ -66,9 +66,12 @@ out="$results/$(date +%Y%m%d-%H%M%S)-${commit:0:12}"
 mkdir -p "$out/runs" "$out/indexes"
 docker build -f "$here/runner.Dockerfile" -t "$image" "$package"
 src_volume=scip-tsrs-bench-src
-out_volume=scip-tsrs-bench-out
+# Each start has its own output volume: a run empties the volume after it,
+# so a shared volume loses the index of a run of another start.
+out_volume=scip-tsrs-bench-out-$(basename "$out")
 docker volume create "$src_volume" >/dev/null
 docker volume create "$out_volume" >/dev/null
+trap 'docker volume rm -f "$out_volume" >/dev/null' EXIT
 
 # The heap of nodeIndexerHeapMb (apps/codesearch/src/domain/indexing/
 # scipIndexers.ts) for a container with this limit, with the default indexer

@@ -404,10 +404,12 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   const result = node([script("list.mjs")])
   assert.equal(result.status, 0, result.stderr)
   const { checks } = JSON.parse(result.stdout)
-  // The checks with the path guard: the only eval check, and the release
-  // test on AWS, which only the changelog of a release selects.
+  // The checks with the path guard: the only eval check, the release test
+  // on AWS, which only the changelog of a release selects, and the parity
+  // harness of scip-tsrs, which only the indexer and its harness select.
   const guarded = checks.filter((check) => check.selectBy)
   assert.deepEqual(guarded.map(({ id }) => id).sort(), [
+    "build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh",
     "build:selfhost-release:packages/aws-cdk/CHANGELOG.md",
     "eval:bench:apps/backend/evals/bench/tiers.json#smoke",
   ])
@@ -738,6 +740,9 @@ test("the manifest marks exactly the platform-independent checks portable", () =
     notPortable,
     [
       "build:image",
+      // The parity harness of scip-tsrs runs Linux containers of the CPU of
+      // the host.
+      "build:scip",
       // Cargo builds native code for the host.
       "cargo:test",
       // The files of the denylist: one contracts file, and the backend
