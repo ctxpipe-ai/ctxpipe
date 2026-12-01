@@ -345,9 +345,33 @@ describe("GitHub cross-references in the text (CTX-1900)", () => {
         "```",
         "see #44 and GH-45 and acme/shop#46",
         "```",
+        "A span over two lines: ``fix",
+        "#47 `here` `` and a link [#48](#48-steps) or [guide](docs/setup.md#49).",
+        "",
+        "> ```",
+        "> see #50",
+        "> ```",
+        "",
+        "```",
+        "a fence with no end: #51",
       ].join("\n"),
     })
     expect(githubLinkKeys(path, content)).toEqual([])
+  })
+
+  it("a GitHub mirror file with no valid repository in its front matter takes it from its path", () => {
+    expect(
+      githubLinkKeys(
+        "github/issues/acme/shop/5.md",
+        "---\ntitle: Totals\n---\n\nSee #1164 and GH-77.\n",
+      ).sort(),
+    ).toEqual(["ghn:acme/shop#1164", "ghn:acme/shop#77"])
+    expect(
+      githubLinkKeys(
+        "github/pulls/acme/shop/6--PR_x.md",
+        "---\nrepository: 7\n---\n\nFixes #5.\n",
+      ),
+    ).toEqual(["ghn:acme/shop#5"])
   })
 
   it("a chat thread has no repository, so only owner/repo#N names an item", () => {

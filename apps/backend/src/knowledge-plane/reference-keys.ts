@@ -1,3 +1,5 @@
+import { fromMarkdown } from "mdast-util-from-markdown"
+
 import { asStringArray } from "../domain/codeIngestion/connectorFrontmatter.js"
 import { connectorMirrorRoot } from "../domain/codeIngestion/connectorMirrorPaths.js"
 import {
@@ -214,19 +216,38 @@ const withoutFences = (text: string) =>
   text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?^ {0,3}\1[^\n]*$/gm, " ")
 
 /**
+ * The prose of a Markdown text: each text node, with no code, no HTML and no
+ * link. Text in a link is the label of the link destination, which makes
+ * its own link.
+ */
+function proseOf(text: string): string {
+  const parts: string[] = []
+  type Node = { type: string; value?: unknown; children?: Node[] }
+  const visit = (node: Node) => {
+    if (node.type === "text" && typeof node.value === "string")
+      parts.push(node.value)
+    else if (node.type !== "link")
+      for (const child of node.children ?? []) visit(child)
+  }
+  visit(fromMarkdown(text))
+  return parts.join("\n")
+}
+
+/**
  * The GitHub cross-references of a text with no URLs, as `[text, key]`
  * (CTX-1900): `owner/repo#N` in each file, and `#N` and `GH-N` in a file of
  * a repository (`owner/repo`). A file with no repository, for example a
  * chat thread, cannot say which repository a bare `#N` names. The key is the
  * key of the URL of the item, so a reference and the URL give one link. Code
- * is not a reference, and neither is a hex color (`#a1b2c3`), an HTML entity
- * (`&#35;`) or a word before `#` (`C#7`).
+ * and the text of a link are not a reference, and neither is a hex color
+ * (`#a1b2c3`), an HTML entity (`&#35;`) or a word before `#` (`C#7`).
  */
 function githubReferences(
   text: string,
   repository: string | null,
 ): [string, string][] {
-  const prose = withoutFences(text).replace(/`[^`\n]*`/g, " ")
+  if (!/#[1-9]|GH-[1-9]/.test(text)) return []
+  const prose = proseOf(text)
   const found: [string, string][] = []
   const add = (reference: string, repo: string, number: string) => {
     const key = githubIssueOrPullDedupKey(
@@ -503,11 +524,15 @@ export function fileReferences(input: {
   }
   // The repository of a GitHub mirror file names the repository of a bare
   // `#N` (CTX-1900).
+  // A file with no valid `repository` takes it from its mirror path.
   const repository =
-    connectorMirrorRoot(path) === "github" &&
-    typeof attributes.repository === "string" &&
-    /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
-      ? attributes.repository
+    connectorMirrorRoot(path) === "github"
+      ? typeof attributes.repository === "string" &&
+        /^[\w.-]+\/[\w.-]+$/.test(attributes.repository)
+        ? attributes.repository
+        : (/^github\/(?:issues|pulls)\/([\w.-]+\/[\w.-]+)\/[^/]+\.md$/.exec(
+            path,
+          )?.[1] ?? null)
       : null
   for (const [reference, key] of githubReferences(text, repository))
     linkTo(key, reference)
