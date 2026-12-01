@@ -186,25 +186,38 @@ function dedupeHookEntries(
   return [...filtered, ...ours]
 }
 
-function mergeCursorHooks(
-  existing: Record<string, unknown>,
+/**
+ * Remove our hooks of the events that older versions hooked (tool dumps,
+ * edits, and the Stop hook). Init does this also when another capture hook
+ * stays, and it keeps the handlers of other tools.
+ */
+function stripRetiredHooks(
+  hooks: Record<string, unknown>,
+  events: string[],
   script: string | null,
-): Record<string, unknown> {
-  if (hasForeignCaptureHook(existing.hooks, script)) return existing
-  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
-  for (const [key, ours] of Object.entries(cursorHooks(script))) {
-    const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-    hooks[key] = dedupeHookEntries(prev, ours, script)
-  }
-  // Events that older versions hooked: tool dumps, edits, and the Stop hook.
-  for (const key of ["afterFileEdit", "postToolUse", "stop"]) {
-    const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-    const kept = prev
+): void {
+  for (const key of events) {
+    if (!Array.isArray(hooks[key])) continue
+    const kept = (hooks[key] as unknown[])
       .map((entry) => stripCtxpipeFromHookEntry(entry, script))
       .filter((entry): entry is NonNullable<typeof entry> => entry != null)
     if (kept.length === 0) delete hooks[key]
     else hooks[key] = kept
   }
+}
+
+function mergeCursorHooks(
+  existing: Record<string, unknown>,
+  script: string | null,
+): Record<string, unknown> {
+  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
+  if (!hasForeignCaptureHook(existing.hooks, script)) {
+    for (const [key, ours] of Object.entries(cursorHooks(script))) {
+      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
+      hooks[key] = dedupeHookEntries(prev, ours, script)
+    }
+  }
+  stripRetiredHooks(hooks, ["afterFileEdit", "postToolUse", "stop"], script)
   return {
     ...existing,
     version: typeof existing.version === "number" ? existing.version : 1,
@@ -216,24 +229,16 @@ function mergeClaudeHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  if (hasForeignCaptureHook(existing.hooks, script)) return existing
-  const existingHooks = isObject(existing.hooks) ? existing.hooks : {}
-  const next: Record<string, unknown> = { ...existingHooks }
-  for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
-    const prev = Array.isArray((existingHooks as Record<string, unknown>)[key])
-      ? ((existingHooks as Record<string, unknown[]>)[key] as unknown[])
-      : []
-    next[key] = dedupeHookEntries(prev, ours, script)
+  const next: Record<string, unknown> = isObject(existing.hooks)
+    ? { ...existing.hooks }
+    : {}
+  if (!hasForeignCaptureHook(existing.hooks, script)) {
+    for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
+      const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
+      next[key] = dedupeHookEntries(prev, ours, script)
+    }
   }
-  // Events that older versions hooked: tool dumps and the Stop hook.
-  for (const key of ["PostToolUse", "Stop"]) {
-    const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
-    const kept = prev
-      .map((entry) => stripCtxpipeFromHookEntry(entry, script))
-      .filter((entry): entry is NonNullable<typeof entry> => entry != null)
-    if (kept.length === 0) delete next[key]
-    else next[key] = kept
-  }
+  stripRetiredHooks(next, ["PostToolUse", "Stop"], script)
   return {
     ...existing,
     hooks: next,
