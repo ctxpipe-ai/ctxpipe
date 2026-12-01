@@ -8,7 +8,7 @@ import {
   stat,
   writeFile,
 } from "node:fs/promises"
-import { basename, dirname, join, relative, resolve } from "node:path"
+import { basename, dirname, join, posix, relative, resolve } from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
@@ -26,6 +26,7 @@ import {
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
+import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
   indexerCacheEnv,
@@ -57,13 +58,13 @@ import {
  * scip-clang has no `index` subcommand and requires a compilation database.
  * rust-analyzer and debian-lsp require an explicit source-root argument:
  * debian-lsp gets `.`, and rust-analyzer gets each Cargo workspace root.
- * scip-java runs in each Maven or Gradle root, and scip_dart in each Dart
- * package.
+ * scip-java runs in each Maven or Gradle root, scip_dart in each Dart
+ * package, and scip-go once for each Go module.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
   Record<ScipIndexerId, readonly string[]>
 > = {
-  go: ["scip-go"],
+  go: ["scip-go", "index"],
   typescript: ["scip-typescript", "index"],
   python: ["scip-python", "index", "."],
   java: ["scip-java", "index"],
@@ -370,6 +371,10 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     return runJavaIndexer({ ...input, shardPath })
   }
+  if (input.indexerId === "go") {
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runGoIndexer({ ...input, shardPath })
+  }
   if (input.indexerId === "dart") {
     return withCheckoutMutex(input.checkoutPath, async () => {
       await mkdir(dirname(shardPath), { recursive: true })
@@ -670,6 +675,7 @@ type SkipReason =
   | "no_package"
   | "pubspec_unreadable"
   | "index_failed"
+  | "no_module"
 
 /**
  * A clean skip: the indexer cannot index this checkout (or this root), and it
@@ -850,6 +856,64 @@ async function runDartIndexer(input: {
   }
 }
 
+/**
+ * Run scip-go once for each Go module (`findGoRuns`), so that the memory of a
+ * run is that of one module. A module that a `go.work` uses runs from the
+ * `go.work` folder with the pattern of the module, so that it sees the other
+ * modules of the workspace. A module that no `go.work` uses runs from its own
+ * folder and reads no `go.work`. A checkout with no module is a clean skip.
+ * scip-go has no heap flag, so a module stops as a memory-fit failure above
+ * the memory of one SCIP indexer.
+ *
+ * Known limit of scip-go 0.2.7: a run of one module records a call into
+ * another module of the repository only in some layouts (kubernetes: yes; the
+ * `scip-go-workspace` fixture: no). The definitions are always indexed. One
+ * run for all modules does not fit: on kubernetes it needed 4981 MB.
+ */
+async function runGoIndexer(input: {
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+}): Promise<{ issue?: string }> {
+  const runs = await findGoRuns(input.checkoutPath)
+  if (runs.length === 0) {
+    skipIndexer({ indexerId: "go" }, "no_module")
+    await writeEmptyShard(input.shardPath)
+    return {}
+  }
+  const workspaceOf = new Map(runs.map((run) => [run.module, run.workspace]))
+  const runDir = (module: string) => workspaceOf.get(module) ?? module
+  return runRootIndexer({
+    ...input,
+    indexerId: "go",
+    roots: runs.map(({ module }) => module),
+    issueLabel: "Go code intelligence",
+    rootsLabel: "Go modules",
+    rssLimitMb: indexerProcessMemoryMb(),
+    runIn: (module) => {
+      const workspace = workspaceOf.get(module)
+      return {
+        dir: runDir(module),
+        env: {
+          GOWORK:
+            workspace === undefined
+              ? "off"
+              : join(input.checkoutPath, workspace, "go.work"),
+        },
+      }
+    },
+    argv: (module, shard) => {
+      const pattern = posix.relative(runDir(module), module)
+      return [
+        ...SCIP_INDEXER_ARGV.go,
+        ...(pattern ? [`./${pattern}/...`] : []),
+        "--output",
+        shard,
+      ]
+    },
+  })
+}
+
 type RootOutcome =
   | { status: "indexed" }
   | { status: "skipped"; reason: SkipReason; error: unknown }
@@ -874,6 +938,15 @@ async function runRootIndexer(input: {
   rootsLabel: string
   /** Run the indexer in the root folder, not in the checkout root. */
   cwdInRoot?: boolean
+  /**
+   * The checkout-relative folder that the process of a root runs in, and that
+   * the paths of its shard are relative to, and the env of the process. It
+   * replaces `cwdInRoot` and the root as the path prefix.
+   */
+  runIn?: (root: string) => {
+    dir: string
+    env?: Record<string, string | undefined>
+  }
   rssLimitMb?: number
   argv: (root: string, shard: string) => string[]
   skipReason?: (error: unknown) => SkipReason | undefined
@@ -924,8 +997,13 @@ async function runRootIndexer(input: {
       await writeEmptyShard(input.shardPath)
       return {}
     }
-    await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
-    await verifyShard(input.indexerId, input.shardPath)
+    // One shard moves into place, so that the service does not read it.
+    if (shards.length === 1) {
+      await rename(shards[0] as string, input.shardPath)
+    } else {
+      await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
+      await verifyShard(input.indexerId, input.shardPath)
+    }
     if (failed.length === 0) return {}
     const names = failed.slice(0, 3).map(({ root }) => root || ".")
     const more = failed.length > 3 ? ` and ${failed.length - 3} more` : ""
@@ -949,21 +1027,24 @@ async function indexRoot(
       `scip.${input.indexerId}.root`,
       { attributes: { "scip.project": input.root || "." } },
       async (span): Promise<RootOutcome> => {
+        const run = input.runIn?.(input.root)
+        const prefix = run ? run.dir : input.root
         try {
           await runIndexerProcess({
             indexerId: input.indexerId,
-            checkoutPath: input.cwdInRoot
-              ? join(input.checkoutPath, input.root)
-              : input.checkoutPath,
-            env: input.env,
+            checkoutPath: join(
+              input.checkoutPath,
+              run ? run.dir : input.cwdInRoot ? input.root : "",
+            ),
+            env: { ...input.env, ...run?.env },
             rssLimitMb: input.rssLimitMb,
             argv: input.argv(input.root, input.shard),
           })
           await verifyShard(input.indexerId, input.shard)
-          if (input.root !== "") {
+          if (prefix !== "") {
             await writeFile(
               input.shard,
-              prefixScipDocumentPaths(await readFile(input.shard), input.root),
+              prefixScipDocumentPaths(await readFile(input.shard), prefix),
             )
           }
           span.setAttribute("scip.outcome", "indexed")

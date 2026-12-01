@@ -16,11 +16,13 @@ import { SKIP_DIRS } from "./detectLanguages.js"
 
 /**
  * The checkout-relative paths of the files with one of these names. Build
- * output, vendored folders and hidden folders are skipped.
+ * output, vendored folders, hidden folders and the folders that `skipDir`
+ * names are skipped.
  */
 export async function findBuildFiles(
   checkoutPath: string,
   names: ReadonlySet<string>,
+  skipDir: (name: string) => boolean = () => false,
 ): Promise<Array<{ dir: string; name: string }>> {
   const found: Array<{ dir: string; name: string }> = []
   const queue = [""]
@@ -31,7 +33,11 @@ export async function findBuildFiles(
     })
     for (const entry of entries) {
       if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
+        if (
+          !SKIP_DIRS.has(entry.name) &&
+          !entry.name.startsWith(".") &&
+          !skipDir(entry.name)
+        ) {
           queue.push(dir === "" ? entry.name : `${dir}/${entry.name}`)
         }
       } else if (entry.isFile() && names.has(entry.name)) {
