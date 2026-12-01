@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs"
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs"
 import { join } from "node:path"
 
 import { parse } from "smol-toml"
@@ -14,21 +14,8 @@ function readJson(path: string): Record<string, unknown> {
   return JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>
 }
 
-function hostMemoryCheck(
-  cwd: string,
-  home: string,
-  extraEnv: Record<string, string> = {},
-) {
-  return doctorCheck(cwd, home, "host-memory", extraEnv)
-}
-
-/** A user Codex config that turns memories on, with a trust level for the repository. */
-function writeUserCodexConfig(home: string, cwd: string, trust: string) {
-  mkdirSync(join(home, ".codex"), { recursive: true })
-  writeFileSync(
-    join(home, ".codex", "config.toml"),
-    `[features]\nmemories = true\n\n[projects.${JSON.stringify(realpathSync(cwd))}]\ntrust_level = "${trust}"\n`,
-  )
+function hostMemoryCheck(cwd: string, home: string) {
+  return doctorCheck(cwd, home, "host-memory")
 }
 
 describe("memory init turns off the hosts' own memory in the repository", () => {
@@ -101,25 +88,29 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
 
   // Lead decision (CTX-1851): init reads the config with a TOML parser, and
   // writes only in the two simple forms. For each other form it changes
-  // nothing and names the step; doctor reads the parsed value.
+  // nothing and names the step; doctor reports the committed value.
   it.each([
     [
       "a memories value in the [features] table",
       "[features]\nmemories = true\n",
       "on",
     ],
-    ["an inline features table", "features = { multi_agent = true }\n", "off"],
+    [
+      "an inline features table",
+      "features = { multi_agent = true }\n",
+      "not set",
+    ],
     [
       "an inline table with a comment",
       "features = { multi_agent = true } # memories = true\n",
-      "off",
+      "not set",
     ],
     [
       "an inline table that turns them on",
       "features = { memories = true }\n",
       "on",
     ],
-    ["a dotted features key", "features.multi_agent = true\n", "off"],
+    ["a dotted features key", "features.multi_agent = true\n", "not set"],
     [
       "a file that is not valid TOML",
       'model = "gpt\n[mcp_servers.x\n',
@@ -129,12 +120,6 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
     "changes nothing for %s, and names the manual step",
     (_form, before, doctor) => {
       const { cwd, home } = freshRepo("toml-manual")
-      // Codex reads the project config only in a project that the user trusts.
-      mkdirSync(join(home, ".codex"), { recursive: true })
-      writeFileSync(
-        join(home, ".codex", "config.toml"),
-        `[projects.${JSON.stringify(realpathSync(cwd))}]\ntrust_level = "trusted"\n`,
-      )
       mkdirSync(join(cwd, ".codex"), { recursive: true })
       const configPath = join(cwd, ".codex", "config.toml")
       writeFileSync(configPath, before)
@@ -152,16 +137,13 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       expect(after.startsWith(before.trimEnd())).toBe(true)
       expect(after).not.toContain("memories = false")
       const check = hostMemoryCheck(cwd, home)
-      if (doctor === "off") {
-        // Not set: Codex memories are off by default.
-        expect(check?.status).toBe("ok")
-      } else {
-        expect(check?.status).toBe("warn")
-        expect(check?.detail).toContain(step)
-        expect(check?.detail).toMatch(
-          doctor === "unread" ? /could not read/ : /Codex memories are on/,
-        )
-      }
+      expect(check?.status).toBe("warn")
+      expect(check?.detail).toContain(step)
+      expect(check?.detail).toContain(
+        doctor === "unread"
+          ? "could not read .codex/config.toml"
+          : `Codex memories are ${doctor} in .codex/config.toml`,
+      )
     },
   )
 
@@ -231,78 +213,74 @@ describe("init --memory turns off the hosts' own memory too", () => {
   })
 })
 
-describe("memory doctor reports a host memory that is still on", () => {
-  it("warns when Claude Code auto memory is on for the repository", () => {
+describe("memory doctor reports the committed host memory setting", () => {
+  const override =
+    "A user setting or an environment variable on a machine can still change this."
+
+  it("warns when the committed config does not set Claude Code auto memory", () => {
     const { cwd, home } = freshRepo("doctor-claude")
     init(cwd, home, "claude", "--keep-host-memory")
 
     const check = hostMemoryCheck(cwd, home)
 
     expect(check?.status).toBe("warn")
-    expect(check?.detail).toMatch(/Claude Code auto memory is on/)
-    expect(check?.detail).toMatch(/autoMemoryEnabled/)
+    expect(check?.detail).toMatch(
+      /^Claude Code auto memory is not set in \.claude\/settings\.json: run `.+ memory init`, or set "autoMemoryEnabled": false in \.claude\/settings\.json\. /,
+    )
+    expect(check?.detail).toContain(override)
   })
 
-  it("warns for a host that the repository uses with no capture hook", () => {
-    const { cwd, home } = freshRepo("doctor-no-hook")
+  it("warns when the committed config turns Claude Code auto memory on", () => {
+    const { cwd, home } = freshRepo("doctor-claude-on")
     mkdirSync(join(cwd, ".claude"), { recursive: true })
-    writeFileSync(join(cwd, ".claude", "settings.json"), "{}")
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      '{ "autoMemoryEnabled": true }',
+    )
 
     const check = hostMemoryCheck(cwd, home)
 
     expect(check?.status).toBe("warn")
-    expect(check?.detail).toMatch(
-      /^Claude Code auto memory is on, so \.ai\/memory is not the one agent memory: /,
+    expect(check?.detail).toContain(
+      "Claude Code auto memory is on in .claude/settings.json",
     )
   })
 
-  it("is ok after init turned it off, and when the environment turns it off", () => {
-    const { cwd, home } = freshRepo("doctor-ok")
-    init(cwd, home, "claude,codex")
-    expect(hostMemoryCheck(cwd, home)?.status).toBe("ok")
+  it("warns when it cannot read the committed Claude Code settings", () => {
+    const { cwd, home } = freshRepo("doctor-claude-unread")
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(join(cwd, ".claude", "settings.json"), "{ not json")
 
-    const other = freshRepo("doctor-env")
-    init(other.cwd, other.home, "claude", "--keep-host-memory")
-    expect(
-      hostMemoryCheck(other.cwd, other.home, {
-        CLAUDE_CODE_DISABLE_AUTO_MEMORY: "1",
-      })?.status,
-    ).toBe("ok")
+    const check = hostMemoryCheck(cwd, home)
+
+    expect(check?.status).toBe("warn")
+    expect(check?.detail).toContain("could not read .claude/settings.json")
   })
 
-  it("follows the Claude Code settings order: a local file wins over the project file", () => {
-    const { cwd, home } = freshRepo("doctor-local")
-    init(cwd, home, "claude")
-    writeFileSync(
-      join(cwd, ".claude", "settings.local.json"),
-      '{ "autoMemoryEnabled": true }',
-    )
-
-    expect(hostMemoryCheck(cwd, home)?.status).toBe("warn")
-  })
-
-  it("warns when the user's Codex config turns memories on and the repository does not turn them off", () => {
+  it("warns when the committed config does not set Codex memories, and is ok after init", () => {
     const { cwd, home } = freshRepo("doctor-codex")
-    writeUserCodexConfig(home, cwd, "trusted")
     init(cwd, home, "codex", "--keep-host-memory")
 
     const check = hostMemoryCheck(cwd, home)
 
     expect(check?.status).toBe("warn")
-    expect(check?.detail).toMatch(/Codex memories are on/)
+    expect(check?.detail).toContain(
+      "Codex memories are not set in .codex/config.toml",
+    )
 
     init(cwd, home, "codex")
     expect(hostMemoryCheck(cwd, home)?.status).toBe("ok")
   })
 
-  it("warns while Codex does not trust the project: Codex then skips the project setting", () => {
-    const { cwd, home } = freshRepo("doctor-untrusted")
-    writeUserCodexConfig(home, cwd, "untrusted")
-    init(cwd, home, "codex")
+  it("is ok after init turned both off, and names the machine overrides", () => {
+    const { cwd, home } = freshRepo("doctor-ok")
+    init(cwd, home, "claude,codex")
 
     const check = hostMemoryCheck(cwd, home)
 
-    expect(check?.status).toBe("warn")
-    expect(check?.detail).toMatch(/trust/)
+    expect(check?.status).toBe("ok")
+    expect(check?.detail).toBe(
+      `Claude Code auto memory, Codex memories off in the committed config. ${override}`,
+    )
   })
 })

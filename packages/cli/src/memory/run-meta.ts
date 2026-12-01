@@ -9,7 +9,11 @@ import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook } from "./harness.js"
-import { HOST_MEMORY, type MemoryHost } from "./host-memory.js"
+import {
+  type CommittedSetting,
+  HOST_MEMORY,
+  type MemoryHost,
+} from "./host-memory.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
@@ -76,14 +80,8 @@ type StatusSnapshot = {
   openCandidates: number
   /** The agent hosts with a memory capture hook, in the repository or the home directory. */
   captureHosts: Client[]
-  /** The hosts of this repository that keep their own memory, and whether it is on. */
-  hostMemory: Array<{
-    host: MemoryHost
-    on: boolean
-    /** True when the setting could not be read; then `on` is true too. */
-    unread: boolean
-    fix: string | null
-  }>
+  /** The hosts of this repository that keep their own memory, and what its committed config sets. */
+  hostMemory: Array<{ host: MemoryHost; setting: CommittedSetting }>
   mode: "markdown-only"
 }
 
@@ -114,20 +112,7 @@ function collectStatus(baseUrl: string): StatusSnapshot {
           hosts.includes(host) ||
           existsSync(join(cwd, HOST_MEMORY[host].folder)),
       )
-      .map((host) => {
-        const state = HOST_MEMORY[host].state(
-          cwd,
-          homedir(),
-          process.env,
-          captureRunner(storedCaptureScript(cwd)),
-        )
-        return {
-          host,
-          on: state !== null,
-          unread: state?.unread ?? false,
-          fix: state?.fix ?? null,
-        }
-      }),
+      .map((host) => ({ host, setting: HOST_MEMORY[host].committed(cwd) })),
     mode: "markdown-only",
   }
 }
@@ -164,7 +149,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         : "events/ missing — re-run memory init",
     },
     captureHooksCheck(status.captureHosts, runner),
-    hostMemoryCheck(status.hostMemory),
+    hostMemoryCheck(status.hostMemory, runner),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     {
@@ -197,30 +182,44 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
   }
 }
 
+/**
+ * The doctor reads only the committed config of the repository (lead
+ * decision, CTX-1851): it does not copy the rules by which each host merges
+ * user settings and environment variables, so it says that they can still
+ * change the result.
+ */
 function hostMemoryCheck(
   hostMemory: StatusSnapshot["hostMemory"],
+  runner: string,
 ): DoctorCheck {
-  const on = hostMemory.filter((entry) => entry.on)
-  if (on.length > 0) {
+  if (hostMemory.length === 0) {
+    return {
+      name: "host-memory",
+      status: "ok",
+      detail: "no host in this repo keeps its own memory",
+    }
+  }
+  const override =
+    "A user setting or an environment variable on a machine can still change this."
+  const notOff = hostMemory.filter(({ setting }) => setting !== false)
+  if (notOff.length > 0) {
     return {
       name: "host-memory",
       status: "warn",
-      detail: on
-        .map(({ host, unread, fix }) =>
-          unread
-            ? `could not read the ${HOST_MEMORY[host].label} setting: ${fix}`
-            : `${HOST_MEMORY[host].label} ${HOST_MEMORY[host].verb} on, so .ai/memory is not the one agent memory: ${fix}`,
-        )
-        .join("; "),
+      detail: `${notOff
+        .map(({ host, setting }) => {
+          const { label, verb, file, step } = HOST_MEMORY[host]
+          if (setting === "unread") return `could not read ${file}: ${step}`
+          const state = setting === true ? "on" : "not set"
+          return `${label} ${verb} ${state} in ${file}: run \`${runner} memory init\`, or ${step}`
+        })
+        .join("; ")}. ${override}`,
     }
   }
   return {
     name: "host-memory",
     status: "ok",
-    detail:
-      hostMemory.length > 0
-        ? `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in this repo`
-        : "no host in this repo keeps its own memory",
+    detail: `${hostMemory.map(({ host }) => HOST_MEMORY[host].label).join(", ")} off in the committed config. ${override}`,
   }
 }
 

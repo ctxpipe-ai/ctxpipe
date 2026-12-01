@@ -21,27 +21,16 @@ export function freshRepo(name: string): { cwd: string; home: string } {
   return { cwd, home }
 }
 
-export function ctxpipe(
-  cwd: string,
-  home: string,
-  args: string[],
-  extraEnv: Record<string, string> = {},
-): string {
+export function ctxpipe(cwd: string, home: string, args: string[]): string {
   const env: NodeJS.ProcessEnv = {
     ...process.env,
     HOME: home,
     CTXPIPE_ORG_SLUG: "",
     CTXPIPE_ORG: "",
-    ...extraEnv,
   }
-  // The host settings of the person who runs the tests stay out.
-  for (const key of [
-    "CLAUDE_CONFIG_DIR",
-    "CODEX_HOME",
-    "CLAUDE_CODE_DISABLE_AUTO_MEMORY",
-  ]) {
-    if (!(key in extraEnv)) delete env[key]
-  }
+  // The host config folders of the person who runs the tests stay out.
+  delete env.CLAUDE_CONFIG_DIR
+  delete env.CODEX_HOME
   return execFileSync(process.execPath, [BIN, ...args], {
     cwd,
     encoding: "utf8",
@@ -80,14 +69,7 @@ export function plannedChanges(
 }
 
 /** One check of `memory doctor --json`. */
-export function doctorCheck(
-  cwd: string,
-  home: string,
-  name: string,
-  extraEnv: Record<string, string> = {},
-) {
-  const out = JSON.parse(
-    ctxpipe(cwd, home, ["memory", "doctor", "--json"], extraEnv),
-  ) as { checks: Array<{ name: string; status: string; detail: string }> }
+export function doctorCheck(cwd: string, home: string, name: string) {
+  const out = JSON.parse(ctxpipe(cwd, home, ["memory", "doctor", "--json"])) as { checks: Array<{ name: string; status: string; detail: string }> }
   return out.checks.find((check) => check.name === name)
 }

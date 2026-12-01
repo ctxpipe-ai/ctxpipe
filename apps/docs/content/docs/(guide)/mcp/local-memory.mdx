@@ -179,10 +179,12 @@ The installed `memory-search` skill describes the full procedure.
   `memory doctor` also names each agent host that has an active capture hook,
   in the repository or in your home directory. It warns when no host has one.
   It cannot see whether you approved the Codex hooks in `/hooks`.
-  It warns when Claude Code auto memory or Codex memories are on in the
-  repository, for a host that has a capture hook (in the repository or in your
-  home directory) or a `.claude/` or `.codex/` folder in the repository. For Codex, it reads the project
-  setting only when your Codex config trusts the project, as Codex does.
+  For each host that has a capture hook (in the repository or in your home
+  directory) or a `.claude/` or `.codex/` folder in the repository, it reads
+  the committed setting: `autoMemoryEnabled` in `.claude/settings.json` and
+  `memories` under `[features]` in `.codex/config.toml`. It warns when the
+  setting is on, not set, or not readable, and names the step. A user setting
+  or an environment variable on a machine can still change the setting.
 - `memory init` lists only the changes that it makes. When the setup is
   current, it changes nothing.
 - By default, the hooks call `npx -y ctxpipe memory capture`, with no version.
