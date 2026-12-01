@@ -13,8 +13,8 @@ import {
 import {
   goesThroughSymlink,
   isInside,
-  realTarget,
   trustedPath,
+  withoutHomeFiles,
 } from "../system.js"
 import { extractWorkspaceCwd, readStdinJson } from "./capture.js"
 import { buildMemoryHookOperations } from "./hooks.js"
@@ -90,13 +90,8 @@ function repair(cwd: string): string {
   // starts the `memory init` steps in a repository with memory. A home entry
   // is only removed. A file that is also a home file (the repository is the
   // home directory) counts as a home file.
-  const userFiles = new Set(
-    entries
-      .filter(({ scope }) => scope === "user")
-      .map(({ path }) => realTarget(path)),
-  )
-  const repoEntries = entries.filter(
-    ({ path, scope }) => scope === "repo" && !userFiles.has(realTarget(path)),
+  const repoEntries = withoutHomeFiles(entries).filter(
+    ({ scope }) => scope === "repo",
   )
   const repairRepo =
     repoEntries.length > 0 && existsSync(resolve(context.cwd, ".ai", "memory"))
