@@ -505,6 +505,7 @@ async function main(): Promise<void> {
       orgSlug,
       domainName,
       hostedZoneId: options.zoneId,
+      hostedZoneName: options.zoneName,
       size: options.size,
       ...MODELS,
       decisionProvider: "openrouter",

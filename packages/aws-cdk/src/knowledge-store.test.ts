@@ -3,6 +3,7 @@ import { Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 const templates = new Map<CtxPipeSize, Template>()
@@ -15,10 +16,7 @@ function template(size: CtxPipeSize = "small"): Template {
     })
     new CtxPipe(stack, "CtxPipe", {
       size,
-      customDomain: {
-        domainName: "app.example.com",
-        hostedZoneId: "Z0123456789ABCDEF",
-      },
+      customDomain: testDomain(stack),
       modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
     })
     found = Template.fromStack(stack)
