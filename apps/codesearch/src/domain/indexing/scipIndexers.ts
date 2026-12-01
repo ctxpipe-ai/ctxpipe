@@ -178,8 +178,9 @@ async function runIndexerProcess(input: {
   argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
   /**
-   * No registry: Go, Cargo and Maven stay off the network. Only a run in the
-   * checkout sandbox sets it, which has no network (ADR-079, decision 5).
+   * No registry: Go, Cargo and Maven stay off the network. Set it only for a
+   * run with no network: the checkout sandbox (ADR-079, decision 5) or the
+   * no-network test lane.
    */
   offline?: boolean
   /** Node heap for Node-based indexers; set after the env allowlist. */

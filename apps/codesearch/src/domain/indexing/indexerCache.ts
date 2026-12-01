@@ -49,8 +49,8 @@ export async function removeTree(path: string): Promise<void> {
  * home and the home folder (`~/.nuget`, `~/.dotnet`, `~/.gradle`, `~/.m2`)
  * are in the cache of the repository. Each temp setting is the temp folder of the job: no indexer
  * writes to a shared `/tmp`. With `offline`, Go, Cargo and Maven make no
- * registry attempt: only a run in the checkout sandbox, which has no network
- * (ADR-079, decision 5), sets it.
+ * registry attempt. Set it only for a run with no network: the checkout
+ * sandbox (ADR-079, decision 5) or the no-network test lane.
  */
 export function indexerCacheEnv(
   cacheDir: string,
