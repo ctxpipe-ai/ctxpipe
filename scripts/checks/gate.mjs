@@ -201,7 +201,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       /^\.github\/workflows\/ci\.yaml$/,
       /^\.github\/actions\//,
       /^\.github\/merge-gate\.json$/,
-      /^scripts\/checks\/(?:schema\/[^/]+\.json|[^/]+\.(?:mjs|json))$/,
+      /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
       /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
       /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
       /^\.npmrc$/,
@@ -228,7 +228,9 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   )
   inputs = inputs.filter((path) => !decided.includes(path))
   // The runner files: they run the checks of every family, but no code that
-  // lists checks imports them (a test keeps this true). Thus they cannot
+  // lists checks imports them (a test keeps this true). The module of each
+  // prerequisite in scripts/checks/prerequisites/ is one too: the runner
+  // starts it before the checks of each family that need it. Thus they cannot
   // change which checks exist, or the key of an entry. The selector selects
   // each check whose key holds the changed file, and the LLM stage keeps the
   // checks that the change can break. The plan adds a floor that the LLM
@@ -236,7 +238,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // stored pass in each job that runs checks through the runner
   // (withRunnerFloor in plan.mjs).
   const runner = inputs.filter((path) =>
-    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
+    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/checks\/prerequisites\/|^scripts\/ci\/prerequisites\.mjs$/.test(
       path,
     ),
   )
@@ -253,8 +255,9 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // of each check that has a prerequisite holds it (prerequisiteInputs). The
   // code of each prerequisite is in a module of
   // scripts/checks/prerequisites/, which no code that lists or runs checks
-  // imports. Such a module is not a gate input: the key of each check that
-  // needs it holds it, so the selector selects those checks. The files that
+  // imports. Such a module is a runner file (above), and the key of each
+  // check that needs it holds it, so the selector selects those checks. The
+  // files that
   // the listing imports and that run the checks of every family stay full-run
   // inputs: families.mjs, the host pins of the runner, and toolchain.mjs,
   // whose record is part of each key. A project key does not hold them. A

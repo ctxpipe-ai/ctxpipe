@@ -1,12 +1,9 @@
 import { execFileSync } from "node:child_process"
 import { readFileSync } from "node:fs"
-import { createRequire } from "node:module"
 import { join } from "node:path"
 import { parseEnv } from "node:util"
 
-import { pgQuery, pins, root, serve, step } from "./shared.mjs"
-
-const backend = createRequire(join(root, "apps/backend/package.json"))
+import { backend, pgQuery, pins, root, serve, step } from "./shared.mjs"
 
 // The database of the checks when DATABASE_URL is not set. The server and
 // the user come from the DATABASE_URL of apps/backend/.env.local, else from
@@ -65,19 +62,14 @@ export const localAppRole = () => {
 
 // Makes the database of DATABASE_URL when it is missing, makes the app role
 // when it is missing, and applies the pending migrations (`ensure` of
-// apps/backend/src/db/test-database.ts). Once for each process: the migrate takes
-// some seconds also when nothing is pending.
-let ensured = false
-export const ensureDatabase = () => {
-  if (ensured) return
+// apps/backend/src/db/test-database.ts).
+export const ensureDatabase = () =>
   step(
     process.execPath,
     [backend.resolve("tsx/cli"), "src/db/test-database.ts", "ensure"],
     "Migrate it by hand: pnpm db:migrate.",
     join(root, "apps/backend"),
   )
-  ensured = true
-}
 
 // Runs `query`. For a local app-role URL, a missing database (3D000) or a
 // failed login (28P01, 28000: on a new Postgres the app role is missing)

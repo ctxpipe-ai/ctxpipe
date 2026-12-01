@@ -248,8 +248,8 @@ test("a change to one prerequisite selects and misses the keys of exactly the ch
       "shared.mjs",
     ].sort(),
   )
-  // A module is a lane input, not a gate input: the selector runs, with no
-  // floor and no comparison of listings.
+  // A module is a runner file: the selector runs, and the plan adds the
+  // floor of a runner change, which the LLM stage cannot drop.
   for (const name of [...Object.keys(prerequisites), "shared"])
     assert.deepEqual(
       decideMode({
@@ -258,7 +258,7 @@ test("a change to one prerequisite selects and misses the keys of exactly the ch
         fork: false,
         changed: [module(name)],
       }),
-      { mode: "select", reason: "shadow" },
+      { mode: "select", reason: "shadow", runner: [module(name)] },
       name,
     )
   // No code outside the modules imports or reads one: the runner starts each

@@ -9,6 +9,7 @@ import {
   waitFor,
 } from "../ci/storybook-play.mjs"
 import { logFile } from "./log.mjs"
+import { prerequisiteInputs } from "./prerequisites.mjs"
 import {
   executed,
   lineRanges,
@@ -74,6 +75,8 @@ export const storybookArtifact = {
     "pnpm-workspace.yaml",
     "shared",
     "tsconfig.json",
+    // The code of the prerequisite that makes the build.
+    ...prerequisiteInputs(["storybook-build"]),
   ],
 }
 

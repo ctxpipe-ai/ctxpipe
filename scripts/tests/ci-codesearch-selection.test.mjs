@@ -138,6 +138,7 @@ test("a failed unselected file does not change a selected passing record", (t) =
     "apps/codesearch/scripts/run-vitest-contracts.mjs",
     "scripts/checks/lanes.mjs",
     "scripts/checks/log.mjs",
+    "scripts/checks/prerequisites.mjs",
     "scripts/checks/trace.mjs",
     "scripts/ci/vitest-launch.mjs",
     "scripts/ci/check-test-report.mjs",

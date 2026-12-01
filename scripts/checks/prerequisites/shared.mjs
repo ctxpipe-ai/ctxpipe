@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url"
 // holds it: a change here misses the stored passes of all those checks.
 
 export const root = fileURLToPath(new URL("../../../", import.meta.url))
-const backend = createRequire(join(root, "apps/backend/package.json"))
+export const backend = createRequire(join(root, "apps/backend/package.json"))
 
 // Runs `prepare` when node started the module at `url`: prerequisites.mjs
 // starts each prerequisite in a process of its own. It writes the result as
