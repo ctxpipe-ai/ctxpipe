@@ -1077,7 +1077,7 @@ describe("runScipIndexer", () => {
       "tests/fixtures/Sample/Sample.csproj": "<Project/>",
     })
     const globalJson: string[] = []
-    const spawn = vi.fn((argv: string[], options?: { cwd?: string }) => {
+    const spawn = vi.fn((argv: string[], _options?: { cwd?: string }) => {
       globalJson.push(readFileSync(join(checkoutPath, "global.json"), "utf8"))
       writeFileSync(
         outputOf(argv),

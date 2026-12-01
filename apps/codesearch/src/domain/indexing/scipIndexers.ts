@@ -964,9 +964,9 @@ type RootOutcome =
   | { status: "failed"; error: unknown }
 
 /**
- * Index each root (a checkout-relative folder, `""` for the checkout root)
- * in its own indexer process, then merge the shards with the root as the
- * path prefix. A root that fails gives an `issue`, and the other roots
+ * Index each root (a checkout-relative folder, `""` for the checkout root,
+ * or a build file when `runIn` gives its folder) in its own indexer process,
+ * then merge the shards with the folder as the path prefix. A root that fails gives an `issue`, and the other roots
  * continue; when all roots fail, the run fails. A root with a `skipReason`
  * is a clean skip. When no root indexed and none failed, the shard is empty.
  */

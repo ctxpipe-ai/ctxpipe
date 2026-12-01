@@ -117,10 +117,6 @@ function isBelow(dir: string, other: string): boolean {
 
 const DOTNET_SOLUTION = /\.slnx?$/
 const DOTNET_PROJECT = /\.(cs|vb)proj$/
-// The path of a project in a `.sln` (`Project("{type}") = "Name", "path",
-// "{id}"`) or a `.slnx` (`<Project Path="path" />`).
-const SLN_PROJECT = /^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm
-const SLNX_PROJECT = /<Project\s[^>]*\bPath="([^"]+)"/g
 
 /**
  * The checkout-relative paths of the files that scip-dotnet must index, one
@@ -139,15 +135,19 @@ export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
   const listed = new Set<string>()
   for (const { dir, name } of solutions) {
     const text = await readFile(join(checkoutPath, dir, name), "utf8")
+    // The path of a project in a `.slnx` (`<Project Path="path" />`) or a
+    // `.sln` (`Project("{type}") = "Name", "path", "{id}"`).
     for (const match of text.matchAll(
-      name.endsWith(".slnx") ? SLNX_PROJECT : SLN_PROJECT,
+      name.endsWith(".slnx")
+        ? /<Project\s[^>]*\bPath="([^"]+)"/g
+        : /^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm,
     )) {
       listed.add(posix.join(dir, (match[1] as string).replaceAll("\\", "/")))
     }
   }
   return files
     .map(({ dir, name }) => posix.join(dir, name))
-    .filter((path) => DOTNET_SOLUTION.test(path) || !listed.has(path))
+    .filter((path) => !listed.has(path))
     .sort()
 }
 
