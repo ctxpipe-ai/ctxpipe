@@ -102,9 +102,11 @@ A check lists its `prerequisites` by name. Before the checks run, the runner mak
 
 | Name | Makes or verifies |
 | --- | --- |
-| `postgres` | verifies that `DATABASE_URL` answers |
-| `migrations` | verifies that the database has the migrations (fix: `pnpm db:migrate`) |
-| `bun`, `zoekt`, `ast-grep`, `docker` | verifies that the tool is installed |
+| `postgres` | verifies that `DATABASE_URL` answers with the pinned server. When `DATABASE_URL` is not set, it takes the `DATABASE_URL` of `apps/backend/.env.local`, else the database of the checkout on the shared Postgres of the host (the name and the defaults of `scripts/worktree-db.sh`, user `ctxpipe_app`), and sets it for the checks of the run. It makes and migrates a missing local database (`ensure` of `apps/backend/src/db/test-database.ts`). When no Postgres answers, the error names `pnpm dev:infra` |
+| `migrations` | applies the pending migrations to a local app-role database, then verifies that the database has the migrations (else the fix is `pnpm db:migrate`) |
+| `auth-secret` | sets the test `AUTH_SECRET` of the CI jobs (`ci.yaml`) when `AUTH_SECRET` is not set: the backend tests that seed a user need one |
+| `zoekt` | when the `PATH` has no zoekt, builds the pinned zoekt (`scripts/zoekt/build.sh`) once for each host into `~/.cache/ctxpipe/zoekt/<hash>` (the hash of `go.mod`, `go.sum`, `build.sh`, the OS and the CPU architecture), with a lock for parallel runs, copies it into `.tools/bin` and puts that folder first on the `PATH` of the run |
+| `bun`, `ast-grep`, `docker` | verifies that the tool is installed |
 | `bench-smoke` | verifies that the smoke tier of OrgBench has a verdict for the tool surface of the checkout, or that the host can run the tier: not in CI, the bench stack up with the twin hydrated and indexed (`stack.sh status`), and the Harbor environment in `~/.cache/ctxpipe-bench/venv` (it makes it with `uv` when it is missing, and syncs it to the hash-pinned `requirements.txt`). See [`apps/backend/evals/bench/README.md`](../../apps/backend/evals/bench/README.md), "The smoke check" |
 | `opencode` | verifies the OpenCode version that `apps/backend/src/domain/workspaces/workspace-chat-opencode-cli.ts` declares |
 | `contract-images` | needs `docker`; verifies that Docker has each `contracts` image of `scripts/ci/service-pins.json` with its pinned digest, and pulls it by that digest when it is missing (a disk cleanup on a shared Docker host can remove an image that is only inspected) |
