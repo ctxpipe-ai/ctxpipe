@@ -1880,7 +1880,6 @@ describe("runScipIndexer", () => {
         exitCode: 0,
         stdout: "",
         stderr: "",
-        timedOut: false,
         overMemoryLimit: false,
         peakRssMb: 1,
       }
@@ -1937,7 +1936,6 @@ describe("runScipIndexer", () => {
         exitCode: 0,
         stdout: "",
         stderr: "",
-        timedOut: false,
         overMemoryLimit: false,
         peakRssMb: 1,
       }

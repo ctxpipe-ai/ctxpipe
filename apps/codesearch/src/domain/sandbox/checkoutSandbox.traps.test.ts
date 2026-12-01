@@ -15,6 +15,8 @@ import { join, relative } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
+import { processesOf } from "../../test/processes.js"
+
 // The traps of the `checkout-sandbox` wrapper alone (ADR-079, decisions 2, 3,
 // 5 and 8). They run the binary of the codesearch image as root, as the
 // broker does, and check each result with plain tools (sh, python3), not with
@@ -132,22 +134,6 @@ function run(
 
 function python(source: string, ...args: string[]) {
   return ["python3", "-I", "-c", source, ...args]
-}
-
-/** The live processes (not zombies) whose real, effective or saved uid is `jobUid`. */
-async function processesOf(jobUid: number) {
-  const pids: number[] = []
-  for (const entry of await readdir("/proc")) {
-    if (!/^\d+$/.test(entry)) continue
-    const status = await readFile(`/proc/${entry}/status`, "utf8").catch(
-      () => "",
-    )
-    const uids = /^Uid:\s+(\d+)\s+(\d+)\s+(\d+)/m.exec(status)
-    const zombie = /^State:\s+[ZX]/m.test(status)
-    if (!zombie && uids && uids.slice(1, 4).includes(String(jobUid)))
-      pids.push(Number(entry))
-  }
-  return pids
 }
 
 /** Waits until the job uid has a process, for at most 10 s. */
