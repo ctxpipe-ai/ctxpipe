@@ -94,8 +94,8 @@ Each check result has the same shape:
 4. **`ctxpipe aws verify`** proves the deploy. It checks:
    - the stack is `CREATE_COMPLETE` or `UPDATE_COMPLETE`;
    - each ECS service runs its desired count, and the sandbox host and the knowledge store report ready;
-   - the target checks (decision 3): `/.status`, the UI, the OAuth metadata, the MCP challenge and the OpenAPI spec; with `--api-key-env`, also an MCP read;
-   - the SES identity of the admin address is verified, when SES is in the sandbox.
+   - `target`, the target checks (decision 3): `/.status`, the UI, the OAuth metadata, the MCP challenge and the OpenAPI spec; with `--api-key-env`, also an MCP read;
+   - `ses.admin`: the SES identity of the admin address is verified, when SES is in the sandbox.
 
    When the origin is behind a sign-in proxy (an answer that sends to the login of another host, for example Cloudflare Access), the target checks are `needs_person` ("open the origin in your browser"). On a device that passes the proxy (for example a host with the WARP client of the organization), the target checks run as usual.
 
@@ -178,7 +178,7 @@ The CTO, on 2026-12-01: "this cdk will plug into existing customer setup not go 
 
    An existing load balancer is not a prop: it needs listener rules that the customer shares with other apps, and a customer can put a proxy in front instead. The security groups of the services, the database and EFS stay with the stack, because their rules connect the parts of the stack; a customer adds rules through the public properties. One ctxpipe stack fits in a VPC, because of the `ctxpipe.local` namespace; the `doctor` check `network.vpc` finds a second one.
 2. **External DNS in the CLI.** When no Route 53 zone of the account holds the domain, the DNS is external. No question is needed. `init` writes the ARN of an issued ACM certificate that covers the domain, if one is there. Else `aws deploy` requests one after the approval and writes its ARN into `ctxpipe.aws.json`, and `dns.certificate` gives the validation record as a person step. After the deploy, `aws deploy` gives the records of `DnsRecords`. `verify` proves the deploy with a request to its URL (the `target` check: the URL answers and serves ctxpipe), and makes no DNS lookup. When the `target` check fails and the stack has the output `DnsRecords`, the message lists the records to add. The SES state comes from SES itself (`ses.admin`). The Route 53 path (a zone of the account, a new VPC) stays one option, not the only one.
-3. **The release test runs on the Route 53 test zone `selfhost-test.ctxpipe.ai` of the sandbox account.** The CTO, on 2026-12-01: "if the goal is for user to be able to verify their own deployment. Why does it need cloudflare token? it should just try request to the url to see if its reachable and serving ctxpipe", and "Do not overcomplicate this. This should be simple set of checks". Thus the test stacks have no Cloudflare records, no Access app and no Cloudflare token. Each 3.x customer has a Route 53 zone and keeps it in the upgrade, so the release test of 4.0.0 ([CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746)) runs 3.2.0 to 4.0.0 on that zone, with the one-line change of the release notes. In the try-out, the factory gives a name in that zone as the domain.
+3. **The release test runs on the Route 53 test zone `selfhost-test.ctxpipe.ai` of the sandbox account.** The CTO, on 2026-12-01: "if the goal is for user to be able to verify their own deployment. Why does it need cloudflare token? it should just try request to the url to see if its reachable and serving ctxpipe", and "Do not overcomplicate this. This should be simple set of checks". Thus the test stacks have no Cloudflare records, no Access app and no Cloudflare token. Each 3.x customer has a Route 53 zone and keeps it in the upgrade, so the release test of 4.0.0 ([CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746)) runs 3.2.0 to 4.0.0 on that zone, with the one-line change of the release notes.
 
 ## Consequences
 
@@ -189,5 +189,5 @@ The CTO, on 2026-12-01: "this cdk will plug into existing customer setup not go 
 - The construct gets one new export, `deploymentNeeds`, and its defaults change to the models that a new account can call (in 4.0.0).
 - The eval is a try-out: the factory runs Claude Code on the agent host with the prompt, and a person reads the result (decision 6).
 - The construct takes an existing VPC, certificate and hosted zone, works with external DNS, and makes no IAM user (decision 7). The 4.0.0 props change: `hostedZone` replaces `hostedZoneId`.
-- The release test and the try-out use the Route 53 test zone `selfhost-test.ctxpipe.ai`. `verify` proves a deploy with a request to its URL, with no DNS lookup and no Cloudflare token.
+- The release test uses the Route 53 test zone `selfhost-test.ctxpipe.ai`. `verify` proves a deploy with a request to its URL, with no DNS lookup and no Cloudflare token.
 - Not decided here: a `ctxpipe aws destroy` command, a deploy from CI, and a load balancer that exists. Each needs its own ticket.
