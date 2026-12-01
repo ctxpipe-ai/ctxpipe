@@ -510,7 +510,7 @@ function CreateOnGithubSteps(props: {
     description: "ctxpipe Workspace knowledge",
   })
   if (props.accountSlug) params.set("owner", props.accountSlug)
-  const linkClassName = `${focusVisibleClassName} inline-flex items-center gap-1 rounded-sm text-teal-400 hover:text-teal-300`
+  const linkClassName = `${focusVisibleClassName} inline-flex items-center gap-1 rounded-md text-teal-400 hover:text-teal-300`
   const steps: { id: string; body: ReactNode }[] = [
     {
       id: "create",
@@ -646,7 +646,7 @@ function GithubAppAccessLine(props: {
             rel="noopener noreferrer"
             // An inline link (not inline-flex), so that the trim of the
             // line reaches its text.
-            className={`${focusVisibleClassName} rounded-sm text-teal-400 hover:text-teal-300`}
+            className={`${focusVisibleClassName} rounded-md text-teal-400 hover:text-teal-300`}
           >
             Change access
             <IconExternalLink

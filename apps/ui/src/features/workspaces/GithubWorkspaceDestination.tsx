@@ -12,6 +12,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
@@ -53,26 +54,31 @@ export function GithubWorkspaceDestination({
 }: GithubWorkspaceDestinationProps) {
   const onboarding = variant === "onboarding"
   const empty = status === "ready" && workspaces.length === 0
+  const description = empty
+    ? "Create a workspace to add repositories, or close the wizard."
+    : "Create a new workspace, add repositories to an existing one, or close the wizard."
 
   const loading = useSkeletonHold(status === "loading")
   return (
     <div className={cn("w-full", onboarding && "mx-auto max-w-2xl text-left")}>
-      <div className="flex flex-col gap-pair">
-        <h1
-          className={
-            onboarding
-              ? "trim-cap text-3xl font-semibold text-zinc-100 sm:text-4xl"
-              : "type-title text-foreground"
-          }
-        >
-          GitHub is connected
-        </h1>
-        <p className="max-w-prose type-body text-muted-foreground">
-          {empty
-            ? "Create a workspace to add repositories, or close the wizard."
-            : "Create a new workspace, add repositories to an existing one, or close the wizard."}
-        </p>
-      </div>
+      {onboarding ? (
+        // TitleBlock has no onboarding size: the onboarding title is 30 to
+        // 36 px, as on the other onboarding slides.
+        <div className="flex flex-col gap-pair">
+          <h1 className="trim-cap text-3xl font-semibold text-zinc-100 sm:text-4xl">
+            GitHub is connected
+          </h1>
+          <p className="max-w-prose type-body text-muted-foreground">
+            {description}
+          </p>
+        </div>
+      ) : (
+        <TitleBlock
+          size="page"
+          title="GitHub is connected"
+          description={description}
+        />
+      )}
 
       {loading ? (
         <div className="mt-group space-y-group">
