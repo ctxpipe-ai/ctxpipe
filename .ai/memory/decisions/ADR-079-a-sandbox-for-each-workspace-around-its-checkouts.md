@@ -1,10 +1,10 @@
 # ADR-079: A sandbox for each Workspace around its checkouts
 
-**Status:** Proposed | **Date:** 2026-12-01 | **Tags:** codesearch, scip, zoekt, security, sandbox, landlock, seccomp, self-host
+**Status:** Accepted | **Date:** 2026-12-01 | **Tags:** codesearch, scip, zoekt, security, sandbox, landlock, seccomp, self-host
 
 Ticket: [CTX-1864](https://linear.app/ctxpipe/issue/CTX-1864). Epic: [CTX-1858](https://linear.app/ctxpipe/issue/CTX-1858). Found by: the Security review of [ADR-078](ADR-078-pyrefly-report-scip-for-python-in-codesearch.md) ([CTX-1841](https://linear.app/ctxpipe/issue/CTX-1841)).
 
-On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around its checkouts. This ADR selects how to build it. No build starts before the CTO accepts it.
+On 2026-11-30, the CTO ruled that the fix is a sandbox for each Workspace around its checkouts. This ADR selects how to build it. The CTO accepted it on 2026-12-01. The build follows in sub-issues of CTX-1864.
 
 On 2026-12-01, the CTO decided these points:
 
@@ -258,7 +258,7 @@ The probes become trap tests of the codesearch image lane, beside `scipIndexers.
 - Until then, the ADR-078 check stays for pyrefly. The other indexers get no symlink check (the CTO's decision above): the sandbox is the fix, and config paths escape without a symlink (probed).
 - The contained-path helpers of the broker stay (decision 4).
 
-### 11. The build plan (sub-issues of CTX-1864, after the CTO accepts)
+### 11. The build plan (sub-issues of CTX-1864)
 
 1. `packages/checkout-sandbox`: the wrapper crate, the reaper, its self-test, a release binary for linux x86_64 and arm64 in the codesearch image.
 2. codesearch: `runInCheckoutSandbox` as the only start path for indexers, `zoekt-index` and `ast-grep`; the grants through a pipe; the exclusive job uid pool; writers and readers; the `lchown` walks; the volume lock and the recovery at start; the start self-test; exit 125.
