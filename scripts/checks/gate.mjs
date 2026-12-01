@@ -196,6 +196,27 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // the runner files, the definitions of checks, and a ci.yaml change only
   // in the steps of check jobs, of `offPullRequestJobs` and of
   // `sameInEachRunJobs`.
+  // A committed package folder outside the gate folders (below) is a lane
+  // input only when the base revision has it as a folder too. A test of the
+  // merge gate keeps each such folder of main in the key of the checks that
+  // can load it, and a new file in it matches the same inputs. A new package
+  // folder gives the full run once: no key holds it yet, and the selector
+  // widens no lane for a code file that no check reaches.
+  const known = new Map()
+  const newPackageFolder = (path) => {
+    const folder = /^(?:[^/]+\/)*?node_modules(?=\/|$)/.exec(path)?.[0]
+    if (!folder) return false
+    if (!known.has(folder)) {
+      let base = ""
+      try {
+        base = read(folder, "base")
+      } catch {
+        // No such path in the base revision.
+      }
+      known.set(folder, !base.startsWith("tree "))
+    }
+    return known.get(folder)
+  }
   let inputs = changed.filter((path) =>
     [
       /^\.github\/workflows\/ci\.yaml$/,
@@ -219,7 +240,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       /^(?:(?:\.github(?:\/workflows|\/actions(?:\/[^/]+)*)?|scripts(?:\/checks(?:\/schema|\/prerequisites)?|\/ci)?|patches(?:\/[^/]+)*|apps(?:\/ui(?:\/\.storybook)?|\/codesearch(?:\/scripts)?)?)\/)?node_modules(?:\/|$)/,
       /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
       /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
-    ].some((input) => input.test(path)),
+    ].some((input) => input.test(path)) || newPackageFolder(path),
   )
   // The gate inputs whose PR version no job of a PR run executes: the gate
   // jobs of ci.yaml run the gate code and read the pin of the base revision
