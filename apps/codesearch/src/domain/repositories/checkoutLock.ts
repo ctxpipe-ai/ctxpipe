@@ -3,9 +3,10 @@ import { createHash } from "node:crypto"
 import { mkdir } from "node:fs/promises"
 import { join, resolve } from "node:path"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
+import { CHECKOUT_LOCKS_DIR } from "../../config/paths.js"
+import { keyedMutex } from "../../utils/keyedMutex.js"
 
-const queues = new Map<string, Promise<void>>()
+const checkoutQueue = keyedMutex<string>()
 
 /**
  * Runs `fn` alone for one checkout: a broker git command that changes the
@@ -15,11 +16,11 @@ const queues = new Map<string, Promise<void>>()
  * order of their calls.
  *
  * In one process the lock is a queue in memory. On Linux, an exclusive
- * `flock` on a file in `<repo-cache>/.checkout-locks/` also locks the
- * checkout against a second codesearch task on the same volume (a rolling
- * deploy). The `flock` process holds the lock until its stdin closes, so a
- * crash of codesearch frees it. Host dev on macOS runs one codesearch
- * process and has no `flock`.
+ * `flock` on a file in `CHECKOUT_LOCKS_DIR` also locks the checkout against
+ * a second codesearch task on the same volume (a rolling deploy). The
+ * `flock` process holds the lock until its stdin closes, so a crash of
+ * codesearch frees it. Host dev on macOS runs one codesearch process and has
+ * no `flock`.
  *
  * Lock order: the shared clone queue (`withSharedClone`) comes before this
  * lock, and the process slots of the indexers come after it.
@@ -27,30 +28,18 @@ const queues = new Map<string, Promise<void>>()
 export function withCheckoutLock<T>(
   checkoutPath: string,
   fn: () => Promise<T>,
-  lockDir: string = join(REPO_CACHE_DIR, ".checkout-locks"),
+  lockDir: string = CHECKOUT_LOCKS_DIR,
 ): Promise<T> {
   const key = resolve(checkoutPath)
-  const previous = queues.get(key) ?? Promise.resolve()
-  let release: () => void = () => undefined
-  const current = new Promise<void>((done) => {
-    release = done
-  })
-  const tail = previous.then(() => current)
-  queues.set(key, tail)
-  return previous.then(async () => {
+  return checkoutQueue.run(key, async () => {
+    const unlock =
+      process.platform === "linux"
+        ? await lockFile(lockDir, key)
+        : async () => undefined
     try {
-      const unlock =
-        process.platform === "linux"
-          ? await lockFile(lockDir, key)
-          : async () => undefined
-      try {
-        return await fn()
-      } finally {
-        await unlock()
-      }
+      return await fn()
     } finally {
-      release()
-      if (queues.get(key) === tail) queues.delete(key)
+      await unlock()
     }
   })
 }
@@ -69,15 +58,14 @@ async function lockFile(
   )
   let stderr = ""
   child.stderr.on("data", (data) => (stderr += data))
-  const exited = new Promise<number | null>((done) => {
-    child.on("close", done)
-    child.on("error", () => done(null))
+  const exited = new Promise<void>((done) => {
+    child.on("close", () => done())
+    child.on("error", () => done())
   })
-  const locked = await new Promise<boolean>((done) => {
-    child.stdout.once("data", () => done(true))
-    void exited.then(() => done(false))
-  })
-  if (!locked) {
+  const locked = new Promise<boolean>((done) =>
+    child.stdout.once("data", () => done(true)),
+  )
+  if (!(await Promise.race([locked, exited.then(() => false)]))) {
     await exited
     throw new Error(`flock of the checkout ${key} failed: ${stderr.trim()}`)
   }

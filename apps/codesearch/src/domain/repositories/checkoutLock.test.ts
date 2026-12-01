@@ -124,7 +124,7 @@ while True:
         if not os.path.lexists(co + "/.lnk"):
             os.symlink(sys.argv[2], co + "/.lnk")
 `
-    let jobStarted = () => undefined as void
+    let jobStarted: () => void = () => {}
     const started = new Promise<void>((done) => (jobStarted = done))
     const job = withCheckoutLock(checkoutPath, async () => {
       const child = spawn(
@@ -159,7 +159,7 @@ while True:
 
   it("makes a second process wait until the first gives the lock back", async () => {
     const path = join(root, "two-processes", "checkouts", "default")
-    let release = () => undefined as void
+    let release: () => void = () => {}
     const held = withCheckoutLock(
       path,
       () => new Promise<void>((done) => (release = done)),
