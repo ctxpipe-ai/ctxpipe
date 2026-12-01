@@ -27,7 +27,7 @@ import re
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import login, notes_of, public, widget_of
+from mine_gitlab import home_of, login, notes_of, public, widget_of
 from translate_gitlab import BOT
 
 # The words of a text that points at an earlier decision.
@@ -138,12 +138,12 @@ def post_t_items(twin):
     visibility = json.loads((twin.base / "visibility.json").read_text())
     for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
         kind = path.parent.parent.name
-        if not public(visibility, path.parent.name.replace("__", "/"), kind):
-            continue
         item = json.loads(path.read_text())
+        home = home_of(item)
+        if not public(visibility, home, kind):
+            continue
         if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(login(item)) or item.get("confidential"):
             continue
-        home = path.parent.name.replace("__", "/")
         description = item.get("description") if kind == "merge_requests" else (widget_of(item, "DESCRIPTION") or {}).get("description")
         notes = [
             n

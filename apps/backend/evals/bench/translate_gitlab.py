@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 import gitlab_refs
-from mine_gitlab import in_group, label_change, login, notes_of, ref_kind, widget_of
+from mine_gitlab import home_of, in_group, label_change, login, notes_of, ref_kind, widget_of
 
 JIRA = "https://jira.gitlab-twin.example"
 WIKI = "https://wiki.gitlab-twin.example"
@@ -98,7 +98,7 @@ class Store:
         for path in sorted(self.frozen.glob("*/*/*.json")):
             kind = path.parent.parent.name
             item = json.loads(path.read_text())
-            home = path.parent.name.replace("__", "/")
+            home = home_of(item)
             kind = ref_kind(kind)
             in_scope = in_group(home, self.epic_group) if kind == "epic" else home in self.projects
             if item.get("confidential"):

@@ -245,8 +245,8 @@ def missing_references(out, scope):
     texts = []
     for path in items.glob("*/*/*.json"):
         kind = ref_kind(path.parent.parent.name)
-        home = path.parent.name.replace("__", "/")
         node = json.loads(path.read_text())
+        home = home_of(node)
         have.add((kind, home, int(node["iid"])))
         texts.append(("\n".join(texts_of(node)), home, kind == "epic"))
     scoped = {p["path"] for p in scope["projects"]}
@@ -323,7 +323,7 @@ def pull_visibility(out, budget):
     its issues and of its merge requests (a public project can keep them for
     its members)."""
     client = Client(Path(out) / "raw" / "http-anonymous", budget, anonymous=True)
-    homes = sorted({path.parent.name.replace("__", "/") for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
+    homes = sorted({home_of(json.loads(path.read_text())) for path in (Path(out) / "raw" / "items").glob("*/*/*.json")})
     seen = {}
     for start in range(0, len(homes), 10):
         batch = homes[start : start + 10]
@@ -346,6 +346,14 @@ def pull_visibility(out, budget):
             elif group:
                 seen[home] = {"visibility": group["visibility"], "epics": "PUBLIC"}
     return seen
+
+
+def home_of(item):
+    """The full path of the project or group of an item, from the item itself:
+    the folder name of a pulled item can stand for two paths ("a__b")."""
+    if item.get("namespace"):
+        return item["namespace"]["fullPath"]
+    return re.match(r"https://gitlab\.com/(?:groups/)?(.+?)/-/", item["webUrl"]).group(1)
 
 
 def public(visibility, home, folder):
@@ -631,11 +639,11 @@ def freeze(out, T, names):
     visibility = json.loads((out / "visibility.json").read_text())
     for path in sorted(items.glob("*/*/*.json")):
         kind = path.parent.parent.name
-        home = path.parent.name.replace("__", "/")
+        item = json.loads(path.read_text())
+        home = home_of(item)
         if not public(visibility, home, kind):
             counts["items that an anonymous reader does not see (left out)"] += 1
             continue
-        item = json.loads(path.read_text())
         frozen = freeze_item(item, kind, home, T, names, counts)
         counts[f"{kind}: pulled"] += 1
         if frozen is None:
