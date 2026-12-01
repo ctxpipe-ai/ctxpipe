@@ -106,10 +106,14 @@ function nextLine(
       ...(byWorkspace.get(hit.workspace) ?? []),
       hit.ref,
     ])
-  const calls = [...byWorkspace].map(([workspace, refs]) =>
-    workspace === undefined
-      ? `refs ${JSON.stringify(refs)}`
-      : `workspace ${workspace} refs ${JSON.stringify(refs)}`,
+  // One read_file call takes at most 8 refs.
+  const calls = [...byWorkspace].flatMap(([workspace, refs]) =>
+    Array.from({ length: Math.ceil(refs.length / 8) }, (_, index) => {
+      const group = JSON.stringify(refs.slice(index * 8, index * 8 + 8))
+      return workspace === undefined
+        ? `refs ${group}`
+        : `workspace ${workspace} refs ${group}`
+    }),
   )
   // No cut: a cut could break a ref, and `fitPage` measures the line.
   return `The snippets are previews. Open the hits that you rely on with read_file (${calls.join("; ")}), and their linked items the same way.`

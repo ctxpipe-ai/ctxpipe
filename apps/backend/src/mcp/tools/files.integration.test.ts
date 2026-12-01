@@ -51,7 +51,7 @@ import { HARD_CAP_CHARS } from "../framework/budget.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
 import { listFilesTool } from "./list-files.js"
-import { readFileTool } from "./read-file.js"
+import { readFilesByRefs, readFileTool } from "./read-file.js"
 
 // The ClickHouse server of the knowledge plane is a real server.
 const server = useMswServer(
@@ -703,24 +703,28 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         )
       await setRemote(`http://127.0.0.1:${port}/workspace.git`)
       try {
-        // The time of a call is 8 s; a client can close a silent connection
-        // after about 10 s.
+        // The tool gives 8 s; this read gives 0.2 s.
         const started = Date.now()
-        const result = await call("read_file", {
-          refs: [
-            "knowledge/runbooks/deploy.md",
-            `${handle("payments-api")}:src/limits.ts`,
-          ],
-        })
-        expect(Date.now() - started).toBeLessThan(9_500)
-        expect(result.structuredContent).toEqual({
+        const result = await readFilesByRefs(
+          { id: seed.orgId, slug: seed.orgSlug },
+          {
+            workspace: "payments",
+            refs: [
+              "knowledge/runbooks/deploy.md",
+              `${handle("payments-api")}:src/limits.ts`,
+            ],
+          },
+          200,
+        )
+        expect(Date.now() - started).toBeLessThan(2_000)
+        expect(result).toEqual({
           files: [
             {
               ref: "knowledge/runbooks/deploy.md",
               error: {
                 code: "internal",
                 message:
-                  "The read of this ref did not end in 8 s. Read it again.",
+                  "The read of this ref did not end in 0.2 s. Read it again.",
                 retryable: true,
               },
             },
@@ -735,7 +739,18 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         host.closeAllConnections()
         host.close()
       }
-    }, 20_000)
+    })
+
+    it("gives one entry for each ref, also for a ref that the call gives twice", async () => {
+      const result = await call("read_file", {
+        refs: ["knowledge/runbooks/deploy.md", "knowledge/runbooks/deploy.md"],
+      })
+      const files = result.structuredContent?.files as Array<{ ref: string }>
+      expect(files.map((file) => file.ref)).toEqual([
+        "knowledge/runbooks/deploy.md",
+        "knowledge/runbooks/deploy.md",
+      ])
+    })
 
     it("takes path as an alias of ref, and fails a call whose refs all fail with the first error", async () => {
       const alias = await readOne({ path: "knowledge/runbooks/deploy.md" })

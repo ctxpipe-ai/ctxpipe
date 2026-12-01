@@ -104,8 +104,10 @@ export type PlaneUnit = {
 
 /**
  * The units at `paths` in the view of `head`, each from the Workspace Git at
- * the tip that the view takes the file from, in the order of `paths`. A path
- * gives null when the file is not there or is not a unit. `times` are the
+ * the tip that the view takes the file from: one promise for each path, in
+ * the order of `paths`. A path gives null when the file is not there or is
+ * not a unit. A failed Git fetch of one tip fails only the paths of that
+ * tip. `times` are the
  * times of its tree row (CTX-1710), as in the other results of the plane;
  * without a row they are null.
  *
@@ -120,7 +122,7 @@ export async function readPlaneUnits(input: {
   head: KnowledgeHead
   /** The paths from the Workspace root. */
   paths: readonly string[]
-}): Promise<(PlaneUnit | null)[]> {
+}): Promise<Promise<PlaneUnit | null>[]> {
   const { orgId, workspaceId, head } = input
   const scope = scopeOf(orgId, workspaceId, head)
   // A path that differs from another only in case reads the copy that the
@@ -161,16 +163,26 @@ export async function readPlaneUnits(input: {
       servingIdForKnowledgePath(workspaceId, read.path),
   })
   const found = reads.filter((read) => read !== null)
-  // The linked items come from the plane, while Git gives the text. A failed
-  // read of the links gives units with no linked items, not a failed read.
+  // The linked items come from the plane, while Git gives the text. A read
+  // of the links that fails or takes more than 3 s gives units with no
+  // linked items, not a failed read.
   const kinds = new Map(
     found.map((read) => [documentId(refOf(read)), read.document?.kind]),
   )
-  const linked = knowledgeStore()
-    .readFrontier(scope, found.map(refOf), "links")
-    .then((relations) =>
-      linkedItemsByDocument(relations, (key) => kinds.get(key)),
-    )
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const linked = Promise.race([
+    knowledgeStore()
+      .readFrontier(scope, found.map(refOf), "links")
+      .then((relations) =>
+        linkedItemsByDocument(relations, (key) => kinds.get(key)),
+      ),
+    new Promise<never>((_, reject) => {
+      timer = setTimeout(
+        () => reject(new Error("The read of the links took more than 3 s")),
+        3_000,
+      )
+    }),
+  ])
     .catch((error: unknown) => {
       log.warn({
         step: "mcp.read_file.links_failed",
@@ -179,38 +191,34 @@ export async function readPlaneUnits(input: {
       })
       return new Map<string, LinkedItem[]>()
     })
+    .finally(() => clearTimeout(timer))
   const repository = await workspaceRepository(orgId, workspaceId)
   // One fetch for each tip: the unit files, and the files under `sources/`
   // (the `CHANGED` and `FROM_SOURCE` claims of a unit come from them, so
   // the parse gets them too, as the hydrate does).
   const trees = new Map(
-    await Promise.all(
-      [...new Set(found.map((read) => read.sha))].map(
-        async (sha) =>
-          [
-            sha,
-            await gitRead("mcp.read_file.git_failed", workspaceId, () =>
-              listMarkdownFilesAtGitSha({
-                ...SOURCES_TREE_READ,
-                prefix: SOURCES_FOLDER_PREFIX,
-                paths: found
-                  .filter((read) => read.sha === sha)
-                  .map((read) => read.path),
-                url: repository.url,
-                sha,
-                token: repository.token,
-                root: repository.root,
-              }),
-            ),
-          ] as const,
+    [...new Set(found.map((read) => read.sha))].map((sha) => [
+      sha,
+      gitRead("mcp.read_file.git_failed", workspaceId, () =>
+        listMarkdownFilesAtGitSha({
+          ...SOURCES_TREE_READ,
+          prefix: SOURCES_FOLDER_PREFIX,
+          paths: found
+            .filter((read) => read.sha === sha)
+            .map((read) => read.path),
+          url: repository.url,
+          sha,
+          token: repository.token,
+          root: repository.root,
+        }),
       ),
-    ),
+    ]),
   )
-  const linkedOf = await linked
-  return reads.map((read) => {
+  return reads.map(async (read) => {
     if (!read) return null
     const { path, document, sha } = read
-    const tree = trees.get(sha) ?? []
+    const tree = (await trees.get(sha)) ?? []
+    const linkedOf = await linked
     const file = tree.find((candidate) => candidate.path === path)
     if (!file) return null
     const sources = splitSourcesTree(

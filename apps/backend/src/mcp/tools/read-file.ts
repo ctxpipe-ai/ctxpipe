@@ -314,7 +314,7 @@ async function loadFiles(
     if (!ref) throw error
     if (ref.kind === "unit") {
       const { files, notices } = await (units as NonNullable<typeof units>)
-      const file = files.get(ref.path)
+      const file = await files.get(ref.path)
       if (!file) throw unknownRef(asked, notices)
       return file
     }
@@ -366,14 +366,18 @@ async function loadFiles(
 
 /**
  * The units at `paths` in the view that the plane serves, by path, as
- * files with the served branch and SHA.
+ * files with the served branch and SHA. Each path has its own promise, so
+ * a slow or failed Git tip holds only its own paths.
  */
 async function readUnits(
   org: CallOrg,
   workspace: CallWorkspace,
   input: Pick<ReadFileInput, "branch">,
   paths: readonly string[],
-): Promise<{ files: Map<string, LoadedFile>; notices: KnowledgeNotice[] }> {
+): Promise<{
+  files: Map<string, Promise<LoadedFile | null>>
+  notices: KnowledgeNotice[]
+}> {
   const served = requireServed(workspace)
   const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
   // The main-era knowledge that the plane does not serve (CTX-1715).
@@ -384,16 +388,23 @@ async function readUnits(
     head,
     paths,
   })
-  const files = new Map<string, LoadedFile>()
+  const files = new Map<string, Promise<LoadedFile | null>>()
   read.forEach((unit, index) => {
+    // The rejection goes to each ref of the path, also when no ref waits
+    // for it (the call reads the same path twice).
+    unit.catch(() => undefined)
     const path = paths[index]
-    if (unit && path !== undefined)
+    if (path !== undefined && !files.has(path))
       files.set(
         path,
-        unitFile(
-          formatRef({ kind: "unit", path }),
-          input.branch ?? served.branch,
-          unit,
+        unit.then((found) =>
+          found
+            ? unitFile(
+                formatRef({ kind: "unit", path }),
+                input.branch ?? served.branch,
+                found,
+              )
+            : null,
         ),
       )
   })
@@ -574,6 +585,51 @@ function fileError(ref: string, error: unknown): FileError {
   }
 }
 
+/**
+ * The read of `read_file` for more than one ref: one entry for each ref, in
+ * the order of `input.refs`, in the budget of one read. `deadlineMs` is
+ * the time of the reads (a test gives a short one).
+ */
+export async function readFilesByRefs(
+  org: CallOrg,
+  input: Pick<ReadFileInput, "workspace" | "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+  deadlineMs = READ_DEADLINE_MS,
+): Promise<{ files: (ReadFileOutput | FileError)[] }> {
+  const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
+  const { refs } = input
+  const loaded = await loadFiles(org, workspace, input, deadlineMs)
+  // When each ref fails, the call fails with the error of the first one.
+  const [first] = loaded
+  if (
+    first?.status === "rejected" &&
+    loaded.every((result) => result.status === "rejected")
+  )
+    throw first.reason
+  // Else a ref that fails gives its error in its own entry.
+  const parts = loaded.map((result, index): LoadedFile | FileError =>
+    result.status === "fulfilled"
+      ? result.value
+      : fileError(refs[index] ?? "", result.reason),
+  )
+  // Each file gets its share of the budget of one read. A call with more
+  // than one ref has no line range, so a page never fails.
+  const budgets = splitBudget(
+    parts.map((part) =>
+      measureResult("error" in part ? part : pageOfFile(part, {}, READ_BUDGET)),
+    ),
+    READ_BUDGET.maxTokens,
+  )
+  return {
+    files: parts.map((part, index) =>
+      "error" in part
+        ? part
+        : pageOfFile(part, {}, budgets[index] ?? READ_BUDGET),
+    ),
+  }
+}
+
 export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
@@ -615,13 +671,10 @@ export const readFileTool = defineMcpReadTool({
     count: files.filter((file) => !("error" in file)).length,
   }),
   async run(input, { org }) {
-    const refs = [
-      ...new Set(
-        [...(input.refs ?? []), input.ref, input.path].filter(
-          (ref): ref is string => ref !== undefined,
-        ),
-      ),
-    ]
+    // One entry for each ref, also for a ref that the call gives twice.
+    const refs = [...(input.refs ?? []), input.ref, input.path].filter(
+      (ref): ref is string => ref !== undefined,
+    )
     if (refs.length === 0)
       throw new McpToolError("invalid_argument", "Give refs, or ref.")
     if (refs.length > MAX_READ_REFS)
@@ -641,42 +694,6 @@ export const readFileTool = defineMcpReadTool({
       return {
         files: [await readFileByRef(org, { ...input, ref: refs[0] ?? "" })],
       }
-    const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
-    const loaded = await loadFiles(
-      org,
-      workspace,
-      { ...input, refs },
-      READ_DEADLINE_MS,
-    )
-    // When each ref fails, the call fails with the error of the first one.
-    const [first] = loaded
-    if (
-      first?.status === "rejected" &&
-      loaded.every((result) => result.status === "rejected")
-    )
-      throw first.reason
-    // Else a ref that fails gives its error in its own entry.
-    const parts = loaded.map((result, index): LoadedFile | FileError =>
-      result.status === "fulfilled"
-        ? result.value
-        : fileError(refs[index] ?? "", result.reason),
-    )
-    // Each file gets its share of the budget of one read. A call with more
-    // than one ref has no line range, so a page never fails.
-    const budgets = splitBudget(
-      parts.map((part) =>
-        measureResult(
-          "error" in part ? part : pageOfFile(part, {}, READ_BUDGET),
-        ),
-      ),
-      READ_BUDGET.maxTokens,
-    )
-    return {
-      files: parts.map((part, index) =>
-        "error" in part
-          ? part
-          : pageOfFile(part, {}, budgets[index] ?? READ_BUDGET),
-      ),
-    }
+    return readFilesByRefs(org, { ...input, refs })
   },
 })
