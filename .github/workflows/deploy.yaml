@@ -35,11 +35,6 @@ permissions:
   packages: write
   pull-requests: write
 
-env:
-  # The release test of @ctxpipe/aws-cdk (CTX-1746, scripts/checks/projects.mjs):
-  # the Merge gate of the version PR needs its stored pass (version_pr_gate).
-  RELEASE_TEST: build:selfhost-release:packages/aws-cdk/CHANGELOG.md
-
 jobs:
   # The deploy runs on a push to main, and on a dispatch from main with the
   # input `deploy`. The job that holds production secrets (forge_deploy)
@@ -487,164 +482,61 @@ jobs:
           [ -n "$sha" ]
           echo "sha=$sha" >> "$GITHUB_OUTPUT"
 
-  # The listing of the release test and the toolchain record of its key, for
-  # version_pr_gate. The listing runs repository code, so it runs in a job
-  # with no credential (scripts/ci/check-secret-jobs.mjs), with the setup of
-  # the manifest job of ci.yaml. The jobs before Release can be skipped (no
-  # image to build), so the condition names the result of Release.
-  version_pr_listing:
-    timeout-minutes: 10
-    name: Listing of the release test
-    needs: release
-    if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
-    # github-hosted: an install and the listing, without Docker (ADR-065)
-    runs-on: ubuntu-24.04-arm
-    permissions:
-      contents: read
-    outputs:
-      listing: ${{ steps.listing.outputs.artifact-id }}
-    env:
-      # The key of a check holds NODE_OPTIONS: the value of ci.yaml.
-      NODE_OPTIONS: --max-old-space-size=6144
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - run: corepack enable
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.4.4
-      - run: pnpm install --frozen-lockfile --filter @ctxpipe-dev/root --filter @ctxpipe/ui
-      - name: Listing and toolchain record
-        run: |
-          mkdir -p "$RUNNER_TEMP/listing"
-          pnpm --reporter=silent checks:list |
-            jq --arg id "$RELEASE_TEST" '.checks |= map(select(.id == $id)) | .artifacts = []' \
-            > "$RUNNER_TEMP/listing/manifest.json"
-          node scripts/checks/toolchain.mjs "$RUNNER_TEMP/listing/manifest.json" \
-            > "$RUNNER_TEMP/listing/toolchain.json"
-      - name: Keep the listing
-        id: listing
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: version-pr-listing
-          path: ${{ runner.temp }}/listing/
-          if-no-files-found: error
-
   # The Merge gate of the version PR (CTX-1736). The changesets action pushes
   # it with GITHUB_TOKEN, and GitHub starts no workflow for that push. So this
-  # job checks the head of the PR (scripts/ci/version-pr-gate.mjs) and writes
-  # the required `Merge gate` check run on it. A check run of GITHUB_TOKEN
-  # comes from GitHub Actions, the source that the ruleset requires. The
-  # version PR gets no critics. `checks: write` stays out of the Release job:
-  # with its `contents: write` and its packages, a dependency could write a
-  # passing Merge gate on any commit and push it to main. This job runs no
-  # package and no code of the head: the pinned factory release and the
-  # script only read its files. The role check-results-ci-writer is the only
-  # role of the result store that trusts a job on main without a GitHub
-  # environment; a session policy lets this job only read with it.
+  # job checks the commit that the action pushed (scripts/ci/version-pr-gate.mjs:
+  # the diff only releases versions, and the release notes of @ctxpipe/aws-cdk
+  # have the new section) and writes the required `Merge gate` check run on
+  # it. A check run of GITHUB_TOKEN comes from GitHub Actions, the source that
+  # the ruleset requires. The version PR gets no critics. `checks: write`
+  # stays out of the Release job: with its `contents: write` and its packages,
+  # a dependency could write a passing Merge gate on any commit and push it to
+  # main. This job runs only git, gh and the script, and no package. The jobs
+  # before Release can be skipped (no image to build), so the condition names
+  # the result of Release.
   version_pr_gate:
     timeout-minutes: 5
     name: Merge gate of the version PR
-    needs: [release, version_pr_listing]
-    # Also when the listing failed: then the Merge gate fails and says so.
+    needs: release
     if: ${{ !cancelled() && needs.release.result == 'success' && needs.release.outputs.version-pr != '' }}
     # github-hosted: a short job of git and GitHub API calls, without Docker (ADR-065)
     runs-on: ubuntu-24.04-arm
     permissions:
       checks: write
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: needs.version_pr_listing.result == 'success'
-        with:
-          artifact-ids: ${{ needs.version_pr_listing.outputs.listing }}
-          path: ${{ runner.temp }}/listing
-      - uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::134416647419:role/check-results-ci-writer
-          aws-region: us-west-2
-          # The session gets only the actions of this policy that the role
-          # has too: it reads, and it cannot write a pass or a quarantine.
-          inline-session-policy: >-
-            {"Version":"2012-10-17","Statement":[{"Effect":"Allow","Action":["s3:GetObject","s3:ListBucket"],"Resource":["arn:aws:s3:::ctxpipe-factory-check-results-134416647419","arn:aws:s3:::ctxpipe-factory-check-results-134416647419/*"]}]}
-      - name: The commit to check
-        id: commit
+      - name: Check the version PR and write its Merge gate
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           # The commit that the changesets action of this run pushed.
-          VERSION_COMMIT: ${{ needs.release.outputs.version-commit }}
+          HEAD_COMMIT: ${{ needs.release.outputs.version-commit }}
         run: |
           set -euo pipefail
-          head="$VERSION_COMMIT"
           # Only the newest run writes the Merge gate, and only on the commit
           # that its Release pushed. When main or the branch moved, a newer
           # run checks the version PR.
           if [ "$(git ls-remote origin refs/heads/main | cut -f1)" != "$GITHUB_SHA" ] ||
-            [ "$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" != "$head" ]; then
+            [ "$(git ls-remote origin refs/heads/changeset-release/main | cut -f1)" != "$HEAD_COMMIT" ]; then
             echo "::notice::main or the version PR moved after this run. A newer run checks the version PR."
             exit 0
           fi
           # The changesets action makes its commit through the GitHub API with
           # GITHUB_TOKEN, so GitHub signs it. A commit of another writer gets
           # no Merge gate here.
-          made=$(gh api "repos/$REPO/commits/$head" \
+          made=$(gh api "repos/$REPO/commits/$HEAD_COMMIT" \
             --jq '[.author.login, .committer.login, .commit.verification.verified] | map(tostring) | join(" ")')
           if [ "$made" != "github-actions[bot] web-flow true" ]; then
-            echo "::error::The version PR head $head is not the signed commit of the changesets action ($made)."
+            echo "::error::The version PR head $HEAD_COMMIT is not the signed commit of the changesets action ($made)."
             exit 1
           fi
-          # The head of the version PR, only as data.
-          GIT_LFS_SKIP_SMUDGE=1 git fetch -q origin "$head"
-          echo "head=$head" >> "$GITHUB_OUTPUT"
-      # The keys of the tree of the head, as in the select job of ci.yaml.
-      # Exit code 1 is a miss. On a failure, no record is kept, and the
-      # script reports that the listing or the lookup failed.
-      - name: Lookup of the release test
-        if: steps.commit.outputs.head != '' && needs.version_pr_listing.result == 'success'
-        continue-on-error: true
-        env:
-          head: ${{ steps.commit.outputs.head }}
-        run: |
-          set -euo pipefail
-          # The factory release of the merge gate pin, checked against its SHA-256.
-          version=$(jq -er .factory.version .github/merge-gate.json)
-          sha256=$(jq -er .factory.sha256 .github/merge-gate.json)
-          aws s3api get-object --bucket ctxpipe-factory-check-results-134416647419 \
-            --expected-bucket-owner 134416647419 \
-            --key "releases/factory/$version/factory-linux-arm64.tar.gz" \
-            "$RUNNER_TEMP/factory.tar.gz" > /dev/null
-          echo "$sha256  $RUNNER_TEMP/factory.tar.gz" | sha256sum --check --strict
-          mkdir -p "$RUNNER_TEMP/bin"
-          tar -xzf "$RUNNER_TEMP/factory.tar.gz" -C "$RUNNER_TEMP/bin" factory
-          GIT_LFS_SKIP_SMUDGE=1 git worktree add -q --detach "$RUNNER_TEMP/head" "$head"
-          code=0
-          "$RUNNER_TEMP/bin/factory" check --repo "$RUNNER_TEMP/head" --base "$GITHUB_SHA" --k 3 \
-            --manifest "$RUNNER_TEMP/listing/manifest.json" --toolchain "$RUNNER_TEMP/listing/toolchain.json" \
-            --include-stochastic --cache-only --llm-provider none --json > "$RUNNER_TEMP/out.json" || code=$?
-          [ "$code" -le 1 ]
-          mv "$RUNNER_TEMP/out.json" "$RUNNER_TEMP/lookup.json"
-      - name: Write the Merge gate
-        if: steps.commit.outputs.head != ''
-        env:
-          GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
-          head: ${{ steps.commit.outputs.head }}
-        run: |
-          set -euo pipefail
-          node scripts/ci/version-pr-gate.mjs --base "$GITHUB_SHA" --head "$head" \
-            --release-test "$RELEASE_TEST" --lookup "$RUNNER_TEMP/lookup.json" \
-            --config .github/merge-gate.json > "$RUNNER_TEMP/check-run.json"
+          git fetch -q origin "$HEAD_COMMIT"
+          node scripts/ci/version-pr-gate.mjs --base "$GITHUB_SHA" --head "$HEAD_COMMIT" \
+            > "$RUNNER_TEMP/check-run.json"
           jq -r '.output.summary' "$RUNNER_TEMP/check-run.json"
           gh api --method POST "repos/$REPO/check-runs" --input "$RUNNER_TEMP/check-run.json" \
             --jq '"Merge gate \(.conclusion) on \(.head_sha): \(.html_url)"'

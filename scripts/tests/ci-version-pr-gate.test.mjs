@@ -3,7 +3,6 @@ import { execFileSync, spawnSync } from "node:child_process"
 import {
   mkdirSync,
   mkdtempSync,
-  readFileSync,
   rmSync,
   symlinkSync,
   writeFileSync,
@@ -13,13 +12,8 @@ import { dirname, join } from "node:path"
 import { test } from "node:test"
 import { fileURLToPath } from "node:url"
 
-import { parse } from "yaml"
-
-import { listProjects } from "../checks/projects.mjs"
-
 const root = fileURLToPath(new URL("../../", import.meta.url))
 const script = join(root, "scripts/ci/version-pr-gate.mjs")
-const releaseTest = "build:selfhost-release:packages/aws-cdk/CHANGELOG.md"
 
 const pkg = (name, version, extra = {}) =>
   `${JSON.stringify({ name, version, ...extra }, null, 2)}\n`
@@ -87,31 +81,11 @@ function repository(changes, links = {}, between) {
   return { dir, base, head: git("rev-parse", "HEAD") }
 }
 
-const hit = (source) => ({
-  selected: [{ id: releaseTest }],
-  cache: { hits: [{ id: releaseTest, source }], misses: [] },
-})
-const miss = {
-  selected: [{ id: releaseTest }],
-  cache: { hits: [], misses: [{ id: releaseTest, mode: "static" }] },
-}
-
-// The check run of the script for a repository, a lookup record (undefined:
-// the lookup failed) and the merge gate config.
-function gate(repo, lookup, config = { acceptAgentResults: true }) {
-  const files = mkdtempSync(join(tmpdir(), "ctxpipe-version-pr-gate-"))
-  writeFileSync(join(files, "config.json"), JSON.stringify(config))
-  if (lookup)
-    writeFileSync(join(files, "lookup.json"), `${JSON.stringify(lookup)}\n`)
+// The check run of the script for a repository.
+function gate(repo) {
   const result = spawnSync(
     process.execPath,
-    [
-      script,
-      ...["--base", repo.base, "--head", repo.head],
-      ...["--release-test", releaseTest],
-      ...["--lookup", join(files, "lookup.json")],
-      ...["--config", join(files, "config.json")],
-    ],
+    [script, "--base", repo.base, "--head", repo.head],
     { cwd: repo.dir, encoding: "utf8" },
   )
   assert.equal(result.status, 0, result.stderr)
@@ -124,41 +98,16 @@ function gate(repo, lookup, config = { acceptAgentResults: true }) {
 const line = (run, n) =>
   run.output.summary.split("\n").find((text) => text.startsWith(`${n}. `))
 
-test("a version PR with a stored pass of the release test passes its Merge gate", () => {
-  const repo = repository(versionPr)
-  const run = gate(repo, hit("agent"))
+test("a version PR passes its Merge gate", () => {
+  const run = gate(repository(versionPr))
   assert.equal(run.conclusion, "success")
-  assert.equal(run.output.title, "Version PR: 3 checks passed")
-  for (const n of [1, 2, 3]) assert.match(line(run, n), /: pass\.$/)
-  // A pass of the CI class counts too.
-  assert.equal(gate(repo, hit("ci")).conclusion, "success")
-})
-
-test("the Merge gate of a version PR fails without the pass of the release test, and names that check", () => {
-  const repo = repository(versionPr)
-  const failed = (lookup, config) => {
-    const run = gate(repo, lookup, config)
-    assert.equal(run.conclusion, "failure")
-    assert.equal(run.output.title, "Version PR: 1 of 3 checks failed")
-    assert.match(line(run, 1), /: pass\.$/)
-    return line(run, 3)
-  }
-  assert.match(failed(miss), /\*\*fail\*\*: the result store has no pass/)
-  assert.match(failed(undefined), /the listing or the lookup of the release test failed/)
-  assert.match(
-    failed({ selected: [], cache: { hits: [], misses: [] } }),
-    /did not select the release test/,
-  )
-  // An agent pass counts only when the merge gate accepts agent passes.
-  assert.match(
-    failed(hit("agent"), { acceptAgentResults: false }),
-    /has no pass/,
-  )
+  assert.equal(run.output.title, "Version PR: 2 checks passed")
+  for (const n of [1, 2]) assert.match(line(run, n), /: pass\.$/)
 })
 
 test("the Merge gate of a version PR fails on a diff that does more than release versions", () => {
   const firstCheck = (changes, links, between) => {
-    const run = gate(repository(changes, links, between), hit("agent"))
+    const run = gate(repository(changes, links, between))
     assert.equal(run.conclusion, "failure")
     assert.match(line(run, 2), /not checked/)
     return line(run, 1)
@@ -214,7 +163,7 @@ test("the script stops without each of its options", () => {
 
 test("the Merge gate of a version PR fails when @ctxpipe/aws-cdk has no new section in its release notes", () => {
   const secondCheck = (changes) => {
-    const run = gate(repository(changes), hit("agent"))
+    const run = gate(repository(changes))
     assert.equal(run.conclusion, "failure")
     assert.match(line(run, 1), /: pass\.$/)
     return line(run, 2)
@@ -234,22 +183,4 @@ test("the Merge gate of a version PR fails when @ctxpipe/aws-cdk has no new sect
     }),
     /has no section "## 1\.1\.0"/,
   )
-})
-
-test("deploy.yaml names the release test of projects.mjs, and the gate job only reads the result store", () => {
-  const { env, jobs } = parse(
-    readFileSync(join(root, ".github/workflows/deploy.yaml"), "utf8"),
-  )
-  const { with: role } = jobs.version_pr_gate.steps.find((step) =>
-    step.uses?.startsWith("aws-actions/configure-aws-credentials@"),
-  )
-  const { Statement } = JSON.parse(role["inline-session-policy"])
-  assert.deepEqual(
-    Statement.flatMap((statement) => [statement.Effect, statement.Action]),
-    ["Allow", ["s3:GetObject", "s3:ListBucket"]],
-  )
-  assert.equal(env.RELEASE_TEST, releaseTest)
-  const defined = listProjects().find((check) => check.id === releaseTest)
-  assert.deepEqual(defined?.ownInputs, ["packages/aws-cdk/CHANGELOG.md"])
-  assert.equal(defined?.selectBy, "inputs")
 })

@@ -682,7 +682,7 @@ test("a push to main runs the deploy, also when no image builds", () => {
 test("a push to main checks the version PR only when release opened or updated it (CTX-1736)", () => {
   const run = (options) =>
     jobsThatRun({ event: "push", build: '[{"image":"ui"}]', ...options })
-  const gate = ["version_pr_listing", "version_pr_gate"]
+  const gate = ["version_pr_gate"]
   const has = (jobs) => gate.filter((name) => jobs.includes(name))
   assert.deepEqual(has(run({ versionPr: "432" })), gate)
   // A push that builds no image skips the build jobs before Release.
@@ -690,11 +690,6 @@ test("a push to main checks the version PR only when release opened or updated i
   // A run that published has no version PR.
   assert.deepEqual(has(run({})), [])
   assert.deepEqual(has(run({ versionPr: "432", broken: ["release"] })), [])
-  // Without the listing, the gate writes a failed Merge gate that says so.
-  assert.deepEqual(
-    has(run({ versionPr: "432", broken: ["version_pr_listing"] })),
-    gate,
-  )
   // A dispatch runs no release job.
   assert.deepEqual(
     has(

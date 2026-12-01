@@ -2,24 +2,20 @@
 // the version PR with GITHUB_TOKEN, and GitHub starts no workflow for that
 // push. So the job version_pr_gate of deploy.yaml runs this script on the PR
 // head, and writes its output as the required `Merge gate` check run on that
-// commit. The version PR gets no critics. Its three checks:
+// commit. The version PR gets no critics. Its two checks:
 // 1. The diff only releases versions. The head is one commit on the base,
 //    and it changes only these files: a package.json that changes only its
 //    `version`, a CHANGELOG.md, and a removed changeset.
 // 2. The CHANGELOG.md of @ctxpipe/aws-cdk has a section for its new version.
-// 3. The result store has a pass of the release test (CTX-1746) for the head:
-//    the record of `factory check --cache-only` (`--lookup`). Without that
-//    file, the lookup failed.
-// Any git error stops the script, so the job writes no check run, and the
-// version PR stays blocked.
+// The release test (CTX-1746) is a step of the release, not of this gate
+// (.changeset/README.md). Any git error stops the script, so the job writes
+// no check run, and the version PR stays blocked.
 // Usage: version-pr-gate.mjs --base <commit> --head <commit>
-//   --release-test <check id> --lookup <file> --config <merge-gate.json>
 // It prints the check run as JSON, for `gh api --input`.
 import { execFileSync } from "node:child_process"
-import { existsSync, readFileSync } from "node:fs"
 import { parseArgs } from "node:util"
 
-const required = ["base", "head", "release-test", "lookup", "config"]
+const required = ["base", "head"]
 const { values: options } = parseArgs({
   strict: true,
   options: Object.fromEntries(required.map((name) => [name, { type: "string" }])),
@@ -98,28 +94,6 @@ function changelogSection() {
   return undefined
 }
 
-// Why the result store has no pass of the release test for the head, or
-// undefined. The lookup is the first record of `factory check --cache-only
-// --json`. A pass of the CI class counts, and an agent pass when the merge
-// gate accepts it (`acceptAgentResults`).
-function releaseTestPass() {
-  const id = options["release-test"]
-  if (!existsSync(options.lookup))
-    return "the listing or the lookup of the release test failed: see the log of the job"
-  const lookup = JSON.parse(readFileSync(options.lookup, "utf8").split("\n")[0])
-  if (!lookup.selected?.some((check) => check.id === id))
-    return `the lookup did not select the release test ${id}`
-  const config = JSON.parse(readFileSync(options.config, "utf8"))
-  const sources = ["ci", ...(config.acceptAgentResults ? ["agent"] : [])]
-  if (
-    lookup.cache?.hits?.some(
-      (hit) => hit.id === id && sources.includes(hit.source),
-    )
-  )
-    return undefined
-  return `the result store has no pass of the release test ${id} for this commit. Run it on a host: factory check on the version-PR branch (examples/aws-cdk-self-host/README.md, "Release test")`
-}
-
 const only = versionOnly()
 const failures = [
   only,
@@ -127,12 +101,10 @@ const failures = [
   only
     ? "not checked, because the diff does more than release versions"
     : changelogSection(),
-  releaseTestPass(),
 ]
 const names = [
   "The diff only releases versions",
   "The release notes of @ctxpipe/aws-cdk have the new section",
-  "The result store has a pass of the release test",
 ]
 const lines = names.map(
   (name, i) =>
@@ -147,8 +119,8 @@ process.stdout.write(
     conclusion: failed ? "failure" : "success",
     output: {
       title: failed
-        ? `Version PR: ${failed} of 3 checks failed`
-        : "Version PR: 3 checks passed",
+        ? `Version PR: ${failed} of 2 checks failed`
+        : "Version PR: 2 checks passed",
       summary: `The job version_pr_gate of deploy.yaml checks the version PR (CTX-1736). It gets no critics.\n\n${lines.join("\n")}\n`,
     },
   })}\n`,

@@ -57,7 +57,8 @@ The CTO decided this on 2026-11-29 ([CTX-1746](https://linear.app/ctxpipe/issue/
 
 The CTO decided this on 2026-12-01 ([CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)): "Do not overcomplicate this. This should be simple set of checks". The changesets action pushes the release pull request with `GITHUB_TOKEN`, so GitHub starts no workflow on it, and it got no `Merge gate` check. Thus:
 
-- After Release, the jobs `version_pr_listing` and `version_pr_gate` of `deploy.yaml` write the `Merge gate` check run of the release pull request ([`scripts/ci/version-pr-gate.mjs`](../../../scripts/ci/version-pr-gate.mjs)). They run no check of the product code. They check that the diff only releases versions, that the release notes of `@ctxpipe/aws-cdk` have the new section, and that the result store has a pass of the release test (the revision above).
+- After Release, the job `version_pr_gate` of `deploy.yaml` writes the `Merge gate` check run of the release pull request ([`scripts/ci/version-pr-gate.mjs`](../../../scripts/ci/version-pr-gate.mjs)). It runs no check of the product code. It checks only that the diff only releases versions and that the release notes of `@ctxpipe/aws-cdk` have the new section.
+- The release test (the revision above) is a step of the release, not of this gate: the agent of the release runs it on the release canary before it merges the release pull request.
 - The release pull request gets no critics. Its release notes get their review in the pull request that writes the changeset.
 
 ## Consequences
