@@ -78,14 +78,14 @@ def write(path, value):
 
 
 def pull_jira(raw):
-    """Each FLINK issue, with all fields, comments and the changelog; then the project and the fields."""
+    """Each FLINK issue updated since SINCE, with all fields, comments and the changelog; then the project and the fields."""
     out = raw / "jira"
     write(out / "fields.json", get_json(f"{JIRA}/rest/api/2/field"))
     write(out / "project-FLINK.json", get_json(f"{JIRA}/rest/api/2/project/FLINK"))
-    jql = "project = FLINK ORDER BY key ASC"
+    jql = f'project = FLINK AND updated >= "{SINCE}" ORDER BY key ASC'
     start, total = 0, None
     while total is None or start < total:
-        page_file = out / "pages-all" / f"{start:06d}.json"
+        page_file = out / "pages" / f"{start:06d}.json"
         if page_file.exists():
             page = json.loads(page_file.read_text())
         else:
@@ -97,6 +97,34 @@ def pull_jira(raw):
         total = page["total"]
         start += 100
         print(f"jira {min(start, total)}/{total}", file=sys.stderr)
+
+
+# The fields of the store (flink_freeze.py, JIRA_FIELDS).
+OLD_FIELDS = "summary,description,environment,issuetype,status,resolution,priority,project,components,fixVersions,versions,labels,reporter,assignee,creator,created,updated,resolutiondate,parent,subtasks,issuelinks,comment,attachment,customfield_12311120,customfield_12311121"
+
+
+def pull_jira_old(raw):
+    """Each FLINK issue with no update since SINCE, in pages of 500, with no changelog.
+
+    Such an issue had no change after T, so its fields now are its fields at T,
+    and its changelog has nothing to undo.
+    """
+    out = raw / "jira"
+    jql = f'project = FLINK AND updated < "{SINCE}" ORDER BY key ASC'
+    start, total = 0, None
+    while total is None or start < total:
+        page_file = out / "pages-old" / f"{start:06d}.json"
+        if page_file.exists():
+            page = json.loads(page_file.read_text())
+        else:
+            query = urllib.parse.urlencode({"jql": jql, "startAt": start, "maxResults": 500, "fields": OLD_FIELDS})
+            page = get_json(f"{JIRA}/rest/api/2/search?{query}")
+            for issue in page["issues"]:
+                write(out / "issues" / f"{issue['key']}.json", issue)
+            write(page_file, {"startAt": page["startAt"], "total": page["total"], "keys": [i["key"] for i in page["issues"]]})
+        total = page["total"]
+        start += len(page["keys"]) if "keys" in page else len(page["issues"])
+        print(f"jira old {min(start, total)}/{total}", file=sys.stderr)
 
 
 def pull_jira_remote_links(raw, created_since):
@@ -408,11 +436,13 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--root", type=Path, default=Path.home() / ".cache/ctxpipe-bench/flink")
     parser.add_argument("--snapshot-t", default="2026-09-15T00:00:00Z")
-    parser.add_argument("step", choices=["jira", "jira-remotelinks", "confluence", "confluence-versions", "mail", "github", "github-extra", "repos"])
+    parser.add_argument("step", choices=["jira", "jira-old", "jira-remotelinks", "confluence", "confluence-versions", "mail", "github", "github-extra", "repos"])
     args = parser.parse_args()
     raw = args.root / "raw"
     if args.step == "jira":
         pull_jira(raw)
+    elif args.step == "jira-old":
+        pull_jira_old(raw)
     elif args.step == "jira-remotelinks":
         pull_jira_remote_links(raw, "2026-03-15")
     elif args.step == "confluence":
