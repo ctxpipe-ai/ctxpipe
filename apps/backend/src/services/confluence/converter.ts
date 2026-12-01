@@ -322,6 +322,15 @@ function collectStorageMedia(bodyStorage: string): StorageMediaMatch[] {
   return deduped
 }
 
+/** The text of an HTML fragment on one line: a break or a block end is a space. */
+function inlineText(html: string): string {
+  return html
+    .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, " ")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\s+/g, " ")
+    .trim()
+}
+
 function htmlToMarkdown(
   input: string,
   resolveMedia?: (media: ConfluenceStorageMedia) => ConfluenceMediaResolution,
@@ -424,13 +433,7 @@ function htmlToMarkdown(
       const rows = [...inner.matchAll(/<tr\b[^>]*>([\s\S]*?)<\/tr>/gi)]
         .map(([, row = ""]) =>
           [...row.matchAll(/<t[hd]\b[^>]*>([\s\S]*?)<\/t[hd]>/gi)].map(
-            ([, cell = ""]) =>
-              cell
-                .replace(/<br\s*\/?>|<\/(p|div|li)>/gi, " ")
-                .replace(/<[^>]+>/g, "")
-                .replace(/\s+/g, " ")
-                .trim()
-                .replaceAll("|", "\\|"),
+            ([, cell = ""]) => inlineText(cell).replaceAll("|", "\\|"),
           ),
         )
         .filter((cells) => cells.length)
@@ -448,15 +451,12 @@ function htmlToMarkdown(
   const withHeadings = withTables.replace(
     /<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi,
     (_full, level: string, inner: string) => {
-      const text = inner
-        .replace(
+      const text = inlineText(
+        inner.replace(
           /<ac:structured-macro\b[^>]*ac:name\s*=\s*["']anchor["'][^>]*>[\s\S]*?<\/ac:structured-macro>/gi,
           "",
-        )
-        .replace(/<br\s*\/?>/gi, " ")
-        .replace(/<[^>]+>/g, " ")
-        .replace(/\s+/g, " ")
-        .trim()
+        ),
+      )
       return text ? `\n\n${"#".repeat(Number(level))} ${text}\n\n` : "\n"
     },
   )
