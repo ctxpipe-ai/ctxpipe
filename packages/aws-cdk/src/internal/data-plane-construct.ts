@@ -81,10 +81,9 @@ export class DataPlaneConstruct extends Construct {
           ownerGid: "1000",
           permissions: "755",
         },
-        posixUser: {
-          uid: "1000",
-          gid: "1000",
-        },
+        // No fixed POSIX user: the access point keeps the uids of the
+        // client, so that the file owners of the checkout sandbox stay
+        // distinct on EFS (ADR-079, decision 2).
       },
     )
 
