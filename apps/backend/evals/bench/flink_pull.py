@@ -361,12 +361,19 @@ def pull_github_extra(raw, snapshot_t):
             changed.append((repo, kind, node))
     for start in range(0, len(changed), 25):
         batch = changed[start : start + 25]
-        query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, EVENT_FIELDS)
+        query = "query($ids: [ID!]!) { rateLimit { cost remaining } nodes(ids: $ids) { ... on PullRequest { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt } } } } ... on Issue { number after: timelineItems(since: \"%s\", first: 100, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } closes: timelineItems(last: 10, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { createdAt stateReason } } } } } }" % (snapshot_t, PULL_EVENTS, EVENT_FIELDS, snapshot_t, ISSUE_EVENTS, EVENT_FIELDS)
         body = json.dumps({"query": query, "variables": {"ids": [node["id"] for _, _, node in batch]}}).encode()
         result = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=body, pace=0.3)
         if result.get("errors"):
             raise RuntimeError(json.dumps(result["errors"])[:500])
-        for (repo, _, node), timeline in zip(batch, result["data"]["nodes"]):
+        for (repo, kind, node), timeline in zip(batch, result["data"]["nodes"]):
+            # More than 100 events after T: the next pages of the same list.
+            while timeline["after"]["pageInfo"]["hasNextPage"]:
+                more = "query($id: ID!, $after: String) { node(id: $id) { ... on %s { after: timelineItems(since: \"%s\", first: 100, after: $after, itemTypes: [%s]) { pageInfo { hasNextPage endCursor } nodes { %s } } } } }" % ("PullRequest" if kind == "pulls" else "Issue", snapshot_t, PULL_EVENTS if kind == "pulls" else ISSUE_EVENTS, EVENT_FIELDS)
+                page = get_json("https://api.github.com/graphql", headers={"Authorization": f"bearer {token}", "Content-Type": "application/json"}, data=json.dumps({"query": more, "variables": {"id": node["id"], "after": timeline["after"]["pageInfo"]["endCursor"]}}).encode(), pace=0.3)
+                after = page["data"]["node"]["after"]
+                timeline["after"]["nodes"].extend(after["nodes"])
+                timeline["after"]["pageInfo"] = after["pageInfo"]
             write(raw / "github" / "apache" / repo / "timeline" / f"{node['number']}.json", timeline)
         print(f"github timeline {start + len(batch)}/{len(changed)}", file=sys.stderr)
 

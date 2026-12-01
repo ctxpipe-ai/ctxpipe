@@ -89,6 +89,7 @@ class Check:
             for review in record.get("reviews", []):
                 self.need(rel, review, ("id", "user", "state", "body", "submitted_at"), "a review")
                 self.after_t(rel, "a review", review.get("submitted_at"))
+                self.after_t(rel, "an edit of a review", review.get("updated_at"))
             for comment in record.get("review_comments", []):
                 self.need(rel, comment, ("id", "user", "body", "path", "created_at"), "a review comment")
                 self.after_t(rel, "a review comment", comment.get("created_at"))
