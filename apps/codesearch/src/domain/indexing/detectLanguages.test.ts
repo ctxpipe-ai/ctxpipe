@@ -46,39 +46,39 @@ describe("detectLanguages", () => {
     ["ruby", "Gemfile"],
     ["dart", "pubspec.yaml"],
     ["php", "composer.json"],
-  ])("detects %s from %s", (indexer, marker) => {
+  ])("detects %s from %s", async (indexer, marker) => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, marker)
 
-    expect(detectLanguages(checkoutPath)).toEqual([indexer])
+    expect(await detectLanguages(checkoutPath)).toEqual([indexer])
   })
 
-  it("does not select typescript from bare package.json without tsconfig/jsconfig", () => {
+  it("does not select typescript from bare package.json without tsconfig/jsconfig", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, "package.json")
     touch(checkoutPath, join("src", "index.js"))
 
-    expect(detectLanguages(checkoutPath)).toEqual([])
+    expect(await detectLanguages(checkoutPath)).toEqual([])
   })
 
   it.each(["tsconfig.json", "jsconfig.json"] as const)(
     "selects typescript from nested-only %s",
-    (marker) => {
+    async (marker) => {
       const checkoutPath = createCheckout()
       touch(checkoutPath, join("packages", "x", marker))
       touch(checkoutPath, join("apps", "foo", "package.json"))
 
-      expect(detectLanguages(checkoutPath)).toEqual(["typescript"])
+      expect(await detectLanguages(checkoutPath)).toEqual(["typescript"])
     },
   )
 
-  it("still selects typescript when root tsconfig.json exists alongside nested configs", () => {
+  it("still selects typescript when root tsconfig.json exists alongside nested configs", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, "tsconfig.json")
     touch(checkoutPath, join("packages", "x", "tsconfig.json"))
     touch(checkoutPath, join("apps", "foo", "jsconfig.json"))
 
-    expect(detectLanguages(checkoutPath)).toEqual(["typescript"])
+    expect(await detectLanguages(checkoutPath)).toEqual(["typescript"])
   })
 
   it.each<[ScipIndexerId, string]>([
@@ -90,46 +90,46 @@ describe("detectLanguages", () => {
     ["php", "source.php"],
     ["java", "App.scala"],
     ["java", "Main.kt"],
-  ])("detects %s from %s files", (indexer, marker) => {
+  ])("detects %s from %s files", async (indexer, marker) => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, join("src", marker))
 
-    expect(detectLanguages(checkoutPath)).toEqual([indexer])
+    expect(await detectLanguages(checkoutPath)).toEqual([indexer])
   })
 
-  it("does not select clang from bare C/C++ sources without a compilation database", () => {
+  it("does not select clang from bare C/C++ sources without a compilation database", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, join("pkg", "cni", "source.c"))
     touch(checkoutPath, join("pkg", "cni", "source.h"))
 
-    expect(detectLanguages(checkoutPath)).toEqual([])
+    expect(await detectLanguages(checkoutPath)).toEqual([])
   })
 
-  it("detects nested Go modules and JVM markers beyond one directory level", () => {
+  it("detects nested Go modules and JVM markers beyond one directory level", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, join("staging", "src", "k8s.io", "api", "go.mod"))
     touch(checkoutPath, join("hack", "tools", "build.gradle.kts"))
     touch(checkoutPath, join("third_party", "lib", "Foo.scala"))
 
-    expect(detectLanguages(checkoutPath)).toEqual(["go", "java"])
+    expect(await detectLanguages(checkoutPath)).toEqual(["go", "java"])
   })
 
-  it("detects Debian packaging from the debian directory", () => {
+  it("detects Debian packaging from the debian directory", async () => {
     const checkoutPath = createCheckout()
     mkdirSync(join(checkoutPath, "debian"))
 
-    expect(detectLanguages(checkoutPath)).toEqual(["debian"])
+    expect(await detectLanguages(checkoutPath)).toEqual(["debian"])
   })
 
-  it("skips node_modules and .git when scanning", () => {
+  it("skips node_modules and .git when scanning", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, join("node_modules", "pkg", "go.mod"))
     touch(checkoutPath, join(".git", "go.mod"))
 
-    expect(detectLanguages(checkoutPath)).toEqual([])
+    expect(await detectLanguages(checkoutPath)).toEqual([])
   })
 
-  it("returns indexers in stable family order without duplicates", () => {
+  it("returns indexers in stable family order without duplicates", async () => {
     const checkoutPath = createCheckout()
     for (const marker of [
       "composer.json",
@@ -147,7 +147,7 @@ describe("detectLanguages", () => {
     }
     mkdirSync(join(checkoutPath, "debian"))
 
-    expect(detectLanguages(checkoutPath)).toEqual([
+    expect(await detectLanguages(checkoutPath)).toEqual([
       "go",
       "typescript",
       "python",
@@ -162,7 +162,7 @@ describe("detectLanguages", () => {
     ])
   })
 
-  it("still finds root go.mod when an early large subtree exists", () => {
+  it("still finds root go.mod when an early large subtree exists", async () => {
     const checkoutPath = createCheckout()
     touch(checkoutPath, "go.mod")
     for (let i = 0; i < 50; i += 1) {
@@ -170,10 +170,12 @@ describe("detectLanguages", () => {
     }
     touch(checkoutPath, join("staging", "src", "k8s.io", "api", "go.mod"))
 
-    expect(detectLanguages(checkoutPath)).toEqual(["go"])
+    expect(await detectLanguages(checkoutPath)).toEqual(["go"])
   })
 
-  it("returns no indexers for a missing checkout", () => {
-    expect(detectLanguages(join(tmpdir(), "missing-checkout"))).toEqual([])
+  it("returns no indexers for a missing checkout", async () => {
+    expect(await detectLanguages(join(tmpdir(), "missing-checkout"))).toEqual(
+      [],
+    )
   })
 })

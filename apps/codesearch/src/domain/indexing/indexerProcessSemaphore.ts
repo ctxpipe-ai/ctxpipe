@@ -93,13 +93,14 @@ function createKindLock<Kind extends string>() {
 const networkOrScip = createKindLock<"network" | "scip">()
 
 /**
- * One SCIP indexer process at a time, inside a process slot. A waiting SCIP
- * indexer holds no process slot, so `zoekt-index` does not wait behind it.
- * It runs when no git network command runs ({@link withGitNetworkCommand}).
+ * One SCIP indexer process at a time, inside a process slot. It waits until
+ * no git network command runs ({@link withGitNetworkCommand}) before it takes
+ * a process slot, so a waiting SCIP indexer holds no process slot and
+ * `zoekt-index` does not wait behind it.
  */
 export function withScipIndexerSlot<T>(fn: () => Promise<T>): Promise<T> {
   return scipIndexerSlots.run(() =>
-    processSlots.run(() => networkOrScip.run("scip", fn)),
+    networkOrScip.run("scip", () => processSlots.run(fn)),
   )
 }
 

@@ -1,5 +1,8 @@
-import { type Dirent, lstatSync, readdirSync } from "node:fs"
+import type { Dirent } from "node:fs"
+import { lstat, realpath } from "node:fs/promises"
 import { join } from "node:path"
+
+import { readContainedDirectory } from "../repositories/paths.js"
 
 export type ScipIndexerId =
   | "go"
@@ -110,23 +113,26 @@ function noteFile(found: Set<ScipIndexerId>, name: string): void {
  * indexer picks the projects (see `typeScriptProjects.ts`).
  * Unexpected I/O errors propagate; missing checkout returns [].
  */
-export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
-  // lstat, and the entry types of readdir: the scan never follows a symlink
-  // that a job wrote (ADR-079, decision 4), and it reads no file content.
-  let rootStat: ReturnType<typeof lstatSync>
+export async function detectLanguages(
+  checkoutPath: string,
+): Promise<ScipIndexerId[]> {
+  // lstat, and contained folder lists: the scan never follows a symlink that
+  // a job wrote (ADR-079, decision 4), and it reads no file content.
+  let rootStat: Awaited<ReturnType<typeof lstat>>
   try {
-    rootStat = lstatSync(checkoutPath)
+    rootStat = await lstat(checkoutPath)
   } catch (error) {
     if (isEnoent(error)) return []
     throw error
   }
   if (!rootStat.isDirectory()) return []
+  const realCheckout = await realpath(checkoutPath)
 
   const found = new Set<ScipIndexerId>()
 
   let entriesScanned = 0
   const queue: Array<{ dir: string; depth: number }> = [
-    { dir: checkoutPath, depth: 0 },
+    { dir: realCheckout, depth: 0 },
   ]
 
   while (queue.length > 0 && entriesScanned < MAX_ENTRIES) {
@@ -135,7 +141,7 @@ export function detectLanguages(checkoutPath: string): ScipIndexerId[] {
 
     let entries: Dirent[]
     try {
-      entries = readdirSync(current.dir, { withFileTypes: true })
+      entries = await readContainedDirectory(realCheckout, current.dir)
     } catch (error) {
       if (isEnoent(error)) continue
       throw error

@@ -199,6 +199,27 @@ describe("the broker runs git on explicit repositories only", () => {
     await expect(readFile(marker)).rejects.toThrow()
   })
 
+  it("runs no transport command that the config of a shared clone names", async () => {
+    const ctx = context("repo_transport")
+    await phaseCloneCheckout(ctx, { targetHash: shas[1] })
+    // A shared clone from before the sandbox can hold config that a job
+    // wrote: it sends the remote URL to an `ext::` command.
+    const marker = join(root, "transport-ran")
+    const shared = ctx.sharedClonePath
+    await git(["config", "protocol.ext.allow", "always"], shared)
+    await git(
+      ["config", `url.ext::sh -c touch% '${marker}'.insteadOf`, ctx.repoGitUrl],
+      shared,
+    )
+
+    await phaseCloneCheckout(ctx, {
+      targetHash: shas[2],
+      fromHash: shas[1],
+    }).catch(() => undefined)
+
+    await expect(readFile(marker)).rejects.toThrow()
+  })
+
   it("gives git an explicit repository, no service secret, and no tenant id in a local command", async () => {
     const ctx = context("repo_argv")
     const calls = await gitCalls(async () => {

@@ -101,4 +101,65 @@ describe("checkStagedShards", () => {
       await expect(checkStagedShards(staging, own), name).rejects.toThrow()
     }
   })
+
+  it("refuses a key that Zoekt reads as the id, the name or the format version, in another letter case", async () => {
+    const shard = `${zoektShardFilePrefix(own.zoektName)}v17.00000.zoekt`
+    const ownRepo = `"ID":${own.zoektRepoId},"Name":"${own.zoektName}"`
+    const cases = [
+      ["canonical", `{"IndexFormatVersion":17}`, `[{${ownRepo}}]`],
+      [
+        "id",
+        `{"IndexFormatVersion":17}`,
+        `[{${ownRepo},"id":${victim.zoektRepoId}}]`,
+      ],
+      [
+        "name",
+        `{"IndexFormatVersion":17}`,
+        `[{${ownRepo},"nAME":"${victim.zoektName}"}]`,
+      ],
+      [
+        "long s",
+        `{"IndexFormatVersion":17,"IndexFormatVer\u017fion":16}`,
+        `[{${ownRepo}}]`,
+      ],
+    ] as const
+    for (const [name, metadata, repos] of cases) {
+      const staging = join(root, `synthetic-${name.replace(" ", "-")}`)
+      await mkdir(staging)
+      await writeFile(join(staging, shard), syntheticShard(metadata, repos))
+      const check = checkStagedShards(staging, own)
+      if (name === "canonical")
+        await expect(check, name).resolves.toBeUndefined()
+      else await expect(check, name).rejects.toThrow(/broken Zoekt shard/)
+    }
+  })
 })
+
+/**
+ * A shard with only the two metadata sections and a tagged table of contents
+ * (zoekt `index/write.go`): the bytes of each section, the table, and the
+ * offset and size of the table as the last 8 bytes.
+ */
+function syntheticShard(metadata: string, repos: string): Buffer {
+  const u32 = (value: number) => {
+    const bytes = Buffer.alloc(4)
+    bytes.writeUInt32BE(value)
+    return bytes
+  }
+  const sections = [
+    ["metaData", Buffer.from(metadata)],
+    ["repoMetaData", Buffer.from(repos)],
+  ] as const
+  const body: Buffer[] = []
+  const toc: Buffer[] = [u32(0)]
+  let offset = 0
+  for (const [tag, bytes] of sections) {
+    body.push(bytes)
+    // The tag (uvarint length and bytes), the kind 0 (simple), the range.
+    toc.push(Buffer.from([tag.length]), Buffer.from(tag), Buffer.from([0]))
+    toc.push(u32(offset), u32(bytes.length))
+    offset += bytes.length
+  }
+  const table = Buffer.concat(toc)
+  return Buffer.concat([...body, table, u32(offset), u32(table.length)])
+}

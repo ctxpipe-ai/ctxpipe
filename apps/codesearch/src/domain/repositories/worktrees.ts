@@ -1,8 +1,8 @@
-import { constants } from "node:fs"
-import { open, readdir, realpath, rm, stat } from "node:fs/promises"
+import { readdir, realpath, rm, stat } from "node:fs/promises"
 import { join, relative, resolve } from "node:path"
 
 import { brokerGitEnv } from "../../utils/git.js"
+import { readJobOutputFile } from "./paths.js"
 
 const queues = new Map<string, Promise<unknown>>()
 
@@ -75,27 +75,14 @@ export async function worktreeGitDir(
     join(await realpathOrSelf(checkoutPath), ".git"),
   ])
   for (const name of names) {
-    const gitdir = await readSmallFile(join(worktrees, name, "gitdir"))
-    if (gitdir !== null && wanted.has(gitdir.trim()))
+    const gitdir = await readJobOutputFile(
+      join(worktrees, name, "gitdir"),
+      4096,
+    ).catch(() => null)
+    if (gitdir !== null && wanted.has(gitdir.toString("utf8").trim()))
       return join(worktrees, name)
   }
   return null
-}
-
-/** A small regular file, read without following a symlink; null when absent. */
-async function readSmallFile(path: string): Promise<string | null> {
-  const handle = await open(
-    path,
-    constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
-  ).catch(() => null)
-  if (!handle) return null
-  try {
-    const stats = await handle.stat()
-    if (!stats.isFile() || stats.size > 4096) return null
-    return await handle.readFile("utf8")
-  } finally {
-    await handle.close()
-  }
 }
 
 /**

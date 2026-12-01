@@ -1,8 +1,19 @@
 import { existsSync } from "node:fs"
-import { lstat, mkdir, readdir, rm, symlink, writeFile } from "node:fs/promises"
+import {
+  lstat,
+  mkdir,
+  realpath,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises"
 import { dirname, join, posix, relative, resolve, sep } from "node:path"
 
-import { readCheckoutText, replaceCheckoutFile } from "../repositories/paths.js"
+import {
+  readCheckoutText,
+  readContainedDirectory,
+  replaceCheckoutFile,
+} from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
 type TypeScriptProject = {
@@ -84,7 +95,9 @@ export function stripJsonComments(text: string): string {
  * `tsconfig.json` (or only a `jsconfig.json`), including the root. Projects
  * run deepest first and a parent excludes its nested projects' directories,
  * so each file is indexed once by its innermost project and a catch-all root
- * config only covers root-level files.
+ * config only covers root-level files. Each folder is listed as hostile
+ * data (ADR-079, decision 4): a folder that a job replaced with a symlink is
+ * not followed.
  */
 export async function scanTypeScriptWorkspace(
   checkoutPath: string,
@@ -92,12 +105,14 @@ export async function scanTypeScriptWorkspace(
   const configs = new Map<string, TypeScriptProject["config"]>()
   const packages: TypeScriptWorkspace["packages"] = []
   const svelteDirs = new Set<string>()
+  const realCheckout = await realpath(checkoutPath)
   const queue = [""]
   while (queue.length > 0) {
     const dir = queue.shift() as string
-    const entries = await readdir(join(checkoutPath, dir), {
-      withFileTypes: true,
-    })
+    const entries = await readContainedDirectory(
+      realCheckout,
+      join(realCheckout, dir),
+    )
     entries.sort((a, b) => a.name.localeCompare(b.name))
     for (const entry of entries) {
       const path = dir === "" ? entry.name : `${dir}/${entry.name}`

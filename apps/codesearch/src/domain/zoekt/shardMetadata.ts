@@ -2,6 +2,8 @@ import { constants } from "node:fs"
 import { type FileHandle, lstat, open, readdir } from "node:fs/promises"
 import { join } from "node:path"
 
+import { z } from "zod"
+
 import { isZoektShardBasenameForName } from "./shardPrefix.js"
 
 /**
@@ -30,8 +32,8 @@ export async function checkStagedShards(
       )
     for (const shardRepo of await readShardRepositories(path))
       if (
-        shardRepo.ID !== repo.zoektRepoId ||
-        shardRepo.Name !== repo.zoektName
+        goField(shardRepo, "ID") !== repo.zoektRepoId ||
+        goField(shardRepo, "Name") !== repo.zoektName
       )
         throw new Error(
           `The shard ${name} names another repository in its metadata`,
@@ -47,7 +49,7 @@ export async function checkStagedShards(
  */
 async function readShardRepositories(
   path: string,
-): Promise<Array<{ ID?: unknown; Name?: unknown }>> {
+): Promise<Array<Record<string, unknown>>> {
   const handle = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
@@ -75,18 +77,40 @@ async function readShardRepositories(
       const bytes = await readAt(handle, section.off, section.sz)
       return JSON.parse(bytes.toString("utf8")) as unknown
     }
-    const metadata = (await json("metaData")) as {
-      IndexFormatVersion?: number
-    }
+    const version = z
+      .number()
+      .optional()
+      .parse(
+        goField(jsonObject.parse(await json("metaData")), "IndexFormatVersion"),
+      )
     const repos = await json("repoMetaData")
     // Format 17 and later hold a list; format 16 holds one repository.
-    const list = (metadata.IndexFormatVersion ?? 0) >= 17 ? repos : [repos]
-    if (!Array.isArray(list) || list.length === 0)
-      throw new Error(`${path} names no repository`)
-    return list as Array<{ ID?: unknown; Name?: unknown }>
+    const list = z
+      .array(jsonObject)
+      .min(1)
+      .parse((version ?? 0) >= 17 ? repos : [repos])
+    return list
   } finally {
     await handle.close()
   }
+}
+
+const jsonObject = z.record(z.string(), z.unknown())
+
+/**
+ * The value of `field` in a JSON object, as Zoekt (Go `encoding/json`) reads
+ * it. Go matches a key to a field without regard to letter case, and the
+ * last match wins, so `{"ID": 1, "id": 2}` gives 2 in Go. A key that only
+ * differs in letter case from `field` is refused: the broker and Zoekt must
+ * read the same value.
+ */
+function goField(object: Record<string, unknown>, field: string): unknown {
+  // Go folds the Kelvin sign to k and the long s to s.
+  const fold = (key: string) => key.toLowerCase().replaceAll("\u017f", "s")
+  for (const key of Object.keys(object))
+    if (key !== field && fold(key) === fold(field))
+      throw new Error(`broken Zoekt shard: the key ${key} beside ${field}`)
+  return object[field]
 }
 
 /** A (offset, size) pair of big-endian u32 values at `at`, inside the file. */

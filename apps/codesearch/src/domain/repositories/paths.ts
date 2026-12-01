@@ -288,10 +288,7 @@ export async function readContainedDirectory(
 ): Promise<Dirent<string>[]> {
   const handle = await open(
     dirPath,
-    constants.O_RDONLY |
-      constants.O_DIRECTORY |
-      constants.O_NOFOLLOW |
-      constants.O_NONBLOCK,
+    constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW,
   )
   try {
     let listPath = dirPath
@@ -342,17 +339,26 @@ export async function readCheckoutText(
  * Reads a file that a job wrote, such as an output shard. A job can put a
  * symlink or a FIFO at that path, so the open never follows a symlink and
  * never blocks, and only a regular file is read (ADR-079, decision 4). A
- * symlink fails with ELOOP, and each other kind of file with ENOTREG.
+ * symlink fails with ELOOP, and each other kind of file with ENOTREG. With
+ * `maxBytes`, a larger file fails with EFBIG.
  */
-export async function readJobOutputFile(path: string): Promise<Buffer> {
+export async function readJobOutputFile(
+  path: string,
+  maxBytes?: number,
+): Promise<Buffer> {
   const handle = await open(
     path,
     constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK,
   )
   try {
-    if (!(await handle.stat()).isFile())
+    const stats = await handle.stat()
+    if (!stats.isFile())
       throw Object.assign(new Error(`${path} is not a regular file`), {
         code: "ENOTREG",
+      })
+    if (maxBytes !== undefined && stats.size > maxBytes)
+      throw Object.assign(new Error(`${path} is larger than ${maxBytes}`), {
+        code: "EFBIG",
       })
     return await handle.readFile()
   } finally {

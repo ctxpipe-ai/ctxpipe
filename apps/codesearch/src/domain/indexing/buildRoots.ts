@@ -1,16 +1,21 @@
-import { lstat, mkdir, readdir, rm, rmdir, writeFile } from "node:fs/promises"
+import { lstat, mkdir, realpath, rm, rmdir, writeFile } from "node:fs/promises"
 import { join, posix, relative } from "node:path"
 
 import { parse } from "yaml"
 import { z } from "zod"
 
-import { readCheckoutText } from "../repositories/paths.js"
+import {
+  readCheckoutText,
+  readContainedDirectory,
+} from "../repositories/paths.js"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
 /**
  * The checkout-relative paths of the files with one of these names (or a
  * name that the function accepts). Build output, vendored folders, hidden
- * folders and the folders that `skipDir` names are skipped.
+ * folders and the folders that `skipDir` names are skipped. Each folder is
+ * listed as hostile data (ADR-079, decision 4): a folder that a job replaced
+ * with a symlink is not followed.
  */
 export async function findBuildFiles(
   checkoutPath: string,
@@ -20,12 +25,14 @@ export async function findBuildFiles(
   const matches =
     typeof names === "function" ? names : (name: string) => names.has(name)
   const found: Array<{ dir: string; name: string }> = []
+  const realCheckout = await realpath(checkoutPath)
   const queue = [""]
   while (queue.length > 0) {
     const dir = queue.shift() as string
-    const entries = await readdir(join(checkoutPath, dir), {
-      withFileTypes: true,
-    })
+    const entries = await readContainedDirectory(
+      realCheckout,
+      join(realCheckout, dir),
+    )
     for (const entry of entries) {
       if (entry.isDirectory()) {
         if (

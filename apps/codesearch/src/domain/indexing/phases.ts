@@ -844,7 +844,7 @@ export async function phaseDetectLanguages(
   await writeStep("detecting_languages")
 
   return withPhase("detect_languages", async () => {
-    const detected = detectLanguages(ctx.clonePath) as string[]
+    const detected = (await detectLanguages(ctx.clonePath)) as string[]
     let languagesToIndex: string[] =
       params.ingestMode === "full"
         ? detected
