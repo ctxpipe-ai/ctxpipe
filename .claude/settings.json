@@ -20,16 +20,6 @@
           }
         ]
       }
-    ],
-    "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "bash .agents/hooks/memory-capture.sh memory capture finalize --host claude --event Stop"
-          }
-        ]
-      }
     ]
   }
 }

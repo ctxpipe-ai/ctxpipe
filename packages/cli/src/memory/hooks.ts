@@ -23,22 +23,16 @@ import {
   MEMORY_RULE_POINTER_TEXT,
 } from "./seed.js"
 
-const capture = (
-  script: string | null,
-  host: Client,
-  verb: "observe" | "finalize",
-  event: string,
-) =>
-  `${captureRunner(script, host)} memory capture ${verb} --host ${host} --event ${event}`
+// Capture observes only the prompts of a person (ADR-024). Init strips our
+// hooks of other events, which older versions installed.
+const observe = (script: string | null, host: Client, event: string) =>
+  `${captureRunner(script, host)} memory capture observe --host ${host} --event ${event}`
 
 function cursorHooks(script: string | null) {
   return {
     beforeSubmitPrompt: [
-      { command: capture(script, "cursor", "observe", "beforeSubmitPrompt") },
+      { command: observe(script, "cursor", "beforeSubmitPrompt") },
     ],
-    // afterFileEdit / postToolUse mint tool dumps (MCP schemas, grep, test edits).
-    // Cursor capture is prompt + Stop only; those events are stripped on merge.
-    stop: [{ command: capture(script, "cursor", "finalize", "stop") }],
   }
 }
 
@@ -49,19 +43,7 @@ function claudeHookBlock(script: string | null) {
         hooks: [
           {
             type: "command",
-            command: capture(script, "claude", "observe", "UserPromptSubmit"),
-          },
-        ],
-      },
-    ],
-    // Stop carries last_assistant_message; finalize observes it and ends the turn.
-    // PostToolUse classified tool dumps as lessons — same Cursor hole. Prompt + Stop only.
-    Stop: [
-      {
-        hooks: [
-          {
-            type: "command",
-            command: capture(script, "claude", "finalize", "Stop"),
+            command: observe(script, "claude", "UserPromptSubmit"),
           },
         ],
       },
@@ -76,13 +58,7 @@ function vscodeHooks(script: string | null) {
       UserPromptSubmit: [
         {
           type: "command",
-          command: capture(script, "vscode", "observe", "UserPromptSubmit"),
-        },
-      ],
-      Stop: [
-        {
-          type: "command",
-          command: capture(script, "vscode", "finalize", "Stop"),
+          command: observe(script, "vscode", "UserPromptSubmit"),
         },
       ],
     },
@@ -137,20 +113,13 @@ function memoryInstructionBody(scope: "repo" | "user"): string {
 export const CODEX_HOOKS_MARKER_START = "# BEGIN ctxpipe-memory-capture"
 const CODEX_HOOKS_MARKER_END = "# END ctxpipe-memory-capture"
 
-// No PostToolUse: it captured tool output (tool dumps, and log lines or records
-// that a session read), the same hole as Claude and Cursor. Prompt + Stop only.
 function codexHooksToml(script: string | null): string {
   const toml = (command: string) => JSON.stringify(command)
   return `${CODEX_HOOKS_MARKER_START}
 [[hooks.UserPromptSubmit]]
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
-command = ${toml(capture(script, "codex", "observe", "UserPromptSubmit"))}
-
-[[hooks.Stop]]
-[[hooks.Stop.hooks]]
-type = "command"
-command = ${toml(capture(script, "codex", "finalize", "Stop"))}
+command = ${toml(observe(script, "codex", "UserPromptSubmit"))}
 ${CODEX_HOOKS_MARKER_END}
 `
 }
@@ -217,25 +186,38 @@ function dedupeHookEntries(
   return [...filtered, ...ours]
 }
 
-function mergeCursorHooks(
-  existing: Record<string, unknown>,
+/**
+ * Remove our hooks of the events that older versions hooked (tool dumps,
+ * edits, and the Stop hook). Init does this also when another capture hook
+ * stays, and it keeps the handlers of other tools.
+ */
+function stripRetiredHooks(
+  hooks: Record<string, unknown>,
+  events: string[],
   script: string | null,
-): Record<string, unknown> {
-  if (hasForeignCaptureHook(existing.hooks, script)) return existing
-  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
-  for (const [key, ours] of Object.entries(cursorHooks(script))) {
-    const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-    hooks[key] = dedupeHookEntries(prev, ours, script)
-  }
-  // Drop legacy Cursor observe hooks that classified MCP/grep/test dumps as lessons.
-  for (const key of ["afterFileEdit", "postToolUse"]) {
-    const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
-    const kept = prev
+): void {
+  for (const key of events) {
+    if (!Array.isArray(hooks[key])) continue
+    const kept = (hooks[key] as unknown[])
       .map((entry) => stripCtxpipeFromHookEntry(entry, script))
       .filter((entry): entry is NonNullable<typeof entry> => entry != null)
     if (kept.length === 0) delete hooks[key]
     else hooks[key] = kept
   }
+}
+
+function mergeCursorHooks(
+  existing: Record<string, unknown>,
+  script: string | null,
+): Record<string, unknown> {
+  const hooks = isObject(existing.hooks) ? { ...existing.hooks } : {}
+  if (!hasForeignCaptureHook(existing.hooks, script)) {
+    for (const [key, ours] of Object.entries(cursorHooks(script))) {
+      const prev = Array.isArray(hooks[key]) ? (hooks[key] as unknown[]) : []
+      hooks[key] = dedupeHookEntries(prev, ours, script)
+    }
+  }
+  stripRetiredHooks(hooks, ["afterFileEdit", "postToolUse", "stop"], script)
   return {
     ...existing,
     version: typeof existing.version === "number" ? existing.version : 1,
@@ -247,24 +229,16 @@ function mergeClaudeHooks(
   existing: Record<string, unknown>,
   script: string | null,
 ): Record<string, unknown> {
-  if (hasForeignCaptureHook(existing.hooks, script)) return existing
-  const existingHooks = isObject(existing.hooks) ? existing.hooks : {}
-  const next: Record<string, unknown> = { ...existingHooks }
-  for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
-    const prev = Array.isArray((existingHooks as Record<string, unknown>)[key])
-      ? ((existingHooks as Record<string, unknown[]>)[key] as unknown[])
-      : []
-    next[key] = dedupeHookEntries(prev, ours, script)
+  const next: Record<string, unknown> = isObject(existing.hooks)
+    ? { ...existing.hooks }
+    : {}
+  if (!hasForeignCaptureHook(existing.hooks, script)) {
+    for (const [key, ours] of Object.entries(claudeHookBlock(script))) {
+      const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
+      next[key] = dedupeHookEntries(prev, ours, script)
+    }
   }
-  // Drop leftover Claude observe hooks that classified tool dumps as lessons.
-  for (const key of ["PostToolUse"]) {
-    const prev = Array.isArray(next[key]) ? (next[key] as unknown[]) : []
-    const kept = prev
-      .map((entry) => stripCtxpipeFromHookEntry(entry, script))
-      .filter((entry): entry is NonNullable<typeof entry> => entry != null)
-    if (kept.length === 0) delete next[key]
-    else next[key] = kept
-  }
+  stripRetiredHooks(next, ["PostToolUse", "Stop"], script)
   return {
     ...existing,
     hooks: next,

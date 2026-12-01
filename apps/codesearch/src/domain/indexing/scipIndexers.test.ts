@@ -13,6 +13,7 @@ import { dirname, join, relative, resolve } from "node:path"
 
 import { afterEach, describe, expect, it, vi } from "vitest"
 
+import * as observability from "../../observability/logger.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
@@ -62,13 +63,13 @@ describe("SCIP_INDEXER_ARGV", () => {
     ["go", ["scip-go"]],
     ["typescript", ["scip-typescript", "index"]],
     ["java", ["scip-java", "index"]],
-    ["rust", ["rust-analyzer", "scip", "."]],
+    ["rust", ["rust-analyzer", "scip"]],
     ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
     ["ruby", ["scip-ruby", "--no-config", "."]],
     ["dotnet", ["scip-dotnet", "index"]],
     ["dart", ["scip_dart"]],
     ["php", ["scip-php"]],
-    ["debian", ["debian-lsp", "scip", "."]],
+    ["debian", ["debian-lsp", "scip", "--offline", "."]],
   ])("maps %s to its official CLI", (indexerId, expectedArgv) => {
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
@@ -720,6 +721,422 @@ describe("runScipIndexer", () => {
         externalSymbols: [],
       })
     } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("indexes each Cargo workspace root with the lean config and reports the roots that failed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "rust.scip")
+    writeFiles(checkoutPath, {
+      "server/Cargo.toml": '[workspace]\nmembers = ["crates/*"]\n',
+      "server/crates/core/Cargo.toml": '[package]\nname = "core"\n',
+      "tools/cli/Cargo.toml": '[package]\nname = "cli"\n',
+      "tools/huge/Cargo.toml": '[package]\nname = "huge"\n',
+    })
+
+    const documents: Record<string, string[]> = {
+      server: ["crates/core/src/lib.rs"],
+      "tools/cli": ["src/main.rs"],
+    }
+    const configs: unknown[] = []
+    const spawn = vi.fn((argv: string[], _options?: object) => {
+      const configPath = argv[argv.indexOf("--config-path") + 1] as string
+      expect(relative(checkoutPath, configPath)).toMatch(/^\.\.\//)
+      configs.push(JSON.parse(readFileSync(configPath, "utf8")))
+      const paths = documents[(argv[2] as string).slice(2)]
+      // The kernel stops a root that does not fit with SIGKILL.
+      if (!paths) return fakeSubprocess(Promise.resolve(137))
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({
+          documents: paths.map((relativePath) => ({ relativePath })),
+        }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const result = await runScipIndexer({
+        indexerId: "rust",
+        checkoutPath,
+        shardPath,
+      })
+
+      expect(spawn.mock.calls.map(([argv]) => argv)).toEqual(
+        ["./server", "./tools/cli", "./tools/huge"].map((root) => [
+          "rust-analyzer",
+          "scip",
+          root,
+          "--output",
+          expect.stringMatching(/\.rust\.scip\..+\.tmp$/),
+          "--config-path",
+          expect.any(String),
+        ]),
+      )
+      expect(configs).toEqual(
+        Array(3).fill({
+          cargo: {
+            buildScripts: { enable: false, overrideCommand: ["/usr/bin/true"] },
+          },
+          procMacro: { enable: false },
+        }),
+      )
+      expect(result).toEqual({
+        issue:
+          "Rust code intelligence is incomplete: 1 of 3 Cargo workspace roots could not be indexed (tools/huge)",
+      })
+      expect(
+        decodeScipIndex(readFileSync(shardPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["server/crates/core/src/lib.rs", "tools/cli/src/main.rs"])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the Rust shard when no Cargo workspace root indexed", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "rust.scip")
+    writeFiles(checkoutPath, {
+      "Cargo.toml": '[package]\nname = "app"\n',
+    })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(137))),
+    })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "rust", checkoutPath, shardPath }),
+      ).rejects.toThrow("Codebase didn't fit available memory")
+      expect(existsSync(shardPath)).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("indexes each Java build root in its folder, and skips the roots that cannot build", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "java.scip")
+    writeFiles(checkoutPath, {
+      "backend/settings.gradle": "",
+      "backend/app/build.gradle": "",
+      "clients/java/pom.xml": "<project/>",
+      "clients/kotlin/build.gradle.kts": "",
+      "legacy/pom.xml": "<project/>",
+      "offline/pom.xml": "<project/>",
+    })
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    const spawn = vi.fn((argv: string[], options?: { cwd?: string }) => {
+      const root = relative(checkoutPath, options?.cwd as string)
+      if (root === "clients/kotlin") {
+        return fakeSubprocess(
+          Promise.resolve(1),
+          "e: Plugin org.scip_code.scip_java.kotlinc.AnalyzerRegistrar is incompatible with the current version of the compiler.",
+        )
+      }
+      // A build that pins its compiler config: BUILD SUCCESS, no index.
+      if (root === "legacy") return fakeSubprocess(Promise.resolve(0))
+      if (root === "offline") return fakeSubprocess(Promise.resolve(1))
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({ documents: [{ relativePath: "src/Main.java" }] }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const result = await runScipIndexer({
+        indexerId: "java",
+        checkoutPath,
+        shardPath,
+      })
+
+      expect(
+        spawn.mock.calls.map(([argv, options]) => [
+          relative(checkoutPath, options?.cwd as string),
+          argv,
+        ]),
+      ).toEqual(
+        ["backend", "clients/java", "clients/kotlin", "legacy", "offline"].map(
+          (root) => [
+            root,
+            [
+              "scip-java",
+              "index",
+              "--output",
+              expect.stringMatching(/\.java\.scip\..+\.tmp$/),
+            ],
+          ],
+        ),
+      )
+      expect(result).toEqual({})
+      expect(
+        decodeScipIndex(readFileSync(shardPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["backend/src/Main.java", "clients/java/src/Main.java"])
+      expect(
+        info.mock.calls.flatMap(([event]) =>
+          (event as { step?: string }).step === "codesearch.index.scip.skipped"
+            ? [
+                [
+                  (event as { root: string }).root,
+                  (event as { reason: string }).reason,
+                  (event as { indexerId: string }).indexerId,
+                ],
+              ]
+            : [],
+        ),
+      ).toEqual([
+        ["clients/kotlin", "kotlin_compiler_incompatible", "java"],
+        ["legacy", "no_semanticdb", "java"],
+        ["offline", "build_failed", "java"],
+      ])
+    } finally {
+      vi.restoreAllMocks()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("skips Java cleanly with an empty shard when no build root exists or none builds", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    const spawn = vi.fn(() => fakeSubprocess(Promise.resolve(1)))
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      for (const [files, reason] of [
+        [{ "src/Main.kt": "fun main() {}" }, "no_build_root"],
+        [{ "pom.xml": "<project/>" }, "build_failed"],
+      ] as const) {
+        await rm(checkoutPath, { recursive: true, force: true })
+        writeFiles(checkoutPath, files)
+        const shardPath = join(directory, "shards", `${reason}.scip`)
+        await expect(
+          runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
+        ).resolves.toEqual({})
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId: "java",
+            reason,
+          }),
+        )
+      }
+      expect(spawn).toHaveBeenCalledTimes(1)
+    } finally {
+      vi.restoreAllMocks()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("reports a Java root that does not fit in memory as a failure, not a skip", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "java.scip")
+    writeFiles(checkoutPath, { "pom.xml": "<project/>" })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(137))),
+    })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
+      ).rejects.toThrow("Codebase didn't fit available memory")
+      expect(existsSync(shardPath)).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("indexes each Dart package with a package config of the repository packages, and removes the config", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "dart.scip")
+    writeFiles(checkoutPath, {
+      "pubspec.yaml": "name: app\nenvironment:\n  sdk: ^3.4.0\n",
+      "packages/core/pubspec.yaml": "name: core\n",
+    })
+    const configs: unknown[] = []
+    const spawn = vi.fn((argv: string[], options?: { cwd?: string }) => {
+      const cwd = options?.cwd as string
+      configs.push(
+        JSON.parse(
+          readFileSync(join(cwd, ".dart_tool/package_config.json"), "utf8"),
+        ).packages.map(({ name }: { name: string }) => name),
+      )
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({ documents: [{ relativePath: "lib/main.dart" }] }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const result = await runScipIndexer({
+        indexerId: "dart",
+        checkoutPath,
+        shardPath,
+      })
+
+      expect(
+        spawn.mock.calls.map(([argv, options]) => [
+          relative(checkoutPath, options?.cwd as string),
+          argv,
+        ]),
+      ).toEqual(
+        ["", "packages/core"].map((root) => [
+          root,
+          [
+            "scip_dart",
+            "--output",
+            expect.stringMatching(/\.dart\.scip\..+\.tmp$/),
+          ],
+        ]),
+      )
+      expect(configs).toEqual([
+        ["app", "core"],
+        ["core", "app"],
+      ])
+      expect(result).toEqual({})
+      expect(
+        decodeScipIndex(readFileSync(shardPath)).documents?.map(
+          (document) => (document as { relativePath: string }).relativePath,
+        ),
+      ).toEqual(["lib/main.dart", "packages/core/lib/main.dart"])
+      expect(existsSync(join(checkoutPath, ".dart_tool"))).toBe(false)
+      expect(existsSync(join(checkoutPath, "packages/core/.dart_tool"))).toBe(
+        false,
+      )
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it.each(["java", "dart"] as const)(
+    "reports a %s indexer that does not start as a failure, not a skip",
+    async (indexerId) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      writeFiles(checkoutPath, {
+        "pom.xml": "<project/>",
+        "pubspec.yaml": "name: app\n",
+      })
+      vi.stubGlobal("Bun", {
+        spawn: vi.fn(() => {
+          throw new Error("ENOENT: no such file")
+        }),
+      })
+
+      try {
+        await expect(
+          runScipIndexer({ indexerId, checkoutPath, shardPath }),
+        ).rejects.toThrow(`SCIP indexer "${indexerId}" failed to start`)
+        expect(existsSync(shardPath)).toBe(false)
+      } finally {
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
+
+  it("skips a Dart package that scip_dart cannot index, a pubspec that does not parse, and a checkout with no package", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(255))),
+    })
+    const skips = () =>
+      info.mock.calls.flatMap(([event]) => {
+        const { step, reason, root } = event as Record<string, unknown>
+        return step === "codesearch.index.scip.skipped" ? [[reason, root]] : []
+      })
+
+    try {
+      for (const [files, expected] of [
+        [
+          { "pubspec.yaml": "name: app\n", "tool/pubspec.yaml": "name: [\n" },
+          [
+            ["pubspec_unreadable", "tool"],
+            ["index_failed", "."],
+          ],
+        ],
+        [
+          { "tool/pubspec.yaml": "name: [\n" },
+          [
+            ["pubspec_unreadable", "tool"],
+            ["no_package", undefined],
+          ],
+        ],
+      ] as const) {
+        info.mockClear()
+        await rm(checkoutPath, { recursive: true, force: true })
+        writeFiles(checkoutPath, files)
+        const shardPath = join(directory, "shards", "dart.scip")
+        await expect(
+          runScipIndexer({ indexerId: "dart", checkoutPath, shardPath }),
+        ).resolves.toEqual({})
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(skips()).toEqual(expected)
+      }
+    } finally {
+      vi.restoreAllMocks()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("skips scip-clang cleanly when the checkout has no compilation database", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "clang.scip")
+    writeFiles(checkoutPath, { "CMakeLists.txt": "project(app)\n" })
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "clang", checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      expect(spawn).not.toHaveBeenCalled()
+      expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+        documents: [],
+        externalSymbols: [],
+      })
+      expect(info).toHaveBeenCalledWith(
+        expect.objectContaining({
+          step: "codesearch.index.scip.skipped",
+          indexerId: "clang",
+          reason: "no_compilation_database",
+        }),
+      )
+    } finally {
+      vi.restoreAllMocks()
       await rm(directory, { recursive: true, force: true })
     }
   })

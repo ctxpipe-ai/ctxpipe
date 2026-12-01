@@ -29,6 +29,19 @@ Connection **ctxpipe ClickHouse**. The dashboards, the saved searches and the de
 
 Sessions charts stay empty while browser replay is off.
 
+### Codesearch SCIP indexers
+
+The alert **SCIP indexer failing** (ctxpipe Services, factory `machines/observability/hyperdx`) is one alert for all SCIP indexers. Its series is the indexer, from the phase `scip:<indexer>` of `codesearch.index.phase.end`. It pages when a repository had 2 or more runs of an indexer in 24 hours and every run failed. The page names the error classes, not the error text. A new indexer needs no change. The page goes to the HyperDX webhook `slack-alerts`, the Slack alerts channel of all HyperDX alerts.
+
+A clean skip is not a failure. The phase ends with no error. Codesearch logs `codesearch.index.scip.skipped` with these fields:
+
+- `indexerId`: the indexer.
+- `reason`: a code of the `SkipReason` type in `apps/codesearch/src/domain/indexing/scipIndexers.ts`.
+- `root`: the root, when the skip is about one root.
+- `error`: the tail of the output, for a root.
+
+The tile **SCIP indexer runs, failures and clean skips** shows the three counts for each indexer.
+
 ## MCP
 
 Repo config: [`.mcp.json`](../../.mcp.json) (Claude Code), [`.codex/config.toml`](../../.codex/config.toml) (Codex) and [`.cursor/mcp.json`](../../.cursor/mcp.json) (Cursor). The server lists are the same.

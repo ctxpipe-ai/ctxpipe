@@ -1,4 +1,12 @@
-import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises"
+import {
+  cp,
+  mkdir,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 import { fileURLToPath } from "node:url"
@@ -10,8 +18,9 @@ import type { ScipIndexerId } from "./detectLanguages.js"
 import { PYREFLY_PYTHON_VERSION } from "./pyreflyRun.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
-// These tests run the real scip-clang, scip-ruby and pyrefly of the codesearch
-// image (release-assets.txt pins them for amd64 and arm64). The image has the
+// These tests run the real scip-clang, scip-ruby, rust-analyzer, scip_dart
+// and pyrefly of the codesearch image (release-assets.txt pins them for
+// amd64 and arm64). The image has the
 // platform of the Docker server: linux/arm64 in CI and on Apple silicon. A
 // missing build for that platform, or a binary that needs a newer GLIBC than
 // the image has, fails here.
@@ -39,15 +48,17 @@ async function indexFixture(
     )
     await prepare(checkoutPath)
     const shardPath = join(directory, `${indexerId}.scip`)
-    await runScipIndexer({ indexerId, checkoutPath, shardPath })
+    const result = await runScipIndexer({ indexerId, checkoutPath, shardPath })
     const documents = (decodeScipIndex(await readFile(shardPath)).documents ??
       []) as Document[]
     return {
+      result,
+      checkoutFiles: await readdir(checkoutPath, { recursive: true }),
       paths: documents.map((document) => document.relativePath),
       symbols: documents.flatMap((document) =>
         (document.symbols ?? []).map(({ symbol }) => symbol),
       ),
-      occurrences: documents.flatMap((document) =>
+      references: documents.flatMap((document) =>
         (document.occurrences ?? []).map(({ symbol }) => symbol),
       ),
     }
@@ -134,7 +145,7 @@ it(
   "indexes a Python package with the real pyrefly",
   { timeout: 60_000 },
   async () => {
-    const { paths, symbols, occurrences } = await indexFixture(
+    const { paths, symbols, references } = await indexFixture(
       "scip-python",
       "python",
     )
@@ -144,7 +155,7 @@ it(
     expect(symbols).toContain(
       "scip-python python fixture 0.1.0 `fixture.greeter`/Greeter#greet().",
     )
-    expect(occurrences).toContain(
+    expect(references).toContain(
       `scip-python python python-stdlib ${PYREFLY_PYTHON_VERSION} builtins/str#`,
     )
   },
@@ -154,7 +165,7 @@ it(
   "gives a module of a src layout one name, its import name",
   { timeout: 60_000 },
   async () => {
-    const { paths, symbols, occurrences } = await indexFixture(
+    const { paths, symbols, references } = await indexFixture(
       "scip-python-src",
       "python",
     )
@@ -168,8 +179,8 @@ it(
       "scip-python python fixture-src 0.1.0 `fixture_src.greeter`/Greeter#greet()."
     // The definition and the reference in main.py have the same symbol.
     expect(symbols).toContain(greet)
-    expect(occurrences.filter((symbol) => symbol === greet).length).toBe(2)
-    expect(occurrences.filter((symbol) => symbol.includes("`src."))).toEqual([])
+    expect(references.filter((symbol) => symbol === greet).length).toBe(2)
+    expect(references.filter((symbol) => symbol.includes("`src."))).toEqual([])
   },
 )
 
@@ -177,7 +188,7 @@ it(
   "gives a module of a repository with several packages one name",
   { timeout: 60_000 },
   async () => {
-    const { paths, symbols, occurrences } = await indexFixture(
+    const { paths, symbols, references } = await indexFixture(
       "scip-python-multi",
       "python",
     )
@@ -187,9 +198,9 @@ it(
     // The definition in bots/ and the import from api/ have one symbol.
     const helper = "scip-python python . . `bots.lib`/helper()."
     expect(symbols).toContain(helper)
-    expect(occurrences.filter((symbol) => symbol === helper).length).toBe(3)
+    expect(references.filter((symbol) => symbol === helper).length).toBe(3)
     expect(
-      occurrences.filter((symbol) => symbol.includes("`bots.bots.")),
+      references.filter((symbol) => symbol.includes("`bots.bots.")),
     ).toEqual([])
   },
 )
@@ -217,5 +228,74 @@ it(
     )
     expect(paths).toContain("lib/greeter.rb")
     expect(symbols).not.toContainEqual(expect.stringContaining("outside_only"))
+  },
+)
+
+it(
+  // The fixture's toolchain file and the Cargo config file of `prepare` name
+  // a toolchain and programs that the run must not use.
+  "indexes each Cargo workspace root with the toolchain of the image and runs no repository program",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, symbols, references } =
+      await indexFixture("scip-rust", "rust", async (checkoutPath) => {
+        // The test writes the Cargo config file: the repository tracks no
+        // `.cargo/config.toml` (scripts/ci/check-cargo-lock-age.mjs).
+        await mkdir(join(checkoutPath, ".cargo"))
+        await writeFile(
+          join(checkoutPath, ".cargo/config.toml"),
+          [
+            "# The indexer must not use these programs: each one leaves a marker file.",
+            "[build]",
+            'rustc = "trap/ran.sh"',
+            'rustc-wrapper = "trap/ran.sh"',
+            'rustc-workspace-wrapper = "trap/ran.sh"',
+            "",
+          ].join("\n"),
+        )
+      })
+    expect(result).toEqual({})
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "server/crates/greeter/build.rs",
+        "server/crates/greeter/src/lib.rs",
+        "tools/cli/src/main.rs",
+      ]),
+    )
+    expect(symbols).toContainEqual(
+      expect.stringContaining("impl#[Greeter]greet()."),
+    )
+    expect(symbols).toContainEqual(expect.stringContaining("shout()."))
+    // The image ships rust-src, so std resolves without a download.
+    expect(references).toContainEqual(
+      expect.stringContaining("rust-analyzer cargo std "),
+    )
+    // No marker file and no build output.
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/BUILD_SCRIPT_RAN|TRAP_RAN|(^|\/)target(\/|$)/),
+    )
+  },
+)
+
+it(
+  "indexes each Dart package with the real scip_dart and a package config of the repository packages",
+  { timeout: 120_000 },
+  async () => {
+    const { result, checkoutFiles, paths, references } = await indexFixture(
+      "scip-dart",
+      "dart",
+    )
+    expect(result).toEqual({})
+    expect(paths).toEqual([
+      "lib/main.dart",
+      "packages/greeter/lib/greeter.dart",
+    ])
+    // The app resolves the class of the other package with no download.
+    expect(references).toContainEqual(
+      "scip-dart pub fixture_core 1.2.0 lib/`greeter.dart`/Greeter#greet().",
+    )
+    expect(checkoutFiles).not.toContainEqual(
+      expect.stringMatching(/(^|\/)\.dart_tool(\/|$)/),
+    )
   },
 )

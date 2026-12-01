@@ -1,4 +1,4 @@
-import { existsSync } from "node:fs"
+import { existsSync, realpathSync } from "node:fs"
 import { homedir } from "node:os"
 import { join } from "node:path"
 
@@ -6,12 +6,17 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
+import { entryExists, operationChanges } from "../fs-operations.js"
+import { createOperationContext } from "../mcp/mcp-operations.js"
+import { commandExists, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
-import { captureHookFiles, hasCaptureHook } from "./harness.js"
+import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
+import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
+import { findLegacyMemoryEntries } from "./upgrade.js"
 
 export async function runMemoryStatus(opts: {
   baseUrl: string
@@ -133,6 +138,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         : "events/ missing — re-run memory init",
     },
     captureHooksCheck(status.captureHosts, runner),
+    ...(status.memoryRootExists ? setupCheck(status.cwd, runner) : []),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     {
@@ -162,6 +168,67 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
         ? " (Codex runs its hooks only after you approve them in /hooks)"
         : ""
     }`,
+  }
+}
+
+/**
+ * An install of an older CLI: for each scope with a host that has the memory
+ * kit, the dry-run plan of `memory init` would change a file that exists. A
+ * missing file is for the other checks; a repository with no `.ai/memory` is
+ * for the memory-root check. Not the config file, which keeps only the keys
+ * of init.
+ */
+function setupCheck(cwd: string, runner: string): DoctorCheck[] {
+  const context = createOperationContext({ cwd, commandExists })
+  if (samePath(cwd, context.homeDir)) {
+    return [
+      {
+        name: "setup",
+        status: "ok",
+        detail:
+          "skipped: this repository is your home folder, so repo and home files are the same files",
+      },
+    ]
+  }
+  const kit = installedHosts(cwd, context.homeDir)
+  // A 0.2.0 memory MCP entry or hook marks its host too.
+  const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  const commands = (["repo", "user"] as const).flatMap((scope) => {
+    const agents = CLIENTS.filter(
+      (host) =>
+        kit[scope].includes(host) ||
+        legacy.some((entry) => entry.scope === scope && entry.host === host),
+    )
+    if (agents.length === 0) return []
+    const older = planMemoryKit({ agents, scope, context }).some(
+      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
+    )
+    return older
+      ? [
+          `\`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
+        ]
+      : []
+  })
+  if (commands.length === 0) {
+    return kit.repo.length + kit.user.length === 0
+      ? []
+      : [{ name: "setup", status: "ok", detail: "current" }]
+  }
+  return [
+    {
+      name: "setup",
+      status: "warn",
+      detail: `older than this CLI — run ${commands.join(" and ")}`,
+    },
+  ]
+}
+
+/** False when either path does not exist (a HOME that is missing, in a container for example). */
+function samePath(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
   }
 }
 

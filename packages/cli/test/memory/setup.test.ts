@@ -436,6 +436,61 @@ command = "${wrapper("codex", "finalize", "Stop")}"
     }
     expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toBe(codex)
   })
+
+  it("removes our retired Stop hook also when another capture hook stays", () => {
+    const { cwd, home } = freshRepo("wrapper-retired")
+    const wrapper =
+      "bash .agents/hooks/memory-capture.sh memory capture observe --host claude --event UserPromptSubmit"
+    const ourStop =
+      "npx -y ctxpipe memory capture finalize --host claude --event Stop"
+    mkdirSync(join(cwd, ".claude"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".claude", "settings.json"),
+      JSON.stringify({
+        hooks: {
+          UserPromptSubmit: [
+            { hooks: [{ type: "command", command: wrapper }] },
+          ],
+          Stop: [{ hooks: [{ type: "command", command: ourStop }] }],
+        },
+      }),
+    )
+    mkdirSync(join(cwd, ".cursor"), { recursive: true })
+    writeFileSync(
+      join(cwd, ".cursor", "hooks.json"),
+      JSON.stringify({
+        version: 1,
+        hooks: {
+          beforeSubmitPrompt: [{ command: wrapper }],
+          stop: [
+            {
+              command:
+                "npx -y ctxpipe memory capture finalize --host cursor --event stop",
+            },
+          ],
+        },
+      }),
+    )
+
+    ctxpipe(cwd, home, [
+      "memory",
+      "init",
+      "--agents",
+      "claude,cursor",
+      "--non-interactive",
+    ])
+
+    const claude = JSON.parse(
+      readFileSync(join(cwd, ".claude", "settings.json"), "utf8"),
+    ) as { hooks: Record<string, unknown> }
+    expect(claude.hooks).toEqual({
+      UserPromptSubmit: [{ hooks: [{ type: "command", command: wrapper }] }],
+    })
+    const cursor = JSON.parse(
+      readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8"),
+    ) as { hooks: Record<string, unknown> }
+    expect(cursor.hooks).toEqual({ beforeSubmitPrompt: [{ command: wrapper }] })
+  })
 })
 
 describe("memory doctor reads only active capture hooks", () => {
@@ -509,13 +564,13 @@ describe("memory init with a capture script of the repository", () => {
 
     const claude = readFileSync(join(cwd, ".claude", "settings.json"), "utf8")
     expect(claude).toContain(
-      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture finalize --host claude --event Stop`,
+      `bash \\"$CLAUDE_PROJECT_DIR\\"/${script} memory capture observe --host claude --event UserPromptSubmit`,
     )
     expect(readFileSync(join(cwd, ".cursor", "hooks.json"), "utf8")).toContain(
-      `bash ${script} memory capture finalize --host cursor --event stop`,
+      `bash ${script} memory capture observe --host cursor --event beforeSubmitPrompt`,
     )
     expect(readFileSync(join(cwd, ".codex", "config.toml"), "utf8")).toContain(
-      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture finalize --host codex --event Stop"`,
+      `command = "bash \\"$(git rev-parse --show-toplevel)/${script}\\" memory capture observe --host codex --event UserPromptSubmit"`,
     )
     const skill = readFileSync(
       join(cwd, ".agents", "skills", "capture-lesson", "SKILL.md"),

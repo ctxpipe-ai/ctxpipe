@@ -6,11 +6,6 @@
 [[hooks.UserPromptSubmit.hooks]]
 type = "command"
 command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event UserPromptSubmit"
-
-[[hooks.Stop]]
-[[hooks.Stop.hooks]]
-type = "command"
-command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture finalize --host codex --event Stop"
 # END ctxpipe-memory-capture
 
 [mcp_servers.ctxpipe]
