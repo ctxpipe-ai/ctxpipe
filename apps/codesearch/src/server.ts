@@ -16,8 +16,9 @@ import {
   closeRepositoryScopes,
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
+import { runSandboxStartSelfTest } from "./domain/sandbox/startSelfTest.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
-import { flushEvlog, initEvlog } from "./observability/logger.js"
+import { flushEvlog, initEvlog, log } from "./observability/logger.js"
 import { initOtel, shutdownOtel } from "./observability/otel.js"
 
 const env = parseEnv(process.env as Record<string, string | undefined>)
@@ -40,6 +41,17 @@ await removeIndexerJobDirs()
 // the checkout sandbox (ADR-079, decision 6).
 await closeRepositoryScopes()
 await closeZoektDirs()
+// Each indexer, zoekt-index and ast-grep runs in the checkout sandbox. When
+// its self-test fails, codesearch does not start (ADR-079, decision 8).
+try {
+  log.info({ message: await runSandboxStartSelfTest() })
+} catch (error) {
+  log.error({
+    message: error instanceof Error ? error.message : String(error),
+  })
+  await flushEvlog()
+  process.exit(1)
+}
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
 shardStore()
