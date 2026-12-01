@@ -28,11 +28,11 @@ The ranges include the two runs at each limit where the indexer passes. For vsco
 
 ## Results
 
-The command `bench/run.sh --results ~/.cache/ctxpipe-scip-tsrs/bench` made all the values below. They are in `report.md` of the folder `20261201-141521-4a68214f5680` in that folder. Each run is this command, with the values of the run:
+The command `bench/run.sh --results ~/.cache/ctxpipe-scip-tsrs/bench` made all the values below, when `bench/repos.tsv` had only these four repositories (`--repos vscode,next.js,typescript,tanstack-query` now gives the same set). They are in `report.md` of the folder `20261201-141521-4a68214f5680` in that folder. Each run is this command, with the values of the run:
 
 ```sh
 docker run --rm --network none --memory <limit> --memory-swap <limit> \
-  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out:/out -v <results>/<folder>/runs:/results \
+  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out-<folder>:/out -v <results>/<folder>/runs:/results \
   -w /src/<name>-<commit> [-e NODE_OPTIONS=--max-old-space-size=<heap>] scip-tsrs-bench:<commit> \
   python3 /usr/local/bin/measure.py /results/<id>.measure.json \
   <scip-tsrs|scip-typescript> index --output /out/<id>.scip <arguments of repos.tsv>
@@ -201,13 +201,14 @@ Each cell gives the result and the peak RSS in MB of run 1 / run 2.
 You need bash, curl, git and Docker (Linux arm64 or amd64, cgroup v2), with 32 GB of memory for the largest limit and about 10 GB of disk. Run from `packages/scip-tsrs`:
 
 ```sh
-bench/run.sh --results ~/.cache/scip-tsrs-bench
+bench/run.sh --results ~/.cache/scip-tsrs-bench --repos vscode,next.js,typescript,tanstack-query
 ```
 
 - The script builds the runner image from this checkout, downloads the tarballs, and does all the runs. Each start of the script writes a new folder `<date>-<time>-<commit>` in the results folder, with `machine.txt` and `report.md` (the tables of this file). Each run also writes `runs/<repository>.<indexer>.<limit>.<run>.{meta,measure,counts}.json` and its log in that folder.
+- `bench/repos.tsv` also has the JavaScript repositories of the parity harness (`PARITY.md`). Without `--repos`, the script runs all of them.
 - A smaller run: `--repos next.js --limits 8g --runs 1`. Other options: `--indexers`, and `--limits "<n>g[:<heap MB>] ..."` (the default is `"2g 4g 8g 32g:16000"`).
 - The script uses the Docker of `DOCKER_HOST`, else the socket of the default Colima VM. It does not change the Docker context.
-- The script makes two Docker volumes: `scip-tsrs-bench-src` (the checkouts, about 1 GB) and `scip-tsrs-bench-out` (the index of the current run). Remove them with `docker volume rm` when you do not need them.
+- The script makes two Docker volumes: `scip-tsrs-bench-src` (the checkouts, about 1 GB) and `scip-tsrs-bench-out-<folder>` (the index of the current run). It removes the second volume at the end, so that two starts at the same time do not share it. Remove `scip-tsrs-bench-src` with `docker volume rm` when you do not need it.
 - The full run took 26 minutes on the machine above, after the image build (about 2 minutes) and the extraction of the tarballs into the volume (about 6 minutes).
 
 ### The pyrefly accuracy harness

@@ -57,7 +57,7 @@ it(
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
         ["scip-dotnet", "dotnet"],
-        ["scip-python", "python"],
+        ["debian-lsp", "debian"],
         ["scip-ruby", "ruby"],
       ] as const) {
         await f.command(
@@ -68,9 +68,11 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["dotnet", "python", "ruby"] as const)
+      for (const indexerId of ["dotnet", "debian", "ruby"] as const)
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId,
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(indexerId),
@@ -97,7 +99,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["dotnet", "python", "ruby"])
+      for (const name of ["dotnet", "debian", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()
@@ -120,7 +122,7 @@ it(
       await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
       await writeFile(
         join(f.checkoutPath, "vendor/composer/installed.php"),
-        "<?php\n",
+        "<?php return array('root' => array('reference' => 'abc'));\n",
       )
       await f.command(
         "scip-php",
@@ -132,6 +134,8 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(f.direct
       for (const name of ["first", "second"])
         runs.push(
           runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
             indexerId: "php",
             checkoutPath: f.checkoutPath,
             shardPath: f.shard(name),
@@ -200,6 +204,8 @@ it.each([
       await f.command("scip-dotnet", command)
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "dotnet",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("dotnet"),
@@ -244,6 +250,8 @@ it(
       }
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "typescript",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("typescript"),
@@ -269,6 +277,8 @@ it(
       await writeFile(join(f.checkoutPath, "tsconfig.json"), "{}")
       await expect(
         runScipIndexer({
+          orgId: "org_test",
+          repoId: "repo_test",
           indexerId: "typescript",
           checkoutPath: f.checkoutPath,
           shardPath: f.shard("typescript"),
@@ -276,6 +286,44 @@ it(
         }),
       ).rejects.toThrow("Codebase didn't fit available memory")
       expect(await exists(f.shard("typescript"))).toBe(false)
+    } finally {
+      await f.cleanup()
+    }
+  },
+)
+
+it(
+  "stops each child that the indexer leaves running, also when it holds the output pipe",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      await f.command(
+        "scip-dotnet",
+        `for output do :; done
+sleep 300 &
+echo $! > ${quote(join(f.directory, "child.pid"))}
+printf 'index' > "$output"`,
+      )
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "dotnet",
+        checkoutPath: f.checkoutPath,
+        shardPath: f.shard("dotnet"),
+        env: f.env,
+      })
+      const child = Number(
+        await readFile(join(f.directory, "child.pid"), "utf8"),
+      )
+      await expect
+        .poll(
+          async () =>
+            (
+              await readFile(`/proc/${child}/stat`, "utf8").catch(() => "")
+            ).split(" ")[2] ?? "gone",
+        )
+        .toMatch(/^(Z|X|gone)$/)
     } finally {
       await f.cleanup()
     }

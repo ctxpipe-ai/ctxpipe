@@ -22,9 +22,13 @@ Each option is opt-in. Without an option, the output stays the same as the outpu
 - `--source-root <dir>`: the checkout of the reference. The sample shows the source line of each difference.
 - `--characters`: changes the columns of both indexes to characters with the source text. A document that declares no position encoding has UTF-16 columns. Use it when the two indexers write different column units (scip-python writes UTF-16, pyrefly UTF-32). It needs `--source-root`. A source file that the tool cannot read stops the run with an error.
 - `--fallback-locals`: counts the fallback locals of each index (a `local N` with no definition in its document). It also gives the "named" counts, without the fallback locals of the reference, for all occurrences and by role. The sample then takes only keys where the reference names a symbol.
+- `--differences <file>`: writes each differing key to the file as one JSON line (`path`, `range`, `role`, `kind`, and the symbols that only the `reference` or only the `candidate` has). The parity harness of scip-tsrs classifies these lines by the known differences of ADR-077 decision 3.
+- `--strip-module-prefix <prefix>`: removes the prefix from the module name of each reference symbol (`` `src.pkg.mod`/X# `` becomes `` `pkg.mod`/X# ``). scip-python names a module by its path from the project root, and pyrefly by its import name. In a `src/` layout, the prefix is `src.`. Give the option once for each prefix.
+- `--ignore-project-package`: writes `. .` as the name and the version of the project package of each index (the package of the symbols that the index defines). The other packages, for example the standard library, stay.
 - `--causes python`: the cause classes of Python symbols (nested function, doubled name, and others). The default is `--causes typescript`.
 
 ## Rules
 
 - **The defaults do not change.** The parity results of scip-tsrs depend on them. A new behavior is a new option.
+- **An index can come from an untrusted indexer.** A range that does not have 3 or 4 elements stops the run, and a source path must stay inside the source root. The memory must stay in proportion to the size of the index: do not copy a long value from the index into each occurrence key.
 - **Few dependencies.** The crate depends on `scip`, `protobuf` and `anyhow` only. A new crate version must be on crates.io for at least 7 days (`scripts/ci/check-cargo-lock-age.mjs`).

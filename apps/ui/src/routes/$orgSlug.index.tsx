@@ -206,11 +206,11 @@ export function OrgHomePageContent({ orgSlug }: { orgSlug: string }) {
               : "invisible"),
         )}
       >
-        <div className="space-y-10">
+        <div className="space-y-section">
           {body}
           {/* With no Workspace, the activity of the organization shows, empty. */}
           {/* Activity and Recent keep the gap of the other Home blocks. */}
-          <div className="space-y-10 pt-2 [view-transition-name:home-below]">
+          <div className="space-y-section [view-transition-name:home-below]">
             <WorkspaceActivity
               orgSlug={orgSlug}
               workspaceSlug={

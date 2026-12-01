@@ -1,6 +1,8 @@
 // The runner files of the merge gate (`runner` in gate.mjs mode): they run
 // a check, but cannot change which checks exist or what a check expects. A
-// test keeps this list equal to the files that gate.mjs names.
+// test keeps this list equal to the files that gate.mjs names, except the
+// prerequisite modules: a screenshot check keeps a change to its own
+// prerequisite, so a module is no runner input.
 export const runnerFiles = [
   "scripts/checks/run.mjs",
   "scripts/checks/selected.mjs",

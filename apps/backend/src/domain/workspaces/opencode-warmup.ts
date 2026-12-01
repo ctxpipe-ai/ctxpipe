@@ -2,7 +2,10 @@ import type { SandboxHandle, SandboxProvider } from "@tanstack/ai-sandbox"
 
 import { log } from "../../observability/logger.js"
 import { markSandboxLifecycle } from "./sandbox-lifecycle-timing.js"
-import { WORKSPACE_CHAT_OPENCODE_START_ENV } from "./workspace-chat-opencode-contract.js"
+import {
+  WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES,
+  WORKSPACE_CHAT_OPENCODE_START_ENV,
+} from "./workspace-chat-opencode-contract.js"
 
 /**
  * The first OpenCode start in a new AgentCore session is slow (CTX-1322).
@@ -19,6 +22,8 @@ import { WORKSPACE_CHAT_OPENCODE_START_ENV } from "./workspace-chat-opencode-con
  * - It uses its own home and folder, never `/workspace`, which the clone
  *   fills. It removes them at the end.
  * - Its OpenCode and its stand-in model listen only on loopback.
+ * - Its config folder has the files that stop the npm install of the
+ *   OpenCode plugin package (`WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES`).
  *
  * On a new session of a cold turn, it runs beside the clone. The clone is
  * on the path of the turn, so the warm-up runs at the lowest CPU priority
@@ -53,7 +58,8 @@ const model = http.createServer((req, res) => {
   })
 })
 model.listen(0, "127.0.0.1", () => {
-  for (const dir of ["config", "data", "state", "cache", "project"]) mkdirSync(home + "/" + dir, { recursive: true })
+  for (const dir of ["config/opencode/node_modules", "data", "state", "cache", "project"]) mkdirSync(home + "/" + dir, { recursive: true })
+  for (const [name, text] of Object.entries(${JSON.stringify(WORKSPACE_CHAT_OPENCODE_CONFIG_FOLDER_FILES)})) writeFileSync(home + "/config/opencode/" + name, text)
   writeFileSync(home + "/opencode.json", JSON.stringify({
     enabled_providers: ["warmup"],
     provider: { warmup: { npm: "@ai-sdk/openai-compatible", name: "warmup", options: { baseURL: "http://127.0.0.1:" + model.address().port + "/v1", apiKey: "none" }, models: { w: { name: "w" } } } },

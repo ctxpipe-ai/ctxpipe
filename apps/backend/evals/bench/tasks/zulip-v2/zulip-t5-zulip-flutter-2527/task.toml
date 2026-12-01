@@ -12,6 +12,7 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
+one_tracker = true
 repos = ["zulip/zulip-flutter"]
 gold_context = [
   "github/issues/zulip/zulip-flutter/313.md",

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest"
 
+import { chunkKnowledgeBody } from "../../domain/workspaces/knowledge-chunks.js"
 import {
   confluenceExternalSourceKey,
   confluencePageAssetPath,
@@ -330,5 +331,84 @@ describe("Confluence tables", () => {
     )
     // The cells of a row do not run together.
     expect(file.content).not.toContain("StatusMeaning")
+  })
+})
+
+describe("Confluence headings", () => {
+  const sectionedPage = [
+    "<p>Intro text.</p>",
+    '<h1><ac:structured-macro ac:name="anchor"><ac:parameter ac:name="">setup</ac:parameter></ac:structured-macro>Setup &amp; install</h1>',
+    "<p>Install the agent.</p>",
+    "<h2>Linux <strong>hosts</strong></h2>",
+    "<p>Use the package.</p>",
+    "<h3>Ubuntu</h3><p>Run apt.</p>",
+    "<h1>Usage</h1>",
+    "<p>Start it.</p>",
+  ].join("")
+
+  it("renders h1-h3 as Markdown headings at their levels", () => {
+    expect(leafFile(sectionedPage).content).toBe(
+      [
+        "# Design",
+        "",
+        "Intro text.",
+        "",
+        "# Setup & install",
+        "",
+        "Install the agent.",
+        "",
+        "## Linux hosts",
+        "",
+        "Use the package.",
+        "",
+        "### Ubuntu",
+        "",
+        "Run apt.",
+        "",
+        "# Usage",
+        "",
+        "Start it.",
+        "",
+      ].join("\n"),
+    )
+  })
+
+  it("gives the chunker one chunk for each Confluence section", () => {
+    expect(
+      chunkKnowledgeBody(leafFile(sectionedPage).content).map((chunk) => ({
+        headingPath: chunk.headingPath,
+        text: chunk.text,
+      })),
+    ).toEqual([
+      { headingPath: ["Design"], text: "# Design\n\nIntro text." },
+      {
+        headingPath: ["Setup & install"],
+        text: "# Setup & install\n\nInstall the agent.",
+      },
+      {
+        headingPath: ["Setup & install", "Linux hosts"],
+        text: "## Linux hosts\n\nUse the package.",
+      },
+      {
+        headingPath: ["Setup & install", "Linux hosts", "Ubuntu"],
+        text: "### Ubuntu\n\nRun apt.",
+      },
+      { headingPath: ["Usage"], text: "# Usage\n\nStart it." },
+    ])
+  })
+
+  it("keeps the text of a non-anchor macro, a line break and inline markup in a heading", () => {
+    const file = leafFile(
+      [
+        '<h2>Release <ac:structured-macro ac:name="status"><ac:parameter ac:name="title">DONE</ac:parameter></ac:structured-macro></h2>',
+        "<p>Shipped.</p>",
+        "<h2>Linux<br/>hosts</h2>",
+        "<p>Use the package.</p>",
+        "<h3><em>API</em>s</h3>",
+      ].join(""),
+    )
+    expect(file.content).toContain("## Release DONE\n\nShipped.")
+    expect(file.content).toContain("## Linux hosts\n\nUse the package.")
+    expect(file.content).toContain("### APIs")
   })
 })

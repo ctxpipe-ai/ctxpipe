@@ -11,6 +11,7 @@ import {
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { BuildkiteMark } from "@/features/connectors/components/BuildkiteMark"
 import {
   buildkiteConnectorKeys,
@@ -66,12 +67,12 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
     : "Buildkite pipelines"
 
   return (
-    <section aria-label={heading} className="flex flex-col gap-3">
-      <h3 className="text-sm font-medium text-foreground">{heading}</h3>
-      <p className="text-sm text-muted-foreground">
-        ctxpipe syncs each pipeline with its latest 25 finished builds and the
-        jobs that failed.
-      </p>
+    <section aria-label={heading} className="flex flex-col gap-related">
+      <TitleBlock
+        size="step"
+        title={heading}
+        description="ctxpipe syncs each pipeline with its latest 25 finished builds and the jobs that failed."
+      />
       <SearchField
         aria-label={`Filter Buildkite pipelines for ${label ?? "this source"}`}
         placeholder="Filter pipelines"
@@ -99,7 +100,7 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
               : "Could not load Buildkite pipelines. Try again."}
           </InlineAlert>
         ) : listed.length === 0 ? (
-          <p className="text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             No pipelines found. Check the filter, or the organizations of the
             API access token.
           </p>
@@ -124,13 +125,13 @@ export function BuildkiteScopeEditor(props: SourceScopeEditorProps) {
         )}
       </div>
       {pipelinesQuery.data?.truncated ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           The organization has more pipelines than this list shows.
         </p>
       ) : null}
       {/* A failed load shows its error alone: the user cannot select now. */}
       {selected.length === 0 && !pipelinesQuery.isError ? (
-        <p className="text-sm text-muted-foreground">
+        <p className="type-body text-muted-foreground">
           Select at least one pipeline.
         </p>
       ) : null}

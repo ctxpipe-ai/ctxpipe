@@ -10,9 +10,10 @@ import {
 import { ExternalLink } from "@/components/ui/ExternalLink"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import { InlineLoader } from "@/components/ui/InlineLoader"
-import { Spinner } from "@/components/ui/spinner"
+import { SpinnerLine } from "@/components/ui/spinner"
 import { TechnicalDetail } from "@/components/ui/TechnicalDetail"
 import { TextField } from "@/components/ui/TextField"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { pollWhileOk } from "@/lib/api-result"
 import { hideSecrets } from "@/lib/hide-secrets"
 import { useConfluenceForgeRuntime } from "@/providers/ConfluenceForgeRuntimeContext"
@@ -274,44 +275,42 @@ export function InstallForgeStep({
   }
 
   return (
-    <div className="space-y-4">
-      <div>
-        <h3 className="text-base font-medium text-foreground">
-          {capabilitiesLoading
+    <div className="space-y-related">
+      <TitleBlock
+        size="step"
+        title={
+          capabilitiesLoading
             ? "Forge app setup"
             : hasHostedInstall
               ? "Install Forge app"
-              : "Provision Forge app"}
-        </h3>
-        {capabilitiesLoading ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Checking how this deployment exposes the Forge install flow…
-          </p>
-        ) : hasHostedInstall ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Install this deployment&apos;s Forge app to your Confluence site. A
-            new window will open to complete the Atlassian install flow for the
-            linked app URL.
-          </p>
-        ) : (
-          <p className="mt-2 text-sm text-muted-foreground">
-            Confluence integrations use embedded Forge apps on Atlassian’s
-            cloud. ctxpipe will provision one for you below.{" "}
-            <ExternalLink href="https://developer.atlassian.com/platform/forge/">
-              Learn what Forge is
-            </ExternalLink>
-            .
-          </p>
-        )}
-      </div>
+              : "Provision Forge app"
+        }
+        description={
+          capabilitiesLoading ? (
+            "Checking how this deployment exposes the Forge install flow…"
+          ) : hasHostedInstall ? (
+            <>
+              Install this deployment&apos;s Forge app to your Confluence site.
+              A new window will open to complete the Atlassian install flow for
+              the linked app URL.
+            </>
+          ) : (
+            <>
+              Confluence integrations use embedded Forge apps on Atlassian’s
+              cloud. ctxpipe will provision one for you below.{" "}
+              <ExternalLink href="https://developer.atlassian.com/platform/forge/">
+                Learn what Forge is
+              </ExternalLink>
+              .
+            </>
+          )
+        }
+      />
 
       {capabilitiesLoading ? (
-        <div className="flex items-center gap-3 rounded-md border border-border px-3 py-3">
-          <Spinner className="size-4.5 shrink-0 text-muted-foreground" />
-          <p className="text-sm text-muted-foreground">
-            Loading install options…
-          </p>
-        </div>
+        <SpinnerLine className="gap-3 rounded-md border border-border p-3">
+          Loading install options…
+        </SpinnerLine>
       ) : null}
 
       {provisionSuccessVisible ? (
@@ -323,7 +322,7 @@ export function InstallForgeStep({
         </InlineAlert>
       ) : null}
 
-      <div className="space-y-3">
+      <div className="space-y-related">
         {caps.isError ? (
           <InlineAlert
             variant="warning"
@@ -394,7 +393,7 @@ export function InstallForgeStep({
         ) : null}
 
         {caps.isSuccess && !hasHostedInstall ? (
-          <form className="space-y-3" onSubmit={submitProvision}>
+          <form className="space-y-related" onSubmit={submitProvision}>
             <TextField
               label="Confluence Cloud site hostname"
               description={
@@ -439,15 +438,15 @@ export function InstallForgeStep({
               isDisabled={formLocked}
             />
             {isProvisioningBusy ? (
-              <div className="mt-6 space-y-2">
+              <div className="space-y-pair">
                 <InlineLoader label="Provisioning the Forge app" />
-                <p className="text-center text-sm text-muted-foreground">
+                <p className="text-center type-body text-muted-foreground">
                   ctxpipe creates and deploys the app. This can take a few
                   minutes. You can keep this dialog open.
                 </p>
               </div>
             ) : provisionSuccessVisible ? null : (
-              <div className="mt-6 flex flex-wrap items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   type="submit"
                   variant="primary"

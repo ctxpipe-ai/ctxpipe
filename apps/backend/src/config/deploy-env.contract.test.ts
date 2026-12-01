@@ -113,7 +113,7 @@ async function composeFindings(
 
 // The env contract (deploy-env-contract.ts) of the Compose `deploy` profile.
 // The construct half is packages/aws-cdk/src/env-contract.test.ts: only that
-// package resolves aws-cdk-lib and makes the generated image tag file.
+// package resolves aws-cdk-lib.
 describe("the env contract of the Compose deploy profile", () => {
   it("gives each service the settings that it needs, except the known gaps", async () => {
     // A new finding: fix docker-compose.yml. A known finding that is gone:

@@ -201,7 +201,7 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       /^\.github\/workflows\/ci\.yaml$/,
       /^\.github\/actions\//,
       /^\.github\/merge-gate\.json$/,
-      /^scripts\/checks\/(?:schema\/[^/]+\.json|[^/]+\.(?:mjs|json))$/,
+      /^scripts\/checks\/(?:schema\/[^/]+\.json|prerequisites\/[^/]+\.mjs|[^/]+\.(?:mjs|json))$/,
       /^scripts\/ci\/(?:vitest-launch|test-suite|prerequisites|storybook-play|check-pins)\.mjs$/,
       /^scripts\/ci\/(?!(?:module-scope-values-baseline|page-story-exemptions|component-descriptions-allowlist)\.json$)[^/]+\.json$/,
       /^\.npmrc$/,
@@ -228,7 +228,9 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   )
   inputs = inputs.filter((path) => !decided.includes(path))
   // The runner files: they run the checks of every family, but no code that
-  // lists checks imports them (a test keeps this true). Thus they cannot
+  // lists checks imports them (a test keeps this true). The module of each
+  // prerequisite in scripts/checks/prerequisites/ is one too: the runner
+  // starts it before the checks of each family that need it. Thus they cannot
   // change which checks exist, or the key of an entry. The selector selects
   // each check whose key holds the changed file, and the LLM stage keeps the
   // checks that the change can break. The plan adds a floor that the LLM
@@ -236,32 +238,34 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
   // stored pass in each job that runs checks through the runner
   // (withRunnerFloor in plan.mjs).
   const runner = inputs.filter((path) =>
-    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
+    /^scripts\/checks\/(?:run|selected|rerun-failed)\.mjs$|^scripts\/checks\/prerequisites\/[^/]+\.mjs$|^scripts\/ci\/prerequisites\.mjs$/.test(
       path,
     ),
   )
   inputs = inputs.filter((path) => !runner.includes(path))
-  // The files that define how the checks of a family are listed and run.
-  // The key of each check that one can change holds it: a Vitest or
-  // Storybook key holds run.mjs and so its import closure, a project key
-  // holds projects.mjs, and each data file is an input of the checks that
-  // read it. Thus a change misses each stored pass of the old definition.
-  // The job Merge gate base listing lists the same tree with the code and
-  // the dependencies of the base revision, and runs no PR code. The plan
-  // compares the two listings (definitionChanges in plan.mjs). The files
-  // that the listing imports and that run the checks of every family stay
-  // full-run inputs: families.mjs, the prerequisites and the host pins of
-  // the runner, and toolchain.mjs, whose record is part of each key. A
-  // project key does not hold them. A patch is a definition too: the base
-  // listing installs without the patches of the PR, so a patch to a package
-  // that the listing loads (Vitest, Storybook) changes the comparison. The
-  // lockfile records a patch_hash for each patched package, and each key
-  // holds the lockfile, so a patch change misses each stored pass of a check
-  // that can load the package.
+  // The files that define how the checks of a family are listed and run. The
+  // key of each check that one can change holds it: a Vitest or Storybook key
+  // holds run.mjs and so its import closure, a project key holds
+  // projects.mjs, and each data file is an input of the checks that read it.
+  // Thus a change misses each stored pass of the old definition. The job
+  // Merge gate base listing lists the same tree with the code and the
+  // dependencies of the base revision, and runs no PR code. The plan compares
+  // the two listings (definitionChanges in plan.mjs). prerequisites.mjs is a
+  // definition too: it names the prerequisites and their needs, and the key
+  // of each check that has a prerequisite holds it (prerequisiteInputs). The
+  // code of each prerequisite is a runner file (above). The files that the
+  // listing imports and that run the checks of every family stay full-run
+  // inputs: families.mjs, the host pins of the runner, and toolchain.mjs,
+  // whose record is part of each key. A project key does not hold them. A
+  // patch is a definition too: the base listing installs without the patches
+  // of the PR, so a patch to a package that the listing loads (Vitest,
+  // Storybook) changes the comparison. The lockfile records a patch_hash for
+  // each patched package, and each key holds the lockfile, so a patch change
+  // misses each stored pass of a check that can load the package.
   const definitions = inputs.filter(
     (path) =>
       !/(?:^|\/)node_modules(?:\/|$)/.test(path) &&
-      !/^scripts\/checks\/(?:families|prerequisites|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
+      !/^scripts\/checks\/(?:families|toolchain)\.mjs$|^scripts\/ci\/vitest-launch\.mjs$/.test(
         path,
       ) &&
       [/^scripts\/checks\//, /^scripts\/ci\//, /^apps\//, /^patches\//].some(

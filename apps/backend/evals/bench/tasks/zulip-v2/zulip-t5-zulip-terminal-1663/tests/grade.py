@@ -11,8 +11,17 @@ Harbor copies only the task folder into the container. The grader of a task
   For `rule-set-f1`, a page in `related` (a page that a gold page links to)
   is neither a hit nor a miss.
 - `abstention`: 1 when the first line of the answer is `NO ANSWER`, else 0.
-- `citations-and-claims` (T3): half the citation score, half the claims rubric.
+- `citations-and-claims` (T3, T5): half the citation score, half the claims rubric.
+  The citation score is the recall of the gold records, times a cap on the
+  citations: up to twice the gold plus two cost nothing (an answer that
+  cites a few related records loses no point), and each citation above that
+  lowers the score (an answer that cites each hit of a search scores low).
 - `claims` (T4): the claims rubric.
+
+The citation forms of a twin other than Zulip are in gold.json
+(`citationForms`): a pattern of a cited record and the template of its key
+(`$1` is the first group, URL-decoded). With no forms, the Zulip forms below
+apply.
 
 The claims rubric needs the judge panel, which has no place in the container
 (the verifier has no network). For those graders this verifier writes the
@@ -97,8 +106,19 @@ def rule_items(text: str) -> set[str]:
     return items
 
 
-def citation_items(text: str) -> set[str]:
-    """The issues, pull requests and chat topics that `text` cites, as keys."""
+def citation_items(text: str, forms: list | None = None) -> set[str]:
+    """The records that `text` cites, as keys: by `forms` (pattern, key
+    template), or else the issues, pull requests and chat topics of Zulip.
+    A group of a form is URL-decoded (`+` is a space): a wiki title can be
+    in a URL."""
+    if forms is not None:
+        from urllib.parse import unquote_plus
+
+        return {
+            re.sub(r"\$(\d)", lambda group: unquote_plus(match.group(int(group.group(1))) or ""), template)
+            for pattern, template in forms
+            for match in re.finditer(pattern, text)
+        }
     keys = set()
     for repo, number in re.findall(r"github\.com/zulip/([\w-]+)/(?:issues|pull)/(\d+)", text):
         keys.add(f"gh:{repo}#{number}")
@@ -169,14 +189,14 @@ def grade(gold: dict, text: str) -> dict:
             "predicted": sorted(predicted),
             "matched": sorted(matched),
         }
-    # The citation part of T3: the recall of the gold records, with a cap on
-    # the citations that do not count against it (two more than the gold).
-    cited = citation_items(text)
+    # The citation part of T3 and T5: the recall of the gold records, with a
+    # cap on the citations that do not count against it (twice the gold, plus two).
+    cited = citation_items(text, gold.get("citationForms"))
     found = [c for c in gold.get("citations", []) if cited & set(c["aliases"])]
     hits = {alias for c in found for alias in c["aliases"]} & cited
     extra = len(cited - hits)
     recall = len(found) / len(gold["citations"]) if gold.get("citations") else 0.0
-    citation = recall * min(1.0, (len(gold.get("citations", [])) + 2) / max(1, len(found) + extra))
+    citation = recall * min(1.0, (2 * len(gold.get("citations", [])) + 2) / max(1, len(found) + extra))
     result = {"citation": round(citation, 4), "cited": sorted(cited), "needsPanel": True}
     # The reward before the panel: the part that code can score.
     result["reward"] = round(citation / 2, 4) if grader == "citations-and-claims" else 0.0

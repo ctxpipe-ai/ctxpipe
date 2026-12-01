@@ -250,8 +250,10 @@ export function ConfluenceSetupWizard({
         {statusPending ? (
           <InlineLoader label="Loading the Confluence connector" />
         ) : statusError ? (
-          <div className="mt-6 space-y-3 text-sm text-muted-foreground">
-            <p className="text-destructive">Could not load connector status.</p>
+          <div className="space-y-related">
+            <p className="type-body text-destructive">
+              Could not load connector status.
+            </p>
             <Button
               variant="secondary"
               className="rounded-md"
@@ -261,14 +263,14 @@ export function ConfluenceSetupWizard({
             </Button>
           </div>
         ) : !status ? (
-          <p className="mt-6 text-sm text-muted-foreground">
+          <p className="type-body text-muted-foreground">
             Connector status is unavailable. Try closing and opening this dialog
             again.
           </p>
         ) : orgOauthBlocking ? (
           <InlineLoader label="Loading the OAuth app settings" />
         ) : (
-          <div className="mt-2">
+          <div>
             {bodyId === "oauth_register" && atlassianConnectionId ? (
               <RegisterAtlassianOauthStep
                 orgSlug={orgSlug}
@@ -276,7 +278,7 @@ export function ConfluenceSetupWizard({
               />
             ) : null}
             {bodyId === "oauth_register" && !atlassianConnectionId ? (
-              <p className="text-sm text-destructive">
+              <p className="type-body text-destructive">
                 Missing connection. Close this dialog and open setup from the
                 Confluence connector card.
               </p>
@@ -288,7 +290,7 @@ export function ConfluenceSetupWizard({
               />
             ) : null}
             {bodyId === "link" && !atlassianConnectionId ? (
-              <p className="text-sm text-destructive">
+              <p className="type-body text-destructive">
                 Missing connection. Close this dialog and open setup from the
                 Confluence connector card.
               </p>
@@ -304,7 +306,7 @@ export function ConfluenceSetupWizard({
               />
             ) : null}
             {bodyId === "install" && !atlassianConnectionId ? (
-              <p className="text-sm text-destructive">
+              <p className="type-body text-destructive">
                 Missing connection. Close this dialog and open setup from the
                 Confluence connector card.
               </p>
@@ -326,7 +328,7 @@ export function ConfluenceSetupWizard({
               />
             ) : null}
             {bodyId === "workspaces" && !atlassianConnectionId ? (
-              <p className="text-sm text-destructive">
+              <p className="type-body text-destructive">
                 Missing connection. Close this dialog and open setup from the
                 Confluence connector card.
               </p>

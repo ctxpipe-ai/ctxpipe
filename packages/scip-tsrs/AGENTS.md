@@ -12,6 +12,7 @@ Run each command in `packages/scip-tsrs/`. `rust-toolchain.toml` pins the Rust v
 - Test: `cargo test --locked`. The snapshot tests run `scip lint`, so the pinned `scip` must be on `PATH`: `scripts/install-scip.sh ~/.local/bin` installs the version of `scip-cli.txt` and checks its SHA-256.
 - Format and lint: `cargo fmt` and `cargo clippy --locked -- -D warnings`.
 - Snapshot update: `UPDATE_SNAPSHOTS=1 cargo test --locked --test snapshots` writes the actual outputs and the unexplained differences to `tests/snapshots/actual/`. Read `tests/snapshots/README.md`.
+- Parity harness: `bench/run.sh --parity --results <folder>` indexes the repositories of `bench/repos.tsv` with scip-tsrs and scip-typescript 0.6.2, compares them with `scip_diff`, runs `scip lint` and writes `parity.md`. Read `PARITY.md`. The host check `build:scip-tsrs-parity:packages/scip-tsrs/bench/run.sh` runs it through `factory check` when the indexer, its pins or the harness changes.
 - Compare two indexes: use `scip_diff` of [`packages/scip-diff`](../scip-diff/AGENTS.md). Run `cargo run --release --locked -- <reference.scip> <candidate.scip> --source-root <dir>` in `packages/scip-diff/`. It compares the occurrences by document, range and role.
 
 The check `cargo:test:packages/scip-tsrs/Cargo.toml` runs `cargo fmt --check`, `cargo clippy --locked -- -D warnings` and `cargo test --locked` (`scripts/checks/projects.mjs`).

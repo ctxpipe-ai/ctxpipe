@@ -12,7 +12,7 @@ model, trial and arm config. `--tier` takes the tasks of a split, with the
 arms, models, trials and caps of tiers.json. `--candidate REF` (once for each
 candidate) runs a generation: each candidate build and the kept build, each a
 backend of the bench stack, interleaved on the same tasks, with a B1+
-sentinel, at most four agents at a time. After each run, it checks that each
+sentinel, four agents at a time by default. After each run, it checks that each
 Claude generation of the run used Anthropic with the Anthropic key of the
 account (BYOK), and stops the batch when one did not. Then `analyze.py`
 writes report.{json,md}, with the keep rule of each candidate. See README.md.
@@ -21,8 +21,11 @@ Environment (run.py gives Harbor only PATH, HOME, DOCKER_HOST and the values
 of the two sidecars):
   ANTHROPIC_AUTH_TOKEN  the model key of `factory eval`. Only the model gateway gets it.
   ANTHROPIC_BASE_URL    the Anthropic-compatible endpoint of that key
-  CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate the org
-                        key of the bench stack (the keychain item orgbench-local-api-key). Only the MCP proxy gets it.
+  CTXPIPE_API_KEY       the read-scope key of the bench org (CTX arm), or with --candidate or --kept the org
+                        key of the bench stack (the keychain item orgbench-local-api-key, or orgbench-local-api-key-<ctxOrg> for a twin
+                        of another org). Only the MCP proxy gets it.
+                        A comma-separated list gives each agent at a time its own key, for example the
+                        personal keys orgbench-local-user-key-1 to -8 of the stack: more than four agents need it.
   DOCKER_HOST           the Docker of Harbor
   HYPERDX_ACCESS_KEY, HYPERDX_CF_ACCESS_CLIENT_ID, HYPERDX_CF_ACCESS_CLIENT_SECRET
                         the recorder reads the server spans of the CTX arm from HyperDX;
@@ -35,6 +38,7 @@ import concurrent.futures
 import hashlib
 import json
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -62,8 +66,13 @@ from record import (
 BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "cache"
 # The agents of one invocation at a time: the bench stack is like
-# production, and more agents overload it.
-MAX_AGENTS = 4
+# production, and more agents overload it. More than AGENTS_PER_KEY agents
+# need one key for each agent (`agent_keys`); stack.sh up mints MAX_AGENTS
+# personal keys.
+MAX_AGENTS = 8
+# The agents that can share one key: the MCP server allows 8 calls in flight
+# for each principal, and an agent has up to 3 in flight (Step 21).
+AGENTS_PER_KEY = 4
 
 
 # Harbor gives the instruction to the agent as one environment value, and
@@ -124,8 +133,22 @@ def check_task(task_dir):
         raise SystemExit(f'{task_dir.name}: task.toml must set [agent] network_mode = "allowlist", allowed_hosts = [] and [verifier] network_mode = "no-network"')
 
 
-def preamble(config, twin, arm):
-    where = arm["where"].format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"])
+def task_repos(task_dir):
+    """The repositories of a question (`repos` of task.toml), each as (`owner/name`, the folder of its checkout)."""
+    return [(repo, repo.split("/")[1]) for repo in task_config(task_dir)["metadata"]["repos"]]
+
+
+def checkout(repos):
+    """The sentence that names the checkout of each repository of the question, with its git remote."""
+    places = ", ".join(f"https://github.com/{repo} in /app/org/repos/{name}" for repo, name in repos)
+    return f"The repositories of the question are checked out at the snapshot commit: {places}."
+
+
+def preamble(config, twin, arm, arm_name, repos):
+    # A twin can give an arm its own sources text (`where` of the twin). A
+    # build of a generation (`ctx:kept`, `ctx:c1`) is its arm (`ctx`).
+    where = twin.get("where", {}).get(arm_name.split(":")[0], arm["where"])
+    where = where.format(ctxOrg=twin["ctxOrg"], ctxWorkspace=twin["ctxWorkspace"], checkout=checkout(repos))
     return config["preamble"].format(about=twin["about"], where=where)
 
 
@@ -150,7 +173,9 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
         # The diagnostic arm: Claude Code sends each MCP tool in each request,
         # with no ToolSearch tool and no deferred MCP tool (tool search).
         agent["env"] = {"ENABLE_TOOL_SEARCH": "false"}
-    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml")]}
+    # Each trial: the model gateway, and the read timeout of the egress
+    # sidecar of Harbor (egress-sidecar.yaml, CTX-1917).
+    environment = {"type": "docker", "extra_docker_compose": [str(BENCH / "model-gateway.yaml"), str(BENCH / "egress-sidecar.yaml")]}
     if arm["mcp"]:
         # The proxy adds the bench key and the conversation id of the run
         # (mcp-proxy.yaml): the agent container has no key.
@@ -160,9 +185,28 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     if arm["mountCorpus"]:
         environment["mounts"] = [{"type": "bind", "source": str(corpus_dir), "target": "/app/org", "read_only": True}]
     if arm.get("mountRepos"):
-        # Only the repositories of the corpus: no file of the context repo.
-        environment["mounts"] = [{"type": "bind", "source": str(corpus_dir / "repos"), "target": "/app/org/repos", "read_only": True}]
-    if arm.get("sourceTools"):
+        # The checkout of each repository of the question: no other
+        # repository, and no file of the context repo.
+        environment["mounts"] = [
+            {"type": "bind", "source": str(corpus_dir / "repos" / name), "target": f"/app/org/repos/{name}", "read_only": True}
+            for _, name in task_repos(task_dir)
+        ]
+    if arm.get("sourceTools") and twin.get("store"):
+        # The store twin with the GitHub and Atlassian MCP servers
+        # (store-tools.yaml): the agent reaches no real host of the org.
+        environment["extra_docker_compose"].append(str(BENCH / "store-tools.yaml"))
+        hosts += ["github-snapshot", "atlassian-snapshot", "lists-snapshot"]
+        agent["mcp_servers"] = [
+            {
+                "name": "github",
+                "transport": "streamable-http",
+                "url": "http://github-snapshot:8082/",
+                # The server takes a token of each request; the twin needs none, so this one is not a credential.
+                "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
+            },
+            {"name": "atlassian", "transport": "streamable-http", "url": "http://atlassian-snapshot:8083/mcp"},
+        ]
+    elif arm.get("sourceTools"):
         # The GitHub MCP server and the Zulip API of the source twin
         # (source-tools.yaml): the twin serves the snapshot, so the agent
         # reaches no real GitHub or Zulip host.
@@ -175,7 +219,7 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
             # The server takes a token of each request; the twin needs none, so this one is not a credential.
             "headers": {"Authorization": "Bearer ${GITHUB_SNAPSHOT_TOKEN}"},
         }]
-    instructions = [preamble(config, twin, arm)]
+    instructions = [preamble(config, twin, arm, arm_name, task_repos(task_dir))]
     if arm["goldContext"]:
         instructions.append(gold_context(task_dir, corpus_dir))
     return {
@@ -190,20 +234,43 @@ def job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, corpu
     }
 
 
-# The token that the GitHub MCP server needs in each request. The twin needs
-# no token, so it is no credential; the server checks only its prefix.
+# The token that the GitHub MCP server needs in each request, and that the
+# Atlassian MCP server sends. The twin needs no token, so it is no
+# credential; the GitHub server checks only its prefix.
 SNAPSHOT_TOKEN = "ghp_orgbench-snapshot"
 
 
-def source_tools_hash():
-    """The hash of the source twin and its Compose file: a part of the cache key of an arm with source tools."""
+def source_tools_hash(twin):
+    """The hash of the source twin and its Compose file (and the manifest of a store): a part of the cache key of an arm with source tools."""
     digest = hashlib.sha256()
-    for name in ("source_twin.py", "source-tools.yaml", "twin-frontmatter.ts"):
+    names = ("source_twin.py", "store_twin.py", "store-tools.yaml") if twin.get("store") else ("source_twin.py", "source-tools.yaml", "twin-frontmatter.ts")
+    for name in names:
         digest.update(name.encode() + b"\0" + (BENCH / name).read_bytes() + b"\0")
+    if twin.get("store"):
+        digest.update((Path(twin["store"]).expanduser() / "manifest.json").read_bytes())
     return digest.hexdigest()
 
 
-def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
+def agent_keys(value, concurrency):
+    """The bench keys of the agents at a time, from CTXPIPE_API_KEY: one key for each agent.
+
+    One key is the key of each agent. The MCP server limits the calls in
+    flight of each principal, so more than AGENTS_PER_KEY agents need a list,
+    with at least one key for each agent.
+    """
+    keys = [key for key in (value or "").split(",") if key]
+    if not keys:
+        raise SystemExit("CTXPIPE_API_KEY is not set: an MCP arm needs the bench key")
+    if len(keys) > 1:
+        if len(keys) < concurrency:
+            raise SystemExit(f"CTXPIPE_API_KEY has {len(keys)} keys for {concurrency} agents at a time: give one key for each agent")
+        return keys
+    if concurrency > AGENTS_PER_KEY:
+        raise SystemExit(f"{concurrency} agents at a time need one key for each agent in CTXPIPE_API_KEY (comma-separated): with one key, they share the in-flight limit of one principal")
+    return keys * concurrency
+
+
+def harbor_env(args, config, twin, arm, model, run_id, endpoint, corpus_dir=None, key=None):
     """The environment of Harbor: a small allowlist, not a copy of the host environment.
 
     The model key goes only to the model gateway, and the bench key only to
@@ -224,7 +291,16 @@ def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
         MODEL_GATEWAY_BUDGET_USD=str(model["runCapUsd"]),
         MODEL_GATEWAY_OUT=str(args.out / "gateway" / run_id),
     )
-    if arm.get("sourceTools"):
+    if arm.get("sourceTools") and twin.get("store"):
+        env.update(
+            GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            ATLASSIAN_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
+            STORE_TWIN_SCRIPT=str(BENCH / "store_twin.py"),
+            SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
+            STORE_TWIN_STORE=str(Path(twin["store"]).expanduser()),
+            SOURCE_TWIN_OUT=str(args.out / "sources" / run_id),
+        )
+    elif arm.get("sourceTools"):
         env.update(
             GITHUB_SNAPSHOT_TOKEN=SNAPSHOT_TOKEN,
             SOURCE_TWIN_SCRIPT=str(BENCH / "source_twin.py"),
@@ -236,7 +312,7 @@ def harbor_env(args, config, arm, model, run_id, endpoint, corpus_dir=None):
     if arm["mcp"]:
         env.update(
             MCP_PROXY_UPSTREAM=endpoint["url"],
-            MCP_PROXY_KEY=os.environ["CTXPIPE_API_KEY"],
+            MCP_PROXY_KEY=key,
             MCP_PROXY_CONVERSATION_ID=run_id,
             MCP_PROXY_TOOLS=",".join(arm["mcpTools"]),
             MCP_PROXY_MAX_TOOL_CALLS=str(config["maxToolCalls"]),
@@ -252,14 +328,20 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
         "task": tree_hash(task_dir),
         # Each repository as source@sha, and the context repo: a changed pin is a new key.
         "snapshot": corpus.snapshot(twin, size),
-        "harness": {"harbor": version("harbor"), "claudeCode": config["claudeCodeVersion"], "maxTurns": config["maxTurns"]},
+        # The egress sidecar of each trial is a part of the harness (CTX-1917).
+        "harness": {
+            "harbor": version("harbor"),
+            "claudeCode": config["claudeCodeVersion"],
+            "maxTurns": config["maxTurns"],
+            "egressSidecar": hashlib.sha256((BENCH / "egress-sidecar.yaml").read_bytes()).hexdigest(),
+        },
         "model": model,
-        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm)},
+        "arm": {"name": arm_name, **arm, "preamble": preamble(config, twin, arm, arm_name, task_repos(task_dir))},
         "trial": trial,
     }
     if arm.get("sourceTools"):
         # A change of the twin or of the pinned MCP server is a new key.
-        key["sourceTools"] = source_tools_hash()
+        key["sourceTools"] = source_tools_hash(twin)
     return hashlib.sha256(json.dumps(key, sort_keys=True).encode()).hexdigest()
 
 
@@ -375,20 +457,21 @@ def remove_dead_trials():
         print(f"removed {len(dead)} stopped trials of earlier invocations", flush=True)
 
 
-def start_builds(builds, started):
+def start_builds(builds, started, twin):
     """One backend of the bench stack for each build of a generation (`stack.sh backend start --name`).
 
     `builds` maps a name to a git ref. Each backend runs the checkout of its
     ref on its own port and its own copy of the database of the knowledge
     plane of its projection (`stack.sh plane`), and its spans have their own
-    environment (`local-bench-<name>`). `started` gets the name of each
+    environment (`local-bench-<name>`). Each backend reads the plane of the
+    twin `twin`. `started` gets the name of each
     backend that this call started, so that only those stop at the end.
     """
     endpoints = {}
     for index, (name, ref) in enumerate(builds.items()):
         checkout = stack("checkout", ref)
         # The first build of a generation takes port 3670, each next one the next port.
-        backend = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
+        backend = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index), "--twin", twin))
         started.append(name)
         endpoints[name] = {"url": backend["mcpUrl"], "telemetry": backend["telemetryEnv"], "ref": ref, "sha": Path(checkout).name, "plane": backend["plane"]}
         print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {backend['mcpUrl']} on the plane {backend['plane']} (spans {backend['telemetryEnv']})", flush=True)
@@ -412,9 +495,9 @@ def main():
     parser.add_argument("--mcp-url", default="https://app.ctxpipe.ai/mcp", help="the MCP of the CTX arm with no --candidate (D4: production)")
     parser.add_argument("--telemetry-env", default="production", help="the DeploymentEnvironment of the MCP server spans (local-bench: the span files of the bench stack)")
     parser.add_argument("--candidate", action="append", default=[], metavar="REF", help="a generation: a candidate build (a git ref) against the kept build on the bench stack; give it once for each candidate")
-    parser.add_argument("--kept", default="origin/main", metavar="REF", help="the kept build of a generation (default: origin/main)")
+    parser.add_argument("--kept", metavar="REF", help="the kept build of a generation (default: origin/main); alone, the CTX arm runs this build on the bench stack, and the other arms run too")
     parser.add_argument("--no-tool-search-arm", action="store_true", help="a generation also runs the diagnostic arm: the kept build with Claude Code tool search off")
-    parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {MAX_AGENTS} in a generation, else 1; at most {MAX_AGENTS})")
+    parser.add_argument("--concurrency", type=int, help=f"agents at a time (default: {AGENTS_PER_KEY} in a generation, else 1; at most {MAX_AGENTS}, more than {AGENTS_PER_KEY} with one key for each agent)")
     parser.add_argument("--sentinel", type=int, help="the B1+ sentinel of a generation: B1+ runs again on the first N tasks (default: tiers.json)")
     parser.add_argument("--no-cache", action="store_true", help="run each baseline arm again and refresh its cache record; run the smoke tier again")
     args = parser.parse_args()
@@ -433,9 +516,14 @@ def main():
         raise SystemExit(f"--cap-usd {cap_usd} is above the cap of the tier {args.tier} (${tier['capUsd']})")
     if args.tier == "smoke" and (models != ["haiku"] or arms != ["ctx"] or args.candidate):
         raise SystemExit("the smoke tier runs only the CTX arm with Haiku; --mcp-url names the stack under test")
-    concurrency = args.concurrency or (MAX_AGENTS if args.candidate else 1)
+    concurrency = args.concurrency or (AGENTS_PER_KEY if args.candidate else 1)
     if not 1 <= concurrency <= MAX_AGENTS:
         raise SystemExit(f"--concurrency must be 1 to {MAX_AGENTS}: the bench stack is like production, and more agents overload it")
+    # The free keys of the agent slots: each CTX run takes one for its slot.
+    keys = queue.SimpleQueue()
+    if any(config["arms"][arm.split(":")[0]]["mcp"] for arm in arms):
+        for key in agent_keys(os.environ.get("CTXPIPE_API_KEY"), concurrency):
+            keys.put(key)
     run_cap = (tier or {}).get("runCapUsd")
     if args.run_cap_usd is not None:
         if args.run_cap_usd > min(run_cap or float("inf"), *(config["models"][m]["runCapUsd"] for m in models)):
@@ -447,13 +535,13 @@ def main():
             raise SystemExit("--server-reserve-usd can lower the reserve of a CTX run, never raise it")
         server_reserve = args.server_reserve_usd
     builds = {}
-    if args.candidate:
+    if args.candidate or args.kept:
         # Production cannot serve unmerged code (D4): each build of a
         # generation, the kept one too, is a backend of the bench stack on the
         # same hydrated store (README.md, "Generations").
         if "ctx" not in arms:
-            raise SystemExit("--candidate needs the arm ctx")
-        builds = {build_of(KEPT): args.kept} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
+            raise SystemExit("--candidate and --kept need the arm ctx")
+        builds = {build_of(KEPT): args.kept or "origin/main"} | {f"c{i}": ref for i, ref in enumerate(args.candidate, 1)}
         ctx_arms = [f"ctx:{name}" for name in builds] + ([NO_TOOL_SEARCH] if args.no_tool_search_arm else [])
         arms = [a for a in arms if a != "ctx"] + ctx_arms
     elif args.no_tool_search_arm:
@@ -562,7 +650,7 @@ def main():
         with lock:
             if state["corpus"] is None:
                 state["corpus"] = corpus.build(twin, args.repos)
-                if any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
+                if not twin.get("store") and any(config["arms"][a.split(":")[0]].get("sourceTools") for a in arms):
                     corpus.twin_frontmatter(state["corpus"])
             return state["corpus"]
 
@@ -588,13 +676,21 @@ def main():
                 lock.notify_all()
 
     def attempts(job, reserve, held):
-        model_name, model, arm_name, task, trial, cached, cache_path = job
-        base = arm_name.split(":")[0]
+        base = job[2].split(":")[0]
         arm = config["arms"][base]
+        # The run keeps the key of its agent slot until its last attempt ends.
+        key = keys.get_nowait() if arm["mcp"] else None
+        try:
+            run_attempts(job, reserve, held, base, arm, key)
+        finally:
+            if key:
+                keys.put(key)
+
+    def run_attempts(job, reserve, held, base, arm, key):
+        model_name, model, arm_name, task, trial, cached, cache_path = job
         endpoint = endpoints[build_of(arm_name)] if arm["mcp"] else None
-        key = os.environ.get("CTXPIPE_API_KEY") if arm["mcp"] else None
         task_dir = args.tasks_dir / task
-        files = corpus_dir() if arm["mountCorpus"] or arm["goldContext"] or arm.get("sourceTools") else None
+        files = corpus_dir() if arm["mountCorpus"] or arm.get("mountRepos") or arm["goldContext"] or arm.get("sourceTools") else None
         run = None
         for attempt in range(1, 4):
             if attempt > 1:
@@ -622,7 +718,7 @@ def main():
             with (args.out / "logs" / f"{run_id}.log").open("w") as log:
                 subprocess.run(
                     [str(Path(sys.executable).parent / "harbor"), "run", "--config", str(config_path), "--yes", "--no-delete"],
-                    check=False, env=harbor_env(args, config, arm, model, run_id, endpoint, files),
+                    check=False, env=harbor_env(args, config, twin, arm, model, run_id, endpoint, files, key),
                     stdout=log if concurrency > 1 else None, stderr=subprocess.STDOUT if concurrency > 1 else None,
                 )
             ended = time.time()
@@ -684,7 +780,7 @@ def main():
     try:
         remove_dead_trials()
         if builds:
-            endpoints = start_builds(builds, started_backends)
+            endpoints = start_builds(builds, started_backends, args.twin)
         invocation = args.out / "invocation.json"
         builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
         new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"], "plane": e["plane"]} for name, e in endpoints.items()} if builds else None
@@ -726,7 +822,7 @@ def main():
                         append({**cached, "cached": True})
                         print(f"cached {model_name} {arm_name} {task} trial {trial}", flush=True)
                         continue
-                    if builds and not fresh:
+                    if args.candidate and not fresh:
                         print(f"skip {model_name} {arm_name} {task} trial {trial}: not in the cache, and a generation takes its baselines from the cache", flush=True)
                         continue
                 # The model gateway stops the agent at the cap of the run. The

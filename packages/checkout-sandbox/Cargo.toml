@@ -1,0 +1,15 @@
+[package]
+name = "checkout-sandbox"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Runs one codesearch job in a sandbox: a job uid, Landlock and a seccomp filter (ADR-079)"
+license = "MIT"
+
+[[bin]]
+name = "checkout-sandbox"
+path = "src/main.rs"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+landlock = "0.4.8"
+libc = "0.2.191"

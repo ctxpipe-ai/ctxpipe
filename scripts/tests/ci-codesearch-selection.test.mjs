@@ -81,7 +81,7 @@ if (args[0] === "run") {
     import { runCodesearchImage } from "./scripts/checks/lanes.mjs"
     import { setLogDirectory } from "./scripts/checks/log.mjs"
     setLogDirectory(${JSON.stringify(join(dir, "logs"))})
-    process.stdout.write(JSON.stringify(runCodesearchImage(${JSON.stringify(checks)})))
+    process.stdout.write(JSON.stringify(await runCodesearchImage(${JSON.stringify(checks)})))
   `,
     ],
     {
@@ -138,6 +138,7 @@ test("a failed unselected file does not change a selected passing record", (t) =
     "apps/codesearch/scripts/run-vitest-contracts.mjs",
     "scripts/checks/lanes.mjs",
     "scripts/checks/log.mjs",
+    "scripts/checks/prerequisites.mjs",
     "scripts/checks/trace.mjs",
     "scripts/ci/vitest-launch.mjs",
     "scripts/ci/check-test-report.mjs",

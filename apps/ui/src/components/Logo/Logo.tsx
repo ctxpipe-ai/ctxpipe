@@ -1,4 +1,6 @@
-import type { ImgHTMLAttributes } from "react"
+import type { ImgHTMLAttributes, ReactNode } from "react"
+
+import { cn } from "@/lib/utils"
 
 /**
  * The ctxpipe logo mark as an image. Use it where the logo needs no link; use
@@ -10,11 +12,48 @@ export function Logo(props: ImgHTMLAttributes<HTMLImageElement>) {
   return <img src={`${import.meta.env.BASE_URL}ctx_.svg`} alt="" {...props} />
 }
 
-/** The large logo at the top center of an auth card. */
+/**
+ * The large logo at the top center of an auth card. `top-3` puts the ink of
+ * the logo 24 px below the top edge of the card, the padding of its sides.
+ * Give the card `authLogoCardPaddingTop`, so that its text starts below the
+ * logo.
+ */
 export function AuthLogoBadge() {
   return (
-    <div className="pointer-events-none absolute top-4 left-1/2 z-10 -translate-x-1/2">
+    <div className="pointer-events-none absolute top-3 left-1/2 z-10 -translate-x-1/2">
       <Logo alt="ctxpipe" className="h-16 w-16 select-none" draggable={false} />
+    </div>
+  )
+}
+
+/**
+ * The top padding of a card under `AuthLogoBadge`: the logo and the 24 px
+ * inset below it. Change it with the `top-3` of the badge. `AuthLogoCard`
+ * uses it; a Better Auth `AuthView` under the badge takes it as its class.
+ */
+export const authLogoCardPaddingTop = "pt-21"
+
+/**
+ * An auth card with the large logo at its top center, such as the device
+ * approval or the invitation card. The text starts below the logo, and the
+ * card has the 24 px padding on each side.
+ */
+export function AuthLogoCard(props: {
+  children: ReactNode
+  className?: string
+}) {
+  return (
+    <div className="relative mx-auto w-full max-w-sm">
+      <AuthLogoBadge />
+      <div
+        className={cn(
+          "ctx-border ctx-surface px-6 pb-6 shadow-none",
+          authLogoCardPaddingTop,
+          props.className,
+        )}
+      >
+        {props.children}
+      </div>
     </div>
   )
 }

@@ -1,4 +1,5 @@
 import {
+  link,
   mkdir,
   mkdtemp,
   realpath,
@@ -12,8 +13,10 @@ import { join, relative } from "node:path"
 import { afterEach, beforeEach, describe, expect, it } from "vitest"
 
 import {
+  findSymlinksOutsideCheckout,
   readContainedDirectory,
   readContainedFile,
+  readJobOutputFile,
   resolveContainedRealPath,
   resolveSafePath,
   resolveSafeReadableFilePath,
@@ -103,6 +106,23 @@ describe("paths inside the checkout", () => {
       (await readContainedFile(checkout, "in-dir/inner.txt")).toString(),
     ).toBe("inside\n")
     await expect(readContainedFile(checkout, "sub")).rejects.toThrow()
+  })
+
+  it("refuses a file with a second hard link, like a missing path", async () => {
+    // A hard link names the same file from another folder.
+    await link(join(tmpDir, "outside", "data.txt"), join(checkout, "hard.txt"))
+    await expect(readContainedFile(checkout, "hard.txt")).rejects.toMatchObject(
+      { code: "ENOENT" },
+    )
+    await expect(
+      readContainedFile(checkout, "hard.txt", "", 1024),
+    ).rejects.toMatchObject({ code: "ENOENT" })
+    await expect(
+      readJobOutputFile(join(checkout, "hard.txt")),
+    ).rejects.toMatchObject({ code: "ENOTREG" })
+    expect(
+      (await readJobOutputFile(join(checkout, "inside.txt"))).toString(),
+    ).toBe("inside\n")
   })
 
   it("reads at most one byte past the limit into a fixed buffer", async () => {
@@ -236,6 +256,52 @@ describe("paths inside the checkout", () => {
       await expect(listing).rejects.toMatchObject({ code: "ENOENT" })
     } else {
       expect(await listing).toEqual([])
+    }
+  })
+})
+
+describe("findSymlinksOutsideCheckout", () => {
+  it("finds each symlink whose target is outside the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "ctxpipe-symlinks-"))
+    const checkout = join(directory, "checkout")
+    try {
+      await mkdir(join(checkout, "src/nested"), { recursive: true })
+      await mkdir(join(checkout, ".git"))
+      await mkdir(join(directory, "other"))
+      await writeFile(join(directory, "secret.py"), "TOKEN = 1\n")
+      await writeFile(join(checkout, "src/main.py"), "x = 1\n")
+      await symlink(join(directory, "secret.py"), join(checkout, "file.py"))
+      await symlink("../../other", join(checkout, "src/dir"))
+      // The target does not exist yet: the literal target is checked.
+      await symlink("../../../later.py", join(checkout, "src/nested/gone.py"))
+      await symlink("../main.py", join(checkout, "src/nested/inside.py"))
+      await symlink("missing.py", join(checkout, "src/dangling.py"))
+      await symlink(join(directory, "secret.py"), join(checkout, ".git/hook"))
+      // `d` is the checkout root, so the kernel reads `d/../x.py` above the
+      // checkout. The text of the target alone points inside.
+      await mkdir(join(checkout, "a/b"), { recursive: true })
+      await symlink("../..", join(checkout, "a/b/d"))
+      await symlink("d/../later.py", join(checkout, "a/b/e.py"))
+      // `m` does not exist yet: a link that appears later decides where
+      // `m/../..` goes, so it counts as outside.
+      await symlink("m/../../x.py", join(checkout, "a/b/f.py"))
+      // Only the `.git` folder is skipped, not a name that holds `.git`.
+      await mkdir(join(checkout, "pkg\\.git\\assets"))
+      await symlink(
+        join(directory, "secret.py"),
+        join(checkout, "pkg\\.git\\assets/link.py"),
+      )
+
+      expect(await findSymlinksOutsideCheckout(checkout)).toEqual([
+        "a/b/e.py",
+        "a/b/f.py",
+        "file.py",
+        "pkg\\.git\\assets/link.py",
+        "src/dir",
+        "src/nested/gone.py",
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
     }
   })
 })

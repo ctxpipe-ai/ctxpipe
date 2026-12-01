@@ -1,23 +1,37 @@
 import { randomUUID } from "node:crypto"
 import {
-  copyFile,
+  lstat,
   mkdir,
+  open,
   readFile,
   rename,
   rm,
   stat,
   writeFile,
 } from "node:fs/promises"
+import { availableParallelism } from "node:os"
 import { basename, dirname, join, posix, relative, resolve } from "node:path"
 
 import { type Span, SpanStatusCode, trace } from "@opentelemetry/api"
 
-import { INDEXER_CACHE_DIR } from "../../config/paths.js"
+import {
+  INDEXER_CACHE_DIR,
+  repositoryIndexerCacheDir,
+  repositoryJobsDir,
+} from "../../config/paths.js"
 import { tryEmitIndexEvent } from "../../observability/indexingLog.js"
 import {
   mergeScipShardFiles,
   prefixScipDocumentPaths,
 } from "../graph/scipProto.js"
+import {
+  findSymlinksOutsideCheckout,
+  openJobOutputFile,
+  readContainedFile,
+  readJobOutputFile,
+  replaceCheckoutFile,
+} from "../repositories/paths.js"
+import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   findDartPackages,
   findDotnetRoots,
@@ -27,14 +41,14 @@ import {
 import { getIndexerProcessConcurrency } from "./capacityEnv.js"
 import { findCargoRoots } from "./cargoRoots.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
-import { relaxDotnetSdkPin } from "./dotnetSdkPin.js"
+import { prepareDotnetCheckout } from "./dotnetProjects.js"
 import { findGoRuns } from "./goModules.js"
 import {
   boundIndexerCache,
   indexerCacheEnv,
-  withIndexerRunDir,
+  withIndexerJobDir,
 } from "./indexerCache.js"
-import { withIndexerGoLimits } from "./indexerChildEnv.js"
+import { indexerChildEnv } from "./indexerChildEnv.js"
 import { withScipIndexerSlot } from "./indexerProcessSemaphore.js"
 import {
   CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY,
@@ -42,6 +56,7 @@ import {
   isMemoryFitFailure,
 } from "./memoryFitError.js"
 import { watchProcessRss } from "./processRss.js"
+import { preparePyreflyRun } from "./pyreflyRun.js"
 import { INDEX_CHILD_LOG_TAIL_BYTES, readStreamTail } from "./streamTail.js"
 import {
   prepareTypeScriptWorkspace,
@@ -51,10 +66,12 @@ import {
 /**
  * Direct upstream SCIP indexer CLIs. These commands run from the checkout root.
  *
- * - Go, Python, Java, Clang, Ruby, and .NET are the scip-code / Sourcegraph
+ * - Go, Java, Clang, Ruby, and .NET are the scip-code / Sourcegraph
  *   indexers.
  * - TypeScript uses scip-tsrs (packages/scip-tsrs, ADR-077). A project with
  *   `.svelte` files uses scip-typescript (`indexTypeScriptProject`).
+ * - Python uses `pyrefly check --report-scip`, with a run config that
+ *   codesearch writes for each run (`preparePyreflyRun`, ADR-078).
  * - Rust uses rust-analyzer's built-in `scip` command.
  * - Dart, PHP, and Debian use the executables published by scip-dart,
  *   scip-php, and debian-lsp respectively.
@@ -66,11 +83,10 @@ import {
  * package, and scip-go once for each Go module.
  */
 export const SCIP_INDEXER_ARGV: Readonly<
-  Record<ScipIndexerId, readonly string[]>
+  Record<Exclude<ScipIndexerId, "python">, readonly string[]>
 > = {
   go: ["scip-go", "index"],
   typescript: ["scip-tsrs", "index"],
-  python: ["scip-python", "index", "."],
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip"],
   clang: ["scip-clang", "--compdb-path=compile_commands.json"],
@@ -89,11 +105,10 @@ export const SCIP_INDEXER_ARGV: Readonly<
 }
 
 export const SCIP_INDEXER_OUTPUT_FLAG: Readonly<
-  Record<ScipIndexerId, string | null>
+  Record<Exclude<ScipIndexerId, "python">, string | null>
 > = {
   go: "--output",
   typescript: "--output",
-  python: "--output",
   java: "--output",
   rust: "--output",
   clang: "--index-output-path",
@@ -128,7 +143,26 @@ async function moveIndexerOutput(
     await rename(generatedPath, shardPath)
   } catch (error) {
     if (!isErrorWithCode(error, "EXDEV")) throw error
-    await copyFile(generatedPath, shardPath)
+    // Copy from one descriptor of a regular file that the job wrote, so that
+    // a job cannot swap in a symlink after a check.
+    const source = await openJobOutputFile(generatedPath)
+    const target = await open(shardPath, "w")
+    try {
+      const buffer = Buffer.alloc(1024 * 1024)
+      for (let position = 0; ;) {
+        const { bytesRead } = await source.read(
+          buffer,
+          0,
+          buffer.length,
+          position,
+        )
+        if (bytesRead === 0) break
+        await target.write(buffer, 0, bytesRead)
+        position += bytesRead
+      }
+    } finally {
+      await Promise.all([source.close(), target.close()])
+    }
     await rm(generatedPath)
   }
 }
@@ -159,9 +193,19 @@ async function withCheckoutMutex<Result>(
 
 async function runIndexerProcess(input: {
   indexerId: ScipIndexerId
+  /** The repository of the checkout: its cache and job folder (ADR-079). */
+  orgId: string
+  repoId: string
   checkoutPath: string
-  argv: string[]
+  /** The argv, or a function that makes it in the temp folder of the job. */
+  argv: string[] | ((tempDir: string) => Promise<string[]>)
   env?: Record<string, string | undefined>
+  /**
+   * No registry: Go, Cargo and Maven stay off the network. Set it only for a
+   * run with no network: the checkout sandbox (ADR-079, decision 5) or the
+   * no-network test lane.
+   */
+  offline?: boolean
   /** Node heap for Node-based indexers; set after the env allowlist. */
   heapMb?: number
   /** Stop the process as a memory-fit failure above this RSS. */
@@ -169,48 +213,66 @@ async function runIndexerProcess(input: {
 }): Promise<void> {
   await withScipIndexerSlot(async () => {
     await boundIndexerCacheBestEffort()
-    await withIndexerRunDir(INDEXER_CACHE_DIR, (tempDir) =>
-      trace.getTracer("codesearch").startActiveSpan(
-        "scip.indexer.process",
-        {
-          attributes: {
-            "scip.indexer": input.indexerId,
-            ...(input.heapMb ? { "scip.process.heap_mb": input.heapMb } : {}),
-            ...(input.rssLimitMb === undefined
-              ? {}
-              : { "scip.process.rss_limit_mb": input.rssLimitMb }),
+    // The layout and the scope gid of the repository (ADR-079): the checkout
+    // sandbox runs the job with this gid as its one supplementary group.
+    await prepareRepositoryScope(input.orgId, input.repoId)
+    const cacheDir = repositoryIndexerCacheDir(input.orgId, input.repoId)
+    await withIndexerJobDir(
+      {
+        jobsDir: repositoryJobsDir(input.orgId, input.repoId),
+        cacheDir,
+      },
+      (tempDir) =>
+        trace.getTracer("codesearch").startActiveSpan(
+          "scip.indexer.process",
+          {
+            attributes: {
+              "scip.indexer": input.indexerId,
+              ...(input.heapMb ? { "scip.process.heap_mb": input.heapMb } : {}),
+              ...(input.rssLimitMb === undefined
+                ? {}
+                : { "scip.process.rss_limit_mb": input.rssLimitMb }),
+            },
           },
-        },
-        async (span) => {
-          try {
-            await runIndexerSubprocess({ ...input, tempDir }, span)
-          } catch (error) {
-            const message = errorMessage(error)
-            span.recordException(error instanceof Error ? error : message)
-            span.setStatus({ code: SpanStatusCode.ERROR, message })
-            throw error
-          } finally {
-            span.end()
-          }
-        },
-      ),
+          async (span) => {
+            try {
+              const argv =
+                typeof input.argv === "function"
+                  ? await input.argv(tempDir)
+                  : input.argv
+              await runIndexerSubprocess(
+                { ...input, argv, tempDir, cacheDir },
+                span,
+              )
+            } catch (error) {
+              const message = errorMessage(error)
+              span.recordException(error instanceof Error ? error : message)
+              span.setStatus({ code: SpanStatusCode.ERROR, message })
+              throw error
+            } finally {
+              span.end()
+            }
+          },
+        ),
     )
   })
 }
 
 /**
- * Empty the indexer caches above 20 GB, before an indexer starts. A failed
+ * Above 20 GB in the indexer caches of all repositories, remove the caches of
+ * the least recently used repositories, before an indexer starts. A failed
  * check does not stop the index run.
  */
 async function boundIndexerCacheBestEffort(): Promise<void> {
   try {
-    const { bytes, emptied } = await boundIndexerCache(
+    const { bytes, removed } = await boundIndexerCache(
       INDEXER_CACHE_DIR,
       20 * 1024 ** 3,
     )
-    if (emptied) {
-      tryEmitIndexEvent("codesearch.index.scip.indexer_cache_emptied", {
+    if (removed > 0) {
+      tryEmitIndexEvent("codesearch.index.scip.indexer_caches_evicted", {
         bytes,
+        removedRepositoryCaches: removed,
       })
     }
   } catch (error) {
@@ -221,7 +283,11 @@ async function boundIndexerCacheBestEffort(): Promise<void> {
 }
 
 async function runIndexerSubprocess(
-  input: Parameters<typeof runIndexerProcess>[0] & { tempDir: string },
+  input: Parameters<typeof runIndexerProcess>[0] & {
+    argv: string[]
+    tempDir: string
+    cacheDir: string
+  },
   span: Span,
 ): Promise<void> {
   const subprocess = (() => {
@@ -229,14 +295,16 @@ async function runIndexerSubprocess(
       return Bun.spawn(input.argv, {
         cwd: input.checkoutPath,
         env: {
-          ...withIndexerGoLimits(input.env),
-          ...indexerCacheEnv(INDEXER_CACHE_DIR, input.tempDir),
+          ...indexerChildEnv(input.env),
+          ...indexerCacheEnv(input.cacheDir, input.tempDir, input.offline),
           ...(input.heapMb
             ? { NODE_OPTIONS: `--max-old-space-size=${input.heapMb}` }
             : {}),
         },
         stdout: "pipe",
         stderr: "pipe",
+        // Its own process group, so that no child of the indexer lives on.
+        detached: true,
       })
     } catch (error) {
       throw new Error(
@@ -267,11 +335,15 @@ async function runIndexerSubprocess(
         })
 
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
+    const output = Promise.all([
       readStreamTail(subprocess.stdout, INDEX_CHILD_LOG_TAIL_BYTES),
       readStreamTail(subprocess.stderr, INDEX_CHILD_LOG_TAIL_BYTES),
-      subprocess.exited,
     ])
+    const exitCode = await subprocess.exited
+    // A child that lives on (an MSBuild node, a compiler server) keeps its
+    // memory, and it can keep the output pipes open.
+    killProcessGroup(pid)
+    const [stdout, stderr] = await output
     span.setAttribute("process.exit.code", exitCode)
     // Record the peak memory and the CPU time of the indexer for the
     // ingestion profile. Bun gives no usage before the process exits, and it
@@ -297,8 +369,8 @@ async function runIndexerSubprocess(
     const acceptedSorbetErrorExit =
       input.indexerId === "ruby" &&
       exitCode === 100 &&
-      (await stat(input.argv.at(-1) as string).then(
-        (shard) => shard.size > 0,
+      (await lstat(input.argv.at(-1) as string).then(
+        (shard) => shard.isFile() && shard.size > 0,
         () => false,
       ))
     if (exitCode !== 0 && !acceptedSorbetErrorExit) {
@@ -321,13 +393,24 @@ async function runIndexerSubprocess(
   }
 }
 
+function killProcessGroup(pid: number): void {
+  if (!(pid > 1)) return
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch (error) {
+    // ESRCH: the group has no process left.
+    if (!isErrorWithCode(error, "ESRCH")) throw error
+  }
+}
+
 async function verifyShard(
   indexerId: ScipIndexerId,
   shardPath: string,
 ): Promise<void> {
-  let shardStat: Awaited<ReturnType<typeof stat>>
+  let shardStat: Awaited<ReturnType<typeof lstat>>
   try {
-    shardStat = await stat(shardPath)
+    // lstat: a job can put a symlink at its output (ADR-079, decision 4).
+    shardStat = await lstat(shardPath)
   } catch (error) {
     if (isErrorWithCode(error, "ENOENT")) {
       throw new Error(
@@ -358,12 +441,14 @@ async function verifyShard(
  */
 export async function runScipIndexer(input: {
   indexerId: ScipIndexerId
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
-  const outputFlag = SCIP_INDEXER_OUTPUT_FLAG[input.indexerId]
 
   // Join the checkout queue before any await, so runs on one checkout start
   // in the order they were requested.
@@ -395,14 +480,12 @@ export async function runScipIndexer(input: {
       return runDartIndexer({ ...input, shardPath })
     })
   }
-  const fileExists = (path: string) =>
-    stat(join(input.checkoutPath, path)).then(
-      () => true,
-      () => false,
-    )
   if (
     input.indexerId === "clang" &&
-    !(await fileExists("compile_commands.json"))
+    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
+      () => true,
+      () => false,
+    ))
   ) {
     await mkdir(dirname(shardPath), { recursive: true })
     skipIndexer({ indexerId: "clang" }, "no_compilation_database")
@@ -410,36 +493,23 @@ export async function runScipIndexer(input: {
     return {}
   }
 
-  // scip-php reads the dependencies from the vendor folder of the checkout,
-  // and gives no index without it. The indexers download no dependency
-  // (ADR-079), so a checkout without the folder is a clean skip. A checkout
-  // that has the folder still starts scip-php, and the scip-php install of
-  // the image has no vendor folder of its own, so that run fails (CTX-1875).
-  if (
-    input.indexerId === "php" &&
-    !(
-      (await fileExists("vendor/autoload.php")) &&
-      (await fileExists("vendor/composer/installed.php"))
-    )
-  ) {
-    await mkdir(dirname(shardPath), { recursive: true })
-    skipIndexer({ indexerId: "php" }, "no_vendor_directory")
-    await writeEmptyShard(shardPath)
-    return {}
+  // The TypeScript run adds workspace links to the checkout while it runs.
+  // The mutex keeps them away from the symlink scan and the pyrefly run.
+  if (input.indexerId === "python") {
+    return withCheckoutMutex(input.checkoutPath, async () => {
+      await runPythonIndexer({ ...input, shardPath })
+      return {}
+    })
   }
 
+  const indexerId = input.indexerId
+  const outputFlag = SCIP_INDEXER_OUTPUT_FLAG[indexerId]
   if (outputFlag) {
     await mkdir(dirname(shardPath), { recursive: true })
-    const argv = [...SCIP_INDEXER_ARGV[input.indexerId], outputFlag, shardPath]
+    const argv = [...SCIP_INDEXER_ARGV[indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
     try {
-      await runIndexerProcess({
-        ...input,
-        argv,
-        ...(input.indexerId === "python"
-          ? { heapMb: nodeIndexerHeapMb() }
-          : {}),
-      })
+      await runIndexerProcess({ ...input, argv })
       await verifyShard(input.indexerId, shardPath)
     } catch (error) {
       await removeFileBestEffort(shardPath)
@@ -448,8 +518,19 @@ export async function runScipIndexer(input: {
     return {}
   }
 
+  // In the checkout queue, so runs on one checkout start in the order they
+  // were requested.
   await withCheckoutMutex(input.checkoutPath, async () => {
     await mkdir(dirname(shardPath), { recursive: true })
+    const skipReason =
+      input.indexerId === "php"
+        ? await phpSkipReason(input.checkoutPath)
+        : undefined
+    if (skipReason) {
+      skipIndexer({ indexerId: input.indexerId }, skipReason)
+      await writeEmptyShard(shardPath)
+      return
+    }
     const generatedPath = join(resolve(input.checkoutPath), "index.scip")
     const temporaryPath = join(
       dirname(shardPath),
@@ -461,7 +542,7 @@ export async function runScipIndexer(input: {
     try {
       await runIndexerProcess({
         ...input,
-        argv: [...SCIP_INDEXER_ARGV[input.indexerId]],
+        argv: [...SCIP_INDEXER_ARGV[indexerId]],
       })
       await moveIndexerOutput(generatedPath, temporaryPath)
       await rename(temporaryPath, shardPath)
@@ -485,6 +566,88 @@ export async function runScipIndexer(input: {
 }
 
 /**
+ * Index the Python files with pyrefly (ADR-078). pyrefly follows symlinks,
+ * so a checkout with a symlink to a path outside it is not indexed: the
+ * Python run fails with an error that names the symlinks, and the other
+ * languages continue.
+ */
+async function runPythonIndexer(input: {
+  orgId: string
+  repoId: string
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+  offline?: boolean
+}): Promise<void> {
+  await mkdir(dirname(input.shardPath), { recursive: true })
+  await rm(input.shardPath, { force: true })
+  try {
+    const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
+    if (outside.length > 0) {
+      const names = outside.slice(0, 3).join(", ")
+      const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
+      throw new Error(
+        `Python code intelligence was not indexed: the repository has symlinks to paths outside it (${names}${more})`,
+      )
+    }
+    await runIndexerProcess({
+      indexerId: "python",
+      orgId: input.orgId,
+      repoId: input.repoId,
+      checkoutPath: input.checkoutPath,
+      env: input.env,
+      offline: input.offline,
+      // pyrefly has no heap flag: the RSS watch keeps it inside its share.
+      rssLimitMb: indexerProcessMemoryMb(),
+      argv: async (runDir) =>
+        preparePyreflyRun({
+          checkoutPath: input.checkoutPath,
+          shardPath: input.shardPath,
+          runDir,
+          threads: await pyreflyThreads(),
+        }),
+    })
+    await verifyShard("python", input.shardPath)
+  } catch (error) {
+    await removeFileBestEffort(input.shardPath)
+    throw error
+  }
+}
+
+/**
+ * The pyrefly threads: the CPU share of one process slot. Only one SCIP
+ * indexer runs at a time, and `zoekt-index` can use the other slots. In
+ * production (two vCPUs, two slots) it is one thread.
+ */
+async function pyreflyThreads(): Promise<number> {
+  const cpuMax = await readFile("/sys/fs/cgroup/cpu.max", "utf8").catch(
+    () => undefined,
+  )
+  return slotCpuShare({
+    cpuMax,
+    cpus: availableParallelism(),
+    slots: getIndexerProcessConcurrency(),
+  })
+}
+
+/**
+ * The whole CPUs of one process slot, at least one. A container can see the
+ * CPUs of its host, so the CPU limit of the cgroup (`cpu.max` of cgroup v2:
+ * `<quota> <period>`, or `max <period>` with no limit) counts when it is
+ * lower.
+ */
+export function slotCpuShare(input: {
+  cpuMax: string | undefined
+  cpus: number
+  slots: number
+}): number {
+  const [quota, period] = (input.cpuMax ?? "").trim().split(/\s+/).map(Number)
+  const limit =
+    quota && period && quota > 0 && period > 0 ? quota / period : Infinity
+  return Math.max(1, Math.floor(Math.min(input.cpus, limit) / input.slots))
+}
+
+/**
  * The memory of one SCIP indexer process. Only one SCIP indexer runs at a
  * time (`withScipIndexerSlot`), so it gets the part of 80% of the container
  * that the other users leave (CTX-1837):
@@ -505,11 +668,10 @@ function indexerProcessMemoryMb(): number | undefined {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-python, and scip-typescript for
- * a Svelte project): the process memory less 256 MB outside the heap (it was
- * about 170 MB). In a 6 GiB container with two slots, the heap is 2995 MB.
- * With no memory limit, the heap is 4096 MB. The heap is never less than
- * 512 MB.
+ * The V8 heap of a Node-based indexer (scip-typescript for a Svelte
+ * project): the process memory less 256 MB outside the heap (it was about
+ * 170 MB). In a 6 GiB container with two slots, the heap is 2995 MB. With no
+ * memory limit, the heap is 4096 MB. The heap is never less than 512 MB.
  */
 function nodeIndexerHeapMb(): number {
   const memoryMb = indexerProcessMemoryMb()
@@ -538,9 +700,12 @@ type ProjectOutcome =
  *   incidental, so the run soft-skips with an empty shard.
  */
 async function runTypeScriptIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const workspace = await scanTypeScriptWorkspace(input.checkoutPath)
   const { configPaths, standaloneConfig, cleanup } =
@@ -651,9 +816,12 @@ async function runTypeScriptIndexer(input: {
  * and scip-typescript writes the same symbol strings and messages.
  */
 async function indexTypeScriptProject(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
   configPath: string
   svelte: boolean
 }): Promise<ProjectOutcome> {
@@ -686,8 +854,11 @@ async function indexTypeScriptProject(input: {
       try {
         await runIndexerProcess({
           indexerId: "typescript",
+          orgId: input.orgId,
+          repoId: input.repoId,
           checkoutPath: input.checkoutPath,
           env: input.env,
+          offline: input.offline,
           heapMb,
           rssLimitMb,
           argv: [...argv, "--output", shard, input.configPath],
@@ -725,6 +896,8 @@ async function indexTypeScriptProject(input: {
 type SkipReason =
   | "no_compilation_database"
   | "no_vendor_directory"
+  | "vendor_without_reference"
+  | "php_parser_conflict"
   | "no_build_root"
   | "build_failed"
   | "no_semanticdb"
@@ -751,6 +924,83 @@ function skipIndexer(
   })
 }
 
+/**
+ * Why scip-php 0.0.2 cannot index the checkout, from its vendor folder, or
+ * undefined. This check reads `installed.php` as text. scip-php itself runs
+ * the autoloader of the repository, as other indexers run build scripts.
+ *
+ * - scip-php reads the dependencies from the vendor folder of the checkout,
+ *   and the indexers download no dependency (ADR-079).
+ * - scip-php stops when the root package has no reference (a vendor folder
+ *   installed outside git).
+ * - The autoloader of the repository comes before the one of scip-php, so
+ *   nikic/php-parser 5 replaces the version 4 of scip-php, and it stops.
+ *
+ * An `installed.php` that is too large or that cannot be read is skipped as
+ * `no_vendor_directory`.
+ */
+async function phpSkipReason(
+  checkoutPath: string,
+): Promise<SkipReason | undefined> {
+  const hasAutoload = await stat(join(checkoutPath, "vendor/autoload.php"))
+    .then((stats) => stats.isFile())
+    .catch(() => false)
+  const installed = hasAutoload
+    ? await readContainedFile(
+        checkoutPath,
+        "vendor/composer/installed.php",
+        "",
+        4 * 1024 * 1024,
+      ).catch(() => undefined)
+    : undefined
+  if (installed === undefined || !Buffer.isBuffer(installed))
+    return "no_vendor_directory"
+  const text = installed.toString("utf8")
+  const root = phpArrayBody(text, "root")
+  if (root === undefined || /'reference'\s*=>\s*null\b/i.test(root))
+    return "vendor_without_reference"
+  const phpParser = phpArrayBody(text, "nikic/php-parser") ?? ""
+  // `version` is 5.0.0.0 for a release, and 9999999-dev for a branch, which
+  // has its version in an alias such as 5.x-dev.
+  const versions = [
+    ...phpParser.matchAll(/'version'\s*=>\s*'(\d+)\./g),
+    ...(phpArrayBody(phpParser, "aliases") ?? "").matchAll(/'(\d+)\./g),
+  ]
+  if (versions.some(([, major]) => Number(major) >= 5))
+    return "php_parser_conflict"
+  return undefined
+}
+
+/**
+ * The body of the first `'key' => array(…)` of PHP source, up to its own
+ * closing parenthesis, or undefined. One pass over the text, which skips
+ * quoted strings, so the time is linear in the size of the text.
+ */
+function phpArrayBody(source: string, key: string): string | undefined {
+  const head = new RegExp(`'${key}'\\s*=>\\s*array\\s*\\(`, "y")
+  for (
+    let at = source.indexOf(`'${key}'`);
+    at !== -1;
+    at = source.indexOf(`'${key}'`, at + 1)
+  ) {
+    head.lastIndex = at
+    if (!head.test(source)) continue
+    let depth = 1
+    for (let i = head.lastIndex; i < source.length; i++) {
+      const char = source[i]
+      if (char === "'" || char === '"') {
+        for (i++; i < source.length && source[i] !== char; i++) {
+          if (source[i] === "\\") i++
+        }
+      } else if (char === "(") depth++
+      else if (char === ")" && --depth === 0)
+        return source.slice(head.lastIndex, i)
+    }
+    return undefined
+  }
+  return undefined
+}
+
 /** An Index holding only empty metadata: valid, and not a 0-byte file. */
 async function writeEmptyShard(shardPath: string): Promise<void> {
   await writeFile(shardPath, new Uint8Array([0x0a, 0x00]))
@@ -772,9 +1022,12 @@ async function writeEmptyShard(shardPath: string): Promise<void> {
  * workspace, because the types of the dependencies are unknown.
  */
 async function runRustIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { roots, unreadable } = await findCargoRoots(input.checkoutPath)
   const configPath = join(
@@ -834,9 +1087,12 @@ async function runRustIndexer(input: {
  * root that does not fit in memory is a failure.
  */
 async function runJavaIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -878,14 +1134,17 @@ async function runJavaIndexer(input: {
 
 /**
  * Run scip-dotnet in the folder of each solution or project
- * (`findDotnetRoots`), with the SDK pin relaxed (`relaxDotnetSdkPin`). A
+ * (`findDotnetRoots`), in a checkout that `prepareDotnetCheckout` prepares. A
  * checkout with no solution or project is a clean skip. A root that does not
  * restore or build is a failure.
  */
 async function runDotnetIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const roots = await findDotnetRoots(input.checkoutPath)
   if (roots.length === 0) {
@@ -893,7 +1152,7 @@ async function runDotnetIndexer(input: {
     await writeEmptyShard(input.shardPath)
     return {}
   }
-  const restoreSdkPin = await relaxDotnetSdkPin(input.checkoutPath)
+  const restoreCheckout = await prepareDotnetCheckout(input.checkoutPath)
   try {
     return await runRootIndexer({
       ...input,
@@ -910,7 +1169,7 @@ async function runDotnetIndexer(input: {
       ],
     })
   } finally {
-    await restoreSdkPin()
+    await restoreCheckout()
   }
 }
 
@@ -923,9 +1182,12 @@ async function runDotnetIndexer(input: {
  * and a checkout with no package are clean skips.
  */
 async function runDartIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
   for (const root of unreadable) {
@@ -979,9 +1241,12 @@ async function runDartIndexer(input: {
  * run for all modules does not fit: on kubernetes it needed 4981 MB.
  */
 async function runGoIndexer(input: {
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
 }): Promise<{ issue?: string }> {
   const runs = await findGoRuns(input.checkoutPath)
   if (runs.length === 0) {
@@ -1039,9 +1304,12 @@ type RootOutcome =
  */
 async function runRootIndexer(input: {
   indexerId: ScipIndexerId
+  orgId: string
+  repoId: string
   checkoutPath: string
   shardPath: string
   env?: Record<string, string | undefined>
+  offline?: boolean
   roots: readonly string[]
   /** Roots whose build file does not parse: failures. */
   unreadable?: ReadonlyArray<{ root: string; error: unknown }>
@@ -1160,8 +1428,11 @@ async function indexRoot(
         const runProcess = (argv: string[]) =>
           runIndexerProcess({
             indexerId: input.indexerId,
+            orgId: input.orgId,
+            repoId: input.repoId,
             checkoutPath: join(input.checkoutPath, run?.dir ?? ""),
             env: { ...input.env, ...run?.env },
+            offline: input.offline,
             rssLimitMb: input.rssLimitMb,
             argv,
           })
@@ -1180,9 +1451,14 @@ async function indexRoot(
           }
           await verifyShard(input.indexerId, input.shard)
           if (prefix !== "") {
-            await writeFile(
-              input.shard,
-              prefixScipDocumentPaths(await readFile(input.shard), prefix),
+            // Never read or write through a symlink at the output.
+            await replaceCheckoutFile(
+              dirname(input.shard),
+              basename(input.shard),
+              prefixScipDocumentPaths(
+                await readJobOutputFile(input.shard),
+                prefix,
+              ),
             )
           }
           span.setAttribute("scip.outcome", "indexed")

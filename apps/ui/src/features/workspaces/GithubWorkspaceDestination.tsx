@@ -8,9 +8,11 @@ import { Button } from "@/components/ui/Button"
 import { InlineAlert } from "@/components/ui/InlineAlert"
 import {
   Skeleton,
+  SkeletonCapLine,
   SkeletonText,
   useSkeletonHold,
 } from "@/components/ui/Skeleton"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { githubRepoFullNameFromGitUrl } from "@/features/repositories/github-web-url"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
@@ -52,29 +54,23 @@ export function GithubWorkspaceDestination({
 }: GithubWorkspaceDestinationProps) {
   const onboarding = variant === "onboarding"
   const empty = status === "ready" && workspaces.length === 0
+  const description = empty
+    ? "Create a workspace to add repositories, or close the wizard."
+    : "Create a new workspace, add repositories to an existing one, or close the wizard."
 
   const loading = useSkeletonHold(status === "loading")
   return (
     <div className={cn("w-full", onboarding && "mx-auto max-w-2xl text-left")}>
-      <h1
-        className={
-          onboarding
-            ? "text-3xl font-semibold text-zinc-100 sm:text-4xl"
-            : "text-xl font-medium tracking-tight text-foreground"
-        }
-      >
-        GitHub is connected
-      </h1>
-      <p className="mt-3 max-w-prose text-sm leading-relaxed text-muted-foreground">
-        {empty
-          ? "Create a workspace to add repositories, or close the wizard."
-          : "Create a new workspace, add repositories to an existing one, or close the wizard."}
-      </p>
+      <TitleBlock
+        size={onboarding ? "onboarding" : "page"}
+        title="GitHub is connected"
+        description={description}
+      />
 
       {loading ? (
-        <div className="mt-8 space-y-6">
+        <div className="mt-group space-y-group">
           {/* The box of the "Create workspace" button and the workspace cards. */}
-          <div aria-busy className="space-y-6">
+          <div aria-busy className="space-y-group">
             <span className="sr-only">Loading workspaces</span>
             <Skeleton className="block h-9 w-44 rounded-md" />
             <div className="space-y-2">
@@ -84,13 +80,13 @@ export function GithubWorkspaceDestination({
                   className="flex items-center gap-3 rounded-md border border-transparent p-4"
                 >
                   <Skeleton className="size-9 shrink-0" />
-                  <div className="min-w-0 flex-1">
-                    <SkeletonText
-                      className="font-medium"
+                  <div className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <SkeletonCapLine
+                      className="type-heading"
                       boneClassName="w-40"
                     />
                     <SkeletonText
-                      className="mt-1 font-mono text-xs"
+                      className="font-mono type-meta trim-none"
                       boneClassName="w-56"
                     />
                   </div>
@@ -98,14 +94,14 @@ export function GithubWorkspaceDestination({
               ))}
             </div>
           </div>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" edge="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
       ) : null}
 
       {status === "error" ? (
-        <div className="mt-8 space-y-6">
+        <div className="mt-group space-y-group">
           <InlineAlert
             variant="error"
             title="Could not load workspaces"
@@ -124,26 +120,26 @@ export function GithubWorkspaceDestination({
             Try again, or close the wizard and open a workspace from the
             sidebar.
           </InlineAlert>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" edge="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
       ) : null}
 
       {status === "ready" && empty ? (
-        <div className="mt-8 flex flex-col items-start gap-4">
+        <div className="mt-group flex flex-col items-start gap-related">
           <Button variant="primary" onPress={onCreateWorkspace}>
             <IconPlus className="text-current" aria-hidden />
             Create workspace
           </Button>
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" edge="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>
       ) : null}
 
       {status === "ready" && workspaces.length > 0 ? (
-        <div className="mt-8 space-y-6">
+        <div className="mt-group space-y-group">
           <Button
             variant="outline"
             className="rounded-md"
@@ -170,11 +166,11 @@ export function GithubWorkspaceDestination({
                       aria-hidden
                     />
                   </span>
-                  <span className="min-w-0 flex-1">
-                    <span className="block font-medium text-foreground">
+                  <span className="flex min-w-0 flex-1 flex-col gap-pair">
+                    <span className="type-heading text-foreground">
                       {workspace.displayName}
                     </span>
-                    <span className="mt-1 block truncate font-mono text-xs text-muted-foreground">
+                    <span className="truncate font-mono type-meta trim-none text-muted-foreground">
                       {workspaceRepoLine(workspace)}
                     </span>
                   </span>
@@ -188,7 +184,7 @@ export function GithubWorkspaceDestination({
             ))}
           </ul>
 
-          <Button variant="quiet" onPress={onClose}>
+          <Button variant="quiet" edge="start" onPress={onClose}>
             Close wizard
           </Button>
         </div>

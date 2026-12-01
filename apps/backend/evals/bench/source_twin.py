@@ -177,8 +177,9 @@ def parse_topic(path, text, meta):
     return {"path": path, "meta": meta, "messages": messages}
 
 
-# Search: the AND of the words of a query, each word in each form with the
-# same stem, ranked by BM25 with more weight on the title.
+# Search: the AND of the words of a query, ranked by BM25 with more weight on
+# the title. Zulip matches each form with the same stem; GitHub matches the
+# forms of its own word model (`github_word_pattern`).
 
 WORD = re.compile(r"[a-z0-9]+")
 SUFFIXES = ("ings", "ing", "ies", "ied", "ers", "er", "edly", "ed", "es", "s", "ly", "ments", "ment", "ions", "ion", "y", "e")
@@ -196,6 +197,62 @@ def word_pattern(word):
     base = stem(word)
     tail = r"[a-z]{0,5}" if len(base) >= 3 else ""
     return re.compile(rf"(?<![a-z0-9]){re.escape(base)}{tail}(?![a-z0-9])")
+
+
+# A GitHub query word: letters and digits, also joined by `_` or `.` (an
+# identifier or a file name, for example `update_message` or `model.py`).
+GITHUB_WORD = re.compile(r"[a-z0-9]+(?:[._][a-z0-9]+)*")
+
+
+def github_forms(word):
+    """The forms of the text that a GitHub query word matches.
+
+    GitHub matches the word itself and, when the word is a base form, its
+    inflections and a few derived words: `proxy` matches `proxies` and
+    `proxied`, `rename` matches `renamed` and `renaming`, `quick` matches
+    `quickly`, `easy` matches `easier`, `duplicate` matches `duplication`.
+    An inflection matches only itself (`renamed` does not match `rename`),
+    and a word is no prefix (`per` does not match `person`). A replay of
+    real queries against GitHub showed this ([CTX-1901](https://linear.app/ctxpipe/issue/CTX-1901)).
+    """
+    forms = {word, word + "s", word + "es", word + "ed", word + "d", word + "ing", word + "er", word + "ers", word + "est", word + "ly"}
+    if word.endswith("e"):
+        forms |= {word[:-1] + "ing", word[:-1] + "er"}
+    if word.endswith("y"):
+        forms |= {word[:-1] + "ies", word[:-1] + "ied", word[:-1] + "ier", word[:-1] + "iest", word[:-1] + "ily"}
+    if word.endswith("ate"):
+        forms |= {word[:-1] + "ion", word[:-1] + "ions"}
+    if re.search(r"[^aeiou][aeiou][bdgklmnprt]$", word):
+        forms |= {word + word[-1] + "ed", word + word[-1] + "ing"}
+    return forms
+
+
+def github_form_alternation(word):
+    """A regex group of the forms of one GitHub query word. A word with `_` or `.` matches only as itself."""
+    if re.search(r"[._]", word):
+        return re.escape(word)
+    return "(?:" + "|".join(re.escape(f) for f in sorted(github_forms(word), key=len, reverse=True)) + ")"
+
+
+def github_word_pattern(word):
+    """The pattern of one GitHub query word in the text.
+
+    A `_` of the text separates words (`duplicate_counts` holds `duplicate`),
+    but a query word with `_` or `.` matches only a whole word of the text.
+    """
+    edge = "a-z0-9_" if re.search(r"[._]", word) else "a-z0-9"
+    return re.compile(rf"(?<![{edge}]){github_form_alternation(word)}(?![{edge}])")
+
+
+def github_phrase_pattern(phrase):
+    """The pattern of a quoted GitHub phrase: its words in order, with any punctuation or space between them.
+
+    `"dm including"` matches `dm-including`, and `"reverse proxy"` matches `reverse-proxies`.
+    """
+    words = GITHUB_WORD.findall(phrase.lower())
+    if not words:
+        return None
+    return re.compile(r"(?<![a-z0-9])" + r"[^a-z0-9]+".join(github_form_alternation(w) for w in words) + r"(?![a-z0-9])")
 
 
 def normal(text):
@@ -274,10 +331,14 @@ class Snapshot:
                 self.messages.append(message)
 
 
-def text_match(texts, words, phrases, fields):
-    """Whether each word (any of its alternatives) and each phrase is in one of `fields`."""
-    joined = " ".join(texts[f] for f in fields)
-    return all(any(p.search(joined) for p in alternatives) for alternatives in words) and all(p in joined for p in phrases)
+def github_text(record, fields):
+    """The search text of a GitHub record in `fields`, after `#NUMBER`: a number of the query matches the number of the item, as on GitHub."""
+    return f"#{record['number']} " + " ".join(record["text"][f] for f in fields)
+
+
+def text_match(joined, words, phrases):
+    """Whether each word (any of its alternatives) and each phrase pattern is in the text."""
+    return all(any(p.search(joined) for p in alternatives) for alternatives in words) and all(p.search(joined) for p in phrases)
 
 
 def bm25(records, words, fields, weights):
@@ -302,12 +363,18 @@ def bm25(records, words, fields, weights):
 # GitHub
 
 def query_tokens(q):
-    """The tokens of a search query: words, quoted phrases, `key:value` qualifiers, `-` or NOT negations and OR."""
+    """The tokens of a search query: words, quoted phrases, `key:value` qualifiers, negations and OR.
+
+    As on GitHub, `-` negates only a qualifier (`-label:bug`): before a word
+    or a phrase it has no effect, and `NOT` negates the next word or phrase.
+    """
     tokens = []
     for match in re.finditer(r'(-?)(?:([\w-]+):)?("([^"]*)"|[^\s()"]+)|"([^"]*)"|[()]', q):
         if match.group(0) in "()":
             continue
         negated, key, value = match.group(1) == "-", match.group(2), match.group(4) if match.group(4) is not None else match.group(3)
+        if not key:
+            negated = False
         if match.group(5) is not None:
             tokens.append({"phrase": match.group(5), "negated": False})
         elif key:
@@ -493,7 +560,10 @@ class GitHub:
         }
 
     def review_comment(self, record, comment, index):
-        cid = stable_id("review-comment", record["path"], index) % 10**10
+        # A store record has the vendor ids, so a reply names its thread
+        # (`in_reply_to_id`); a Markdown record gets a stable id.
+        cid = comment.get("id") or stable_id("review-comment", record["path"], index) % 10**10
+        reply = {"in_reply_to_id": comment["inReplyTo"]} if comment.get("inReplyTo") else {}
         return {
             "id": cid,
             "node_id": f"PRRC_{cid}",
@@ -508,6 +578,7 @@ class GitHub:
             "updated_at": comment["at"],
             "author_association": "NONE",
             "body": comment["body"],
+            **reply,
         }
 
     def review(self, record, review, index):
@@ -551,9 +622,11 @@ class GitHub:
                     pending_or = False
                     continue
             if "phrase" in token:
-                (negated_phrases if token["negated"] else phrases).append(normal(token["phrase"]))
+                pattern = github_phrase_pattern(token["phrase"])
+                if pattern:
+                    (negated_phrases if token["negated"] else phrases).append(pattern)
             else:
-                patterns = [word_pattern(w) for w in WORD.findall(token["word"].lower())]
+                patterns = [github_word_pattern(w) for w in GITHUB_WORD.findall(token["word"].lower())]
                 if token["negated"]:
                     negated.extend(patterns)
                 elif pending_or and words:
@@ -567,10 +640,10 @@ class GitHub:
         for record in self.records:
             if not all(check(record) for check in filters):
                 continue
-            if not text_match(record["text"], words, phrases, fields):
+            joined = github_text(record, fields)
+            if not text_match(joined, words, phrases):
                 continue
-            joined = " ".join(record["text"][f] for f in fields)
-            if any(p.search(joined) for p in negated) or any(p in joined for p in negated_phrases):
+            if any(p.search(joined) for p in negated) or any(p.search(joined) for p in negated_phrases):
                 continue
             hits.append(record)
         scores = bm25(hits, words, fields, {"title": 3.0, "body": 1.0, "comments": 0.5}) if words else {}
@@ -652,18 +725,29 @@ class GitHub:
             record = self.snapshot.items.get((*key, variables.get("prNum")))
             if not record or record["kind"] != "pull":
                 return {"data": {"repository": None}, "errors": [{"type": "NOT_FOUND", "message": f"Could not resolve to a PullRequest with the number of {variables.get('prNum')}."}]}
-            threads = []
+            # A reply (`inReplyTo`, a store record) joins the thread of the
+            # comment that it answers; each other comment starts a thread.
+            # The replies of a first comment that the freeze left out (it
+            # was edited after T) still share one thread.
+            threads, thread_of = [], {}
             for index, comment in enumerate(record["reviewComments"]):
-                cid = stable_id("review-comment", record["path"], index) % 10**10
-                threads.append({
-                    "id": f"PRRT_{cid}", "isResolved": False, "isOutdated": False, "isCollapsed": False,
-                    "comments": {"nodes": [{
-                        "id": f"PRRC_{cid}", "body": comment["body"], "path": comment["path"], "line": comment["line"],
-                        "originalLine": comment["line"], "startLine": None, "originalStartLine": None,
-                        "author": {"login": comment["login"]}, "createdAt": comment["at"], "updatedAt": comment["at"],
-                        "url": f"{GITHUB_WEB}/{record['owner']}/{record['repo']}/pull/{record['number']}#discussion_r{cid}",
-                    }], "totalCount": 1},
-                })
+                cid = comment.get("id") or stable_id("review-comment", record["path"], index) % 10**10
+                node = {
+                    "id": f"PRRC_{cid}", "body": comment["body"], "path": comment["path"], "line": comment["line"],
+                    "originalLine": comment["line"], "startLine": None, "originalStartLine": None,
+                    "author": {"login": comment["login"]}, "createdAt": comment["at"], "updatedAt": comment["at"],
+                    "url": f"{GITHUB_WEB}/{record['owner']}/{record['repo']}/pull/{record['number']}#discussion_r{cid}",
+                }
+                root = comment.get("inReplyTo")
+                thread = thread_of.get(root)
+                if thread is None:
+                    thread = {"id": f"PRRT_{cid}", "isResolved": False, "isOutdated": False, "isCollapsed": False, "comments": {"nodes": [], "totalCount": 0}}
+                    threads.append(thread)
+                    if root:
+                        thread_of[root] = thread
+                thread["comments"]["nodes"].append(node)
+                thread["comments"]["totalCount"] += 1
+                thread_of[cid] = thread
             page, info = self.cursor_page(threads, variables)
             return {"data": {"repository": {"pullRequest": {"reviewThreads": {"nodes": page, "pageInfo": info, "totalCount": len(threads)}}}}}
         if re.search(r"\bissues\(", query):

@@ -5,13 +5,9 @@ import { useRouter } from "@tanstack/react-router"
 import { useId, useState } from "react"
 
 import { Button } from "@/components/ui/Button"
-import {
-  Dialog,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-} from "@/components/ui/Dialog"
+import { Dialog } from "@/components/ui/Dialog"
 import { Modal } from "@/components/ui/Modal"
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { authClient } from "@/lib/auth-client"
 import { useUserPreferences } from "@/lib/user-preferences"
 import { cn } from "@/lib/utils"
@@ -133,14 +129,13 @@ export function SideNavOrganizationCreateDialog({
       <Dialog>
         {({ close }) => (
           <>
-            <DialogHeader>
-              <DialogTitle>Create organization</DialogTitle>
-              <DialogDescription>
-                Set up a new organization workspace for your team.
-              </DialogDescription>
-            </DialogHeader>
+            <TitleBlock
+              size="dialog"
+              title="Create organization"
+              description="Set up a new organization workspace for your team."
+            />
             <label
-              className="mb-2 mt-4 block text-sm text-zinc-200"
+              className="mt-group block type-label text-zinc-200"
               htmlFor={orgNameFieldId}
             >
               Organization name
@@ -159,10 +154,10 @@ export function SideNavOrganizationCreateDialog({
                 if (e.key === "Enter" && !createOrg.isPending) handleCreate()
               }}
               placeholder="Acme Engineering"
-              className="mb-4 h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
+              className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
             />
             <label
-              className="mb-2 block text-sm text-zinc-200"
+              className="mt-related block type-label text-zinc-200"
               htmlFor={orgSlugFieldId}
             >
               Slug URL
@@ -182,12 +177,12 @@ export function SideNavOrganizationCreateDialog({
                 if (e.key === "Enter" && !createOrg.isPending) handleCreate()
               }}
               placeholder="acme-engineering"
-              className="mb-4 h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
+              className="mt-pair h-11 w-full rounded-md border border-border bg-zinc-950 px-3 text-sm text-zinc-100 outline-none focus:border-teal-400/60 disabled:opacity-50"
             />
             {orgError ? (
-              <p className="mb-4 text-xs text-red-400">{orgError}</p>
+              <p className="mt-pair type-meta text-red-400">{orgError}</p>
             ) : null}
-            <div className="flex justify-end gap-3">
+            <div className="mt-group flex justify-end gap-3">
               <Button
                 variant="quiet"
                 className="rounded-md text-zinc-400 hover:text-zinc-200"

@@ -13,7 +13,14 @@ import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 
 import { setupSteps, vitestCommand } from "../ci/vitest-launch.mjs"
-import { logDirectory, logFile, logged, loggedAsync } from "./log.mjs"
+import {
+  hostWorkers,
+  logDirectory,
+  logFile,
+  loggedAsync,
+  withSlot,
+} from "./log.mjs"
+import { prerequisiteInputs } from "./prerequisites.mjs"
 import { freshParts, laneChecks as readParts } from "./trace.mjs"
 
 const root = fileURLToPath(new URL("../../", import.meta.url))
@@ -43,7 +50,9 @@ const backendInputs = [
   "apps/backend/migrations/**",
   "scripts/ci/contracts.json",
   "scripts/ci/service-pins.json",
-  "scripts/checks/prerequisites.mjs",
+  // The global setup of the backend Vitest configs runs the `converter`
+  // prerequisite through prerequisites.mjs.
+  ...prerequisiteInputs(["converter"]),
 ]
 // The files that pin the tools and images of the native backend tests:
 // the prerequisite check (it compares the OpenCode version with the declared
@@ -86,6 +95,11 @@ const codesearchInputs = [
   "apps/codesearch/start.sh",
   "apps/codesearch/scripts/**",
   "apps/codesearch/src/**",
+  // The image builds the checkout-sandbox wrapper (ADR-079).
+  "packages/checkout-sandbox/Cargo.toml",
+  "packages/checkout-sandbox/Cargo.lock",
+  "packages/checkout-sandbox/rust-toolchain.toml",
+  "packages/checkout-sandbox/src/**",
   "patches/**",
   "scripts/checks/lanes.mjs",
   "scripts/ci/check-test-report.mjs",
@@ -97,9 +111,9 @@ const codesearchInputs = [
 const backendTraceInputs = { "apps/backend/migrations/**": "tables" }
 // The named prerequisites (prerequisites.mjs) that the runner makes or
 // verifies before a lane runs. The CI jobs set up the same things.
-const databases = ["postgres", "migrations"]
+const backendPrerequisites = ["postgres", "migrations", "auth-secret"]
 const nativePrerequisites = [
-  ...databases,
+  ...backendPrerequisites,
   "bun",
   "opencode",
   "zoekt",
@@ -157,7 +171,7 @@ const lanes = {
     inputs: [...backendInputs, "apps/backend/vitest.latency.config.ts"],
     traceInputs: backendTraceInputs,
     env: backendEnv,
-    prerequisites: databases,
+    prerequisites: backendPrerequisites,
     stochastic: true,
   },
   // The upgrade from the previous release (the CI job
@@ -220,7 +234,6 @@ const lanes = {
       ...shared,
       "packages/aws-cdk/package.json",
       "packages/aws-cdk/tsconfig.json",
-      "packages/aws-cdk/scripts/stamp-image-tag.mjs",
       // Each test synths the whole construct, so a trace sample of the
       // cheapest tests for a changed line would leave out the upgrade-safety
       // test (src/upgrade-safety.test.ts). A change in src/ thus selects the
@@ -394,16 +407,15 @@ export async function runVitest(checks, trace) {
   let traceFailed = false
   // Both codesearch lanes run in one container run, in the test image.
   const image = checks.filter(({ lane }) => codesearchLanes.includes(lane))
-  if (image.length) records.push(...runCodesearchImage(image))
+  if (image.length) records.push(...(await runCodesearchImage(image)))
   for (const [lane, laneChecks] of groups) {
     if (codesearchLanes.includes(lane)) continue
     const log = logFile(lane)
     const laneConfig = { name: lane, ...lanes[lane] }
     let message
     for (const step of setupSteps(laneConfig, root)) {
-      const setup = logged(log.path, process.execPath, step.args, {
+      const setup = await loggedAsync(log.path, process.execPath, step.args, {
         cwd: step.cwd,
-        timeout: step.timeout,
       })
       if (setup.error || setup.status) {
         message = `${lane} setup failed`
@@ -426,7 +438,7 @@ export async function runVitest(checks, trace) {
         ),
       )
     else {
-      const cap = Number.parseInt(process.env.VITEST_MAX_WORKERS ?? "", 10)
+      const cap = hostWorkers()
       const byFile = new Map(
         laneChecks.map((check) => [
           relative(laneConfig.directory, check.file),
@@ -442,13 +454,15 @@ export async function runVitest(checks, trace) {
       // name, so the shards can write to one part directory.
       const results = await Promise.all(
         shards.map((files, index) =>
-          runShard(
-            laneConfig,
-            files.map((file) => byFile.get(file)),
-            shards.length === 1
-              ? { log }
-              : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
-            parts,
+          withSlot(() =>
+            runShard(
+              laneConfig,
+              files.map((file) => byFile.get(file)),
+              shards.length === 1
+                ? { log }
+                : { log: logFile(`${lane}-${index + 1}`), index: index + 1 },
+              parts,
+            ),
           ),
         ),
       )
@@ -597,23 +611,25 @@ const codesearchLanes = ["codesearch", "codesearch-bun"]
 // platform of the Docker server (run-vitest-docker.sh). The container runs the
 // selected files in their runtime and writes one result record for each file.
 // The lanes have no trace here.
-export function runCodesearchImage(checks) {
+export async function runCodesearchImage(checks) {
   const log = logFile("codesearch")
   const directory = join(logDirectory(), "codesearch-records")
   rmSync(directory, { recursive: true, force: true })
-  const run = logged(
-    log.path,
-    "bash",
-    [
-      join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
-      "--records",
-      directory,
-      ...checks.flatMap(({ runtime, file }) => [
-        `--${runtime}`,
-        relative(join(root, "apps/codesearch"), join(root, file)),
-      ]),
-    ],
-    { cwd: root, timeout: 2_700_000 },
+  const run = await withSlot(() =>
+    loggedAsync(
+      log.path,
+      "bash",
+      [
+        join(root, "apps/codesearch/scripts/run-vitest-docker.sh"),
+        "--records",
+        directory,
+        ...checks.flatMap(({ runtime, file }) => [
+          `--${runtime}`,
+          relative(join(root, "apps/codesearch"), join(root, file)),
+        ]),
+      ],
+      { cwd: root, timeout: 2_700_000 },
+    ),
   )
   const written = new Map()
   try {

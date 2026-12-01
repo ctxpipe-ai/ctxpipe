@@ -1,3 +1,4 @@
+import * as cdk from "aws-cdk-lib"
 import * as ec2 from "aws-cdk-lib/aws-ec2"
 import * as ecs from "aws-cdk-lib/aws-ecs"
 import * as elbv2 from "aws-cdk-lib/aws-elasticloadbalancingv2"
@@ -115,6 +116,10 @@ export class NetworkingConstruct extends Construct {
       internetFacing: true,
       vpcSubnets: publicSubnets,
       securityGroup,
+      // A chat stream can send no bytes for more than the AWS default of
+      // 60 s during a model step or a tool run (CTX-1926). The backend
+      // closes an idle connection after 255 s, so this stays below that.
+      idleTimeout: cdk.Duration.seconds(240),
     })
     // Without allowedCidrs and securityGroup, the listeners admit all
     // addresses (`open`).

@@ -142,7 +142,11 @@ export const Loading = meta.story({
 export const Empty = meta.story({
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement)
-    await canvas.findByText(/No sources yet\. Connect a tool/)
+    await waitFor(() =>
+      expect(
+        canvas.getByRole("heading", { name: "No sources yet" }),
+      ).toBeVisible(),
+    )
     await expect(
       canvas.getByRole("heading", { level: 2, name: "Sources" }),
     ).toBeInTheDocument()

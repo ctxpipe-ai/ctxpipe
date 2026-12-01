@@ -7,5 +7,5 @@ public sealed class Greeter(string name)
 
 public static class Program
 {
-    public static string Welcome() => new Greeter("ctxpipe").Greet();
+    public static string Welcome() => new Greeter(Names.Default).Greet();
 }

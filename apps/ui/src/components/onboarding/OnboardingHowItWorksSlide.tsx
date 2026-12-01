@@ -1,5 +1,6 @@
 "use client"
 
+import { TitleBlock } from "@/components/ui/TitleBlock"
 import { focusVisibleClassName } from "@/lib/focus-styles"
 import { cn } from "@/lib/utils"
 
@@ -54,33 +55,33 @@ export function OnboardingHowItWorksSlide({
   return (
     <>
       <div className={rowFadeClassName}>
-        <h1 className="text-3xl font-semibold text-zinc-100 sm:text-4xl">
-          Welcome to ctxpipe
-        </h1>
-        <p className="mt-3 text-lg text-zinc-400">
-          Context management for your software factory.
-        </p>
+        <TitleBlock
+          size="onboarding"
+          title="Welcome to ctxpipe"
+          description="Context management for your software factory."
+        />
       </div>
-      <ol className="mt-10 grid divide-y divide-border rounded-md border border-border bg-zinc-950/90 text-left sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+      <ol className="mt-section grid divide-y divide-border rounded-md border border-border bg-zinc-950/90 text-left sm:grid-cols-3 sm:divide-x sm:divide-y-0">
         {steps.map((step) => (
           <li
             key={step.number}
             className={cn("flex flex-col p-5", rowFadeClassName, step.delay)}
           >
             {/* A label, not a heading: the muted word has less contrast than the body text. */}
-            <p className="flex items-baseline gap-2 text-sm font-medium">
-              <span className="font-mono text-teal-400 tabular-nums">
+            {/* The spans are flex items, so each one takes the role. */}
+            <p className="flex items-baseline gap-2">
+              <span className="type-label font-mono text-teal-400 tabular-nums">
                 {step.number}
               </span>
-              <span className="text-zinc-400">{step.label}</span>
+              <span className="type-label text-zinc-400">{step.label}</span>
             </p>
-            <p className="mt-3 text-pretty text-base text-zinc-200">
+            <p className="mt-pair trim-cap text-pretty text-base text-zinc-200">
               {step.body}
             </p>
           </li>
         ))}
       </ol>
-      <div className={cn(rowFadeClassName, "mt-10 delay-120")}>
+      <div className={cn(rowFadeClassName, "mt-section delay-120")}>
         {/* A native button: the double-click guard (ignoreRepeatClick) needs click events. */}
         <button
           type="button"

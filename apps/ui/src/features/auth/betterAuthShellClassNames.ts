@@ -19,9 +19,17 @@ export const betterAuthShellClassNames: NonNullable<
     menuItem: "rounded-md",
   },
   card: {
-    base: "ctx-border ctx-surface rounded-md border-border shadow-none",
-    // The title of the house `CardTitle`, so the page `h1` stays the largest text.
-    title: "text-base font-medium md:text-base",
+    // `related` from the header to the body, as in the house `Card`.
+    base: "ctx-border ctx-surface gap-related rounded-md border-border shadow-none",
+    header: "gap-pair",
+    // The role of a card title (`type-heading`), so the page `h1` stays the
+    // largest text. The library merges its own classes with plain
+    // tailwind-merge, which does not know the roles, and its size, leading
+    // and weight classes come after the roles in the CSS. Thus the title
+    // also names the values of the role, so that the merge drops the
+    // library classes.
+    title: "type-heading text-base leading-6 font-medium md:text-base",
+    description: "type-body text-sm md:text-sm",
     footer: "rounded-md border-border bg-transparent shadow-none",
     cell: "rounded-md border border-border bg-transparent shadow-none",
     input:
@@ -50,7 +58,11 @@ export const betterAuthAuthViewClassNames: NonNullable<
   AuthViewProps["classNames"]
 > = {
   base: "ctx-border ctx-surface rounded-md border-border shadow-none",
-  header: "rounded-md",
+  // The cap trim and the `pair` space of the house titles. The title keeps
+  // the size of the library (it is the title of the page).
+  header: "rounded-md gap-pair",
+  title: "trim-cap",
+  description: "type-body text-sm md:text-sm",
   content: "rounded-md",
   footer: "rounded-md border-border bg-transparent shadow-none",
   form: {

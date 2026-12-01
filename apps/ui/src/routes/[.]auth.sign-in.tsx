@@ -1,7 +1,7 @@
 import { AuthView } from "@daveyplate/better-auth-ui"
 import { createFileRoute } from "@tanstack/react-router"
 
-import { AuthLogoBadge } from "@/components/Logo/Logo"
+import { AuthLogoBadge, authLogoCardPaddingTop } from "@/components/Logo/Logo"
 import {
   betterAuthAuthViewClassNames,
   betterAuthEmailPlaceholder,
@@ -33,7 +33,7 @@ export function SignInRoutePage() {
               redirectTo={continuation?.redirectTo ?? "/onboarding"}
               // A fresh verification link sent at sign-in returns here too.
               callbackURL={continuation?.redirectTo}
-              className="pt-24"
+              className={authLogoCardPaddingTop}
               classNames={betterAuthAuthViewClassNames}
               localization={{ EMAIL_PLACEHOLDER: betterAuthEmailPlaceholder }}
             />

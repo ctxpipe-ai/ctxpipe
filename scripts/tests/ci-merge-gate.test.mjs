@@ -56,7 +56,7 @@ const pinned = {
 // that a `json("x")` call spawns.
 function closureOf(starts) {
   // Only a tracked file can change in a pull request. A generated file that
-  // git ignores (such as the stamped aws-cdk image tag) is not a definition.
+  // git ignores is not a definition.
   const tracked = new Set(
     spawnSync("git", ["ls-files"], { cwd: root, encoding: "utf8" })
       .stdout.split("\n")
@@ -97,8 +97,6 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
   const keyed = new Set([
     // An input of each lane whose runner checks its report with it.
     "scripts/ci/check-test-report.mjs",
-    // An input of each aws-cdk check that needs the image tag.
-    "packages/aws-cdk/scripts/stamp-image-tag.mjs",
     // The deployed code that the key of the release check holds; that key
     // also holds the file itself (examples/aws-cdk-self-host/**).
     "examples/aws-cdk-self-host/scripts/lib/release/deployed-code.json",
@@ -159,12 +157,26 @@ test("a change to a file that lists, defines or runs checks gives a full run, or
       { mode: "select", reason: "shadow", runner: [file] },
       file,
     )
+  // The map of the prerequisites is a definition: the key of each check that
+  // has a prerequisite holds it (prerequisiteInputs).
+  assert.deepEqual(
+    decideMode({
+      config: pinned,
+      event: "pull_request",
+      fork: false,
+      changed: ["scripts/checks/prerequisites.mjs"],
+    }),
+    {
+      mode: "select",
+      reason: "shadow",
+      definitions: ["scripts/checks/prerequisites.mjs"],
+    },
+  )
   // The files that the listing imports and that run the checks of every
   // family stay full-run inputs: a project key does not hold them, and the
   // toolchain record is part of each key.
   for (const file of [
     "scripts/checks/families.mjs",
-    "scripts/checks/prerequisites.mjs",
     "scripts/checks/toolchain.mjs",
     "scripts/ci/vitest-launch.mjs",
   ])
@@ -220,6 +232,88 @@ test("no code that lists checks imports or reads a runner file", () => {
       undefined,
       `the listing reaches the runner file ${file}`,
     )
+})
+
+test("a change to one prerequisite selects and misses the keys of exactly the checks that need it; a change to shared code misses all of them", async () => {
+  const { prerequisites } = await import("../checks/prerequisites.mjs")
+  const { listChecks } = await import("../checks/families.mjs")
+  const folder = "scripts/checks/prerequisites"
+  const module = (name) => `${folder}/${name}.mjs`
+  const shared = module("shared")
+  // One module for each prerequisite, and the shared helpers.
+  assert.deepEqual(
+    readdirSync(join(root, folder)).sort(),
+    [
+      ...Object.keys(prerequisites).map((name) => `${name}.mjs`),
+      "shared.mjs",
+    ].sort(),
+  )
+  // A module is a runner file: the selector runs, and the plan adds the
+  // floor of a runner change, which the LLM stage cannot drop.
+  for (const name of [...Object.keys(prerequisites), "shared"])
+    assert.deepEqual(
+      decideMode({
+        config: pinned,
+        event: "pull_request",
+        fork: false,
+        changed: [module(name)],
+      }),
+      { mode: "select", reason: "shadow", runner: [module(name)] },
+      name,
+    )
+  // No code outside the modules imports or reads one: the runner starts each
+  // module as a process (prepare in prerequisites.mjs). Thus only a key that
+  // lists a module as an input holds it, and not the import closure of the
+  // runner or of the listing.
+  const outside = sources().filter((file) => !file.startsWith(`${folder}/`))
+  assert.ok(
+    outside.includes("scripts/checks/run.mjs"),
+    "the walk finds run.mjs",
+  )
+  for (const file of outside)
+    for (const path of references(file))
+      assert.ok(!path.startsWith(`${folder}/`), `${file} reaches ${path}`)
+  // Each module imports the shared helpers, so a change to them misses the
+  // key of each check that has a prerequisite. A selector selects a project
+  // check only by an input that the change matches, so each such check also
+  // lists the shared helpers.
+  for (const name of Object.keys(prerequisites))
+    assert.ok(closureOf([module(name)]).includes(shared), name)
+  // The key of a check holds the module of each prerequisite that it needs,
+  // and no other module. The global setup of the backend Vitest configs runs
+  // the converter itself, so those checks hold its module too.
+  const { checks } = await listChecks()
+  const keyed = checks.filter(
+    (check) => check.prerequisites?.length && !check.stochastic,
+  )
+  assert.ok(keyed.length > 100, "the listing has checks with prerequisites")
+  for (const check of checks) {
+    const setup = check.inputs.includes(
+      "apps/backend/src/test/global-setup-converter.ts",
+    )
+    assert.equal(
+      check.inputs.includes("scripts/checks/prerequisites.mjs"),
+      keyed.includes(check) || setup,
+      check.id,
+    )
+    assert.equal(
+      check.inputs.includes(shared),
+      keyed.includes(check) || setup,
+      check.id,
+    )
+    for (const name of Object.keys(prerequisites))
+      assert.equal(
+        check.inputs.includes(module(name)),
+        (keyed.includes(check) && check.prerequisites.includes(name)) ||
+          (name === "converter" && setup),
+        `${check.id}: ${name}`,
+      )
+  }
+  // Thus a change to one prerequisite misses the keys of only some checks.
+  const docsMdx = keyed.filter((check) =>
+    check.inputs.includes(module("docs-mdx")),
+  )
+  assert.ok(docsMdx.length > 0 && docsMdx.length < keyed.length / 10)
 })
 
 test("the base listing job runs no code of the PR, and the plan reads its listing by its id", () => {
@@ -304,6 +398,8 @@ test("the base listing job runs no code of the PR, and the plan reads its listin
     "apps/node_modules/x/index.js",
     "apps/ui/node_modules/x/index.js",
     "scripts/node_modules",
+    // A package folder beside the prerequisite modules is no runner file.
+    "scripts/checks/prerequisites/node_modules/x/index.js",
   ])
     assert.equal(
       decideMode({
@@ -376,8 +472,13 @@ test("a data file that only its own check reads is a lane input; one that the li
   for (const path of data) {
     const readers = files.filter((file) => references(file).includes(path))
     assert.ok(readers.length, `${path} has a reader`)
-    // A gate input reads it: the listing, a runner or a prerequisite.
-    const gated = readers.filter(gateInput)
+    // A gate input reads it: the listing, a runner or a prerequisite. A
+    // prerequisite module is no gate input (the key of each check that needs
+    // it holds it), but the runner runs it for checks of each family.
+    const gated = readers.filter(
+      (reader) =>
+        gateInput(reader) || reader.startsWith("scripts/checks/prerequisites/"),
+    )
     assert.equal(gateInput(path), gated.length > 0, `${path}: ${gated}`)
     if (gated.length) continue
     // Else each reader is a check that holds it in its key, so a change

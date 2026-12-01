@@ -1,0 +1,252 @@
+//! The grants of one job: the job uid and the paths that the job may use.
+//!
+//! The broker writes them to file descriptor 3 of `checkout-sandbox run`, one
+//! grant on each line, and closes the pipe. Tenant paths never go into argv
+//! (ADR-079, decision 7).
+//!
+//! ```text
+//! uid 160001
+//! group 2000001
+//! read /data/repos/<org>/<repo>/checkouts/default
+//! write /data/indexer-cache/<org>/<repo>/cache
+//! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
+//! env PATH=/usr/local/bin:/usr/bin:/bin
+//! ```
+//!
+//! - `uid`: the job uid, also the job gid. It is required, from 100000 (no
+//!   user or group of the image), and below the reaper uids.
+//! - `group`: the scope gid of the repository (CTX-1893), the one
+//!   supplementary group of the job. It is required, from 2000000. Only a job
+//!   of the scope can pass through its folders (`root:<gid> 0710`), so a job
+//!   cannot `stat` or `readlink` a path of another scope.
+//! - `read`: read and execute below this path.
+//! - `write`: read, write, make and remove below this path, but no FIFO,
+//!   device or UNIX socket file.
+//! - `sockets`: a `write` path where the job may also make UNIX socket files.
+//! - `env`: a `NAME=value` variable of the job. The job gets only these
+//!   variables, never the env of the broker.
+
+use std::path::PathBuf;
+
+/// The reaper uid of a job uid is the job uid plus this offset. A job uid
+/// is below the offset, so no job uid is the reaper uid of another job, and
+/// the reaper can signal only the processes of its job (ADR-079, decision 2).
+pub const REAPER_UID_OFFSET: u32 = 1_000_000;
+
+/// The scope gids: above the job uids and the reaper uids, so that no scope
+/// gid is the gid of a job or of a reaper.
+pub const SCOPE_GIDS: std::ops::RangeInclusive<u32> = 2_000_000..=2_147_483_647;
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Grants {
+    pub uid: u32,
+    pub group: u32,
+    pub read: Vec<PathBuf>,
+    pub write: Vec<PathBuf>,
+    pub sockets: Vec<PathBuf>,
+    pub env: Vec<(String, String)>,
+}
+
+/// The reaper uid of a job uid. A job uid is from 100000, so that no user or
+/// group of the image has it, and below the range of the reaper uids.
+pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
+    if !(100_000..REAPER_UID_OFFSET).contains(&job_uid) {
+        return Err(format!(
+            "the job uid {job_uid} must be from 100000 and below {REAPER_UID_OFFSET}"
+        ));
+    }
+    Ok(job_uid + REAPER_UID_OFFSET)
+}
+
+pub fn parse(text: &str) -> Result<Grants, String> {
+    let mut uid = None;
+    let mut group = None;
+    let (mut read, mut write, mut sockets, mut env) =
+        (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    for (index, line) in text.lines().enumerate() {
+        if line.is_empty() {
+            continue;
+        }
+        let at = || format!("grant line {}", index + 1);
+        let (key, value) = line
+            .split_once(' ')
+            .ok_or_else(|| format!("{}: no value", at()))?;
+        match key {
+            "uid" => {
+                let number = value.parse::<u32>();
+                uid = Some(number.map_err(|_| format!("{}: {value:?} is not a number", at()))?);
+            }
+            "group" => {
+                let number = value
+                    .parse::<u32>()
+                    .map_err(|_| format!("{}: {value:?} is not a number", at()))?;
+                if !SCOPE_GIDS.contains(&number) {
+                    return Err(format!(
+                        "{}: the group {number} must be from {} to {}",
+                        at(),
+                        SCOPE_GIDS.start(),
+                        SCOPE_GIDS.end()
+                    ));
+                }
+                group = Some(number);
+            }
+            "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
+            "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
+            "sockets" => sockets.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
+            "env" => env.push(variable(value).map_err(|e| format!("{}: {e}", at()))?),
+            _ => return Err(format!("{}: unknown grant {key:?}", at())),
+        }
+    }
+    let uid = uid.ok_or("the grants have no uid")?;
+    reaper_uid(uid)?;
+    let group = group.ok_or("the grants have no group")?;
+    Ok(Grants {
+        uid,
+        group,
+        read,
+        write,
+        sockets,
+        env,
+    })
+}
+
+fn variable(value: &str) -> Result<(String, String), String> {
+    let (name, value) = value.split_once('=').ok_or("an env grant is NAME=value")?;
+    let mut chars = name.chars();
+    let first = chars
+        .next()
+        .is_some_and(|c| c.is_ascii_alphabetic() || c == '_');
+    if !first || !chars.all(|c| c.is_ascii_alphanumeric() || c == '_') {
+        return Err(format!("{name:?} is not a variable name"));
+    }
+    if value.contains('\0') {
+        return Err(format!("the value of {name} holds a NUL byte"));
+    }
+    Ok((name.to_owned(), value.to_owned()))
+}
+
+fn path(value: &str) -> Result<PathBuf, String> {
+    if !value.starts_with('/') {
+        return Err(format!("{value:?} is not an absolute path"));
+    }
+    if value.split('/').any(|part| part == "..") {
+        return Err(format!("{value:?} has a \"..\" part"));
+    }
+    Ok(PathBuf::from(value))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parses_a_full_grant_set() {
+        let grants = parse(
+            "uid 160001\ngroup 2000001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\nenv PATH=/usr/bin:/bin\nenv EMPTY=\n",
+        )
+        .unwrap();
+        assert_eq!(
+            grants,
+            Grants {
+                uid: 160001,
+                group: 2000001,
+                read: vec!["/data/a/checkout".into()],
+                write: vec!["/data/a/cache".into()],
+                sockets: vec!["/data/a/job/tmp".into()],
+                env: vec![
+                    ("PATH".into(), "/usr/bin:/bin".into()),
+                    ("EMPTY".into(), String::new()),
+                ],
+            }
+        );
+    }
+
+    #[test]
+    fn requires_a_scope_group_in_the_range_of_the_scope_gids() {
+        assert!(parse("uid 100001\n").unwrap_err().contains("no group"));
+        for gid in ["0", "100001", "1999999", "2147483648"] {
+            assert!(
+                parse(&format!("uid 100001\ngroup {gid}\n"))
+                    .unwrap_err()
+                    .contains("from 2000000"),
+                "{gid}"
+            );
+        }
+        assert_eq!(
+            parse("uid 100001\ngroup 2147483647\n").unwrap().group,
+            2_147_483_647
+        );
+    }
+
+    #[test]
+    fn refuses_root_a_reaper_uid_and_a_missing_uid() {
+        assert!(parse("uid 0\n").unwrap_err().contains("from 100000"));
+        assert!(parse("uid 42\n").unwrap_err().contains("from 100000"));
+        assert!(parse("uid 99999\n").unwrap_err().contains("from 100000"));
+        assert!(parse("uid 1000000\n").unwrap_err().contains("from 100000"));
+        assert!(
+            parse("uid 4294967295\n")
+                .unwrap_err()
+                .contains("from 100000")
+        );
+        assert!(parse("read /a\n").unwrap_err().contains("no uid"));
+        assert!(
+            parse("uid 100001\ngroup 2000001\ngid 1\n")
+                .unwrap_err()
+                .contains("unknown")
+        );
+    }
+
+    #[test]
+    fn refuses_relative_paths_dot_dot_and_unknown_keys() {
+        assert!(
+            parse("uid 100001\nread a/b\n")
+                .unwrap_err()
+                .contains("absolute")
+        );
+        assert!(
+            parse("uid 100001\nwrite /a/../b\n")
+                .unwrap_err()
+                .contains("..")
+        );
+        assert!(
+            parse("uid 100001\nexec /a\n")
+                .unwrap_err()
+                .contains("unknown")
+        );
+    }
+
+    #[test]
+    fn refuses_an_env_grant_with_no_name_or_a_bad_name() {
+        assert!(
+            parse("uid 100001\nenv PATH\n")
+                .unwrap_err()
+                .contains("NAME=value")
+        );
+        assert!(
+            parse("uid 100001\nenv =x\n")
+                .unwrap_err()
+                .contains("not a variable name")
+        );
+        assert!(
+            parse("uid 100001\nenv A-B=x\n")
+                .unwrap_err()
+                .contains("not a variable name")
+        );
+        assert!(
+            parse("uid 100001\nenv A=x\0y\n")
+                .unwrap_err()
+                .contains("NUL")
+        );
+    }
+
+    #[test]
+    fn the_reaper_uid_is_the_job_uid_plus_one_million() {
+        assert_eq!(reaper_uid(100_000), Ok(1_100_000));
+        assert_eq!(reaper_uid(160_001), Ok(1_160_001));
+        assert_eq!(reaper_uid(999_999), Ok(1_999_999));
+        assert!(reaper_uid(0).is_err());
+        assert!(reaper_uid(99_999).is_err());
+        assert!(reaper_uid(1_000_000).is_err());
+    }
+}

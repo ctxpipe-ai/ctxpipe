@@ -80,7 +80,7 @@ export function GeneralCard(props: {
     >
       <form
         id="workspace-settings"
-        className="grid items-start gap-4 @2xl:grid-cols-2"
+        className="grid items-start gap-related @2xl:grid-cols-2"
         onSubmit={(event) => {
           event.preventDefault()
           if (dirty) saveMutation.mutate()
