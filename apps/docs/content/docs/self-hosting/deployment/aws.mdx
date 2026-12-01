@@ -330,7 +330,7 @@ For **bedrock**, `modelProviderSecret` / `modelProviderSecretArn` stack outputs 
 |---|---|
 | `modelProvider.defaultModel` | `modelProvider.models.fast` (required) |
 | `customDomain.hostedZoneId` (4.0.0) | `customDomain.hostedZone`: `HostedZone.fromHostedZoneAttributes(stack, "Zone", { hostedZoneId, zoneName })` |
-| `smtpSecret`, output `SmtpSecretArn` (4.0.0) | None: the tasks send mail through the SES API with their task roles |
+| `smtpSecret`, output `SmtpSecretArn` (4.0.0) | None: the backend sends mail through the SES API with its task role |
 
 Replace `defaultModel: "gpt-4.1-mini"` with `models: { fast: "gpt-4.1-mini" }`.
 

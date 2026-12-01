@@ -424,8 +424,8 @@ search, related-item lookups, and the graph stop working. The worker log
    [Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
 2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
    and AWS keeps a final snapshot of the cluster. It also deletes the SES SMTP
-   IAM user, its access key, and the SMTP secret: the backend and the worker
-   send mail through the SES API with their task roles. The `orgSlug` prop is
+   IAM user, its access key, and the SMTP secret: the backend sends mail
+   through the SES API with its task role. The `orgSlug` prop is
    deprecated and has no effect: you can remove it from your props.
 3. The migrate task drops the Postgres knowledge chunk tables. A rollback to
    3.x after this step needs the database backup.
