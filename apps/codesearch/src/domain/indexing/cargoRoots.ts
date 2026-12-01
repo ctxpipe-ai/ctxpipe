@@ -1,10 +1,10 @@
-import { readdir, readFile } from "node:fs/promises"
+import { readFile } from "node:fs/promises"
 import { join, posix } from "node:path"
 
 import { parse } from "smol-toml"
 import { z } from "zod"
 
-import { SKIP_DIRS } from "./detectLanguages.js"
+import { findBuildFiles } from "./buildRoots.js"
 
 const manifestSchema = z.object({
   package: z.object({}).loose().optional(),
@@ -37,32 +37,21 @@ export async function findCargoRoots(
   const workspaces: Workspace[] = []
   const packages: string[] = []
   const unreadable: string[] = []
-  const queue = [""]
-  while (queue.length > 0) {
-    const dir = queue.shift() as string
-    const entries = await readdir(join(checkoutPath, dir), {
-      withFileTypes: true,
-    })
-    for (const entry of entries) {
-      const path = dir === "" ? entry.name : `${dir}/${entry.name}`
-      if (entry.isDirectory()) {
-        if (!SKIP_DIRS.has(entry.name) && !entry.name.startsWith(".")) {
-          queue.push(path)
-        }
-      } else if (entry.isFile() && entry.name === "Cargo.toml") {
-        const manifest = await readManifest(join(checkoutPath, path))
-        if (!manifest) {
-          unreadable.push(dir)
-        } else if (manifest.workspace) {
-          workspaces.push({
-            dir,
-            members: (manifest.workspace.members ?? []).map(normalize),
-            exclude: (manifest.workspace.exclude ?? []).map(normalize),
-          })
-        } else if (manifest.package) {
-          packages.push(dir)
-        }
-      }
+  for (const { dir } of await findBuildFiles(
+    checkoutPath,
+    new Set(["Cargo.toml"]),
+  )) {
+    const manifest = await readManifest(join(checkoutPath, dir, "Cargo.toml"))
+    if (!manifest) {
+      unreadable.push(dir)
+    } else if (manifest.workspace) {
+      workspaces.push({
+        dir,
+        members: (manifest.workspace.members ?? []).map(normalize),
+        exclude: (manifest.workspace.exclude ?? []).map(normalize),
+      })
+    } else if (manifest.package) {
+      packages.push(dir)
     }
   }
 
