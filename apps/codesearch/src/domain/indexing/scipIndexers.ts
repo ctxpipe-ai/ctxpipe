@@ -408,14 +408,12 @@ export async function runScipIndexer(input: {
       return runDartIndexer({ ...input, shardPath })
     })
   }
-  const fileExists = (path: string) =>
-    stat(join(input.checkoutPath, path)).then(
-      () => true,
-      () => false,
-    )
   if (
     input.indexerId === "clang" &&
-    !(await fileExists("compile_commands.json"))
+    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
+      () => true,
+      () => false,
+    ))
   ) {
     await mkdir(dirname(shardPath), { recursive: true })
     skipIndexer({ indexerId: "clang" }, "no_compilation_database")

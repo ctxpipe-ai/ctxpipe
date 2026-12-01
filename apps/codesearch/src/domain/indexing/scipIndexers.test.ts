@@ -1461,8 +1461,7 @@ describe("runScipIndexer", () => {
       "an installed.php larger than 4 MiB",
       {
         "vendor/autoload.php": "<?php\n",
-        "vendor/composer/installed.php":
-          installed("'abc'") + `// ${"x".repeat(4 * 1024 * 1024)}\n`,
+        "vendor/composer/installed.php": `${installed("'abc'")}// ${"x".repeat(4 * 1024 * 1024)}\n`,
       },
       "no_vendor_directory",
     ],
