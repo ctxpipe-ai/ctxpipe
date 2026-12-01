@@ -504,7 +504,7 @@ function scrollIntoViewWhenHashMatches(element: HTMLElement | null) {
 function SourcesSkeleton() {
   return (
     <div
-      className="mt-4 flex flex-col divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.06]"
+      className="mt-related flex flex-col divide-y divide-white/[0.06] overflow-hidden rounded-md border border-white/[0.06]"
       aria-busy
     >
       <span className="sr-only">Loading sources</span>
@@ -642,7 +642,7 @@ export function WorkspaceSources(props: {
       {liveStatus && data && !isEmpty && !loadFailed ? (
         // The live list: one quiet line in place of the two-line head.
         <div className="flex flex-wrap items-baseline justify-between gap-x-6 gap-y-1">
-          <p className="min-w-0 text-xs text-muted-foreground">
+          <p className="min-w-0 type-meta text-muted-foreground">
             {connectorsSummary(
               items,
               pendingChanges,
@@ -655,7 +655,7 @@ export function WorkspaceSources(props: {
             <Link
               href={`/${orgSlug}/connectors`}
               className={cn(
-                "shrink-0 rounded-md text-xs text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
+                "shrink-0 rounded-md type-meta text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
                 focusVisibleClassName,
               )}
             >
@@ -665,11 +665,14 @@ export function WorkspaceSources(props: {
         </div>
       ) : (
         <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
-          <div className="min-w-0">
+          <div className="flex min-w-0 flex-col gap-pair">
             {loading ? (
-              <SkeletonText className="text-sm" boneClassName="h-3.5 w-48" />
+              // A bone in a trimmed line: the box of the summary line.
+              <p className="type-label">
+                <Skeleton className="h-3 w-48" />
+              </p>
             ) : data && !isEmpty && !loadFailed ? (
-              <p className="text-sm font-medium text-foreground">
+              <p className="type-label text-foreground">
                 {connectorsSummary(
                   items,
                   pendingChanges,
@@ -678,7 +681,7 @@ export function WorkspaceSources(props: {
               </p>
             ) : null}
             {data && isEmpty ? null : (
-              <p className="mt-0.5 text-xs text-muted-foreground">
+              <p className="type-meta text-muted-foreground">
                 Saved as one file for each source in{" "}
                 <code className="font-mono">{data?.path ?? "sources"}/</code>
               </p>
@@ -688,7 +691,7 @@ export function WorkspaceSources(props: {
             <Link
               href={`/${orgSlug}/connectors`}
               className={cn(
-                "shrink-0 rounded-md text-sm text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
+                "shrink-0 rounded-md type-body text-teal-400 underline-offset-4 transition-colors hover:text-teal-300 hover:underline",
                 focusVisibleClassName,
               )}
             >
@@ -701,7 +704,7 @@ export function WorkspaceSources(props: {
       {loading ? (
         <SourcesSkeleton />
       ) : loadFailed ? (
-        <div className="mt-4">
+        <div className="mt-related">
           {/* The icon and the text, with Retry below the text: on a wide
               card, Retry at the far edge is away from the error that it
               fixes. The Sources card (or the form around it) is the frame,
@@ -725,7 +728,7 @@ export function WorkspaceSources(props: {
           </InlineAlert>
         </div>
       ) : needsUpgrade && isEmpty ? (
-        <div className="mt-4">
+        <div className="mt-related">
           <FormatUpgradeNotice
             orgSlug={orgSlug}
             workspaceSlug={workspaceSlug}
@@ -747,7 +750,7 @@ export function WorkspaceSources(props: {
       ) : (
         <>
           {needsUpgrade ? (
-            <div className="mt-4">
+            <div className="mt-related">
               <FormatUpgradeNotice
                 orgSlug={orgSlug}
                 workspaceSlug={workspaceSlug}
@@ -757,7 +760,7 @@ export function WorkspaceSources(props: {
             </div>
           ) : null}
           {data?.fileError ? (
-            <div className="mt-4">
+            <div className="mt-related">
               <InlineAlert
                 variant="error"
                 title="The legacy sources file is not valid"
@@ -766,7 +769,7 @@ export function WorkspaceSources(props: {
               </InlineAlert>
             </div>
           ) : null}
-          <div className="mt-4 overflow-hidden rounded-md border border-white/[0.06]">
+          <div className="mt-related overflow-hidden rounded-md border border-white/[0.06]">
             {liveStatus ? null : (
               <div aria-hidden className={sourceTableHeadClassName}>
                 <span>Source</span>
