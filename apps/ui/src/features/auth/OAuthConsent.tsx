@@ -83,39 +83,12 @@ export function OAuthConsent({
           </InlineAlert>
         )}
 
-        <div className="space-y-related">
-          <p className="type-body">
-            <span className="text-muted-foreground">Client ID:</span>{" "}
-            <span className="font-mono">{clientId ?? "unknown"}</span>
-          </p>
-          <div className="flex flex-col gap-pair">
-            <p className="type-body text-muted-foreground">Requested access:</p>
-            {fixedScopes.length > 0 ? (
-              <ul className="flex list-disc flex-col gap-pair pl-5 text-foreground">
-                {fixedScopes.map((scope) => (
-                  <li key={scope} className="type-body">
-                    {SCOPE_TEXT[scope] ?? (
-                      <span className="font-mono text-xs">{scope}</span>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            ) : requestsWrite ? null : (
-              <p className="type-body">No access requested.</p>
-            )}
-            {requestsWrite ? (
-              // The write choice is apart from the list of fixed scopes.
-              <Checkbox
-                isSelected={allowWrite}
-                onChange={setAllowWrite}
-                className="mt-related"
-              >
-                Also allow changes: propose and record knowledge in the selected
-                organizations. Leave this off for read-only access.
-              </Checkbox>
-            ) : null}
-          </div>
-        </div>
+        <RequestedAccess
+          clientId={clientId}
+          scopes={scopes}
+          allowWrite={allowWrite}
+          onAllowWriteChange={setAllowWrite}
+        />
 
         {error ? (
           <InlineAlert variant="error" title="Could not continue">
@@ -193,10 +166,12 @@ function RequestedAccess(props: {
           <p className="type-body">No access requested.</p>
         )}
         {requestsWrite ? (
+          // The write choice is apart from the list of fixed scopes.
           <Checkbox
             isSelected={props.allowWrite}
             onChange={props.onAllowWriteChange}
             isDisabled={props.isDisabled}
+            className="mt-related"
           >
             Also allow changes: propose and record knowledge in the selected
             organizations. Leave this off for read-only access.

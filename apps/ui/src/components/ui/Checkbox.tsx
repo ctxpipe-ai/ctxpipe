@@ -6,7 +6,6 @@ import {
   composeRenderProps,
 } from "react-aria-components"
 
-import { OptionLabel } from "@/components/ui/OptionLabel"
 import { focusRing } from "@/lib/react-aria-utils"
 import { tv } from "@/lib/utils"
 

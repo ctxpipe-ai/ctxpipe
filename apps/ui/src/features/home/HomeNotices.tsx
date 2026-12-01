@@ -104,15 +104,6 @@ function UpgradeToast(props: {
       iconClassName="text-teal-300"
       title={title}
       description={
-        saving
-          ? "ctxpipe saves the setting. It starts the upgrade when the setting is saved. You can leave this page."
-          : saveFailed
-            ? "ctxpipe could not save the setting. Press Update once to start the upgrade now, or press Review upgrade."
-            : jobStatus === "completed"
-              ? "ctxpipe saved the setting. The upgrade starts in a moment."
-              : upgradeToastLine(item)
-      }
-      details={
         <>
           <p className="type-meta">
             {saving
@@ -193,8 +184,6 @@ function NoticeToast(props: {
   iconClassName: string
   title: ReactNode
   description?: ReactNode
-  /** More paragraphs below the description. */
-  details?: ReactNode
   children?: ReactNode
 }) {
   const Icon = props.icon

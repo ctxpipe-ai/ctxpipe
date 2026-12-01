@@ -12,7 +12,6 @@ import {
 } from "react-aria-components"
 
 import { Description, FieldError, Label } from "@/components/ui/Field"
-import { OptionLabel } from "@/components/ui/OptionLabel"
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
 import { tv } from "@/lib/utils"
 
