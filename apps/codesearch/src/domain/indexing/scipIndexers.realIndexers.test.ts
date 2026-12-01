@@ -330,8 +330,10 @@ it(
 
 it(
   // The fixture's global.json pins SDK 8.0.100 (roll-forward latestPatch),
-  // which the SDK of the image does not satisfy.
-  "indexes a net11.0 project with the real scip-dotnet, also when global.json pins an older SDK",
+  // which the SDK of the image does not satisfy. The checkout root has no
+  // solution or project: src has a solution, and tools a project that no
+  // solution lists.
+  "indexes each solution and each other project of a net11.0 checkout with the real scip-dotnet, also when global.json pins an older SDK",
   { timeout: 300_000 },
   async () => {
     const { result, paths, symbols } = await indexFixture(
@@ -339,9 +341,17 @@ it(
       "dotnet",
     )
     expect(result).toEqual({})
-    expect(paths).toContain("src/Greeter/Greeter.cs")
-    expect(symbols).toContainEqual(
-      expect.stringContaining("Fixture/Greeter#Greet()."),
+    expect(paths).toEqual(
+      expect.arrayContaining([
+        "src/Greeter/Greeter.cs",
+        "tools/Stamp/Stamp.cs",
+      ]),
+    )
+    expect(symbols).toEqual(
+      expect.arrayContaining([
+        expect.stringContaining("Fixture/Greeter#Greet()."),
+        expect.stringContaining("Tools/Stamp#Now()."),
+      ]),
     )
   },
 )

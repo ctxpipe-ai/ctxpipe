@@ -20,6 +20,7 @@ import {
 } from "../graph/scipProto.js"
 import {
   findDartPackages,
+  findDotnetRoots,
   findJavaRoots,
   writeDartPackageConfigs,
 } from "./buildRoots.js"
@@ -372,6 +373,10 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     return runJavaIndexer({ ...input, shardPath })
   }
+  if (input.indexerId === "dotnet") {
+    await mkdir(dirname(shardPath), { recursive: true })
+    return runDotnetIndexer({ ...input, shardPath })
+  }
   if (input.indexerId === "go") {
     await mkdir(dirname(shardPath), { recursive: true })
     return runGoIndexer({ ...input, shardPath })
@@ -399,10 +404,6 @@ export async function runScipIndexer(input: {
     await mkdir(dirname(shardPath), { recursive: true })
     const argv = [...SCIP_INDEXER_ARGV[input.indexerId], outputFlag, shardPath]
     await rm(shardPath, { force: true })
-    const restoreSdkPin =
-      input.indexerId === "dotnet"
-        ? await relaxDotnetSdkPin(input.checkoutPath)
-        : undefined
     try {
       await runIndexerProcess({
         ...input,
@@ -415,8 +416,6 @@ export async function runScipIndexer(input: {
     } catch (error) {
       await removeFileBestEffort(shardPath)
       throw error
-    } finally {
-      await restoreSdkPin?.()
     }
     return {}
   }
@@ -811,6 +810,44 @@ async function runJavaIndexer(input: {
       return undefined
     },
   })
+}
+
+/**
+ * Run scip-dotnet in the folder of each solution or project
+ * (`findDotnetRoots`), with the SDK pin relaxed (`relaxDotnetSdkPin`). A
+ * checkout with no solution or project is a clean skip. A root that does not
+ * restore or build is a failure.
+ */
+async function runDotnetIndexer(input: {
+  checkoutPath: string
+  shardPath: string
+  env?: Record<string, string | undefined>
+}): Promise<{ issue?: string }> {
+  const roots = await findDotnetRoots(input.checkoutPath)
+  if (roots.length === 0) {
+    skipIndexer({ indexerId: "dotnet" }, "no_build_root")
+    await writeEmptyShard(input.shardPath)
+    return {}
+  }
+  const restoreSdkPin = await relaxDotnetSdkPin(input.checkoutPath)
+  try {
+    return await runRootIndexer({
+      ...input,
+      indexerId: "dotnet",
+      roots,
+      issueLabel: "C# code intelligence",
+      rootsLabel: "solutions or projects",
+      runIn: (root) => ({ dir: posix.dirname(root).replace(/^\.$/, "") }),
+      argv: (root, shard) => [
+        ...SCIP_INDEXER_ARGV.dotnet,
+        posix.basename(root),
+        SCIP_INDEXER_OUTPUT_FLAG.dotnet as string,
+        shard,
+      ],
+    })
+  } finally {
+    await restoreSdkPin()
+  }
 }
 
 /**

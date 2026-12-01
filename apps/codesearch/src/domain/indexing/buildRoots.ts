@@ -15,15 +15,17 @@ import { z } from "zod"
 import { SKIP_DIRS } from "./detectLanguages.js"
 
 /**
- * The checkout-relative paths of the files with one of these names. Build
- * output, vendored folders, hidden folders and the folders that `skipDir`
- * names are skipped.
+ * The checkout-relative paths of the files with one of these names (or a
+ * name that the function accepts). Build output, vendored folders, hidden
+ * folders and the folders that `skipDir` names are skipped.
  */
 export async function findBuildFiles(
   checkoutPath: string,
-  names: ReadonlySet<string>,
+  names: ReadonlySet<string> | ((name: string) => boolean),
   skipDir: (name: string) => boolean = () => false,
 ): Promise<Array<{ dir: string; name: string }>> {
+  const matches =
+    typeof names === "function" ? names : (name: string) => names.has(name)
   const found: Array<{ dir: string; name: string }> = []
   const queue = [""]
   while (queue.length > 0) {
@@ -40,7 +42,7 @@ export async function findBuildFiles(
         ) {
           queue.push(dir === "" ? entry.name : `${dir}/${entry.name}`)
         }
-      } else if (entry.isFile() && names.has(entry.name)) {
+      } else if (entry.isFile() && matches(entry.name)) {
         found.push({ dir, name: entry.name })
       }
     }
@@ -111,6 +113,42 @@ export async function findJavaRoots(checkoutPath: string): Promise<string[]> {
 /** `dir` is in `other`, and is not `other`. */
 function isBelow(dir: string, other: string): boolean {
   return dir !== other && (other === "" || dir.startsWith(`${other}/`))
+}
+
+const DOTNET_SOLUTION = /\.slnx?$/
+const DOTNET_PROJECT = /\.(cs|vb)proj$/
+// The path of a project in a `.sln` (`Project("{type}") = "Name", "path",
+// "{id}"`) or a `.slnx` (`<Project Path="path" />`).
+const SLN_PROJECT = /^Project\("[^"]*"\)\s*=\s*"[^"]*",\s*"([^"]+)"/gm
+const SLNX_PROJECT = /<Project\s[^>]*\bPath="([^"]+)"/g
+
+/**
+ * The checkout-relative paths of the files that scip-dotnet must index, one
+ * by one: each solution (`.sln`, `.slnx`), and each C# or Visual Basic
+ * project that no solution lists. scip-dotnet indexes only the projects of
+ * the solution or project that it gets, and it finds none when its folder has
+ * no solution or project file. `bin` and `obj` hold build output.
+ */
+export async function findDotnetRoots(checkoutPath: string): Promise<string[]> {
+  const files = await findBuildFiles(
+    checkoutPath,
+    (name) => DOTNET_SOLUTION.test(name) || DOTNET_PROJECT.test(name),
+    (name) => name === "bin" || name === "obj",
+  )
+  const solutions = files.filter(({ name }) => DOTNET_SOLUTION.test(name))
+  const listed = new Set<string>()
+  for (const { dir, name } of solutions) {
+    const text = await readFile(join(checkoutPath, dir, name), "utf8")
+    for (const match of text.matchAll(
+      name.endsWith(".slnx") ? SLNX_PROJECT : SLN_PROJECT,
+    )) {
+      listed.add(posix.join(dir, (match[1] as string).replaceAll("\\", "/")))
+    }
+  }
+  return files
+    .map(({ dir, name }) => posix.join(dir, name))
+    .filter((path) => DOTNET_SOLUTION.test(path) || !listed.has(path))
+    .sort()
 }
 
 const pubspecSchema = z.object({
