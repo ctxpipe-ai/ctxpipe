@@ -4,6 +4,7 @@ import { Sha256 } from "@smithy/core/checksum"
 import { SignatureV4 } from "@smithy/signature-v4"
 
 import type { AppEnv } from "../../app/env.js"
+import { observeWorkspaceChatCompletionStream } from "../../domain/workspaces/workspace-chat-model-proxy.js"
 import { getLogger } from "../../observability/logger.js"
 import { proxiedBody } from "../../retrieval/services/openRouterProvider.js"
 
@@ -128,16 +129,46 @@ export async function forwardToUpstream(
     bedrockRegion?: string
     observe?: (chunk: Uint8Array) => void
     onObservedComplete?: (status: number) => void | Promise<void>
+    /**
+     * Ask again, up to `attempts` calls in all, when a streamed generation
+     * ends with `stop` and no output: no text, no reasoning, and no tool
+     * call. `onLost` gets the bytes of each such generation. The last call
+     * streams as it comes.
+     */
+    retryNoOutput?: {
+      attempts: number
+      onLost?: (bytes: Uint8Array) => void | Promise<void>
+    }
   },
 ) {
   const env = c.var.env
-  const fetched = await fetchOpenAiCompatibleUpstream({
-    env,
-    path,
-    body,
-    origin: options?.origin,
-    bedrockRegion: options?.bedrockRegion,
-  })
+  const signal = c.req.raw.signal
+  const attempts = options?.retryNoOutput?.attempts ?? 1
+  let fetched: Awaited<ReturnType<typeof fetchOpenAiCompatibleUpstream>>
+  for (let attempt = 1; ; attempt++) {
+    fetched = await fetchOpenAiCompatibleUpstream({
+      env,
+      path,
+      body,
+      origin: options?.origin,
+      bedrockRegion: options?.bedrockRegion,
+    })
+    if (!fetched.ok || attempt >= attempts) break
+    const held = await untilFirstOutput(fetched.upstream, signal)
+    if (!held.lost) {
+      fetched = { ...fetched, upstream: held.response }
+      break
+    }
+    getLogger().warn("upstream generation with no output", {
+      step: options?.step ?? "openai-proxy",
+      target: fetched.target,
+      attempt,
+      attempts,
+      orgId: c.get("orgId"),
+      conversationId: options?.conversationId,
+    })
+    await options?.retryNoOutput?.onLost?.(held.bytes)
+  }
   if (!fetched.ok) {
     if (fetched.reason === "no-upstream-key") {
       void options?.onObservedComplete?.(503)
@@ -177,6 +208,80 @@ export async function forwardToUpstream(
     status,
     Object.fromEntries(headers),
   )
+}
+
+/**
+ * Reads a streamed generation up to its first delta with output (text,
+ * reasoning, or a tool call), and gives the response with those bytes in
+ * front. A generation that ends with `stop` before any output is `lost`:
+ * gpt-oss on Bedrock can announce a tool call in its hidden reasoning, and
+ * Bedrock then sends neither the call nor text (CTX-1866). Until the first
+ * output, a client gets only empty deltas, so holding them back changes
+ * nothing it shows. Any other response is given as it is.
+ */
+async function untilFirstOutput(
+  response: Response,
+  signal?: AbortSignal,
+): Promise<
+  { lost: false; response: Response } | { lost: true; bytes: Uint8Array }
+> {
+  const isStream = response.headers
+    .get("content-type")
+    ?.includes("text/event-stream")
+  if (response.status !== 200 || !isStream || !response.body)
+    return { lost: false, response }
+  const reader = response.body.getReader()
+  const observer = observeWorkspaceChatCompletionStream()
+  const held: Uint8Array[] = []
+  const hasOutput = () => {
+    const kinds = observer.deltaKinds
+    return Boolean(kinds.content || kinds.reasoning || kinds.tool_calls)
+  }
+  let done = false
+  while (!hasOutput() && !signal?.aborted) {
+    const read = await reader.read()
+    if (read.done) {
+      done = true
+      break
+    }
+    held.push(read.value)
+    observer.push(read.value)
+  }
+  const bytes = concatBytes(held)
+  if (done) {
+    observer.end()
+    if (!hasOutput() && observer.finishReason === "stop")
+      return { lost: true, bytes }
+  }
+  const body = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (bytes.length) controller.enqueue(bytes)
+      if (done) controller.close()
+    },
+    async pull(controller) {
+      const read = await reader.read()
+      if (read.done) controller.close()
+      else controller.enqueue(read.value)
+    },
+    cancel: (reason) => reader.cancel(reason),
+  })
+  return {
+    lost: false,
+    response: new Response(body, {
+      status: response.status,
+      headers: response.headers,
+    }),
+  }
+}
+
+function concatBytes(parts: Uint8Array[]): Uint8Array {
+  const bytes = new Uint8Array(parts.reduce((n, part) => n + part.length, 0))
+  let at = 0
+  for (const part of parts) {
+    bytes.set(part, at)
+    at += part.length
+  }
+  return bytes
 }
 
 type CompletionObserver = {

@@ -119,6 +119,10 @@ async function chatTurn(body: Record<string, unknown>): Promise<Response> {
   )
 }
 
+function sseOf(chunks: unknown[]): string {
+  return `${chunks.map((c) => `data: ${JSON.stringify(c)}\n\n`).join("")}data: [DONE]\n\n`
+}
+
 function stubTaskRoleCredentials() {
   vi.stubEnv("AWS_ACCESS_KEY_ID", "AKIDFIXTURE")
   vi.stubEnv("AWS_SECRET_ACCESS_KEY", "fixture-secret")
@@ -209,6 +213,87 @@ describe("workspace chat model proxy on Bedrock", () => {
     expect(JSON.stringify([...(call?.headers.entries() ?? [])])).not.toContain(
       "Bearer",
     )
+  })
+
+  // gpt-oss on Bedrock: in about 1 of 20 generations, the model announces a
+  // tool call in its hidden reasoning, and Bedrock gives no tool call and no
+  // text, only empty deltas and `stop` (CTX-1866).
+  const lostGeneration = sseOf([
+    { choices: [{ index: 0, delta: { role: "assistant", content: "" } }] },
+    ...Array.from({ length: 20 }, () => ({
+      choices: [{ index: 0, delta: {}, finish_reason: null }],
+    })),
+    { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
+    {
+      choices: [],
+      usage: { prompt_tokens: 12269, completion_tokens: 73, total_tokens: 12342 },
+    },
+  ])
+  const toolCallGeneration = sseOf([
+    {
+      choices: [
+        {
+          index: 0,
+          delta: {
+            role: "assistant",
+            tool_calls: [
+              {
+                index: 0,
+                id: "call_1",
+                type: "function",
+                function: { name: "read", arguments: '{"path":"AGENTS.md"}' },
+              },
+            ],
+          },
+          finish_reason: null,
+        },
+      ],
+    },
+    { choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }] },
+  ])
+
+  it("asks Bedrock again when a generation ends with no text and no tool call, and streams the next generation", async () => {
+    stubTaskRoleCredentials()
+    const answers = [lostGeneration, toolCallGeneration]
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(answers.shift() ?? "", {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(toolCallGeneration)
+    expect(seen).toHaveLength(2)
+    expect(seen[1]?.body).toEqual(seen[0]?.body)
+  })
+
+  it("gives back the last generation with no answer after three tries", async () => {
+    stubTaskRoleCredentials()
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(lostGeneration, {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+
+    expect(res.status).toBe(200)
+    expect(await res.text()).toBe(lostGeneration)
+    expect(seen).toHaveLength(3)
   })
 
   it("gives back the tool calls of an answer that is not streamed", async () => {

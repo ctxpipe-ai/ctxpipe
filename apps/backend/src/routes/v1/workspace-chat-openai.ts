@@ -351,5 +351,36 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
         observer.push(chunk)
       },
       onObservedComplete: record,
+      // A generation with no output is lost, not an answer (CTX-1866). Each
+      // lost generation is in the turn's telemetry and in the run's cost.
+      ...(body.stream === true
+        ? {
+            retryNoOutput: {
+              attempts: 3,
+              onLost: async (bytes: Uint8Array) => {
+                const lost = observeWorkspaceChatCompletionStream()
+                lost.push(bytes)
+                lost.end()
+                recordWorkspaceChatProxyCompletion(turnId, {
+                  ttfbMs: Date.now() - startedAt,
+                  durationMs: Date.now() - startedAt,
+                  finishReason: lost.finishReason,
+                  tools: lost.tools,
+                  text: lost.text,
+                  deltaKinds: lost.deltaKinds,
+                  status: 200,
+                  model: contract.modelBase,
+                  responseModel: lost.responseModel,
+                  usage: lost.usage,
+                })
+                const cost = token.ingest
+                  ? ingestModelCallUsd(lost.usage)
+                  : undefined
+                if (token.ingest && cost)
+                  await recordIngestCallCost(token.orgId, token.ingest, cost)
+              },
+            },
+          }
+        : {}),
     })
   })
