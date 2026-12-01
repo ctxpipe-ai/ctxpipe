@@ -281,54 +281,66 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
           runId: token.runId,
         })
       : undefined
-    if (turnId)
-      beginWorkspaceChatProxyGeneration(turnId, {
-        model: contract.modelBase,
-        messages: body.messages,
-        reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
-      })
-    const startedAt = Date.now()
-    let ttfbMs: number | null = null
-    const observer = observeWorkspaceChatCompletionStream()
-    const markTtfb = () => {
-      if (ttfbMs == null) ttfbMs = Date.now() - startedAt
-    }
-    // An ingest step has a model call span, attributed to its run.
-    const ingestCall = token.ingest
-      ? startIngestModelCall(token.ingest, {
-          tier,
+    // One generation of the model: its span of the turn, the ingest model
+    // call span of an ingest step, and the record of its usage and cost. A
+    // lost generation that the proxy asks again for is a generation too
+    // (CTX-1866).
+    const beginGeneration = () => {
+      if (turnId)
+        beginWorkspaceChatProxyGeneration(turnId, {
           model: contract.modelBase,
+          messages: body.messages,
+          reasoningEffort: extras.reasoning_effort ?? body.reasoning_effort,
         })
-      : undefined
-    let recorded = false
-    const record = async (status: number) => {
-      if (recorded) return
-      recorded = true
-      observer.end()
-      const cost = token.ingest ? ingestModelCallUsd(observer.usage) : undefined
-      ingestCall?.finish({
-        status,
-        durationMs: Date.now() - startedAt,
-        finishReason: observer.finishReason,
-        responseModel: observer.responseModel,
-        usage: observer.usage,
-        ...(cost ? { cost } : {}),
-      })
-      recordWorkspaceChatProxyCompletion(turnId, {
-        ttfbMs: ttfbMs ?? Date.now() - startedAt,
-        durationMs: Date.now() - startedAt,
-        finishReason: observer.finishReason,
-        tools: observer.tools,
-        text: observer.text,
-        deltaKinds: observer.deltaKinds,
-        status,
-        model: contract.modelBase,
-        responseModel: observer.responseModel,
-        usage: observer.usage,
-      })
-      if (token.ingest && cost)
-        await recordIngestCallCost(token.orgId, token.ingest, cost)
+      const startedAt = Date.now()
+      let ttfbMs: number | null = null
+      const observer = observeWorkspaceChatCompletionStream()
+      // An ingest step has a model call span, attributed to its run.
+      const ingestCall = token.ingest
+        ? startIngestModelCall(token.ingest, {
+            tier,
+            model: contract.modelBase,
+          })
+        : undefined
+      let recorded = false
+      return {
+        push(chunk: Uint8Array) {
+          if (ttfbMs == null) ttfbMs = Date.now() - startedAt
+          observer.push(chunk)
+        },
+        async record(status: number) {
+          if (recorded) return
+          recorded = true
+          observer.end()
+          const cost = token.ingest
+            ? ingestModelCallUsd(observer.usage)
+            : undefined
+          ingestCall?.finish({
+            status,
+            durationMs: Date.now() - startedAt,
+            finishReason: observer.finishReason,
+            responseModel: observer.responseModel,
+            usage: observer.usage,
+            ...(cost ? { cost } : {}),
+          })
+          recordWorkspaceChatProxyCompletion(turnId, {
+            ttfbMs: ttfbMs ?? Date.now() - startedAt,
+            durationMs: Date.now() - startedAt,
+            finishReason: observer.finishReason,
+            tools: observer.tools,
+            text: observer.text,
+            deltaKinds: observer.deltaKinds,
+            status,
+            model: contract.modelBase,
+            responseModel: observer.responseModel,
+            usage: observer.usage,
+          })
+          if (token.ingest && cost)
+            await recordIngestCallCost(token.orgId, token.ingest, cost)
+        },
+      }
     }
+    let generation = beginGeneration()
     getLogger().info("workspace-chat-model-proxy.request", {
       step: "workspace-chat-model-proxy.request",
       method: "POST",
@@ -346,41 +358,13 @@ export const workspaceChatOpenaiRoutes = new OpenAPIHono<AppEnv>()
       origin: contract.upstreamBaseUrl,
       bedrockRegion:
         contract.provider === "bedrock" ? contract.bedrockRegion : undefined,
-      observe: (chunk) => {
-        markTtfb()
-        observer.push(chunk)
+      observe: (chunk) => generation.push(chunk),
+      onObservedComplete: (status) => generation.record(status),
+      // A generation with no output is lost, not an answer (CTX-1866).
+      onLostGeneration: async (bytes) => {
+        generation.push(bytes)
+        await generation.record(200)
+        generation = beginGeneration()
       },
-      onObservedComplete: record,
-      // A generation with no output is lost, not an answer (CTX-1866). Each
-      // lost generation is in the turn's telemetry and in the run's cost.
-      ...(body.stream === true
-        ? {
-            retryNoOutput: {
-              attempts: 3,
-              onLost: async (bytes: Uint8Array) => {
-                const lost = observeWorkspaceChatCompletionStream()
-                lost.push(bytes)
-                lost.end()
-                recordWorkspaceChatProxyCompletion(turnId, {
-                  ttfbMs: Date.now() - startedAt,
-                  durationMs: Date.now() - startedAt,
-                  finishReason: lost.finishReason,
-                  tools: lost.tools,
-                  text: lost.text,
-                  deltaKinds: lost.deltaKinds,
-                  status: 200,
-                  model: contract.modelBase,
-                  responseModel: lost.responseModel,
-                  usage: lost.usage,
-                })
-                const cost = token.ingest
-                  ? ingestModelCallUsd(lost.usage)
-                  : undefined
-                if (token.ingest && cost)
-                  await recordIngestCallCost(token.orgId, token.ingest, cost)
-              },
-            },
-          }
-        : {}),
     })
   })

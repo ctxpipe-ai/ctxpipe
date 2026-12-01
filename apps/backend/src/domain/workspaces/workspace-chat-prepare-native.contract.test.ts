@@ -1232,11 +1232,9 @@ it(
   "sends each text delta of a Bedrock gpt-oss stream to the chat (CTX-1786)",
   { timeout: 60_000 },
   async () => {
-    // The shape of a captured Bedrock answer: `include_reasoning: false`
-    // sends each hidden reasoning token as an empty delta, and each event has
-    // an `obfuscation` field. The text reaches the chat through the model
-    // proxy and OpenCode, so a turn with no text had no content delta.
-    const event = bedrockShapeEvent
+    // The text of a captured Bedrock answer shape reaches the chat through
+    // the model proxy and OpenCode, so a turn with no text had no content
+    // delta.
     const pieces = ["The backend uses ", "the beta dist-tag."]
     await withNativeChatFixture(
       async (f) => {
@@ -1263,11 +1261,11 @@ it(
       undefined,
       {
         replyChunks: [
-          event({ content: "", role: "assistant" }),
-          ...Array.from({ length: 12 }, () => event({})),
-          ...pieces.map((content) => event({ content })),
-          event({}, "stop"),
-          event(null),
+          bedrockShapeEvent({ content: "", role: "assistant" }),
+          ...Array.from({ length: 12 }, () => bedrockShapeEvent({})),
+          ...pieces.map((content) => bedrockShapeEvent({ content })),
+          bedrockShapeEvent({}, "stop"),
+          bedrockShapeEvent(null),
         ],
       },
     )

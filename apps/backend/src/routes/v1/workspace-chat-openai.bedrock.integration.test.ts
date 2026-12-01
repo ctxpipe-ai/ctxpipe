@@ -1,4 +1,9 @@
 import { OpenAPIHono } from "@hono/zod-openapi"
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { HttpResponse, http } from "msw"
 import {
   afterAll,
@@ -15,6 +20,10 @@ import type { AppEnv } from "../../app/env.js"
 import { parseEnv } from "../../config/env.js"
 import { closeDb, initDb } from "../../db/client.js"
 import {
+  beginWorkspaceChatTurn,
+  finishWorkspaceChatTurn,
+} from "../../domain/workspaces/workspace-chat-otel.js"
+import {
   contextStorage,
   withTestRequestLogger,
 } from "../../test/hono-test-logger.js"
@@ -30,6 +39,10 @@ const BEDROCK_CHAT_URL =
 const MODEL = "openai.gpt-oss-120b-1:0"
 
 const server = useMswServer()
+const exporter = new InMemorySpanExporter()
+const tracing = new NodeTracerProvider({
+  spanProcessors: [new SimpleSpanProcessor(exporter)],
+})
 
 type Seen = { body: Record<string, unknown>; headers: Headers }
 
@@ -91,6 +104,7 @@ const tools = [
 let chat: ChatCapabilityFixture | undefined
 
 beforeAll(async () => {
+  tracing.register()
   if (!process.env.DATABASE_URL)
     throw new Error("DATABASE_URL is required for this integration test")
   initDb(process.env.DATABASE_URL)
@@ -100,11 +114,15 @@ beforeAll(async () => {
 afterAll(async () => {
   await chat?.cleanup()
   await closeDb()
+  await tracing.shutdown()
 })
 
 afterEach(() => vi.unstubAllEnvs())
 
-async function chatTurn(body: Record<string, unknown>): Promise<Response> {
+async function chatTurn(
+  body: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<Response> {
   if (!chat) throw new Error("seedChatCapability did not run")
   return app().request(
     "/acme/api/v1/workspace-chat/openai/v1/chat/completions",
@@ -115,6 +133,7 @@ async function chatTurn(body: Record<string, unknown>): Promise<Response> {
         authorization: `Bearer ${await chat.mint()}`,
       },
       body: JSON.stringify(body),
+      signal,
     },
   )
 }
@@ -226,7 +245,11 @@ describe("workspace chat model proxy on Bedrock", () => {
     { choices: [{ index: 0, delta: {}, finish_reason: "stop" }] },
     {
       choices: [],
-      usage: { prompt_tokens: 12269, completion_tokens: 73, total_tokens: 12342 },
+      usage: {
+        prompt_tokens: 12269,
+        completion_tokens: 73,
+        total_tokens: 12342,
+      },
     },
   ])
   const toolCallGeneration = sseOf([
@@ -294,6 +317,99 @@ describe("workspace chat model proxy on Bedrock", () => {
     expect(res.status).toBe(200)
     expect(await res.text()).toBe(lostGeneration)
     expect(seen).toHaveLength(3)
+  })
+
+  it("records each generation that the proxy asked for, with its own span and usage", async () => {
+    if (!chat) throw new Error("seedChatCapability did not run")
+    stubTaskRoleCredentials()
+    const answers = [lostGeneration, toolCallGeneration]
+    bedrockAnswers(
+      () =>
+        new HttpResponse(answers.shift() ?? "", {
+          headers: { "content-type": "text/event-stream" },
+        }),
+    )
+    exporter.reset()
+    beginWorkspaceChatTurn(chat.conversationId)
+
+    const res = await chatTurn({
+      model: "ctxpipe/anything",
+      stream: true,
+      messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+      tools,
+    })
+    await res.text()
+
+    const summary = finishWorkspaceChatTurn(chat.conversationId)
+    expect(
+      summary?.generations.map(({ finishReason, tools, deltaKinds }) => ({
+        finishReason,
+        tools,
+        deltaKinds,
+      })),
+    ).toEqual([
+      { finishReason: "stop", tools: [], deltaKinds: { empty: 22 } },
+      {
+        finishReason: "tool_calls",
+        tools: ["read"],
+        deltaKinds: { tool_calls: 1, empty: 1 },
+      },
+    ])
+    const spans = exporter
+      .getFinishedSpans()
+      .filter((span) => span.name.startsWith("generation #"))
+    expect(
+      spans.map((span) => [
+        span.name,
+        span.attributes["gen_ai.response.finish_reasons"],
+        span.attributes["gen_ai.usage.output_tokens"],
+      ]),
+    ).toEqual([
+      ["generation #0", "stop", 73],
+      ["generation #1", "tool_calls", undefined],
+    ])
+  })
+
+  it("asks no more when the client goes away while the proxy holds a generation", async () => {
+    stubTaskRoleCredentials()
+    let cancelled = false
+    const { seen } = bedrockAnswers(
+      () =>
+        new HttpResponse(
+          new ReadableStream<Uint8Array>({
+            start(controller) {
+              // Hidden reasoning, then no more bytes.
+              controller.enqueue(
+                new TextEncoder().encode(
+                  sseOf([
+                    { choices: [{ index: 0, delta: {}, finish_reason: null }] },
+                  ]).replace("data: [DONE]\n\n", ""),
+                ),
+              )
+            },
+            cancel() {
+              cancelled = true
+            },
+          }),
+          { headers: { "content-type": "text/event-stream" } },
+        ),
+    )
+    const client = new AbortController()
+    const res = chatTurn(
+      {
+        model: "ctxpipe/anything",
+        stream: true,
+        messages: [{ role: "user", content: "What does AGENTS.md say?" }],
+        tools,
+      },
+      client.signal,
+    )
+    await vi.waitFor(() => expect(seen).toHaveLength(1))
+    client.abort()
+    await res.then((response) => response.body?.cancel()).catch(() => {})
+
+    await vi.waitFor(() => expect(cancelled).toBe(true))
+    expect(seen).toHaveLength(1)
   })
 
   it("gives back the tool calls of an answer that is not streamed", async () => {

@@ -130,20 +130,18 @@ export async function forwardToUpstream(
     observe?: (chunk: Uint8Array) => void
     onObservedComplete?: (status: number) => void | Promise<void>
     /**
-     * Ask again, up to `attempts` calls in all, when a streamed generation
-     * ends with `stop` and no output: no text, no reasoning, and no tool
-     * call. `onLost` gets the bytes of each such generation. The last call
-     * streams as it comes.
+     * Turns on the retry of a lost generation: a streamed generation that
+     * ends with `stop` and no output (no text, no reasoning, and no tool
+     * call) is asked for again, up to `NO_OUTPUT_ATTEMPTS` calls in all.
+     * This gets the bytes of each lost generation. The last call streams as
+     * it comes.
      */
-    retryNoOutput?: {
-      attempts: number
-      onLost?: (bytes: Uint8Array) => void | Promise<void>
-    }
+    onLostGeneration?: (bytes: Uint8Array) => void | Promise<void>
   },
 ) {
   const env = c.var.env
   const signal = c.req.raw.signal
-  const attempts = options?.retryNoOutput?.attempts ?? 1
+  const attempts = options?.onLostGeneration ? NO_OUTPUT_ATTEMPTS : 1
   let fetched: Awaited<ReturnType<typeof fetchOpenAiCompatibleUpstream>>
   for (let attempt = 1; ; attempt++) {
     fetched = await fetchOpenAiCompatibleUpstream({
@@ -155,7 +153,8 @@ export async function forwardToUpstream(
     })
     if (!fetched.ok || attempt >= attempts) break
     const held = await untilFirstOutput(fetched.upstream, signal)
-    if (!held.lost) {
+    // A client that went away gets no new call.
+    if (!held.lost || signal.aborted) {
       fetched = { ...fetched, upstream: held.response }
       break
     }
@@ -167,7 +166,7 @@ export async function forwardToUpstream(
       orgId: c.get("orgId"),
       conversationId: options?.conversationId,
     })
-    await options?.retryNoOutput?.onLost?.(held.bytes)
+    await options?.onLostGeneration?.(held.bytes)
   }
   if (!fetched.ok) {
     if (fetched.reason === "no-upstream-key") {
@@ -210,6 +209,9 @@ export async function forwardToUpstream(
   )
 }
 
+/** The calls of a generation that the model provider can lose (CTX-1866). */
+const NO_OUTPUT_ATTEMPTS = 3
+
 /**
  * Reads a streamed generation up to its first delta with output (text,
  * reasoning, or a tool call), and gives the response with those bytes in
@@ -217,20 +219,22 @@ export async function forwardToUpstream(
  * gpt-oss on Bedrock can announce a tool call in its hidden reasoning, and
  * Bedrock then sends neither the call nor text (CTX-1866). Until the first
  * output, a client gets only empty deltas, so holding them back changes
- * nothing it shows. Any other response is given as it is.
+ * nothing it shows. Any other response is given as it is. A client abort
+ * cancels the read; a read failure fails the given body.
  */
 async function untilFirstOutput(
   response: Response,
-  signal?: AbortSignal,
-): Promise<
-  { lost: false; response: Response } | { lost: true; bytes: Uint8Array }
-> {
+  signal: AbortSignal,
+): Promise<{ lost: boolean; response: Response; bytes: Uint8Array }> {
   const isStream = response.headers
     .get("content-type")
     ?.includes("text/event-stream")
   if (response.status !== 200 || !isStream || !response.body)
-    return { lost: false, response }
+    return { lost: false, response, bytes: new Uint8Array(0) }
   const reader = response.body.getReader()
+  const cancel = () => void reader.cancel(signal.reason).catch(() => {})
+  signal.addEventListener("abort", cancel, { once: true })
+  if (signal.aborted) cancel()
   const observer = observeWorkspaceChatCompletionStream()
   const held: Uint8Array[] = []
   const hasOutput = () => {
@@ -238,25 +242,30 @@ async function untilFirstOutput(
     return Boolean(kinds.content || kinds.reasoning || kinds.tool_calls)
   }
   let done = false
-  while (!hasOutput() && !signal?.aborted) {
-    const read = await reader.read()
-    if (read.done) {
-      done = true
-      break
+  let failure: unknown
+  try {
+    while (!hasOutput()) {
+      const read = await reader.read()
+      if (read.done) {
+        done = true
+        break
+      }
+      held.push(read.value)
+      observer.push(read.value)
     }
-    held.push(read.value)
-    observer.push(read.value)
+  } catch (error) {
+    failure = error
+  } finally {
+    signal.removeEventListener("abort", cancel)
   }
   const bytes = concatBytes(held)
-  if (done) {
-    observer.end()
-    if (!hasOutput() && observer.finishReason === "stop")
-      return { lost: true, bytes }
-  }
+  if (done) observer.end()
+  const lost = done && !hasOutput() && observer.finishReason === "stop"
   const body = new ReadableStream<Uint8Array>({
     start(controller) {
       if (bytes.length) controller.enqueue(bytes)
-      if (done) controller.close()
+      if (failure !== undefined) controller.error(failure)
+      else if (done) controller.close()
     },
     async pull(controller) {
       const read = await reader.read()
@@ -266,7 +275,8 @@ async function untilFirstOutput(
     cancel: (reason) => reader.cancel(reason),
   })
   return {
-    lost: false,
+    lost,
+    bytes,
     response: new Response(body, {
       status: response.status,
       headers: response.headers,
