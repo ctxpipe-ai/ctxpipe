@@ -135,7 +135,7 @@ It checks the stack, the services, the DNS records of an external DNS domain (`d
 | `dns.zone` (`fail`) | More than one public hosted zone has the name, or the zone lookup failed | Give the user `fix.say`, then run `init` again |
 | `dns.record` | A record is at the domain already | Ask for another domain, or the user removes the record |
 | `network.vpc` (`fail`) | The VPC or its subnets cannot hold ctxpipe | Give the user `fix.say`. Then run `init` again with the answer, or with no `--vpc-id` for a new VPC |
-| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say` and the `fix.command`. The user checks that it is the failed ctxpipe stack, and deletes it in a terminal of their own |
+| `stack.state` | A stack of that name cannot take an update (`ROLLBACK_COMPLETE`, `DELETE_FAILED`) | Give the user `fix.say`, and the `fix.command` when there is one. For `ROLLBACK_COMPLETE`, the user checks that it is the failed ctxpipe stack and deletes it in a terminal of their own. For `DELETE_FAILED`, the user removes the resource that blocks the delete (see the stack events), then deletes the stack again |
 | `ses.identity` | Another stack owns the SES identity of the sender domain | The user removes that identity, or chooses another domain |
 | `bedrock.models` (`fail`) | The region does not serve a model of the stack | Use `us-east-1`, or a newer `@ctxpipe/aws-cdk` in the app folder |
 | `aurora.version` | The region no longer offers the pinned Aurora version | Install a newer `@ctxpipe/aws-cdk` in the app folder (`npm install @ctxpipe/aws-cdk@<version>`) |

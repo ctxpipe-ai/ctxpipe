@@ -15,8 +15,14 @@ interface MdastNode {
 
 const text = (value: string): MdastNode => ({ type: "text", value })
 const code = (value: string): MdastNode => ({ type: "inlineCode", value })
-const cell = (...children: MdastNode[]): MdastNode => ({ type: "tableCell", children })
-const row = (...cells: MdastNode[]): MdastNode => ({ type: "tableRow", children: cells })
+const cell = (...children: MdastNode[]): MdastNode => ({
+  type: "tableCell",
+  children,
+})
+const row = (...cells: MdastNode[]): MdastNode => ({
+  type: "tableRow",
+  children: cells,
+})
 
 function questionsTable(): MdastNode {
   const header = row(
