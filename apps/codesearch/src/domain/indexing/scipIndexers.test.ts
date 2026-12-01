@@ -27,13 +27,13 @@ import {
 } from "vitest"
 
 import * as observability from "../../observability/logger.js"
+import { runDirect } from "../../test/directSandbox.js"
 import { decodeScipIndex, encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import {
   runInCheckoutSandbox,
   type SandboxJob,
 } from "../sandbox/checkoutSandbox.js"
-import { runDirect } from "../../test/directSandbox.js"
 import type { ScipIndexerId } from "./detectLanguages.js"
 import {
   runScipIndexer,
@@ -1910,7 +1910,9 @@ describe("runScipIndexer", () => {
     expect(job?.write[2]).toBe(jobDir)
     // The shard beside the checkout is not a write grant: the job writes it
     // in its job folder, and the broker moves it back.
-    expect(job?.argv.at(-1)).toMatch(/^\.\.\/\.\.\/jobs\/[^/]+\/0-main\.debian\.scip$/)
+    expect(job?.argv.at(-1)).toMatch(
+      /^\.\.\/\.\.\/jobs\/[^/]+\/0-main\.debian\.scip$/,
+    )
     expect(job?.argv.join(" ")).not.toContain(orgId)
     expect(job?.argv.join(" ")).not.toContain(repoId)
     expect(readFileSync(shardPath, "utf8")).toBe("index")
@@ -1957,4 +1959,3 @@ describe("runScipIndexer", () => {
     ])
   })
 })
-

@@ -1,8 +1,8 @@
+import { readStreamTail } from "../domain/indexing/streamTail.js"
 import type {
   SandboxJob,
   SandboxResult,
 } from "../domain/sandbox/checkoutSandbox.js"
-import { readStreamTail } from "../domain/indexing/streamTail.js"
 
 /**
  * A stand-in for `runInCheckoutSandbox` in tests that do not run as root in
