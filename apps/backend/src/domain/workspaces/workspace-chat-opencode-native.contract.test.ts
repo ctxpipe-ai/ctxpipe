@@ -695,27 +695,6 @@ it.each([
     judged: true,
   },
   {
-    name: "the judge does not answer DBG-title-text",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
-    name: "the judge does not answer DBG-late-1s",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
-    name: "the judge does not answer DBG-late-5s",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
     // The handler stops waiting for the judge after 10 s.
     name: "the judge does not answer",
     file: "notes.md",
@@ -749,6 +728,22 @@ it.each([
       { mode: 0o755 },
     )
     let sampler: ReturnType<typeof setInterval> | undefined
+    let perfReady = false
+    let perfDone = false
+    if (dbg && process.env.CI) {
+      const install = spawn(
+        "sh",
+        [
+          "-c",
+          "sudo apt-get install -y --no-install-recommends linux-tools-common linux-tools-$(uname -r) > /tmp/perf-install.log 2>&1 || (sudo apt-get update > /dev/null 2>&1 && sudo apt-get install -y --no-install-recommends linux-tools-common linux-tools-$(uname -r) >> /tmp/perf-install.log 2>&1)",
+        ],
+        { stdio: "ignore" },
+      )
+      install.on("exit", (code) => {
+        perfReady = code === 0
+        L("perf install exit", code)
+      })
+    }
     // OpenCode asks with `permission.asked` and takes the answer at
     // `POST /permission/{requestID}/reply`. The chat config keeps OpenCode's
     // "ask" for doom_loop: three same calls of one tool in one step. The
@@ -776,8 +771,7 @@ it.each([
       request.on("end", () => {
         if (body.includes("call_doom_")) resultRequests += 1
         L("model request", body.includes('"tools"'), body.slice(0, 300))
-        const chunks = body.includes("call_doom_") ||
-          (name.endsWith("DBG-title-text") && !body.includes('"tools"'))
+        const chunks = body.includes("call_doom_")
           ? [
               completionChunk({ role: "assistant", content: "done" }),
               completionChunk({}, "stop"),
@@ -877,7 +871,7 @@ it.each([
                         "sh",
                         [
                           "-c",
-                          `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo pid $pid $(cat /proc/$pid/comm); grep -E "VmRSS|Threads" /proc/$pid/status; ps -L -o tid,stat,pcpu,time,comm -p $pid | sort -k3 -nr | head -8; cat /proc/$pid/wchan; echo; ls /proc/$pid/fd | wc -l`,
+                          `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo pid $pid $(cat /proc/$pid/comm); grep -E "VmRSS|Threads|ctxt" /proc/$pid/status; awk '{print "minflt",$10,"majflt",$12,"utime",$14,"stime",$15}' /proc/$pid/stat; ps -L -o tid,stat,pcpu,time,comm -p $pid | sort -k3 -nr | head -4; cat /proc/$pid/io 2>/dev/null | head -4; echo pid=$pid`,
                         ],
                         { encoding: "utf8" },
                       ),
@@ -887,13 +881,38 @@ it.each([
                 }
               }
               sample()
-              sampler = setInterval(sample, 3_000)
+              sampler = setInterval(() => {
+                sample()
+                if (perfReady && !perfDone) {
+                  perfDone = true
+                  try {
+                    const pid = execFileSync(
+                      "sh",
+                      [
+                        "-c",
+                        `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo $pid`,
+                      ],
+                      { encoding: "utf8" },
+                    ).trim()
+                    L(
+                      "perf",
+                      "\n" +
+                        execFileSync(
+                          "sh",
+                          [
+                            "-c",
+                            `sudo perf record -F 999 -g -p ${pid} -o /tmp/perf.data -- sleep 4 2>&1 | tail -2; sudo perf report -i /tmp/perf.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^$" | grep -v "^#" | grep "%" | head -60; echo ---; sudo perf report -i /tmp/perf.data --stdio --no-children --sort dso 2>/dev/null | grep "%" | head -15`,
+                          ],
+                          { encoding: "utf8", timeout: 30_000 },
+                        ),
+                    )
+                  } catch (e) {
+                    L("perf failed", String(e).slice(0, 500))
+                  }
+                }
+              }, 3_000)
             }
-            const reply = name.endsWith("DBG-late-1s")
-              ? await new Promise<"reject">((r) => setTimeout(() => r("reject"), 1_000))
-              : name.endsWith("DBG-late-5s")
-                ? await new Promise<"reject">((r) => setTimeout(() => r("reject"), 5_000))
-                : await handler(request)
+            const reply = await handler(request)
             L("answer", reply)
             answers.push(reply)
             return reply
@@ -916,7 +935,6 @@ it.each([
         ])
         expect(reply).not.toBe("hung")
       } finally {
-        clearInterval(sampler)
         L("cleanup")
         if (dbg) {
           const logs = join(directory, "data", "opencode", "log")
@@ -954,6 +972,7 @@ it.each([
       model.close()
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
+      clearInterval(sampler)
       await rm(shim, { recursive: true, force: true })
     }
   },
