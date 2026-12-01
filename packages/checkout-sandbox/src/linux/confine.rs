@@ -60,9 +60,13 @@ const SYSTEM_READ: &[&str] = &[
     "/dev/random",
 ];
 
-/// Changes to the job uid. The caller is root. It drops each capability from
-/// the bounding and the ambient set first, so that no `exec` can get one back.
-pub fn become_job_user(grants: &Grants) -> Result<(), String> {
+/// The process limit of a job uid (`RLIMIT_NPROC`). It caps the processes
+/// that a job can start, so that a fork loop cannot fill the process table.
+const JOB_PROCESS_LIMIT: libc::rlim_t = 512;
+
+/// Clears the supplementary groups and the ambient capabilities, then sets
+/// the uids and the gids. The job and the reaper both use it.
+pub fn set_identity((ruid, euid, suid): (u32, u32, u32), gid: u32) -> Result<(), String> {
     unsafe {
         check(
             libc::prctl(
@@ -74,6 +78,24 @@ pub fn become_job_user(grants: &Grants) -> Result<(), String> {
             ) as _,
             "clear the ambient capabilities",
         )?;
+        check(libc::setgroups(0, std::ptr::null()) as _, "setgroups")?;
+        check(libc::setresgid(gid, gid, gid) as _, "setresgid")?;
+        check(libc::setresuid(ruid, euid, suid) as _, "setresuid")?;
+        let (mut r, mut e, mut s) = (0, 0, 0);
+        libc::getresuid(&mut r, &mut e, &mut s);
+        let (mut rg, mut eg, mut sg) = (0, 0, 0);
+        libc::getresgid(&mut rg, &mut eg, &mut sg);
+        if (r, e, s) != (ruid, euid, suid) || (rg, eg, sg) != (gid, gid, gid) {
+            return Err("the uids or the gids did not change".into());
+        }
+    }
+    Ok(())
+}
+
+/// Changes to the job uid. The caller is root. It drops each capability from
+/// the bounding set first, so that no `exec` can get one back.
+pub fn become_job_user(grants: &Grants) -> Result<(), String> {
+    unsafe {
         let mut cap = 0;
         while libc::prctl(libc::PR_CAPBSET_DROP, cap, 0, 0, 0) == 0 {
             cap += 1;
@@ -82,30 +104,19 @@ pub fn become_job_user(grants: &Grants) -> Result<(), String> {
             return Err("drop the bounding capabilities: no capability was dropped".into());
         }
         let limit = libc::rlimit {
-            rlim_cur: grants.nproc,
-            rlim_max: grants.nproc,
+            rlim_cur: JOB_PROCESS_LIMIT,
+            rlim_max: JOB_PROCESS_LIMIT,
         };
         check(
             libc::setrlimit(libc::RLIMIT_NPROC, &limit) as _,
             "set RLIMIT_NPROC",
         )?;
-        check(libc::setgroups(0, std::ptr::null()) as _, "setgroups")?;
-        check(
-            libc::setresgid(grants.gid, grants.gid, grants.gid) as _,
-            "setresgid",
-        )?;
-        check(
-            libc::setresuid(grants.uid, grants.uid, grants.uid) as _,
-            "setresuid",
-        )?;
-        if libc::getuid() != grants.uid || libc::geteuid() != grants.uid {
-            return Err("the uid did not change".into());
-        }
-        check(
-            libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) as _,
-            "set no_new_privs",
-        )?;
     }
+    set_identity((grants.uid, grants.uid, grants.uid), grants.uid)?;
+    check(
+        unsafe { libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) } as _,
+        "set no_new_privs",
+    )?;
     Ok(())
 }
 

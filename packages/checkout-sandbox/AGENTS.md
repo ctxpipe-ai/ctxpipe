@@ -6,13 +6,16 @@ These instructions supplement the repository-root `AGENTS.md`.
 
 ## Commands
 
-The binary has three commands. Each needs root.
+The binary has three commands for the broker. Each needs root.
 
 - `checkout-sandbox run -- <command> [args...]`: the broker gives the grants on file descriptor 3 (`src/grants.rs` has the format). The wrapper closes each other descriptor above stderr, starts the job in a new session as the job uid, with Landlock and the seccomp filter, waits for it, and runs the reaper.
 - `checkout-sandbox reap <job uid>`: ends each process of a job uid. The broker runs it when a wrapper is gone.
 - `checkout-sandbox self-test --uid <job uid>`: the start self-test of codesearch.
 
-Exit codes of `run`: the exit code of the job (128 + the signal when a signal ended it); 125 when a step of the sandbox failed, and then the job did not run; 124 when processes of the job uid are left after the time limit of the reaper. A job can also exit with 125 or 124 itself. Thus the wrapper also writes one stderr line that starts with `checkout sandbox unavailable:` or `checkout sandbox reaper:`, and the broker reads the exit code together with that line.
+A fourth command, `checkout-sandbox probe <action> [arg]`, is internal. The self-test runs it as a job in the sandbox to try one action. It is not part of the broker interface.
+
+The job uid is also the job gid. It is between 1 and 999999. Its reaper uid is the job uid plus 1000000, so that no job uid is the reaper uid of another job. Each job uid has a process limit of 512 (`RLIMIT_NPROC`).
+Exit codes of `run` and `reap`: the exit code of the job (`run` only; 128 + the signal when a signal ended it); 125 when a step of the sandbox or the reaper could not start, and then the job did not run; 124 when processes of the job uid are left after the time limit of the reaper; 2 for a wrong command line. A job can also exit with 125 or 124 itself. Thus the wrapper also writes one stderr line that starts with `checkout sandbox unavailable:` or `checkout sandbox reaper:`, and the broker reads the exit code together with that line.
 
 ## Development
 

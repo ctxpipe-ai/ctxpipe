@@ -50,16 +50,15 @@ pub const RET_ALLOW: u32 = 0x7fff_0000;
 // argument comes first).
 const OFFSET_NR: u32 = 0;
 const OFFSET_ARCH: u32 = 4;
-const OFFSET_ARG0_LOW: u32 = 16;
+/// The low word of argument `n` is at `16 + 8 * n`.
+const fn arg_low(n: u32) -> u32 {
+    16 + 8 * n
+}
 
 pub const EPERM: u32 = 1;
 pub const EACCES: u32 = 13;
 pub const ENOSYS: u32 = 38;
 
-const AF_UNIX: u32 = 1;
-/// The namespace flags of `clone`: NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER,
-/// NEWPID and NEWNET.
-const CLONE_NAMESPACE_FLAGS: u32 = 0x7E02_0000;
 /// On x86_64, an x32 system call sets this bit of the number.
 const X32_SYSCALL_BIT: u32 = 0x4000_0000;
 
@@ -74,6 +73,10 @@ enum Rule {
     /// Refuse the call with EPERM when its first argument (the flags) has a
     /// namespace flag.
     NoNamespaceFlags,
+    /// Refuse the call with EPERM when its flags argument (the index) has
+    /// O_TRUNC with the access mode 3. Such an open truncates a file with no
+    /// read or write right, so Landlock below ABI 3 does not check it.
+    NoTruncWithoutAccess(u32),
 }
 
 /// The refused system calls, with their numbers on x86_64 and aarch64 (None:
@@ -122,6 +125,11 @@ const RULES: &[(&str, Option<u32>, Option<u32>, Rule)] = &[
     ("mq_open", Some(240), Some(180), Rule::Always(EPERM)),
     ("mq_unlink", Some(241), Some(181), Rule::Always(EPERM)),
     ("truncate", Some(76), Some(45), Rule::Always(EPERM)),
+    ("open", Some(2), None, Rule::NoTruncWithoutAccess(1)),
+    ("openat", Some(257), Some(56), Rule::NoTruncWithoutAccess(2)),
+    // ENOSYS: the flags of openat2 are in memory, which the filter cannot
+    // read. The C library opens files with openat.
+    ("openat2", Some(437), Some(437), Rule::Always(ENOSYS)),
     ("unshare", Some(272), Some(97), Rule::Always(EPERM)),
     ("setns", Some(308), Some(268), Rule::Always(EPERM)),
     ("mount", Some(165), Some(40), Rule::Always(EPERM)),
@@ -187,17 +195,27 @@ pub fn program(arch: Arch) -> Vec<Instruction> {
         let block: Vec<Instruction> = match rule {
             Rule::Always(errno) => vec![stmt(RET_K, RET_ERRNO | errno)],
             Rule::UnixOnly => vec![
-                stmt(LD_W_ABS, OFFSET_ARG0_LOW),
-                jump(JMP_JEQ_K, AF_UNIX, 0, 1),
+                stmt(LD_W_ABS, arg_low(0)),
+                jump(JMP_JEQ_K, 1 /* AF_UNIX */, 0, 1),
                 stmt(RET_K, RET_ALLOW),
                 stmt(RET_K, RET_ERRNO | EACCES),
             ],
             Rule::NoNamespaceFlags => vec![
-                stmt(LD_W_ABS, OFFSET_ARG0_LOW),
-                stmt(ALU_AND_K, CLONE_NAMESPACE_FLAGS),
+                stmt(LD_W_ABS, arg_low(0)),
+                // CLONE_NEWNS, NEWCGROUP, NEWUTS, NEWIPC, NEWUSER, NEWPID
+                // and NEWNET.
+                stmt(ALU_AND_K, 0x7E02_0000),
                 jump(JMP_JEQ_K, 0, 0, 1),
                 stmt(RET_K, RET_ALLOW),
                 stmt(RET_K, RET_ERRNO | EPERM),
+            ],
+            Rule::NoTruncWithoutAccess(index) => vec![
+                stmt(LD_W_ABS, arg_low(index)),
+                // O_TRUNC (0o1000) and O_ACCMODE (3), on x86_64 and aarch64.
+                stmt(ALU_AND_K, 0o1003),
+                jump(JMP_JEQ_K, 0o1003, 0, 1),
+                stmt(RET_K, RET_ERRNO | EPERM),
+                stmt(RET_K, RET_ALLOW),
             ],
         };
         p.push(jump(JMP_JEQ_K, nr, 0, block.len() as u8));
@@ -213,10 +231,16 @@ mod tests {
 
     /// Runs a program on one system call, as the kernel does.
     fn eval(program: &[Instruction], arch: u32, nr: u32, arg0: u64) -> u32 {
+        eval_args(program, arch, nr, [arg0, 0, 0])
+    }
+
+    fn eval_args(program: &[Instruction], arch: u32, nr: u32, args: [u64; 3]) -> u32 {
         let mut data = [0u8; 64];
         data[0..4].copy_from_slice(&nr.to_le_bytes());
         data[4..8].copy_from_slice(&arch.to_le_bytes());
-        data[16..24].copy_from_slice(&arg0.to_le_bytes());
+        for (n, arg) in args.iter().enumerate() {
+            data[16 + 8 * n..24 + 8 * n].copy_from_slice(&arg.to_le_bytes());
+        }
         let (mut pc, mut a) = (0usize, 0u32);
         loop {
             let i = program[pc];
@@ -303,10 +327,31 @@ mod tests {
     }
 
     #[test]
+    fn an_open_that_truncates_with_access_mode_3_is_refused() {
+        const O_TRUNC: u64 = 0o1000;
+        for (arch, audit, openat) in [(Arch::X86_64, X86_64, 257), (Arch::Aarch64, AARCH64, 56)] {
+            let p = program(arch);
+            let at = |flags| eval_args(&p, audit, openat, [0, 0, flags]);
+            assert_eq!(at(3 | O_TRUNC), RET_ERRNO | EPERM);
+            assert_eq!(at(1 | O_TRUNC), RET_ALLOW); // O_WRONLY: Landlock checks it
+            assert_eq!(at(2 | O_TRUNC | 0o100), RET_ALLOW); // O_RDWR | O_CREAT
+            assert_eq!(at(3), RET_ALLOW); // access mode 3 without O_TRUNC
+            assert_eq!(at(0), RET_ALLOW);
+            assert_eq!(eval(&p, audit, 437, 0), RET_ERRNO | ENOSYS); // openat2
+        }
+        let p = program(Arch::X86_64);
+        assert_eq!(
+            eval_args(&p, X86_64, 2, [0, 3 | O_TRUNC, 0]),
+            RET_ERRNO | EPERM
+        ); // open
+        assert_eq!(eval_args(&p, X86_64, 2, [0, 1 | O_TRUNC, 0]), RET_ALLOW);
+    }
+
+    #[test]
     fn other_calls_are_allowed() {
-        assert_eq!(eval(&program(Arch::X86_64), X86_64, 257, 0), RET_ALLOW); // openat
+        assert_eq!(eval(&program(Arch::X86_64), X86_64, 0, 0), RET_ALLOW); // read
         assert_eq!(eval(&program(Arch::X86_64), X86_64, 77, 0), RET_ALLOW); // ftruncate
-        assert_eq!(eval(&program(Arch::Aarch64), AARCH64, 56, 0), RET_ALLOW); // openat
+        assert_eq!(eval(&program(Arch::Aarch64), AARCH64, 63, 0), RET_ALLOW); // read
         assert_eq!(eval(&program(Arch::Aarch64), AARCH64, 444, 0), RET_ALLOW); // landlock_create_ruleset
     }
 
@@ -344,6 +389,10 @@ mod tests {
                 "mq_open" => libc::SYS_mq_open,
                 "mq_unlink" => libc::SYS_mq_unlink,
                 "truncate" => libc::SYS_truncate,
+                #[cfg(target_arch = "x86_64")]
+                "open" => libc::SYS_open,
+                "openat" => libc::SYS_openat,
+                "openat2" => libc::SYS_openat2,
                 "unshare" => libc::SYS_unshare,
                 "setns" => libc::SYS_setns,
                 "mount" => libc::SYS_mount,

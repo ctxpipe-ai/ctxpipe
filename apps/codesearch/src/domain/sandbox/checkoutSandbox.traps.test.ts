@@ -72,7 +72,12 @@ function grants(jobUid: number, folder: string) {
 function run(
   grantText: string,
   command: string[],
-  options: { extraFd?: number; onStart?: (pid: number) => void } = {},
+  options: {
+    extraFd?: number
+    onStart?: (pid: number) => void
+    // A program that starts the wrapper (its path and the wrapper path come first).
+    launcher?: string
+  } = {},
 ): Promise<Result> {
   return new Promise((resolve, reject) => {
     const stdio: ("ignore" | "pipe" | number)[] = [
@@ -82,10 +87,10 @@ function run(
       "pipe",
     ]
     if (options.extraFd !== undefined) stdio.push(options.extraFd)
-    const child = spawn(binary, ["run", "--", ...command], {
-      cwd: checkout,
-      stdio,
-    })
+    const args = ["run", "--", ...command]
+    const child = options.launcher
+      ? spawn(options.launcher, [binary, ...args], { cwd: checkout, stdio })
+      : spawn(binary, args, { cwd: checkout, stdio })
     let stdout = ""
     let stderr = ""
     child.stdout?.on("data", (data) => (stdout += data))
@@ -116,6 +121,15 @@ async function processesOf(jobUid: number) {
       pids.push(Number(entry))
   }
   return pids
+}
+
+/** Waits until the job uid has a process, for at most 10 s. */
+async function untilProcessOf(jobUid: number) {
+  for (const deadline = Date.now() + 10_000; Date.now() < deadline;) {
+    if ((await processesOf(jobUid)).length > 0) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  throw new Error(`no process of uid ${jobUid} started`)
 }
 
 function alive(pid: number) {
@@ -254,7 +268,7 @@ for name, call in calls:
     )
   })
 
-  it("ends each process that the job leaves, also a fork chain, and no process of another uid", async () => {
+  it("ends each process that the job leaves, also a fork chain that signals the reaper, and no process of another uid", async () => {
     const canary = spawn("sleep", ["300"], { stdio: "ignore" })
     const { uid: jobUid, folder } = await nextJob()
     const result = await run(
@@ -266,10 +280,18 @@ if os.fork() == 0:
     while True:
         try:
             if os.fork() == 0:
+                # Resume the stopped processes, and try to end each process
+                # of another real uid: the wrapper and the reaper.
                 for pid in os.listdir("/proc"):
-                    if pid.isdigit():
-                        try: os.kill(int(pid), signal.SIGCONT)
-                        except OSError: pass
+                    if not pid.isdigit():
+                        continue
+                    try:
+                        os.kill(int(pid), signal.SIGCONT)
+                        real = open(f"/proc/{pid}/status").read().split("Uid:")[1].split()[0]
+                        if int(real) != os.getuid():
+                            os.kill(int(pid), signal.SIGKILL)
+                    except (OSError, IndexError):
+                        pass
                 continue
             os._exit(0)
         except OSError:
@@ -299,8 +321,7 @@ print("leaving")
       ],
       { stdio: "ignore", detached: true },
     )
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    expect((await processesOf(jobUid)).length).toBeGreaterThan(0)
+    await untilProcessOf(jobUid)
     const result = spawnSync(binary, ["reap", String(jobUid)], {
       encoding: "utf8",
     })
@@ -317,7 +338,8 @@ print("leaving")
       grants(jobUid, folder),
       ["sh", "-c", "setsid sleep 300 & sleep 300"],
       {
-        onStart: (pid) => setTimeout(() => process.kill(pid, "SIGTERM"), 500),
+        onStart: (pid) =>
+          void untilProcessOf(jobUid).then(() => process.kill(pid, "SIGTERM")),
       },
     )
     expect(result.code).toBe(143)
@@ -367,19 +389,11 @@ int main(int argc, char **argv) {
     )
     expect(spawnSync("gcc", ["-o", helper, `${helper}.c`]).status).toBe(0)
     const { uid: jobUid, folder } = await nextJob()
-    const result = await new Promise<Result>((resolve) => {
-      const child = spawn(
-        helper,
-        [binary, "run", "--", "sh", "-c", `touch ${folder}/ran`],
-        {
-          stdio: ["ignore", "pipe", "pipe", "pipe"],
-        },
-      )
-      let stderr = ""
-      child.stderr?.on("data", (data) => (stderr += data))
-      ;(child.stdio[3] as NodeJS.WritableStream).end(grants(jobUid, folder))
-      child.on("close", (code) => resolve({ code, stdout: "", stderr }))
-    })
+    const result = await run(
+      grants(jobUid, folder),
+      ["sh", "-c", `touch ${folder}/ran`],
+      { launcher: helper },
+    )
     expect(result.code).toBe(125)
     expect(result.stderr).toMatch(
       /checkout sandbox unavailable: Landlock ABI 0 on kernel .*; codesearch needs Landlock ABI 2/,

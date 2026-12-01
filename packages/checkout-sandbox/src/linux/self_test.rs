@@ -5,7 +5,6 @@
 use std::ffi::CString;
 use std::os::unix::fs::{PermissionsExt, symlink};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use super::{confine, reap, run, unavailable};
 use crate::grants::{Grants, reaper_uid};
@@ -82,8 +81,6 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
     }
     let grants = Grants {
         uid,
-        gid: uid,
-        nproc: 64,
         read: vec![base.join("ws-a")],
         write: vec![job.clone()],
         sockets: vec![],
@@ -179,5 +176,5 @@ fn run_traps(base: &Path, uid: u32) -> Result<(), String> {
     if reap::live_processes(uid, -1) != 0 {
         return Err("leave a process: a process of the job uid is left".into());
     }
-    reap::reap(uid, Duration::from_secs(1))
+    Ok(())
 }

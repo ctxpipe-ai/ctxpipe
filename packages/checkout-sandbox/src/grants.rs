@@ -6,16 +6,13 @@
 //!
 //! ```text
 //! uid 60001
-//! gid 60001
-//! nproc 512
 //! read /data/repos/<org>/<repo>/checkouts/default
 //! write /data/indexer-cache/<org>/<repo>/cache
 //! sockets /data/indexer-cache/<org>/<repo>/jobs/<job>/tmp
 //! ```
 //!
-//! - `uid`: the job uid. It is required, and it is never root.
-//! - `gid`: the job gid. The default is the job uid.
-//! - `nproc`: the `RLIMIT_NPROC` of the job uid. The default is 512.
+//! - `uid`: the job uid, also the job gid. It is required, never root, and
+//!   below the reaper uids.
 //! - `read`: read and execute below this path.
 //! - `write`: read, write, make and remove below this path, but no FIFO,
 //!   device or UNIX socket file.
@@ -23,39 +20,35 @@
 
 use std::path::PathBuf;
 
-/// The reaper uid of a job uid is the job uid plus this offset. No other
-/// process uses it, so the reaper can signal only the job (ADR-079,
-/// decision 2).
+/// The reaper uid of a job uid is the job uid plus this offset. A job uid
+/// is below the offset, so no job uid is the reaper uid of another job, and
+/// the reaper can signal only the processes of its job (ADR-079, decision 2).
 pub const REAPER_UID_OFFSET: u32 = 1_000_000;
-
-const DEFAULT_NPROC: u64 = 512;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Grants {
     pub uid: u32,
-    pub gid: u32,
-    pub nproc: u64,
     pub read: Vec<PathBuf>,
     pub write: Vec<PathBuf>,
     pub sockets: Vec<PathBuf>,
 }
 
-/// The reaper uid of a job uid. A job uid is never root, and the reaper uid
-/// must not wrap around.
+/// The reaper uid of a job uid. A job uid is never root, and it is below
+/// the range of the reaper uids.
 pub fn reaper_uid(job_uid: u32) -> Result<u32, String> {
     if job_uid == 0 {
         return Err("the job uid must not be 0".into());
     }
-    job_uid
-        .checked_add(REAPER_UID_OFFSET)
-        .filter(|uid| *uid != u32::MAX)
-        .ok_or_else(|| format!("the job uid {job_uid} is too large for a reaper uid"))
+    if job_uid >= REAPER_UID_OFFSET {
+        return Err(format!(
+            "the job uid {job_uid} must be below {REAPER_UID_OFFSET}"
+        ));
+    }
+    Ok(job_uid + REAPER_UID_OFFSET)
 }
 
 pub fn parse(text: &str) -> Result<Grants, String> {
     let mut uid = None;
-    let mut gid = None;
-    let mut nproc = DEFAULT_NPROC;
     let (mut read, mut write, mut sockets) = (Vec::new(), Vec::new(), Vec::new());
     for (index, line) in text.lines().enumerate() {
         if line.is_empty() {
@@ -67,14 +60,6 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             .ok_or_else(|| format!("{}: no value", at()))?;
         match key {
             "uid" => uid = Some(number(value).map_err(|e| format!("{}: {e}", at()))?),
-            "gid" => gid = Some(number(value).map_err(|e| format!("{}: {e}", at()))?),
-            "nproc" => {
-                nproc = value
-                    .parse::<u64>()
-                    .ok()
-                    .filter(|n| *n > 0)
-                    .ok_or_else(|| format!("{}: nproc must be a positive number", at()))?
-            }
             "read" => read.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "write" => write.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
             "sockets" => sockets.push(path(value).map_err(|e| format!("{}: {e}", at()))?),
@@ -83,14 +68,8 @@ pub fn parse(text: &str) -> Result<Grants, String> {
     }
     let uid = uid.ok_or("the grants have no uid")?;
     reaper_uid(uid)?;
-    let gid = gid.unwrap_or(uid);
-    if gid == 0 {
-        return Err("the job gid must not be 0".into());
-    }
     Ok(Grants {
         uid,
-        gid,
-        nproc,
         read,
         write,
         sockets,
@@ -120,15 +99,13 @@ mod tests {
     #[test]
     fn parses_a_full_grant_set() {
         let grants = parse(
-            "uid 60001\ngid 60002\nnproc 64\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\n",
+            "uid 60001\nread /data/a/checkout\nwrite /data/a/cache\nsockets /data/a/job/tmp\n",
         )
         .unwrap();
         assert_eq!(
             grants,
             Grants {
                 uid: 60001,
-                gid: 60002,
-                nproc: 64,
                 read: vec!["/data/a/checkout".into()],
                 write: vec!["/data/a/cache".into()],
                 sockets: vec!["/data/a/job/tmp".into()],
@@ -137,16 +114,12 @@ mod tests {
     }
 
     #[test]
-    fn the_gid_defaults_to_the_uid_and_nproc_to_512() {
-        let grants = parse("uid 60001\n").unwrap();
-        assert_eq!((grants.gid, grants.nproc), (60001, 512));
-    }
-
-    #[test]
-    fn refuses_root_and_a_missing_uid() {
+    fn refuses_root_a_reaper_uid_and_a_missing_uid() {
         assert!(parse("uid 0\n").unwrap_err().contains("must not be 0"));
-        assert!(parse("uid 60001\ngid 0\n").unwrap_err().contains("gid"));
+        assert!(parse("uid 1000000\n").unwrap_err().contains("below"));
+        assert!(parse("uid 4294967295\n").unwrap_err().contains("below"));
         assert!(parse("read /a\n").unwrap_err().contains("no uid"));
+        assert!(parse("uid 1\ngid 1\n").unwrap_err().contains("unknown"));
     }
 
     #[test]
@@ -154,14 +127,13 @@ mod tests {
         assert!(parse("uid 1\nread a/b\n").unwrap_err().contains("absolute"));
         assert!(parse("uid 1\nwrite /a/../b\n").unwrap_err().contains(".."));
         assert!(parse("uid 1\nexec /a\n").unwrap_err().contains("unknown"));
-        assert!(parse("uid 1\nnproc 0\n").unwrap_err().contains("positive"));
     }
 
     #[test]
     fn the_reaper_uid_is_the_job_uid_plus_one_million() {
         assert_eq!(reaper_uid(60001), Ok(1_060_001));
+        assert_eq!(reaper_uid(999_999), Ok(1_999_999));
         assert!(reaper_uid(0).is_err());
-        assert!(reaper_uid(u32::MAX - 1_000_000).is_err());
-        assert!(reaper_uid(u32::MAX - 1_000_001).is_ok());
+        assert!(reaper_uid(1_000_000).is_err());
     }
 }

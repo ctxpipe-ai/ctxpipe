@@ -41,25 +41,19 @@ pub fn main(args: &[String]) -> i32 {
     if works { 0 } else { 1 }
 }
 
-/// The job runs as `uid` with no group, no capability and `no_new_privs`.
+/// The job runs as `uid` (each uid and gid) with no supplementary group, no
+/// capability and `no_new_privs`.
 fn identity(uid: &str) -> bool {
     let Ok(status) = std::fs::read_to_string("/proc/self/status") else {
         return false;
     };
-    let field = |name: &str| {
-        status
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .map(str::trim)
-            .unwrap_or("")
-            .to_owned()
-    };
-    let uids: Vec<String> = field("Uid:")
+    let field = |name: &str| super::proc_status_field(&status, name);
+    let ids: Vec<&str> = field("Uid:")
         .split_whitespace()
-        .map(str::to_owned)
+        .chain(field("Gid:").split_whitespace())
         .collect();
-    uids.len() == 4
-        && uids.iter().all(|u| u == uid)
+    ids.len() == 8
+        && ids.iter().all(|id| *id == uid)
         && field("Groups:").is_empty()
         && field("CapEff:") == "0000000000000000"
         && field("CapPrm:") == "0000000000000000"

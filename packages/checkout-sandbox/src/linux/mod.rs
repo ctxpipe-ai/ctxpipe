@@ -32,6 +32,15 @@ fn unavailable(reason: impl std::fmt::Display) -> i32 {
     EXIT_UNAVAILABLE
 }
 
+/// The value of a field of a `/proc/<pid>/status` file, trimmed.
+fn proc_status_field<'a>(status: &'a str, name: &str) -> &'a str {
+    status
+        .lines()
+        .find_map(|line| line.strip_prefix(name))
+        .map(str::trim)
+        .unwrap_or("")
+}
+
 /// Turns the return value of a libc call into a result.
 fn check(ret: libc::c_long, what: &str) -> Result<libc::c_long, String> {
     if ret < 0 {

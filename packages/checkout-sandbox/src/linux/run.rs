@@ -63,7 +63,6 @@ pub fn run_job(grants: &Grants, command: &[String]) -> i32 {
         Err(_) => return unavailable("an argument holds a NUL byte"),
     };
     let set = wait_set();
-    let mut error_pipe = [0; 2];
     unsafe {
         // The orphans of the job become children of this process, so that it
         // can collect them after the reaper.
@@ -71,25 +70,23 @@ pub fn run_job(grants: &Grants, command: &[String]) -> i32 {
             return unavailable("set the child subreaper");
         }
         libc::sigprocmask(libc::SIG_BLOCK, &set, std::ptr::null_mut());
-        if libc::pipe2(error_pipe.as_mut_ptr(), libc::O_CLOEXEC) != 0 {
-            return unavailable("make the error pipe");
-        }
     }
     let child = unsafe { libc::fork() };
     if child < 0 {
         return unavailable("fork");
     }
     if child == 0 {
-        unsafe { libc::close(error_pipe[0]) };
-        let error = confine_and_exec(grants, &argv, &set);
-        // Only a failed step comes here. The parent reads the reason.
-        let message = error.into_bytes();
+        // Only a failed step returns. The child writes the reason itself,
+        // with one write call, so that no lock of the parent is needed.
+        let message = format!(
+            "checkout sandbox unavailable: {}\n",
+            confine_and_exec(grants, &argv, &set)
+        );
         unsafe {
-            libc::write(error_pipe[1], message.as_ptr().cast(), message.len());
+            libc::write(2, message.as_ptr().cast(), message.len());
             libc::_exit(EXIT_UNAVAILABLE);
         }
     }
-    unsafe { libc::close(error_pipe[1]) };
 
     let mut status = None;
     let mut stopped_by = None;
@@ -101,20 +98,17 @@ pub fn run_job(grants: &Grants, command: &[String]) -> i32 {
             _ => {}
         }
     }
-    let mut message = Vec::new();
-    // SAFETY: the read end of the error pipe belongs to this process.
-    let _ = unsafe { std::fs::File::from_raw_fd(error_pipe[0]) }.read_to_end(&mut message);
-
     let reaped = reap::reap(grants.uid, REAP_LIMIT);
     while let Some(late) = collect(child) {
         status.get_or_insert(late);
     }
-    if let Err(e) = reaped {
-        eprintln!("checkout sandbox reaper: {e}");
-        return EXIT_REAPER_TIMEOUT;
-    }
-    if !message.is_empty() {
-        return unavailable(String::from_utf8_lossy(&message));
+    match reaped {
+        Err(reap::Failure::Left(e)) => {
+            eprintln!("checkout sandbox reaper: {e}");
+            return EXIT_REAPER_TIMEOUT;
+        }
+        Err(reap::Failure::Setup(e)) => return unavailable(e),
+        Ok(()) => {}
     }
     if let Some(signal) = stopped_by {
         return 128 + signal;

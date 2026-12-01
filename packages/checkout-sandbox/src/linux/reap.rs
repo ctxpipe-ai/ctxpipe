@@ -8,9 +8,9 @@
 
 use std::time::{Duration, Instant};
 
-use super::check;
-use crate::EXIT_REAPER_TIMEOUT;
+use super::{check, confine, proc_status_field};
 use crate::grants::reaper_uid;
+use crate::{EXIT_REAPER_TIMEOUT, EXIT_UNAVAILABLE};
 
 pub fn main(uid: &str) -> i32 {
     let Ok(uid) = uid.parse::<u32>() else {
@@ -19,24 +19,47 @@ pub fn main(uid: &str) -> i32 {
     };
     match reap(uid, super::run::REAP_LIMIT) {
         Ok(()) => 0,
-        Err(e) => {
+        Err(Failure::Left(e)) => {
             eprintln!("checkout sandbox reaper: {e}");
             EXIT_REAPER_TIMEOUT
+        }
+        Err(Failure::Setup(e)) => super::unavailable(e),
+    }
+}
+
+/// Why the reaper failed.
+#[derive(Debug)]
+pub enum Failure {
+    /// Processes of the job uid are left after the time limit.
+    Left(String),
+    /// The reaper could not start (a wrong uid, a failed fork or setresuid).
+    Setup(String),
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Failure::Left(e) | Failure::Setup(e) => f.write_str(e),
         }
     }
 }
 
 /// Ends each process of the job uid. It fails when a process of the uid is
 /// left after the time limit.
-pub fn reap(job_uid: u32, limit: Duration) -> Result<(), String> {
-    let reaper = reaper_uid(job_uid)?;
-    let pid = check(unsafe { libc::fork() } as _, "fork the reaper")? as libc::pid_t;
+pub fn reap(job_uid: u32, limit: Duration) -> Result<(), Failure> {
+    let reaper = reaper_uid(job_uid).map_err(Failure::Setup)?;
+    let pid = check(unsafe { libc::fork() } as _, "fork the reaper").map_err(Failure::Setup)?
+        as libc::pid_t;
     if pid == 0 {
         let code = match sweep(job_uid, reaper, limit) {
             Ok(()) => 0,
-            Err(e) => {
+            Err(Failure::Left(e)) => {
                 eprintln!("checkout sandbox reaper: {e}");
                 1
+            }
+            Err(Failure::Setup(e)) => {
+                eprintln!("checkout sandbox reaper: {e}");
+                EXIT_UNAVAILABLE
             }
         };
         unsafe { libc::_exit(code) };
@@ -48,40 +71,28 @@ pub fn reap(job_uid: u32, limit: Duration) -> Result<(), String> {
             break;
         }
         if ret < 0 && std::io::Error::last_os_error().raw_os_error() != Some(libc::EINTR) {
-            return Err("wait for the reaper".into());
+            return Err(Failure::Setup("wait for the reaper".into()));
         }
     }
     if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == 0 {
         Ok(())
+    } else if libc::WIFEXITED(status) && libc::WEXITSTATUS(status) == EXIT_UNAVAILABLE {
+        Err(Failure::Setup(format!(
+            "the reaper of uid {job_uid} could not start"
+        )))
     } else {
-        Err(format!(
+        Err(Failure::Left(format!(
             "processes of uid {job_uid} are left after {} s",
             limit.as_secs()
-        ))
+        )))
     }
 }
 
 /// The reaper process: changes its uids, then sends SIGKILL to each process
 /// of the job uid until none is left.
-fn sweep(job_uid: u32, reaper: u32, limit: Duration) -> Result<(), String> {
-    unsafe {
-        check(
-            libc::prctl(
-                libc::PR_CAP_AMBIENT,
-                libc::PR_CAP_AMBIENT_CLEAR_ALL,
-                0,
-                0,
-                0,
-            ) as _,
-            "clear the ambient capabilities",
-        )?;
-        check(libc::setgroups(0, std::ptr::null()) as _, "setgroups")?;
-        // All three uids are not root, so the process has no capability.
-        check(
-            libc::setresuid(reaper, job_uid, reaper) as _,
-            "setresuid of the reaper",
-        )?;
-    }
+fn sweep(job_uid: u32, reaper: u32, limit: Duration) -> Result<(), Failure> {
+    // All three uids are not root, so the process has no capability.
+    confine::set_identity((reaper, job_uid, reaper), job_uid).map_err(Failure::Setup)?;
     let me = std::process::id() as i32;
     let deadline = Instant::now() + limit;
     loop {
@@ -90,7 +101,7 @@ fn sweep(job_uid: u32, reaper: u32, limit: Duration) -> Result<(), String> {
             return Ok(());
         }
         if Instant::now() > deadline {
-            return Err(format!("uid {job_uid} still has processes"));
+            return Err(Failure::Left(format!("uid {job_uid} still has processes")));
         }
         std::thread::sleep(Duration::from_millis(5));
     }
@@ -111,14 +122,11 @@ pub fn live_processes(uid: u32, except: i32) -> usize {
             let Ok(status) = std::fs::read_to_string(format!("/proc/{pid}/status")) else {
                 return false;
             };
-            let field = |name: &str| {
-                status
-                    .lines()
-                    .find_map(|line| line.strip_prefix(name))
-                    .unwrap_or("")
+            let field = |name: &str| -> Vec<String> {
+                proc_status_field(&status, name)
                     .split_whitespace()
                     .map(str::to_owned)
-                    .collect::<Vec<_>>()
+                    .collect()
             };
             let state = field("State:");
             let uids = field("Uid:");
