@@ -212,4 +212,4 @@ bench/run.sh --results ~/.cache/scip-tsrs-bench
 
 ### The pyrefly accuracy harness
 
-The pyrefly accuracy harness of #1280 (`apps/codesearch/src/scipAccuracy/`) also runs indexers in a Linux container and measures them with a `measure.py`. It was not on `main` when this work started, so this package has its own small runner. To merge the two later, one `measure.py` with the CPU time can serve both, and the harness can give its runs a `--memory` limit as `bench/run.sh` does.
+The pyrefly accuracy harness of #1280 (`apps/codesearch/src/scipAccuracy/`) also runs indexers in a Linux container and measures them with a `measure.py`. It was not on `main` when this work started, so this package has its own small runner. To merge the two later, one `measure.py` with the CPU time can serve both. Also, the harness can give its runs a `--memory` limit, as `bench/run.sh` does.
