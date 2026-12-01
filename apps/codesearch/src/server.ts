@@ -16,6 +16,7 @@ import {
   closeRepositoryScopes,
   closeZoektDirs,
 } from "./domain/repositories/scopeLayout.js"
+import { cleanDataAtStart } from "./domain/sandbox/checkoutSandbox.js"
 import { runSandboxStartSelfTest } from "./domain/sandbox/startSelfTest.js"
 import { isShardStoreReadOnly, shardStore } from "./domain/store/shardStore.js"
 import { flushEvlog, initEvlog, log } from "./observability/logger.js"
@@ -24,23 +25,27 @@ import { initOtel, shutdownOtel } from "./observability/otel.js"
 const env = parseEnv(process.env as Record<string, string | undefined>)
 initOtel()
 initEvlog()
-// Before the server takes a request: no read or index uses the cache yet.
-await resetCacheForLayout({
-  markerPath: CACHE_LAYOUT_MARKER,
-  dirs: [REPO_CACHE_DIR, ZOEKT_INDEX_DIR],
+// The start removals run under the volume lock, after the recovery gave each
+// file of a job uid that a crash left back to root (ADR-079, decision 2).
+await cleanDataAtStart(async () => {
+  // Before the server takes a request: no read or index uses the cache yet.
+  await resetCacheForLayout({
+    markerPath: CACHE_LAYOUT_MARKER,
+    dirs: [REPO_CACHE_DIR, ZOEKT_INDEX_DIR],
+  })
+  // A stopped Zoekt phase leaves its staging directory behind.
+  await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
+    recursive: true,
+    force: true,
+  })
+  // A crash leaves the job folders of its indexer runs behind; the folders of
+  // the shared cache layout go too.
+  await removeIndexerJobDirs()
+  // Close the folders of each repository, and the Zoekt folders, to the jobs of
+  // the checkout sandbox (ADR-079, decision 6).
+  await closeRepositoryScopes()
+  await closeZoektDirs()
 })
-// A stopped Zoekt phase leaves its staging directory behind.
-await rm(zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR), {
-  recursive: true,
-  force: true,
-})
-// A crash leaves the job folders of its indexer runs behind; the folders of
-// the shared cache layout go too.
-await removeIndexerJobDirs()
-// Close the folders of each repository, and the Zoekt folders, to the jobs of
-// the checkout sandbox (ADR-079, decision 6).
-await closeRepositoryScopes()
-await closeZoektDirs()
 // Each indexer, zoekt-index and ast-grep runs in the checkout sandbox. When
 // its self-test fails, codesearch does not start (ADR-079, decision 8).
 try {

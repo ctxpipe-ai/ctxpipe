@@ -20,7 +20,7 @@
  * restart ends each process of the container, and the recovery at the next
  * lock gives each file of a job uid back to root.
  */
-import { readdir, readFile } from "node:fs/promises"
+import { mkdir, readdir, readFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
 import { REPO_CACHE_DIR } from "../../config/paths.js"
@@ -308,6 +308,36 @@ export function runToEnd(
 const DATA_DIR = dirname(REPO_CACHE_DIR)
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
+let dataVolumeLock: ReturnType<typeof createVolumeLock> | undefined
+
+/** The volume lock of the data volume. Its first lock runs the recovery. */
+function volumeLock() {
+  dataVolumeLock ??= createVolumeLock(
+    join(DATA_DIR, ".codesearch-lock"),
+    async () => {
+      await recoverJobFiles(DATA_DIR)
+    },
+    (reason) => exitOnSandboxFatal(new SandboxFatalError(reason)),
+  )
+  return dataVolumeLock
+}
+
+/**
+ * Runs the start removals of codesearch under the volume lock, after the
+ * recovery gave each file of a job uid back to root. Root has no
+ * `DAC_OVERRIDE`, so the removals see only files of root. No job of another
+ * task runs while they run.
+ */
+export async function cleanDataAtStart(clean: () => Promise<void>) {
+  await mkdir(DATA_DIR, { recursive: true })
+  const lock = volumeLock()
+  await lock.lock()
+  try {
+    await clean()
+  } finally {
+    await lock.unlock()
+  }
+}
 
 /** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
 export type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
@@ -320,15 +350,7 @@ export function runInCheckoutSandbox(job: SandboxJob): Promise<SandboxResult> {
   defaultSandbox ??= createCheckoutSandbox({
     binary: CHECKOUT_SANDBOX_BINARY,
     onFatal: exitOnSandboxFatal,
-    pool: createJobUidPool(
-      createVolumeLock(
-        join(DATA_DIR, ".codesearch-lock"),
-        async () => {
-          await recoverJobFiles(DATA_DIR)
-        },
-        (reason) => exitOnSandboxFatal(new SandboxFatalError(reason)),
-      ),
-    ),
+    pool: createJobUidPool(volumeLock()),
   })
   return defaultSandbox(job)
 }
