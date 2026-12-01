@@ -35,7 +35,8 @@ private: it holds the Workspace content of each organization.
 
 ```bash
 BACKUP_DIR=/var/backups/ctxpipe
-mkdir -p -m 700 "$BACKUP_DIR"
+mkdir -p "$BACKUP_DIR"
+chmod 700 "$BACKUP_DIR"
 docker compose --profile deploy stop clickhouse
 docker compose --profile deploy run --rm --no-deps -v "$BACKUP_DIR:/backup" \
   --entrypoint tar clickhouse czf /backup/clickhouse-data.tar.gz -C /var/lib/clickhouse .

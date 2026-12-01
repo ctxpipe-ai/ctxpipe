@@ -62,7 +62,8 @@ passes.
 
      ```bash
      BACKUP_DIR=/var/backups/ctxpipe
-     mkdir -p -m 700 "$BACKUP_DIR"
+     mkdir -p "$BACKUP_DIR"
+     chmod 700 "$BACKUP_DIR"
      docker compose exec -T postgres pg_dump -U ctxpipe ctxpipe > "$BACKUP_DIR/postgres.sql"
      chmod 600 "$BACKUP_DIR/postgres.sql"
      ```
