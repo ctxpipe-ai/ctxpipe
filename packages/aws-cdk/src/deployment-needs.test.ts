@@ -178,7 +178,6 @@ describe("deploymentNeeds", () => {
         senderAddress: "ctxpipe-noreply@example.com",
       })
       expect(environment.EMAIL_FROM_ADDRESS).toBe(needs.ses.senderAddress)
-      expect(needs.network).toEqual({ createsVpc: true })
 
       const { total, ...items } = needs.monthlyCostUsd
       expect(total).toBe(Object.values(items).reduce((a, b) => a + b, 0))
@@ -213,7 +212,6 @@ describe("deploymentNeeds", () => {
       { region: "us-east-1" },
     )
 
-    expect(needs.network).toEqual({ createsVpc: false })
     const codes = needs.quotas.map((quota) => quota.quotaCode)
     expect(codes).not.toContain("L-F678F1CE")
     expect(codes).not.toContain("L-0263D0A3")

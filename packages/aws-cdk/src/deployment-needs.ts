@@ -73,14 +73,6 @@ export interface CtxPipeDeploymentNeeds {
   readonly cdkBootstrapVersion: number
   /** The Service Quotas that the stack uses. */
   readonly quotas: readonly CtxPipeQuotaNeed[]
-  /** The network of the stack. */
-  readonly network: {
-    /**
-     * True when the stack makes its own VPC (no `network`): it then needs
-     * the VPC and Elastic IP quotas, and it pays for a NAT gateway.
-     */
-    readonly createsVpc: boolean
-  }
   /**
    * The SES sender of the stack (`email`, else the hosted zone, else the
    * domain). The stack verifies the domain with DKIM.
@@ -283,7 +275,6 @@ export function deploymentNeeds(
           ]
         : []),
     ],
-    network: { createsVpc },
     ses: { senderDomain: email.domain, senderAddress: email.fromAddress },
     monthlyCostUsd: {
       total: Object.values(rounded).reduce((sum, usd) => sum + usd, 0),

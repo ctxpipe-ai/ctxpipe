@@ -10,7 +10,7 @@ feature!: `CtxPipe` can use an AWS setup that you have. Each new prop takes a re
 - `email`: the SES domain (`domain`) and the sender (`fromAddress`). Default: the zone name, else the app domain.
 - `loadBalancer`: `allowedCidrs` (IPv4 only; default: all addresses), or your own `securityGroup`. Give a security group that only this load balancer uses.
 
-Without a zone, the new stack output `DnsRecords` gives the records for your DNS admin: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs. The construct has the new read-only properties `vpc`, `loadBalancer` and `cluster`. `deploymentNeeds(props, { region })` takes no `hostedZoneName`, and it tells whether the stack makes a VPC (`network.createsVpc`).
+Without a zone, the new stack output `DnsRecords` gives the records for your DNS admin: the domain as a CNAME to the load balancer, and the three DKIM CNAMEs. The construct has the new read-only properties `vpc`, `loadBalancer` and `cluster`. `deploymentNeeds(props, { region })` takes no `hostedZoneName`.
 
 The stack makes no IAM user and no access key. The backend sends mail through the SES API with its task role (`EMAIL_TRANSPORT=ses`). The worker sends no mail, so it gets no SES permission and no mail settings. The `smtpSecret` property and the `SmtpSecretArn` output are gone.
 

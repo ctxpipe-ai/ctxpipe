@@ -130,7 +130,7 @@ The construct keeps the key in its own Secrets Manager secret (`DecisionModelSec
 
 ## Deployment needs
 
-`deploymentNeeds(props, { region })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, whether the stack makes a VPC (`network.createsVpc`), the SES sender, and the monthly cost of the size.
+`deploymentNeeds(props, { region })` gives the facts of this release for your props. It makes no AWS call. It gives the models that the stack calls, the Aurora PostgreSQL version, the CDK bootstrap version, the Service Quotas that the size needs, the SES sender, and the monthly cost of the size.
 
 ```ts
 import { deploymentNeeds } from "@ctxpipe/aws-cdk";
