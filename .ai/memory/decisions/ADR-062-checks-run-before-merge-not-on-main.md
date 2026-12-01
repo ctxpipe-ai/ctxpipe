@@ -1,6 +1,6 @@
 # ADR-062: Checks run before the merge, not on a push to main
 
-**Status:** Accepted (revised 2026-11-10: a thin nightly run; an incremental trace and a sampled audit; revised 2026-11-29: a host-only keyed check has no audit) | **Date:** 2026-11-09 | **Tags:** ci, testing, factory
+**Status:** Accepted (revised 2026-11-10: a thin nightly run; an incremental trace and a sampled audit; revised 2026-11-29: a host-only keyed check has no audit; revised 2026-12-01: the deploy workflow writes the Merge gate of the release pull request) | **Date:** 2026-11-09 | **Tags:** ci, testing, factory
 
 ## Context
 
@@ -11,7 +11,7 @@ A pull request gets its proof in three places: on the agent host with `factory c
 - **The agent host proves the change.** Before each push, the agent runs `factory check`. It runs the checks that the change can break and the review critics, and it stores the passes and the verdicts.
 - **CI on the branch reuses the proof.** The merge gate (`.github/workflows/ci.yaml`, [`scripts/checks/README.md`](../../../scripts/checks/README.md), Merge gate) runs only the selected checks that have no stored pass, and the critics gate makes no model call. A fork pull request and a run by hand get the full run.
 - **A push to `main` runs no check.** No workflow runs a test, a lint, a typecheck, a build check, a screenshot or a critic of the product code on a push to `main`. A push to `main` does only this work:
-  - `deploy.yaml` publishes: the release pull request, the npm packages and the deploy (also the cost-telemetry image of `ops/observability`, whose tests and typecheck are checks of the merge gate on a pull request).
+  - `deploy.yaml` publishes: the release pull request and its `Merge gate` (the revision 2026-12-01 below), the npm packages and the deploy (also the cost-telemetry image of `ops/observability`, whose tests and typecheck are checks of the merge gate on a pull request).
   - The Layer cache jobs of `ci.yaml` write the Docker layer cache that the branch builds read. Only `main` writes that cache, because all branches share one tag.
   - The workflow `main-caches.yaml` saves the pnpm store in the GitHub and Blacksmith caches, and the file converter in the GitHub cache, for the pull request jobs. It runs only on a push that changes `pnpm-lock.yaml`, `.node-version` or the converter ([ADR-065](ADR-065-light-ci-jobs-on-github-hosted-runners.md)).
 - **A thin nightly run of `main` audits the proof.** It starts only when `main` has a commit since the last successful nightly run. Then the jobs whose `if:` in `ci.yaml` names `schedule` run, and each flake and each failure makes a Linear ticket (the revision below gives the details). Project check times runs each typecheck, lint and policy check that has a cache key (it skips a check with `cacheable: false`, such as `policy:adr`). In a full nightly run (a run by hand, or each 7 days), the test, Storybook plays and screenshots, codesearch, upgrade and build jobs run every check. An incremental run runs only the checks of its plan (the second revision below). The nightly run records the trace of `main` for `factory check` and writes the `ci` class of the result store. It finds a fault that two pull requests make together, a false pass in a stored result, and a flaky check. A new check, such as the screenshot lane, joins this nightly run. It does not get a job on push.
@@ -52,6 +52,13 @@ The CTO decided this on 2026-11-29 ([CTX-1746](https://linear.app/ctxpipe/issue/
 - No job of PR CI and no nightly run runs it, and the sampled audit leaves it out. The merge gate trusts the stored agent pass of its key.
 - The [factory-check skill](../../../.agents/skills/factory-check/SKILL.md) tells the agent to verify the report of the run before the push. The CTO's words: "we can trust the agent that it doesnt store false pass". The factory risk register holds the risk (R-fd0e5672).
 - A new check of this kind (keyed, `selectBy` with `ownInputs`, run only on a host) follows the same rule, and names its host values in its README.
+
+### Revision 2026-12-01: the deploy workflow writes the Merge gate of the release pull request
+
+The CTO decided this on 2026-12-01 ([CTX-1736](https://linear.app/ctxpipe/issue/CTX-1736)): "Do not overcomplicate this. This should be simple set of checks". The changesets action pushes the release pull request with `GITHUB_TOKEN`, so GitHub starts no workflow on it, and it got no `Merge gate` check. Thus:
+
+- After Release, the jobs `version_pr_listing` and `version_pr_gate` of `deploy.yaml` write the `Merge gate` check run of the release pull request ([`scripts/ci/version-pr-gate.mjs`](../../../scripts/ci/version-pr-gate.mjs)). They run no check of the product code. They check that the diff only releases versions, that the release notes of `@ctxpipe/aws-cdk` have the new section, and that the result store has a pass of the release test (the revision above).
+- The release pull request gets no critics. Its release notes get their review in the pull request that writes the changeset.
 
 ## Consequences
 

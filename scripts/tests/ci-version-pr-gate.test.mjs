@@ -144,7 +144,7 @@ test("the Merge gate of a version PR fails without the pass of the release test,
     return line(run, 3)
   }
   assert.match(failed(miss), /\*\*fail\*\*: the result store has no pass/)
-  assert.match(failed(undefined), /the lookup of the result store failed/)
+  assert.match(failed(undefined), /the listing or the lookup of the release test failed/)
   assert.match(
     failed({ selected: [], cache: { hits: [], misses: [] } }),
     /did not select the release test/,

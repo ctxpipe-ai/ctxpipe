@@ -104,7 +104,8 @@ function changelogSection() {
 // gate accepts it (`acceptAgentResults`).
 function releaseTestPass() {
   const id = options["release-test"]
-  if (!existsSync(options.lookup)) return "the lookup of the result store failed"
+  if (!existsSync(options.lookup))
+    return "the listing or the lookup of the release test failed: see the log of the job"
   const lookup = JSON.parse(readFileSync(options.lookup, "utf8").split("\n")[0])
   if (!lookup.selected?.some((check) => check.id === id))
     return `the lookup did not select the release test ${id}`
