@@ -12,9 +12,11 @@ and corpus size (the scale sweep):
 - the process: MCP adoption, argument errors, own-service errors, and the
   GitHub and Zulip requests of the arm tools;
 - the failure class of each failed run;
-- for a run with the kept build: the process metrics of each arm (gold
-  reach, failed tool calls, empty results, turns, cost), each with its delta
-  against the kept build, paired by task;
+- the process metrics of each arm (gold listed and opened, hits opened for
+  each search, linked items opened, `follow_links` calls, tool-search round
+  trips, input errors, failed tool calls, empty results, turns, time,
+  tokens, cost), and with the kept build, the delta of each arm against it,
+  paired by task;
 - for a generation: one row for each candidate build with the keep rule
   (ADR-075 decision 9) against the kept build, the top candidates for the
   holdout confirmation, and the B1+ sentinel.
@@ -263,44 +265,57 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
     return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
 
 
-def empty_results(run):
-    """The MCP searches and lists of a run that found nothing; a record of an earlier recorder reads them from its transcript."""
-    if "emptyResults" in run:
-        return run["emptyResults"]
-    return transcript(Path(run.get("trialDir", "")) / "agent" / "claude-code.txt")[6]
+FACTS = ("goldListed", "goldOpened", "goldCount", "searches", "linkedOpened", "followLinksCalls", "toolSearchCalls", "inputErrors")
 
 
 def with_facts(run, tasks_dir):
-    """The run with its process facts; a record of an earlier recorder reads them from its transcript and its task."""
-    if "goldOpened" in run:
+    """The run with its process facts and empty results.
+
+    A record of an earlier recorder reads them from its transcript and its
+    task; with no transcript, each fact is None, and the metrics leave the
+    run out.
+    """
+    if isinstance(run.get("searches"), list) and "emptyResults" in run:
         return run
-    calls = transcript(Path(run.get("trialDir", "")) / "agent" / "claude-code.txt")[4]
-    return {**run, **process_facts(calls, Path(tasks_dir) / run["task"])}
+    path = Path(run.get("trialDir", "")) / "agent" / "claude-code.txt"
+    if not path.is_file():
+        return {**run, **dict.fromkeys(FACTS), "emptyResults": run.get("emptyResults")}
+    parsed = transcript(path)
+    return {**run, **process_facts(parsed[4], Path(tasks_dir) / run["task"]), "emptyResults": run.get("emptyResults", parsed[6])}
 
 
 def share(part, whole):
     return part / whole if whole else None
 
 
-# The process metrics of a run: facts of the run with less noise than its score.
+def gold_share(run, key):
+    """The share of the gold sources of the task in `key`; none for a task with no gold source or a run with no facts."""
+    return share(len(run[key]), run["goldCount"]) if run[key] is not None else None
+
+
+def hits_opened(run):
+    """The mean over the searches of a run of the share of the refs of each search that the run read after it."""
+    shares = [s["opened"] / s["refs"] for s in run["searches"] or [] if s["refs"]]
+    return statistics.fmean(shares) if shares else None
+
+
+# The process metrics of a run: facts of the run with less noise than its
+# score. Each has its label in report.md.
 PROCESS_METRICS = {
-    # The share of the gold sources of the task that a tool result named, and
-    # that a read tool read; none for a task with no gold source.
-    "goldListed": lambda r: share(len(r["goldListed"]), r["goldCount"]),
-    "goldOpened": lambda r: share(len(r["goldOpened"]), r["goldCount"]),
-    # The share of the distinct refs of the search hits that the run opened.
-    "hitRefsOpened": lambda r: share(r["hitRefsOpened"], r["hitRefs"]),
-    "linkedOpened": lambda r: r["linkedOpened"],
-    "followLinksCalls": lambda r: r["followLinksCalls"],
-    "toolSearchCalls": lambda r: r["toolSearchCalls"],
-    "inputErrors": lambda r: r["inputErrors"],
+    "goldListed": ("Gold listed", lambda r: gold_share(r, "goldListed")),
+    "goldOpened": ("Gold opened", lambda r: gold_share(r, "goldOpened")),
+    "hitsOpened": ("Hits opened per search", hits_opened),
+    "linkedOpened": ("Linked items opened", lambda r: r["linkedOpened"]),
+    "followLinksCalls": ("follow_links calls", lambda r: r["followLinksCalls"]),
+    "toolSearchCalls": ("Tool-search round trips", lambda r: r["toolSearchCalls"]),
+    "inputErrors": ("Input errors", lambda r: r["inputErrors"]),
     # The MCP error results: tool errors and argument errors.
-    "failedToolCalls": lambda r: sum(r.get("mcpErrors", {}).values()),
-    "emptyResults": empty_results,
-    "turns": lambda r: r.get("turns"),
-    "agentSeconds": lambda r: r.get("agentSeconds"),
-    "tokens": lambda r: sum((r.get("tokens") or {}).values()),
-    "costUsd": run_cost,
+    "failedToolCalls": ("Failed tool calls", lambda r: sum(r.get("mcpErrors", {}).values())),
+    "emptyResults": ("Empty results", lambda r: r["emptyResults"]),
+    "turns": ("Turns", lambda r: r.get("turns")),
+    "agentSeconds": ("Agent seconds", lambda r: r.get("agentSeconds")),
+    "tokens": ("Tokens", lambda r: sum((r.get("tokens") or {}).values())),
+    "costUsd": ("$/run", run_cost),
 }
 
 
@@ -312,7 +327,7 @@ def process_metrics(by_arm):
     run with no value (a task with no gold source, a run with no transcript)
     is left out.
     """
-    values = {arm: [(r["task"], {m: f(r) for m, f in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
+    values = {arm: [(r["task"], {m: f(r) for m, (_, f) in PROCESS_METRICS.items()}) for r in runs] for arm, runs in by_arm.items()}
 
     def per_task(arm, metric):
         tasks = collections.defaultdict(list)
@@ -430,7 +445,7 @@ def analyze(folder, pass_at, l0_wins=()):
             "pairedCheckout": {arm: paired(by_arm, arm, tasks_meta, CHECKOUT) for arm in sorted(by_arm) if arm != CHECKOUT and CHECKOUT in by_arm},
             "runs": [] if aggregate_only else [
                 {k: r[k] for k in ("task", "arm", "trial", "score", "mcpCalls", "argErrors", "errorClass")}
-                | {"goldOpened": r["goldOpened"]}
+                | {"goldOpened": r["goldOpened"] or []}
                 | {"usd": round(run_cost(r), 4), "workspaceShas": workspace_shas(r)}
                 | {"failure": failure_class(r, arm_config(config, r["arm"])) if r["score"] < pass_at else None}
                 for r in sorted(runs, key=lambda r: (r["task"], r["arm"], r["trial"]))
@@ -478,19 +493,21 @@ def markdown(report):
             t = s["tokens"]
             lines.append(f"| {arm} | {s['runs']} | {s['tasks']} | {s['score']} | {s['pass@1']} | {s[k]} ({k}) | {s['usdPerTask']} | {s['usdPerSuccess']} | {t['input']} | {t['output']} | {t['cacheRead']} | {t['cacheWrite']} | {s['wallSeconds']} | {s['turns']} | {s['cachedRuns']} |")
         lines.append("")
-        if "processMetrics" in g:
-            pm = g["processMetrics"]
-            lines.append(f"**Process metrics against {KEPT}:** the mean of a run, and the delta of the arm − {KEPT}, paired by task, with its 95% bootstrap interval over the tasks (n paired tasks). Gold reach is the share of the gold sources of the task that the run saw. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
-            lines.append("")
-            lines += ["| Arm | Gold reach | Δ (95% CI) | Failed tool calls | Δ (95% CI) | Empty results | Δ (95% CI) | Turns | Δ (95% CI) | $/run | Δ (95% CI) |",
-                      "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
-            for arm, a in pm["arms"].items():
-                cells = []
-                for metric in PROCESS_METRICS:
+        pm = g["processMetrics"]
+        deltas = bool(pm["paired"])
+        lines.append("**Process metrics:** the mean of a run" + (f", and the delta of the arm − {KEPT}, paired by task, with its 95% bootstrap interval over the tasks (n paired tasks)" if deltas else "") + ". Gold listed and gold opened are the shares of the gold sources of the task that a tool result named and that a read returned. Failed tool calls are MCP error results (tool and argument errors). Empty results are MCP searches and lists with no hit. These facts have less noise than the score: use them to judge a bug fix (README, How to judge a change).")
+        lines.append("")
+        heads = [label for label, _ in PROCESS_METRICS.values() for label in ([label, "Δ (95% CI)"] if deltas else [label])]
+        lines += ["| Arm | " + " | ".join(heads) + " |", "| --- " * (len(heads) + 1) + "|"]
+        for arm, a in pm["arms"].items():
+            cells = []
+            for metric in PROCESS_METRICS:
+                cells.append(str(a[metric]))
+                if deltas:
                     d = pm["paired"].get(arm, {}).get(metric)
-                    cells += [str(a[metric]), f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—"]
-                lines.append(f"| {arm} | " + " | ".join(cells) + " |")
-            lines.append("")
+                    cells.append(f"{d['delta']} {d['ci95']} (n={d['tasks']})" if d else "—")
+            lines.append(f"| {arm} | " + " | ".join(cells) + " |")
+        lines.append("")
         for baseline, pairs in ((TOOLS, g.get("pairedTools", {})), (CHECKOUT, g.get("pairedCheckout", {})), (BASELINE, g["paired"])):
             for arm, p in pairs.items():
                 lines.append(f"**{arm} − {baseline}:** mean delta {p['delta']} over {p['tasks']} tasks, 95% CI {p['ci95']}.")

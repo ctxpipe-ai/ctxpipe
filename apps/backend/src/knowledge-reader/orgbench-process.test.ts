@@ -113,6 +113,21 @@ describe("the process metrics", () => {
     expect(Number(empty)).toBe(3)
   })
 
+  it("leave out a record of an earlier recorder that has no transcript", () => {
+    const facts = JSON.parse(
+      python(
+        "import analyze; print(json.dumps(analyze.with_facts({'task': 't', 'trialDir': '/no/such/trial'}, '/no/such/tasks')))",
+      ),
+    )
+    expect(facts).toMatchObject({
+      goldListed: null,
+      goldOpened: null,
+      searches: null,
+      linkedOpened: null,
+      emptyResults: null,
+    })
+  })
+
   it("count the gold sources that a run listed and opened, the hits it opened, and the linked items", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-facts-"))
     writeFileSync(
@@ -142,8 +157,22 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
             ],
           },
         },
-        { name: "mcp__ctxpipe__read_file", input: { ref: issue }, result: "" },
-        { name: "mcp__ctxpipe__read_file", input: { ref: chat }, result: "" },
+        {
+          name: "mcp__ctxpipe__read_file",
+          input: { ref: issue },
+          result: { ref: issue, content: "# Issue 240" },
+        },
+        {
+          name: "mcp__ctxpipe__read_file",
+          input: { ref: chat },
+          result: { ref: chat, content: "# A topic" },
+        },
+        // A read that returns an error code reads nothing.
+        {
+          name: "mcp__ctxpipe__read_file",
+          input: { ref: "repos/zulip/web/src/drafts.ts" },
+          result: { code: "unknown_ref", message: "No such ref" },
+        },
         {
           name: "mcp__ctxpipe__get_related",
           input: { ref: issue },
@@ -198,9 +227,10 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
       goldCount: 4,
       // Two ctxpipe hits and one GitHub result; the issue and the pull
       // request opened after their search.
-      searches: 2,
-      hitRefs: 3,
-      hitRefsOpened: 2,
+      searches: [
+        { tool: "search_knowledge", refs: 2, opened: 1 },
+        { tool: "search_pull_requests", refs: 1, opened: 1 },
+      ],
       linkedOpened: 1,
       followLinksCalls: 1,
       toolSearchCalls: 1,
@@ -262,8 +292,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
         goldListed: i === 9 ? [] : kept ? ["a"] : ["a", "b"],
         goldOpened: i === 9 || kept ? [] : ["a"],
         goldCount: i === 9 ? 0 : 4,
-        hitRefs: 4,
-        hitRefsOpened: kept ? 1 : 2,
+        searches: [{ tool: "search_knowledge", refs: 4, opened: kept ? 1 : 2 }],
         linkedOpened: 0,
         followLinksCalls: 0,
         toolSearchCalls: kept ? 1 : 0,
@@ -287,8 +316,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
           "goldListed",
           "goldOpened",
           "goldCount",
-          "hitRefs",
-          "hitRefsOpened",
+          "searches",
           "linkedOpened",
           "followLinksCalls",
           "toolSearchCalls",
@@ -319,7 +347,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
     expect(process.arms["ctx:kept"]).toEqual({
       goldListed: 0.25,
       goldOpened: 0,
-      hitRefsOpened: 0.25,
+      hitsOpened: 0.25,
       linkedOpened: 0,
       followLinksCalls: 0,
       toolSearchCalls: 1,
@@ -336,14 +364,14 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
     // in its task.
     expect(process.arms["ctx:c1"]).toMatchObject({
       emptyResults: 0.3,
-      hitRefsOpened: 0.55,
+      hitsOpened: 0.55,
       inputErrors: 0.1,
       goldListed: 0.5,
     })
     expect(process.paired["ctx:c1"]).toMatchObject({
       goldListed: { tasks: 8, delta: 0.25, ci95: [0.25, 0.25] },
       goldOpened: { tasks: 8, delta: 0.25, ci95: [0.25, 0.25] },
-      hitRefsOpened: { tasks: 10, delta: 0.3 },
+      hitsOpened: { tasks: 10, delta: 0.3 },
       toolSearchCalls: { tasks: 10, delta: -1, ci95: [-1, -1] },
       inputErrors: { tasks: 10, delta: -0.9 },
       failedToolCalls: { tasks: 10, delta: -2, ci95: [-2, -2] },
@@ -353,6 +381,10 @@ gold_urls = ["https://github.com/zulip/zulip/issues/240", "https://chat.zulip.or
     })
     expect(process.paired["ctx:kept"]).toBeUndefined()
     const markdown = readFileSync(join(dir, "report.md"), "utf8")
+    // One heading for each metric, each with its delta column.
+    expect(markdown).toContain(
+      "| Arm | Gold listed | Δ (95% CI) | Gold opened | Δ (95% CI) | Hits opened per search | Δ (95% CI) | Linked items opened |",
+    )
     expect(markdown).toContain("| ctx:kept | 0.25 | — | 0.0 | — | 0.25 | — |")
   })
 })

@@ -289,11 +289,16 @@ def result_text(block):
     return content if isinstance(content, str) else " ".join(c.get("text", "") for c in content or [] if isinstance(c, dict))
 
 
+def refused_input(text):
+    """Whether a tool result refuses the input of the call: the MCP SDK (`-32602`) or Claude Code (`InputValidationError`)."""
+    return bool(re.search(r"-32602|Invalid arguments|InputValidationError", text))
+
+
 def result_code(block):
     """The error code of an MCP error result: the code of a tool error, or `schema` for bad arguments."""
     text = result_text(block)
     # The MCP SDK refuses bad arguments before the tool runs: no span, only this text.
-    if "-32602" in text or "Invalid arguments" in text:
+    if refused_input(text):
         return "schema"
     # A tool error, as JSON or as indented text (`code: unknown_ref`).
     match = re.search(r'"?\bcode"?\s*:\s*"?([a-z_]+)', text)
@@ -430,8 +435,6 @@ def named(item, text):
 
 # The GitHub MCP tools that read one issue, pull request or file.
 GITHUB_READ = re.compile(r"mcp__github__(issue_read|pull_request_read|get_issue|get_pull_request|get_file_contents)$")
-# A shell command that prints the content of a file, not only its name.
-READ_COMMAND = re.compile(r"(^|[|;&(]\s*)(cat|sed|head|tail|less|more|awk|nl|bat|grep(?![^|;&]*\s-\w*[lLc]))\b")
 FOLLOW_TOOLS = ("follow_links", "get_related")
 
 
@@ -442,19 +445,36 @@ def github_target(arguments):
     return repo, int(number) if str(number or "").isdigit() else None, arguments.get("path")
 
 
+def read_content(call):
+    """The text that names what a call read, when the call returned content; else None.
+
+    `Read` and `read_file` name it in their input, and a Bash command that
+    prints a file (`cat`, `sed`, `grep` with no `-l`, ...) or fetches a GitHub
+    API record in its command. A failed call, an empty result or a result
+    with an error code read nothing.
+    """
+    name, arguments, result = call["name"], call["input"], call["result"]
+    if call["error"] or not result.strip() or re.match(r'\s*\{\s*"code"\s*:|File does not exist', result):
+        return None
+    if name == "Read" or name.endswith("__read_file"):
+        return json.dumps(arguments)
+    if name == "Bash":
+        command = str(arguments.get("command", ""))
+        prints = re.search(r"(^|[|;&(]\s*)(cat|sed|head|tail|less|more|awk|nl|bat|grep(?![^|;&]*\s-\w*[lLc]))\b", command)
+        return command if prints or re.search(r"/repos/[\w.-]+/[\w.-]+/(issues|pulls)/\d+", command) else None
+    return None
+
+
 def opens(item, call):
-    """Whether a tool call read the content of the gold `item`: a read that did not fail, not a list that names it."""
+    """Whether a tool call read the content of the gold `item`, not a list that names it."""
     name, arguments, result = call["name"], call["input"], call["result"]
     if call["error"]:
         return False
-    if name == "Read" or name.endswith("__read_file"):
-        return named(item, json.dumps(arguments))
-    if name == "Bash":
-        command = str(arguments.get("command", ""))
-        # A Zulip messages request reads a thread when its answer holds the first message.
-        if "/api/v1/messages" in command and item["ref"].startswith("chat/"):
-            return named(item, result)
-        return bool(READ_COMMAND.search(command)) and named(item, command)
+    # A Zulip messages request reads a thread when its answer holds the first message.
+    if name == "Bash" and "/api/v1/messages" in str(arguments.get("command", "")) and item["ref"].startswith("chat/"):
+        return named(item, result)
+    if (text := read_content(call)) is not None:
+        return named(item, text)
     if GITHUB_READ.search(name) and item["github"]:
         repo, number, path = github_target(arguments)
         want_repo, want_number, want_path = item["github"]
@@ -484,16 +504,14 @@ def result_refs(text, key):
 def process_facts(calls, task_dir):
     """The process facts of a run, from the calls of its transcript ([CTX-1901](https://linear.app/ctxpipe/issue/CTX-1901)).
 
-    - `goldOpened`: the gold sources whose content a read tool returned
-      (`Read`, a Bash command that prints the file, `read_file`, a GitHub MCP
-      read of the record, a Zulip messages request whose answer holds the
-      thread); a failed read does not count.
+    - `goldOpened`: the gold sources whose content a read returned (see
+      `opens`); a failed read or a file list does not count.
     - `goldListed`: the gold sources that a tool result named (a search hit,
       a list, a link in a record), or that the run opened.
-    - `hitRefs`, `hitRefsOpened`: for each search, the distinct refs that it
-      returned, and those of them that the run read after that search,
-      summed over the searches (ctxpipe hits; GitHub search results).
-    - `searches`: the count of those searches.
+    - `searches`: for each search (ctxpipe; GitHub search), its tool, the
+      count of the distinct refs that it returned, and how many of them the
+      run read after it (`read_file`, a GitHub MCP read, `Read` or a Bash
+      read that names the ref).
     - `linkedOpened`: the refs that the run read after a result gave them as
       a linked item (`linked`, or a result of `follow_links` or `get_related`).
     - `followLinksCalls`, `toolSearchCalls`, `inputErrors` (a tool input that
@@ -502,17 +520,19 @@ def process_facts(calls, task_dir):
     items = gold_items(task_dir)
     opened = [i["ref"] for i in items if any(opens(i, c) for c in calls)]
     listed = [i["ref"] for i in items if i["ref"] in opened or any(not c["error"] and named(i, c["result"]) for c in calls)]
-    searches, linked, reads = [], {}, {}
+    searches, linked, reads, texts = [], {}, {}, []
     for index, call in enumerate(calls):
         short = call["name"].split("__")[-1]
         if call["error"]:
             continue
+        if (text := read_content(call)) is not None:
+            texts.append((index, text))
         if short in FOLLOW_TOOLS:
             for ref in result_refs(call["result"], "items")[0]:
                 linked.setdefault(ref, index)
         elif short in HIT_LISTS and call["name"].startswith("mcp__ctxpipe__"):
             refs, more = result_refs(call["result"], HIT_LISTS[short])
-            searches.append((index, refs))
+            searches.append((index, short, refs))
             for ref in more:
                 linked.setdefault(ref, index)
         elif short == "read_file":
@@ -523,23 +543,29 @@ def process_facts(calls, task_dir):
                 if isinstance(ref, str):
                     reads.setdefault(ref, []).append(index)
         elif re.search(r"mcp__github__(search_issues|search_pull_requests|list_issues|list_pull_requests)$", call["name"]):
-            searches.append((index, {f"{repo}#{n}" for repo, n in re.findall(r"github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", call["result"])}))
+            found = {f"{repo}#{n}" for repo, n in re.findall(r"github\.com/(zulip/[\w.-]+)/(?:issues|pull)/(\d+)", call["result"])}
+            searches.append((index, short, found))
         elif GITHUB_READ.search(call["name"]):
             repo, number, _ = github_target(call["input"])
             if number is not None:
                 reads.setdefault(f"{repo}#{number}", []).append(index)
-    read_after = lambda ref, index: any(i > index for i in reads.get(ref, []))
+
+    def read_after(ref, index):
+        if any(i > index for i in reads.get(ref, [])):
+            return True
+        # A GitHub record as `owner/repo#n` is in a path or URL as `owner/repo/issues/n`.
+        pattern = re.escape(ref).replace("\\#", r"/(?:issues|pulls?)/") + r"(?![\w.-])" if "#" in ref else re.escape(ref)
+        return any(i > index and re.search(pattern, text) for i, text in texts)
+
     return {
         "goldListed": listed,
         "goldOpened": opened,
         "goldCount": len(items),
-        "searches": len(searches),
-        "hitRefs": sum(len(refs) for _, refs in searches),
-        "hitRefsOpened": sum(read_after(ref, index) for index, refs in searches for ref in refs),
+        "searches": [{"tool": tool, "refs": len(refs), "opened": sum(read_after(ref, index) for ref in refs)} for index, tool, refs in searches],
         "linkedOpened": sum(read_after(ref, index) for ref, index in linked.items()),
         "followLinksCalls": sum(c["name"].split("__")[-1] in FOLLOW_TOOLS for c in calls),
         "toolSearchCalls": sum(c["name"] == "ToolSearch" for c in calls),
-        "inputErrors": sum(c["error"] and bool(re.search(r"InputValidationError|-32602|Invalid arguments", c["result"])) for c in calls),
+        "inputErrors": sum(c["error"] and refused_input(c["result"]) for c in calls),
     }
 
 

@@ -701,8 +701,7 @@ gold_urls = ["https://github.com/zulip/zulip/issues/24044", "https://chat.zulip.
         "repos/zulip/tools/setup/lang.json",
       ],
       goldCount: 3,
-      hitRefs: 1,
-      hitRefsOpened: 1,
+      searches: [{ tool: "search_issues", refs: 1, opened: 1 }],
     })
     // A longer number is not the message, and a longer issue number is not the issue.
     expect(
