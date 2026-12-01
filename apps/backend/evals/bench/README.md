@@ -566,7 +566,7 @@ The pull gets the items as they are now. The freeze makes the view at T:
 - Each group with epics has its own number space, so each group is one Jira project of the type `Epic`: `gitlab-org&25165` is `EPIC-25165`, and `gitlab-org/build&17` is `EBUILD-17`. `manifest.gitlab.epicGroups` lists the groups.
 - A child issue holds its epic in `Epic Link`. A task under an issue is a `Sub-task`. An epic under an epic is a `Hierarchy` link.
 - `group::x` becomes a component, `type::x` the issue type, `priority::x` the priority, and `workflow::x` the status. Each label also stays in `labels`.
-- An approval is a review `APPROVED`. A request for changes is a review `CHANGES_REQUESTED`. A diff thread is a review `COMMENTED` with its review comments.
+- An approval is a review `APPROVED`. A request for changes is a review `CHANGES_REQUESTED`. An approval that was taken back before T (`unapproved`) is a review `DISMISSED`. The approvals at T come from these system notes, because the freeze keeps only the notes at or before T. A diff thread is a review `COMMENTED` with its review comments.
 - Nested paths become one repository name: `gitlab-org/charts/gitlab` is `gitlab-org/charts-gitlab`.
 - Each reference to an item of the store is rewritten to the form of the target system. A reference to an item outside the store stays as it is. `notes/translate-report.json` counts each form.
 - A deleted user is the login `ghost`, as GitLab shows it.

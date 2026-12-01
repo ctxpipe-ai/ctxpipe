@@ -485,7 +485,7 @@ def write_github(store):
         html_url = f"{GITHUB}/{repo}/pull/{number}"
         merged = item["state"] == "merged"
         closed_at = item.get("mergedAt") if merged else (item.get("closedAt") if item["state"] == "closed" else None)
-        comments, reviews, review_comments = [], [], []
+        comments, reviews, review_comments, unapprovals = [], [], [], []
         for discussion in notes_of(item)["nodes"]:
             first = None
             for note in discussion["notes"]["nodes"]:
@@ -494,6 +494,8 @@ def write_github(store):
                 if note["system"]:
                     if kind in ("approved", "requested_changes"):
                         reviews.append({"id": int(numeric_id(note["id"])), "user": author, "state": "APPROVED" if kind == "approved" else "CHANGES_REQUESTED", "body": "", "submitted_at": note["createdAt"]})
+                    elif kind == "unapproved":
+                        unapprovals.append((note["createdAt"], author))
                     continue
                 body = store.rewrite(note["body"], path, mr_home=path)
                 note_id = int(numeric_id(note["id"]))
@@ -520,6 +522,11 @@ def write_github(store):
                     review_comments.append({"id": note_id, "pull_request_review_id": first, "in_reply_to_id": first, "user": author, "body": body, "path": review_comments[-1]["path"], "line": review_comments[-1]["line"], "original_line": review_comments[-1]["original_line"], "created_at": note["createdAt"]})
                 else:
                     comments.append({"id": note_id, "user": author, "body": body, "created_at": note["createdAt"], "updated_at": note["createdAt"], "html_url": f"{html_url}#issuecomment-{note_id}"})
+        # A withdrawn approval: GitHub shows the approval as a dismissed review.
+        for when, author in sorted(unapprovals, key=lambda u: u[0]):
+            given = [r for r in reviews if r["user"] == author and r["state"] == "APPROVED" and r["submitted_at"] <= when]
+            if given:
+                max(given, key=lambda r: r["submitted_at"])["state"] = "DISMISSED"
         record = {
             "issue": {
                 "id": int(numeric_id(item["id"])),
