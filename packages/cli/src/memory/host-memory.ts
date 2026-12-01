@@ -174,15 +174,13 @@ function codexMemoryFix(
   const project =
     projectText === null ? undefined : codexMemoriesSetting(projectText)
   const trusted = userText !== null && codexTrusts(userText, repoRoot)
-  if (trusted && project !== undefined) {
-    return project
-      ? "run `npx ctxpipe memory init`, or set memories = false under [features] in .codex/config.toml"
-      : null
-  }
+  const fix =
+    "run `npx ctxpipe memory init`, or set memories = false under [features] in .codex/config.toml"
+  if (trusted && project !== undefined) return project ? fix : null
   if (user !== true) return null
   return project === false
     ? "your Codex config turns them on, and Codex reads .codex/config.toml only after you trust this project in Codex"
-    : "your Codex config turns them on: run `npx ctxpipe memory init`, or set memories = false under [features] in .codex/config.toml"
+    : `your Codex config turns them on: ${fix}`
 }
 
 /** A table of a TOML text: its name ("" for the root), its header line (-1 for the root), and its end. */
@@ -209,7 +207,29 @@ function keyLine(lines: string[], table: TomlTable, key: string): number {
   return -1
 }
 
-const INLINE_MEMORIES = /\bmemories\s*=\s*(true|false)\b/
+/** A `memories` key of an inline table, after its `{` or a `,`. */
+const INLINE_MEMORIES = /([{,]\s*)memories\s*=\s*(true|false)\b/
+
+/**
+ * A `features = { … }` line split after the end of its inline table, so that
+ * a comment after the table stays out of the edit. Strings may hold braces.
+ */
+function splitInlineTable(line: string): [string, string] {
+  let depth = 0
+  let quote: string | null = null
+  for (let i = line.indexOf("{"); i >= 0 && i < line.length; i++) {
+    const char = line[i]
+    if (quote) {
+      if (char === "\\" && quote === '"') i++
+      else if (char === quote) quote = null
+    } else if (char === '"' || char === "'") quote = char
+    else if (char === "{" || char === "[") depth++
+    else if ((char === "}" || char === "]") && --depth === 0) {
+      return [line.slice(0, i + 1), line.slice(i + 1)]
+    }
+  }
+  return [line, ""]
+}
 
 /**
  * The root `features.memories` of a Codex config text, in any of its TOML
@@ -227,7 +247,10 @@ function codexMemoriesSetting(text: string): boolean | undefined {
   const dotted = keyLine(lines, root, "features\\.memories")
   if (dotted >= 0) return value(lines[dotted], /=\s*(true|false)\b/)
   const inline = keyLine(lines, root, "features")
-  if (inline >= 0) return value(lines[inline], INLINE_MEMORIES)
+  if (inline >= 0) {
+    const match = INLINE_MEMORIES.exec(splitInlineTable(lines[inline] ?? "")[0])
+    return match ? match[2] === "true" : undefined
+  }
   const table = tables.find((t) => t.name === "features")
   if (!table) return undefined
   return value(lines[keyLine(lines, table, "memories")], /=\s*(true|false)\b/)
@@ -246,12 +269,14 @@ function withCodexMemoriesOff(existing: string | null | undefined): string {
   }
   const inline = keyLine(lines, root, "features")
   if (inline >= 0) {
-    const line = lines[inline] ?? ""
-    lines[inline] = INLINE_MEMORIES.test(line)
-      ? line.replace(INLINE_MEMORIES, "memories = false")
-      : /\{\s*\}/.test(line)
-        ? line.replace(/\{\s*\}/, "{ memories = false }")
-        : line.replace(/\{\s*/, "{ memories = false, ")
+    const [table, rest] = splitInlineTable(lines[inline] ?? "")
+    lines[inline] = `${
+      INLINE_MEMORIES.test(table)
+        ? table.replace(INLINE_MEMORIES, "$1memories = false")
+        : /\{\s*\}/.test(table)
+          ? table.replace(/\{\s*\}/, "{ memories = false }")
+          : table.replace(/\{\s*/, "{ memories = false, ")
+    }${rest}`
     return lines.join("\n")
   }
   const table = tables.find((t) => t.name === "features")

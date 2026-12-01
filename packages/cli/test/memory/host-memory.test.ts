@@ -167,6 +167,12 @@ describe("memory init turns off the hosts' own memory in the repository", () => 
       other: { multi_agent: true },
     },
     {
+      form: "an inline features table with a comment that names memories",
+      before:
+        'features = { multi_agent = true, note = "{memories}" } # memories = true\n',
+      other: { multi_agent: true, note: "{memories}" },
+    },
+    {
       form: "a dotted features key at the root",
       before:
         'features.multi_agent = true\n\n[mcp_servers.x]\nurl = "https://example.com/mcp"\n',
