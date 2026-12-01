@@ -335,6 +335,15 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
           0.5,
         )
       }
+      if (gold.grader === "citations-and-claims") {
+        // The citation half is code: the gold cites each gold record, and
+        // the recorded dump holds at least the citation half that grade.py
+        // gives it now (the rest is its claims score).
+        expect(grade(gold, gold.calibration.gold).citation).toBe(1)
+        expect(task.triad.dump).toBeGreaterThanOrEqual(
+          grade(gold, gold.calibration.dump).reward - 1e-4,
+        )
+      }
       expect(task.triad.null).toBeLessThanOrEqual(0.1)
       expect(task.triad.gold).toBeGreaterThanOrEqual(0.9)
       expect(task.triad.dump).toBeLessThanOrEqual(0.5)

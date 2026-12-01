@@ -803,7 +803,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.375
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -829,7 +829,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -861,7 +861,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -887,7 +887,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.25
+        "dump": 0.3333
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -913,7 +913,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -939,7 +939,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.2143
+        "dump": 0.2857
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -973,7 +973,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.3125
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0
@@ -1592,7 +1592,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -1630,7 +1630,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -1672,7 +1672,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0.15,
       "probeRecall": 0.3,
@@ -1708,7 +1708,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -1750,7 +1750,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0.2,
       "probeRecall": 0.4,
@@ -1792,7 +1792,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -1828,7 +1828,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.4
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -1866,7 +1866,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0.125,
       "probeRecall": 0.25,
@@ -1940,7 +1940,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.41665
+        "dump": 0.5
       },
       "probeScore": 0.15,
       "probeRecall": 0.3,
@@ -1978,7 +1978,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.42855
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
@@ -2052,7 +2052,7 @@
       "triad": {
         "null": 0,
         "gold": 1,
-        "dump": 0.42855
+        "dump": 0.5
       },
       "probeScore": 0,
       "probeRecall": 0,
