@@ -1,10 +1,10 @@
 import {
+  lstat,
   mkdir,
   readdir,
   readFile,
   rm,
   rmdir,
-  stat,
   writeFile,
 } from "node:fs/promises"
 import { join, posix } from "node:path"
@@ -55,7 +55,9 @@ const GRADLE_FILES = new Set([
  *
  * - Gradle: each topmost folder with a Gradle file. Gradle finds the
  *   settings file of a build in the folders above, so a Gradle file below
- *   is part of that build.
+ *   is part of that build. The `include` lines are not read: a nested
+ *   build with its own settings file is indexed only when the build above
+ *   includes it.
  * - Maven: each `pom.xml` that no other `pom.xml` lists in its `<modules>`
  *   (also the modules of a profile). A reactor builds its modules.
  */
@@ -152,8 +154,10 @@ const GENERATOR = "ctxpipe-codesearch"
  * `dart pub get` does, but with no download: the config names the package
  * and the other packages of the checkout. When two packages have one name,
  * the first one is used, but each config names its own package. A config
- * that pub wrote stays; one that an earlier run left is replaced. The
- * cleanup removes the configs and the `.dart_tool` folders that the run made.
+ * that pub wrote stays; one that an earlier run left is replaced. A
+ * symlinked `.dart_tool` or config stays, and the package gets no config.
+ * The cleanup removes the configs and the `.dart_tool` folders that the run
+ * made.
  */
 export async function writeDartPackageConfigs(
   checkoutPath: string,
@@ -174,13 +178,22 @@ export async function writeDartPackageConfigs(
     for (const own of packages) {
       const toolDir = join(checkoutPath, own.dir, ".dart_tool")
       const configPath = join(toolDir, "package_config.json")
-      if (!(await isOwnConfig(configPath))) continue
-      const madeToolDir = !(await stat(toolDir).then(
-        () => true,
-        () => false,
-      ))
-      await mkdir(toolDir, { recursive: true })
-      written.push({ toolDir, madeToolDir })
+      // `lstat`: a symlink that the repository commits must not move the
+      // write out of the checkout. The package folder itself is no symlink
+      // (`findBuildFiles` does not follow them).
+      const toolStat = await lstat(toolDir).catch(() => undefined)
+      if (toolStat && !toolStat.isDirectory()) continue
+      const configStat = toolStat
+        ? await lstat(configPath).catch(() => undefined)
+        : undefined
+      if (
+        configStat &&
+        !(configStat.isFile() && (await isOwnConfig(configPath)))
+      )
+        continue
+      if (toolStat) await rm(configPath, { force: true })
+      else await mkdir(toolDir)
+      written.push({ toolDir, madeToolDir: !toolStat })
       const names = new Set<string>()
       const entries = [own, ...packages].flatMap((pkg) => {
         if (names.has(pkg.name)) return []
@@ -203,6 +216,8 @@ export async function writeDartPackageConfigs(
           generator: GENERATOR,
           packages: entries,
         }),
+        // Fail on a file that appeared since the `lstat`, also a symlink.
+        { flag: "wx" },
       )
     }
   } catch (error) {
@@ -212,11 +227,11 @@ export async function writeDartPackageConfigs(
   return cleanup
 }
 
-/** No config, or one that an earlier run of this code wrote. */
+/** A config that an earlier run of this code wrote. */
 async function isOwnConfig(path: string): Promise<boolean> {
   try {
     return JSON.parse(await readFile(path, "utf8")).generator === GENERATOR
-  } catch (error) {
-    return (error as { code?: string }).code === "ENOENT"
+  } catch {
+    return false
   }
 }

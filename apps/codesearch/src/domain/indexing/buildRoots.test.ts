@@ -1,6 +1,9 @@
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
+  readdirSync,
+  symlinkSync,
   mkdtempSync,
   readFileSync,
   rmSync,
@@ -126,7 +129,11 @@ describe("writeDartPackageConfigs", () => {
   it("writes a package config for each package from the packages of the repository, and removes it", async () => {
     const root = checkout({
       ".gitignore": ".dart_tool/\n",
+      "pubspec.yaml": "name: app\n",
+      "packages/shared/pubspec.yaml": "name: shared\n",
+      "packages/example/pubspec.yaml": "name: example\n",
       "packages/example/lib/keep.txt": "",
+      "apps/example/pubspec.yaml": "name: example\n",
     })
     const packages = [
       { dir: "", name: "app", languageVersion: "3.0" },
@@ -215,5 +222,33 @@ describe("writeDartPackageConfigs", () => {
       readFileSync(join(root, "a/.dart_tool/package_config.json"), "utf8"),
     ).toBe(pubConfig)
     expect(existsSync(join(root, "b/.dart_tool"))).toBe(false)
+  })
+
+  it("writes no config through a symlink that the repository commits", async () => {
+    const outside = checkout({})
+    const root = checkout({
+      "a/pubspec.yaml": "name: a\n",
+      "b/pubspec.yaml": "name: b\n",
+      "b/.dart_tool/keep.txt": "",
+    })
+    symlinkSync(outside, join(root, "a/.dart_tool"))
+    symlinkSync(
+      join(outside, "planted.json"),
+      join(root, "b/.dart_tool/package_config.json"),
+    )
+
+    const cleanup = await writeDartPackageConfigs(root, [
+      { dir: "a", name: "a" },
+      { dir: "b", name: "b" },
+    ])
+    await cleanup()
+
+    expect(readdirSync(outside)).toEqual([])
+    expect(lstatSync(join(root, "a/.dart_tool")).isSymbolicLink()).toBe(true)
+    expect(
+      lstatSync(
+        join(root, "b/.dart_tool/package_config.json"),
+      ).isSymbolicLink(),
+    ).toBe(true)
   })
 })

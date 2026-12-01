@@ -865,6 +865,78 @@ describe("runScipIndexer", () => {
     }
   })
 
+  it("reports a scip-java that does not start as a failure, not a skip", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "java.scip")
+    writeFiles(checkoutPath, { "pom.xml": "<project/>" })
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => {
+        throw new Error("ENOENT: scip-java")
+      }),
+    })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "java", checkoutPath, shardPath }),
+      ).rejects.toThrow('SCIP indexer "java" failed to start')
+      expect(existsSync(shardPath)).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("skips a Dart package that scip_dart cannot index, a pubspec that does not parse, and a checkout with no package", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const info = vi
+      .spyOn(observability.log, "info")
+      .mockImplementation(() => undefined)
+    vi.stubGlobal("Bun", {
+      spawn: vi.fn(() => fakeSubprocess(Promise.resolve(255))),
+    })
+    const skips = () =>
+      info.mock.calls.flatMap(([event]) => {
+        const { step, reason, root } = event as Record<string, unknown>
+        return step === "codesearch.index.scip.skipped" ? [[reason, root]] : []
+      })
+
+    try {
+      for (const [files, expected] of [
+        [
+          { "pubspec.yaml": "name: app\n", "tool/pubspec.yaml": "name: [\n" },
+          [
+            ["pubspec_unreadable", "tool"],
+            ["index_failed", "."],
+          ],
+        ],
+        [
+          { "tool/pubspec.yaml": "name: [\n" },
+          [
+            ["pubspec_unreadable", "tool"],
+            ["no_package", undefined],
+          ],
+        ],
+      ] as const) {
+        info.mockClear()
+        await rm(checkoutPath, { recursive: true, force: true })
+        writeFiles(checkoutPath, files)
+        const shardPath = join(directory, "shards", "dart.scip")
+        await expect(
+          runScipIndexer({ indexerId: "dart", checkoutPath, shardPath }),
+        ).resolves.toEqual({})
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(skips()).toEqual(expected)
+      }
+    } finally {
+      vi.restoreAllMocks()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it("skips scip-clang cleanly when the checkout has no compilation database", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")

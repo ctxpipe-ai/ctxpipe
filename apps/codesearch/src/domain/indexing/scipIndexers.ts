@@ -384,10 +384,8 @@ export async function runScipIndexer(input: {
     ))
   ) {
     await mkdir(dirname(shardPath), { recursive: true })
-    await skipIndexer(
-      { indexerId: "clang", shardPath },
-      "no_compilation_database",
-    )
+    skipIndexer({ indexerId: "clang" }, "no_compilation_database")
+    await writeEmptyShard(shardPath)
     return {}
   }
 
@@ -660,26 +658,39 @@ async function indexTypeScriptProject(input: {
 }
 
 /**
- * A clean skip: the indexer cannot index this checkout (or this root), and it
- * is not a failure. The language gets an empty shard when no root indexed.
- * `codesearch.index.scip.skipped` has `indexerId`, `reason`, and `root` for
- * one root (apps/codesearch/AGENTS.md).
+ * The reason codes of `codesearch.index.scip.skipped`. The CTX-1863 alert
+ * reads them, and apps/codesearch/AGENTS.md lists them.
  */
-async function skipIndexer(
-  input: { indexerId: ScipIndexerId; shardPath?: string; root?: string },
-  reason: string,
+type SkipReason =
+  | "no_compilation_database"
+  | "no_build_root"
+  | "build_failed"
+  | "no_semanticdb"
+  | "kotlin_compiler_incompatible"
+  | "no_package"
+  | "pubspec_unreadable"
+  | "index_failed"
+
+/**
+ * A clean skip: the indexer cannot index this checkout (or this root), and it
+ * is not a failure. `root` is present when the skip is about one root.
+ */
+function skipIndexer(
+  input: { indexerId: ScipIndexerId; root?: string },
+  reason: SkipReason,
   error?: unknown,
-): Promise<void> {
+): void {
   tryEmitIndexEvent("codesearch.index.scip.skipped", {
     indexerId: input.indexerId,
     reason,
     ...(input.root === undefined ? {} : { root: input.root || "." }),
     ...(error === undefined ? {} : { error: errorMessage(error) }),
   })
-  // An Index holding only empty metadata: valid, and not a 0-byte file.
-  if (input.shardPath) {
-    await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
-  }
+}
+
+/** An Index holding only empty metadata: valid, and not a 0-byte file. */
+async function writeEmptyShard(shardPath: string): Promise<void> {
+  await writeFile(shardPath, new Uint8Array([0x0a, 0x00]))
 }
 
 /**
@@ -753,7 +764,8 @@ async function runJavaIndexer(input: {
 }): Promise<{ issue?: string }> {
   const roots = await findJavaRoots(input.checkoutPath)
   if (roots.length === 0) {
-    await skipIndexer({ indexerId: "java", ...input }, "no_build_root")
+    skipIndexer({ indexerId: "java" }, "no_build_root")
+    await writeEmptyShard(input.shardPath)
     return {}
   }
   return runRootIndexer({
@@ -763,7 +775,14 @@ async function runJavaIndexer(input: {
     issueLabel: "Java code intelligence",
     rootsLabel: "build roots",
     cwdInRoot: true,
-    argv: (_, shard) => [...SCIP_INDEXER_ARGV.java, "--output", shard],
+    argv: (_, shard) => [
+      ...SCIP_INDEXER_ARGV.java,
+      SCIP_INDEXER_OUTPUT_FLAG.java as string,
+      shard,
+    ],
+    // The messages of `runIndexerSubprocess` and `verifyShard`. A start
+    // failure, an empty shard and a memory-fit failure stay failures: they
+    // are faults of the image or of the run, not of the repository build.
     skipReason: (error) => {
       if (isMemoryFitFailure(error)) return undefined
       const message = errorMessage(error)
@@ -775,7 +794,8 @@ async function runJavaIndexer(input: {
         return "kotlin_compiler_incompatible"
       if (/exited successfully but did not produce/.test(message))
         return "no_semanticdb"
-      return "build_failed"
+      if (/failed with exit code/.test(message)) return "build_failed"
+      return undefined
     },
   })
 }
@@ -785,6 +805,8 @@ async function runJavaIndexer(input: {
  * package config, and `dart pub get` downloads. So the run writes one that
  * names only the packages of the checkout (`writeDartPackageConfigs`), and
  * removes it afterwards. References into other packages are not resolved.
+ * A package that scip_dart cannot index then, a pubspec that does not parse,
+ * and a checkout with no package are clean skips.
  */
 async function runDartIndexer(input: {
   checkoutPath: string
@@ -792,20 +814,32 @@ async function runDartIndexer(input: {
   env?: Record<string, string | undefined>
 }): Promise<{ issue?: string }> {
   const { packages, unreadable } = await findDartPackages(input.checkoutPath)
+  for (const root of unreadable) {
+    skipIndexer({ indexerId: "dart", root }, "pubspec_unreadable")
+  }
+  if (packages.length === 0) {
+    skipIndexer({ indexerId: "dart" }, "no_package")
+    await writeEmptyShard(input.shardPath)
+    return {}
+  }
   const cleanup = await writeDartPackageConfigs(input.checkoutPath, packages)
   try {
     return await runRootIndexer({
       ...input,
       indexerId: "dart",
       roots: packages.map(({ dir }) => dir),
-      unreadable: unreadable.map((root) => ({
-        root,
-        error: new Error("pubspec.yaml does not parse or has no name"),
-      })),
       issueLabel: "Dart code intelligence",
       rootsLabel: "packages",
       cwdInRoot: true,
-      argv: (_, shard) => [...SCIP_INDEXER_ARGV.dart, "--output", shard],
+      argv: (_, shard) => [
+        ...SCIP_INDEXER_ARGV.dart,
+        SCIP_INDEXER_OUTPUT_FLAG.dart as string,
+        shard,
+      ],
+      // A package that scip_dart cannot index with the packages of the
+      // checkout only. A memory-fit failure stays a failure.
+      skipReason: (error) =>
+        isMemoryFitFailure(error) ? undefined : "index_failed",
     })
   } finally {
     await cleanup()
@@ -814,7 +848,7 @@ async function runDartIndexer(input: {
 
 type RootOutcome =
   | { status: "indexed" }
-  | { status: "skipped"; reason: string; error: unknown }
+  | { status: "skipped"; reason: SkipReason; error: unknown }
   | { status: "failed"; error: unknown }
 
 /**
@@ -838,7 +872,7 @@ async function runRootIndexer(input: {
   cwdInRoot?: boolean
   rssLimitMb?: number
   argv: (root: string, shard: string) => string[]
-  skipReason?: (error: unknown) => string | undefined
+  skipReason?: (error: unknown) => SkipReason | undefined
 }): Promise<{ issue?: string }> {
   const shards: string[] = []
   const failed = [...(input.unreadable ?? [])]
@@ -856,7 +890,7 @@ async function runRootIndexer(input: {
         failed.push({ root, error: outcome.error })
       else {
         skipped += 1
-        await skipIndexer(
+        skipIndexer(
           { indexerId: input.indexerId, root },
           outcome.reason,
           outcome.error,
@@ -883,8 +917,7 @@ async function runRootIndexer(input: {
 
     if (shards.length === 0 && failed[0]) throw failed[0].error
     if (shards.length === 0) {
-      // An Index holding only empty metadata: valid, and not a 0-byte file.
-      await writeFile(input.shardPath, new Uint8Array([0x0a, 0x00]))
+      await writeEmptyShard(input.shardPath)
       return {}
     }
     await mergeScipShardFiles(shards, input.shardPath, { dedupe: true })
