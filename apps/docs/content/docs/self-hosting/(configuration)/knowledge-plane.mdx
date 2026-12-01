@@ -1,0 +1,117 @@
+---
+title: Knowledge plane
+description: What the knowledge plane needs on a self-hosted install, how the first projection runs, and how to see that a Workspace is ready.
+---
+
+The knowledge plane serves knowledge search, related-item lookups, and the
+graph of each Workspace. It reads the files of the Workspace repository, cuts
+them into sections, embeds the sections, and writes them to ClickHouse, the
+knowledge store. This run is the **projection** of the Workspace. The
+knowledge tools of MCP and of Workspace chat read only from the knowledge
+store.
+
+Each organization uses the knowledge plane. No setting turns it on or off.
+
+## What it needs
+
+| Need | Docker Compose | AWS CDK |
+|---|---|---|
+| ClickHouse 26.10 and the users `ctxpipe_reader` and `ctxpipe_writer` | The `clickhouse` service. `clickhouse-secrets` generates the passwords, and `migrate` makes the users. See [ClickHouse users](/docs/self-hosting/deployment/docker#clickhouse-users). | One EC2 host. The stack generates the passwords, and the migrate task makes the users. See [Knowledge store](/docs/self-hosting/deployment/aws#knowledge-store). |
+| An embedding model and an image model | On your model provider: `openrouter`, `openai-like` with a key, or `bedrock` | On your `modelProvider`: Bedrock with the task role, or `openai-like` with a key |
+| A decision model | Jev on OpenRouter, with the key of your OpenRouter model provider. With another model provider, set `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`. | The `decisionModel` prop. It is required with Bedrock, and with an `openai-like` `baseUrl` that is not on `openrouter.ai`. |
+
+Azure has no embedding model and no image model for the knowledge plane.
+The [model configuration](/docs/self-hosting/models#the-knowledge-store) page
+gives the models of each provider.
+
+## Recommended model setups
+
+See [Recommended setups](/docs/self-hosting/models#recommended-setups) for the
+models and settings of each path. With an allowlist and Jev, see
+`MODEL_PROVIDER_ALLOWLIST` in
+[Environment Variables](/docs/self-hosting/models#environment-variables).
+
+### The start check of the model settings
+
+On AWS CDK, `cdk synth` applies this check. When the props cannot serve the
+knowledge plane, synth fails with "The model settings cannot serve the
+knowledge plane (`<problem>`)" and the props to change.
+
+The worker checks the model settings when it starts, and again before each
+projection. When the settings cannot serve the knowledge plane, the worker
+logs the error `knowledge_plane.model_settings` at start, and no Workspace
+becomes ready. The field `problem` gives the cause:
+
+| `problem` | Cause | Fix |
+|---|---|---|
+| `unsupported-provider` | `MODEL_PROVIDER=azure` | Use `openrouter`, `openai-like`, or `bedrock`. |
+| `bad-url` | `MODEL_PROVIDER_URL` is not a URL | Correct the URL. |
+| `no-api-key` | `openrouter` or `openai-like` with no `MODEL_PROVIDER_API_KEY` | Set the key. |
+| `no-region` | `bedrock` with no `MODEL_BEDROCK_AWS_REGION`, `AWS_REGION`, or `AWS_DEFAULT_REGION` | Set the region. AWS CDK sets it. |
+| `no-decision-key` | No `DECISION_MODEL_API_KEY`, and the decision model is not Jev with OpenRouter model settings | Set `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`, or the `decisionModel` prop. |
+| `allowlist-without-jev` | The decision model is Jev, and `MODEL_PROVIDER_ALLOWLIST` does not include `typesafe` | Add `typesafe` to the list (on AWS CDK, to `modelProvider.providerAllowlist`), or set a decision model that is not Jev. |
+
+## The first projection
+
+Each deploy runs the migrations. At their end, migrate queues one projection
+for each Workspace that has a commit and is not ready at that commit. The
+migrate log has the event `knowledge_plane.backfill` with the count and the
+ids of the queued Workspaces. When this step fails for an organization,
+migrate logs `knowledge_plane.backfill_failed`, and continues with the other
+organizations.
+
+A Workspace with no commit gets its first projection after its first
+hydrate. After the first projection, each new commit starts a projection that
+embeds only the changed sections.
+
+The first projection of a Workspace takes about 3 minutes at the median on
+hosted ctxpipe, and up to about 30 minutes for a large Workspace. On Bedrock,
+the embedding quota of your AWS account sets the time. With the default
+quotas of a new account, a Workspace with 2,000 sections (about 200 Markdown
+files) takes about 3 minutes in a US or EU region, and 35 to 45 minutes in
+another region. See
+[Bedrock quotas](/docs/self-hosting/models#the-knowledge-store).
+
+A failed projection runs again at its retry, after a new commit of the
+Workspace, after the next hydrate, and at the next deploy.
+
+## When a Workspace is ready
+
+The knowledge plane serves a Workspace when a projection applied a commit of
+its default branch in full. Until then, the knowledge tools give the error
+`workspace_not_ready`, and the graph in the app shows that the graph is
+building. While a later projection runs, the tools continue to answer from
+the last complete commit.
+
+The message of `workspace_not_ready` gives the cause: the first projection
+did not end, the model settings cannot serve the knowledge plane, or the last
+projection failed. See
+[Knowledge tools give workspace_not_ready](/docs/self-hosting/operations#knowledge-tools-give-workspace_not_ready)
+for each message and what to do.
+
+## What goes to the models
+
+- **The embedding model** gets the text of each section of each file, and the
+  text of each search.
+- **The image model** gets each image of the Workspace repository. It writes
+  the text that it reads from the image.
+- **The decision model** gets each search and the text of the sections that
+  it ranks.
+
+Before a text goes to a model, the [secret scrub](/docs/self-hosting/secret-scrub)
+replaces each secret in it. On OpenRouter, each call allows only zero data
+retention (ZDR) endpoints. On another provider, the data terms of that
+provider apply.
+
+When the embedding model or the image model changes, the worker projects each
+Workspace again. A change of the model provider also changes the embedding
+model.
+
+## Related pages
+
+<Cards>
+  <Card title="Model configuration" href="/docs/self-hosting/models" description="Providers, the decision model, and the Bedrock quotas." />
+  <Card title="Configuration" href="/docs/self-hosting/configuration#knowledge-store" description="ClickHouse settings, users, and storage." />
+  <Card title="Back up the knowledge store" href="/docs/self-hosting/knowledge-store-backups" description="Back up and restore ClickHouse." />
+  <Card title="Operations" href="/docs/self-hosting/operations#knowledge-tools-give-workspace_not_ready" description="The runbook for workspace_not_ready." />
+</Cards>

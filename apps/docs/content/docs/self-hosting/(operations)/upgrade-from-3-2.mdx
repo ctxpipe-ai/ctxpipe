@@ -1,0 +1,265 @@
+---
+title: Upgrading from 3.2.0
+description: Each manual step to upgrade a self-hosted install from @ctxpipe/aws-cdk 3.2.0, or a Docker Compose checkout of 3.2.0, to 4.0.0.
+---
+
+Version 4.0.0 is the release that follows 3.2.0 on npm. It adds Workspaces,
+the knowledge plane on ClickHouse, the chat sandbox host, and the MCP read
+tools. It removes the old graph database: Neptune on AWS CDK and FalkorDB on
+Docker Compose.
+
+Do the steps in this order. A step for one deployment path names the path.
+
+<Callout type="warn" title="A new install must use 4.0.0">
+  Version 3.2.0 cannot make a new stack. It pins Aurora PostgreSQL 16.4, and
+  AWS no longer offers 16.4 for a new cluster. The first deploy fails with
+  `Cannot find version 16.4 for aurora-postgresql`. An existing 3.2.0 stack
+  keeps running, because AWS moved its cluster to a newer minor version.
+</Callout>
+
+## What changes
+
+| Area | AWS CDK | Docker Compose |
+|---|---|---|
+| Knowledge | The deploy deletes the Neptune cluster, and AWS keeps a final snapshot. The deploy adds a ClickHouse host, its EBS data volume, and an S3 bucket. | Compose has no `falkordb` service, and adds the `clickhouse` service. |
+| Sandboxes | The deploy adds an EC2 Docker host for chat and ingestion sandboxes. It is on by default. | Compose adds the `dind`, `chat-sandbox-image`, and `agent-vault` services. |
+| Postgres | Aurora 16.4 to 16.11 moves to 16.13 in place, with a short restart. The services use the new role `ctxpipe_app`. | The services use the new role `ctxpipe_app`. Postgres has no host port (3.2.0 published port 5433). |
+| Email | The deploy deletes the SES SMTP IAM user, its access key, and the SMTP secret. The backend sends mail through the SES API with its task role. | No change. |
+| Sign-in | With an email transport, each email and password account must verify its address. | The same, when you set SMTP. |
+| Props | `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. `orgSlug` has no effect. The construct has no `smtpSecret` and no output `SmtpSecretArn`. A `bedrock` install must set `decisionModel`: else `cdk synth` fails. | — |
+| Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
+
+The migrations delete the rows that have no organization (see
+[What the SQL changes](/docs/self-hosting/upgrades#what-the-sql-changes)).
+Only the database snapshot of step 2 holds them.
+
+Version 3.2.0 has no Workspaces. The knowledge of 3.2.0 is in the graph
+database, which 4.0.0 removes. After the upgrade, each organization creates
+its Workspaces, and a fresh ingestion makes the knowledge again (see
+[After the upgrade](#after-the-upgrade)).
+
+You do not need a sweep of Vercel sandboxes. The 4.0.0 backend does not
+start while Postgres holds sandbox rows of the removed Vercel provider. 3.2.0
+has no sandbox table, so a 3.2.0 database has no such rows, and this check
+passes.
+
+## Before you upgrade
+
+1. **Read the release notes** of 4.0.0 in the
+   [changelog](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/CHANGELOG.md).
+2. **Take a database snapshot.**
+   - AWS CDK: make a snapshot of the Aurora cluster:
+
+     ```bash
+     aws rds create-db-cluster-snapshot \
+       --db-cluster-identifier <cluster id> \
+       --db-cluster-snapshot-identifier ctxpipe-before-4-0-0
+     ```
+
+   - Docker Compose: write the dump to a private folder outside the
+     repository checkout. It holds the users, the sessions and the encrypted
+     connection secrets of each organization.
+
+     ```bash
+     BACKUP_DIR=/var/backups/ctxpipe
+     mkdir -p -m 700 "$BACKUP_DIR"
+     docker compose exec -T postgres pg_dump -U ctxpipe ctxpipe > "$BACKUP_DIR/postgres.sql"
+     chmod 600 "$BACKUP_DIR/postgres.sql"
+     ```
+3. **Change the GitHub App permissions.** In the settings of the GitHub App
+   of your deployment, make two changes:
+   - Set **Contents** and **Pull requests** to **Read and write**. Workspace
+     writes need them. Without them, a Workspace shows
+     `blocked: write_access`.
+   - Set **Issues** to **Read-only**, and subscribe to the **Issues** event.
+     ctxpipe mirrors the issues of each linked repository. Without this
+     change, ctxpipe mirrors no issues, and the rest works.
+
+   Then the owner of each installation must accept the new permissions.
+4. **Check the GitHub sign-in client.** `GITHUB_CLIENT_ID` and
+   `GITHUB_CLIENT_SECRET` (on AWS CDK, `connectorSecrets.githubClientId` and
+   `githubClientSecret`) must be the client ID and secret of the GitHub App in
+   `GITHUB_APP_ID`. The App must list the callback URL
+   `{AUTH_BASE_URL}/.auth/api/v1/auth/callback/github`.
+5. **Prepare the model settings of the knowledge plane.** The knowledge plane
+   needs an embedding model, an image model, and a decision model. See
+   [Recommended setups](/docs/self-hosting/models#recommended-setups).
+   - AWS CDK with Bedrock: put an OpenRouter key in Secrets Manager for the
+     decision model (Jev). In 4.0.0, `cdk synth` fails when a `bedrock`
+     install has no `decisionModel`. Enable these models in the Amazon Bedrock console
+     of the stack region: `openai.gpt-oss-120b-1:0`, and in a US or EU region
+     Cohere Embed v4 and Amazon Nova 2 Lite. Each chat tier must now be an
+     OpenAI model. A tier such as an Anthropic model makes each chat turn
+     fail. Change these tiers, or remove `models` to use the defaults.
+   - Docker Compose: use an OpenRouter key, or set `DECISION_MODEL_PROVIDER`
+     and `DECISION_MODEL_API_KEY`. If you set `MODEL_PROVIDER_ALLOWLIST`, put
+     `typesafe` in it.
+6. **AWS CDK: ask for SES production access.** After the upgrade, each user
+   who signs in with an email and a password must click a verification link.
+   Version 3.2.0 did not ask for it. In the SES sandbox, SES sends only to
+   the addresses of your email domain and to verified SES identities. Each
+   other user gets no mail, and cannot sign in. See
+   [Email and the SES sandbox](/docs/self-hosting/deployment/aws#email-and-the-ses-sandbox).
+7. **AWS CDK: read the Aurora version.**
+
+   ```bash
+   aws rds describe-db-clusters \
+     --query "DBClusters[?Engine=='aurora-postgresql'].[DBClusterIdentifier,EngineVersion]" \
+     --output table
+   ```
+
+   If `EngineVersion` is higher than 16.13, set that version on the cluster
+   in your CDK app before you deploy (see
+   [Aurora PostgreSQL minor version](https://github.com/ctxpipe-ai/ctxpipe/blob/main/packages/aws-cdk/README.md#aurora-postgresql-minor-version)).
+   CloudFormation cannot move a cluster to a lower minor version. A cluster
+   on 16.4 to 16.11 moves to 16.13 in place, with a short database restart.
+   Plan a maintenance window for it.
+
+## Upgrade on AWS CDK
+
+1. Install 4.0.0 (`pnpm update` does not cross a major version):
+
+   ```bash
+   pnpm add @ctxpipe/aws-cdk@^4.0.0
+   ```
+
+2. Change `customDomain.hostedZoneId` to `customDomain.hostedZone`. Without
+   this change, `cdk synth` fails:
+
+   ```ts
+   import * as route53 from "aws-cdk-lib/aws-route53";
+
+   // 3.2.0
+   customDomain: { domainName: "app.example.com", hostedZoneId: "Z0123456789ABCDEF" },
+   // 4.0.0
+   customDomain: {
+     domainName: "app.example.com",
+     hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+       hostedZoneId: "Z0123456789ABCDEF",
+       zoneName: "example.com",
+     }),
+   },
+   ```
+
+3. Remove each use of `smtpSecret` and of the output `SmtpSecretArn`. You can
+   also remove `orgSlug`.
+4. **Bedrock installs: add `decisionModel`**, with the secret of step 5.
+   Without it, `cdk synth` fails with "The model settings cannot serve the
+   knowledge plane (no-decision-key)". An `openai-like` install whose
+   `baseUrl` is not on `openrouter.ai` must add it too:
+
+   ```ts
+   decisionModel: {
+     provider: "openrouter",
+     apiKey: cdk.SecretValue.secretsManager("ctxpipe/decision-model-api-key"),
+   },
+   ```
+
+5. Run `cdk diff`, then `cdk deploy`. The deploy:
+   - moves Aurora to 16.13, if it is on a lower version;
+   - adds the sandbox host and the ClickHouse host, and waits until each one
+     is ready;
+   - runs the migrate task: the Postgres migrations, the roles `ctxpipe_app`
+     and `ctxpipe_console`, and the ClickHouse tables and users;
+   - gives the services a new runtime database secret with the `ctxpipe_app`
+     URL;
+   - deletes the Neptune cluster (AWS keeps a final snapshot), and the SES
+     SMTP IAM user, its access key, and the SMTP secret;
+   - queues the first projection of each Workspace.
+
+If the deploy fails and CloudFormation rolls it back, CloudFormation deletes
+the new ClickHouse data volume and keeps a snapshot of it. The tags of the
+snapshot name the stack. Delete the snapshot in the EC2 console, or keep it
+for the next try.
+
+## Upgrade on Docker Compose
+
+1. Get the release:
+
+   ```bash
+   git fetch --tags origin
+   git checkout @ctxpipe/aws-cdk@4.0.0
+   ```
+
+2. If your `docker-compose.override.yml` has a `falkordb` service or volume,
+   or a port mapping for Postgres, remove it.
+3. If a backup job or a tool on the host uses Postgres on port 5433, change it
+   to `docker compose exec postgres …`. Postgres has no host port now.
+4. Check `.env`. `POSTGRES_PASSWORD` is now also the password of the role
+   `ctxpipe_app`. You do not have to set the ClickHouse passwords: the new
+   service `clickhouse-secrets` generates them at the first start.
+5. Build the images on the new base images, and start the stack. The
+   `--remove-orphans` option removes the old `falkordb` container and its
+   data, which ctxpipe no longer uses:
+
+   ```bash
+   docker compose --profile deploy build --pull
+   docker compose --profile deploy up -d --remove-orphans
+   ```
+
+6. Read the migrate log. It ends with `[migrate] done`. Then
+   `chat-sandbox-image` builds the sandbox image in `dind`. Until it is done,
+   chat answers `503`.
+
+   ```bash
+   docker compose logs migrate
+   docker compose --profile deploy logs chat-sandbox-image
+   ```
+
+## After the upgrade
+
+1. **Sign in.** With an email transport, a user who signs in with an email and
+   a password gets a verification link by mail. A click on the link verifies
+   the address and signs the user in.
+2. **Create the Workspaces, and link the repositories.** The upgrade makes no
+   Workspace, so it queues no projection. Each organization creates its first
+   Workspace in onboarding, and its repositories get a fresh ingestion there.
+   See [Create a Workspace](/docs/workspaces/create-workspace).
+3. **Wait for the first projection** of each Workspace. Then `search_knowledge`
+   gives results, not `workspace_not_ready`. If the worker log has
+   `knowledge_plane.model_settings`, correct the model settings (see
+   [Knowledge plane](/docs/self-hosting/knowledge-plane#the-start-check-of-the-model-settings)).
+4. **Update your MCP clients and scripts.** The product API has these
+   breaking changes:
+   - 4.0.0 removes the tool `ctx_advisor`. Use the read tools:
+     `list_workspaces`, `search_knowledge`, `get_related`, `list_files`,
+     `read_file`, `search_code`, and `find_symbol`.
+   - 4.0.0 removes the arguments `validAt` and `validBetween` of the
+     knowledge tools. Use `updatedAfter`.
+   - In an organization with more than one Workspace, `read_file`,
+     `list_files`, `get_related`, `search_code`, and `find_symbol` need the
+     argument `workspace`. Without it, the call fails and names the valid
+     Workspaces. With one Workspace, the tools use it.
+   - The code tools read only the repositories that the Workspace links. A
+     `read_file` ref to another repository gives `repository_not_found`. Link
+     each repository that your agents read to a Workspace.
+   - The API and MCP refuse a key-bound (DPoP) access token. A sign-in or an
+     MCP authorization that started before the upgrade cannot complete. Start
+     it again.
+5. **AWS CDK: delete the final Neptune snapshot** when you do not need it. It
+   holds a copy of the old knowledge graph of each organization, and nothing
+   deletes it for you.
+6. **Validate the deployment.** See
+   [Validation](/docs/self-hosting/upgrades#validation).
+
+## Roll back
+
+To roll back to 3.2.0, follow
+[Roll back from Workspaces](/docs/self-hosting/upgrades#roll-back-from-workspaces).
+These limits apply:
+
+- The rows that the migrations deleted (rows with no organization) come back
+  only from the snapshot of step 2.
+- The 3.2.0 graph database starts empty. On AWS, its old data is only in the
+  final Neptune snapshot.
+- On AWS, CloudFormation cannot move the Aurora cluster back to 16.4.
+
+Test the upgrade on a copy of your stack before you upgrade production.
+
+## Related pages
+
+<Cards>
+  <Card title="Upgrades" href="/docs/self-hosting/upgrades" description="The general upgrade flow, Workspace upgrades, and rollback." />
+  <Card title="Knowledge plane" href="/docs/self-hosting/knowledge-plane" description="What the knowledge plane needs, and the first projection." />
+  <Card title="AWS" href="/docs/self-hosting/deployment/aws" description="The construct props and the stack." />
+</Cards>

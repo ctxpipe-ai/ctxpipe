@@ -1,0 +1,134 @@
+---
+title: Back up the knowledge store
+description: Back up and restore ClickHouse on Docker Compose, the knowledge store on AWS CDK, and when a full rebuild is the better choice.
+---
+
+ClickHouse holds only content that ctxpipe makes from the Workspace
+repositories. Thus you can always rebuild it. A backup makes the recovery
+faster and cheaper. After a restore, the projection of each Workspace reuses
+the stored vector of each section whose text did not change, and it calls
+the embedding model only for the other sections. A rebuild with no backup
+embeds each section again.
+
+A rebuild is enough when the first projection of your Workspaces is short. A
+backup helps when it is long, for example with many Workspaces, or on
+Bedrock with the default quotas of a new AWS account (see
+[Knowledge plane](/docs/self-hosting/knowledge-plane#the-first-projection)).
+
+## Docker Compose
+
+With the default storage file, ClickHouse keeps all its data on the volume
+`clickhouse_data`, the old parts too. A copy of the volume is a full backup.
+With the S3 disk of
+[Keep old parts on S3](/docs/self-hosting/configuration#keep-old-parts-on-s3),
+the old parts are in the bucket, and the volume does not hold them.
+
+Stop ClickHouse while you copy the volume, so that its files do not change.
+While ClickHouse is stopped, the knowledge tools and the projections fail.
+The rest of the app keeps working. Run these commands from the repository
+root.
+
+### Back up
+
+Write the backup to a folder outside the repository checkout, and keep it
+private: it holds the Workspace content of each organization.
+
+```bash
+BACKUP_DIR=/var/backups/ctxpipe
+mkdir -p -m 700 "$BACKUP_DIR"
+docker compose --profile deploy stop clickhouse
+docker compose --profile deploy run --rm --no-deps -v "$BACKUP_DIR:/backup" \
+  --entrypoint tar clickhouse czf /backup/clickhouse-data.tar.gz -C /var/lib/clickhouse .
+docker compose --profile deploy start clickhouse
+chmod 600 "$BACKUP_DIR/clickhouse-data.tar.gz"
+```
+
+Keep `clickhouse-data.tar.gz` with your Postgres backup. You do not have to
+keep the ClickHouse password volumes: the restore steps set the passwords
+again.
+
+### Restore
+
+1. Put the backup in place of the data on the volume:
+
+   ```bash
+   docker compose --profile deploy stop clickhouse
+   docker compose --profile deploy run --rm --no-deps -v "$BACKUP_DIR:/backup" \
+     --entrypoint sh clickhouse \
+     -c 'rm -rf /var/lib/clickhouse/* && tar xzf /backup/clickhouse-data.tar.gz -C /var/lib/clickhouse'
+   docker compose --profile deploy start clickhouse
+   ```
+
+2. Delete the heads of the knowledge projections in Postgres. The backup is
+   older than the heads, and a projection from a head would not apply the
+   commits between the backup and the head:
+
+   ```bash
+   docker compose exec postgres psql -U ctxpipe \
+     -c "DELETE FROM knowledge_branch_heads; DELETE FROM knowledge_state"
+   ```
+
+3. Run the migrations. They set the passwords of the users `ctxpipe_reader`
+   and `ctxpipe_writer` again, and queue the projection of each Workspace:
+
+   ```bash
+   docker compose --profile deploy run --rm migrate
+   ```
+
+Each projection is now a full rebuild that reuses the restored vectors.
+Until the projection of a Workspace ends, its knowledge tools give
+`workspace_not_ready`.
+
+### Rebuild with no backup
+
+When the ClickHouse data is lost and you have no backup, do steps 2 and 3 of
+[Restore](#restore). The migrations make each missing table and user. Each
+projection then embeds each section again.
+
+## AWS CDK
+
+The knowledge store keeps its new parts and a cache on an EBS data volume,
+and its old parts in the S3 bucket of the stack. The data volume is not part
+of the host: a replacement host attaches the same volume, so a failed host
+needs no restore. CloudFormation keeps a snapshot of the volume when you
+delete the stack. The stack takes no scheduled snapshot.
+
+The volume holds the metadata that points at the old parts in the bucket.
+Thus a snapshot of the volume is a backup only together with the objects of
+the bucket at the same time, and the stack does not version the bucket.
+Rebuild the knowledge store in place of a restore.
+
+### Rebuild on AWS
+
+When ClickHouse starts with an empty data volume, it has no tables and no
+users. The stack runs the migrate task only when the task changes, so run it
+yourself, with the network settings of the backend service:
+
+```bash
+STACK=<stack name>
+resource() {
+  aws cloudformation list-stack-resources --stack-name "$STACK" \
+    --query "StackResourceSummaries[?ResourceType=='$1' && contains(LogicalResourceId, '$2')].PhysicalResourceId" \
+    --output text
+}
+CLUSTER=$(resource AWS::ECS::Cluster NetworkingCluster)
+MIGRATE=$(resource AWS::ECS::TaskDefinition MigrateTask)
+BACKEND=$(resource AWS::ECS::Service BackendService)
+NETWORK=$(aws ecs describe-services --cluster "$CLUSTER" --services "$BACKEND" \
+  --query "services[0].networkConfiguration" --output json)
+aws ecs run-task --cluster "$CLUSTER" --task-definition "$MIGRATE" \
+  --launch-type FARGATE --network-configuration "$NETWORK"
+```
+
+The task makes the tables and the users. Postgres keeps the heads of the
+projections, but their rows are gone. The next projection of each Workspace
+sees this and rebuilds in full from Git (the reason `empty_tree`). A new
+commit in the Workspace repository starts that projection. Until it ends, the
+knowledge tools of the Workspace find nothing.
+
+## Related pages
+
+<Cards>
+  <Card title="Operations" href="/docs/self-hosting/operations#backups" description="What to back up, and the other runbooks." />
+  <Card title="Knowledge plane" href="/docs/self-hosting/knowledge-plane" description="The first projection and its time." />
+</Cards>

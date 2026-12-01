@@ -80,7 +80,9 @@ behavior.
 | `MODEL_BEDROCK_AWS_REGION` | Optional explicit region for native Bedrock; otherwise use the AWS runtime region. |
 | `MODEL_FAST_NAME`, `MODEL_MEDIUM_NAME`, `MODEL_HIGH_NAME` | Optional model names per tier. |
 | `MODEL_EMBEDDING_NAME` | Optional embedding model ID. |
-| `MODEL_VISION_NAME` | Optional. The one OpenRouter model that reads images for the knowledge plane (default `openai/gpt-6.1-terra`). It must take image input and have a ZDR endpoint on OpenRouter. |
+| `MODEL_VISION_NAME` | Optional. The image model of the knowledge plane, on your model provider. It must take image input. The default depends on the provider: see [Model configuration](/docs/self-hosting/models#the-knowledge-store). |
+| `MODEL_PROVIDER_ALLOWLIST` | Optional. The OpenRouter providers that a model call can go to, separated by commas. When the decision model is Jev, the list must include `typesafe`. A bad value stops the backend at start. See [Model configuration](/docs/self-hosting/models#environment-variables). |
+| `DECISION_MODEL_PROVIDER`, `DECISION_MODEL_NAME`, `DECISION_MODEL_URL`, `DECISION_MODEL_API_KEY` | Optional. The decision model of the knowledge plane. Without them, it is Jev on OpenRouter. See [Decision model](/docs/self-hosting/models#decision-model). |
 
 See [Model configuration](/docs/self-hosting/models) for provider-specific
 examples and embedding requirements.
@@ -94,8 +96,9 @@ the graph in the app read only from this store. ctxpipe has no separate graph
 database.
 
 Each organization uses the knowledge store. You do not turn it on. After a deploy, the worker builds the knowledge store of
-each Workspace (see [The switch to the new knowledge store](/docs/self-hosting/upgrades#the-switch-to-the-new-knowledge-store)).
-Until a Workspace is ready, the knowledge tools say that its knowledge is still building.
+each Workspace. Until a Workspace is ready, the knowledge tools say that its knowledge is still building.
+See [Knowledge plane](/docs/self-hosting/knowledge-plane) for what it needs, the
+first projection, and the readiness of each Workspace.
 
 The knowledge store needs:
 
@@ -215,28 +218,9 @@ start. A part that is already on the local volume `cold` does not move to S3.
 ### Recover the knowledge store
 
 ClickHouse holds only content that ctxpipe makes from the Workspace
-repositories. If you lose the ClickHouse data:
-
-1. Restore a ClickHouse backup, if you have one.
-2. Run the migrations again, also after a restore. They make each missing
-   table and the users `ctxpipe_reader` and `ctxpipe_writer`. On Compose, set
-   the reader and writer passwords in `.env`, then run:
-
-   ```bash
-   docker compose --profile deploy run --rm migrate
-   ```
-
-3. Delete the index state of the knowledge store in Postgres. Do this also
-   after a restore: the backup can be older than the index state, and the
-   next run then does not apply the commits between them.
-
-   ```bash
-   docker compose exec postgres psql -U ctxpipe -c "DELETE FROM knowledge_state"
-   ```
-
-The next hydrate of each Workspace is a full rebuild. Until a Workspace
-completes its full rebuild, knowledge search for that Workspace returns a "not
-ready" error, and the graph in the app shows that it is building.
+repositories. If you lose the ClickHouse data, restore a backup or rebuild
+the content from Git: see
+[Back up the knowledge store](/docs/self-hosting/knowledge-store-backups).
 
 ## Chat sandboxes
 
@@ -249,7 +233,7 @@ the worker.
 | `SANDBOX_PROVIDER` | `docker`, `agentcore`, or `unsandboxed`. Set it to `docker` on a self-hosted deployment; Docker Compose and AWS CDK set it. Without a value, chat uses Docker, but the plain git rules then use the strict hosted rule: they use the self-host rule only when the value is exactly `docker` (see below). If the Docker daemon does not answer, chat returns 503. The backend and worker images refuse `unsandboxed`: it is only for local development. |
 | `DOCKER_HOST` | Docker API address, for example `tcp://dind:2376`. If you do not set it, the backend uses the local Docker socket. |
 | `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH` | Mutual TLS to the Docker API. Set `DOCKER_TLS_VERIFY=1`. `DOCKER_CERT_PATH` is a directory with `ca.pem`, `cert.pem`, and `key.pem`. |
-| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>` once that package is public. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK uses `ghcr.io/ctxpipe-ai/chat-sandbox` at the commit SHA tag that the package pins. |
+| `SANDBOX_CHAT_IMAGE` | Chat sandbox image on that daemon. The default is `ctxpipe-chat-sandbox:opencode-<version>`, which is in no registry. On other platforms, build `scripts/chat-sandbox` on that daemon, or use `ghcr.io/ctxpipe-ai/chat-sandbox:<backend commit SHA>`, a public image. Compose builds `ctxpipe-chat-sandbox:local`. AWS CDK uses `ghcr.io/ctxpipe-ai/chat-sandbox` at the commit SHA tag that the package pins. |
 | `SANDBOX_CALLBACK_HOST` | Optional. Host name that sandboxes use to send requests to the backend, through Agent Vault. It must be a host name with a dot (for example `backend.sandbox.ctxpipe.internal`), not an IP address: Agent Vault rules take host names. If you do not set it and `DOCKER_HOST` is remote, the backend uses its own address on the route to the Docker daemon, which works only with `SANDBOX_CALLBACK_DNS_SUFFIX`. Compose sets it. |
 | `SANDBOX_CALLBACK_DNS_SUFFIX` | Optional. With it, that derived address becomes the name `ip-<a>-<b>-<c>-<d>.<suffix>`, for example the VPC DNS name on AWS. AWS CDK sets it. |
 | `AGENT_VAULT_ADDR` | Required for Docker sandboxes. The Agent Vault API, for example `http://agent-vault:14321`. Without it, or when Agent Vault does not answer, Docker chat returns 503. Compose and AWS CDK set it. |
@@ -489,6 +473,7 @@ endpoint is unset returns `204`.
 |---|---|
 | `AUTH_ISSUER` | Override the OAuth issuer claim. Defaults to `AUTH_BASE_URL`. |
 | `AUTH_ALLOWED_ORIGINS` | Comma-separated list of allowed CORS origins for auth endpoints. |
+| `BETTER_AUTH_API_KEY` | Leave it unset on a self-hosted install. When you set it, the backend sends auth events to the Better Auth dashboard (`dash.better-auth.com`). |
 | `OPENWORKFLOW_CONCURRENCY` | In-flight OpenWorkflow runs per worker process. Default `4` when unset. Compose sets `6`. AWS CDK sets a value for each size. |
 | `AUTH_TOKEN_AUDIENCE_CODESEARCH` | Optional. The audience of the tokens that the backend sends to codesearch. If you set it, set the same value on the backend, the worker, and codesearch. |
 | `CODESEARCH_INDEXER_CONCURRENCY` | Max concurrent Zoekt/SCIP child processes on codesearch, and SCIP HTTP batch size on the worker. Default `2`. At most one of them runs a SCIP indexer at a time. |
