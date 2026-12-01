@@ -151,8 +151,7 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
     return {
       name: "capture-hooks",
       status: "warn",
-      detail:
-        `no agent host has a memory capture hook — run \`${runner} memory init\``,
+      detail: `no agent host has a memory capture hook — run \`${runner} memory init\``,
     }
   }
   return {

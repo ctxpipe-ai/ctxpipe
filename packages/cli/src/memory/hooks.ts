@@ -90,10 +90,10 @@ function vscodeHooks(script: string | null) {
 }
 
 /**
- * OpenCode: observe each user prompt. Observe is not awaited so npx start-up
+ * OpenCode: observe each user prompt. Observe is not awaited so CLI start-up
  * never delays a prompt. Nothing runs at the end of a turn (ADR-024). The
- * command runs from the repository root (\`worktree\`), where a capture script
- * path resolves; \`directory\` is where the session started.
+ * command runs from the repository root (`worktree`), where a capture script
+ * path resolves; `directory` is where the session started.
  */
 export const OPENCODE_PLUGIN = `// ctxpipe local memory capture. Managed by \`ctxpipe memory init\`; edits are overwritten.
 export const CtxpipeMemory = async ({ $, directory, worktree }) => {
