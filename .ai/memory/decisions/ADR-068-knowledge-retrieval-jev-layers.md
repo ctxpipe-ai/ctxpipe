@@ -1,6 +1,6 @@
 # ADR-068: Knowledge retrieval: one hybrid search, Jev judges each layer, disagreements are reasoned at query time
 
-**Status:** Accepted (the CTO, 2026-11-19; built; amended 2026-11-26 by CTX-1713: the flag is gone; the evals of [ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md) tune it; amended 2026-11-26: decision calls through `decide()`, any decision model) | **Date:** 2026-11-19 | **Tags:** knowledge, retrieval, search, graph, jev, embeddings, images, mcp
+**Status:** Accepted (the CTO, 2026-11-19; built; amended 2026-11-26 by CTX-1713: the flag is gone; the evals of [ADR-069](ADR-069-knowledge-plane-evals-and-rollout.md) tune it; amended 2026-11-26: decision calls through `decide()`, any decision model; amended 2026-11-30: Nova 2 Lite is the Bedrock image model in the US and the EU) | **Date:** 2026-11-19 | **Tags:** knowledge, retrieval, search, graph, jev, embeddings, images, mcp
 
 ## Context
 
@@ -170,3 +170,11 @@ The content and its tables are in [ADR-066](ADR-066-knowledge-content-in-clickho
   - Cohere Embed v4 is another vector space, and no eval measures it, as before (the lead, 2026-11-29: a Bedrock install is its own vector space).
 - **The plane rule.** `knowledgePlaneSettingsProblem` accepts OpenRouter, OpenAI-compatible and Bedrock settings. A model provider that is not OpenRouter needs `DECISION_MODEL_PROVIDER` and `DECISION_MODEL_API_KEY`, because only OpenRouter serves Jev.
 
+## Amendment 2026-11-30: Nova 2 Lite is the Bedrock image model in the US and the EU ([CTX-1814](https://linear.app/ctxpipe/issue/CTX-1814))
+
+A new AWS account cannot call GPT-6.1 Terra: Bedrock answers 403 "not available for this account". The release test of [CTX-1746](https://linear.app/ctxpipe/issue/CTX-1746) called Amazon Nova 2 Lite on a new account. The agent-ready AWS self-host design ([CTX-1798](https://linear.app/ctxpipe/issue/CTX-1798), decision 4) makes the defaults of `@ctxpipe/aws-cdk` 4.0.0 the models that a new account can call.
+
+- **Amends "Bedrock image model" of the amendment of 2026-11-29.** In a US or EU Region, the default is Nova 2 Lite through the profile of the geography (`us.amazon.nova-2-lite-v1:0`, `eu.amazon.nova-2-lite-v1:0`). In another geography, it stays GPT-6.1 Terra through the geographic profile, and outside these geographies the model id of the Region. It is never a global profile. One rule in `packages/aws-cdk/src/internal/knowledge-plane-settings.ts` (`bedrockVisionModel`) gives the default; the backend and `deploymentNeeds` of the construct read it. The construct sets no `MODEL_VISION_NAME`.
+- **Converse route.** The OpenAI-compatible endpoint of Bedrock serves only OpenAI models. An image model that is not an OpenAI model goes through the Converse adapter of TanStack AI (`BedrockConverseTextAdapter`), with the reading schema as a forced tool, one attempt, and the time limit of an image call. An OpenAI model keeps the OpenAI-compatible endpoint.
+- **Upgrade.** The image model is part of the projection version. A US or EU Bedrock install with no `MODEL_VISION_NAME` rebuilds each Workspace once and reads each image again. To keep GPT-6.1 Terra, set `MODEL_VISION_NAME` (the CDK prop `models.vision`) to `us.openai.gpt-6.1-terra` or `eu.openai.gpt-6.1-terra`.
+- **Proof.** A test sends an image request through Converse to a local Bedrock endpoint. No live image call with Nova 2 Lite has run on this route yet; the next release run on the 4.0.0 candidate covers it.

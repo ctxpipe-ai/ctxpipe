@@ -1,18 +1,12 @@
-import { spawn } from "node:child_process"
-import { join } from "node:path"
+import { runTargetChecks } from "ctxpipe/checks"
 
 /*
  * The smoke test of a deployed stack. It waits until `/.status` answers,
- * then runs the backend's own `validateTarget` checks (the status, the UI,
- * the OAuth metadata, the MCP challenge, the OpenAPI spec and, with an API
- * key, an MCP read). The checks run in the backend's CLI under Bun, so this
- * example does not compile the backend source.
+ * then runs the target checks of `ctxpipe/checks` (the status, the UI, the
+ * OAuth metadata, the authorization server, the MCP challenge, the OpenAPI
+ * spec and, with an API key, an MCP read): the same checks as `ctxpipe
+ * doctor mcp` and the backend script `validateTarget.ts`.
  */
-
-const validateTargetCli = join(
-  __dirname,
-  "../../../../apps/backend/src/scripts/validateTarget.ts",
-)
 
 type SmokeOptions = {
   /** The origin of the stack, for example `https://app.example.com`. */
@@ -25,15 +19,6 @@ type SmokeOptions = {
   pollMs: number
   log: (message: string) => void
 }
-
-type CheckResult = { name: string; ok: boolean; detail: string }
-
-const isCheckResult = (value: unknown): value is CheckResult =>
-  typeof value === "object" &&
-  value !== null &&
-  typeof (value as CheckResult).name === "string" &&
-  typeof (value as CheckResult).ok === "boolean" &&
-  typeof (value as CheckResult).detail === "string"
 
 async function statusOk(origin: string): Promise<string> {
   try {
@@ -68,48 +53,14 @@ export async function waitForStatus(
   }
 }
 
-/** Returns true when each check passes. */
+/** Returns true when no check fails. */
 export async function runSmoke(options: SmokeOptions): Promise<boolean> {
-  const origin = new URL(options.baseUrl).origin
   await waitForStatus(options)
-
-  const env = { ...process.env }
-  delete env.VALIDATE_API_KEY
-  if (options.apiKey) env.VALIDATE_API_KEY = options.apiKey
-  else options.log("No API key: the MCP read is skipped.")
-  const args = [
-    "--no-env-file",
-    "run",
-    validateTargetCli,
-    origin,
-    ...(options.apiKey ? [] : ["--no-mcp-read"]),
-  ]
-  const { code, stdout } = await new Promise<{ code: number; stdout: string }>(
-    (resolve, reject) => {
-      const child = spawn("bun", args, {
-        env,
-        stdio: ["ignore", "pipe", "inherit"],
-      })
-      let stdout = ""
-      child.stdout.on("data", (chunk: Buffer) => (stdout += chunk.toString()))
-      child.on("error", reject)
-      child.on("close", (exitCode) => resolve({ code: exitCode ?? 1, stdout }))
-    },
-  )
-  let results: CheckResult[] = []
-  try {
-    const parsed: unknown = JSON.parse(stdout)
-    if (Array.isArray(parsed) && parsed.every(isCheckResult)) results = parsed
-    else
-      options.log(`validateTarget gave output of an unknown shape: ${stdout}`)
-  } catch {
-    options.log(stdout)
-  }
+  const results = await runTargetChecks({
+    baseUrl: options.baseUrl,
+    ...(options.apiKey ? { apiKey: options.apiKey } : {}),
+  })
   for (const result of results)
-    options.log(
-      `${result.ok ? "PASS" : "FAIL"} ${result.name}: ${result.detail}`,
-    )
-  return (
-    code === 0 && results.length > 0 && results.every((result) => result.ok)
-  )
+    options.log(`${result.status.toUpperCase()} ${result.id}: ${result.detail}`)
+  return results.every((result) => result.status !== "fail")
 }

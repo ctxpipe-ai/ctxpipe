@@ -94,31 +94,42 @@ export class RepositoryHandles {
     return this.entries.map(({ handle, url }) => ({ handle, url }))
   }
 
-  /** All linked repositories that an input (handle or URL) names. */
-  private match(input: string): Entry[] {
+  /**
+   * All linked repositories that an input (handle, URL, or the name alone)
+   * names. A name with no `/` is the last segment of a handle, so
+   * `payments-api` names `example/payments-api`. A name alone matches only
+   * the handles in `within`: the repositories that the Workspace of the call
+   * links. Without a Workspace, a name alone matches no repository.
+   */
+  private match(input: string, within?: ReadonlySet<string>): Entry[] {
     const located = locate(input)
     if (located) {
       const key = keyOf(located)
       return this.entries.filter((entry) => entry.key === key)
     }
     const wanted = cleanPath(input.trim())
+    if (wanted !== "" && !wanted.includes("/")) {
+      return this.entries.filter(
+        (entry) =>
+          entry.shortHandle.endsWith(`/${wanted}`) &&
+          within?.has(entry.handle) === true,
+      )
+    }
     return this.entries.filter(
       (entry) => entry.key === wanted || entry.shortHandle === wanted,
     )
   }
 
-  /** Exactly one linked repository, or `repository_not_found` / `ambiguous_repository`. */
-  resolve(input: string): HandledRepository {
-    const matches = this.match(input)
+  /**
+   * Exactly one linked repository, or `repository_not_found` /
+   * `ambiguous_repository`. `within` limits a name alone, as in `match`.
+   */
+  resolve(input: string, within?: ReadonlySet<string>): HandledRepository {
+    const matches = this.match(input, within)
     const [only] = matches
     if (matches.length === 1 && only)
       return { handle: only.handle, url: only.url }
-    if (matches.length > 1) {
-      throw new McpToolError(
-        "ambiguous_repository",
-        `"${input}" names more than one repository. Use one of: ${matches.map((entry) => entry.handle).join(", ")}.`,
-      )
-    }
+    if (matches.length > 1) throw ambiguous(input, matches)
     throw new McpToolError(
       "repository_not_found",
       `No linked repository "${input}". Call list_workspaces with a workspace to see its repositories.`,
@@ -129,9 +140,14 @@ export class RepositoryHandles {
    * `excludeRepositories` matching. A short handle that collides excludes
    * each host. A git address that is not linked still excludes that
    * repository. An entry that is neither a linked handle nor a git address
-   * gives `invalid_argument`, so a typo does not search the repository.
+   * gives `invalid_argument`, so a typo does not search the repository. A
+   * name alone that more than one repository in `within` has gives
+   * `ambiguous_repository`.
    */
-  exclusion(inputs: readonly string[]): RepositoryExclusion {
+  exclusion(
+    inputs: readonly string[],
+    within?: ReadonlySet<string>,
+  ): RepositoryExclusion {
     const keys = new Set<string>()
     for (const input of inputs) {
       const located = locate(input)
@@ -139,7 +155,9 @@ export class RepositoryHandles {
         keys.add(keyOf(located))
         continue
       }
-      const matches = this.match(input)
+      const matches = this.match(input, within)
+      if (matches.length > 1 && !cleanPath(input.trim()).includes("/"))
+        throw ambiguous(input, matches)
       if (matches.length === 0) {
         throw new McpToolError(
           "invalid_argument",
@@ -158,6 +176,13 @@ export class RepositoryHandles {
       },
     }
   }
+}
+
+function ambiguous(input: string, matches: readonly Entry[]): McpToolError {
+  return new McpToolError(
+    "ambiguous_repository",
+    `"${input}" names more than one repository. Use one of: ${matches.map((entry) => entry.handle).join(", ")}.`,
+  )
 }
 
 type RepositoryExclusion = {

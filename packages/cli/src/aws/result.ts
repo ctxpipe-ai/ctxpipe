@@ -7,7 +7,12 @@ import questionsFile from "./questions.json" with { type: "json" }
 export type CheckStatus = "pass" | "fail" | "needs_person" | "warn" | "skip"
 
 export interface CheckFix {
-  /** A command that the agent can run. */
+  /**
+   * The command of the fix. Rule, for each status (`warn` too): the user
+   * runs, in a terminal of their own, each command that can ask for a key
+   * or a sign-in (`aws configure`, `aws sso login`) and each command of a
+   * `needs_person` fix. The agent can run only the other commands.
+   */
   command?: string
   url?: string
   /** The text that the agent can give to the user. */
@@ -37,6 +42,8 @@ interface MissingFlag {
 /** The checks of a command. A command adds its own fields to it, for example the folder of the app. */
 export interface CommandOutput {
   checks: CheckResult[]
+  /** The steps for the person after the command, in order. */
+  nextSteps?: string[]
 }
 
 /** The one JSON object that a command prints with `--json`. */
@@ -156,6 +163,12 @@ export function printResult(result: AwsCommandResult, json: boolean): void {
     if (check.fix?.command) lines.push(`     run: ${check.fix.command}`)
     if (check.fix?.url) lines.push(`     see: ${check.fix.url}`)
     if (check.fix?.wait) lines.push(`     wait: ${check.fix.wait}`)
+  }
+  if (result.nextSteps?.length) {
+    lines.push("Next steps:")
+    result.nextSteps.forEach((step, index) => {
+      lines.push(`  ${index + 1}. ${step}`)
+    })
   }
   if (result.error) lines.push(`error: ${result.error}`)
   for (const m of result.missing ?? []) {

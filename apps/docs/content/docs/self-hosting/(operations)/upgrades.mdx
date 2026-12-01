@@ -418,22 +418,50 @@ the provider is not OpenRouter), no Workspace becomes ready, and knowledge
 search, related-item lookups, and the graph stop working. The worker log
 `knowledge_plane.model_settings` names the problem.
 
-1. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
-   and AWS keeps a final snapshot of the cluster. The `orgSlug` prop is
+1. Change `customDomain.hostedZoneId` to `customDomain.hostedZone` in your
+   app: one line, `HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+   hostedZoneId, zoneName })`. Without it, `cdk synth` fails. See
+   [Upgrade an existing stack](/docs/self-hosting/deployment/aws#7-upgrade-an-existing-stack).
+2. Run `cdk deploy`. The deploy deletes the Neptune cluster and its instance,
+   and AWS keeps a final snapshot of the cluster. It also deletes the SES SMTP
+   IAM user, its access key, and the SMTP secret: the backend sends mail
+   through the SES API with its task role. The `orgSlug` prop is
    deprecated and has no effect: you can remove it from your props.
-2. The migrate task drops the Postgres knowledge chunk tables. A rollback to
+3. The migrate task drops the Postgres knowledge chunk tables. A rollback to
    3.x after this step needs the database backup.
-3. Until the knowledge projection of a Workspace ends, its knowledge tools give
+4. Until the knowledge projection of a Workspace ends, its knowledge tools give
    `workspace_not_ready`, and the graph view shows that the graph is building.
    The knowledge from before Workspaces comes back only with the re-ingestion
    of the Workspace (see [Re-ingestion](#re-ingestion)).
-4. When the plane serves each Workspace, delete the final Neptune snapshot. It
+5. When the plane serves each Workspace, delete the final Neptune snapshot. It
    holds a copy of the old knowledge graph of each organization, also of an
    organization that you delete later, and nothing removes that copy for you.
 
 On Docker Compose, the release has no FalkorDB service. When your
 `docker-compose.override.yml` adds a `falkordb` service or volume, remove it.
 Then remove the old FalkorDB container and its volume.
+
+#### Bedrock model defaults in 4.0.0
+
+In 4.0.0, the Bedrock defaults change to models that a new AWS account can
+call. A stack that sets a model keeps it. A US or EU stack that does not set
+`models.embedding` or `models.vision` gets these changes:
+
+- The embedding model of the model proxy moves from `cohere.embed-v4:0` to
+  the profile of the geography (`us.cohere.embed-v4:0` or
+  `eu.cohere.embed-v4:0`). The profile can process the text in another region
+  of the same geography.
+- The image model of the knowledge plane moves from GPT-6.1 Terra to Nova 2
+  Lite (`us.amazon.nova-2-lite-v1:0` or `eu.amazon.nova-2-lite-v1:0`). The
+  deploy rebuilds each Workspace once and reads each image again.
+
+Do these steps before you deploy:
+
+1. Enable Nova 2 Lite and the Cohere Embed v4 profile of your geography in the
+   Amazon Bedrock console.
+2. If an SCP allows only some model ARNs, allow the new profiles too.
+3. To keep the old models, set `models.embedding: "cohere.embed-v4:0"` and
+   `models.vision: "us.openai.gpt-6.1-terra"` (or `eu.`).
 
 ## Docker Compose flow
 

@@ -894,6 +894,87 @@ jobs:
           include-hidden-files: true
           if-no-files-found: ignore
 
+  cargo:
+    timeout-minutes: 30
+    name: Rust packages
+    # The nightly run (schedule) runs every cargo check: it is the safety net
+    # of the gate.
+    needs: [merge-gate-plan, nightly-change]
+    if: |
+      !cancelled() && needs.nightly-change.outputs.run != 'false' &&
+      (github.event_name == 'workflow_dispatch' ||
+      github.event_name == 'schedule' ||
+      github.event_name == 'pull_request') &&
+      (needs.merge-gate-plan.outputs.mode != 'gate' || needs.merge-gate-plan.outputs.cargo != '')
+    # github-hosted: Cargo builds without Docker (ADR-065)
+    runs-on: ubuntu-24.04-arm
+    # Build scripts and procedural macros of the crates run in this job, so it
+    # has no secret and only reads the repository (ADR-077, decision 2).
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: corepack enable
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      # The `cargo` prerequisite installs nothing: rustup installs the pin of
+      # the rust-toolchain.toml of each package, with its components.
+      - name: Rust of each Cargo package
+        run: |
+          for file in packages/*/rust-toolchain.toml; do
+            (cd "$(dirname "$file")" && rustup toolchain install)
+          done
+      # The snapshot tests of scip-tsrs run `scip lint`, and they check its
+      # version. The script checks the SHA-256 of the pinned release.
+      - name: Pinned scip command-line tool
+        run: |
+          packages/scip-tsrs/scripts/install-scip.sh "$RUNNER_TEMP/bin"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The crates and the build output, keyed by the lockfiles and the Rust
+      # pins. A miss only makes the build slower.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            packages/*/target
+          key: cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('packages/*/Cargo.lock', 'packages/*/rust-toolchain.toml') }}
+      - name: Cargo checks through the check runner
+        if: needs.merge-gate-plan.outputs.mode != 'gate'
+        run: |
+          set -o pipefail
+          mkdir -p .ci-results/cargo
+          pnpm --reporter=silent checks:list |
+            jq -r '.checks[] | select(.family == "cargo") | .id' |
+            pnpm --reporter=silent checks:run | tee .ci-results/cargo/records.ndjson
+      - name: Show the cargo log
+        if: failure()
+        run: cat .ci-results/checks/cargo-*.log
+      # The plan job gives the check ids of this job in plan.json, by the
+      # artifact id of its upload (scripts/checks/README.md, Merge gate).
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: needs.merge-gate-plan.outputs.mode == 'gate' && needs.merge-gate-plan.outputs.artifact-id != ''
+        with:
+          artifact-ids: ${{ needs.merge-gate-plan.outputs.artifact-id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/plan
+      - name: Selected cargo checks (merge gate)
+        if: needs.merge-gate-plan.outputs.mode == 'gate'
+        run: node scripts/checks/selected.mjs .ci-results/cargo "$RUNNER_TEMP/plan/plan.json" cargo
+      - name: Preserve the cargo results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-cargo
+          path: .ci-results/
+          include-hidden-files: true
+          if-no-files-found: ignore
+
   # outside-manifest: it builds the static Storybook, the prerequisite storybook-build of the play and screenshot checks
   # outside-gate: also when the plan job gives the output `build` of the select job for the Storybook preview (scripts/checks/README.md, Storybook preview): it builds for no check, so the plan code does not select it
   storybook-build:
@@ -2509,6 +2590,7 @@ jobs:
       package-tests: ${{ steps.plan.outputs.package-tests }}
       production-builds: ${{ steps.plan.outputs.production-builds }}
       packages: ${{ steps.plan.outputs.packages }}
+      cargo: ${{ steps.plan.outputs.cargo }}
       storybook-build: ${{ steps.plan.outputs.storybook-build }}
       storybook-plays: ${{ steps.plan.outputs.storybook-plays }}
       storybook-visual: ${{ steps.plan.outputs.storybook-visual }}
@@ -2647,6 +2729,7 @@ jobs:
         test,
         production-builds,
         packages,
+        cargo,
         storybook-build,
         storybook-required,
         storybook-plays,
@@ -3086,6 +3169,7 @@ jobs:
         project-checks,
         production-builds,
         packages,
+        cargo,
         storybook-build,
         storybook-plays,
         storybook-visual,

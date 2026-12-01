@@ -158,9 +158,20 @@ function noRelevantMatch(input: {
   /** Workspaces or knowledge that the search did not read. */
   incomplete: boolean
   skipped: readonly Skipped[]
+  /** True when the call sends pathPrefix. */
+  hasPathPrefix: boolean
+  /**
+   * The kinds and sources of the units that the query matches without the
+   * kinds and sources filters. Set only when those filters removed each hit.
+   */
+  unfiltered?: { kinds: readonly string[]; sources: readonly string[] }
 }): string | undefined {
   const cutoff = 0.35
   if (input.partial) return undefined
+  // An agent often sends a folder of a linked repository as pathPrefix.
+  const pathAdvice = input.hasPathPrefix
+    ? " pathPrefix filters the paths of knowledge units, not the files of a linked repository: for those, use search_code with pathGlob, or list_files with repository."
+    : ""
   if (input.searched.length === 0)
     return input.skipped.length
       ? `No relevant match: no Workspace was ready to search (skipped: ${truncateText(
@@ -171,8 +182,8 @@ function noRelevantMatch(input: {
             )
             .join(", "),
           300,
-        )}).`
-      : "No relevant match: the org has no Workspace to search."
+        )}).${pathAdvice}`
+      : `No relevant match: the org has no Workspace to search.${pathAdvice}`
   // At most 400 characters of what was searched, also with 50 kinds and
   // 50 sources: the line must fit the page budget.
   const where = truncateText(
@@ -185,8 +196,15 @@ function noRelevantMatch(input: {
     ? "The skipped Workspaces and the notices name what the search did not read."
     : undefined
   const top = input.hits[0]?.score
+  // An agent often guesses a kind or a source that no unit has.
+  const filterAdvice = input.unfiltered
+    ? truncateText(
+        ` Without the kinds and sources filters, the query matches units of kinds ${JSON.stringify(input.unfiltered.kinds)} and sources ${JSON.stringify(input.unfiltered.sources)}: use these values, or send no kinds and no sources.`,
+        300,
+      )
+    : ""
   if (top === undefined)
-    return `No relevant match: no unit in ${where} matches the query. Try other words or fewer filters. ${incompleteAdvice ?? "If none matches, the knowledge has no answer."}`
+    return `No relevant match: no unit in ${where} matches the query.${pathAdvice}${filterAdvice} Try other words or fewer filters. ${incompleteAdvice ?? (input.unfiltered ? "" : "If none matches, the knowledge has no answer.")}`.trimEnd()
   if (top >= cutoff) return undefined
   // Rounded down, so that the score in the text is under the cutoff too.
   return `No relevant match: the best hit in ${where} has p(answers) ${Math.floor(top * 100 + 1e-9) / 100}, under ${cutoff}, so no hit is likely to answer. The hits below are the closest units. Read one before you rely on it${incompleteAdvice ? `. ${incompleteAdvice}` : ", or say that the knowledge has no answer."}`
@@ -309,21 +327,43 @@ export const searchKnowledgeTool = defineMcpReadTool({
       return []
     })
     const reader = planeKnowledgeReader({ heads })
+    const request = {
+      orgId: org.id,
+      workspaceIds: workspaces.map((w) => w.id),
+      query: input.query,
+      pathPrefix: input.pathPrefix,
+      updatedAfter: input.updatedAfter
+        ? new Date(input.updatedAfter)
+        : undefined,
+      limit: 50,
+    }
     const { hits, partialReason } =
       workspaces.length === 0
         ? { hits: [], partialReason: undefined }
         : await reader.search({
-            orgId: org.id,
-            workspaceIds: workspaces.map((w) => w.id),
-            query: input.query,
+            ...request,
             kinds: input.kinds,
-            pathPrefix: input.pathPrefix,
             sources: input.sources,
-            updatedAfter: input.updatedAfter
-              ? new Date(input.updatedAfter)
-              : undefined,
-            limit: 50,
           })
+    // The query matches units, but the kinds or sources filter removed each
+    // of them: say which values the units have.
+    const unfiltered =
+      hits.length === 0 &&
+      workspaces.length > 0 &&
+      partialReason === undefined &&
+      !input.cursor &&
+      (input.kinds !== undefined || input.sources !== undefined)
+        ? await reader.search(request).then(({ hits: found }) =>
+            found.length === 0
+              ? undefined
+              : {
+                  kinds: [
+                    ...new Set(found.flatMap((hit) => hit.kind ?? [])),
+                  ].sort(),
+                  sources: [...new Set(found.map((hit) => hit.source))].sort(),
+                },
+          )
+        : undefined
     const { cursor, ...parameters } = input
     const binding = {
       orgId: org.id,
@@ -372,6 +412,8 @@ export const searchKnowledgeTool = defineMcpReadTool({
               ),
               incomplete: skipped.length > 0 || notices.length > 0,
               skipped,
+              hasPathPrefix: input.pathPrefix !== undefined,
+              unfiltered,
             })
           : undefined,
       offset,

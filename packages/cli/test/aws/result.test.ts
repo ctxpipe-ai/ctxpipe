@@ -23,10 +23,10 @@ const resultModule = join(
 
 // Runs a command body with runAwsCommand of the built CLI in a new process,
 // so that the test reads the real stdout, stderr and exit code.
-function runCommand(body: string) {
+function runCommand(body: string, json = true) {
   const script = `
     const { requireFlags, runAwsCommand } = await import(${JSON.stringify(resultModule)})
-    await runAwsCommand("init", { json: true }, async (progress) => { ${body} })
+    await runAwsCommand("init", { json: ${json} }, async (progress) => { ${body} })
   `
   const run = spawnSync(
     process.execPath,
@@ -119,5 +119,27 @@ describe("runAwsCommand", () => {
       error: "boom",
     })
     expect(run.status).toBe(1)
+  })
+})
+
+describe("the text summary", () => {
+  it("prints the next steps, in order, before the exit line", () => {
+    const run = runCommand(
+      `return {
+        checks: [{ id: "x.pass", status: "pass", detail: "pass" }],
+        nextSteps: ["Open the origin.", "Connect GitHub."],
+      }`,
+      false,
+    )
+    expect(run.stdout).toBe(
+      [
+        "ok   x.pass: pass",
+        "Next steps:",
+        "  1. Open the origin.",
+        "  2. Connect GitHub.",
+        "ctxpipe aws init: exit 0",
+        "",
+      ].join("\n"),
+    )
   })
 })

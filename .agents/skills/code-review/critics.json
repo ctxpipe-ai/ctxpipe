@@ -127,7 +127,9 @@
         "**/package.json",
         "pnpm-lock.yaml",
         "pnpm-workspace.yaml",
-        "scripts/checks/**"
+        "scripts/checks/**",
+        "apps/codesearch/src/domain/indexing/**",
+        "apps/codesearch/src/domain/repositories/**"
       ],
       "fullReview": true,
       "models": {

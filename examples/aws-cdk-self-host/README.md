@@ -31,12 +31,13 @@ One CloudFormation stack whose resources are defined entirely by `CtxPipe`. See 
 
 The entrypoint [`bin/app.ts`](./bin/app.ts) reads CDK context and passes **`CtxPipeProps`**: optional `size`, `modelProvider`, and `customDomain`. Service image tag selection is internal to `@ctxpipe/aws-cdk` and release-managed. **Validation is performed inside `CtxPipe`**, not in this example.
 
-At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
+At deploy time you can override values with CLI `-c` or by editing [`cdk.json`](./cdk.json). The defaults in `cdk.json` are placeholders (`app.example.com`, `Z0123456789ABCDEF`, `example.com`). With them, `cdk synth` works, but a deploy fails. Give your own values with `-c` for each deploy, smoke, and teardown.
 
 | Context key      | Maps to                                                   |
 | ---------------- | --------------------------------------------------------- |
 | `domainName`     | `customDomain.domainName`                                 |
-| `hostedZoneId`   | `customDomain.hostedZoneId`                               |
+| `hostedZoneId`   | the id of `customDomain.hostedZone` (and `customDomain.hostedZoneId` of a version before 4.0.0) |
+| `hostedZoneName` | the name of `customDomain.hostedZone`, for example `example.com` |
 | `modelFast`      | `modelProvider.models.fast` → `MODEL_FAST_NAME`           |
 | `modelMedium`    | `modelProvider.models.medium` → `MODEL_MEDIUM_NAME`       |
 | `modelHigh`      | `modelProvider.models.high` → `MODEL_HIGH_NAME`           |
@@ -69,14 +70,15 @@ Do not commit secrets; pass any local overrides via `-c` only when needed.
 pnpm --filter @ctxpipe/aws-cdk-self-host e2e -- \
   -c size="small" \
   -c domainName="app.example.com" \
-  -c hostedZoneId="Z0123456789ABCDEF"
+  -c hostedZoneId="Z0123456789ABCDEF" \
+  -c hostedZoneName="example.com"
 ```
 
 To keep the stack for debugging, use `e2e:keep` with the same `-c` values. It does not run the teardown.
 
 ### Smoke
 
-`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the backend's `validateTarget` checks: the status, the UI, the OAuth metadata, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read. The smoke runs the checks with Bun (`apps/backend/src/scripts/validateTarget.ts`), so install Bun.
+`smoke` waits until `GET https://<domainName>/.status` answers `{"status":"ok"}`. Then it runs the target checks of `ctxpipe/checks` (`packages/cli/src/checks/target.ts`): the status, the UI, the OAuth metadata, the authorization server, the MCP challenge, and the OpenAPI spec. Set `VALIDATE_API_KEY` to a personal API key of a test organization to add an MCP read (`list_workspaces`). A new stack has no organization, so without the key the smoke skips the MCP read.
 
 ```bash
 # The origin from -c domainName (or cdk.json)

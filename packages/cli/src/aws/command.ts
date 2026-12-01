@@ -4,6 +4,8 @@
 import { type Command, type CommanderError, Option } from "commander"
 
 import { sizes } from "./app-config.js"
+import type { DeployFlags } from "./deploy.js"
+import { addDoctorCommand } from "./doctor/command.js"
 import type { InitFlags } from "./init.js"
 import {
   errorResult,
@@ -11,6 +13,7 @@ import {
   runAwsCommand,
   UsageError,
 } from "./result.js"
+import { addVerifyCommand } from "./verify/command.js"
 
 /** Thrown after a commander usage error or a help text of an `aws` command; the result is already printed. */
 export class HandledExit extends Error {}
@@ -39,7 +42,7 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
   aws
     .command("init")
     .description(
-      "Write the CDK app of ctxpipe in a new folder, then run npm install and cdk synth. Reads AWS only: the region of the profile and the Route 53 hosted zones.",
+      "Write the CDK app of ctxpipe in a new folder, then run npm install and cdk synth. Reads AWS only: the region of the profile, the Route 53 hosted zones, the ACM certificates and the VPC of --vpc-id.",
     )
     .option(
       "--domain <name>",
@@ -64,6 +67,22 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
     )
     .option("--stack-name <name>", "CloudFormation stack name", "Ctxpipe")
     .option("--dir <path>", "Folder of the new CDK app", "ctxpipe-aws")
+    .option(
+      "--vpc-id <id>",
+      "A VPC that you have, with public and private subnets (default: a new VPC)",
+    )
+    .option(
+      "--private-subnet-ids <list>",
+      "With --vpc-id: the private subnets that only ctxpipe uses, separated by commas, in two Availability Zones or more (required with --vpc-id)",
+    )
+    .option(
+      "--certificate-arn <arn>",
+      "An ACM certificate of the domain (default: with external DNS, an issued certificate that covers the domain)",
+    )
+    .option(
+      "--allowed-cidrs <list>",
+      "IPv4 CIDRs that the load balancer admits, separated by commas; the word cloudflare gives the Cloudflare IPv4 ranges, which each Cloudflare account shares, so they do not prove that a request came through your zone (default: all)",
+    )
     .option("--json", "Print one JSON result object on stdout", false)
     .action(async (opts: InitFlags & { json: boolean }) => {
       const { initApp } = await import("./init.js")
@@ -72,5 +91,29 @@ export function addAwsCommands(program: Command, argv: string[]): Command {
       )
     })
 
+  addDoctorCommand(aws)
+
+  aws
+    .command("deploy")
+    .description(
+      "Deploy the CDK app of `ctxpipe aws init` after the user approves the cost: runs doctor, does the fixes that doctor marks byDeploy, runs cdk deploy, and explains a failure.",
+    )
+    .option(
+      "--yes",
+      "The user approved the deploy and its monthly cost (required)",
+    )
+    .option(
+      "--dir <path>",
+      "The app folder of `ctxpipe aws init` (default: . or ./ctxpipe-aws)",
+    )
+    .option("--profile <name>", "The AWS profile")
+    .option("--json", "Print one JSON object on stdout")
+    .action(async (opts: DeployFlags & { json?: boolean }) => {
+      await runAwsCommand("deploy", { json: !!opts.json }, async (progress) => {
+        const { runDeploy } = await import("./deploy.js")
+        return runDeploy(opts, progress)
+      })
+    })
+  addVerifyCommand(aws)
   return aws
 }

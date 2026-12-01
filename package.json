@@ -48,6 +48,7 @@
     "oxfmt": "^0.79.0",
     "oxlint": "^1.89.0",
     "portless": "^0.18.0",
+    "smol-toml": "^1.9.1",
     "turbo": "^2.10.9",
     "typescript": "^6.0.3",
     "undici": "^8.13.1",

@@ -118,6 +118,7 @@ export const runnerJobs = new Set([
   "test-shards",
   "package-tests",
   "packages",
+  "cargo",
   "storybook-plays",
   "storybook-visual",
   "upgrade-from-previous-release",

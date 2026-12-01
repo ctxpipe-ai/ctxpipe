@@ -84,23 +84,6 @@ describe("parseRef", () => {
     )
   })
 
-  it("reads a prefix as a repository only when the Workspace links it", () => {
-    const linked = new Set(["example/api"])
-    expect(
-      parseRef("example/payments-api:src/limits.ts", handles, linked),
-    ).toEqual({ kind: "unit", path: "example/payments-api:src/limits.ts" })
-    expect(
-      parseRef("gitlab.example.com/example/api:README.md", handles, new Set()),
-    ).toMatchObject({ kind: "unit" })
-    expect(
-      parseRef(
-        "example/payments-api:src/limits.ts",
-        handles,
-        new Set(["example/payments-api"]),
-      ),
-    ).toMatchObject({ kind: "file", handle: "example/payments-api" })
-  })
-
   it.each([
     "example/payments-api:.git/config",
     "example/payments-api:src/.GIT/hooks/x",

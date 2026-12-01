@@ -44,7 +44,13 @@ export const SCIP_INDEXER_ARGV: Readonly<
   java: ["scip-java", "index"],
   rust: ["rust-analyzer", "scip", "."],
   clang: ["scip-clang", "--compdb-path=compile_commands.json"],
-  ruby: ["scip-ruby"],
+  // Sorbet needs a path: a repository seldom has a sorbet/config. scip-ruby
+  // ignores the Sorbet config of the repository (--no-config). Thus it also
+  // ignores the --ignore lines of the repository; we accept that cost. No
+  // --gem-metadata: scip-ruby reads the gem name from the gemspec, and the
+  // version "latest" when it cannot read it. With no gemspec, the name is
+  // the folder name, which is enough inside one index.
+  ruby: ["scip-ruby", "--no-config", "."],
   dotnet: ["scip-dotnet", "index"],
   dart: ["scip_dart"],
   php: ["scip-php"],
@@ -230,7 +236,18 @@ async function runIndexerSubprocess(
         "scip.process.cpu_ms": Math.round(Number(usage.cpuTime.total) / 1000),
       })
 
-    if (exitCode !== 0) {
+    // scip-ruby (Sorbet) exits with 100 at the end of a full run that found
+    // errors in the code, for example a gemspec version that it cannot read.
+    // It still writes the full index (the last argument). A critical error
+    // exits with 10. Exit 100 with no index fails with the stderr of Sorbet.
+    const acceptedSorbetErrorExit =
+      input.indexerId === "ruby" &&
+      exitCode === 100 &&
+      (await stat(input.argv.at(-1) as string).then(
+        (shard) => shard.size > 0,
+        () => false,
+      ))
+    if (exitCode !== 0 && !acceptedSorbetErrorExit) {
       if (exitCode === 137) {
         tryEmitIndexEvent("codesearch.index.memory_exceeded", {
           indexerId: input.indexerId,
@@ -359,15 +376,25 @@ export async function runScipIndexer(input: {
 }
 
 /**
- * The V8 heap of a Node-based indexer (scip-typescript, scip-python). The
- * default heap follows host memory (2 GB in an 8 GB container), which a large
- * project outgrows; give the indexer 3/4 of its process slot's share of the
- * container. A fixed cap also keeps the indexer inside that share.
+ * The V8 heap of a Node-based indexer (scip-typescript, scip-python). Only one
+ * SCIP indexer runs at a time (`withScipIndexerSlot`), so its heap is the part
+ * of 80% of the container that the other users leave (CTX-1837):
+ *
+ * - the service: 1024 MB. In production, the service and Zoekt used about
+ *   1.5 GB beside one indexer (#810).
+ * - one `zoekt-index` in each other process slot: 640 MB each. Its peak on
+ *   vscode was 577 MB.
+ * - the indexer outside its heap: 256 MB. It was about 170 MB.
+ *
+ * In a 6 GiB container with two slots, the heap is 2995 MB. With no memory
+ * limit, the heap is 4096 MB. The heap is never less than 512 MB.
  */
 function nodeIndexerHeapMb(): number {
-  const shareMb =
-    process.constrainedMemory() / 1024 / 1024 / getIndexerProcessConcurrency()
-  return Math.min(8192, Math.floor(shareMb * 0.75)) || 4096
+  const memoryMb = process.constrainedMemory() / 1024 / 1024
+  if (!memoryMb) return 4096
+  const zoektMb = (getIndexerProcessConcurrency() - 1) * 640
+  const heapMb = Math.floor(memoryMb * 0.8) - 1024 - zoektMb - 256
+  return Math.max(512, Math.min(8192, heapMb))
 }
 
 type ProjectOutcome =

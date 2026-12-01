@@ -53,6 +53,7 @@ const backend = [
   // The install needs the manifest of each workspace package the backend
   // links.
   "packages/visual-review/package.json",
+  "packages/cli/package.json",
   "apps/backend/tsconfig.json",
   "apps/backend/src",
   "apps/backend/certs/rds-global-bundle.pem",
@@ -91,6 +92,7 @@ export const images = [
       "apps/ui",
       "apps/backend/package.json",
       "packages/visual-review/package.json",
+      "packages/cli/package.json",
       "apps/backend/src",
       // The `ui-imports` stage of the UI runs it to pick the backend files.
       "scripts/checks/ui-bundled-imports.mjs",

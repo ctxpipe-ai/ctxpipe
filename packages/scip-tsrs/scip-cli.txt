@@ -1,0 +1,7 @@
+# The scip command-line tool that the snapshot tests run (`scip lint`), pinned
+# by version and SHA-256. scripts/install-scip.sh reads this file.
+# platform	sha256	url
+darwin-arm64	7ea200390e0790b3da8999b7b1cd4e3597700dcb3d354911872523bfe0090779	https://github.com/scip-code/scip/releases/download/v0.10.0/scip-darwin-arm64.tar.gz
+darwin-amd64	e1d5eb355e5fcfc1c6d6479dd94cb9334c24262a34e38ff514dd5a2231b779ec	https://github.com/scip-code/scip/releases/download/v0.10.0/scip-darwin-amd64.tar.gz
+linux-arm64	6ab677dc2c4bf2955975d0530766152e45daaa988f9404068d8adecacd0bb24c	https://github.com/scip-code/scip/releases/download/v0.10.0/scip-linux-arm64.tar.gz
+linux-amd64	eeb28ebbff443c01609fb1691809958f3f0c7a8651af689a5bc8560061cd8ab0	https://github.com/scip-code/scip/releases/download/v0.10.0/scip-linux-amd64.tar.gz

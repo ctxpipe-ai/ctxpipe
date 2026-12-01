@@ -7,7 +7,7 @@ description: How ctxpipe helps coding agents remember what your team teaches the
   Local memory builds on features of coding agents (Cursor, Claude Code, Codex,
   OpenCode, VS Code) that change from month to month, and on ideas about agent
   memory that are still settling. Expect this page and `ctxpipe memory init` to
-  change frequently. The hooks always run the newest CLI release. Run
+  change frequently. By default, the hooks run the newest CLI release. Run
   `npx ctxpipe memory init` again to get the latest rules and skills.
 </Callout>
 
@@ -41,13 +41,15 @@ memory keeps those lessons:
    ("from now on…", "we decided…"), a small hook saves it as a *candidate* in
    `.ai/memory/events/`. Candidates stay on your machine. That folder is
    gitignored.
-2. **The agent decides.** When the agent finishes its turn, the hook shows it the
-   candidates. The agent writes the ones worth keeping into the right file (for
-   example `lessons-learned.md`, or a new decision record) and discards the rest.
-   Hooks never write lasting memory themselves.
+2. **The agent decides, when you ask.** Ask an agent to review the memory
+   candidates. It lists them with `memory capture summary`, writes the ones worth
+   keeping into the right file (for example `lessons-learned.md`, or a new
+   decision record), and discards the rest. No hook interrupts a turn to ask for
+   this, so capture adds no cost to your sessions. Hooks never write lasting
+   memory themselves.
 3. **You commit it with the work.** Memory changes go in the same commit and pull
-   request as the code they came from. If memory stays uncommitted, the agent
-   gets one reminder. It gets another reminder if a later commit leaves it out.
+   request as the code they came from. `memory status` and `memory doctor` list
+   the memory files that are not committed yet.
 4. **The pull request tells the story.** The agent summarizes the work in the
    pull request description: what changed, why, what was tried and ruled out, and
    what is left. That description is reviewed with the code.
@@ -61,22 +63,45 @@ memory keeps those lessons:
 Paths are for repository scope. With `--scope user`, the same files go in your
 home directory.
 
-| Agent | Capture and reminders | Instructions |
+| Agent | Capture | Instructions |
 | --- | --- | --- |
-| Cursor | Hooks in `.cursor/hooks.json` | `.cursor/rules/ai-memory.mdc` and skills in `.cursor/skills/` |
-| Claude Code | Hooks in `.claude/settings.json` | `.claude/rules/ai-memory.md` and skills in `.claude/skills/` |
-| Codex | Hooks in `.codex/config.toml` | A block in `AGENTS.md` |
+| Cursor | Hooks in `.cursor/hooks.json` | `.cursor/rules/ai-memory.mdc` and skills in `.cursor/skills/` (a link to `.agents/skills/`) |
+| Claude Code | Hooks in `.claude/settings.json` | `.claude/rules/ai-memory.md` and skills in `.claude/skills/` (a link to `.agents/skills/`) |
+| Codex | Hooks in `.codex/config.toml` | A block in `AGENTS.md` and skills in `.agents/skills/` |
 | VS Code (Copilot) | Hooks in `.github/hooks/ctxpipe-memory.json` | `.github/copilot-instructions.md` and `.github/instructions/ctxpipe-memory.instructions.md` |
 | OpenCode | Plugin in `.opencode/plugins/ctxpipe-memory.js` | `.opencode/memory-capture.md`, `AGENTS.md`, and an `instructions` entry in `opencode.json` |
 
 `memory init` always writes the Cursor rule and skills in the repository, for
 each choice of agents.
 
+- **One copy of the instructions.** The memory instructions are in
+  `.agents/rules/ai-memory.md`. In the repository, each file in the
+  Instructions column is a short pointer to that file, so the copies cannot
+  drift. At user scope, each file holds the full instructions, because no
+  repository file is near.
+
+- **Shared skills folder.** In the repository, the skills go into
+  `.agents/skills/` once. Codex reads skills from that folder. If
+  `.claude/skills` or `.cursor/skills` does not exist, `memory init` makes it a
+  link to `../.agents/skills`. A folder that exists keeps its own copy of the
+  skills. On Windows, each folder gets a copy.
+- **A capture script.** By default, the hooks and the commands in the skills run
+  `npx -y ctxpipe`, the newest release. To pin the CLI version, keep a script
+  in the repository that runs the CLI, and run `memory init` with
+  `--capture-script <path>`. The hooks of Claude Code, Codex, Cursor, and
+  VS Code, and the commands in the skills and in `AGENTS.md`, then run
+  `bash <path> memory capture …`. The path goes into `.ctxpipe/config.json`,
+  so a later `memory init` keeps it. The OpenCode plugin still runs `npx`.
+- **Your own capture hook.** If a host already has a capture hook that runs the
+  CLI in a different way, `memory init` keeps the hooks of that host as they
+  are.
+
 - **Codex** runs project hooks only after you trust the project and approve the
-  hooks in `/hooks`.
+  hooks in `/hooks`. Until then, Codex skips them and shows no error.
+  When `memory init` writes the Codex hooks, it shows this step at the end.
 - **VS Code** agent hooks are in preview.
-- **OpenCode** has no end-of-turn hook yet, so the plugin posts the reminder as a
-  new message after the agent finishes.
+- **OpenCode** has no end-of-turn hook yet, so the plugin captures only your
+  prompts.
 - **Cursor and VS Code** can also run Claude Code hooks from
   `.claude/settings.json`. ctxpipe detects this so capture runs once per turn.
 
@@ -137,9 +162,16 @@ The installed `memory-search` skill describes the full procedure.
 ## Checking and upgrading
 
 - `npx ctxpipe memory status` and `npx ctxpipe memory doctor` show whether memory
-  is set up, and list the memory files that are not committed yet.
-- The hooks call `npx -y ctxpipe memory capture`, with no version. Each hook
-  run uses the newest CLI release. Agents use `memory capture promote <id>`
+  is set up, the number of open candidates, and the memory files that are not
+  committed yet.
+  `memory doctor` also names each agent host that has an active capture hook,
+  in the repository or in your home directory. It warns when no host has one.
+  It cannot see whether you approved the Codex hooks in `/hooks`.
+- `memory init` lists only the changes that it makes. When the setup is
+  current, it changes nothing.
+- By default, the hooks call `npx -y ctxpipe memory capture`, with no version.
+  Each hook run then uses the newest CLI release. A capture script
+  (`--capture-script`) pins the version. Agents use `memory capture promote <id>`
   and `memory capture dismiss <id>` to keep or discard a candidate. You do not
   run these commands yourself.
 - Run `npx ctxpipe memory init` again to refresh the rules, skills, and hooks.

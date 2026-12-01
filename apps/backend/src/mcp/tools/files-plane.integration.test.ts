@@ -548,5 +548,72 @@ describe("read_file and list_files on the knowledge plane", () => {
         ),
       ).toEqual([CHECKOUT])
     })
+
+    it("read_file gives the state of a pull request from its front matter: open, merged, or closed without a merge", async () => {
+      const pulls = {
+        "github/pulls/acme/app/1--1.md": "state: open\nmerged: false",
+        "github/pulls/acme/app/2--2.md": "state: closed\nmerged: true",
+        "github/pulls/acme/app/3--3.md": "state: closed\nmerged: false",
+      }
+      await git("checkout", "-q", "-b", "pulls", servedSha)
+      const pullsSha = await commit(
+        Object.fromEntries(
+          Object.entries(pulls).map(([path, state]) => [
+            path,
+            `---\nsource: github\ntype: pull_request\n${state}\n---\n# Pull\n`,
+          ]),
+        ),
+      )
+      await git("checkout", "-q", "main")
+      const writer = createKnowledgeStore(knowledgeUrl)
+      try {
+        await writePlaneDocuments(
+          writer,
+          { orgId: seed.orgId, workspaceId },
+          Object.keys(pulls).map((path) => ({
+            document: {
+              docKey: servingIdForKnowledgePath(workspaceId, path),
+              kind: "PullRequest",
+              title: path,
+              path,
+              sourceType: "other",
+              source: "",
+              summary: "",
+              mime: "",
+              observedAt,
+            },
+            chunks: [],
+            relations: [],
+          })),
+          { branch: "pulls" },
+        )
+      } finally {
+        await writer.close()
+      }
+      const head = { orgId: seed.orgId, workspaceId, branch: "pulls" }
+      await beginKnowledgeRun({ ...head, isDefault: false })
+      await completeKnowledgeRun({
+        ...head,
+        tip: pullsSha,
+        treeVersion: 1,
+        baseBranch: "main",
+        projectionVersion: "test",
+        failedCount: 0,
+        caseDuplicateRows: 0,
+        caseDuplicates: 0,
+      })
+
+      // The state comes from the Git file, not from the plane row.
+      const states: Record<string, unknown> = {}
+      for (const ref of Object.keys(pulls)) {
+        const read = structured(await readFile({ ref, branch: "pulls" }))
+        states[ref] = (read.frontMatter as { state?: string }).state
+      }
+      expect(states).toEqual({
+        "github/pulls/acme/app/1--1.md": "open",
+        "github/pulls/acme/app/2--2.md": "merged",
+        "github/pulls/acme/app/3--3.md": "closed",
+      })
+    })
   })
 })

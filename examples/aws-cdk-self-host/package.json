@@ -34,7 +34,8 @@
     "@ctxpipe/aws-cdk": "workspace:*",
     "@smithy/fetch-http-handler": "^5.8.1",
     "aws-cdk-lib": "^2.260.0",
-    "constructs": "^10.6.0"
+    "constructs": "^10.6.0",
+    "ctxpipe": "workspace:*"
   },
   "devDependencies": {
     "@mswjs/interceptors": "^0.45.12",
