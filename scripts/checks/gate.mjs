@@ -209,13 +209,13 @@ export function decideMode({ config, event, fork, changed, read, diff }) {
       // A committed package folder, or a link with that name, in a folder
       // that a gate step can load a package through. Node loads a bare import
       // only from the node_modules folder of the folder of the importing file
-      // and of each parent folder. The gate steps run code of the checkout
-      // only from the folders that hold a gate input: the listing of the
-      // manifest job (the plan trusts it when no definition changed),
-      // toolchain.mjs, the workflow guards and the local actions. Thus the
-      // rule holds those folders and their parents (a test derives them from
-      // the tree). A node_modules folder elsewhere, such as a test fixture,
-      // is a lane input: no gate step loads a package through it.
+      // and of each parent folder. A gate step runs code of the checkout only
+      // from the folders that hold a gate input. Examples are the listing of
+      // the manifest job (the plan trusts it when no definition changed),
+      // toolchain.mjs and the local actions. Thus the rule holds those folders
+      // and their parents, and a test derives them from the tree. A
+      // node_modules folder elsewhere, such as a test fixture, is a lane
+      // input: no gate step loads a package through it.
       /^(?:(?:\.github(?:\/workflows|\/actions(?:\/[^/]+)*)?|scripts(?:\/checks(?:\/schema|\/prerequisites)?|\/ci)?|patches(?:\/[^/]+)*|apps(?:\/ui(?:\/\.storybook)?|\/codesearch(?:\/scripts)?)?)\/)?node_modules(?:\/|$)/,
       /^apps\/ui\/\.storybook\/(?:check-modules\.mjs|main\.ts)$/,
       /^apps\/codesearch\/scripts\/run-vitest-contracts\.mjs$/,
