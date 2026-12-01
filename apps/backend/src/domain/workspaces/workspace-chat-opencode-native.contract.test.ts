@@ -1,9 +1,8 @@
 import { execFileSync, spawn } from "node:child_process"
-import { existsSync } from "node:fs"
+import { existsSync, mkdirSync, writeFileSync } from "node:fs"
 import {
   mkdir,
   mkdtemp,
-  readdir,
   readFile,
   realpath,
   rm,
@@ -695,13 +694,6 @@ it.each([
     judged: true,
   },
   {
-    name: "the judge does not answer DBG-no-models-fetch",
-    file: "notes.md",
-    judge: () => new Promise<"allow">(() => {}),
-    answer: "reject",
-    judged: true,
-  },
-  {
     // The handler stops waiting for the judge after 10 s.
     name: "the judge does not answer",
     file: "notes.md",
@@ -719,38 +711,7 @@ it.each([
 ] as const)(
   "sends the OpenCode doom_loop ask of its own session to the chat permission handler when $name",
   { timeout: 60_000 },
-  async ({ name, file, judge, answer, judged }) => {
-    // CTX-1886 debug: remove before merge.
-    const T0 = Date.now()
-    const L = (...a: unknown[]) =>
-      console.error(`DBG1886 [${name}] ${Date.now() - T0}`, ...a)
-    const dbg = name.startsWith("the judge does not answer")
-    const shim = await mkdtemp(join(tmpdir(), "ctxpipe-dbg-shim-"))
-    const realOpenCode = execFileSync("sh", ["-c", "command -v opencode"], {
-      encoding: "utf8",
-    }).trim()
-    await writeFile(
-      join(shim, "opencode"),
-      `#!/bin/sh\nexec '${realOpenCode}' "$@" --log-level DEBUG\n`,
-      { mode: 0o755 },
-    )
-    let sampler: ReturnType<typeof setInterval> | undefined
-    let perfReady = false
-    let perfDone = false
-    if (dbg && process.env.CI && process.env.DBG1886_PERF) {
-      const install = spawn(
-        "sh",
-        [
-          "-c",
-          "sudo apt-get install -y --no-install-recommends linux-tools-common linux-tools-$(uname -r) > /tmp/perf-install.log 2>&1 || (sudo apt-get update > /dev/null 2>&1 && sudo apt-get install -y --no-install-recommends linux-tools-common linux-tools-$(uname -r) >> /tmp/perf-install.log 2>&1)",
-        ],
-        { stdio: "ignore" },
-      )
-      install.on("exit", (code) => {
-        perfReady = code === 0
-        L("perf install exit", code)
-      })
-    }
+  async ({ file, judge, answer, judged }) => {
     // OpenCode asks with `permission.asked` and takes the answer at
     // `POST /permission/{requestID}/reply`. The chat config keeps OpenCode's
     // "ask" for doom_loop: three same calls of one tool in one step. The
@@ -777,7 +738,6 @@ it.each([
       })
       request.on("end", () => {
         if (body.includes("call_doom_")) resultRequests += 1
-        L("model request", body.includes('"tools"'), body.slice(0, 300))
         const chunks = body.includes("call_doom_")
           ? [
               completionChunk({ role: "assistant", content: "done" }),
@@ -827,12 +787,8 @@ it.each([
       const address = model.address()
       if (!address || typeof address === "string")
         throw new Error("model fixture did not bind")
-      await sandbox.env.set({
-        ...(dbg ? { PATH: `${shim}:${process.env.PATH ?? ""}` } : {}),
-        ...(name.endsWith("DBG-no-models-fetch")
-          ? { OPENCODE_DISABLE_MODELS_FETCH: "1" }
-          : {}),
-        ...syntheticOpencodeEnv(
+      await sandbox.env.set(
+        syntheticOpencodeEnv(
           directory,
           `http://127.0.0.1:${address.port}/model/v1`,
           workspaceChatOpenCodeConfig({
@@ -840,7 +796,7 @@ it.each([
             proxyAddsCredentials: true,
           }).permission,
         ),
-      })
+      )
       const server = await startOpencodeServerInSandbox(sandbox, {
         port: await freeLoopbackPort(),
         hostname: "127.0.0.1",
@@ -865,114 +821,22 @@ it.each([
           baseUrl: server.baseUrl,
           providerID: "synthetic",
           modelID: "probe",
-          onEvent: (e) => L("event", e.type),
-          onError: (e: unknown) => L("onError", String(e)),
+          onEvent: () => undefined,
           onPermissionRequest: async (request) => {
             asks.push(request)
-            L("ask")
-            if (dbg && !sampler) {
-              const port = new URL(server.baseUrl).port
-              const sample = () => {
-                try {
-                  L(
-                    "sample",
-                    "\n" +
-                      execFileSync(
-                        "sh",
-                        [
-                          "-c",
-                          `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo pid $pid $(cat /proc/$pid/comm); grep -E "VmRSS|Threads|ctxt" /proc/$pid/status; awk '{print "minflt",$10,"majflt",$12,"utime",$14,"stime",$15}' /proc/$pid/stat; ps -L -o tid,stat,pcpu,time,comm -p $pid | sort -k3 -nr | head -4; cat /proc/$pid/io 2>/dev/null | head -4; echo pid=$pid`,
-                        ],
-                        { encoding: "utf8" },
-                      ),
-                  )
-                } catch (e) {
-                  L("sample failed", String(e))
-                }
-              }
-              sample()
-              sampler = setInterval(() => {
-                sample()
-                if (perfReady && !perfDone) {
-                  perfDone = true
-                  try {
-                    const pid = execFileSync(
-                      "sh",
-                      [
-                        "-c",
-                        `for p in $(pgrep -f -- "--port=${port}"); do [ "$(cat /proc/$p/comm 2>/dev/null)" != sh ] && pid=$p; done; echo $pid`,
-                      ],
-                      { encoding: "utf8" },
-                    ).trim()
-                    L(
-                      "perf",
-                      "\n" +
-                        execFileSync(
-                          "sh",
-                          [
-                            "-c",
-                            `sudo perf record -F 999 -g -p ${pid} -o /tmp/perf.data -- sleep 4 2>&1 | tail -2; sudo perf report -i /tmp/perf.data --stdio --no-children --sort dso,sym 2>/dev/null | grep -v "^$" | grep -v "^#" | grep "%" | head -60; echo ---; sudo perf report -i /tmp/perf.data --stdio --no-children --sort dso 2>/dev/null | grep "%" | head -15`,
-                          ],
-                          { encoding: "utf8", timeout: 30_000 },
-                        ),
-                    )
-                  } catch (e) {
-                    L("perf failed", String(e).slice(0, 500))
-                  }
-                }
-              }, 3_000)
-            }
             const reply = await handler(request)
-            L("answer", reply)
             answers.push(reply)
             return reply
           },
         })
         const reply = await Promise.race([
-          session.prompt(`Read ${target} three times.`).then(
-            (r) => {
-              L("prompt resolved")
-              return r
-            },
-            (e) => {
-              L("prompt rejected", String(e))
-              throw e
-            },
-          ),
+          session.prompt(`Read ${target} three times.`),
           new Promise<"hung">((resolve) => {
             timer = setTimeout(() => resolve("hung"), 20_000)
           }),
         ])
         expect(reply).not.toBe("hung")
       } finally {
-        L("cleanup")
-        if (dbg)
-          try {
-            L(
-              "files",
-              "\n" +
-                execFileSync(
-                  "sh",
-                  [
-                    "-c",
-                    `ls -la --time-style=+%T ~/.cache ~/.cache/opencode 2>&1 | head -40; find $HOME /tmp -xdev -newermt "${Math.ceil((Date.now() - T0) / 1000) + 2} seconds ago" -type f -not -path "*/ctxpipe-opencode-ask-*" -not -path "*/node_modules/*" -not -path "*/.git/*" -printf "%TT %s %p\\n" 2>/dev/null | sort | tail -60`,
-                  ],
-                  { encoding: "utf8", timeout: 20_000 },
-                ),
-            )
-          } catch (e) {
-            L("files failed", String(e).slice(0, 300))
-          }
-        if (dbg) {
-          const logs = join(directory, "data", "opencode", "log")
-          for (const f of await readdir(logs).catch(() => [] as string[])) {
-            const lines = (await readFile(join(logs, f), "utf8"))
-              .split("\n")
-              .filter((line) => line && !line.includes("duplicate skill"))
-            for (const line of lines.slice(-1500))
-              console.error(`DBG1886 oc ${line.slice(0, 500)}`)
-          }
-        }
         await session?.abort()
         await session?.dispose()
         await bystander?.dispose()
@@ -999,8 +863,6 @@ it.each([
       model.close()
       await sandbox.destroy()
       await rm(directory, { recursive: true, force: true })
-      clearInterval(sampler)
-      await rm(shim, { recursive: true, force: true })
     }
   },
 )
@@ -1143,13 +1005,33 @@ function freeLoopbackPort(): Promise<number> {
   })
 }
 
-/** OpenCode env for one OpenAI-compatible model `synthetic/probe`. */
+/**
+ * OpenCode env for one OpenAI-compatible model `synthetic/probe`. It also
+ * writes the files in `<directory>/config/opencode` that stop the plugin
+ * install of OpenCode (see below). The writes are synchronous because each
+ * caller uses the env in an expression.
+ */
 function syntheticOpencodeEnv(
   directory: string,
   baseURL: string,
   permission?: Record<string, unknown>,
   extra?: Record<string, unknown>,
 ): Record<string, string> {
+  // At start, OpenCode installs @opencode-ai/plugin into its config folder
+  // when that folder has no node_modules (its Npm.install). The install runs
+  // npm in the OpenCode process. With an empty npm cache (each CI run), it
+  // stops the event loop for about 50 s (CTX-1886). Then OpenCode applies a
+  // late permission answer only after the turn timeout. The install is
+  // necessary only for local plugins, and these tests have none. These files
+  // tell OpenCode that the dependency is installed, so it does not install.
+  const config = join(directory, "config", "opencode")
+  mkdirSync(join(config, "node_modules"), { recursive: true })
+  const dependencies = { "@opencode-ai/plugin": "*" }
+  writeFileSync(join(config, "package.json"), JSON.stringify({ dependencies }))
+  writeFileSync(
+    join(config, "package-lock.json"),
+    JSON.stringify({ packages: { "": { dependencies } } }),
+  )
   return {
     XDG_CONFIG_HOME: join(directory, "config"),
     XDG_DATA_HOME: join(directory, "data"),
