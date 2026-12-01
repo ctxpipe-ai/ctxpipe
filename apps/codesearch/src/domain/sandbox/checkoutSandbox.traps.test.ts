@@ -450,6 +450,36 @@ print("leaving")
     expect(await processesOf(jobUid)).toEqual([])
   })
 
+  it.each([
+    [
+      "a second group line",
+      (u: number, f: string) => `${grants(u, f)}group ${scopeGid + 1}\n`,
+    ],
+    [
+      "a second uid line",
+      (u: number, f: string) => `${grants(u, f)}uid ${u + 1}\n`,
+    ],
+    [
+      "a carriage return",
+      (u: number, f: string) =>
+        grants(u, f).replace(`read ${checkout}`, `read ${checkout}\r`),
+    ],
+    ["a NUL byte", (u: number, f: string) => `${grants(u, f)}env A=b\0c\n`],
+  ] as const)(
+    "does not run the job when the grants hold %s",
+    async (_, grantText) => {
+      const { uid: jobUid, folder } = await nextJob()
+      const result = await run(grantText(jobUid, folder), [
+        "sh",
+        "-c",
+        `touch ${folder}/ran`,
+      ])
+      expect(result.code).toBe(125)
+      expect(result.status).toMatch(/^unavailable: /)
+      expect(await readdir(folder)).toEqual([])
+    },
+  )
+
   it("does not run the job when a grant is wrong", async () => {
     const { folder } = await nextJob()
     const result = await run(`read ${checkout}\n`, [

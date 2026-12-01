@@ -222,6 +222,27 @@ describe("runInCheckoutSandbox", () => {
     await pool.give(170_000)
   })
 
+  it.each([
+    ["a newline in a path", { write: ["/data/a\ngroup 2000002\nread /data"] }],
+    ["a carriage return in a path", { read: ["/data/a\r"] }],
+    ["a NUL byte in a path", { sockets: "/data/a\0b" }],
+    ["a newline in an env value", { env: { GOWORK: "/x\nread /tmp\nenv Z=" } }],
+    ["a newline in an env name", { env: { "A\nread /tmp": "1" } }],
+    ["a newline in the cwd", { cwd: "/data/a\nb" }],
+  ] as const)(
+    "refuses %s before it takes a uid or starts the wrapper",
+    async (_, overrides) => {
+      const paths = await scope(`inject-${Math.random().toString(36).slice(2)}`)
+      const { pool, run } = sandbox()
+      await expect(
+        run(job(paths, ["true"], overrides as Partial<SandboxJob>)),
+      ).rejects.toThrow("control character")
+      // The uid was never taken: the next take gets the first uid.
+      expect(await pool.take("scip", "org_a")).toBe(170_000)
+      await pool.give(170_000)
+    },
+  )
+
   it("runs the reaper when the wrapper ends with no result", async () => {
     const paths = await scope("gone")
     // A wrapper that is gone before it writes a result; `reap` is the real one.

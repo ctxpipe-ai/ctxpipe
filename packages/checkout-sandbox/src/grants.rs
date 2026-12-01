@@ -25,6 +25,9 @@
 //! - `sockets`: a `write` path where the job may also make UNIX socket files.
 //! - `env`: a `NAME=value` variable of the job. The job gets only these
 //!   variables, never the env of the broker.
+//!
+//! `uid` and `group` are given once. No grant holds a carriage return or a
+//! NUL byte: a path or a value can come from repository content.
 
 use std::path::PathBuf;
 
@@ -63,7 +66,12 @@ pub fn parse(text: &str) -> Result<Grants, String> {
     let mut group = None;
     let (mut read, mut write, mut sockets, mut env) =
         (Vec::new(), Vec::new(), Vec::new(), Vec::new());
-    for (index, line) in text.lines().enumerate() {
+    // A path or an env value can come from repository content, so a grant
+    // must hold no control character that could split or end a line.
+    if text.contains(['\r', '\0']) {
+        return Err("the grants hold a control character (CR or NUL)".into());
+    }
+    for (index, line) in text.split('\n').enumerate() {
         if line.is_empty() {
             continue;
         }
@@ -73,10 +81,16 @@ pub fn parse(text: &str) -> Result<Grants, String> {
             .ok_or_else(|| format!("{}: no value", at()))?;
         match key {
             "uid" => {
+                if uid.is_some() {
+                    return Err(format!("{}: a second uid line", at()));
+                }
                 let number = value.parse::<u32>();
                 uid = Some(number.map_err(|_| format!("{}: {value:?} is not a number", at()))?);
             }
             "group" => {
+                if group.is_some() {
+                    return Err(format!("{}: a second group line", at()));
+                }
                 let number = value
                     .parse::<u32>()
                     .map_err(|_| format!("{}: {value:?} is not a number", at()))?;
@@ -176,6 +190,37 @@ mod tests {
             parse("uid 100001\ngroup 2147483647\n").unwrap().group,
             2_147_483_647
         );
+    }
+
+    #[test]
+    fn refuses_a_second_uid_or_group_line() {
+        assert!(
+            parse("uid 100001\nuid 100002\ngroup 2000001\n")
+                .unwrap_err()
+                .contains("second uid")
+        );
+        assert!(
+            parse("uid 100001\ngroup 2000001\nread /a\ngroup 2000002\n")
+                .unwrap_err()
+                .contains("second group")
+        );
+    }
+
+    #[test]
+    fn refuses_a_carriage_return_or_a_nul_byte_in_any_grant() {
+        for text in [
+            "uid 100001\ngroup 2000001\nread /a\r\n",
+            "uid 100001\r\ngroup 2000001\n",
+            "uid 100001\ngroup 2000001\nwrite /a\rb\n",
+            "uid 100001\ngroup 2000001\nread /a\0b\n",
+            "uid 100001\ngroup 2000001\nsockets /a\0\n",
+            "uid 100001\ngroup 2000001\nenv A=b\rc\n",
+        ] {
+            assert!(
+                parse(text).unwrap_err().contains("control character"),
+                "{text:?}"
+            );
+        }
     }
 
     #[test]
