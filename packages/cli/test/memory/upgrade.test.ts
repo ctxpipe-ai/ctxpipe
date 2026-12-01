@@ -16,6 +16,8 @@ import { fileURLToPath } from "node:url"
 
 import { describe, expect, it } from "vitest"
 
+import { installedHosts } from "../../src/memory/harness.js"
+
 // A user who set up the memory kit with an older CLI runs `memory init` again
 // and gets the current layout (CTX-1869). Each fixture holds the files that a
 // published CLI wrote, as JSON, so that no agent host reads them as its own
@@ -305,5 +307,16 @@ describe("memory doctor names only the scope that is older", () => {
     expect(setup?.detail).toBe(
       `older than this CLI — run \`npx -y ctxpipe memory init --agents ${AGENTS} --scope repo\``,
     )
+  })
+})
+
+describe("doctor finds each host that init sets up", () => {
+  // The host files of doctor (harness.ts) are a second list beside the
+  // operations of init; this keeps the two lists the same.
+  it.each(["repo", "user"] as const)("%s scope", (scope) => {
+    const { cwd, home } = freshRoots(`hosts-${scope}`)
+    init(cwd, home, scope)
+
+    expect(installedHosts(cwd, home)[scope].join(",")).toBe(AGENTS)
   })
 })
