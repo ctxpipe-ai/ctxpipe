@@ -116,7 +116,7 @@ async function runJob(
   const outcome = await startWrapper(binary, job, uid)
   if (outcome.status === undefined) {
     // The wrapper is gone: its reaper may not have run.
-    const reaped = await runBinary(binary, ["reap", String(uid)])
+    const reaped = await runCommand(binary, ["reap", String(uid)])
     if (reaped.code !== 0)
       throw new SandboxFatalError(
         `the sandbox wrapper ended with no result, and the reaper of job uid ${uid} failed (exit ${reaped.code}): ${reaped.stderr.trim()}`,
@@ -244,7 +244,8 @@ async function rssOfUid(uid: number): Promise<number> {
   return kb / 1024
 }
 
-function runBinary(
+/** Runs a command to its end, with no env, and returns its output. */
+export function runCommand(
   binary: string,
   args: string[],
 ): Promise<{ code: number | null; stdout: string; stderr: string }> {
