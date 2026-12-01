@@ -451,6 +451,15 @@ describe("search_knowledge through the MCP client", () => {
     expect(hit?.snippet.length).toBeLessThanOrEqual(300)
     expect(hit?.snippet).toContain("The zeppelin limit is 40 knots.")
     expect(hit?.snippet.startsWith("…")).toBe(true)
+    // A question: its stop words ("what", "the", "is") place no snippet,
+    // and a short term ("CI") counts.
+    const [question] = (
+      await call({
+        query: "What is the zeppelin limit in CI?",
+        pathPrefix: "long/",
+      })
+    ).structuredContent?.hits as Array<{ snippet: string }>
+    expect(question?.snippet).toContain("The zeppelin limit is 40 knots.")
   })
   it("applies each filter and limits the call to selected Workspaces", async () => {
     expect((await call()).structuredContent?.hits).toHaveLength(2)

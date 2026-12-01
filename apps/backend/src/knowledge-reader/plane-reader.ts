@@ -357,15 +357,22 @@ async function search(
 
 /**
  * The words of a query in lower case, each one time: letters and digits of
- * at least three characters. They place a snippet and rank linked items.
+ * at least two characters, with no stop word. They place a snippet and rank
+ * linked items.
  */
 export function queryWords(query: string): string[] {
+  // Words that a question has with no meaning of its own.
+  const stop = new Set(
+    "a an and are as at be by can did do does for from has have how in is it of on or the this that to was were what when where which who why with".split(
+      " ",
+    ),
+  )
   return [
     ...new Set(
       query
         .toLowerCase()
         .split(/[^\p{L}\p{N}]+/u)
-        .filter((word) => word.length > 2),
+        .filter((word) => word.length > 1 && !stop.has(word)),
     ),
   ]
 }

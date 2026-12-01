@@ -653,6 +653,28 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
       ).toBe(2)
     })
 
+    it("keeps a call with 7 long refs that fail and 1 that reads under the hard cap", async () => {
+      const result = await call("read_file", {
+        refs: [
+          "knowledge/runbooks/deploy.md",
+          ...Array.from(
+            { length: 7 },
+            (_, index) => `knowledge/${String(index).repeat(1_000)}.md`,
+          ),
+        ],
+      })
+      expect(result.isError).toBeFalsy()
+      expect(JSON.stringify(result).length).toBeLessThan(HARD_CAP_CHARS)
+      const files = result.structuredContent?.files as Array<{
+        content?: string
+        error?: { code: string }
+      }>
+      expect(files[0]?.content).toBe("# Deploy\n\nRun the pipeline.")
+      expect(files.slice(1).map((file) => file.error?.code)).toEqual(
+        Array.from({ length: 7 }, () => "unknown_ref"),
+      )
+    })
+
     it("takes path as an alias of ref, and fails a call whose refs all fail with the first error", async () => {
       const alias = await readOne({ path: "knowledge/runbooks/deploy.md" })
       expect(alias.structuredContent).toMatchObject({

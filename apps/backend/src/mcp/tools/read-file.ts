@@ -499,11 +499,12 @@ function fileError(ref: string, error: unknown): FileError {
         step: "mcp.read_file.ref_failed",
       },
     )
+  // Short, so that 8 failed refs stay far under the cap of one result.
   return {
-    ref,
+    ref: truncateText(ref, 200),
     error: {
       code: known.code,
-      message: known.message,
+      message: truncateText(known.message, 400),
       retryable: known.retryable,
     },
   }
