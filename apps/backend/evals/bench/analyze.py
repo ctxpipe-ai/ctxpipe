@@ -246,8 +246,17 @@ def generation(by_arm, tasks_meta, rules, l0_wins, builds):
             "argErrorRate": round(sum(r["argErrors"] for r in runs) / mcp_calls, 4) if mcp_calls else None,
             "keep": rule,
         })
+    # A candidate of the invocation with no counted run (each run invalid, or
+    # an unresolved infrastructure error) has a row too: it is inconclusive.
+    for name, build in sorted((builds or {}).items()):
+        if name != build_of(KEPT) and f"ctx:{name}" not in by_arm:
+            rows.append({
+                "arm": f"ctx:{name}", "ref": build.get("ref"), "sha": build.get("sha"), "verdict": "inconclusive",
+                "score": None, "usdPerTask": None, "adoption": None, "argErrorRate": None, "keep": None,
+                "reason": "no counted run: each run is invalid or has an unresolved infrastructure error",
+            })
     order = {"keep": 0, "inconclusive": 1}
-    ranked = sorted((r for r in rows if r["verdict"] in order), key=lambda r: (order[r["verdict"]], -(r["keep"]["guards"][0]["delta"] or 0)))
+    ranked = sorted((r for r in rows if r["verdict"] in order and r["keep"]), key=lambda r: (order[r["verdict"]], -(r["keep"]["guards"][0]["delta"] or 0)))
     # The top two go to the holdout confirmation.
     return {"rows": rows, "top": [r["arm"] for r in ranked[:2]]}
 
@@ -400,7 +409,8 @@ def analyze(folder, pass_at, l0_wins=()):
         }
         if KEPT in by_arm:
             entry["processMetrics"] = process_metrics(by_arm)
-        if KEPT in by_arm and len([a for a in by_arm if a.startswith("ctx:")]) > 1:
+        candidates = [name for name in invocation.get("builds") or {} if name != build_of(KEPT)]
+        if KEPT in by_arm and (candidates or len([a for a in by_arm if a.startswith("ctx:")]) > 1):
             entry["generation"] = generation(by_arm, tasks_meta, rules["keep"], l0_wins, invocation.get("builds"))
         if any(r.get("sentinel") for r in runs):
             entry["sentinel"] = sentinel_drift(runs, rules["sentinel"])
@@ -482,6 +492,9 @@ def markdown(report):
             lines += ["| Arm | Build | Verdict | Paired tasks | Score | Score Δ (95% CI) | $/task | $ Δ (95% CI) | Harm Δ (95% CI) | Adoption | Adoption gain (95% CI) | Arg error rate | Arg error gain (95% CI) | L0 win |",
                       "| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |"]
             for r in gen["rows"]:
+                if not r["keep"]:
+                    lines.append(f"| {r['arm']} | {r['ref']} `{(r['sha'] or '')[:8]}` | **{r['verdict']}** | 0 | | | | | | | | | | |")
+                    continue
                 score, cost, harm = r["keep"]["guards"]
                 args_gain, adoption = r["keep"]["process"]
                 lines.append(
@@ -490,8 +503,8 @@ def markdown(report):
                 )
             lines.append("")
             for r in gen["rows"]:
-                if r["keep"]["reasons"]:
-                    lines.append(f"- {r['arm']}: " + "; ".join(r["keep"]["reasons"]) + ".")
+                if reasons := (r["keep"] or {}).get("reasons") or ([r["reason"]] if r.get("reason") else []):
+                    lines.append(f"- {r['arm']}: " + "; ".join(reasons) + ".")
             lines.append("")
             if gen["top"]:
                 refs = " ".join(f"--candidate {next(r['ref'] for r in gen['rows'] if r['arm'] == arm)}" for arm in gen["top"])

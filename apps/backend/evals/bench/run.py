@@ -315,13 +315,15 @@ def stopped_cost(gateway_dir, config, run_cap):
 
     The model gateway wrote the spend of the agent after each answer
     (`spend.json`), so that part counts as measured. The server calls and
-    the judge panel keep their reserve. `run_cap`: the cap of the tier or of
-    --run-cap-usd, else the cap of the model of the run id. With no spend
-    file, or no known cap, the run keeps its full reserve.
+    the judge panel keep their reserve. The cap is the cap of the run
+    (`cap.txt`); a run of an older runner has none, and then `run_cap` (the
+    cap of the tier or of --run-cap-usd), else the cap of the model of the
+    run id. With no spend file, or no known cap, the run keeps its full reserve.
     """
     reserve = float((gateway_dir / "reserve.txt").read_text())
     spend = read_json(gateway_dir / "spend.json")
-    cap = run_cap if run_cap is not None else config["models"].get(gateway_dir.name.split("-")[1], {}).get("runCapUsd")
+    cap_file = gateway_dir / "cap.txt"
+    cap = float(cap_file.read_text()) if cap_file.is_file() else run_cap if run_cap is not None else config["models"].get(gateway_dir.name.split("-")[1], {}).get("runCapUsd")
     if not isinstance(spend.get("usd"), (int, float)) or cap is None:
         return reserve
     return min(reserve, reserve - cap + spend["usd"])
@@ -372,21 +374,23 @@ def remove_dead_trials():
         print(f"removed {len(dead)} stopped trials of earlier invocations", flush=True)
 
 
-def start_builds(builds):
+def start_builds(builds, started):
     """One backend of the bench stack for each build of a generation (`stack.sh backend start --name`).
 
     `builds` maps a name to a git ref. Each backend runs the checkout of its
     ref on its own port and its own copy of the database of the knowledge
     plane of its projection (`stack.sh plane`), and its spans have their own
-    environment (`local-bench-<name>`).
+    environment (`local-bench-<name>`). `started` gets the name of each
+    backend that this call started, so that only those stop at the end.
     """
     endpoints = {}
     for index, (name, ref) in enumerate(builds.items()):
         checkout = stack("checkout", ref)
         # The first build of a generation takes port 3670, each next one the next port.
-        started = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
-        endpoints[name] = {"url": started["mcpUrl"], "telemetry": started["telemetryEnv"], "ref": ref, "sha": Path(checkout).name, "plane": started["plane"]}
-        print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {started['mcpUrl']} on the plane {started['plane']} (spans {started['telemetryEnv']})", flush=True)
+        backend = json.loads(stack("backend", "start", checkout, "--name", name, "--port", str(3670 + index)))
+        started.append(name)
+        endpoints[name] = {"url": backend["mcpUrl"], "telemetry": backend["telemetryEnv"], "ref": ref, "sha": Path(checkout).name, "plane": backend["plane"]}
+        print(f"build {name}: {ref} at {Path(checkout).name[:12]} serves {backend['mcpUrl']} on the plane {backend['plane']} (spans {backend['telemetryEnv']})", flush=True)
     return endpoints
 
 
@@ -498,7 +502,7 @@ def main():
         raise SystemExit(f"{len(failed)} runs of {args.out} did not use the Anthropic BYOK key (for example {failed[0]}): start a new run folder after the fix")
     endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
-    state = {"spent": spent, "reserved": 0.0, "running": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
+    state = {"spent": spent, "reserved": 0.0, "running": 0, "renewing": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
 
     def append(run):
         with lock:
@@ -528,17 +532,22 @@ def main():
     def renew(reserve):
         """The reserve of the next attempt of a run, which keeps its agent slot: wait only for the cap."""
         with lock:
-            while True:
-                if state["stop"]:
-                    return False
-                if state["spent"] + state["reserved"] + reserve <= cap_usd:
-                    state["reserved"] += reserve
-                    return True
-                # Only this run is in flight: no other run frees a reserve.
-                if state["running"] == 1:
-                    stop_at_cap(reserve)
-                    return False
-                lock.wait()
+            state["renewing"] += 1
+            try:
+                while True:
+                    if state["stop"]:
+                        return False
+                    if state["spent"] + state["reserved"] + reserve <= cap_usd:
+                        state["reserved"] += reserve
+                        return True
+                    # Each run in flight waits here: no attempt runs that can free a reserve.
+                    if state["renewing"] == state["running"]:
+                        stop_at_cap(reserve)
+                        lock.notify_all()
+                        return False
+                    lock.wait()
+            finally:
+                state["renewing"] -= 1
 
     def settle(reserve, cost):
         """The end of an attempt: its cost replaces its reserve; the run keeps its slot."""
@@ -595,6 +604,8 @@ def main():
             config_path.write_text(json.dumps(job_config(args, config, twin, arm_name, arm, model, task_dir, run_id, files), indent=2))
             (args.out / "gateway" / run_id).mkdir(parents=True)
             (args.out / "gateway" / run_id / "reserve.txt").write_text(str(reserve))
+            # The cap of the run in the gateway: the cost of a stopped run reads it, not the cap of a later invocation.
+            (args.out / "gateway" / run_id / "cap.txt").write_text(str(model["runCapUsd"]))
             snapshot = {}
             if arm.get("sourceTools"):
                 (args.out / "sources" / run_id).mkdir(parents=True)
@@ -664,10 +675,13 @@ def main():
             cache_path.parent.mkdir(parents=True, exist_ok=True)
             cache_path.write_text(json.dumps(run))
 
+    # A backend of the same name that another invocation runs makes the
+    # start fail; it is not this invocation's, so it does not stop.
+    started_backends = []
     try:
         remove_dead_trials()
         if builds:
-            endpoints = start_builds(builds)
+            endpoints = start_builds(builds, started_backends)
         invocation = args.out / "invocation.json"
         builds_of = lambda value: {name: b["sha"] for name, b in (value or {}).items()}
         new_builds = {name: {"ref": e["ref"], "sha": e["sha"], "mcpUrl": e["url"], "telemetryEnv": e["telemetry"], "plane": e["plane"]} for name, e in endpoints.items()} if builds else None
@@ -730,6 +744,10 @@ def main():
         if state["stop"]:
             print(state["stop"], flush=True)
             return state["status"]
+        if waiting := [r["runId"] for r in runs if (r.get("byok") or {}).get("unread")]:
+            # Not done: the next invocation reads the late records (`reread`) and counts these runs.
+            print(f"{len(waiting)} runs wait for their OpenRouter generation record (for example {waiting[0]}): they count in no report until a later invocation of the same folder reads it", flush=True)
+            return state["status"] or 6
         if smoke:
             report = analyze(args.out, 1.0)
             verdict = tiers.smoke_verdict(report, tier["verdict"])
@@ -741,9 +759,8 @@ def main():
             return 0 if verdict["pass"] else 1
         return state["status"]
     finally:
-        if builds:
-            for name in builds:
-                subprocess.run([str(BENCH / "stack.sh"), "backend", "stop", "--name", name], check=False)
+        for name in started_backends:
+            subprocess.run([str(BENCH / "stack.sh"), "backend", "stop", "--name", name], check=False)
         if runs:
             print(write_report(args.out))
         if state["generations"]:

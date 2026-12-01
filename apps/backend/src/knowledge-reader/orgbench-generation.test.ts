@@ -274,9 +274,16 @@ describe("a generation", () => {
 
   it("counts the measured agent spend of a run that a stopped invocation left, and the reserve of its other parts", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-stopped-"))
-    const gateway = (name: string, reserve: number, spend?: object) => {
+    const gateway = (
+      name: string,
+      reserve: number,
+      spend?: object,
+      cap?: number,
+    ) => {
       mkdirSync(join(dir, name))
       writeFileSync(join(dir, name, "reserve.txt"), String(reserve))
+      if (cap !== undefined)
+        writeFileSync(join(dir, name, "cap.txt"), String(cap))
       if (spend)
         writeFileSync(join(dir, name, "spend.json"), JSON.stringify(spend))
       return join(dir, name)
@@ -295,6 +302,10 @@ describe("a generation", () => {
     ).toBeCloseTo(1.17)
     expect(
       cost(gateway("bench-sonnet-ctx-kept-b", 1.42, { usd: 0.1 }), "0.5"),
+    ).toBeCloseTo(1.02)
+    // The cap of the run itself, not a higher cap of the next invocation.
+    expect(
+      cost(gateway("bench-sonnet-ctx-kept-e", 1.42, { usd: 0.1 }, 0.5), "1"),
     ).toBeCloseTo(1.02)
     // No spend file, or a model with no known cap: the full reserve.
     expect(cost(gateway("bench-sonnet-ctx-kept-c", 1.92), "null")).toBe(1.92)
@@ -348,6 +359,8 @@ describe("a generation", () => {
           c1: build("more-adoption", "b".repeat(40)),
           c2: build("worse-score", "c".repeat(40)),
           c3: build("same", "d".repeat(40)),
+          // Each run of c4 is invalid: no counted run.
+          c4: build("all-invalid", "e".repeat(40)),
         },
       }),
     )
@@ -425,10 +438,19 @@ describe("a generation", () => {
       report.groups[0].arms["ctx:kept-no-tool-search"].toolSearchRuns,
     ).toBe(0)
     expect(report.groups[0].arms["ctx:kept"].toolSearchRuns).toBe(12)
+    // A candidate with no counted run has a row, and is never a top one.
+    expect(rows["ctx:c4"]).toMatchObject({
+      ref: "all-invalid",
+      verdict: "inconclusive",
+      keep: null,
+    })
     expect(generation.top).toEqual(["ctx:c1", "ctx:c3"])
     const markdown = readFileSync(join(dir, "report.md"), "utf8")
     expect(markdown).toContain(
       "`run.py --tier holdout --kept origin/main --candidate more-adoption --candidate same --out RUN`",
+    )
+    expect(markdown).toContain(
+      "- ctx:c4: no counted run: each run is invalid or has an unresolved infrastructure error.",
     )
   })
 })

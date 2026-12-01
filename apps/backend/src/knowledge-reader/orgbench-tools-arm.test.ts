@@ -128,7 +128,7 @@ topic: ${name}
 resolved: false
 url: https://chat.zulip.org/#narrow/channel/3/near/${first}
 firstMessageId: ${first}
-firstMessageAt: ${messages[0][1]}
+firstMessageAt: ${messages[0]?.[1]}
 lastMessageAt: ${messages.at(-1)?.[1]}
 messages: ${messages.length}
 ---
@@ -524,6 +524,7 @@ print(json.dumps({
         name: "github",
         transport: "streamable-http",
         url: "http://github-snapshot:8082/",
+        // oxlint-disable-next-line no-template-curly-in-string -- Compose expands the variable, not JavaScript
         headers: { Authorization: "Bearer ${GITHUB_SNAPSHOT_TOKEN}" },
       },
     ])

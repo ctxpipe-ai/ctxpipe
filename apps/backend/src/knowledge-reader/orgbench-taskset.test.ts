@@ -55,7 +55,12 @@ function grade(gold: unknown, answer: string) {
         encoding: "utf8",
       },
     ),
-  ) as { reward: number; citation?: number; needsPanel?: boolean }
+  ) as {
+    reward: number
+    citation?: number
+    needsPanel?: boolean
+    predicted?: string[]
+  }
 }
 
 const REPOS = ["zulip", "zulip-flutter", "zulip-terminal"]
