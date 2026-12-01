@@ -9,8 +9,12 @@ Zulip twin). A candidate is kept when its trail holds two sources or more
 repositories or more. A pull request anchor also needs a wiki page or a
 mail thread in its trail, or two repositories: a pull request and the Jira
 issue that it fixes is a fix, not a decision trail. Each record of the
-trail is a path of the context repo, with its text, so that the drafter and
-the judge panel can pick the gold (3 to 4 records) from it.
+trail is a path of the context repo, with its text and its vendor URL (the
+Jira browse URL, the cwiki page URL, the lists.apache.org thread URL, or the
+GitHub URL), so that the drafter and the judge panel can pick the gold (3 to
+4 records) from it. The refs map gives the store ref of each path, and the
+store ref gives the vendor URL. The front matter of a context document holds
+the URL of its mirror shape (Linear, Slack), not the vendor URL.
 
 The links that the miner follows:
 - `FLINK-123`, and a Jira browse URL: the Jira issue (Linear shape);
@@ -88,6 +92,7 @@ class Context:
 
     def __init__(self, root: Path, clone: Path, refs: dict):
         self.clone = clone
+        self.urls = {path: vendor_url(ref, path) for ref, path in refs.items()}
         store = root / "store"
         self.jira = {ref[5:]: path for ref, path in refs.items() if ref.startswith("jira:")}
         self.pages = {ref[11:]: path for ref, path in refs.items() if ref.startswith("confluence:")}
@@ -156,9 +161,17 @@ def repo_of(ref: str) -> str | None:
     return ref.split("/")[3] if ref.startswith("github/") else None
 
 
-def url_of(ref: str, text: str) -> str:
-    head = frontmatter(text) if text.startswith("---") else {}
-    return head.get("url") or head.get("permalink") or ref
+def vendor_url(ref: str, path: str) -> str:
+    """The URL at its vendor of a store ref, whose context path is `path`."""
+    kind, _, key = ref.partition(":")
+    if kind == "jira":
+        return f"https://issues.apache.org/jira/browse/{key}"
+    if kind == "confluence":
+        return f"https://cwiki.apache.org/confluence/pages/viewpage.action?pageId={key}"
+    if kind == "mail":
+        return f"https://lists.apache.org/thread/{key.split('/', 1)[1]}"
+    repo, number = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key).groups()
+    return f"https://github.com/{repo}/{'pull' if path.startswith('github/pulls/') else 'issues'}/{number}"
 
 
 def trail(context: Context, records: list[str], anchor_ref: str | None) -> list[str]:
@@ -279,7 +292,7 @@ def main():
             evidence = []
             for ref in found:
                 text = context.text(ref)
-                evidence.append({"ref": ref, "kind": kind(ref), "url": url_of(ref, text), "text": EMAIL.sub("[email]", text)})
+                evidence.append({"ref": ref, "kind": kind(ref), "url": context.urls[ref], "text": EMAIL.sub("[email]", text)})
             candidates.append({
                 "id": f"flink-t5-{source}-{anchor['key'].lower()}",
                 "family": "T5",
