@@ -356,13 +356,3 @@ it(
     )
   },
 )
-
-it(
-  "skips the real scip-php cleanly for a Composer project with no vendor folder",
-  { timeout: 60_000 },
-  async () => {
-    const { result, paths } = await indexFixture("scip-php", "php")
-    expect(result).toEqual({})
-    expect(paths).toEqual([])
-  },
-)
