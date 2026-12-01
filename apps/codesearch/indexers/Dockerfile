@@ -128,7 +128,7 @@ RUN set -eu; \
   scip-clang --compdb-path=compile_commands.json --index-output-path=/tmp/cpp.scip; \
   grep -aq 'fixture/Greeter#greet(' /tmp/cpp.scip; \
   cd /fixtures/ruby; \
-  scip-ruby --index-file /tmp/ruby.scip; \
+  scip-ruby --no-config . --index-file /tmp/ruby.scip; \
   grep -aq 'Fixture#Greeter#greet()' /tmp/ruby.scip; \
   scip-clang --version; scip-ruby --version
 

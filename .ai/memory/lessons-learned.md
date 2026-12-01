@@ -14,6 +14,7 @@ These lessons moved to the instructions that agents always read. Do not add them
 | `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
 | Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
 | Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and root [AGENTS.md](../../AGENTS.md) Local agent memory |
+| Memory capture hooks: no `PostToolUse` observe; the Stop hook prints `{}` and never continues a turn | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences and the 2026-12-01 amendment |
 | `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
 | Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
 | `rounded-md`, React Aria first, CSS-first responsive layout, selected chrome on the click, no shell remount | [apps/ui/AGENTS.md](../../apps/ui/AGENTS.md) |
@@ -421,12 +422,6 @@ Read this when you set up or change a deployment: Railway production or previews
 - **Category:** convention
 - **Date:** 2026-08-19
 - **Source:** slack-connector PR-267 live diagnosis (`SlackTest` environment PEM valid; stored connection PEM failed with `ERR_OSSL_NO_START_LINE`)
-
-### Claude Code Stop hooks cannot use additionalContext
-- **Rule:** Emit top-level `decision: "block"` + `reason` on Claude Code Stop (same as Codex). Do **not** emit `hookSpecificOutput.additionalContext` on Stop: older CLIs and stale long-lived sessions reject the whole object (non-blocking → turn ends). Fresh 2.1.163+ accepts `additionalContext`, but the portable contract must not require it. Claude capture is **UserPromptSubmit + Stop** only — do not install `PostToolUse` observe (tool dumps become fake lessons). Stop continuation is **one-shot**: already-surfaced ids must not `decision: block` again on later turns.
-- **Category:** convention
-- **Date:** 2026-08-31
-- **Source:** Claude Code 2.1.251 Stop hook validation failure after `npx ctxpipe init`; [anthropics/claude-code#50682](https://github.com/anthropics/claude-code/issues/50682)
 
 ### Distributed OAuth connectors require a clean external-workspace acceptance test
 - **Rule:** Never treat a provider workspace that already hosts the development app as proof that a new customer installation works. OAuth grants can be workspace-specific, additive, and contaminated by dashboard installs or earlier re-authorisations; Slack can also silently suppress Events API delivery when the installed token lacks an event scope. Before shipping a distributed connector, install it through the product OAuth flow into a fresh second workspace, inspect the returned and live token scopes, exercise the real webhook-to-durable-output path, and test re-authorisation after a required scope changes. Keep provider app configuration in a committed manifest and CI-check its scopes against the backend request.

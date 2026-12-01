@@ -10,6 +10,9 @@ import { readFileSync } from "node:fs"
 
 import { CtxPipe } from "@ctxpipe/aws-cdk"
 import * as cdk from "aws-cdk-lib"
+import * as acm from "aws-cdk-lib/aws-certificatemanager"
+import * as ec2 from "aws-cdk-lib/aws-ec2"
+import * as route53 from "aws-cdk-lib/aws-route53"
 
 const config = JSON.parse(
   readFileSync(new URL("../${appConfigFile}", import.meta.url), "utf8"),
@@ -21,12 +24,59 @@ const stack = new cdk.Stack(app, config.stackName, {
   env: { account: process.env.CDK_DEFAULT_ACCOUNT, region: config.region },
 })
 
+// The VPC of --vpc-id, from the ids that init read: no lookup at synth.
+const network = config.network
+const subnets = (kind, list) => ({
+  subnets: list.map((subnet) =>
+    ec2.Subnet.fromSubnetAttributes(stack, \`\${kind}\${subnet.id}\`, {
+      subnetId: subnet.id,
+      availabilityZone: subnet.availabilityZone,
+      routeTableId: subnet.routeTableId,
+      ipv4CidrBlock: subnet.cidr,
+    }),
+  ),
+})
+
 new CtxPipe(stack, "CtxPipe", {
   size: config.size,
   customDomain: {
     domainName: config.domain,
-    hostedZoneId: config.hostedZoneId,
+    // With no hosted zone, the DNS is external: the DNS admin adds the
+    // records of the output DnsRecords.
+    ...(config.hostedZoneId && {
+      hostedZone: route53.HostedZone.fromHostedZoneAttributes(stack, "Zone", {
+        hostedZoneId: config.hostedZoneId,
+        zoneName: config.hostedZoneName,
+      }),
+    }),
+    ...(config.certificateArn && {
+      certificate: acm.Certificate.fromCertificateArn(
+        stack,
+        "Certificate",
+        config.certificateArn,
+      ),
+    }),
   },
+  ...(network && {
+    network: {
+      vpc: ec2.Vpc.fromVpcAttributes(stack, "Vpc", {
+        vpcId: network.vpcId,
+        vpcCidrBlock: network.vpcCidr,
+        availabilityZones: [
+          ...new Set(
+            [...network.publicSubnets, ...network.privateSubnets].map(
+              (subnet) => subnet.availabilityZone,
+            ),
+          ),
+        ],
+      }),
+      publicSubnets: subnets("Public", network.publicSubnets),
+      privateSubnets: subnets("Private", network.privateSubnets),
+    },
+  }),
+  ...(config.allowedCidrs && {
+    loadBalancer: { allowedCidrs: config.allowedCidrs },
+  }),
   // The default Bedrock models are models that a new AWS account can call.
   modelProvider: { kind: "bedrock" },
   // The decision model of the knowledge plane (Jev on OpenRouter). The key is

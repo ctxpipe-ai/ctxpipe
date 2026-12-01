@@ -27,15 +27,11 @@ Hook candidates that are any of:
 - compiler / test output
 - grep / search payloads
 - echoes of Markdown we just wrote
-- “Memory candidates” Stop follow-ups
-
-Hook follow-ups are **not** user product requests. If they fail this bar, dismiss the
-ids and end the turn — do not start a research turn.
 
 ## Close the candidate lifecycle
 
-After durable Markdown is written (or you reject the candidate), mark ids so they
-leave the pending/surfaced sets:
+After durable Markdown is written (or you reject the candidate), close each id so it
+leaves the open candidates:
 
 ```bash
 npx -y ctxpipe memory capture promote <candidateId>

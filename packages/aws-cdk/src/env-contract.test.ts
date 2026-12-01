@@ -9,6 +9,7 @@ import {
   serviceFindings,
 } from "../../../apps/backend/src/config/deploy-env-contract"
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 const secret = (value: string) => cdk.SecretValue.unsafePlainText(value)
@@ -29,10 +30,7 @@ function taskEnvironments(
   new CtxPipe(stack, "CtxPipe", {
     orgSlug: "acme",
     size,
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     // Bedrock has no decision model, so its install sets one.
     ...(modelKind === "bedrock" && {
       decisionModel: {

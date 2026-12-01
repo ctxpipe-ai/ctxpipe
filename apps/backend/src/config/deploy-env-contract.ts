@@ -50,7 +50,6 @@ const SERVICE_SETTINGS: Record<
       "CODESEARCH_URL",
       "CLICKHOUSE_URL",
       "MODEL_PROVIDER_ALLOWLIST",
-      "SMTP_CONNECTION_URL",
       "EMAIL_FROM_ADDRESS",
       "GITHUB_CLIENT_ID",
       "GITHUB_CLIENT_SECRET",
@@ -59,8 +58,12 @@ const SERVICE_SETTINGS: Record<
       "GITHUB_WEBHOOK_SECRET",
       "GITHUB_APP_SLUG",
     ],
-    // The construct and its docs page offer GitHub sign-in only.
+    // The construct sends mail through the SES API with the task role.
+    construct: ["EMAIL_TRANSPORT"],
     compose: [
+      // The construct sends mail through the SES API, not SMTP.
+      "SMTP_CONNECTION_URL",
+      // The construct and its docs page offer GitHub sign-in only.
       "GOOGLE_CLIENT_ID",
       "GOOGLE_CLIENT_SECRET",
       "MICROSOFT_CLIENT_ID",

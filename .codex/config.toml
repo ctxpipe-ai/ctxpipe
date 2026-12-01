@@ -7,11 +7,6 @@
 type = "command"
 command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event UserPromptSubmit"
 
-[[hooks.PostToolUse]]
-[[hooks.PostToolUse.hooks]]
-type = "command"
-command = "bash \"$(git rev-parse --show-toplevel)/.agents/hooks/memory-capture.sh\" memory capture observe --host codex --event PostToolUse"
-
 [[hooks.Stop]]
 [[hooks.Stop.hooks]]
 type = "command"

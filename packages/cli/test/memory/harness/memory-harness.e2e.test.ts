@@ -78,19 +78,16 @@ function readCandidates(cwd: string): CandidateRow[] {
 }
 
 function readLifecycle(cwd: string): {
-  surfaced: string[]
   promoted: string[]
   dismissed: string[]
 } {
   const path = join(cwd, ".ai", "memory", "events", "lifecycle.json")
-  if (!existsSync(path)) return { surfaced: [], promoted: [], dismissed: [] }
+  if (!existsSync(path)) return { promoted: [], dismissed: [] }
   const data = JSON.parse(readFileSync(path, "utf8")) as {
-    surfaced?: string[]
     promoted?: string[]
     dismissed?: string[]
   }
   return {
-    surfaced: Array.isArray(data.surfaced) ? data.surfaced : [],
     promoted: Array.isArray(data.promoted) ? data.promoted : [],
     dismissed: Array.isArray(data.dismissed) ? data.dismissed : [],
   }
@@ -98,7 +95,7 @@ function readLifecycle(cwd: string): {
 
 describe("memory harness e2e (Layer A)", () => {
   it(
-    "init → observe fixtures → summary → promote → recall → upgrade cleanup",
+    "init → observe fixtures → Stop ends the turn → summary → promote → recall → upgrade cleanup",
     { timeout: 30_000 },
     () => {
       const cwd = mkdtempSync(join(tmpdir(), "ctxpipe-mem-harness-"))
@@ -175,7 +172,8 @@ describe("memory harness e2e (Layer A)", () => {
       ).toBe(true)
       const cursorCount = afterObserve.length
 
-      // 2b) Claude Stop finalize: observe + summarize + ack after stdout
+      // 2b) Claude Stop finalize: observe only; the turn always ends (`{}`),
+      // also with open candidates.
       const claudeStop = {
         ...(JSON.parse(
           readFileSync(join(FIXTURES, "claude-stop.json"), "utf8"),
@@ -196,18 +194,7 @@ describe("memory harness e2e (Layer A)", () => {
         home,
         JSON.stringify(claudeStop),
       )
-      expect(finalizeOut.trim().length).toBeGreaterThan(0)
-      const lastLine = finalizeOut.trim().split("\n").at(-1)
-      expect(lastLine).toBeTruthy()
-      if (!lastLine) throw new Error("expected finalize stdout line")
-      const stopPayload = JSON.parse(lastLine) as Record<string, unknown>
-      expect(stopPayload).toEqual(
-        expect.objectContaining({
-          decision: "block",
-          reason: expect.stringMatching(/Memory candidates/),
-        }),
-      )
-      expect(stopPayload.hookSpecificOutput).toBeUndefined()
+      expect(JSON.parse(finalizeOut.trim())).toEqual({})
 
       const afterFinalize = readCandidates(cwd)
       expect(afterFinalize.length).toBeGreaterThan(cursorCount)
@@ -222,17 +209,16 @@ describe("memory harness e2e (Layer A)", () => {
         .map((c) => c.candidateId as string)
       expect(claudeIds.length).toBeGreaterThan(0)
 
-      const lifecycleAfterStop = readLifecycle(cwd)
-      // Finalize must summarize then ack *including* newly observed Claude ids
-      // (observe-after-ack ordering regressions leave Claude pending forever).
-      for (const id of claudeIds) {
-        expect(lifecycleAfterStop.surfaced).toContain(id)
-      }
-      for (const row of afterObserve) {
-        if (row.candidateId) {
-          expect(lifecycleAfterStop.surfaced).toContain(row.candidateId)
-        }
-      }
+      // 2c) The inbox is reviewed on request: summary lists it, status counts it.
+      const summaryOut = run(cwd, ["memory", "capture", "summary"], home)
+      expect(summaryOut).toContain(
+        `Memory candidates (${afterFinalize.length} open)`,
+      )
+      for (const id of claudeIds) expect(summaryOut).toContain(id)
+      const status = JSON.parse(
+        run(cwd, ["memory", "status", "--json"], home),
+      ) as { openCandidates: number }
+      expect(status.openCandidates).toBe(afterFinalize.length)
 
       // Hooks must not have written an ADR
       const decisions = join(cwd, ".ai", "memory", "decisions")
@@ -241,10 +227,9 @@ describe("memory harness e2e (Layer A)", () => {
         : ""
       expect(adrIndex).not.toMatch(/ADR-\d{3}-/)
 
-      // 3) Promote one surfaced candidate via CLI; plant durable Markdown
-      const promotedId = lifecycleAfterStop.surfaced[0]
-      expect(promotedId).toBeTruthy()
-      if (!promotedId) throw new Error("expected surfaced candidate id")
+      // 3) Promote one candidate via CLI; plant durable Markdown
+      const promotedId = claudeIds[0]
+      if (!promotedId) throw new Error("expected a Claude candidate id")
       const lessonPath = join(cwd, ".ai", "memory", "lessons-learned.md")
       const planted =
         "Planted harness fact: billing service canonical port is 4000."
@@ -270,7 +255,6 @@ describe("memory harness e2e (Layer A)", () => {
       })
       const lifecycleAfterPromote = readLifecycle(cwd)
       expect(lifecycleAfterPromote.promoted).toContain(promotedId)
-      expect(lifecycleAfterPromote.surfaced).not.toContain(promotedId)
 
       // 4) Recall durable Markdown excluding events/ (no ripgrep dependency in CI)
       const hits = searchMarkdown(

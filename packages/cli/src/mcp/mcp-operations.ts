@@ -1,16 +1,24 @@
+import { realpathSync } from "node:fs"
 import { homedir } from "node:os"
-import { join, resolve } from "node:path"
+import { dirname, join, relative, resolve } from "node:path"
 
 import type { Client, McpAuthMode, Scope } from "../constants.js"
 import { CLIENTS, DEFAULT_BASE_URL, MCP_AUTH_MODES } from "../constants.js"
+import { entryExists } from "../fs-operations.js"
+import {
+  storedCaptureScript,
+  withCaptureRunner,
+} from "../memory/capture-runner.js"
 import { resolveRepoRoot } from "../memory/paths.js"
 import {
   AI_MEMORY_RULE,
+  AI_MEMORY_RULE_BODY,
   DECISIONS_INDEX_SEED,
   GLOSSARY_SEED,
   LESSONS_SEED,
   MEMORY_INDEX_SEED,
   MEMORY_README_SEED,
+  MEMORY_RULE_PATH,
   mergeGitignoreForMemory,
   PRDS_INDEX_SEED,
   PRODUCT_CONTEXT_SEED,
@@ -67,7 +75,16 @@ export type RemovePathOperation = {
   description: string
 }
 
+/** A relative symlink at `path` that points to `target`. */
+export type SymlinkOperation = {
+  type: "symlink"
+  path: string
+  target: string
+  description: string
+}
+
 export type Operation =
+  | SymlinkOperation
   | WriteJsonOperation
   | RunOperation
   | ManualOperation
@@ -79,6 +96,8 @@ export type OperationContext = {
   cwd: string
   homeDir: string
   commandExists: (command: string) => boolean
+  /** The capture script of the repository, or null for `npx -y ctxpipe`. */
+  captureScript: string | null
 }
 
 export function createOperationContext(
@@ -88,6 +107,7 @@ export function createOperationContext(
   return {
     homeDir: homedir(),
     commandExists: () => false,
+    captureScript: storedCaptureScript(resolvedCwd),
     ...overrides,
     cwd: resolvedCwd,
   }
@@ -96,10 +116,12 @@ export function createOperationContext(
 function minimalRepoConfigFields({
   org,
   baseUrl,
+  captureScript,
   existing = {},
 }: {
   org?: string | null
   baseUrl: string
+  captureScript: string | null
   existing?: JsonObject
 }): JsonObject {
   const next: JsonObject = {}
@@ -117,6 +139,7 @@ function minimalRepoConfigFields({
   if (normalized !== DEFAULT_BASE_URL) {
     next.baseUrl = normalized
   }
+  if (captureScript) next.memoryCaptureScript = captureScript
   return next
 }
 
@@ -135,7 +158,11 @@ export function buildCtxpipeConfigOperation({
     path: configPath,
     description: `write repo ctxpipe config at ${relativePath(configPath, context.cwd)}`,
     content() {
-      return minimalRepoConfigFields({ org, baseUrl })
+      return minimalRepoConfigFields({
+        org,
+        baseUrl,
+        captureScript: context.captureScript,
+      })
     },
   }
 }
@@ -156,7 +183,12 @@ export function buildMemoryConfigOperation({
     path: configPath,
     description: `write memory config at ${relativePath(configPath, context.cwd)}`,
     content(existing = {}) {
-      return minimalRepoConfigFields({ org, baseUrl, existing })
+      return minimalRepoConfigFields({
+        org,
+        baseUrl,
+        captureScript: context.captureScript,
+        existing,
+      })
     },
   }
 }
@@ -185,7 +217,6 @@ export function buildMemoryArtifactOperations({
   const sessions = resolve(memoryRoot, "sessions")
   const prds = resolve(memoryRoot, "PRDs")
   const events = resolve(memoryRoot, "events")
-  const skillsRoot = resolve(context.cwd, ".cursor", "skills")
   const rulesRoot = resolve(context.cwd, ".cursor", "rules")
   const gitignore = resolve(context.cwd, ".gitignore")
 
@@ -235,13 +266,69 @@ export function buildMemoryArtifactOperations({
     },
     {
       type: "write-text",
+      path: resolve(context.cwd, MEMORY_RULE_PATH),
+      description: `install the memory instructions at ${MEMORY_RULE_PATH}`,
+      content: () =>
+        withCaptureRunner(AI_MEMORY_RULE_BODY, context.captureScript),
+    },
+    {
+      type: "write-text",
       path: resolve(rulesRoot, "ai-memory.mdc"),
       description: "install alwaysApply ai-memory rule",
       content: () => AI_MEMORY_RULE,
     },
-    { type: "mkdir", path: skillsRoot, description: "create .cursor/skills" },
-    ...buildMemorySkillOperations(skillsRoot, context),
+    ...buildMemorySkillOperations(sharedSkillsRoot(context), context),
+    ...buildHostSkillOperations(
+      resolve(context.cwd, ".cursor", "skills"),
+      context,
+    ),
   ]
+}
+
+/**
+ * The repository's shared skills folder, where the memory skills go once.
+ * Codex reads repository skills only from there (and the shared agent layout
+ * of ADR-055 keeps all skills there).
+ */
+function sharedSkillsRoot(context: OperationContext): string {
+  return resolve(context.cwd, ".agents", "skills")
+}
+
+/**
+ * The skills of a host's repository skills folder. A missing folder becomes a
+ * link to the shared folder; the shared folder itself needs nothing. A real
+ * host folder keeps its own copies.
+ */
+export function buildHostSkillOperations(
+  hostSkills: string,
+  context: OperationContext,
+): Operation[] {
+  const shared = sharedSkillsRoot(context)
+  if (!entryExists(hostSkills)) {
+    // A Windows symlink needs extra rights, so Windows keeps copies.
+    if (process.platform === "win32") {
+      return buildMemorySkillOperations(hostSkills, context)
+    }
+    const target = relative(dirname(hostSkills), shared)
+    return [
+      {
+        type: "symlink",
+        path: hostSkills,
+        target,
+        description: `link ${relativePath(hostSkills, context.cwd)} to ${target}`,
+      },
+    ]
+  }
+  if (sameFolder(hostSkills, shared)) return []
+  return buildMemorySkillOperations(hostSkills, context)
+}
+
+function sameFolder(a: string, b: string): boolean {
+  try {
+    return realpathSync(a) === realpathSync(b)
+  } catch {
+    return false
+  }
 }
 
 /** Managed skills; always refreshed so upgrades pick up lifecycle/recall guidance. */
@@ -262,7 +349,7 @@ export function buildMemorySkillOperations(
       type: "write-text",
       path,
       description: `install ${name} skill at ${relativePath(path, context.cwd)}`,
-      content: () => content,
+      content: () => withCaptureRunner(content, context.captureScript),
     }
   })
 }

@@ -3,6 +3,7 @@ import { Template } from "aws-cdk-lib/assertions"
 import { describe, expect, it } from "vitest"
 
 import { CtxPipe } from "./ctxpipe"
+import { testDomain } from "./test-fixtures"
 import type { CtxPipeSize } from "./types"
 
 function synthForSize(size: CtxPipeSize): Template {
@@ -12,10 +13,7 @@ function synthForSize(size: CtxPipeSize): Template {
   })
   new CtxPipe(stack, "CtxPipe", {
     size,
-    customDomain: {
-      domainName: "app.example.com",
-      hostedZoneId: "Z0123456789ABCDEF",
-    },
+    customDomain: testDomain(stack),
     modelProvider: {
       kind: "bedrock",
       models: { fast: "openai.gpt-5.5" },
@@ -131,10 +129,7 @@ describe("the deprecated orgSlug prop of 3.x", () => {
       })
       new CtxPipe(stack, "CtxPipe", {
         ...(orgSlug ? { orgSlug } : {}),
-        customDomain: {
-          domainName: "app.example.com",
-          hostedZoneId: "Z0123456789ABCDEF",
-        },
+        customDomain: testDomain(stack),
         modelProvider: { kind: "bedrock", models: { fast: "openai.gpt-5.5" } },
       })
       return Template.fromStack(stack).toJSON()

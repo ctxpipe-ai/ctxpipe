@@ -80,7 +80,8 @@ function repair(cwd: string): string {
   const path = trustedPath(cwd) || trustedPath(cwd, "/usr/bin:/bin")
   if (!path) throw new Error("no PATH folder outside the repository")
   process.env.PATH = path
-  const context = createOperationContext({ cwd })
+  // An automatic repair never runs a script that the repository names.
+  const context = createOperationContext({ cwd, captureScript: null })
   const entries = findLegacyMemoryEntries(context)
   // The 0.2.0 records move in each repository with memory, also when no
   // 0.2.0 entry is left there (for example when a home hook runs).

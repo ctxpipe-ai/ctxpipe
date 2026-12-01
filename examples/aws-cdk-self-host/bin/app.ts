@@ -42,28 +42,89 @@ const decisionModel: CtxPipeProps["decisionModel"] =
       }
     : undefined
 
-// A version before 4.0.0 requires `orgSlug`, and 4.0.0 ignores it. The
-// release test deploys such a version (npm `latest`) with this app.
+/** `CtxPipe` is a construct; AWS resources must live under a {@link cdk.Stack}. */
+const env = {
+  account: process.env.CDK_DEFAULT_ACCOUNT,
+  region: process.env.CDK_DEFAULT_REGION,
+}
+const stack = new cdk.Stack(app, stackName, { stackName, env })
+
+// External DNS (4.0.0 and later): with `certificateArn`, the stack takes
+// that issued certificate, and its output `DnsRecords` gives the records
+// for the DNS admin of the domain.
+const hostedZoneId = String(ctx("hostedZoneId") ?? "")
+const certificateArn = String(ctx("certificateArn") ?? "")
+const domainName = String(ctx("domainName") ?? "")
+// A version before 4.0.0 requires `orgSlug` and `customDomain.hostedZoneId`.
+// 4.0.0 ignores both, and takes `customDomain.hostedZone`. The release test
+// deploys such a version (npm `latest`) with this app.
 const orgSlug = ctx("orgSlug")
+// `certificateArn` wins over the zone of `cdk.json`.
+const customDomain: CtxPipeProps["customDomain"] = !certificateArn
+  ? {
+      domainName,
+      hostedZone: cdk.aws_route53.HostedZone.fromHostedZoneAttributes(
+        stack,
+        "HostedZone",
+        { hostedZoneId, zoneName: String(ctx("hostedZoneName") ?? "") },
+      ),
+      // A spread, so that the 4.0.0 type allows this 3.x prop.
+      ...{ hostedZoneId },
+    }
+  : {
+      domainName,
+      certificate: cdk.aws_certificatemanager.Certificate.fromCertificateArn(
+        stack,
+        "Certificate",
+        certificateArn,
+      ),
+    }
+
+// An existing network (4.0.0 and later), as a customer with a VPC has it:
+// with `newNetwork`, a stack of its own makes a VPC with public and private
+// subnets and one NAT gateway, and the ctxpipe stack goes into it. Delete
+// the ctxpipe stack first: it uses the exports of the network stack.
+const network: CtxPipeProps["network"] = ctx("newNetwork")
+  ? {
+      vpc: new cdk.aws_ec2.Vpc(
+        new cdk.Stack(app, `${stackName}-Network`, {
+          stackName: `${stackName}-Network`,
+          env,
+        }),
+        "Vpc",
+        {
+          maxAzs: 2,
+          natGateways: 1,
+          subnetConfiguration: [
+            { name: "public", subnetType: cdk.aws_ec2.SubnetType.PUBLIC },
+            {
+              name: "private",
+              subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
+            },
+          ],
+        },
+      ),
+      privateSubnets: {
+        subnetType: cdk.aws_ec2.SubnetType.PRIVATE_WITH_EGRESS,
+      },
+    }
+  : undefined
+// The IPv4 CIDRs that the load balancer admits, comma-separated (for
+// example the ranges of Cloudflare in front of the stack).
+const allowedCidrs = String(ctx("allowedCidrs") ?? "")
+  .split(",")
+  .map((cidr) => cidr.trim())
+  .filter(Boolean)
+
 const ctxPipeProps: CtxPipeProps = {
   ...(typeof orgSlug === "string" ? { orgSlug } : {}),
   size,
   modelProvider: { kind: "bedrock", models },
   decisionModel,
-  customDomain: {
-    domainName: String(ctx("domainName") ?? ""),
-    hostedZoneId: String(ctx("hostedZoneId") ?? ""),
-  },
+  customDomain,
+  ...(network ? { network } : {}),
+  ...(allowedCidrs.length > 0 ? { loadBalancer: { allowedCidrs } } : {}),
 }
-
-/** `CtxPipe` is a construct; AWS resources must live under a {@link cdk.Stack}. */
-const stack = new cdk.Stack(app, stackName, {
-  stackName,
-  env: {
-    account: process.env.CDK_DEFAULT_ACCOUNT,
-    region: process.env.CDK_DEFAULT_REGION,
-  },
-})
 
 new CtxPipe(stack, "CtxPipe", ctxPipeProps)
 

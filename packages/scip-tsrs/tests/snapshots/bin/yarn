@@ -1,0 +1,21 @@
+#!/bin/sh
+# The `yarn` of the snapshot tests (tests/snapshots.rs). It writes what
+# `yarn --json workspaces list` of Yarn 2 and later writes in each fixture
+# with `workspaces`: one JSON line for each workspace, the root first. Thus
+# the tests need no Yarn.
+if [ "$*" != "--json workspaces list" ]; then
+  echo "yarn: unexpected arguments: $*" >&2
+  exit 1
+fi
+dir=$(pwd -P)
+case "${dir##*/}" in
+multi-project)
+  printf '%s\n' '{"location":".","name":"multi-project"}' \
+    '{"location":"packages/a","name":"@example/a"}' \
+    '{"location":"packages/b","name":"@example/b"}'
+  ;;
+*)
+  echo "yarn: no workspaces for $dir" >&2
+  exit 1
+  ;;
+esac

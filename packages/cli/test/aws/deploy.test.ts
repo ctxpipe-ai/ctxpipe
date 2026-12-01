@@ -28,6 +28,8 @@ import { exitCodeOf } from "../../src/aws/result.js"
 import {
   ACCOUNT,
   awsHandlers,
+  CERT_ARN,
+  DOMAIN,
   GOOD_KEY,
   healthyWorld,
   json,
@@ -88,6 +90,17 @@ function deployHandlers() {
         )
       world.secret = { value: String(input.SecretString), readable: true }
       return json({ ARN: "arn:secret", Name: input.Name })
+    }),
+    http.post(host("acm"), async ({ request }) => {
+      if (target(request) !== "RequestCertificate") return
+      const input = (await request.clone().json()) as Record<string, unknown>
+      writes.push({ call: "acm:RequestCertificate", input })
+      world.certificates.push({
+        arn: CERT_ARN,
+        domain: String(input.DomainName),
+        status: "PENDING_VALIDATION",
+      })
+      return json({ CertificateArn: CERT_ARN })
     }),
     http.post(
       `https://email.${REGION}.amazonaws.com/v2/email/identities`,
@@ -184,7 +197,11 @@ case "$1" in
       echo "$FAKE_CDK_FAIL" >&2
       exit 1
     fi
-    echo '{"Ctxpipe":{"Origin":"https://ctxpipe.example.com"}}' > cdk-outputs.json
+    if [ -n "$FAKE_CDK_OUTPUTS" ]; then
+      printf '%s' "$FAKE_CDK_OUTPUTS" > cdk-outputs.json
+    else
+      echo '{"Ctxpipe":{"Origin":"https://ctxpipe.example.com"}}' > cdk-outputs.json
+    fi
     exit 0 ;;
 esac
 exit 2
@@ -221,6 +238,7 @@ beforeEach(() => {
     "AWS_DEFAULT_REGION",
     "OPENROUTER_API_KEY",
     "FAKE_CDK_FAIL",
+    "FAKE_CDK_OUTPUTS",
   ])
     vi.stubEnv(name, undefined)
 })
@@ -442,5 +460,82 @@ describe("ctxpipe aws deploy", () => {
     const deployCheck = output.checks.find((c) => c.id === "cdk.deploy")
     expect(deployCheck?.fix?.say).toContain("aurora.version")
     expect(deployCheck?.detail).toContain("failed creation")
+  })
+})
+
+describe("ctxpipe aws deploy with external DNS", () => {
+  const appConfig = () =>
+    JSON.parse(readFileSync(join(appDir, "ctxpipe.aws.json"), "utf8"))
+  beforeEach(() => {
+    writeApp(appDir, { hostedZoneId: undefined, hostedZoneName: undefined })
+  })
+
+  it("requests the certificate with the stack tag, writes its ARN, and stops for the validation record", async () => {
+    const { output, statuses } = await deploy()
+    expect(writes).toEqual([
+      {
+        call: "acm:RequestCertificate",
+        input: expect.objectContaining({
+          DomainName: DOMAIN,
+          ValidationMethod: "DNS",
+          Tags: [{ Key: "ctxpipe:stack", Value: "Ctxpipe" }],
+        }),
+      },
+    ])
+    expect(appConfig().certificateArn).toBe(CERT_ARN)
+    expect(statuses["deploy.certificate"]).toBe("pass")
+    const validation = output.checks.find((c) => c.id === "dns.certificate")
+    expect(validation?.status).toBe("needs_person")
+    expect(validation?.fix?.say).toContain("acm-validations.aws")
+    expect(exitCodeOf(output.checks)).toBe(2)
+    expect(cdkCalls()).toEqual([])
+  })
+
+  it("writes the ARN of an issued certificate that covers the domain, and requests none", async () => {
+    world.certificates = [{ arn: CERT_ARN, domain: DOMAIN, status: "ISSUED" }]
+    const { statuses } = await deploy()
+    expect(writes).toEqual([])
+    expect(appConfig().certificateArn).toBe(CERT_ARN)
+    expect(statuses["dns.certificate"]).toBe("pass")
+    expect(cdkCalls()).toEqual([deployArgs])
+  })
+
+  it("after the deploy, needs a person for the records of DnsRecords", async () => {
+    writeApp(appDir, {
+      hostedZoneId: undefined,
+      hostedZoneName: undefined,
+      certificateArn: CERT_ARN,
+    })
+    world.certificates = [{ arn: CERT_ARN, domain: DOMAIN, status: "ISSUED" }]
+    const records = [
+      {
+        name: DOMAIN,
+        type: "CNAME",
+        value: "Ctxpi-Alb-1.us-east-1.elb.amazonaws.com",
+      },
+      {
+        name: `tok1._domainkey.${DOMAIN}`,
+        type: "CNAME",
+        value: "tok1.dkim.amazonses.com",
+      },
+    ]
+    vi.stubEnv(
+      "FAKE_CDK_OUTPUTS",
+      JSON.stringify({
+        Ctxpipe: {
+          CtxPipeOutputsDnsRecords1A2B3C4D: JSON.stringify(records),
+        },
+      }),
+    )
+    const { output, statuses } = await deploy()
+    expect(statuses["cdk.deploy"]).toBe("pass")
+    expect(statuses["dns.records"]).toBe("needs_person")
+    expect(output.dnsRecords).toEqual(records)
+    const say = output.checks.find((c) => c.id === "dns.records")?.fix?.say
+    expect(say).toContain(
+      `CNAME ${DOMAIN} → Ctxpi-Alb-1.us-east-1.elb.amazonaws.com`,
+    )
+    expect(say).toContain("tok1.dkim.amazonses.com")
+    expect(exitCodeOf(output.checks)).toBe(2)
   })
 })
