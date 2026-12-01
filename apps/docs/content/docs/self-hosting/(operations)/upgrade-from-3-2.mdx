@@ -27,7 +27,7 @@ Do the steps in this order. A step for one deployment path names the path.
 | Email | The deploy deletes the SES SMTP IAM user, its access key, and the SMTP secret. The backend sends mail through the SES API with its task role. | The deploy profile passes `SMTP_CONNECTION_URL` and `EMAIL_FROM_ADDRESS` from `.env` to the backend. |
 | Sign-in | With an email transport, each email and password account must verify its address. | The same, when you set SMTP. |
 | Props | `customDomain.hostedZone` replaces `customDomain.hostedZoneId`. `orgSlug` has no effect. The construct has no `smtpSecret` and no output `SmtpSecretArn`. A `bedrock` install must set `decisionModel`: else `cdk synth` fails. | — |
-| Tasks | On the sizes `small` and `medium`, the backend and the worker get more memory, so that a peak of the knowledge plane does not stop them. `small`: backend 512 MiB to 2 GiB, worker 1 GiB to 2 GiB. `medium`: backend 1 GiB to 2 GiB, worker 2 GiB to 4 GiB. The CPU stays the same. This costs about $8 a month more on `small` and $10 on `medium`. | — |
+| Tasks | On the sizes `small` and `medium`, the backend and the worker get more memory. Thus a peak of the knowledge plane does not stop them. `small`: backend 512 MiB to 2 GiB, worker 1 GiB to 2 GiB. `medium`: backend 1 GiB to 2 GiB, worker 2 GiB to 4 GiB. The CPU stays the same. This costs about $8 a month more on `small` and $10 on `medium`. | — |
 | Cost (size `small`, us-east-1) | About $28 a month for the sandbox host, and about $55 a month for the ClickHouse host. The Neptune cluster stops. Its final snapshot costs storage until you delete it. | — |
 
 The migrations delete the rows that have no organization (see
