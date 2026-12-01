@@ -29,16 +29,17 @@ import {
 } from "../../test/gitHttpServer.js"
 
 // config/paths.js reads these variables when it loads.
-const { cacheRoot } = await vi.hoisted(async () => {
-  const { mkdtempSync, realpathSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "worktree-cache-")))
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
-  return { cacheRoot: root }
+const { repoCache, zoektIndex } = await vi.hoisted(async () => {
+  // The jobs run in the real checkout sandbox: data folders in /data.
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const repoCache = testDataFolder("repo-cache-worktree")
+  const zoektIndex = testDataFolder("zoekt-index-worktree")
+  vi.stubEnv("REPO_CACHE_DIR", repoCache)
+  vi.stubEnv("ZOEKT_INDEX_DIR", zoektIndex)
+  return { repoCache, zoektIndex }
 })
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import {
   deleteCheckoutFromDisk,
   sweepRepositoryDisk,
@@ -80,7 +81,8 @@ beforeAll(async () => {
 afterAll(async () => {
   await server?.stop()
   await rm(root, { recursive: true, force: true })
-  await rm(cacheRoot, { recursive: true, force: true })
+  await removeJobTree(repoCache)
+  await removeJobTree(zoektIndex)
 })
 
 function context(repoId: string, checkoutKey: string) {
@@ -244,7 +246,7 @@ describe("checkouts as worktrees of one shared clone", () => {
 describe("sweepRepositoryDisk", () => {
   const repoId = "repo_sweep"
   const old = new Date(Date.now() - 2 * 3_600_000)
-  const zoektDir = join(cacheRoot, "zoekt-index")
+  const zoektDir = zoektIndex
   const shard = (key?: string, suffix = "") =>
     join(
       zoektDir,
@@ -263,7 +265,7 @@ describe("sweepRepositoryDisk", () => {
       [fresh, shas[2]],
     ] as const)
       await phaseCloneCheckout(context(repoId, key), { targetHash: sha })
-    const checkouts = join(cacheRoot, "repo-cache", ORG, repoId, "checkouts")
+    const checkouts = join(repoCache, ORG, repoId, "checkouts")
     const legacyWorkspace = join(checkouts, "ws:ws_old")
     await mkdir(legacyWorkspace, { recursive: true })
     await writeFile(join(checkouts, `${orphan}.scip`), "x")
@@ -347,7 +349,7 @@ describe("sweepRepositoryDisk", () => {
     const id = "repo_sweep_tmp"
     const key = rev(shas[5] as string)
     await phaseCloneCheckout(context(id, key), { targetHash: shas[5] })
-    const checkouts = join(cacheRoot, "repo-cache", ORG, id, "checkouts")
+    const checkouts = join(repoCache, ORG, id, "checkouts")
     const leftover = join(checkouts, `${key}.1234.old.tmp`)
     await git(
       ["worktree", "add", "--force", "--detach", leftover, shas[5] as string],

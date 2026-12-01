@@ -22,16 +22,17 @@ import {
 } from "../../test/gitHttpServer.js"
 
 // config/paths.js reads these variables when it loads.
-const { cacheRoot } = await vi.hoisted(async () => {
-  const { mkdtempSync, realpathSync } = await import("node:fs")
-  const { tmpdir } = await import("node:os")
-  const { join } = await import("node:path")
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "broker-git-cache-")))
-  vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
-  vi.stubEnv("ZOEKT_INDEX_DIR", join(root, "zoekt-index"))
-  return { cacheRoot: root }
+const { repoCache, zoektIndex } = await vi.hoisted(async () => {
+  // The jobs run in the real checkout sandbox: data folders in /data.
+  const { testDataFolder } = await import("../../test/dataFolders.js")
+  const repoCache = testDataFolder("repo-cache-broker-git")
+  const zoektIndex = testDataFolder("zoekt-index-broker-git")
+  vi.stubEnv("REPO_CACHE_DIR", repoCache)
+  vi.stubEnv("ZOEKT_INDEX_DIR", zoektIndex)
+  return { repoCache, zoektIndex }
 })
 
+import { removeJobTree } from "../../test/jobTrees.js"
 import { repoCheckoutPath, repoSharedClonePath } from "../repositories/paths.js"
 import { ensureCheckoutWorktree } from "../repositories/worktrees.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
@@ -113,7 +114,8 @@ exec '${realGit}' "$@"
 afterAll(async () => {
   await server?.stop()
   await rm(root, { recursive: true, force: true })
-  await rm(cacheRoot, { recursive: true, force: true })
+  await removeJobTree(repoCache)
+  await removeJobTree(zoektIndex)
 })
 
 function context(repoId: string, repository = "team/app.git") {
@@ -146,8 +148,8 @@ async function gitCalls(run: () => Promise<unknown>) {
     await run()
   } finally {
     vi.unstubAllEnvs()
-    vi.stubEnv("REPO_CACHE_DIR", join(cacheRoot, "repo-cache"))
-    vi.stubEnv("ZOEKT_INDEX_DIR", join(cacheRoot, "zoekt-index"))
+    vi.stubEnv("REPO_CACHE_DIR", repoCache)
+    vi.stubEnv("ZOEKT_INDEX_DIR", zoektIndex)
   }
   const text = await readFile(gitLog, "utf8").catch(() => "")
   return (
