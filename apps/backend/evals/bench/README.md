@@ -14,6 +14,11 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `model-gateway.yaml` | The model gateway of each run: a Compose service that holds the model key, sends each Claude request only to Anthropic, and stops the run at its cap. |
 | `mcp-proxy.yaml` | The MCP proxy of the CTX arm: a Compose service that holds the bench key and forwards only `/mcp`. |
 | `source_twin.py`, `source-tools.yaml` | The source tools of the arm `tools`: the source twin (the snapshot as a GitHub Enterprise server and a Zulip server) and the GitHub MCP server, as Compose services of each trial (see [The arm tools](#the-arm-tools)). |
+| `store_check.py` | Checks the vendor-JSON store of an org twin: the required fields, the key and id forms, and that nothing is after T (see [The vendor-JSON store](#the-vendor-json-store)). |
+| `store-to-context.ts`, `jira-markup.ts` | The converters of a store into the ctxpipe mirror shapes, with the renderers of the product mirrors: the context repository of the CTX arm. `jira-markup.ts` converts Jira wiki markup to Markdown. |
+| `store_twin.py`, `store-tools.yaml` | The source tools of the arm `tools` for a twin with a store: the store twin (GitHub, Jira, Confluence and the list archive) with the GitHub and Atlassian MCP servers (see [The store twin](#the-store-twin)). |
+| `store_fidelity.py` | The search fidelity of the store twin against the real APIs. |
+| `flink_pull.py`, `flink_freeze.py` | The raw pulls of the Flink twin and their freeze into the store at T: all issues of Jira FLINK and all pages of the cwiki space FLINK; the human mail of dev@flink.apache.org and the pull requests and issues of 12 repositories from 2025-03-15 (18 months before T); the Jira remote links of the issues made from 2026-03-15; and the repositories at T. |
 | `twin-frontmatter.ts` | The frontmatter of each Markdown file of a corpus view as one JSON file, read with the YAML parser of the mirrors (`yaml`). `corpus.py` writes it once for each view, beside the views (`~/.cache/ctxpipe-bench/corpus/twin/`), and the twin reads it with the `json` module, so the twin has no YAML parser of its own. |
 | `record.py` | The recorder: one record for each run, with the MCP server spans (from HyperDX, or from the span files of the bench stack) and the D5 proof. |
 | `analyze.py` | The analyzer: `runs.jsonl` to `report.json` and `report.md`, with the keep rule of each candidate of a generation. |
@@ -123,19 +128,22 @@ The recorder reserves $0.25 for each chat call before it sends it, so a cap must
 factory eval knowledge:orgbench --repo CHECKOUT --out judged.json --max-cost 0.5 -- judge --task tasks/zulip-v2/ID --answer ANSWER.md
 ```
 
-Before the panel judges, `judge` changes the citations of each arm to source URLs (a corpus path to its GitHub or chat URL, a mounted repository file to its GitHub URL at the SHA of T) and removes the names of the tools and the layout of each arm. Each panel model gives each claim `full`, `partial` or `none`; the score of a claim is the median, and the rubric score is the mean. The reward of T3 is half its citation score and half its rubric score. The citation score is the recall of the gold records, scaled down when the answer cites more than two other records.
+Before the panel judges, `judge` changes the citations of each arm to source URLs (a corpus path to its GitHub or chat URL, a mounted repository file to its GitHub URL at the SHA of T) and removes the names of the tools and the layout of each arm. Each panel model gives each claim `full`, `partial` or `none`; the score of a claim is the median, and the rubric score is the mean. The reward of T3 is half its citation score and half its rubric score. The citation score is the recall of the gold records, scaled down when the answer cites more records in all than twice the gold plus two: a few related records cost nothing, and a list of each search hit scores low.
 
 ## The arms
 
 Each arm gets the same preamble (`arms.json`), with one sentence that tells where the sources are. Each arm disallows the web tools (`WebSearch`, `WebFetch`). The agent phase has no egress (`network_mode = "allowlist"` in `task.toml`) except to the hosts that `run.py` adds: the model gateway, the MCP proxy in the CTX arm, and the source twin in the arm `tools`. The install of Claude Code runs before the agent phase, with network. The verifier has no network.
 
-The arm `tools` is the primary comparator, and B1+ is a secondary one ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-01). The report gives the delta of each arm against both.
+The arm `tools` is the primary comparator, and B1+ is a secondary one ([ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-01). The arm `checkout` is the floor. The report gives the delta of each arm against each of them.
+
+**The checkout of the question (CTX-1901).** The arms `checkout`, `tools` and `ctx` each get the checkout of the repositories of the question (`repos` of `task.toml`) at the snapshot commit: one read-only mount for each, at `/app/org/repos/<name>`, with no git history. Their preamble names each one with its git remote (`https://github.com/<owner>/<name>`), so the CTX agent can pass it in `excludeRepositories`, as the ctxpipe server instructions say. The three preambles have the same words except the sentence of the sources. The other repositories of the org are not in the checkout: the CTX arm reads them through ctxpipe; the source twin of the arm `tools` serves no file contents, so the gold code of a question is always in a repository of the question.
 
 | Arm | Workspace | MCP |
 | --- | --- | --- |
-| `tools` | The repositories of the B1+ corpus only, mounted read-only at `/app/org/repos`. | The official GitHub MCP server (`github/github-mcp-server` v2.2.0, read-only) at `http://github-snapshot:8082/`, and the Zulip REST API at `http://zulip-snapshot` (with `curl`), both on the source twin of the snapshot. See [The arm tools](#the-arm-tools). |
+| `checkout` | The checkout of the question. | None: the floor, with no context tool. |
+| `tools` | The checkout of the question. | The official GitHub MCP server (`github/github-mcp-server` v2.2.0, read-only) at `http://github-snapshot:8082/`, and the Zulip REST API at `http://zulip-snapshot` (with `curl`), both on the source twin of the snapshot. See [The arm tools](#the-arm-tools). |
 | `b1plus` | The B1+ corpus, mounted read-only at `/app/org`: `repos/<name>` (each repository at its pinned SHA, with no git history), `github/issues/` and `github/pulls/` (the Markdown of the frozen context repo), and `chat/` (the chat threads as Markdown). | None. |
-| `ctx` | Empty. | The ctxpipe MCP of production (decision D4) at `http://ctxpipe-mcp-proxy/mcp`. The bench Workspace serves the context repo after the ctxpipe ingest, so its SHA is not the SHA of the B1+ corpus. For v2, B1+ reads `18730e98`, and the Workspace serves the same commit: the snapshot (`e0521447`), the ingest output of 2026-11-28 on top of it, and a last commit that scrubs the short logins (see `../knowledge/README.md`, "The twin v2"). Each CTX record names the SHA that it read (`served`), and the report shows it for each run. |
+| `ctx` | The checkout of the question. | The ctxpipe MCP of production (decision D4), or of a build on the bench stack (`--kept`, see [Generations](#generations)), at `http://ctxpipe-mcp-proxy/mcp`. The bench Workspace serves the context repo after the ctxpipe ingest, so its SHA is not the SHA of the B1+ corpus. For v2, B1+ reads `18730e98`, and the Workspace serves the same commit: the snapshot (`e0521447`), the ingest output of 2026-11-28 on top of it, and a last commit that scrubs the short logins (see `../knowledge/README.md`, "The twin v2"). Each CTX record names the SHA that it read (`served`), and the report shows it for each run. |
 | `oracle` | Empty. The `gold_context` files of the task follow the preamble. One trial. Harbor gives the instruction as one environment value, which Linux limits to 128 KiB: when the files are longer than 120,000 bytes in all, the smaller files stay whole, each longer file keeps its first lines up to an equal share of the rest, and a line counts the cut lines. | None. |
 
 `corpus.py` builds the B1+ corpus (also the repositories of the arm `tools`, and the files of its source twin) from the plan of the twin (`../knowledge/fixtures/orgbench-zulip-v2.plan.json`) and the frozen context repo (`ctxpipe-ai/orgbench-zulip-context` at the SHA in `arms.json`). It reads the context repo through the `gh` login. It fetches each tree one time into `~/.cache/ctxpipe-bench/corpus/trees/`, and builds each corpus size as a view of hard links in `~/.cache/ctxpipe-bench/corpus/views/`. The name of a view holds a hash of its snapshot (each repository as `source@sha`, and the context repo), so a changed pin builds a new view. `run.py` builds the corpus only for a B1+ or ORACLE run that is not in the cache.
@@ -156,12 +164,90 @@ The CTO (2026-12-01): "the ideal baseline we would want to compare would be repo
   - GitHub GraphQL under `/api/graphql`: only the queries of the read tools of the MCP server: the review threads of a pull request and the issue list. The twin answers as a GitHub Enterprise Server with no issue fields, so the MCP server leaves that part out, as it does on such a server.
   - Zulip under `/api/v1`: `server_settings`, `streams`, `get_stream_id`, `users/me/{channel}/topics`, `users`, `messages` (with `anchor`, `num_before`, `num_after`, `include_anchor`, `apply_markdown`, and a narrow of `channel`, `topic`, `search`, `sender`, `id`, `near`, `has` and `is:resolved` operators, also negated) and `messages/{id}`. The content is HTML, or the Markdown with `apply_markdown=false`.
   - It does not serve what the Markdown does not hold: the diff or patch of a pull request, its commits and checks, reactions, timeline events, code search (the code is in the workspace) and writes. Such a request gets 404, 422 or 403 with the reason.
-- **Search.** GitHub issue search takes `repo:`, `org:`, `user:`, `is:` and `type:` (issue, pr, open, closed, merged, unmerged, draft), `state:`, `reason:`, `label:`, `author:`, `assignee:`, `commenter:`, `involves:`, `reviewed-by:`, `in:` (title, body, comments), `created:`, `updated:`, `closed:`, `merged:` and `comments:` (with `>`, `>=`, `<`, `<=` and `..`), `no:`, `sort:`, quoted phrases, `-` and `NOT`, and `OR` between two words. A qualifier for facts that the snapshot does not hold (for example `linked:`, `milestone:`) matches nothing, and another `key:value` is text. The words match by AND over the title, the body and the comments; a word matches each form with its stem (`caches` matches `cache`, `caching`, `cached`). The order is best match (BM25, with the title three times and the comments half the weight of the body), or the `sort`. Zulip search gives the AND of the stemmed words (and quoted phrases) over the text and the topic of a message, in the order of the message ids.
+- **Search.** GitHub issue search takes `repo:`, `org:`, `user:`, `is:` and `type:` (issue, pr, open, closed, merged, unmerged, draft), `state:`, `reason:`, `label:`, `author:`, `assignee:`, `commenter:`, `involves:`, `reviewed-by:`, `in:` (title, body, comments), `created:`, `updated:`, `closed:`, `merged:` and `comments:` (with `>`, `>=`, `<`, `<=` and `..`), `no:`, `sort:`, quoted phrases, `-` before a qualifier, `NOT` before a word or a phrase, and `OR` between two words. As on GitHub, `-` before a word or a phrase has no effect. A qualifier for facts that the snapshot does not hold (for example `linked:`, `milestone:`) matches nothing, and another `key:value` is text. The words match by AND over the title, the body and the comments, with the rules of real GitHub search that a replay of real queries showed: a base form matches its inflections and a few derived words (`cache` matches `caches`, `cached` and `caching`; `quick` matches `quickly`; `duplicate` matches `duplication`), but an inflection matches only itself (`cached` does not match `cache`), and a word is no prefix (`per` does not match `person`). A `_` in the text separates words, but a query word with `_` or `.` (`update_message`, `model.py`) matches only that whole word. A phrase matches across punctuation (`"dm including"` matches `dm-including`). A number matches the number of the item (`785` and `#785`). The order is best match (BM25, with the title three times and the comments half the weight of the body), or the `sort`. Zulip search gives the AND of the stemmed words (and quoted phrases) over the text and the topic of a message, in the order of the message ids.
 - **Message ids.** The chat export keeps only the id of the first message of a topic. The twin gives that message its real id, so a citation of it is the citation of the other arms, and each next message an id from its time on the line between the first messages of the topics, so that the ids keep the order of time and no two are the same.
 - **People** are the pseudonyms of the context repo: a GitHub login `person-0138`, a Zulip name `person-4969` with the address `user4969@chat.zulip.org`.
 - **Time-clean.** The twin makes no outgoing request, and the GitHub MCP server shares the network of the twin and calls only `http://localhost` (the server sends a token over plain HTTP only to a loopback host). The egress allowlist of the agent holds `github-snapshot` and `zulip-snapshot` (two aliases of the twin), never `github.com` or `chat.zulip.org`.
 - **The raw API data was not kept.** The corpus steps (`../knowledge`, `corpus issues`) wrote only the Markdown, and the cache of `mine_zulip.py` holds only the reads of the task events after T. Thus the twin builds the vendor JSON from the Markdown. A new mine of the raw JSON would take about 50,000 GitHub requests for the 6,808 issues and 6,286 pull requests (each item with its comments, reviews and review comments: more than 10 hours at 5,000 requests an hour with one token), a new cut of each edit and comment after T, and a new pseudonym step. It would add only what the Markdown leaves out (above).
 - **The record** of a run holds the requests of the twin by route (`sources`: `github`, `zulip`, `statuses`, and the paths that got 404), and the GitHub MCP calls are its `mcpCalls`. A 5xx of the twin is an own-service error (ADR-075 decision 7). A gold issue, pull request or chat topic is seen when a tool call returned its GitHub URL or the id of the first message of the topic. The report gives the GitHub MCP calls, the Zulip requests, the tasks with no source call and the routes of the arm, and a run with no source call is in the failure class "tool not used".
+
+## The vendor-JSON store
+
+The twins after Zulip (Apache Flink, GitLab; [ADR-075](../../../../.ai/memory/decisions/ADR-075-orgbench-org-scale-agent-benchmark.md), revision 2026-12-02) keep one store for each org. The store holds what the vendor APIs return, frozen at T. Only two kinds of readers read it: the mocks of the arm `tools`, and the converters into the ctxpipe mirror shapes. The raw pulls stay beside it, and only the freeze step and the task miner read them. Thus a leak after T can come only from the freeze step, and `store_check.py` checks its output.
+
+### The layout
+
+The root is `~/.cache/ctxpipe-bench/<org>/` on the agent host.
+
+| Path | What it holds |
+| --- | --- |
+| `raw/` | The pulls from the origin system, in its own shape, as they are now. Only the freeze step and the miner read it. |
+| `store/manifest.json` | `org`, `about`, `snapshotT`, `sites` (the web bases of `github`, `jira`, `confluence` and `mail` that the bodies use), `jira.projects`, `jira.epicLinkField`, `jira.epicNameField`, `confluence.spaces`, `mail.lists` and `counts`. |
+| `store/repos.json` | `[{fullName, url, commit, defaultBranch}]`: the last commit at or before T. |
+| `store/github/<owner>/<repo>/<number>.json` | One issue or pull request: `{issue, pull, comments, reviews, review_comments, files, ctxpipe: {closedBy}}`, as GitHub REST returns each part. `pull` is null for an issue. |
+| `store/jira/fields.json`, `store/jira/projects/<KEY>.json` | `GET /rest/api/2/field` and `GET /rest/api/2/project/<KEY>`. |
+| `store/jira/issues/<KEY>/<KEY>-<n>.json` | `GET /rest/api/2/issue/<key>?expand=changelog` (Jira Server/DC REST v2), with `remotelinks` (`GET …/remotelink`). |
+| `store/confluence/spaces/<SPACE>.json`, `store/confluence/pages/<id>.json` | Confluence Server/DC REST: the space, and each page with `body.storage`, `version`, `ancestors`, `space`, `history` and `metadata.labels`. |
+| `store/mail/<list>/messages/<id>.json`, `store/mail/<list>/threads.json` | Each message in the shape of the Pony Mail `email.lua`, and the threads as Pony Mail `thread_struct` nodes. |
+| `repos/<owner>/<repo>/` | The checkouts at the commits of `repos.json`. |
+| `context/` | The output of `store-to-context.ts`: the context repository `ctxpipe-ai/orgbench-<org>-context` (private). |
+
+### The required fields
+
+| Record | Fields |
+| --- | --- |
+| GitHub `issue` | `id`, `number`, `title`, `body`, `state`, `state_reason`, `user {login, type}`, `labels [{name}]`, `assignees [{login}]`, `created_at`, `updated_at`, `closed_at`, `html_url`, and `pull_request {html_url}` on a pull request |
+| GitHub `pull` | `id`, `number`, `state`, `merged`, `merged_at`, `draft`, `base {ref, sha}`, `head {ref, sha}`, `requested_reviewers`, `html_url` |
+| GitHub comment, review, review comment, file | `id`, `user`, `body`, `created_at`; review `state`, `submitted_at`; review comment `pull_request_review_id`, `in_reply_to_id`, `path`, `line`, `original_line`; file `filename`, `status`, `previous_filename`, `additions`, `deletions` |
+| Jira `fields` | `summary`, `description` (wiki markup), `issuetype`, `status {name, statusCategory}`, `resolution`, `priority`, `project`, `components`, `fixVersions`, `versions`, `labels`, `reporter`, `assignee`, `created`, `updated`, `resolutiondate`, `parent` (a sub-task), `subtasks`, `issuelinks`, `comment {comments}`, and the epic link field when `manifest.jira.epicLinkField` is set |
+| Confluence page | `id` (digits), `type`, `status`, `title` (unique in its space), `space {key, name}`, `version {number, when, by}`, `history {createdDate, createdBy}`, `ancestors [{id, title}]`, `body.storage.value`, `_links.webui` |
+| Pony Mail message | `id`, `message-id`, `in-reply-to`, `references`, `subject`, `from`, `epoch`, `body` |
+
+- A Jira key matches `^[A-Z][A-Z0-9]{0,9}-\d+$`, and a Confluence page id is digits: the ctxpipe link resolver reads only these forms.
+- Jira times have the Jira form (`2026-09-30T22:30:21.527+0000`). The other times are ISO 8601 in UTC with `Z`.
+- Bodies keep the vendor markup: Jira wiki markup, Confluence storage XHTML, GitHub Markdown, mail text.
+- `user.type` is `User` or `Bot`. The logins are the real public logins (the CTO, 2026-12-01).
+
+### The freeze rules
+
+- An item created after T, and a comment, review or message after T, is not in the store.
+- A Jira description and a Confluence page that changed after T are rolled back: the Jira changelog holds the old description, the state fields and the links, and Confluence keeps each version. Each other body or comment edited after T is left out: a Jira comment, a GitHub comment or review, and the body of a GitHub item (the item stays with `body: null`).
+- State fields take their value at T. For GitHub, the freeze undoes the timeline events after T: labels, assignees, review requests, draft, close and reopen. A pull request merged or closed after T is open at T. Its changed files are left out when it was open at T and changed after T, because its files at T are not known.
+- When GraphQL cut a list of an item (comments, reviews, review comments or files), the pull takes the full list from GitHub REST.
+- The Jira `changelog` keeps only the entries at or before T. A remote link stays only when it names an item of the store.
+- A translated org (GitLab) rewrites each cross-reference to the form of the target system, with the bases of `manifest.sites`.
+
+### The converters
+
+`store-to-context.ts` writes the context repository with the renderers of the product mirrors:
+
+| Store | Mirror | Path |
+| --- | --- | --- |
+| GitHub | GitHub issue and pull request mirrors, with the `sources` stamp of the repository. Open pull requests are left out, as in the product mirror. | `github/issues/…`, `github/pulls/…` |
+| Jira | The Linear mirror. Components, versions, the type and the resolution become labels. A sub-task or an epic child gets its `parent`. An outward issue link becomes a relation (a Linear relation belongs to one side, and the other issue holds the inward side). Remote links become attachments. | `linear/teams/<KEY>/issues/…` |
+| Confluence | The Confluence mirror. | `confluence/<SPACE>/…` |
+| Mail | The Slack mirror: one channel for each list, one thread for each mail thread. The subject starts the first message, and the quoted text of a reply is left out. | `slack/channels/<name>--<id>/threads/…` |
+
+The converters rewrite each link between sources into the form that the ctxpipe link resolver reads: a Jira browse URL to the Linear issue URL, a Confluence page URL (by id, title or path) to a `pageId` URL, and a list thread URL to the Slack permalink of the thread. A link to an item that is not in the store stays as it is.
+
+The mocks of the arm `tools` read the store directly, so the baseline gets the vendor forms and the open pull requests.
+
+### The store twin
+
+`store_twin.py` serves a store to the arm `tools`, in the vendor API shapes, frozen at T. `run.py` adds `store-tools.yaml` to the trial when the twin of `arms.json` has a `store`. The twin answers on three aliases: `github-snapshot`, `atlassian-snapshot` and `lists-snapshot`.
+
+| Service | Path | The client of the agent |
+| --- | --- | --- |
+| GitHub Enterprise | `/api/v3`, `/api/graphql` | The official GitHub MCP server, as for Zulip (the code of `source_twin.py`, with the records of `store/github/`). |
+| Jira Server/DC REST v2 | `/jira/rest/api/2/` | The open-source Atlassian MCP server (`sooperset/mcp-atlassian` 0.24.8, pinned by its digest), read-only, with the read tools whose data the store holds: `jira_search`, `jira_get_issue`, `jira_get_project_issues`, `jira_get_all_projects`, `jira_get_project_versions`, `jira_get_project_components`, `jira_get_link_types`, `jira_search_fields`, `jira_get_user_profile` and `jira_get_issue_dates`. |
+| Confluence Server/DC REST | `/confluence/rest/api/` | The same server: `confluence_search`, `confluence_get_page`, `confluence_get_page_children`, `confluence_get_space_page_tree` and `confluence_get_labels`. |
+| Pony Mail (the list archive) | `/api/preferences.lua`, `/api/stats.lua`, `/api/thread.lua`, `/api/email.lua` | `curl`: no vendor MCP server exists for a mailing list. |
+
+- **Search.** JQL and CQL take the common clauses: `=`, `!=`, `~`, `!~`, `<`, `<=`, `>`, `>=`, `IN`, `NOT IN`, `IS EMPTY`, `AND`, `OR`, `NOT`, parentheses and `ORDER BY`. JQL knows the fields of the store (project, key, status, resolution, priority, type, component, fixVersion, affectedVersion, labels, assignee, reporter, creator, parent, the epic link, created, updated, resolved, and the text fields) and the functions `linkedIssues()`, `releasedVersions()`, `unreleasedVersions()`, `now()` and `startOfDay()` and its kin. CQL knows space, type, title, label, ancestor, parent, creator, contributor, created and lastmodified. A text clause (`text ~`, `summary ~`, `title ~`) gives the AND of the stemmed words, with phrases, a `*` suffix, `OR` and `NOT`; CQL `siteSearch ~` gives the OR of the words. Without an `ORDER BY`, a query with text is in best-match order (BM25), as the real servers do; otherwise Jira is in key order, newest first, and Confluence in the order of the last change. An unknown field gets the HTTP 400 of the real server. Search results of Confluence mark the hits with `@@@hl@@@`, as Confluence does. A Pony Mail search (`q`) gives the AND of the stemmed words over the subject, the body and the sender.
+- **Now is T.** A relative date (`-2w`, `startOfDay()`, Pony Mail `d=lte=3M`) counts back from T.
+- **Not served:** agile boards and sprints, service desks, worklogs, attachments, page comments, older page versions, and writes. Such a request gets an empty list, a 404 or a 403 with the reason.
+- **The record** of a run holds the requests of the twin for each service (`github`, `jira`, `confluence`, `mail`). The MCP calls of the GitHub and Atlassian servers are its `mcpCalls`, and the list archive requests count as source calls.
+- **Fidelity.** `store_fidelity.py` sends 20 searches to each real API (the items before T, in the pull window) and to the twin, and reports the overlap of the top 10 and the ratio of the totals.
 
 ## The CTX arm
 
@@ -172,7 +258,7 @@ The CTO (2026-12-01): "the ideal baseline we would want to compare would be repo
 - `run.py` gives the bench key (`CTXPIPE_API_KEY`, a read-scope key of the bench org, ADR-075 decision 14) only to the Compose project of the trial. The proxy adds it as `x-api-key`. Claude Code gets the URL of the proxy and no header. It removes each credential and cookie that the client sends, and each `set-cookie` of the server. Thus the agent container has no key, and a transcript cannot show it.
 - It adds the conversation id of the run (`x-ctxpipe-conversation-id`). The recorder joins the server spans by that id.
 - It forwards only the path `/mcp` (exactly) to `--mcp-url` (default `https://app.ctxpipe.ai/mcp`). Each other path, also an encoded path such as `/api/x%2F..%2F..%2Fmcp`, gets 404.
-- Only the tools of `mcpTools` in `arms.json`: `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `get_related`, `read_file`, `list_files`. Production has codesearch, so `search_code` and `find_symbol` are allowed. The agent can send a request with Bash, so the proxy refuses each other tool (403).
+- Only the tools of `mcpTools` in `arms.json`: `list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `get_related`, `follow_links`, `read_file`, `list_files`. A build exposes one of `get_related` and `follow_links` (a newer build has `follow_links` in place of `get_related`). Production has codesearch, so `search_code` and `find_symbol` are allowed. The agent can send a request with Bash, so the proxy refuses each other tool (403).
 - At most `maxToolCalls` (120) tool calls in a run. The next tool call gets 429 from the proxy.
 - One JSON-RPC message in each request: a batch gets 400. The body is at most 64 KiB.
 - It removes the tracing headers of the client (`traceparent`, `tracestate`, `baggage`), so that a client cannot stop the sampling of the server spans.
@@ -180,7 +266,7 @@ The CTO (2026-12-01): "the ideal baseline we would want to compare would be repo
 
 ### The CTX arm reads only the knowledge plane (decision D5)
 
-Decision D5 allows only the knowledge plane (ClickHouse and Jev) in the CTX arm. The bench Workspace is ready on the plane, so `get_related` reads the plane graph (ClickHouse and Jev). The CTX arm allows each of the seven tools: the backend enforces D5, not the removal of a tool. `search_code` and `find_symbol` read codesearch (Zoekt and SCIP). Since [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713) (release 4.0.0), the backend has no other knowledge reader: a Workspace that is not ready on the plane gives `workspace_not_ready`, with no fallback.
+Decision D5 allows only the knowledge plane (ClickHouse and Jev) in the CTX arm. The bench Workspace is ready on the plane, so `get_related` reads the plane graph (ClickHouse and Jev). The CTX arm allows each tool of the list: the backend enforces D5, not the removal of a tool. `search_code` and `find_symbol` read codesearch (Zoekt and SCIP). Since [CTX-1713](https://linear.app/ctxpipe/issue/CTX-1713) (release 4.0.0), the backend has no other knowledge reader: a Workspace that is not ready on the plane gives `workspace_not_ready`, with no fallback.
 
 The recorder reads the server spans of each CTX run from HyperDX (`DeploymentEnvironment` of `--telemetry-env`, default `production`): the traces whose `mcp.tool` span has the conversation id of the run. For the environment `local-bench`, it reads the same spans from the span files of the bench stack (`~/.cache/ctxpipe-bench/stack/otel/`), not from HyperDX. A CTX run is valid only when the traces have one `mcp.tool` span for each tool call that the server answered with 2xx, less the calls that the MCP SDK refused for bad arguments (those calls have no span). A call that failed with a 5xx or a timeout is an own-service error, not a missing span.
 
@@ -249,6 +335,8 @@ ANTHROPIC_BASE_URL=https://openrouter.ai/api ANTHROPIC_AUTH_TOKEN=… CTXPIPE_AP
 | `holdout` | The holdout split; the report gives aggregates only | The non-inferiority guard |
 | `release` | Each split, also `sealed`; aggregates only | Claims and publication |
 | `t5-pilot` | The fixed list of the T5 pilot (dev tasks), the arm tools, B1+ and CTX with Sonnet, 2 trials, cap $15 | Measure the trial σ and τ of T5 before the full 60 tasks (CTX-1865) |
+| `headroom` | The multi-source dev tasks, the arms `checkout` and ORACLE with Sonnet, 2 trials (ORACLE 1), cap $12 | The headroom check: keep a multi-source question only when the ORACLE score is 0.2 or more above the mean `checkout` score. `dataset.json` records the headroom of each task (`headroom`, with the scores and the run folder in `headroomRun`). The run of 2026-12-02 kept 9 of 9 dev tasks (headroom 0.78 to 0.96): with the checkout only, the agent writes `NO ANSWER` or cites only code |
+| `multi-source` | The multi-source dev tasks that pass the headroom check, the arms `checkout`, `tools` and `ctx` with Sonnet, 3 trials, cap $40 | The comparison of ctxpipe with the repo + tools baseline and the floor (Step 21 and after). Run it with `--kept REF`: the CTX arm then reads that build on the bench stack, and the other arms run live |
 
 A tier with a list `tasks` takes those tasks, not the tasks of its splits.
 
@@ -294,7 +382,7 @@ CTXPIPE_API_KEY=<org key of the bench stack> ANTHROPIC_BASE_URL=https://openrout
 - **The key.** Each build reads the org key of the bench stack (`CTXPIPE_API_KEY`, the login keychain item `orgbench-local-api-key`), because each copy of the database holds it.
 - **The arms.** The arm `ctx` becomes one arm for each build: `ctx:kept`, `ctx:c1`, `ctx:c2`, …. `--no-tool-search-arm` adds the diagnostic arm `ctx:kept-no-tool-search`: the kept build with Claude Code tool search off (`ENABLE_TOOL_SEARCH=false` in the agent environment). Claude Code then has no `ToolSearch` tool, and it sends each MCP tool in each request instead of a deferred tool that the agent loads with `ToolSearch`. The record shows whether the session had tool search (`toolSearch`: `ToolSearch` in the tools of the init event of the transcript), and the report counts those runs of each arm. The dry run of 2026-11-29 showed it: the kept arm had 30 session tools with `ToolSearch`, the diagnostic arm 29 without it. Each request of the diagnostic arm holds the full MCP tool schemas, so it is larger, and the gateway reserves more for it: give it the full run cap of the model. The diagnostic arm changes the harness, not the build, so it has no verdict.
 - **The order.** The CTX arms of a task run in turn: on each task, the next build runs first, so that no build always runs first. With four agents at a time, the arms of a task run at about the same time, so a drift of the stack or of the model host hits each arm.
-- **The baselines** come from the cache only: a baseline run that is not in the cache is skipped. The exception is the **B1+ sentinel**: on the first `--sentinel` tasks (default 15, `tiers.json`), B1+ runs again and refreshes its cache record. The report compares each fresh sentinel run with the cached record that it replaced. When the mean drift is above `maxDrift`, the report says so: then run the baselines again with `--no-cache`.
+- **The baselines** come from the cache only when the invocation has a `--candidate`: a baseline run that is not in the cache is skipped. With `--kept` alone (one build, for example Step 21), the baseline arms run too. The exception is the **B1+ sentinel**: on the first `--sentinel` tasks (default 15, `tiers.json`), B1+ runs again and refreshes its cache record. The report compares each fresh sentinel run with the cached record that it replaced. When the mean drift is above `maxDrift`, the report says so: then run the baselines again with `--no-cache`.
 - **The holdout confirmation.** The report names the top two candidates: the kept ones first, then the inconclusive ones, each by the delta of the score. A rejected candidate is never a top one. Run them again on the holdout split, which gives aggregates only: `run.py --tier holdout --kept REF --candidate TOP1 --candidate TOP2`.
 
 The first generation (Gen 1) on the dev split, with Haiku, two trials and a cap of $20 (`--cap-usd 20`; the cap of the dev tier is $80):
@@ -320,14 +408,22 @@ The score of one run has much noise. One full dev run (30 tasks, 2 trials) has a
 - **A bug fix** (a small change to one mechanism): judge it by the process metrics of the report, not by the score. Ship it as a bug fix when its process metrics improve and its score shows no large loss.
 - **A big bet** (a change that can move the score by much more than 0.06): run a score run of the full dev split with 4 or more trials (`run.py --tier dev --trials 4 --kept REF --candidate REF`), and read the keep rule (see [The keep rule](#the-keep-rule)).
 
-**The process metrics.** For each run with the kept build (`ctx:kept`), `report.md` has a table below the score table, and `report.json` has `processMetrics` in each group. For each arm, it gives the mean of a run, and the delta of the arm against `ctx:kept`, paired by task, with a 95% bootstrap interval over the tasks:
+**The process metrics.** `report.md` has a table below the score table, and `report.json` has `processMetrics` in each group. For each arm, it gives the mean of a run; with the kept build (`ctx:kept`), also the delta of each arm against `ctx:kept`, paired by task, with a 95% bootstrap interval over the tasks:
 
 | Metric | What it is | Better |
 | --- | --- | --- |
-| Gold reach | The share of the gold sources of the task that the run saw (`goldSeen` / `goldCount`). A task with no gold source has no value. | Higher |
+| Gold listed | The share of the gold sources of the task that a tool result named (a search hit, a list, a link in a record), or that the run opened (`goldListed` / `goldCount`). A task with no gold source has no value. | Higher |
+| Gold opened | The share of the gold sources that a read tool read (`goldOpened` / `goldCount`): `Read` or a Bash command that prints the file, `read_file`, a GitHub MCP read of the record, or a Zulip messages request whose answer holds the thread. | Higher |
+| Hits opened per search | For each search (ctxpipe, or a GitHub search), the share of its distinct refs that the run read after it; the mean over the searches of the run (`searches` in the record: the tool, the refs and the opened ones of each search). | Higher |
+| Linked items opened | The opened refs that a result gave as a linked item (`linked`, or a result of `follow_links` or `get_related`). | Higher |
+| `follow_links` calls | The calls of `follow_links` (or `get_related`). | — |
+| Tool-search round trips | The `ToolSearch` calls of Claude Code (it loads a deferred MCP tool). | Lower |
+| Input errors | The tool inputs that the tool or the MCP server refused as invalid (`InputValidationError`, `-32602`). | Lower |
 | Failed tool calls | The MCP error results of the run (`mcpErrors`): tool errors and argument errors. | Lower |
 | Empty results | The `search_code`, `search_knowledge` and `list_files` calls that returned no hit (`emptyResults`). The analyzer counts them from the transcript for a record of an earlier recorder. | Lower |
 | Turns | The turns of the agent. | Lower |
+| Agent seconds | The time of the agent. | Lower |
+| Tokens | The input, output, cache-read and cache-write tokens of the run. | Lower |
 | $/run | The cost of the run. | Lower |
 
 A metric improves when the 95% interval of its delta is fully on the better side of 0. An interval that includes 0 shows no change.
@@ -365,15 +461,15 @@ The same run by hand:
 
 ## The record of a run
 
-`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the MCP searches and lists with no hit (`emptyResults`), the gold files that the run saw (`goldSeen`, of `goldCount`), the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service`, `refused` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
+`runs.jsonl` holds one record for each run: the score (and `rawScore`, the score of the grader before an own-service error), the matched facts, the tokens (input, output, cache read, cache write), the Claude Code cost, the gateway total, the turns, the agent time and the wall time, the tool calls of the transcript, the MCP error results (`mcpErrors`: the tool error code, or `schema` for bad arguments that the MCP SDK refused), the argument errors, the own-service errors, the MCP searches and lists with no hit (`emptyResults`), the gold sources that the run listed and opened (`goldListed`, `goldOpened`, of `goldCount`), each search with its refs and the opened ones (`searches`), the linked items opened, the `follow_links` calls, the tool-search round trips and the input errors (`record.py`, `process_facts`), the snapshot that a CTX run read (`served`: the `branch@sha` of each hit and file in the MCP results, for example `main@<sha>` for the Workspace and `<sha>@<sha>` for a pinned repository), the OpenRouter generation of each answer and the BYOK check (`generations`, `byok`), whether the session had Claude Code tool search (`toolSearch`), the proxy counts, the server spans (calls and error codes for each tool, ClickHouse spans, Jev calls, model cost), the D5 proof (`valid`, `invalidReasons`), and the error class (`infra`, `own-service`, `refused` or none). The trial folder of each run holds the full transcript (`agent/claude-code.txt`, `agent/trajectory.json`) and the verifier output.
 
 ## The report
 
 `analyze.py` writes `report.json` and `report.md`. For each model and corpus size, it gives:
 
 - for each arm: the mean continuous score, pass@1 (the first trial of each task), pass^k (each of the first k trials passes; k is the smallest count of trials of a task), $/task (the mean cost of one run), $/success, the mean tokens, the wall time and the turns;
-- the paired delta of each arm against the arm `tools` (`pairedTools`, the primary comparator) and against B1+ (`paired`): the mean over the tasks of the difference of the mean trial scores, with a 95% bootstrap interval over the tasks, and the strata by `family`, `lexical_hook` and repository count;
+- the paired delta of each arm against the arm `tools` (`pairedTools`, the primary comparator), against the arm `checkout` (`pairedCheckout`, the floor) and against B1+ (`paired`): the mean over the tasks of the difference of the mean trial scores, with a 95% bootstrap interval over the tasks, and the strata by `family`, `lexical_hook` and repository count;
 - the process of the CTX arm: the MCP calls and their share of the tool calls, the tasks with no MCP call, the argument errors and their rate, the runs with an own-service error, the server tools, the Jev calls, the D5 counts, and the served snapshots (two SHAs of the Workspace branch mean that the snapshot changed during the runs);
 - for a generation: one row for each candidate build (and the diagnostic arm), with its ref and SHA, the verdict, the score and its delta against the kept build with the 95% interval, the cost and its delta, the harm delta, the tool adoption and the argument error rate with their gains, and the reasons of the verdict (see [The keep rule](#the-keep-rule)); the top candidates with the command of their holdout confirmation; and the drift of the B1+ sentinel;
-- for a run with the kept build: the process metrics of each arm, with the delta of each against the kept build (see [How to judge a change](#how-to-judge-a-change));
-- the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold seen (the run saw a gold file, or the arm is ORACLE), bad args (an argument error and no gold file seen), or retrieval miss.
+- the process metrics of each arm, and with the kept build, the delta of each arm against it (see [How to judge a change](#how-to-judge-a-change)); the runs table of `report.json` has each search of a run with its refs and the opened ones;
+- the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold opened (the run opened a gold source, or the arm is ORACLE), bad args (an argument error and no gold source opened), or retrieval miss.

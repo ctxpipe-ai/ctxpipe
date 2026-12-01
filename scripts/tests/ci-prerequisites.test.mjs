@@ -202,3 +202,181 @@ test("the bun prerequisite needs the version of the engines", async () => {
     rmSync(dir, { recursive: true, force: true })
   }
 })
+
+test("zoekt: two parallel runs with no zoekt build it once into the host cache and put it on the PATH", async () => {
+  const {
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    readdirSync,
+    rmSync,
+    writeFileSync,
+  } = await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const { spawn } = await import("node:child_process")
+  const dir = mkdtempSync(join(tmpdir(), "prerequisite-zoekt-"))
+  try {
+    const fake = join(dir, "fake")
+    const calls = join(dir, "calls")
+    writeFileSync(calls, "")
+    mkdirSync(fake)
+    // A slow `go install tool` that writes the two programs into GOBIN.
+    writeFileSync(
+      join(fake, "go"),
+      `#!/bin/sh
+echo "$*" >> ${JSON.stringify(calls)}
+sleep 1
+for name in zoekt-index zoekt-webserver; do
+  printf '#!/bin/sh\\nexit 0\\n' > "$GOBIN/$name"
+  chmod +x "$GOBIN/$name"
+done
+`,
+      { mode: 0o755 },
+    )
+    const bin = join(dir, "checkout/.tools/bin")
+    const cache = join(dir, "cache")
+    const module = new URL("../checks/prerequisites.mjs", import.meta.url).href
+    const run = () =>
+      new Promise((resolve) => {
+        const child = spawn(
+          process.execPath,
+          [
+            "--input-type=module",
+            "-e",
+            // A static import: check-ci-jobs.mjs refuses an import() with a
+            // computed specifier.
+            `import { ensureZoekt } from ${JSON.stringify(module)}
+const env = { ...process.env }
+ensureZoekt({ bin: ${JSON.stringify(bin)}, cache: ${JSON.stringify(cache)}, env, wait: 50 })
+process.stdout.write(env.PATH.split(":")[0])`,
+          ],
+          {
+            env: { ...process.env, PATH: `${fake}:/usr/bin:/bin` },
+            stdio: ["ignore", "pipe", "pipe"],
+          },
+        )
+        let out = ""
+        let err = ""
+        child.stdout.on("data", (chunk) => (out += chunk))
+        child.stderr.on("data", (chunk) => (err += chunk))
+        child.on("close", (status) => resolve({ status, out, err }))
+      })
+    const results = await Promise.all([run(), run()])
+    for (const result of results) {
+      assert.equal(result.status, 0, result.err)
+      assert.equal(result.out, bin)
+    }
+    assert.deepEqual(readFileSync(calls, "utf8").trim().split("\n"), [
+      "install tool",
+    ])
+    assert.deepEqual(readdirSync(bin).sort(), [
+      "zoekt-index",
+      "zoekt-webserver",
+    ])
+    // A new checkout copies the build of the cache: no second build.
+    rmSync(join(dir, "checkout"), { recursive: true })
+    const again = await run()
+    assert.equal(again.status, 0, again.err)
+    assert.equal(readFileSync(calls, "utf8").trim().split("\n").length, 1)
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("postgres: with no Postgres at the address, the error names pnpm dev:infra", () => {
+  const result = spawnSync(
+    process.execPath,
+    ["scripts/checks/prerequisites.mjs", "postgres"],
+    {
+      encoding: "utf8",
+      env: {
+        ...process.env,
+        // Port 9 (discard): nothing listens on it.
+        DATABASE_URL: "postgresql://ctxpipe_app:ctxpipe@127.0.0.1:9/ctxpipe",
+      },
+    },
+  )
+  assert.equal(result.status, 1)
+  assert.match(
+    result.stdout,
+    /failed postgres: No Postgres answers at 127\.0\.0\.1:9\. Start the shared Postgres of the host: pnpm dev:infra\./,
+  )
+})
+
+test("postgres: without DATABASE_URL, the database is the one of this checkout on the shared Postgres", async () => {
+  const { databaseUrl } = await import("../checks/prerequisites.mjs")
+  const { mkdirSync, mkdtempSync, rmSync, writeFileSync } =
+    await import("node:fs")
+  const { tmpdir } = await import("node:os")
+  const { join } = await import("node:path")
+  const dir = mkdtempSync(join(tmpdir(), "prerequisite-database-"))
+  try {
+    const git = (...args) => spawnSync("git", args, { cwd: dir, encoding: "utf8" })
+    const main = join(dir, "main")
+    spawnSync("git", ["init", "-q", "-b", "main", main])
+    spawnSync("git", ["-C", main, "commit", "-q", "--allow-empty", "-m", "x"], {
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: "t",
+        GIT_AUTHOR_EMAIL: "t@example.com",
+        GIT_COMMITTER_NAME: "t",
+        GIT_COMMITTER_EMAIL: "t@example.com",
+      },
+    })
+    git("-C", main, "worktree", "add", "-q", "-b", "Feature/Fast.Check", join(dir, "linked"))
+    assert.equal(
+      databaseUrl({}, main),
+      "postgresql://ctxpipe_app:ctxpipe@localhost:5433/ctxpipe",
+    )
+    assert.equal(
+      databaseUrl({ CTXPIPE_POSTGRES_HOST_PORT: "5440" }, join(dir, "linked")),
+      "postgresql://ctxpipe_app:ctxpipe@localhost:5440/ctxpipe_feature_fast_check",
+    )
+    assert.equal(
+      databaseUrl({ DATABASE_URL: "postgresql://set/here" }, main),
+      "postgresql://set/here",
+    )
+    // A .env.local copied from the main checkout gives the server and the
+    // user; the database stays the one of the linked worktree.
+    for (const checkout of [main, join(dir, "linked")]) {
+      mkdirSync(join(checkout, "apps/backend"), { recursive: true })
+      writeFileSync(
+        join(checkout, "apps/backend/.env.local"),
+        'DATABASE_URL="postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe" # host dev\n',
+      )
+    }
+    assert.equal(
+      databaseUrl({}, main),
+      "postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe",
+    )
+    assert.equal(
+      databaseUrl({}, join(dir, "linked")),
+      "postgresql://ctxpipe_app:other@127.0.0.1:5439/ctxpipe_feature_fast_check",
+    )
+  } finally {
+    rmSync(dir, { recursive: true, force: true })
+  }
+})
+
+test("auth-secret: sets the test AUTH_SECRET of CI when it is not set, and keeps a set one", async () => {
+  const { prerequisites } = await import("../checks/prerequisites.mjs")
+  const before = process.env.AUTH_SECRET
+  try {
+    delete process.env.AUTH_SECRET
+    prerequisites["auth-secret"].prepare()
+    assert.equal(
+      process.env.AUTH_SECRET,
+      "ci-auth-secret-must-be-at-least-32-chars",
+    )
+    process.env.AUTH_SECRET = "a-secret-of-this-host-of-32-characters"
+    prerequisites["auth-secret"].prepare()
+    assert.equal(
+      process.env.AUTH_SECRET,
+      "a-secret-of-this-host-of-32-characters",
+    )
+  } finally {
+    if (before === undefined) delete process.env.AUTH_SECRET
+    else process.env.AUTH_SECRET = before
+  }
+})

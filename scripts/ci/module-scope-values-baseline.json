@@ -217,7 +217,6 @@
     "PACKAGE_VERSION"
   ],
   "apps/ui/src/components/ui/Skeleton.tsx": ["HAND_OVER_MS"],
-  "apps/ui/src/components/ui/ToastStack.tsx": ["GAP"],
   "apps/ui/src/features/chat/ConversationThread.tsx": [
     "reasoningResponseClassName"
   ],

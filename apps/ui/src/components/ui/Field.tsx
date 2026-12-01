@@ -14,10 +14,9 @@ import type {
   LabelProps,
   TextProps,
 } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
-import { tv } from "tailwind-variants"
 
 import { composeTailwindRenderProps, focusRing } from "@/lib/react-aria-utils"
+import { tv, twMerge } from "@/lib/utils"
 
 /**
  * The label of a form field, in medium muted text. The house fields
@@ -29,7 +28,7 @@ export function Label(props: LabelProps) {
     <RACLabel
       {...props}
       className={twMerge(
-        "font-sans text-sm text-neutral-600 dark:text-neutral-300 font-medium cursor-default w-fit",
+        "font-sans type-label text-neutral-600 dark:text-neutral-300 cursor-default w-fit",
         props.className,
       )}
     />
@@ -47,7 +46,7 @@ export function Description(props: TextProps) {
       {...props}
       slot="description"
       className={twMerge(
-        "text-sm text-neutral-600 dark:text-neutral-400",
+        "type-body text-neutral-600 dark:text-neutral-400",
         props.className,
       )}
     />
@@ -64,7 +63,7 @@ export function FieldError(props: FieldErrorProps) {
       {...props}
       className={composeTailwindRenderProps(
         props.className,
-        "text-sm text-red-600 forced-colors:text-[Mark]",
+        "type-body text-red-600 forced-colors:text-[Mark]",
       )}
     />
   )

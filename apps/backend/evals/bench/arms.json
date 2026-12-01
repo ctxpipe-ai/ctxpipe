@@ -25,11 +25,37 @@
       "ctxOrg": "orgbench-zulip",
       "ctxWorkspace": "zulip",
       "workspaceSha": "18730e9806c0d0645d6dab63413144bc9f1fce68"
+    },
+    "flink-v1": {
+      "about": "the Apache Flink open-source project (a stream processing framework)",
+      "plan": "../knowledge/fixtures/orgbench-flink-v1.plan.json",
+      "context": {
+        "repo": "ctxpipe-ai/orgbench-flink-context",
+        "sha": "40e140128d3c710f8986c17aa0edff29c1b8c0fc",
+        "paths": ["github", "linear", "confluence", "slack"]
+      },
+      "store": "~/.cache/ctxpipe-bench/flink/store",
+      "ctxOrg": "orgbench-flink",
+      "ctxWorkspace": "flink",
+      "workspaceSha": "40e140128d3c710f8986c17aa0edff29c1b8c0fc",
+      "where": {
+        "tools": "{checkout} The pull requests of the organization are on GitHub (owner apache): use the GitHub MCP tools. Its issue tracker is Jira (project FLINK) and its wiki is Confluence (space FLINK): use the Atlassian MCP tools. Its mailing list dev@flink.apache.org is in a Pony Mail archive at http://lists-snapshot: use its API with curl, with no credential (GET /api/stats.lua?list=dev&domain=flink.apache.org&q=WORDS searches the messages, with d=lte=1y or d=dfr=YYYY-MM-DD|dto=YYYY-MM-DD for the dates; GET /api/thread.lua?id=ID gives a thread, and GET /api/email.lua?id=ID one message).",
+        "ctx": "{checkout} The pull requests, the issues (in the Linear shape), the wiki pages, the mailing list threads (in the Slack shape) and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace})."
+      }
     }
   },
   "arms": {
+    "checkout": {
+      "where": "{checkout}",
+      "mountCorpus": false,
+      "mountRepos": true,
+      "mcp": false,
+      "goldContext": false,
+      "disallowedTools": ["WebSearch", "WebFetch"],
+      "serverReserveUsd": 0
+    },
     "tools": {
-      "where": "The source code of each repository of the organization is under /app/org/repos. Its issues and pull requests are on GitHub (owner zulip): use the GitHub MCP tools. Its chat is on Zulip (https://chat.zulip.org): use the Zulip REST API at http://zulip-snapshot with curl, with no credential (for example GET /api/v1/streams, GET /api/v1/users/me/{{channel_id}}/topics, and GET /api/v1/messages with anchor, num_before, num_after and a narrow of channel, topic or search operators).",
+      "where": "{checkout} The issues and pull requests of the organization are on GitHub (owner zulip): use the GitHub MCP tools. Its chat is on Zulip (https://chat.zulip.org): use the Zulip REST API at http://zulip-snapshot with curl, with no credential (for example GET /api/v1/streams, GET /api/v1/users/me/{{channel_id}}/topics, and GET /api/v1/messages with anchor, num_before, num_after and a narrow of channel, topic or search operators).",
       "mountCorpus": false,
       "mountRepos": true,
       "mcp": false,
@@ -47,8 +73,9 @@
       "serverReserveUsd": 0
     },
     "ctx": {
-      "where": "The repositories, the issues, the pull requests and the chat of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace}). The folder /app is empty.",
+      "where": "{checkout} The issues, the pull requests, the chat and the other repositories of the organization are available through the ctxpipe MCP tools (org {ctxOrg}, Workspace {ctxWorkspace}).",
       "mountCorpus": false,
+      "mountRepos": true,
       "mcp": true,
       "goldContext": false,
       "mcpTools": [
@@ -57,6 +84,7 @@
         "search_code",
         "find_symbol",
         "get_related",
+        "follow_links",
         "read_file",
         "list_files"
       ],

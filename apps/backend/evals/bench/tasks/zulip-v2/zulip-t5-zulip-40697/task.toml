@@ -12,6 +12,7 @@ answerable_at_t = true
 lexical_hook = true
 probe_hit = false
 unlinked_hops = 0
+one_tracker = false
 repos = ["zulip/zulip"]
 gold_context = [
   "chat/zulip/378/2482037.md",

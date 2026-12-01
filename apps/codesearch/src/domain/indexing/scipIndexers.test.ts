@@ -3,6 +3,8 @@ import {
   lstatSync,
   mkdirSync,
   readFileSync,
+  realpathSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs"
 import { mkdir, mkdtemp, rm } from "node:fs/promises"
@@ -31,6 +33,7 @@ import {
   runScipIndexer,
   SCIP_INDEXER_ARGV,
   SCIP_INDEXER_OUTPUT_FLAG,
+  slotCpuShare,
 } from "./scipIndexers.js"
 
 function fakeSubprocess(
@@ -48,9 +51,12 @@ function fakeSubprocess(
   } as unknown as ReturnType<typeof Bun.spawn>
 }
 
-/** Shard path an indexer writes: after `--output`, else the last argument. */
+/**
+ * Shard path an indexer writes: after `--output` or `--report-scip`, else the
+ * last argument.
+ */
 function outputOf(argv: string[]): string {
-  const flag = argv.indexOf("--output")
+  const flag = argv.findIndex((arg) => /^--(output|report-scip)$/.test(arg))
   return (flag >= 0 ? argv[flag + 1] : argv.at(-1)) as string
 }
 
@@ -75,10 +81,9 @@ afterEach(() => {
 })
 
 describe("SCIP_INDEXER_ARGV", () => {
-  it.each<[ScipIndexerId, readonly string[]]>([
+  it.each<[Exclude<ScipIndexerId, "python">, readonly string[]]>([
     ["go", ["scip-go", "index"]],
     ["typescript", ["scip-tsrs", "index"]],
-    ["python", ["scip-python", "index", "."]],
     ["java", ["scip-java", "index"]],
     ["rust", ["rust-analyzer", "scip"]],
     ["clang", ["scip-clang", "--compdb-path=compile_commands.json"]],
@@ -91,11 +96,10 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_ARGV[indexerId]).toEqual(expectedArgv)
   })
 
-  it("contains exactly every detected indexer family", () => {
+  it("contains every detected indexer family except Python", () => {
     expect(Object.keys(SCIP_INDEXER_ARGV)).toEqual([
       "go",
       "typescript",
-      "python",
       "java",
       "rust",
       "clang",
@@ -111,7 +115,6 @@ describe("SCIP_INDEXER_ARGV", () => {
     expect(SCIP_INDEXER_OUTPUT_FLAG).toEqual({
       go: "--output",
       typescript: "--output",
-      python: "--output",
       java: "--output",
       rust: "--output",
       clang: "--index-output-path",
@@ -122,6 +125,25 @@ describe("SCIP_INDEXER_ARGV", () => {
       debian: "-o",
     })
   })
+})
+
+describe("slotCpuShare", () => {
+  it.each([
+    // A container that sees the 32 CPUs of its host, with a limit of 2.
+    { cpuMax: "200000 100000", cpus: 32, slots: 2, threads: 1 },
+    { cpuMax: "400000 100000", cpus: 32, slots: 2, threads: 2 },
+    // No limit, or no cgroup v2 file: the CPUs that the process sees.
+    { cpuMax: "max 100000", cpus: 8, slots: 2, threads: 4 },
+    { cpuMax: undefined, cpus: 2, slots: 2, threads: 1 },
+    // A limit above the CPUs, and a share below one CPU.
+    { cpuMax: "1600000 100000", cpus: 4, slots: 1, threads: 4 },
+    { cpuMax: "50000 100000", cpus: 4, slots: 2, threads: 1 },
+  ])(
+    "gives $threads threads for cpu.max $cpuMax, $cpus CPUs and $slots slots",
+    ({ cpuMax, cpus, slots, threads }) => {
+      expect(slotCpuShare({ cpuMax, cpus, slots })).toBe(threads)
+    },
+  )
 })
 
 describe("runScipIndexer", () => {
@@ -211,7 +233,6 @@ describe("runScipIndexer", () => {
 
       try {
         for (const [indexerId, path] of [
-          ["python", checkoutPath],
           ["typescript", checkoutPath],
           ["typescript", svelteCheckoutPath],
         ] as const) {
@@ -227,7 +248,6 @@ describe("runScipIndexer", () => {
             (options as { env: Record<string, string> }).env.NODE_OPTIONS,
           ]),
         ).toEqual([
-          ["scip-python", `--max-old-space-size=${heapMb}`],
           ["scip-tsrs", undefined],
           ["scip-typescript", `--max-old-space-size=${heapMb}`],
         ])
@@ -241,7 +261,6 @@ describe("runScipIndexer", () => {
               span.attributes["scip.process.rss_limit_mb"],
             ]),
         ).toEqual([
-          [heapMb, undefined],
           [undefined, rssLimitMb],
           [heapMb, undefined],
         ])
@@ -301,6 +320,154 @@ describe("runScipIndexer", () => {
     }
   })
 
+  it("runs pyrefly with the run config of codesearch, one thread per slot and no Node heap", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "python.scip")
+    await mkdir(checkoutPath)
+    vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
+    vi.spyOn(process, "constrainedMemory").mockReturnValue(6 * 1024 ** 3)
+    // The run config is in the temp directory of the run, which is removed
+    // when the run ends, so the fake reads it while it runs.
+    let config = ""
+    const spawn = vi.fn((argv: string[], _options?: object) => {
+      config = readFileSync(
+        argv[argv.indexOf("--config") + 1] as string,
+        "utf8",
+      )
+      writeFileSync(outputOf(argv), "index")
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await runScipIndexer({ indexerId: "python", checkoutPath, shardPath })
+      const [argv, options] = spawn.mock.calls[0] as [
+        string[],
+        { cwd: string; env: Record<string, string> },
+      ]
+      expect(argv).toEqual([
+        "pyrefly",
+        "check",
+        "--config",
+        expect.stringMatching(/\/runs\/[^/]+\/pyrefly\.toml$/),
+        "--report-scip",
+        resolve(shardPath),
+        "--skip-interpreter-query",
+        "--python-version",
+        "3.11",
+        "--threads",
+        expect.stringMatching(/^[1-9]\d*$/),
+        "--output-format",
+        "omit-errors",
+        "--progress-bar",
+        "no",
+      ])
+      expect(options.cwd).toBe(checkoutPath)
+      expect(options.env.NODE_OPTIONS).toBeUndefined()
+      const real = realpathSync(checkoutPath)
+      expect(config).toBe(
+        [
+          `project-includes = ["${real}"]`,
+          `project-excludes = ["${real}/**/node_modules","${real}/**/__pycache__","${real}/**/venv/**","${real}/**/.[!/.]*"]`,
+          "disable-project-excludes-heuristics = true",
+          `search-path = ["${real}"]`,
+          "site-package-path = []",
+          "disable-search-path-heuristics = true",
+          'preset = "off"',
+          "",
+        ].join("\n"),
+      )
+      expect(readFileSync(shardPath, "utf8")).toBe("index")
+    } finally {
+      vi.restoreAllMocks()
+      vi.unstubAllEnvs()
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("fails the Python run, and starts no indexer, when a symlink leaves the checkout", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "python.scip")
+    writeFiles(directory, {
+      "outside.py": "SECRET = 1\n",
+      "checkout/app/main.py": "x = 1\n",
+      // The shard of an earlier run.
+      "shards/python.scip": "stale",
+    })
+    symlinkSync(
+      join(directory, "outside.py"),
+      join(checkoutPath, "app/link.py"),
+    )
+    symlinkSync("../main.py", join(checkoutPath, "app/inside.py"))
+    const spawn = vi.fn()
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "python", checkoutPath, shardPath }),
+      ).rejects.toThrow(
+        "Python code intelligence was not indexed: the repository has symlinks to paths outside it (app/link.py)",
+      )
+      expect(spawn).not.toHaveBeenCalled()
+      expect(existsSync(shardPath)).toBe(false)
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
+  it("runs Python after the TypeScript run of the same checkout, not between its projects", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    // Two TypeScript projects: their workspace links stay between the runs.
+    writeFiles(checkoutPath, {
+      "tsconfig.json": "{}",
+      "src/a.ts": "",
+      "pkg/tsconfig.json": "{}",
+      "pkg/b.ts": "",
+    })
+    let releaseFirst: () => void = () => undefined
+    const firstExited = new Promise<number>((resolve) => {
+      releaseFirst = () => resolve(0)
+    })
+    const spawn = vi.fn((argv: string[]) => {
+      writeFileSync(
+        outputOf(argv),
+        encodeScipIndex({ documents: [{ relativePath: argv[0] as string }] }),
+      )
+      return fakeSubprocess(
+        spawn.mock.calls.length === 1 ? firstExited : Promise.resolve(0),
+      )
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      const typescript = runScipIndexer({
+        indexerId: "typescript",
+        checkoutPath,
+        shardPath: join(directory, "shards", "typescript.scip"),
+      })
+      await vi.waitFor(() => expect(spawn).toHaveBeenCalledTimes(1))
+      const python = runScipIndexer({
+        indexerId: "python",
+        checkoutPath,
+        shardPath: join(directory, "shards", "python.scip"),
+      })
+      // The Python run waits for the checkout, not only for the SCIP slot.
+      await new Promise((resolve) => setTimeout(resolve, 50))
+      releaseFirst()
+      await Promise.all([typescript, python])
+      expect(spawn.mock.calls.map(([argv]) => argv[0])).toEqual([
+        "scip-tsrs",
+        "scip-tsrs",
+        "pyrefly",
+      ])
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
+
   it("serializes default-output indexers per checkout and publishes after exit", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
@@ -310,7 +477,8 @@ describe("runScipIndexer", () => {
     // scip-php runs only with the vendor folder of the checkout.
     writeFiles(checkoutPath, {
       "vendor/autoload.php": "<?php\n",
-      "vendor/composer/installed.php": "<?php\n",
+      "vendor/composer/installed.php":
+        "<?php return array('root' => array('reference' => 'abc'));\n",
     })
     writeFileSync(generatedPath, "stale")
 
@@ -1193,15 +1361,113 @@ describe("runScipIndexer", () => {
     }
   })
 
+  const installed = (rootReference: string, packages = "") =>
+    `<?php return array(
+    'root' => array(
+        'name' => 'acme/app',
+        'pretty_version' => '1.0.0',
+        'reference' => ${rootReference},
+        'dev' => false,
+    ),
+    'versions' => array(${packages}
+    ),
+);
+`
+  const phpParser = (version: string) => `
+        'nikic/php-parser' => array(
+            'pretty_version' => '${version}',
+            'version' => '${version.replace(/^v/, "")}.0',
+            'reference' => 'abc',
+            'dev_requirement' => false,
+        ),`
+
   it.each([
-    ["no vendor folder", {}],
+    ["no vendor folder", {}, "no_vendor_directory"],
     [
       "a vendor folder with no installed packages list",
       { "vendor/autoload.php": "<?php\n" },
+      "no_vendor_directory",
+    ],
+    [
+      "a vendor folder installed with no root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed("null"),
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "nikic/php-parser 5 in its vendor folder",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          phpParser("v5.10.0"),
+        ),
+      },
+      "php_parser_conflict",
+    ],
+    [
+      "nikic/php-parser from a branch with a 5.x alias",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": installed(
+          "'abc'",
+          `
+        'nikic/php-parser' => array(
+            'pretty_version' => 'dev-master',
+            'version' => '9999999-dev',
+            'reference' => 'abc',
+            'aliases' => array(
+                0 => '5.x-dev',
+            ),
+        ),`,
+        ),
+      },
+      "php_parser_conflict",
+    ],
+    [
+      "an installed.php of Composer 2.0, with NULL as the root reference",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array (
+  'root' => 
+  array (
+    'pretty_version' => 'dev-main',
+    'version' => 'dev-main',
+    'aliases' => 
+    array (
+    ),
+    'reference' => NULL,
+    'name' => 'acme/app',
+  ),
+  'versions' => 
+  array (
+  ),
+);
+`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php whose root array does not close",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `<?php return array(${"'root' => array(".repeat(200_000)}`,
+      },
+      "vendor_without_reference",
+    ],
+    [
+      "an installed.php larger than 4 MiB",
+      {
+        "vendor/autoload.php": "<?php\n",
+        "vendor/composer/installed.php": `${installed("'abc'")}// ${"x".repeat(4 * 1024 * 1024)}\n`,
+      },
+      "no_vendor_directory",
     ],
   ])(
     "skips scip-php cleanly when the checkout has %s",
-    async (_, vendor: Record<string, string>) => {
+    async (_, vendor: Record<string, string>, reason) => {
       const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
       const checkoutPath = join(directory, "checkout")
       const shardPath = join(directory, "shards", "php.scip")
@@ -1229,7 +1495,7 @@ describe("runScipIndexer", () => {
           expect.objectContaining({
             step: "codesearch.index.scip.skipped",
             indexerId: "php",
-            reason: "no_vendor_directory",
+            reason,
           }),
         )
       } finally {
@@ -1238,6 +1504,34 @@ describe("runScipIndexer", () => {
       }
     },
   )
+
+  it("starts scip-php for a vendor folder with a root reference and nikic/php-parser 4", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+    const checkoutPath = join(directory, "checkout")
+    const shardPath = join(directory, "shards", "php.scip")
+    writeFiles(checkoutPath, {
+      "composer.json": '{ "name": "acme/app" }',
+      "vendor/autoload.php": "<?php\n",
+      "vendor/composer/installed.php": installed("'abc'", phpParser("v4.19.5")),
+    })
+    const spawn = vi.fn((_argv: string[]) => {
+      writeFileSync(
+        join(checkoutPath, "index.scip"),
+        encodeScipIndex({ documents: [{ relativePath: "src/App.php" }] }),
+      )
+      return fakeSubprocess(Promise.resolve(0))
+    })
+    vi.stubGlobal("Bun", { spawn })
+
+    try {
+      await expect(
+        runScipIndexer({ indexerId: "php", checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      expect(spawn).toHaveBeenCalledOnce()
+    } finally {
+      await rm(directory, { recursive: true, force: true })
+    }
+  })
 
   it("runs scip-dotnet for each solution or project in its folder, and skips a checkout with none", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
@@ -1344,15 +1638,12 @@ describe("runScipIndexer", () => {
 
     try {
       await runScipIndexer({
-        indexerId: "python",
+        indexerId: "debian",
         checkoutPath,
-        shardPath: join(directory, "shards", "python.scip"),
+        shardPath: join(directory, "shards", "debian.scip"),
         env: { NODE_OPTIONS: "--require ./preload.js" },
       })
-      expect(spawn.mock.calls[0]?.[1]).toHaveProperty(
-        "env.NODE_OPTIONS",
-        expect.not.stringContaining("--require"),
-      )
+      expect(spawn.mock.calls[0]?.[1]).not.toHaveProperty("env.NODE_OPTIONS")
     } finally {
       await rm(directory, { recursive: true, force: true })
     }

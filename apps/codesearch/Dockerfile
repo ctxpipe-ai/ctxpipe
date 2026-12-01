@@ -32,7 +32,6 @@ RUN export GOTOOLCHAIN=auto GOBIN=/zoekt-bin GOPROXY='https://proxy.golang.org|d
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1 AS node-tools
 RUN npm install --global \
     @ast-grep/cli@0.51.3 \
-    @sourcegraph/scip-python@0.6.8 \
     @sourcegraph/scip-typescript@0.6.2 \
   && npm cache clean --force
 
@@ -95,6 +94,7 @@ RUN --mount=type=bind,source=apps/codesearch/release-assets.txt,target=/release-
   && cd /tmp/releases \
   && tar -xzf "scip-go-${TARGETARCH}.tar.gz" -C /out scip-go \
   && tar -xzf "scip-${TARGETARCH}.tar.gz" -C /out scip \
+  && tar -xzf "pyrefly-${TARGETARCH}.tar.gz" -C /out pyrefly \
   && cp scip-java /out/ \
   && gzip -dc "rust-analyzer-${TARGETARCH}.gz" > /out/rust-analyzer \
   && cp "scip-clang-${TARGETARCH}" /out/scip-clang \
@@ -193,6 +193,10 @@ ENV CARGO_HOME=/usr/local/cargo \
     PATH="/opt/java/openjdk/bin:/usr/local/go/bin:/usr/local/cargo/bin:/opt/dotnet-tools:/opt/pub-cache/bin:${PATH}"
 
 ARG SCIP_PHP_VERSION=0.0.2
+# scip-php reads its own dependencies from `<its package>/vendor`. A global
+# install puts them in the global vendor folder, so a link gives scip-php that
+# folder (CTX-1904). The image build installs them: an index run downloads
+# nothing.
 # v0.0.2 is scip-php's newest release and still constrains google/protobuf to
 # <4.33.6, which is affected by the known CVE-2026-6409 audit. Keep PHP matrix
 # coverage until upstream ships a release that can consume the fixed major.
@@ -207,14 +211,17 @@ RUN ln -s /usr/share/dotnet/dotnet /usr/local/bin/dotnet \
     --prefer-dist \
     "davidrjenni/scip-php:${SCIP_PHP_VERSION}" \
   && ln -s /opt/composer/vendor/bin/scip-php /usr/local/bin/scip-php \
+  && ln -s /opt/composer/vendor /opt/composer/vendor/davidrjenni/scip-php/vendor \
+  && test -f /opt/composer/vendor/davidrjenni/scip-php/vendor/autoload.php \
   && composer clear-cache \
   && for binary in \
     go node npm python3 javac mvn rustc cargo clang ruby dotnet dart php \
-    scip-go scip-typescript scip-python scip-java \
+    scip-go scip-typescript pyrefly scip-java \
     scip-dotnet scip_dart scip-php debian-lsp rust-analyzer ast-grep scip \
     scip-clang scip-ruby scip-tsrs; \
     do command -v "${binary}"; done \
-  && scip-clang --version && scip-ruby --version && rustc --version \
+  && scip-clang --version && scip-ruby --version && pyrefly --version \
+  && rustc --version \
   && ! command -v src \
   && ! command -v sourcegraph-cli
 

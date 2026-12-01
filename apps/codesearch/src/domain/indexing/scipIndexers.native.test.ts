@@ -57,7 +57,7 @@ it(
       // slot test uses single-process direct-output indexers.
       for (const [command, name] of [
         ["scip-dotnet", "dotnet"],
-        ["scip-python", "python"],
+        ["debian-lsp", "debian"],
         ["scip-ruby", "ruby"],
       ] as const) {
         await f.command(
@@ -68,7 +68,7 @@ touch ${quote(join(f.directory, `${name}.started`))}
 while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.directory, `release-${name}`))} ]; do sleep 0.01; done`,
         )
       }
-      for (const indexerId of ["dotnet", "python", "ruby"] as const)
+      for (const indexerId of ["dotnet", "debian", "ruby"] as const)
         runs.push(
           runScipIndexer({
             indexerId,
@@ -97,7 +97,7 @@ while [ ! -f ${quote(join(f.directory, "release"))} ] && [ ! -f ${quote(join(f.d
       }
       await Promise.all(runs)
       expect(await exists(join(f.checkoutPath, "index.scip"))).toBe(false)
-      for (const name of ["dotnet", "python", "ruby"])
+      for (const name of ["dotnet", "debian", "ruby"])
         expect(await readFile(f.shard(name), "utf8")).toBe(name)
     } finally {
       await f.release()
@@ -120,7 +120,7 @@ it(
       await writeFile(join(f.checkoutPath, "vendor/autoload.php"), "<?php\n")
       await writeFile(
         join(f.checkoutPath, "vendor/composer/installed.php"),
-        "<?php\n",
+        "<?php return array('root' => array('reference' => 'abc'));\n",
       )
       await f.command(
         "scip-php",

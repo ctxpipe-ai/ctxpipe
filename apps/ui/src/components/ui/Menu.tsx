@@ -14,10 +14,10 @@ import {
   type MenuItemProps,
   type MenuProps,
 } from "react-aria-components"
-import { twMerge } from "tailwind-merge"
 
 import { dropdownItemStylesDark } from "@/components/ui/ListBox"
 import { Popover, type PopoverProps } from "@/components/ui/Popover"
+import { twMerge } from "@/lib/utils"
 
 /**
  * A list of commands, such as Rename or Delete, in a `MenuTrigger`. It is the

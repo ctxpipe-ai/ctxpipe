@@ -218,9 +218,16 @@ describe("the verifier of an OrgBench task", () => {
       { length: 9 },
       (_, n) => `https://github.com/zulip/zulip/issues/${n + 1}`,
     )
+    // Up to twice the gold plus two citations in all cost nothing: here
+    // three related records beside the one gold record.
+    expect(
+      grade(gold, `chat/zulip/378/2538271.md\n${dump.slice(0, 3).join("\n")}`)
+        .citation,
+    ).toBe(1)
+    // A dump of each hit scores low: 4 free citations of 10.
     expect(
       grade(gold, `chat/zulip/378/2538271.md\n${dump.join("\n")}`).citation,
-    ).toBeCloseTo(3 / 10, 3)
+    ).toBeCloseTo(4 / 10, 3)
   })
 })
 
@@ -326,6 +333,15 @@ describe.each(TWINS)("the committed Zulip task set %s", (twin) => {
         ).toBeGreaterThanOrEqual(0.9)
         expect(grade(gold, gold.calibration.dump).reward).toBeLessThanOrEqual(
           0.5,
+        )
+      }
+      if (gold.grader === "citations-and-claims") {
+        // The citation half is code: the gold cites each gold record, and
+        // the recorded dump holds at least the citation half that grade.py
+        // gives it now (the rest is its claims score).
+        expect(grade(gold, gold.calibration.gold).citation).toBe(1)
+        expect(task.triad.dump).toBeGreaterThanOrEqual(
+          grade(gold, gold.calibration.dump).reward - 1e-4,
         )
       }
       expect(task.triad.null).toBeLessThanOrEqual(0.1)
