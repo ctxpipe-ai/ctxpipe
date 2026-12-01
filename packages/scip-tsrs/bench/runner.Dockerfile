@@ -8,10 +8,12 @@ FROM rust:1.100.0-bookworm@sha256:75d26c23c24cc6ea1cdabf0714a6bff8fd7bf324871604
 WORKDIR /build
 COPY rust-toolchain.toml Cargo.toml Cargo.lock ./
 COPY src ./src
+# Only the downloaded crates are in a cache. The target folder is not, so
+# that each image has the binary of its own source.
 RUN --mount=type=cache,id=scip-tsrs-bench-cargo,target=/usr/local/cargo/registry \
-    --mount=type=cache,id=scip-tsrs-bench-target,target=/build/target \
     cargo build --release --locked \
-  && cp target/release/scip-tsrs /usr/local/bin/scip-tsrs
+  && cp target/release/scip-tsrs /usr/local/bin/scip-tsrs \
+  && rm -rf target
 
 # The same Node image as the node-tools stage of apps/codesearch/Dockerfile.
 FROM node:26.13.1-bookworm-slim@sha256:5df79989ed685e09f0a98019db4cebfb22fb9df1a53c0161664a011f7ff6b0f1

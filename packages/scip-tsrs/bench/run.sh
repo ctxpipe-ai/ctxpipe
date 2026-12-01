@@ -3,10 +3,12 @@
 # the repositories of repos.tsv, in a Linux container at fixed memory limits.
 #
 # Usage: bench/run.sh [options]   (from packages/scip-tsrs)
-#   --results <dir>     the folder of the results (default ~/.cache/scip-tsrs-bench)
+#   --results <dir>     the folder of the results (default ~/.cache/scip-tsrs-bench).
+#                       Each start of the script writes a new subfolder
+#                       <date>-<time>-<commit>; the tarballs are shared.
 #   --repos <a,b>       only these names of repos.tsv (default: all)
 #   --indexers <a,b>    scip-tsrs and/or scip-typescript (default: both)
-#   --limits "<l> ..."  container memory limits (default "2g 4g 8g 32g:16000").
+#   --limits "<l> ..."  container memory limits in GB (default "2g 4g 8g 32g:16000").
 #                       `<limit>:<heap MB>` gives scip-typescript that Node heap.
 #                       Else scip-typescript gets the heap that codesearch
 #                       calculates for a container with that limit.
@@ -34,7 +36,7 @@ while [ $# -gt 0 ]; do
   esac
 done
 export DOCKER_HOST=${DOCKER_HOST:-unix://$HOME/.colima/default/docker.sock}
-mkdir -p "$results/tarballs" "$results/runs"
+mkdir -p "$results/tarballs"
 results=$(cd "$results" && pwd)
 
 # The image: scip-tsrs from the source of this checkout.
@@ -43,6 +45,8 @@ if [ -n "$(git -C "$package" status --porcelain -- .)" ]; then
   commit="$commit-dirty"
 fi
 image="scip-tsrs-bench:${commit:0:12}"
+out="$results/$(date +%Y%m%d-%H%M%S)-${commit:0:12}"
+mkdir -p "$out/runs"
 docker build -f "$here/runner.Dockerfile" -t "$image" "$package"
 src_volume=scip-tsrs-bench-src
 out_volume=scip-tsrs-bench-out
@@ -62,8 +66,7 @@ codesearch_heap_mb() {
 limit_mb() {
   case "$1" in
     *g) echo $((${1%g} * 1024)) ;;
-    *m) echo "${1%m}" ;;
-    *) echo "a limit is <n>g or <n>m, not $1" >&2; exit 2 ;;
+    *) echo "a limit is <n>g, not $1" >&2; exit 2 ;;
   esac
 }
 
@@ -106,8 +109,8 @@ done < <(selected_repos)
   docker info --format 'docker VM: {{.NCPU}} CPUs, {{.MemTotal}} bytes, {{.OperatingSystem}}, kernel {{.KernelVersion}}, {{.Architecture}}, cgroup v{{.CgroupVersion}}'
   docker run --rm --network none "$image" sh -c \
     'echo "node $(node --version), scip-typescript $(scip-typescript --version), pnpm $(pnpm --version)"'
-} > "$results/machine.txt"
-cat "$results/machine.txt"
+} > "$out/machine.txt"
+cat "$out/machine.txt"
 
 # The runs, one at a time.
 for run in $(seq 1 "$runs"); do
@@ -125,17 +128,17 @@ for run in $(seq 1 "$runs"); do
         # Word splitting of $args is intended: it holds the arguments.
         # shellcheck disable=SC2086
         docker run --rm --network none --memory "$limit" --memory-swap "$limit" \
-          -v "$src_volume:/src:ro" -v "$out_volume:/out" -v "$results/runs:/results" \
+          -v "$src_volume:/src:ro" -v "$out_volume:/out" -v "$out/runs:/results" \
           -w "/src/$name-$sha" ${env[@]+"${env[@]}"} "$image" \
           python3 /usr/local/bin/measure.py "/results/$id.measure.json" \
           "$indexer" index --output "/out/$id.scip" $args \
-          > "$results/runs/$id.log" 2>&1 || true
-        cat "$results/runs/$id.measure.json"; echo
+          > "$out/runs/$id.log" 2>&1 || true
+        cat "$out/runs/$id.measure.json"; echo
         # The counts of an index of a run that did not complete are not
         # values of the indexer, so the script counts only exit 0. Then it
         # removes all files of the run, also the temporary file of a stopped
         # scip-tsrs run.
-        docker run --rm --network none -v "$out_volume:/out" -v "$results/runs:/results" \
+        docker run --rm --network none -v "$out_volume:/out" -v "$out/runs:/results" \
           "$image" sh -ec "
             rm -f /results/$id.counts.json
             if grep -q '\"exitCode\": 0,' /results/$id.measure.json; then
@@ -145,12 +148,12 @@ for run in $(seq 1 "$runs"); do
         printf '{"repo": "%s", "github": "%s", "commit": "%s", "args": "%s", "indexer": "%s", "limitMb": %s, "heapMb": %s, "run": %s, "scipTsrsCommit": "%s"}\n' \
           "$name" "$repo" "$sha" "$args" "$indexer" "$mb" \
           "$([ "$indexer" = scip-typescript ] && echo "$heap" || echo null)" \
-          "$run" "$commit" > "$results/runs/$id.meta.json"
+          "$run" "$commit" > "$out/runs/$id.meta.json"
       done
     done
   done < <(selected_repos)
 done
 
-docker run --rm --network none -v "$results:/results" "$image" \
-  python3 /usr/local/bin/report.py /results/runs /results/machine.txt > "$results/report.md"
-echo "The report is in $results/report.md"
+docker run --rm --network none -v "$out:/results" "$image" \
+  python3 /usr/local/bin/report.py /results/runs /results/machine.txt > "$out/report.md"
+echo "The report is in $out/report.md"

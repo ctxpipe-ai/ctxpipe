@@ -29,8 +29,6 @@ def outcome(run):
     log = run["log"]
     if "heap out of memory" in log or "Reached heap limit" in log:
         return "Node heap full"
-    if "memory allocation of" in log:
-        return "allocation failed"
     return f"failed (exit {code})"
 
 
@@ -67,9 +65,22 @@ def limit(mb_value):
     return f"{mb_value // 1024} GB"
 
 
-def both(values):
-    """Both runs: one value when they are equal, else 'a / b'."""
+def run_values(values):
+    """The values of the runs: one value when they are equal, else 'a / b'."""
     return values[0] if len(set(values)) == 1 else " / ".join(values)
+
+
+def count_cells(counts):
+    """The index size and the counts of one run, as table cells."""
+    if not counts:
+        return ["—"] * 5
+    return [
+        mb(counts["indexBytes"]),
+        f"{counts['documents']:,}",
+        f"{counts['occurrences']:,}",
+        f"{counts['symbols']:,}",
+        f"{counts['externalSymbols']:,}",
+    ]
 
 
 def groups():
@@ -106,31 +117,27 @@ print(
 )
 print("| --- | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 for repo, indexer in groups():
-    rs = runs_of(repo, indexer, largest)
-    if not rs:
+    limit_runs = runs_of(repo, indexer, largest)
+    if not limit_runs:
         continue
-
-    def count(field):
-        return both([f"{r['counts'][field]:,}" if r["counts"] else "—" for r in rs])
-
+    cells = [run_values(list(column)) for column in zip(*(count_cells(r["counts"]) for r in limit_runs))]
     print(
-        f"| {repo} | {indexer} | {rs[0]['heapMb'] or '—'} | {both([r['outcome'] for r in rs])} "
-        f"| {' / '.join(wall(r) for r in rs)} | {' / '.join(cpu(r) for r in rs)} "
-        f"| {' / '.join(rss(r) for r in rs)} "
-        f"| {both([mb(r['counts']['indexBytes']) if r['counts'] else '—' for r in rs])} "
-        f"| {count('documents')} | {count('occurrences')} | {count('symbols')} | {count('externalSymbols')} |"
+        f"| {repo} | {indexer} | {limit_runs[0]['heapMb'] or '—'} "
+        f"| {run_values([r['outcome'] for r in limit_runs])} "
+        f"| {' / '.join(wall(r) for r in limit_runs)} | {' / '.join(cpu(r) for r in limit_runs)} "
+        f"| {' / '.join(rss(r) for r in limit_runs)} | {' | '.join(cells)} |"
     )
 print()
 
 print("## Results at each memory limit\n")
 print("Each cell gives the result and the peak RSS in MB of run 1 / run 2.\n")
-print("| Repository | Indexer | " + " | ".join(limit(m) for m in limits) + " |")
+print("| Repository | Indexer | " + " | ".join(limit(limit_mb) for limit_mb in limits) + " |")
 print("| --- | --- | " + " | ".join("---" for _ in limits) + " |")
 for repo, indexer in groups():
     cells = []
-    for m in limits:
-        rs = runs_of(repo, indexer, m)
-        cells.append(" / ".join(f"{r['outcome']}, {rss(r)}" for r in rs) or "—")
+    for limit_mb in limits:
+        limit_runs = runs_of(repo, indexer, limit_mb)
+        cells.append(" / ".join(f"{r['outcome']}, {rss(r)}" for r in limit_runs) or "—")
     print(f"| {repo} | {indexer} | " + " | ".join(cells) + " |")
 print()
 
@@ -141,15 +148,9 @@ print(
 )
 print("| --- | --- | ---: | ---: | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
 for r in runs:
-    c = r["counts"]
-    counts = (
-        f"{mb(c['indexBytes'])} | {c['documents']:,} | {c['occurrences']:,} | {c['symbols']:,} | {c['externalSymbols']:,}"
-        if c
-        else "— | — | — | — | —"
-    )
     print(
         f"| {r['repo']} | {r['indexer']} | {limit(r['limitMb'])} | {r['heapMb'] or '—'} | {r['run']} "
-        f"| {r['outcome']} | {r['exitCode']} | {wall(r)} | {cpu(r)} | {rss(r)} | {counts} |"
+        f"| {r['outcome']} | {r['exitCode']} | {wall(r)} | {cpu(r)} | {rss(r)} | {' | '.join(count_cells(r['counts']))} |"
     )
 svelte = {(r["repo"], r["indexer"]): r["counts"]["svelteDocuments"] for r in runs if r["counts"]}
 if any(svelte.values()):

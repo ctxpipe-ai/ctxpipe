@@ -22,17 +22,17 @@ The ranges include the two runs at each limit where the indexer passes. For vsco
 - **vscode `src`.** scip-tsrs indexes it at 4 GB, 8 GB and 32 GB, with a peak RSS of about 3.58 GB. At 2 GB, the kernel stops it at the limit after about 7 s. scip-typescript with the heap of codesearch stops at the Node heap limit at 2 GB, 4 GB and 8 GB (heap 512 MB, 1,356 MB and 4,633 MB). With a 16,000 MB heap it indexes vscode with 12.6 GB to 13.5 GB, in about 280 s. scip-tsrs uses about a quarter of that memory, a sixth of the wall time and an eighth of the CPU time.
 - **The other projects.** At the same limit, scip-tsrs uses 4 to 10 times less peak RSS than scip-typescript, and 3 to 8 times less wall time. scip-typescript does not index next.js at 2 GB: codesearch gives it a heap of 512 MB there, and the Node heap is full after about 15 s. The peak RSS of scip-tsrs does not change with the limit. The peak RSS of scip-typescript grows with its heap, because Node collects garbage less often with a larger heap.
 - **The 2 GB limit.** The heap of codesearch at 2 GB is the minimum, 512 MB. typescript and tanstack-query pass with that heap, because each of their projects is small. scip-typescript then uses more CPU time (about 40 s, against 23 s to 30 s at 8 GB), because Node collects garbage more often.
-- **The counts.** Both indexers write the same documents, except the 50 `.svelte` files of tanstack-query: scip-tsrs does not index Svelte (ADR-077 decision 6). The occurrence counts are equal on typescript, and within 0.1% on vscode and next.js. The symbol counts are equal on vscode and typescript. The occurrences by symbol are the work of the parity harness (CTX-1832), not of these benchmarks.
+- **The counts.** Both indexers write the same documents, except the 50 `.svelte` files of tanstack-query: scip-tsrs does not index Svelte (ADR-077 decision 6). The occurrence counts are equal on typescript, and within 0.1% on vscode and next.js. The symbol counts are equal on vscode and typescript. The occurrences by symbol are the work of the parity harness ([CTX-1832](https://linear.app/ctxpipe/issue/CTX-1832)), not of these benchmarks.
 - **The index size.** The scip-tsrs index is larger (vscode 1,215 MB against 1,114 MB). It has the additions of ADR-077 decision 9, which 0.6.2 does not write: `display_name`, `enclosing_symbol` of the local symbols, and `external_symbols`.
 - **The memory target of ADR-077 decision 5.** vscode `src`, the largest known project, needs a container limit of 4 GB with scip-tsrs. #1267 measured 3.85 GB on macOS with `/usr/bin/time -l`. macOS and Linux count the RSS differently, so that value and the 3.58 GB of the Linux container are not directly comparable.
 
 ## Results
 
-The command `bench/run.sh --results ~/.cache/ctxpipe-scip-tsrs/bench` made all the values below (`report.md` of that folder). Each run is this command, with the values of the run:
+The command `bench/run.sh --results ~/.cache/ctxpipe-scip-tsrs/bench` made all the values below. They are in `report.md` of the folder `20261201-141521-4a68214f5680` in that folder. Each run is this command, with the values of the run:
 
 ```sh
 docker run --rm --network none --memory <limit> --memory-swap <limit> \
-  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out:/out -v <results>/runs:/results \
+  -v scip-tsrs-bench-src:/src:ro -v scip-tsrs-bench-out:/out -v <results>/<folder>/runs:/results \
   -w /src/<name>-<commit> [-e NODE_OPTIONS=--max-old-space-size=<heap>] scip-tsrs-bench:<commit> \
   python3 /usr/local/bin/measure.py /results/<id>.measure.json \
   <scip-tsrs|scip-typescript> index --output /out/<id>.scip <arguments of repos.tsv>
@@ -154,7 +154,7 @@ Each cell gives the result and the peak RSS in MB of run 1 / run 2.
 | typescript | microsoft/TypeScript | `050880ce59e30b356b686bd3144efe24f875ebc8` (tag `v6.0.3`) | `src/tsconfig.json` |
 | tanstack-query | TanStack/query | `e7916a9e2eb695531fe3aa7bc9983e3bc734889a` | `--pnpm-workspaces` |
 
-- vscode and next.js have the commits of the spike (CTX-1827), so that the values can be compared with the spike and with the pull requests of CTX-1830.
+- vscode and next.js have the commits of the spike ([CTX-1827](https://linear.app/ctxpipe/issue/CTX-1827)). Thus you can compare the values with the spike and with the pull requests of [CTX-1830](https://linear.app/ctxpipe/issue/CTX-1830).
 - typescript is the TypeScript 6.0.3 release, the compiler that scip-typescript 0.6.2 uses. The `main` branch of microsoft/TypeScript is now the Go port, which has no `src/tsconfig.json`. `src/tsconfig.json` is a solution config: it has no files, and it refers to 13 projects. Both indexers follow the references.
 - tanstack-query is a pnpm monorepo with 207 workspaces (`packages/*`, `integrations/*/*` and the examples). The run gives `--pnpm-workspaces`, and both indexers list the workspaces with `pnpm ls`. 168 workspaces have a project that the indexers index. 33 have no `tsconfig.json`. The configs of some examples extend a package that is not installed (for example `@tsconfig/svelte`). Both indexers report the same config errors for these projects and continue.
 
@@ -163,17 +163,31 @@ Each cell gives the result and the peak RSS in MB of run 1 / run 2.
 - **scip-tsrs**: built from the source of the commit in a container (`cargo build --release --locked`, Rust 1.100.0 of `rust-toolchain.toml`, Linux arm64). The first stage of `bench/runner.Dockerfile` builds it.
 - **scip-typescript 0.6.2**: the npm package, on Node 26.13.1, the Node image of `apps/codesearch/Dockerfile`.
 - **The command line of codesearch.** codesearch (`runTypeScriptIndexer` in `apps/codesearch/src/domain/indexing/scipIndexers.ts`) runs `scip-typescript index --output <file> <tsconfig>` for each project, in the checkout. Both indexers get this command line: `<indexer> index --output <file> <arguments of repos.tsv>`.
-- **The Node heap of codesearch.** codesearch gives scip-typescript `NODE_OPTIONS=--max-old-space-size=<heap>`. `nodeIndexerHeapMb` calculates the heap from the memory limit of the container: 80% of the limit, minus 1,024 MB, minus 640 MB for each other indexer process (2 processes by default), minus 256 MB, and then at least 512 MB and at most 8,192 MB. The script uses the same calculation for each limit. At the largest limit (32 GB), the script gives scip-typescript a heap of 16,000 MB, as the spike did (codesearch would give 8,192 MB). This run is not a codesearch configuration. It shows the values of scip-typescript on vscode, which does not complete with the heap of codesearch at any limit.
+- **The Node heap of codesearch.** codesearch gives scip-typescript `NODE_OPTIONS=--max-old-space-size=<heap>`. `nodeIndexerHeapMb` calculates the heap from the memory limit of the container. The script uses the same calculation for each limit:
+  1. Start with 80% of the limit.
+  2. Subtract 1,024 MB, then 640 MB for each other indexer process (2 processes by default, thus 1 other), then 256 MB.
+  3. Use at least 512 MB and at most 8,192 MB.
+
+  At the largest limit (32 GB), the script gives scip-typescript a heap of 16,000 MB, as the spike did (codesearch would give 8,192 MB). This run is not a codesearch configuration. It shows the values of scip-typescript on vscode, which does not complete with the heap of codesearch at any limit.
 - The default `--max-file-byte-size` is 1 MB in both indexers. Thus both indexers skip `src/compiler/checker.ts` of TypeScript (3.2 MB), as codesearch does.
 
 ### The runs
 
 - Each run is one indexer on one repository in a new Linux container: `docker run --network none --memory <limit> --memory-swap <limit>`. `--memory-swap` equal to `--memory` gives the container no swap. The checkout is read-only. The limits are 2 GB, 4 GB, 8 GB and 32 GB. In a `docker` limit and in a Node heap, 1 GB is 1,024 × 1,024 × 1,024 bytes; thus the 2 GB limit is 2,147 MB in the tables.
-- The limit includes all the memory of the container: the indexer, `measure.py` (about 10 MB), and the page cache of the files that the run reads and writes, for example the index. A codesearch container also counts these.
-- `bench/measure.py` starts the indexer and waits for it with `wait4`. It records the exit code, the wall time, the CPU time (user time plus system time of all threads), and the peak RSS (`ru_maxrss` of the indexer and its child processes). This is the method of `measure.py` of the pyrefly accuracy harness ([#1280](https://github.com/ctxpipe-ai/ctxpipe/pull/1280)), with the CPU time added.
-- After a run with exit code 0, `bench/count.py` reads the index: its size, the documents, the occurrences, the symbols (the `SymbolInformation` entries of the documents) and the external symbols (`Index.external_symbols`). It reads the protobuf wire format directly. It does not count the index of a run that failed.
+- The limit includes all the memory of the container. This is the indexer, `measure.py` (about 10 MB), and the page cache of the files that the run reads and writes (for example the index). A codesearch container also counts these.
+- `bench/measure.py` starts the indexer and waits for it with `wait4`. It records these values:
+  - the exit code and the wall time;
+  - the CPU time: the user time plus the system time of all threads;
+  - the peak RSS: `ru_maxrss` of the indexer and its child processes.
+
+  This is the method of `measure.py` of the pyrefly accuracy harness ([#1280](https://github.com/ctxpipe-ai/ctxpipe/pull/1280)), with the CPU time added.
+- After a run with exit code 0, `bench/count.py` reads the index. It records the size, the documents, the occurrences, the symbols and the external symbols. A symbol is a `SymbolInformation` entry of a document. An external symbol is an entry of `Index.external_symbols`. `count.py` reads the protobuf wire format directly. It does not count the index of a run that failed.
 - The script runs all combinations of repository, indexer and limit once, and then all of them a second time. It runs one container at a time.
-- **The result** of a run is `indexed` (exit code 0), `killed at the limit` (the kernel stopped the indexer with signal 9 at the memory limit), `Node heap full` (Node stopped at its heap limit, `heap out of memory` in the log), or `failed` with the exit code.
+- **The result** of a run is one of these:
+  - `indexed`: exit code 0.
+  - `killed at the limit`: the kernel stopped the indexer with signal 9 at the memory limit.
+  - `Node heap full`: Node stopped at its heap limit (`heap out of memory` in the log).
+  - `failed`, with the exit code.
 - The checkouts are in a Docker volume, not in a host folder. A host folder in the Colima VM keeps a host file handle open for each file that the VM caches, and large checkouts can use all the file handles of the host.
 
 ### The machine
@@ -190,8 +204,8 @@ You need bash, curl, git and Docker (Linux arm64 or amd64, cgroup v2), with 32 G
 bench/run.sh --results ~/.cache/scip-tsrs-bench
 ```
 
-- The script builds the runner image from this checkout, downloads the tarballs, runs all the runs, and writes `report.md` with the tables of this file. Each run also writes `runs/<repository>.<indexer>.<limit>.<run>.{meta,measure,counts}.json` and its log.
-- A smaller run: `--repos next.js --limits 8g --runs 1`. Other options: `--indexers`, and `--limits "<limit>[:<heap MB>] ..."` (the default is `"2g 4g 8g 32g:16000"`).
+- The script builds the runner image from this checkout, downloads the tarballs, and does all the runs. Each start of the script writes a new folder `<date>-<time>-<commit>` in the results folder, with `machine.txt` and `report.md` (the tables of this file). Each run also writes `runs/<repository>.<indexer>.<limit>.<run>.{meta,measure,counts}.json` and its log in that folder.
+- A smaller run: `--repos next.js --limits 8g --runs 1`. Other options: `--indexers`, and `--limits "<n>g[:<heap MB>] ..."` (the default is `"2g 4g 8g 32g:16000"`).
 - The script uses the Docker of `DOCKER_HOST`, else the socket of the default Colima VM. It does not change the Docker context.
 - The script makes two Docker volumes: `scip-tsrs-bench-src` (the checkouts, about 1 GB) and `scip-tsrs-bench-out` (the index of the current run). Remove them with `docker volume rm` when you do not need them.
 - The full run took 26 minutes on the machine above, after the image build (about 2 minutes) and the extraction of the tarballs into the volume (about 6 minutes).
