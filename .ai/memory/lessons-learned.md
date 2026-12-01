@@ -13,7 +13,7 @@ These lessons moved to the instructions that agents always read. Do not add them
 | Stay on the current feature branch; sub-agent models; plans and tickets go to Linear and durable knowledge to `.ai/memory/`, not root `docs/` | Root [AGENTS.md](../../AGENTS.md) Git branches, Sub-agent models, Public docs |
 | `pnpm dev`, `pnpm dev:infra`, `pnpm start`, portless | Root [AGENTS.md](../../AGENTS.md) Local development |
 | Tests fake the environment, not our modules; proof uses a real collaborator | Root [AGENTS.md](../../AGENTS.md) Testing and the [tdd skill](../../.agents/skills/tdd/SKILL.md) |
-| Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and root [AGENTS.md](../../AGENTS.md) Local agent memory |
+| Markdown-only memory with capture skills | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) and [`.agents/rules/ai-memory.md`](../../.agents/rules/ai-memory.md) |
 | Memory capture hooks observe only a person's prompt; `finalize` is a retired no-op that prints `{}` and never continues a turn | [ADR-024](decisions/ADR-024-markdown-only-local-memory-capture.md) Consequences and the two 2026-12-01 amendments |
 | `@hono/zod-openapi` routes, `/:orgSlug/api/v1`, `/.docs/openapi`, `@hono/mcp`, collocated Zod schemas, transactions, `db:generate` migrations | [apps/backend/AGENTS.md](../../apps/backend/AGENTS.md) |
 | Codesearch Kubernetes memory gate | [apps/codesearch/AGENTS.md](../../apps/codesearch/AGENTS.md) |
