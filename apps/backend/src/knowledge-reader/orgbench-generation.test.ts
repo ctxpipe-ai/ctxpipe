@@ -241,6 +241,37 @@ const python = (code: string, ...args: string[]) =>
   )
 
 describe("a generation", () => {
+  it("stops when the MCP server of one build refused five of its runs in a row", () => {
+    const refused = {
+      errorClass: "refused",
+      invalidReasons: [
+        "the MCP server refused 2 requests (HTTP 429: 2), so the bench key is rate limited or not accepted; the agent made 0 MCP calls",
+      ],
+    }
+    const counted = { errorClass: null, invalidReasons: [] }
+    const builds = [
+      ...Array(4).fill(["kept", refused]),
+      // A run of another build does not end the streak of the kept build.
+      ["c1", counted],
+      ["kept", refused],
+      // A counted run of a build ends its streak.
+      ...Array(4).fill(["c1", refused]),
+      ["c1", counted],
+      ["c1", refused],
+    ]
+    const stops = JSON.parse(
+      python(
+        "import run; streaks = {}; print(json.dumps([run.refusal_stop(streaks, build, r) for build, r in json.loads(sys.argv[2])]))",
+        JSON.stringify(builds),
+      ),
+    )
+    expect(stops.slice(0, 5)).toEqual([null, null, null, null, null])
+    expect(stops[5]).toBe(
+      "stop: the MCP server of build kept refused 5 runs in a row (the MCP server refused 2 requests (HTTP 429: 2), so the bench key is rate limited or not accepted; the agent made 0 MCP calls); see the log of its backend (stack.sh: ~/.cache/ctxpipe-bench/stack/backend-kept.log), fix the backend or the key, and run again: the refused runs run again",
+    )
+    expect(stops.slice(6)).toEqual([null, null, null, null, null, null])
+  })
+
   it("counts the measured agent spend of a run that a stopped invocation left, and the reserve of its other parts", () => {
     const dir = mkdtempSync(join(tmpdir(), "orgbench-stopped-"))
     const gateway = (name: string, reserve: number, spend?: object) => {

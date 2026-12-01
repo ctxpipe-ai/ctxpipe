@@ -224,6 +224,24 @@ def cache_key(config, twin, arm_name, model, task_dir, trial, size):
 UNREAD = "BYOK: a generation record of OpenRouter was not read yet"
 
 
+def refusal_stop(streaks, build, run, limit=5):
+    """The stop message when the MCP server of `build` refused `limit` of its runs in a row, else None.
+
+    `streaks` holds the count of each build, and a run that the server did
+    not refuse ends the count of its build. A backend that refuses each run
+    (for example the rate limit of its key) would spend the cap on runs that
+    measure nothing.
+    """
+    streaks[build] = streaks.get(build, 0) + 1 if run["errorClass"] == "refused" else 0
+    if streaks[build] < limit:
+        return None
+    return (
+        f"stop: the MCP server of build {build} refused {streaks[build]} runs in a row ({run['invalidReasons'][0]}); "
+        f"see the log of its backend (stack.sh: ~/.cache/ctxpipe-bench/stack/backend-{build}.log), fix the backend or the key, "
+        "and run again: the refused runs run again"
+    )
+
+
 def reread(runs, **check):
     """Read again the generation records that a run did not get in time; returns True when a run changed.
 
@@ -426,8 +444,9 @@ def main():
     if reread(runs):
         runs_path.write_text("".join(json.dumps(r) + "\n" for r in runs))
     # An infrastructure error (a model API error, a harness crash) runs
-    # again. Each other result counts, also an error of the own service.
-    done = {run_key(r) for r in runs if r["errorClass"] != "infra"}
+    # again, and so does a run that the MCP server refused (at the next
+    # invocation). Each other result counts, also an error of the own service.
+    done = {run_key(r) for r in runs if r["errorClass"] not in ("infra", "refused")}
     recorded = {r["runId"] for r in runs}
     spent = sum(run_cost(r) for r in runs if not r.get("cached")) + sum(
         stopped_cost(path.parent, config, run_cap) for path in (args.out / "gateway").glob("*/reserve.txt") if path.parent.name not in recorded
@@ -437,7 +456,7 @@ def main():
         raise SystemExit(f"{len(failed)} runs of {args.out} did not use the Anthropic BYOK key (for example {failed[0]}): start a new run folder after the fix")
     endpoints = {"kept": {"url": args.mcp_url, "telemetry": args.telemetry_env}}
     lock = threading.Condition()
-    state = {"spent": spent, "reserved": 0.0, "running": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0}
+    state = {"spent": spent, "reserved": 0.0, "running": 0, "stop": None, "status": 0, "corpus": None, "generations": 0, "checked": 0, "refused": {}}
 
     def append(run):
         with lock:
@@ -586,6 +605,9 @@ def main():
                 if not_byok:
                     state["stop"] = f"BYOK check failed: {len(not_byok)} Claude answers of {run_id} did not use Anthropic with the Anthropic key of the account: {json.dumps(not_byok[:5])}. Each Claude call must use that key (the CTO); check the BYOK key in OpenRouter and the route of model-gateway.yaml."
                     state["status"] = 4
+                if arm["mcp"] and (refused := refusal_stop(state["refused"], build_of(arm_name), run)):
+                    state["stop"] = state["stop"] or refused
+                    state["status"] = state["status"] or 5
                 spent_now = state["spent"]
             # A tier with aggregate results only prints no score of a task.
             result = "" if aggregate_only else f": score {run['score']} error {run['error']} ({run['errorClass']}) valid {run['valid']}"

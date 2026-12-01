@@ -36,8 +36,9 @@ configs:
       # - no tracing headers of the client, so that the server samples and
       #   counts each of its model calls.
       # /out/calls.json counts the forwarded tool calls and the HTTP status of
-      # each upstream response. A 5xx, a 429, a timeout or a connection error
-      # of the server is an error of the arm's own service (ADR-075 decision 7).
+      # each upstream response. A 5xx, a timeout or a connection error of the
+      # server is an error of the arm's own service (ADR-075 decision 7). A
+      # 401, 403 or 429 refuses the bench key: the run is invalid (record.py).
       import http.client
       import http.server
       import json

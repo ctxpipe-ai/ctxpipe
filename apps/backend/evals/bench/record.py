@@ -405,6 +405,27 @@ def read_json(path):
     return json.loads(path.read_text()) if path.is_file() else {}
 
 
+def server_refusal(proxy, mcp_calls):
+    """Why the MCP server refused the run, or None: the bench key, not the build, failed the run.
+
+    The proxy counts the HTTP status of each upstream answer. A 401, 403 or
+    429 of the server refuses the key (an invalid key, or the rate limit of
+    the key), and its tools then go away. A proxy that could not reach the
+    server, with no 2xx answer and no MCP call, gave the agent no tool. Such
+    a run measures no build: it is invalid (README.md). A 5xx, or a timeout
+    after the session started, is an error of the build (own-service).
+    """
+    statuses = proxy.get("statuses", {})
+    refused = {code: n for code, n in sorted(statuses.items()) if code in ("401", "403", "429")}
+    if refused:
+        codes = ", ".join(f"HTTP {code}: {n}" for code, n in refused.items())
+        return f"the MCP server refused {sum(refused.values())} requests ({codes}), so the bench key is rate limited or not accepted; the agent made {mcp_calls} MCP calls"
+    unreached = proxy.get("connectionErrors", 0), proxy.get("timeouts", 0)
+    if mcp_calls == 0 and any(unreached) and not any(code.startswith("2") for code in statuses):
+        return f"the MCP proxy could not reach the MCP server ({unreached[0]} connection errors, {unreached[1]} timeouts), so the agent made no MCP call"
+    return None
+
+
 def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd, mcp, started, ended, telemetry_env, task_dir, snapshot):
     trials = sorted((out / "jobs" / run_id).glob("*/agent"))
     trial_dir = trials[0].parent if trials else out / "jobs" / run_id
@@ -421,8 +442,10 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     if mcp:
         server = server_spans(run_id, env=telemetry_env, started=started, ended=ended, expected_calls=expected_spans)
     statuses = proxy.get("statuses", {})
+    mcp_calls = sum(n for name, n in tools.items() if name.startswith("mcp__"))
+    refusal = server_refusal(proxy, mcp_calls) if mcp else None
     own_service = (
-        sum(n for code, n in statuses.items() if code == "429" or code.startswith("5"))
+        sum(n for code, n in statuses.items() if code.startswith("5"))
         + proxy.get("timeouts", 0) + proxy.get("connectionErrors", 0)
         + sum(code in OWN_SERVICE_CODES for code in mcp_errors)
     )
@@ -436,7 +459,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         or gateway.get("refused")
         or exception == "AgentTimeoutError"
     )
-    if own_service:
+    if refusal:
+        error_class = "refused"
+    elif own_service:
         error_class = "own-service"
     elif limit:
         error_class = None
@@ -447,16 +472,16 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
     raw = float(reward_path.read_text()) if reward_path.is_file() else None
     panel = None
     facts = read_trial_json(trial_dir / "verifier" / "facts.json")
-    # An own-service error fails the run whatever the answer says, so it needs
-    # no judgment.
-    if raw is not None and error_class != "own-service" and facts.get("needsPanel"):
+    # An own-service error fails the run whatever the answer says, and a
+    # refused run counts in no report, so neither needs a judgment.
+    if raw is not None and error_class not in ("own-service", "refused") and facts.get("needsPanel"):
         panel = panel_judgment(task_dir, facts)
         if panel.get("reward") is None:
             # The judge is no part of the arm: a failed judgment runs again.
             error, error_class, raw = "panel judge failed", "infra", None
         else:
             raw = panel["reward"]
-    invalid = []
+    invalid = [refusal] if refusal else []
     if mcp:
         if "error" in server:
             invalid.append(server["error"])
@@ -473,8 +498,9 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "attempt": attempt,
         "repos": repos,
         # An own-service error fails the run whatever the grader says, and a
-        # run with no reward that is not infrastructure fails the task.
-        "score": 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
+        # run with no reward that is not infrastructure fails the task. A
+        # refused run has no score: it measured no build.
+        "score": None if refusal else 0.0 if error_class == "own-service" or (raw is None and error_class is None) else raw,
         "rawScore": raw,
         "facts": facts.get("facts"),
         # The claims rubric of the judge panel (T3, T4): the score of each
@@ -503,7 +529,7 @@ def record_run(*, out, run_id, model, arm, task, trial, attempt, repos, cap_usd,
         "wallSeconds": round(ended - started, 1),
         "stopReason": result.get("subtype"),
         "toolCalls": dict(tools),
-        "mcpCalls": sum(n for name, n in tools.items() if name.startswith("mcp__")),
+        "mcpCalls": mcp_calls,
         "mcpErrors": dict(collections.Counter(mcp_errors)),
         "argErrors": sum(code not in OWN_SERVICE_CODES and code != "other" for code in mcp_errors),
         "ownServiceErrors": own_service,

@@ -525,6 +525,13 @@ backend_start() {
   # ClickHouse migration only adds a nullable column or a table, so an older
   # backend on the stack still reads it (CTX-1782).
   migrate "$checkout" "$b_db" CLICKHOUSE_URL="$b_clickhouse"
+  # The bench key has no request rate limit: the spend cap of run.py limits
+  # it. A build before CTX-1760 limits each key to 1,000 requests in an hour
+  # (the `rate_limit_enabled` of its row), and a generation goes above that:
+  # the backend then refuses each run with 429. Better Auth refuses this
+  # value in a request (a server-only property), so the copy gets it here.
+  # It also applies to a key that an earlier `up` made.
+  psql_owner -d "$b_db" -c "update apikeys set rate_limit_enabled = false" >/dev/null
   : >"$b_log"
   # Loopback only: the MCP proxy of a trial reaches it as host.docker.internal,
   # and no other host reaches a backend that holds the model key.
