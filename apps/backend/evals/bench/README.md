@@ -377,3 +377,60 @@ The same run by hand:
 - for a generation: one row for each candidate build (and the diagnostic arm), with its ref and SHA, the verdict, the score and its delta against the kept build with the 95% interval, the cost and its delta, the harm delta, the tool adoption and the argument error rate with their gains, and the reasons of the verdict (see [The keep rule](#the-keep-rule)); the top candidates with the command of their holdout confirmation; and the drift of the B1+ sentinel;
 - for a run with the kept build: the process metrics of each arm, with the delta of each against the kept build (see [How to judge a change](#how-to-judge-a-change));
 - the failure class of each failed run: own-service error, infra (an infrastructure error that did not run again), tool not used (a CTX run with no MCP call), reasoning with gold seen (the run saw a gold file, or the arm is ORACLE), bad args (an argument error and no gold file seen), or retrieval miss.
+
+## The GitLab twin
+
+The GitLab twin ([CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912)) is the second org after Zulip with real cross-project work. Its scope is ten projects of the delivery, Gitaly, Runner and registry groups: `gitlab-org/gitlab` (only the items with the labels of these groups), Omnibus, the Helm charts, CNG, the Operator, Gitaly, GitLab Shell, the container registry, the artifact registry and the Runner. It also holds the epics of `gitlab-org` with these labels, and the handbook design documents. T is 2026-10-15T00:00:00Z. The history starts one year before T. The data stays in `~/.cache/ctxpipe-bench/gitlab/`.
+
+GitLab has no Jira and no Confluence. The twin translates its data into the vendor-JSON store of the Flink twin, so that the same mocks and converters read both orgs. The store spec, `store_check.py`, `store-to-context.ts` and `store_twin.py` come with the Flink twin ([#1335](https://github.com/ctxpipe-ai/ctxpipe/pull/1335)).
+
+| File | What it does |
+| --- | --- |
+| `gitlab_api.py` | A cached reader of the public gitlab.com API. It writes each response to one file, so a second run makes no request. A token in `GITLAB_TOKEN` (scope `read_api`) is optional. Without a token, `--budget` stops a run after a number of requests, so that the pull keeps part of the anonymous quota of the host. |
+| `mine_gitlab.py` | `pull`: the work items (issues, tasks, epics) and the merge requests of the scope, with all their notes, through GraphQL. The REST notes need a token. `closure`: each scoped item that a pulled item names and the pull did not get. `labels`: the label titles. `freeze`: the view at T of each item, from its system notes. |
+| `translate_gitlab.py` | The store from the view at T. Issues and epics become Jira issues, merge requests become GitHub pull requests, and handbook pages become Confluence pages. Markdown becomes Jira wiki markup and storage XHTML through pandoc. |
+| `gitlab_refs.py` | The cross-references of GitLab Markdown: `#1`, `!2`, `&3`, a path form (`gitaly#1`, `gitlab-org/charts/gitlab!2`), a gitlab.com URL and a handbook URL. |
+| `mine_gitlab_tasks.py` | The candidate tasks (T5 decision trails and T8a cross-project changes) from the items after T. With `--refs`, the gold names context paths. |
+| `gitlab_fidelity.py` | The search fidelity of the store twin against the list search of gitlab.com. `--held` limits gitlab.com to the items of the store, so it tests the search alone. |
+| `../knowledge/fixtures/orgbench-gitlab-v1.plan.json` | The repositories of the twin and their commits at T. |
+
+The steps:
+
+```sh
+python3 evals/bench/mine_gitlab.py pull --scope SCOPE --out DIR [--budget 60]
+python3 evals/bench/mine_gitlab.py closure --scope SCOPE --out DIR
+python3 evals/bench/mine_gitlab.py labels --scope SCOPE --out DIR
+python3 evals/bench/mine_gitlab.py freeze --scope SCOPE --out DIR
+python3 evals/bench/translate_gitlab.py --scope SCOPE --dir DIR --handbook HANDBOOK_AT_T
+python3 evals/bench/store_check.py DIR/store
+bun evals/bench/store-to-context.ts --store DIR/store --out DIR/context --refs DIR/refs.json
+python3 evals/bench/mine_gitlab_tasks.py --scope SCOPE --dir DIR --out candidates.json --refs DIR/refs.json
+```
+
+### The view at T
+
+The pull gets the items as they are now. The freeze makes the view at T:
+
+- An item made after T, and each note after T, is not in the view.
+- The description at T comes from the version that the last description note at or before T holds. When the first edit is after T, GitLab gives no older text: the item stays with an empty body.
+- A comment edited after T is left out, because GitLab keeps no history of a comment.
+- The title, the labels and the approvals at T come from the system notes after T, undone in reverse order.
+- GitLab writes no system note for a merge. A merge request is merged at T when its merge time is at or before T.
+- The changed files of a merge request that got commits after T are left out.
+
+### The translation
+
+- Each project is one Jira project (`GITLAB`, `OMNIBUS`, `CHARTS`, `CNG`, `OPERATOR`, `GITALY`, `SHELL`, `REGISTRY`, `ARTREG`, `RUNNER`). The iid is the number: `gitaly#123` is `GITALY-123`.
+- Each group with epics has its own number space, so each group is one Jira project of the type `Epic`: `gitlab-org&25165` is `EPIC-25165`, and `gitlab-org/build&17` is `EBUILD-17`. `manifest.gitlab.epicGroups` lists the groups.
+- A child issue holds its epic in `Epic Link`. A task under an issue is a `Sub-task`. An epic under an epic is a `Hierarchy` link.
+- `group::x` becomes a component, `type::x` the issue type, `priority::x` the priority, and `workflow::x` the status. Each label also stays in `labels`.
+- An approval is a review `APPROVED`. A request for changes is a review `CHANGES_REQUESTED`. A diff thread is a review `COMMENTED` with its review comments.
+- Nested paths become one repository name: `gitlab-org/charts/gitlab` is `gitlab-org/charts-gitlab`.
+- Each reference to an item of the store is rewritten to the form of the target system. A reference to an item outside the store stays as it is. `notes/translate-report.json` counts each form.
+- A deleted user is the login `ghost`, as GitLab shows it.
+
+### Known limits
+
+- The anonymous GraphQL quota of gitlab.com is small and weighs slow queries more. Without a token, a burst of 60 requests gets about 240 items. The full scope is about 30,000 items.
+- GitLab search also finds the text of an HTML comment (the hidden text of an issue template). The Jira markup leaves such comments out.
+- `ee/` code of `gitlab-org/gitlab` has a source-available license. The checkouts hold it. No published artifact can hold it.
