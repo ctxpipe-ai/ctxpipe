@@ -18,10 +18,12 @@ type HostMemory = {
   folder: string
   /** The operation that turns the memory off in the repository at `cwd`, or null when it is off. */
   offOperation: (cwd: string) => Operation | null
+  /** `runner` is the command that runs the CLI in this repository. */
   state: (
     repoRoot: string,
     homeDir: string,
     env: NodeJS.ProcessEnv,
+    runner: string,
   ) => MemoryState
 }
 
@@ -48,11 +50,11 @@ export const HOST_MEMORY = {
         content: (existing = {}) => ({ ...existing, autoMemoryEnabled: false }),
       }
     },
-    state: (repoRoot, homeDir, env) =>
+    state: (repoRoot, homeDir, env, runner) =>
       claudeMemoryIsOn(repoRoot, homeDir, env)
         ? {
             unread: false,
-            fix: 'run `npx ctxpipe memory init`, or set "autoMemoryEnabled": false in .claude/settings.json',
+            fix: `run \`${runner} memory init\`, or set "autoMemoryEnabled": false in .claude/settings.json`,
           }
         : null,
   },
@@ -247,6 +249,7 @@ function codexMemoryState(
   repoRoot: string,
   homeDir: string,
   env: NodeJS.ProcessEnv,
+  runner: string,
 ): MemoryState {
   const userPath = join(
     env.CODEX_HOME || join(homeDir, ".codex"),
@@ -257,7 +260,7 @@ function codexMemoryState(
     readText(join(repoRoot, ".codex", "config.toml")),
   )
   if (project === "unread") return { unread: true, fix: CODEX_STEP }
-  const fix = `run \`npx ctxpipe memory init\`, or ${CODEX_STEP}`
+  const fix = `run \`${runner} memory init\`, or ${CODEX_STEP}`
   // The repository turns them on for each user who trusts it.
   if (project === true) return { unread: false, fix }
   const trusted = userText !== null && codexTrusts(userText, repoRoot)

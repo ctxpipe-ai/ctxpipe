@@ -6,6 +6,7 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
+import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { captureHookFiles, hasCaptureHook } from "./harness.js"
 import { HOST_MEMORY, type MemoryHost } from "./host-memory.js"
@@ -114,7 +115,12 @@ function collectStatus(baseUrl: string): StatusSnapshot {
           existsSync(join(cwd, HOST_MEMORY[host].folder)),
       )
       .map((host) => {
-        const state = HOST_MEMORY[host].state(cwd, homedir(), process.env)
+        const state = HOST_MEMORY[host].state(
+          cwd,
+          homedir(),
+          process.env,
+          captureRunner(storedCaptureScript(cwd)),
+        )
         return {
           host,
           on: state !== null,
@@ -133,13 +139,15 @@ type DoctorCheck = {
 }
 
 function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
+  // The advice names the capture script of the repository, which pins the CLI, when it has one.
+  const runner = captureRunner(storedCaptureScript(status.cwd))
   return [
     {
       name: "memory-root",
       status: status.memoryRootExists ? "ok" : "warn",
       detail: status.memoryRootExists
         ? `${status.memoryRoot} present`
-        : `${status.memoryRoot} missing — run \`npx ctxpipe memory init\``,
+        : `${status.memoryRoot} missing — run \`${runner} memory init\``,
     },
     {
       name: "index",
@@ -155,9 +163,9 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         ? "events/ present (gitignored candidate inbox)"
         : "events/ missing — re-run memory init",
     },
-    captureHooksCheck(status.captureHosts),
+    captureHooksCheck(status.captureHosts, runner),
     hostMemoryCheck(status.hostMemory),
-    layoutCheck(status.legacyRecords),
+    layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     {
       name: "candidates",
@@ -165,18 +173,17 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
       detail:
         status.openCandidates === 0
           ? "no open candidates"
-          : `${status.openCandidates} open — review with \`npx ctxpipe memory capture summary\``,
+          : `${status.openCandidates} open — review with \`${runner} memory capture summary\``,
     },
   ]
 }
 
-function captureHooksCheck(hosts: Client[]): DoctorCheck {
+function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
   if (hosts.length === 0) {
     return {
       name: "capture-hooks",
       status: "warn",
-      detail:
-        "no agent host has a memory capture hook — run `npx ctxpipe memory init`",
+      detail: `no agent host has a memory capture hook — run \`${runner} memory init\``,
     }
   }
   return {
@@ -217,7 +224,10 @@ function hostMemoryCheck(
   }
 }
 
-function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
+function layoutCheck(
+  legacyRecords: Record<string, number>,
+  runner: string,
+): DoctorCheck {
   const folders = Object.entries(legacyRecords)
   if (folders.length === 0) {
     return { name: "layout", status: "ok", detail: "no 0.2.0 record folders" }
@@ -225,7 +235,7 @@ function layoutCheck(legacyRecords: Record<string, number>): DoctorCheck {
   return {
     name: "layout",
     status: "warn",
-    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`npx ctxpipe memory init\` to move them into lessons-learned.md and decisions/`,
+    detail: `0.2.0 records in ${folders.map(([dir, n]) => `${dir}/ (${n})`).join(", ")} — run \`${runner} memory init\` to move them into lessons-learned.md and decisions/`,
   }
 }
 

@@ -498,16 +498,12 @@ MCP auth:
   capture
     .command("finalize")
     .description(
-      "Stop hook: observe stdin JSON, then print {} so that the turn ends.",
+      "Retired Stop hook of an older memory init: prints {} so that the turn ends.",
     )
-    .requiredOption(
-      "--host <name>",
-      "Host id: cursor | claude | codex | opencode | vscode",
-    )
-    .option("--event <type>", "Host event type", "Stop")
-    .action(async (rawOpts: Record<string, unknown>) => {
-      const opts = rawOpts as { host: string; event: string }
-      await runMemoryCaptureFinalize({ host: opts.host, event: opts.event })
+    .option("--host <name>", "Ignored")
+    .option("--event <type>", "Ignored")
+    .action(async () => {
+      await runMemoryCaptureFinalize()
     })
 
   capture
