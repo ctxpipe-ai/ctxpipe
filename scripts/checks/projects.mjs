@@ -279,12 +279,6 @@ const definitions = () => [
       "Catches a crate version that a change adds to a Cargo.lock and that is on crates.io for less than 7 days, a crate that does not come from crates.io, and a path in a Cargo.toml outside its package. Run it when a file of a Cargo package changes; never for a change outside them.",
     ],
     [
-      "release-assets-age",
-      // A pass stays true: a release only gets older.
-      ["apps/codesearch/release-assets.txt"],
-      "Catches a release URL that a change adds to apps/codesearch/release-assets.txt when the GitHub release or its asset is less than 7 days old, or the asset is missing. Run it when that file changes; never for a change outside it.",
-    ],
-    [
       "pins",
       // The package.json files that the check reads, found by its own
       // walk (so the listing runs check-pins.mjs: gate.mjs), and the

@@ -405,15 +405,35 @@ export async function runScipIndexer(input: {
       return runDartIndexer({ ...input, shardPath })
     })
   }
-  if (
-    input.indexerId === "clang" &&
-    !(await stat(join(input.checkoutPath, "compile_commands.json")).then(
+  const fileExists = (path: string) =>
+    stat(join(input.checkoutPath, path)).then(
       () => true,
       () => false,
-    ))
+    )
+  if (
+    input.indexerId === "clang" &&
+    !(await fileExists("compile_commands.json"))
   ) {
     await mkdir(dirname(shardPath), { recursive: true })
     skipIndexer({ indexerId: "clang" }, "no_compilation_database")
+    await writeEmptyShard(shardPath)
+    return {}
+  }
+
+  // scip-php reads the dependencies from the vendor folder of the checkout,
+  // and gives no index without it. The indexers download no dependency
+  // (ADR-079), so a checkout without the folder is a clean skip. A checkout
+  // that has the folder still starts scip-php, and the scip-php install of
+  // the image has no vendor folder of its own, so that run fails (CTX-1875).
+  if (
+    input.indexerId === "php" &&
+    !(
+      (await fileExists("vendor/autoload.php")) &&
+      (await fileExists("vendor/composer/installed.php"))
+    )
+  ) {
+    await mkdir(dirname(shardPath), { recursive: true })
+    skipIndexer({ indexerId: "php" }, "no_vendor_directory")
     await writeEmptyShard(shardPath)
     return {}
   }
@@ -794,6 +814,7 @@ async function indexTypeScriptProject(input: {
  */
 type SkipReason =
   | "no_compilation_database"
+  | "no_vendor_directory"
   | "no_build_root"
   | "build_failed"
   | "no_semanticdb"

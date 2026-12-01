@@ -134,6 +134,10 @@ each choice of agents.
   setting reaches each new session on your machine at once, in each
   repository. When the two settings are different, the repository setting
   wins.
+- **A settings file that is not valid JSON.** A comment or a typo can make a
+  JSON settings file not valid. `memory init` does not change such a file. It
+  shows the file as a manual step. Fix the file, then run `memory init`
+  again. An empty file holds no settings, so `memory init` writes it.
 
 - **Claude Code and `AGENTS.md`.** By default, Claude Code skips `AGENTS.md`
   when the project has a `CLAUDE.md` or `CLAUDE.local.md`. Only your user
@@ -248,6 +252,8 @@ The installed `memory-search` skill describes the full procedure.
 - `memory doctor` warns about a lesson heading of fewer than four words. Such a
   heading names a topic ("IDs"), not a rule, so an agent that lists the headings
   does not find it. Write the heading as the rule.
+- When a JSON file that the kit writes is not valid JSON, `memory doctor`
+  shows one line that names each such file.
 - `memory doctor` also tells you when the setup is older than the CLI. For each
   scope (repository or home directory) that has a host with the memory kit, it
   runs the plan of `memory init`. When that plan changes a file, it warns and

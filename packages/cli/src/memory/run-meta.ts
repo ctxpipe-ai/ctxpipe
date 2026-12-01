@@ -6,9 +6,15 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
-import { entryExists, operationChanges } from "../fs-operations.js"
+import {
+  entryExists,
+  isUnreadableJson,
+  operationChanges,
+  writesOverUnreadableJson,
+} from "../fs-operations.js"
 import { createOperationContext } from "../mcp/mcp-operations.js"
-import { commandExists, withoutHomeFiles } from "../system.js"
+import { relativePath } from "../mcp/paths.js"
+import { commandExists, isInside, withoutHomeFiles } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
 import { claudeAgentsMdCheck } from "./claude-instruction-files.js"
@@ -302,15 +308,33 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
   const kit = installedHosts(cwd, context.homeDir)
   // A 0.2.0 memory MCP entry or hook marks its host too.
   const legacy = withoutHomeFiles(findLegacyMemoryEntries(context))
+  // A JSON hook file that is not valid JSON hides the kit in it: count its host.
+  const hookFiles = captureHookFiles(cwd, context.homeDir)
+  const unreadable = new Set<string>()
   const commands = (["repo", "user"] as const).flatMap((scope) => {
     const agents = CLIENTS.filter(
       (host) =>
         kit[scope].includes(host) ||
-        legacy.some((entry) => entry.scope === scope && entry.host === host),
+        legacy.some((entry) => entry.scope === scope && entry.host === host) ||
+        hookFiles[host].some(
+          (path) =>
+            path.endsWith(".json") &&
+            isInside(cwd, path) === (scope === "repo") &&
+            isUnreadableJson(path),
+        ),
     )
     if (agents.length === 0) return []
-    const older = planMemoryKit({ agents, scope, context }).some(
-      (op) => "path" in op && entryExists(op.path) && operationChanges(op),
+    const plan = planMemoryKit({ agents, scope, context })
+    // A file that is not valid JSON is for the json-files check, not an older install.
+    for (const op of plan.filter(writesOverUnreadableJson)) {
+      if ("path" in op) unreadable.add(relativePath(op.path, cwd))
+    }
+    const older = plan.some(
+      (op) =>
+        "path" in op &&
+        entryExists(op.path) &&
+        !writesOverUnreadableJson(op) &&
+        operationChanges(op),
     )
     return older
       ? [
@@ -318,10 +342,20 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
         ]
       : []
   })
+  const jsonFiles: DoctorCheck[] =
+    unreadable.size === 0
+      ? []
+      : [
+          {
+            name: "json-files",
+            status: "warn",
+            detail: `could not read ${[...unreadable].join(", ")}: not valid JSON, so memory init does not change these files. Fix them, and run memory init again.`,
+          },
+        ]
   if (commands.length === 0) {
     return kit.repo.length + kit.user.length === 0
-      ? []
-      : [{ name: "setup", status: "ok", detail: "current" }]
+      ? jsonFiles
+      : [{ name: "setup", status: "ok", detail: "current" }, ...jsonFiles]
   }
   return [
     {
@@ -329,6 +363,7 @@ function setupCheck(cwd: string, runner: string): DoctorCheck[] {
       status: "warn",
       detail: `older than this CLI — run ${commands.join(" and ")}`,
     },
+    ...jsonFiles,
   ]
 }
 

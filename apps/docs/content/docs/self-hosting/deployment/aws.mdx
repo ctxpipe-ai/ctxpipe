@@ -289,7 +289,7 @@ new CtxPipe(stack, "CtxPipe", {
 | `customDomain.certificate` | An issued ACM certificate in the stack Region that covers the domain. Default: a new certificate, validated in `hostedZone`. Synth fails when you give neither `hostedZone` nor `certificate`. |
 | `email.domain` | The SES domain identity. Default: the name of the zone, else the domain name. |
 | `email.fromAddress` | The sender, in `email.domain` or a subdomain of it. Default: `ctxpipe-noreply@<email.domain>`. |
-| `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. Default: all addresses. |
+| `loadBalancer.allowedCidrs` | The IPv4 CIDRs that can connect on ports 80 and 443, for example the ranges of a proxy in front of the stack. The load balancer has IPv4 addresses only, so synth refuses an IPv6 CIDR. This prop limits who can reach the load balancer; it is not authentication. Default: all addresses. |
 | `loadBalancer.securityGroup` | The security group of the load balancer. You own its ingress rules; the stack adds none. Give a group that only this load balancer uses: each member of the group can connect to the task ports of the services. Do not set it together with `allowedCidrs`. |
 
 Without a hosted zone, the stack output `DnsRecords` is a JSON list of the
@@ -411,12 +411,17 @@ credentials in the setup wizard of the product, so these are optional.
 
 | Connector | Keys |
 |---|---|
-| GitHub App | `githubAppId`, `githubPrivateKey`, `githubWebhookSecret`, `githubClientId`, `githubClientSecret` |
+| GitHub App | `githubAppId`, `githubPrivateKey`, `githubWebhookSecret`, `githubClientId`, `githubClientSecret`, `githubAppSlug` (a plain string, see below) |
 | Atlassian | `atlassianClientId`, `atlassianClientSecret` |
 | Slack | `slackClientId`, `slackClientSecret`, `slackSigningSecret` (set all three) |
 | Linear | `linearClientId`, `linearClientSecret`, `linearRedirectUri`, `linearWebhookSecret` |
 | Notion | `notionClientId`, `notionClientSecret`, `notionWebhookSecret` |
 | PagerDuty | `pagerdutyClientId`, `pagerdutyClientSecret`, `pagerdutyRedirectUri`. There is no shared webhook secret. |
+
+With your own GitHub App, also set `githubAppSlug`: the last part of
+`https://github.com/apps/<slug>`. It is a plain string, not a secret. The
+backend gets it as `GITHUB_APP_SLUG`, and the install links of the product open
+your app. Without it, the install links open the app of hosted ctxpipe.
 
 See
 [Self-host Slack](/docs/self-hosting/slack) and
@@ -473,18 +478,26 @@ projection, and
 | Network | Only the backend, the worker, and the migrate task reach ClickHouse, on port 8123 (HTTP), at `clickhouse.ctxpipe.local`. The host registers this Cloud Map name when it boots. There is no public listener and no SSH key. |
 | Users | The stack generates three passwords in Secrets Manager. The migrate task gets the admin user and the two other passwords, and makes the users `ctxpipe_reader` and `ctxpipe_writer`. The backend gets `ctxpipe_reader` (read only). The worker gets `ctxpipe_writer`. Each task gets its own `CLICKHOUSE_URL`. |
 | Credentials | ClickHouse reads and writes the bucket with the instance role. The role reaches only the prefix `clickhouse/` of the bucket. |
+| Memory | ClickHouse may use at most 70% of the host memory, and its caches are smaller than the ClickHouse defaults. Thus ClickHouse refuses a query before the kernel stops the server. The limits are those of the hosted knowledge store. |
 | Logs | ClickHouse logs to CloudWatch Logs (14 days). Of the server's own log tables, only `system.query_log` and `system.error_log` stay, for 7 days. |
 
 The output `KnowledgeStoreAutoScalingGroupName` names the group. Open a shell
 on its instance with Session Manager for checks.
 
-### Knowledge store alarm
+### Knowledge store alarms
 
 | Alarm | Fires when | What to do |
 |---|---|---|
 | Status check | The ClickHouse host fails its EC2 status checks for 2 minutes | The Auto Scaling group replaces the host, and the new host attaches the same data volume. If the alarm stays on, look at the group's activity history and the ClickHouse log group. |
+| Mutations stuck | A ClickHouse mutation is pending for an hour or more. Each delete of the knowledge projection is a mutation, and new mutations wait behind a stuck one | Open a Session Manager shell on the host. Run `docker exec ctxpipe-clickhouse clickhouse-client` and read the rows of `system.mutations` with `is_done = 0` (`latest_fail_reason`, `parts_to_do`). Fix the cause, or stop the mutation with `KILL MUTATION`. |
 
-The alarm has no actions. Subscribe it to your own topic through
+Each minute, the host publishes the age of its oldest pending mutation as the
+metric `MutationsPendingOldestSeconds` in the namespace
+`ctxpipe/KnowledgeStore`, by `VolumeId`. When the host or ClickHouse is down,
+the metric has no data, and the alarm shows insufficient data. The status
+check alarm covers the host.
+
+The alarms have no actions. Subscribe them to your own topic through
 `ctxPipe.knowledgeStoreAlarms`, as for the
 [chat sandbox host alarms](#alarms). The host has EC2 detailed monitoring,
 because EC2 publishes the status checks by Auto Scaling group only with it.
@@ -498,8 +511,9 @@ because EC2 publishes the status checks by Auto Scaling group only with it.
 | `large` | `r7g.xlarge` | 4 / 32 GiB | 200 GB | ~$174 |
 
 Costs are us-east-1 on-demand prices for the instance, the data volume, and a
-16 GB root volume. The S3 storage of the old parts and the detailed monitoring
-of the host (a few dollars a month, for the status check alarm) add to this. A move to a
+16 GB root volume. The S3 storage of the old parts adds to this. The detailed
+monitoring of the host costs a few dollars a month, for the status check
+alarm. The mutation metric costs less than $1 a month. A move to a
 larger `size` replaces the host and makes the volume larger. Do not move to a
 smaller `size`: EBS cannot make a volume smaller, and the deploy fails.
 

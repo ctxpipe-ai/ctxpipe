@@ -1,0 +1,38 @@
+{
+  "task": "zulip-t5-zulip-terminal-1663",
+  "family": "T5",
+  "grader": "citations-and-claims",
+  "repos": [
+    "zulip",
+    "zulip-flutter",
+    "zulip-mobile",
+    "zulip-desktop",
+    "zulip-terminal",
+    "python-zulip-api",
+    "docker-zulip",
+    "zulip-architecture"
+  ],
+  "items": [],
+  "citations": [
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/1489",
+      "aliases": ["gh:zulip-terminal#1489"]
+    },
+    {
+      "ref": "https://github.com/zulip/zulip-terminal/issues/1164",
+      "aliases": ["gh:zulip-terminal#1164"]
+    }
+  ],
+  "claims": [
+    "The wildcard autocomplete issue asked for `@**topic**` (feature level 224) and `@**channel**` (feature level 247) to be skipped when the server's feature level is too low, while `all`/`everyone` stay available.",
+    "The same issue says the web app shows only the two shortest available matching wildcard options, and asks for the web app's autocomplete order to be examined and compared.",
+    "The footer-autocomplete issue lists the handling of more than 10 matches as an open problem, which is why wildcards listed after users could be hidden in a large organization.",
+    "The footer-autocomplete issue also raises the need to show which entries are groups and which are users, and the wildcard issue says implementation may depend on this to tell wildcard mentions apart from stream and group mentions.",
+    "The Zulip mention help page documents `@**topic**` as mentioning everyone who has participated in the topic by sending a message or reacting, which explains why `topic` is a stream-only wildcard."
+  ],
+  "reference": "The wildcard autocomplete issue (github/issues/zulip/zulip-terminal/1489.md) asks for `@**topic**` (feature level 224) and `channel` (feature level 247) to be skipped on servers below those feature levels. It asks for only the two shortest matching wildcards to be shown, as the web app does, and for the web app's ordering to be compared. It says implementation may depend on the footer-display improvements in github/issues/zulip/zulip-terminal/1164.md. That issue lists handling of more than 10 matches and distinguishing users from groups as open problems, so wildcards placed after users risk being hidden in larger organizations. The Zulip help page (zulip/zulip:starlight_help/src/content/docs/mention-a-user-or-group.mdx) explains that `@**topic**` mentions everyone who has participated in the topic, which is why it is stream-specific.",
+  "calibration": {
+    "gold": "The wildcard autocomplete issue (github/issues/zulip/zulip-terminal/1489.md) asks for `@**topic**` (feature level 224) and `channel` (feature level 247) to be skipped on servers below those feature levels. It asks for only the two shortest matching wildcards to be shown, as the web app does, and for the web app's ordering to be compared. It says implementation may depend on the footer-display improvements in github/issues/zulip/zulip-terminal/1164.md. That issue lists handling of more than 10 matches and distinguishing users from groups as open problems, so wildcards placed after users risk being hidden in larger organizations. The Zulip help page (zulip/zulip:starlight_help/src/content/docs/mention-a-user-or-group.mdx) explains that `@**topic**` mentions everyone who has participated in the topic, which is why it is stream-specific.\n\n- The wildcard autocomplete issue asked for `@**topic**` (feature level 224) and `@**channel**` (feature level 247) to be skipped when the server's feature level is too low, while `all`/`everyone` stay available.\n- The same issue says the web app shows only the two shortest available matching wildcard options, and asks for the web app's autocomplete order to be examined and compared.\n- The footer-autocomplete issue lists the handling of more than 10 matches as an open problem, which is why wildcards listed after users could be hidden in a large organization.\n- The footer-autocomplete issue also raises the need to show which entries are groups and which are users, and the wildcard issue says implementation may depend on this to tell wildcard mentions apart from stream and group mentions.\n- The Zulip mention help page documents `@**topic**` as mentioning everyone who has participated in the topic by sending a message or reacting, which explains why `topic` is a stream-only wildcard.\n\nSources: https://github.com/zulip/zulip-terminal/issues/1489, https://github.com/zulip/zulip-terminal/issues/1164, https://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/mention-a-user-or-group.mdx",
+    "dump": "after apart asked autocomplete available being below channel compared content could depend distinguishing documents entries everyone examined explains feature footer-autocomplete footer-display github group groups handling hidden implementation improvements issue issues large larger level levels listed lists matches matching mention mention-a-user-or-group mentioning mentions message options order ordering organization organizations participated placed problem problems raises reacting sending server servers shortest shown shows skipped starlight_help stream stream-only stream-specific those topic users which while wildcard wildcards zulip zulip-terminal\n\nhttps://github.com/zulip/zulip-terminal/issues/1489\nhttps://github.com/zulip/zulip-terminal/issues/1164\nhttps://github.com/zulip/zulip/blob/f6470bb378888dc5f274aafd426ee79880550dc5/starlight_help/src/content/docs/mention-a-user-or-group.mdx\nhttps://github.com/zulip/zulip-terminal/pull/1385\nhttps://github.com/zulip/zulip-terminal/pull/1584\nhttps://github.com/zulip/zulip-terminal/pull/1403"
+  }
+}
