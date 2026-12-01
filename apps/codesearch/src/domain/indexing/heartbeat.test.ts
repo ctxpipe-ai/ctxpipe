@@ -12,6 +12,8 @@ describe("SCIP indexer heartbeat", () => {
   let tmpDir: string
 
   beforeEach(async () => {
+    // The fake indexers have made-up pids: no signal to a real process group.
+    vi.spyOn(process, "kill").mockImplementation(() => true)
     tmpDir = await mkdtemp(join(tmpdir(), "heartbeat-test-"))
   })
 

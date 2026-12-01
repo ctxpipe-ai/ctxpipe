@@ -1764,7 +1764,7 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("runs scip-dotnet with the .NET SDK telemetry and first-run steps off", async () => {
+  it("runs scip-dotnet with the .NET SDK telemetry, first-run steps and build servers off", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
     const checkoutPath = join(directory, "checkout")
     writeFiles(checkoutPath, { "App.csproj": "<Project/>" })
@@ -1781,13 +1781,17 @@ describe("runScipIndexer", () => {
         shardPath: join(directory, "shards", "dotnet.scip"),
         env: { DOTNET_CLI_TELEMETRY_OPTOUT: "0" },
       })
-      expect(
-        (spawn.mock.calls[0]?.[1] as { env: Record<string, string> }).env,
-      ).toMatchObject({
-        DOTNET_CLI_TELEMETRY_OPTOUT: "1",
-        DOTNET_NOLOGO: "1",
-        DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1",
-        DOTNET_GENERATE_ASPNET_CERTIFICATE: "false",
+      expect(spawn.mock.calls[0]?.[1]).toMatchObject({
+        env: {
+          DOTNET_CLI_TELEMETRY_OPTOUT: "1",
+          DOTNET_NOLOGO: "1",
+          DOTNET_SKIP_FIRST_TIME_EXPERIENCE: "1",
+          DOTNET_GENERATE_ASPNET_CERTIFICATE: "false",
+          // No MSBuild server, reused node or compiler server lives on.
+          DOTNET_CLI_USE_MSBUILD_SERVER: "0",
+          MSBUILDDISABLENODEREUSE: "1",
+          UseSharedCompilation: "false",
+        },
       })
     } finally {
       await rm(directory, { recursive: true, force: true })

@@ -280,6 +280,8 @@ async function runIndexerSubprocess(
         },
         stdout: "pipe",
         stderr: "pipe",
+        // Its own process group, so that no child of the indexer lives on.
+        detached: true,
       })
     } catch (error) {
       throw new Error(
@@ -310,11 +312,15 @@ async function runIndexerSubprocess(
         })
 
   try {
-    const [stdout, stderr, exitCode] = await Promise.all([
+    const output = Promise.all([
       readStreamTail(subprocess.stdout, INDEX_CHILD_LOG_TAIL_BYTES),
       readStreamTail(subprocess.stderr, INDEX_CHILD_LOG_TAIL_BYTES),
-      subprocess.exited,
     ])
+    const exitCode = await subprocess.exited
+    // A child that lives on (an MSBuild node, a compiler server) keeps its
+    // memory, and it can keep the output pipes open.
+    killProcessGroup(pid)
+    const [stdout, stderr] = await output
     span.setAttribute("process.exit.code", exitCode)
     // Record the peak memory and the CPU time of the indexer for the
     // ingestion profile. Bun gives no usage before the process exits, and it
@@ -361,6 +367,16 @@ async function runIndexerSubprocess(
   } finally {
     clearInterval(heartbeatTimer)
     stopRssWatch?.()
+  }
+}
+
+function killProcessGroup(pid: number): void {
+  if (!(pid > 1)) return
+  try {
+    process.kill(-pid, "SIGKILL")
+  } catch (error) {
+    // ESRCH: the group has no process left.
+    if (!isErrorWithCode(error, "ESRCH")) throw error
   }
 }
 

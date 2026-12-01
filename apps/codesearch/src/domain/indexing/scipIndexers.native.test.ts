@@ -291,3 +291,40 @@ it(
     }
   },
 )
+
+it(
+  "stops each child that the indexer leaves running, also when it holds the output pipe",
+  { timeout: 30_000 },
+  async () => {
+    const f = await fixture()
+    try {
+      await f.command(
+        "scip-dotnet",
+        `for output do :; done
+sleep 300 &
+echo $! > ${quote(join(f.directory, "child.pid"))}
+printf 'index' > "$output"`,
+      )
+      await runScipIndexer({
+        orgId: "org_test",
+        repoId: "repo_test",
+        indexerId: "dotnet",
+        checkoutPath: f.checkoutPath,
+        shardPath: f.shard("dotnet"),
+        env: f.env,
+      })
+      const child = Number(
+        await readFile(join(f.directory, "child.pid"), "utf8"),
+      )
+      await expect
+        .poll(
+          async () =>
+            (await readFile(`/proc/${child}/stat`, "utf8").catch(() => ""))
+              .split(" ")[2] ?? "gone",
+        )
+        .toMatch(/^(Z|X|gone)$/)
+    } finally {
+      await f.cleanup()
+    }
+  },
+)

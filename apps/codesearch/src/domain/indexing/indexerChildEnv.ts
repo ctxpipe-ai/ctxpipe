@@ -119,5 +119,11 @@ export function withIndexerGoLimits(
   merged.DOTNET_NOLOGO = "1"
   merged.DOTNET_SKIP_FIRST_TIME_EXPERIENCE = "1"
   merged.DOTNET_GENERATE_ASPNET_CERTIFICATE = "false"
+  // No MSBuild server, no reused MSBuild nodes and no shared compiler
+  // server: they live on after the indexer exits, and they add to the
+  // memory of the next run.
+  merged.DOTNET_CLI_USE_MSBUILD_SERVER = "0"
+  merged.MSBUILDDISABLENODEREUSE = "1"
+  merged.UseSharedCompilation = "false"
   return merged
 }
