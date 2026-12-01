@@ -11,18 +11,15 @@ import {
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
-import { expect, it, vi } from "vitest"
+import { expect, it } from "vitest"
 
-import { runScipIndexer } from "./scipIndexers.js"
+import { runDirect } from "../../test/directSandbox.js"
+import { runScipIndexer as runScipIndexerIn } from "./scipIndexers.js"
 
-// The default sandbox takes the volume lock of the data volume and needs
-// root: the indexers of these tests run directly.
-vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  runInCheckoutSandbox: vi.fn(
-    (await import("../../test/directSandbox.js")).runDirect,
-  ),
-}))
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
+  runScipIndexerIn({ sandbox: runDirect, ...input })
 
 const quote = (value: string) => `'${value.replaceAll("'", "'\\''")}'`
 const exists = async (path: string) =>

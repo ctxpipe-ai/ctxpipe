@@ -309,6 +309,9 @@ const DATA_DIR = dirname(REPO_CACHE_DIR)
 
 let defaultSandbox: ReturnType<typeof createCheckoutSandbox> | undefined
 
+/** The start path of a job: `runInCheckoutSandbox`, or a test stand-in. */
+export type SandboxRunner = (job: SandboxJob) => Promise<SandboxResult>
+
 /**
  * The one start path of each indexer, `zoekt-index` and `ast-grep`. When
  * processes or files of a job uid can be left, codesearch exits.

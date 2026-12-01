@@ -11,18 +11,15 @@ import {
 import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
 import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
-import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import { runDirect } from "../../test/directSandbox.js"
+import type { SandboxRunner } from "../sandbox/checkoutSandbox.js"
 import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
-import { runScipIndexer } from "./scipIndexers.js"
+import { runScipIndexer as runScipIndexerIn } from "./scipIndexers.js"
 
-// The default sandbox takes the volume lock of the data volume and needs
-// root: the indexers of these tests run directly.
-vi.mock("../sandbox/checkoutSandbox.js", async (importOriginal) => ({
-  ...(await importOriginal<object>()),
-  runInCheckoutSandbox: vi.fn(
-    (await import("../../test/directSandbox.js")).runDirect,
-  ),
-}))
+// The indexers of these tests run directly, not in the checkout sandbox:
+// the sandbox needs root in the codesearch image (scipIndexers.sandbox.test.ts).
+const runScipIndexer = (input: Parameters<typeof runScipIndexerIn>[0]) =>
+  runScipIndexerIn({ sandbox: runDirect, ...input })
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the scope folders of
 // these tests are in a temp root.
@@ -55,7 +52,7 @@ it("records the peak memory of each indexer job on a span", async () => {
   const shardPath = join(directory, "shards", "debian.scip")
   await mkdir(checkoutPath)
   await mkdir(join(directory, "shards"))
-  vi.mocked(runInCheckoutSandbox).mockImplementationOnce(async (job) => {
+  const sandbox: SandboxRunner = async (job) => {
     writeFileSync(job.argv.at(-1) as string, "index")
     return {
       exitCode: 0,
@@ -64,7 +61,7 @@ it("records the peak memory of each indexer job on a span", async () => {
       overMemoryLimit: false,
       peakRssMb: 3072,
     }
-  })
+  }
   try {
     await runScipIndexer({
       orgId: "org_test",
@@ -72,6 +69,7 @@ it("records the peak memory of each indexer job on a span", async () => {
       indexerId: "debian",
       checkoutPath,
       shardPath,
+      sandbox,
     })
     const span = exporter
       .getFinishedSpans()
@@ -138,7 +136,8 @@ it("fails with the memory-fit error when the sandbox stops the job above its mem
   const directory = await mkdtemp(join(tmpdir(), "scip-resources-"))
   const checkoutPath = join(directory, "checkout")
   await mkdir(checkoutPath)
-  vi.mocked(runInCheckoutSandbox).mockResolvedValueOnce({
+  // The sandbox stopped the job above its memory limit.
+  const sandbox: SandboxRunner = async () => ({
     exitCode: 137,
     stdout: "",
     stderr: "",
@@ -153,6 +152,7 @@ it("fails with the memory-fit error when the sandbox stops the job above its mem
         indexerId: "debian",
         checkoutPath,
         shardPath: join(directory, "debian.scip"),
+        sandbox,
       }),
     ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
   } finally {
