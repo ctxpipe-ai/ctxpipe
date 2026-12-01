@@ -5,13 +5,12 @@ import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
 import { readPlaneUnit } from "../../knowledge-reader/plane-files.js"
 import type { KnowledgeHead } from "../../models/knowledge-state.js"
-import { log } from "../../observability/logger.js"
+import { getLogger, log } from "../../observability/logger.js"
 import {
   fitPage,
   HARD_CAP_CHARS,
   measureResult,
-  RESERVED_CHARS,
-  RESERVED_TOKENS,
+  splitBudget,
   truncateText,
 } from "../framework/budget.js"
 import {
@@ -35,6 +34,8 @@ import {
   documentTimesOutput,
   documentTimesShape,
   excludeRepositoriesSchema,
+  linkedOutput,
+  linkedSchema,
   servedSchema,
   branchArgument,
   workspaceArgument,
@@ -123,22 +124,7 @@ function frontMatterOf(unit: {
   }
 }
 
-/** The linked items of a unit (ADR-051 section 12). */
-const linkedSchema = z
-  .array(
-    z.object({
-      ref: z.string(),
-      title: z.string().nullable(),
-      relation: z.string(),
-    }),
-  )
-  .describe(
-    "Items that the unit links to or that link to it: refs to open, at most 8. Only on the page that starts at the body.",
-  )
 type Linked = z.infer<typeof linkedSchema>
-
-/** Linked items of one read unit. */
-const READ_LINKED_ITEMS = 8
 
 /**
  * A unit of the Workspace Git at the SHA that the knowledge plane serves.
@@ -178,13 +164,11 @@ async function readPlaneUnitFile(
       ...times,
       claims: unit.claims,
     }),
-    linked: read.linked.slice(0, READ_LINKED_ITEMS).map((item) => ({
-      ref: item.path,
-      title: item.title && truncateText(item.title, MAX_FRONT_MATTER_TEXT),
-      relation: item.relation,
-    })),
+    // At most 8 linked items for each unit (ADR-051 section 12).
+    linked: linkedOutput(read.linked, 8),
   }
 }
+
 /** The published checkout of the repository; codesearch keeps the read inside it. */
 async function readRepositoryFile(
   org: CallOrg,
@@ -265,7 +249,11 @@ const readFileOutputSchema = z.object({
     .describe(
       "The front matter is too large to show here. Use get_related for the claims of this unit.",
     ),
-  linked: linkedSchema.optional(),
+  linked: linkedSchema
+    .optional()
+    .describe(
+      "Items that the unit links to or that link to it: refs to open, at most 8. Only on the page that starts at the body.",
+    ),
   content: z.string(),
   startLine: z.number(),
   endLine: z.number(),
@@ -395,39 +383,47 @@ function pageOfFile(
   }
   const first = Math.max(startLine, lineOffset + 1)
   // The front matter and the linked items come once: with the page that
-  // starts at the body.
+  // starts at the body. When they leave no room for a line in the budget,
+  // the front matter goes first, then the linked items.
   const atBody = first === lineOffset + 1
-  const fitsBudget =
-    frontMatter !== undefined &&
-    measureResult({ frontMatter }).tokens <=
-      Math.min(MAX_FRONT_MATTER_TOKENS, budget.maxTokens / 4)
-  const header = {
-    ...(!atBody || !frontMatter
-      ? {}
-      : fitsBudget
-        ? { frontMatter }
-        : { frontMatterOmitted: true }),
-    ...(atBody && file.linked?.length ? { linked: file.linked } : {}),
+  const omitted = frontMatter && atBody ? { frontMatterOmitted: true } : {}
+  const linked = atBody && file.linked?.length ? { linked: file.linked } : {}
+  const headers = [
+    frontMatter &&
+    atBody &&
+    measureResult({ frontMatter }).tokens <= MAX_FRONT_MATTER_TOKENS
+      ? { frontMatter, ...linked }
+      : { ...omitted, ...linked },
+    { ...omitted, ...linked },
+    omitted,
+  ]
+  const pageWith = (header: (typeof headers)[number]) =>
+    fitPage(lines, {
+      offset: first - lineOffset - 1,
+      limit: Math.max(0, last - first + 1),
+      ...budget,
+      result: (fitted) => {
+        const end = first + fitted.length - 1
+        return {
+          ref: file.ref,
+          served: file.served,
+          ...header,
+          content: fitted.join("\n"),
+          startLine: first,
+          endLine: end,
+          totalLines,
+          nextStartLine: end < last ? end + 1 : null,
+          truncated: false,
+        }
+      },
+    })
+  let header = headers[0] ?? {}
+  let page = pageWith(header)
+  for (const smaller of headers.slice(1)) {
+    if (page.page.length > 0 || last < first) break
+    header = smaller
+    page = pageWith(header)
   }
-  const page = fitPage(lines, {
-    offset: first - lineOffset - 1,
-    limit: Math.max(0, last - first + 1),
-    ...budget,
-    result: (fitted) => {
-      const end = first + fitted.length - 1
-      return {
-        ref: file.ref,
-        served: file.served,
-        ...header,
-        content: fitted.join("\n"),
-        startLine: first,
-        endLine: end,
-        totalLines,
-        nextStartLine: end < last ? end + 1 : null,
-        truncated: false,
-      }
-    },
-  })
   const end = first + page.page.length - 1
   // The next line follows the lines that the page took or left out, so the
   // cursor always moves forward.
@@ -466,25 +462,6 @@ export async function readFileByRef(
   })
 }
 
-/**
- * The share of the result for each of `needs` (characters): a part that
- * needs less than an equal share takes what it needs, and the parts that
- * are left share the rest equally.
- */
-function shareBudget(needs: readonly number[], total: number): number[] {
-  const shares = needs.map(() => 0)
-  let left = total
-  const order = needs
-    .map((need, index) => ({ need, index }))
-    .sort((a, b) => a.need - b.need)
-  order.forEach(({ need, index }, position) => {
-    const share = Math.min(need, left / (order.length - position))
-    shares[index] = share
-    left -= share
-  })
-  return shares
-}
-
 const fileErrorSchema = z.object({
   ref: z.string(),
   error: z.object({
@@ -494,6 +471,35 @@ const fileErrorSchema = z.object({
   }),
 })
 type FileError = z.infer<typeof fileErrorSchema>
+
+/**
+ * The entry of a ref that failed. An error that is not a tool error is
+ * logged and shows as `internal`.
+ */
+function fileError(ref: string, error: unknown): FileError {
+  const known =
+    error instanceof McpToolError
+      ? error
+      : new McpToolError(
+          "internal",
+          "ctxpipe could not read this ref. Try again.",
+        )
+  if (!(error instanceof McpToolError))
+    getLogger().error(
+      error instanceof Error ? error : new Error(String(error)),
+      {
+        step: "mcp.read_file.ref_failed",
+      },
+    )
+  return {
+    ref,
+    error: {
+      code: known.code,
+      message: known.message,
+      retryable: known.retryable,
+    },
+  }
+}
 
 export const readFileTool = defineMcpReadTool({
   name: "read_file",
@@ -558,63 +564,41 @@ export const readFileTool = defineMcpReadTool({
         "invalid_argument",
         "startLine and endLine apply to a call with one ref.",
       )
-    checkRange(input)
+    if (refs.length === 1)
+      return {
+        files: [await readFileByRef(org, { ...input, ref: refs[0] ?? "" })],
+      }
     const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
     const handles = await loadWorkspaceHandles(org, workspace.id)
     const loaded = await Promise.allSettled(
       refs.map((ref) => loadFile(org, workspace, handles, { ...input, ref })),
     )
-    // A failure that is not a tool error fails the call.
-    for (const result of loaded)
-      if (
-        result.status === "rejected" &&
-        !(result.reason instanceof McpToolError)
-      )
-        throw result.reason
     // When each ref fails, the call fails with the error of the first one.
     const [first] = loaded
     if (
       first?.status === "rejected" &&
-      loaded.every((r) => r.status === "rejected")
+      loaded.every((result) => result.status === "rejected")
     )
       throw first.reason
-    const errorOf = (ref: string, error: McpToolError): FileError => ({
-      ref,
-      error: {
-        code: error.code,
-        message: error.message,
-        retryable: error.retryable,
-      },
-    })
-    const full = { maxTokens: READ_TOKENS, maxChars: HARD_CAP_CHARS }
-    // The page or the error of each ref. A line range comes only with one
-    // ref, so its error fails the call.
-    const entry = (
-      index: number,
-      budget: typeof full,
-    ): ReadFileOutput | FileError => {
-      const result = loaded[index]
-      if (!result || result.status === "rejected")
-        return errorOf(refs[index] ?? "", result?.reason as McpToolError)
-      return pageOfFile(result.value, input, budget)
-    }
-    if (refs.length === 1) return { files: [entry(0, full)] }
-    // The parts share the cap, less the room of the reserve of one page.
-    const total = HARD_CAP_CHARS - RESERVED_CHARS
-    const needs = refs.map(
-      (_, index) => measureResult({ files: [entry(index, full)] }).chars,
+    // Else a ref that fails gives its error in its own entry.
+    const parts = loaded.map((result, index): LoadedFile | FileError =>
+      result.status === "fulfilled"
+        ? result.value
+        : fileError(refs[index] ?? "", result.reason),
     )
-    const shares = shareBudget(needs, total)
+    // Each file gets its share of the budget of one read. A call with more
+    // than one ref has no line range, so a page never fails.
+    const full = { maxTokens: READ_TOKENS, maxChars: HARD_CAP_CHARS }
+    const budgets = splitBudget(
+      parts.map((part) =>
+        measureResult("error" in part ? part : pageOfFile(part, {}, full)),
+      ),
+      READ_TOKENS,
+    )
     return {
-      files: refs.map((_, index) => {
-        const share = Math.floor(shares[index] ?? 0)
-        // `fitPage` keeps its reserve free in each part.
-        return entry(index, {
-          maxChars: share + RESERVED_CHARS,
-          maxTokens:
-            Math.floor((READ_TOKENS * share) / total) + RESERVED_TOKENS,
-        })
-      }),
+      files: parts.map((part, index) =>
+        "error" in part ? part : pageOfFile(part, {}, budgets[index] ?? full),
+      ),
     }
   },
 })

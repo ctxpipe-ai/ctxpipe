@@ -47,7 +47,7 @@ const hit = (path: string, text: string, title: string | null = null) =>
   }) satisfies KnowledgeHit
 
 const pageOf = (hits: KnowledgeHit[]) => {
-  const { page } = searchKnowledgePage({
+  const page = searchKnowledgePage({
     hits,
     query: "the question",
     workspaces: [workspace],

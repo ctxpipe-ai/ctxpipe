@@ -3,6 +3,10 @@ import { z } from "zod"
 import type { KnowledgeHit } from "../../knowledge-reader/knowledge-reader.js"
 import { servedKnowledgeHeads } from "../../knowledge-reader/knowledge-reader.js"
 import {
+  orderLinkedItems,
+  pathKey,
+} from "../../knowledge-reader/linked-items.js"
+import {
   planeKnowledgeReader,
   queryWords,
 } from "../../knowledge-reader/plane-reader.js"
@@ -26,6 +30,8 @@ import {
   branchArgument,
   documentTimesOutput,
   documentTimesShape,
+  linkedOutput,
+  linkedSchema,
   type Skipped,
   servedSchema,
   skippedSchema,
@@ -35,16 +41,6 @@ import { defineMcpReadTool, scoredResult } from "../framework/tool-registry.js"
 
 /** Workspaces one call searches when it names none (ADR-051 §4). */
 const MAX_DEFAULT_WORKSPACES = 8
-
-const linkedSchema = z.object({
-  ref: z.string(),
-  title: z.string().nullable(),
-  relation: z
-    .string()
-    .describe(
-      "How the hit relates to the item: closed by, closes, links to, linked from, or another relation.",
-    ),
-})
 
 const hitSchema = z.object({
   workspace: z
@@ -62,12 +58,7 @@ const hitSchema = z.object({
   startLine: z.number().int(),
   endLine: z.number().int(),
   score: z.number(),
-  linked: z
-    .array(linkedSchema)
-    .optional()
-    .describe(
-      "Items that the hit links to or that link to it, as refs to open. Never their text.",
-    ),
+  linked: linkedSchema.optional().describe("At most 3 for each hit."),
 })
 
 /** The hits of a page when the call gives no `limit`. */
@@ -75,9 +66,6 @@ export const SEARCH_PAGE_LIMIT = 6
 
 /** Characters of a snippet (ADR-051 section 12). */
 const SNIPPET_CHARS = 300
-
-/** Linked items of one hit (ADR-051 section 12). */
-const HIT_LINKED_ITEMS = 3
 
 /**
  * At most 300 characters of `text` around the first query word in it, else
@@ -116,16 +104,14 @@ function nextLine(
       ? `workspace ${workspace} refs ${JSON.stringify(refs)}`
       : `refs ${JSON.stringify(refs)}`,
   )
-  return truncateText(
-    `The snippets are previews. Open the hits that you rely on with read_file (${calls.join("; ")}), and their linked items the same way.`,
-    800,
-  )
+  // No cut: a cut could break a ref, and `fitPage` measures the line.
+  return `The snippets are previews. Open the hits that you rely on with read_file (${calls.join("; ")}), and their linked items the same way.`
 }
 
 /**
- * One page of the search hits from `offset`, as the tool gives it without
- * the cursor, and the offset of the next page: at most `limit` hits that fit
- * the token budget. The knowledge eval measures the first page with this
+ * One page of the search hits from `offset`, as the tool gives it: at most
+ * `limit` hits that fit the token budget, with the cursor of `cursorOf` when
+ * hits are left. The knowledge eval measures the first page with this
  * function too.
  */
 export function searchKnowledgePage(input: {
@@ -144,6 +130,8 @@ export function searchKnowledgePage(input: {
   noRelevantMatch?: string
   offset: number
   limit: number
+  /** The cursor of the next page, from its offset. */
+  cursorOf?: (offset: number) => string
 }) {
   const words = queryWords(input.query)
   const several = input.workspaces.length > 1
@@ -152,26 +140,22 @@ export function searchKnowledgePage(input: {
     if (!workspace) throw new Error("Search returned an unknown Workspace")
     return workspace.slug
   }
-  // A linked item that is a hit of the page comes after the others: the
-  // agent sees that hit already.
+  // A linked item that is a hit of the page goes last in its group: the
+  // agent sees that hit already. The page is the hits before the budget
+  // cut, so a hit that the cut leaves out counts as shown too.
   const shown = new Set(
     input.hits
       .slice(input.offset, input.offset + input.limit)
-      .map((hit) => JSON.stringify([hit.workspaceId, hit.path])),
+      .map((hit) => pathKey(hit.workspaceId, hit.path)),
   )
   const items = input.hits.map((hit) => {
-    const linked = [...hit.linked]
-      .sort(
-        (a, b) =>
-          Number(shown.has(JSON.stringify([hit.workspaceId, a.path]))) -
-          Number(shown.has(JSON.stringify([hit.workspaceId, b.path]))),
-      )
-      .slice(0, HIT_LINKED_ITEMS)
-      .map((item) => ({
-        ref: item.path,
-        title: item.title && truncateText(item.title, 120),
-        relation: item.relation,
-      }))
+    // At most 3 linked items for each hit (ADR-051 section 12).
+    const linked = linkedOutput(
+      orderLinkedItems(hit.linked, (item) =>
+        shown.has(pathKey(hit.workspaceId, item.path)),
+      ),
+      3,
+    )
     return {
       ...(several ? { workspace: slugOf(hit.workspaceId) } : {}),
       ref: hit.path,
@@ -224,14 +208,15 @@ export function searchKnowledgePage(input: {
     result: build,
   })
   const { next, ...fields } = build(page)
+  // The cursor and `truncated` come before the last line of the text that
+  // the agent reads.
   return {
-    page: {
-      ...fields,
-      ...(truncated ? { truncated } : {}),
-      // The last line of the text that the agent reads.
-      ...(next ? { next } : {}),
-    },
-    nextOffset,
+    ...fields,
+    ...(nextOffset !== null && input.cursorOf
+      ? { cursor: input.cursorOf(nextOffset) }
+      : {}),
+    ...(truncated ? { truncated } : {}),
+    ...(next ? { next } : {}),
   }
 }
 
@@ -480,7 +465,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
     }
     const offset = cursor ? decodeCursor(cursor, binding) : 0
     const notices = legacyKnowledgeNotices(workspaces)
-    const { page, nextOffset } = searchKnowledgePage({
+    return searchKnowledgePage({
       hits,
       query: input.query,
       workspaces,
@@ -516,17 +501,7 @@ export const searchKnowledgeTool = defineMcpReadTool({
           : undefined,
       offset,
       limit: input.limit,
+      cursorOf: (next) => encodeCursor({ ...binding, offset: next }),
     })
-    // The cursor comes before `truncated` and the last line, as in each
-    // page of the tool.
-    const { truncated, next, ...fields } = page
-    return {
-      ...fields,
-      ...(nextOffset === null
-        ? {}
-        : { cursor: encodeCursor({ ...binding, offset: nextOffset }) }),
-      ...(truncated ? { truncated } : {}),
-      ...(next ? { next } : {}),
-    }
   },
 })

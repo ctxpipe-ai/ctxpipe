@@ -45,8 +45,8 @@ export function truncateText(text: string, maxChars: number): string {
 }
 
 /** Room for the `cursor` and `truncated` fields that a tool adds after the fit. */
-export const RESERVED_TOKENS = 100
-export const RESERVED_CHARS = 600
+const RESERVED_TOKENS = 100
+const RESERVED_CHARS = 600
 
 /** A string shorter than this does not shrink any more. */
 const SHRINK_FLOOR = 16
@@ -195,4 +195,43 @@ export function fitPage<T>(
     cut,
     dropped,
   }
+}
+
+/**
+ * The `fitPage` budgets of the parts of one result that share `maxTokens`
+ * and the hard cap. `needs` is the size of each part in full
+ * (`measureResult`). In tokens and in characters alike, a part that needs
+ * less than an equal share of what is left takes what it needs, and the
+ * other parts share the rest equally. Thus a short part comes in full.
+ */
+export function splitBudget(
+  needs: readonly { tokens: number; chars: number }[],
+  maxTokens: number,
+): { maxTokens: number; maxChars: number }[] {
+  const share = (sizes: readonly number[], total: number) => {
+    const shares = sizes.map(() => 0)
+    let left = total
+    const order = sizes
+      .map((size, index) => ({ size, index }))
+      .sort((a, b) => a.size - b.size)
+    order.forEach(({ size, index }, position) => {
+      shares[index] = Math.min(size, left / (order.length - position))
+      left -= shares[index] ?? 0
+    })
+    return shares
+  }
+  // One reserve is for the whole result; `fitPage` keeps its own reserve
+  // free in each part, so each part gets it back.
+  const tokens = share(
+    needs.map((need) => need.tokens),
+    maxTokens - RESERVED_TOKENS,
+  )
+  const chars = share(
+    needs.map((need) => need.chars),
+    HARD_CAP_CHARS - RESERVED_CHARS,
+  )
+  return needs.map((_, index) => ({
+    maxTokens: Math.floor(tokens[index] ?? 0) + RESERVED_TOKENS,
+    maxChars: Math.floor(chars[index] ?? 0) + RESERVED_CHARS,
+  }))
 }

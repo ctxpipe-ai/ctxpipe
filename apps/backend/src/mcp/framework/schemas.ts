@@ -1,6 +1,8 @@
 import { z } from "zod"
 
 import type { DocumentTimes } from "../../domain/workspaces/source-time.js"
+import type { LinkedItem } from "../../knowledge-reader/linked-items.js"
+import { truncateText } from "./budget.js"
 
 /** The Workspace slug argument of a tool. */
 export const workspaceArgument = z
@@ -87,3 +89,32 @@ export const skippedSchema = z.object({
   ]),
 })
 export type Skipped = z.infer<typeof skippedSchema>
+
+/** The linked items of a hit or a unit (ADR-051 section 12). */
+export const linkedSchema = z
+  .array(
+    z.object({
+      ref: z.string(),
+      title: z.string().nullable(),
+      relation: z
+        .string()
+        .describe(
+          "How the item relates: closed by, closes, links to, linked from, or another relation.",
+        ),
+    }),
+  )
+  .describe(
+    "Items that this one links to or that link to it: refs to open, never their text.",
+  )
+
+/** The first `count` of the ordered `items`, as `linkedSchema` gives them. */
+export function linkedOutput(
+  items: readonly LinkedItem[],
+  count: number,
+): z.infer<typeof linkedSchema> {
+  return items.slice(0, count).map((item) => ({
+    ref: item.path,
+    title: item.title && truncateText(item.title, 120),
+    relation: item.relation,
+  }))
+}

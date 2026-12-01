@@ -43,6 +43,7 @@ import {
   servePlaneHead,
   gitRepository as planeGitRepository,
 } from "../../test/knowledge-plane.js"
+import { singleFile } from "../../test/mcp-tool-client.js"
 import { insertLinkedRepositoryRows } from "../../test/workspace-links-fixture.js"
 import { HARD_CAP_CHARS } from "../framework/budget.js"
 import { registerMcpReadTools } from "../framework/tool-registry.js"
@@ -361,13 +362,7 @@ async function call(
  * to the one entry of `files`.
  */
 async function readOne(args: Record<string, unknown>): Promise<ToolResult> {
-  const result = await call("read_file", args)
-  const files = result.structuredContent?.files as
-    | Record<string, unknown>[]
-    | undefined
-  if (result.isError || !files) return result
-  expect(files).toHaveLength(1)
-  return { ...result, structuredContent: files[0] }
+  return singleFile(await call("read_file", args))
 }
 
 function errorCode(result: ToolResult): unknown {
@@ -621,6 +616,8 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         files: [
           expect.objectContaining({
             ref: FRONT_MATTER_UNIT.path,
+            // A short unit comes in full, with its front matter.
+            frontMatter: expect.objectContaining({ title: "Rate limits" }),
             linked: [
               expect.objectContaining({ ref: "knowledge/runbooks/deploy.md" }),
               expect.objectContaining({ ref: "slack/threads/c1:1728.md" }),

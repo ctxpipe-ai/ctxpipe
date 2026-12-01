@@ -30,7 +30,6 @@ import {
   readFileAtGitSha,
 } from "../services/git/clone-tree.js"
 import {
-  LINKED_IN_PREDICATES,
   type LinkedItem,
   linkedItemsByDocument,
   orderLinkedItems,
@@ -147,16 +146,23 @@ export async function readPlaneUnit(input: {
     docKey:
       document?.document.docKey ?? servingIdForKnowledgePath(workspaceId, path),
   }
+  // A failed read of the links gives a unit with no linked items, not a
+  // failed read of the unit.
   const linked = knowledgeStore()
-    .readFrontier(scope, [ref], "both", { inPredicates: LINKED_IN_PREDICATES })
+    .readFrontier(scope, [ref], "links")
     .then((relations) =>
       orderLinkedItems(
         linkedItemsByDocument(relations).get(documentId(ref)) ?? [],
       ),
     )
-  // A read that ends before (a missing file, a Git failure) must not leave
-  // an unhandled rejection.
-  linked.catch(() => {})
+    .catch((error: unknown) => {
+      log.warn({
+        step: "mcp.read_file.links_failed",
+        workspaceId,
+        message: error instanceof Error ? error.message : String(error),
+      })
+      return []
+    })
   const repository = await workspaceRepository(orgId, workspaceId)
   // The `CHANGED` and `FROM_SOURCE` claims of a unit come from the files
   // under `sources/`, so the parse gets them too, as the hydrate does.

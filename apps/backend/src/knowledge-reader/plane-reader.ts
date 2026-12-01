@@ -55,11 +55,7 @@ import type {
   SearchRequest,
   SearchResult,
 } from "./knowledge-reader.js"
-import {
-  LINKED_IN_PREDICATES,
-  linkedItemsByDocument,
-  orderLinkedItems,
-} from "./linked-items.js"
+import { linkedItemsByDocument, pathKey } from "./linked-items.js"
 import {
   beforeDeadline,
   callTimeLimitMs,
@@ -285,15 +281,13 @@ async function search(
       return null
     }),
     // The claims of the hits are their out-relations. The linked items
-    // also take the in-relations of `LINKED_IN_PREDICATES`, not each
-    // in-relation of a hub (CTX-1688, CTX-1907). With no time left, the
-    // hits have neither.
+    // also take the `LINKS_TO` in-relations, not each in-relation of a hub
+    // (CTX-1688, CTX-1907). With no time left, the hits have neither.
     beforeDeadline(deadline, () =>
       store.readFrontier(
         scope,
         inputs.map((input) => input.ref),
-        "both",
-        { inPredicates: LINKED_IN_PREDICATES },
+        "links",
       ),
     ).catch((error: unknown) => {
       if (!isBudgetSpent(error, deadline)) throw error
@@ -332,10 +326,8 @@ async function search(
   )
   // Jev's order, with the search order between equal probabilities.
   hits.sort((a, b) => b.score - a.score || a.order - b.order)
-  // A linked item that the search scored goes by its score; the others go
-  // after it, by the share of the query words in their title.
-  const pathKey = (workspaceId: string, path: string) =>
-    JSON.stringify([workspaceId, path])
+  // The relevance of a linked item: its score when the search scored it,
+  // else the share of the query words in its title, under each score.
   const scoreOf = new Map(
     hits.map((hit) => [pathKey(hit.workspaceId, hit.path), hit.score]),
   )
@@ -349,12 +341,12 @@ async function search(
   return {
     hits: hits.slice(0, limit).map(({ order: _order, ...hit }) => ({
       ...hit,
-      linked: orderLinkedItems(
-        hit.linked,
-        (item) =>
+      linked: hit.linked.map((item) => ({
+        ...item,
+        relevance:
           scoreOf.get(pathKey(hit.workspaceId, item.path)) ??
           titleShare(item.title) - 1,
-      ),
+      })),
     })),
     ...(unjudged ? { partialReason: unjudged } : {}),
   }

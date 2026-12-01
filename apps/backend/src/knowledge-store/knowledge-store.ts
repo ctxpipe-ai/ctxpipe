@@ -301,6 +301,9 @@ type SearchHit = {
  * with that document as `dstDoc`. A target with no tree row is a `missing`
  * neighbor (ADR-071 decision 5).
  */
+/** The relations that `readFrontier` reads (see there). */
+type FrontierDirection = "out" | "both" | "links"
+
 export type FrontierRelation = {
   /** `out`: the frontier document is `srcDoc`. `in`: it is `dstDoc`. */
   direction: "out" | "in"
@@ -511,14 +514,14 @@ export type KnowledgeStore = {
   search(scope: KnowledgeReadScope, query: SearchQuery): Promise<SearchHit[]>
   /**
    * The out-relations and in-relations of the documents `refs`. With
-   * `direction` `out`, only the out-relations. With `inPredicates`, only the
-   * in-relations of these predicates.
+   * `direction` `out`, only the out-relations. With `links`, the
+   * out-relations and the `LINKS_TO` in-relations (the linked items of
+   * ADR-051 section 12).
    */
   readFrontier(
     scope: KnowledgeReadScope,
     refs: DocumentRef[],
-    direction?: "out" | "both",
-    options?: { inPredicates?: readonly string[] },
+    direction?: FrontierDirection,
   ): Promise<FrontierRelation[]>
   /**
    * The path of each file of the view whose path starts with `prefix`, with
@@ -629,8 +632,8 @@ export function createKnowledgeStore(url: string | undefined): KnowledgeStore {
     listUnresolvedReferences: (scope) =>
       listUnresolvedReferences(client, scope),
     search: (scope, query) => search(client, scope, query),
-    readFrontier: (scope, refs, direction, options) =>
-      readFrontier(client, scope, refs, direction, options),
+    readFrontier: (scope, refs, direction) =>
+      readFrontier(client, scope, refs, direction),
     readDocuments: (scope, refs) => readDocuments(client, scope, refs),
     listViewFiles: (scope, prefix) =>
       selectIn<{ workspaceId: string; path: string; branch: string }>(
@@ -2503,15 +2506,14 @@ const resolvedTarget = (alias: string) =>
  *
  * With `direction` `out`, the query reads no in-relations (CTX-1688). For a
  * hub document, the in-relations can use most of the time of the read and
- * give most of its rows. Thus the linked items of the search hits read only
- * the in-relations of `inPredicates` (`LINKS_TO`, CTX-1907).
+ * give most of its rows. Thus the linked items read only the `LINKS_TO`
+ * in-relations (direction `links`, CTX-1907).
  */
 async function readFrontier(
   client: ClickHouseClient,
   scope: KnowledgeReadScope,
   refs: DocumentRef[],
-  direction: "out" | "both" = "both",
-  options: { inPredicates?: readonly string[] } = {},
+  direction: FrontierDirection = "both",
 ): Promise<FrontierRelation[]> {
   assertReadScope(scope)
   if (refs.length === 0) return []
@@ -2532,7 +2534,7 @@ async function readFrontier(
      ),
      in_edges AS (
        ${relationsOf("relations_in", viewFiles)}
-         ${options.inPredicates ? "AND r.predicate IN {inPredicates:Array(String)}" : ""}
+         ${direction === "links" ? "AND r.predicate = 'LINKS_TO'" : ""}
          AND (${inRefs("r.workspace_id, r.dst_doc")}
            OR (r.workspace_id, r.dst_doc) IN (
              SELECT workspace_id, target FROM own_keys))
@@ -2598,9 +2600,6 @@ ${direction === "out" ? "" : inBranches}
       refs: refTuples(shownRefsAndCopies(refs, copies)),
       prefix: REFERENCE_TARGET_PREFIX,
       ...copyParams(copies),
-      ...(options.inPredicates
-        ? { inPredicates: [...options.inPredicates] }
-        : {}),
     },
   )
   // The neighbor documents and the mention counts are two more queries, in

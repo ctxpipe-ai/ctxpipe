@@ -52,3 +52,20 @@ export async function callTool(
 ): Promise<CallToolResult> {
   return (await client.callTool({ name, arguments: args })) as CallToolResult
 }
+
+/**
+ * The result of a `read_file` call with one ref, with `structuredContent`
+ * set to the one entry of `files`. An error stays as it is.
+ */
+export function singleFile<
+  Result extends {
+    isError?: boolean
+    structuredContent?: Record<string, unknown>
+  },
+>(result: Result): Result {
+  const files = result.structuredContent?.files
+  if (result.isError || !Array.isArray(files)) return result
+  if (files.length !== 1)
+    throw new Error(`read_file gave ${files.length} files for one ref`)
+  return { ...result, structuredContent: files[0] as Record<string, unknown> }
+}
