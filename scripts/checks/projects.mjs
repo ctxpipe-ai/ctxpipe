@@ -115,7 +115,6 @@ const definitions = () => [
       prerequisites: [
         "bun",
         ...({
-          "aws-cdk": ["aws-cdk-image-tag"],
           "self-host": ["aws-cdk-build"],
           docs: ["docs-mdx"],
         }[name] ?? []),
