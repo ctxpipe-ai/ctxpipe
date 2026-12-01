@@ -47,7 +47,8 @@ from flink_pull import github_nodes, is_automatic
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
 T = PLAN["cutoff"]
-# The end of the window of the post-T events: the day of the last pull.
+# The end of the window of the post-T events: a time after the last pull
+# (2026-12-01T14:45Z), so that no pulled event is after it.
 END = "2026-12-02T00:00:00Z"
 LIST = "dev@flink.apache.org"
 # A release vote or its result: each release has one, and it links no decision.
@@ -227,9 +228,9 @@ def mail_anchors(root: Path):
 
 
 def github_anchors(root: Path):
-    for repo, kind, node in github_nodes(root / "raw"):
+    for repo, section, node in github_nodes(root / "raw"):
         # A backport repeats the trail of its first pull request.
-        if kind != "pulls" or not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
+        if section != "pulls" or not in_window(node["createdAt"]) or re.match(r"\s*\[BP[- ]", node["title"]):
             continue
         comments = [c.get("body") or "" for c in node.get("comments", {}).get("nodes", []) if in_window(c.get("createdAt"))]
         yield {

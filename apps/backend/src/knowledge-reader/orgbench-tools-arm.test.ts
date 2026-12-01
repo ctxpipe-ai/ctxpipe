@@ -524,7 +524,8 @@ print(json.dumps({query: [store_twin.text_query(query)[0](text) for text in text
   it("puts a review reply in the thread of the comment that it answers", () => {
     const result = JSON.parse(
       python(
-        `import store_twin, source_twin
+        `import store_twin, source_twin, tempfile
+from pathlib import Path
 user = {"login": "alice", "type": "User"}
 record = {
   "issue": {"id": 11, "number": 5, "title": "t", "body": "b", "state": "closed", "state_reason": None, "user": user, "labels": [], "assignees": [], "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-02T00:00:00Z", "closed_at": "2026-01-02T00:00:00Z", "html_url": "https://github.com/acme/server/pull/5"},
@@ -536,11 +537,11 @@ record = {
     {"id": 103, "user": user, "body": "other", "created_at": "2026-01-01T03:00:00Z", "path": "b.py", "line": 1},
   ],
 }
-snapshot = store_twin.StoreSnapshot.__new__(store_twin.StoreSnapshot)
-snapshot.items, snapshot.topics, snapshot.messages, snapshot.channels, snapshot.message_by_id = {}, [], [], {}, {}
-item = store_twin.github_record("acme", "server", record)
-item["text"] = {"title": "t", "body": "b", "comments": ""}
-snapshot.items[("acme", "server", 5)] = item
+store = Path(tempfile.mkdtemp())
+(store / "github" / "acme" / "server").mkdir(parents=True)
+(store / "github" / "acme" / "server" / "5.json").write_text(json.dumps(record))
+snapshot = store_twin.StoreSnapshot(store)
+item = snapshot.items[("acme", "server", 5)]
 github = source_twin.GitHub(snapshot)
 threads = github.graphql({"query": "query { reviewThreads }", "variables": {"owner": "acme", "repo": "server", "prNum": 5}})["data"]["repository"]["pullRequest"]["reviewThreads"]["nodes"]
 rest = [github.review_comment(item, c, i) for i, c in enumerate(item["reviewComments"])]
