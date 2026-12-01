@@ -178,8 +178,8 @@ function runnerImage(): string {
 
 /**
  * A file that the container wrote, read only when it is a regular file of
- * at most 1 GiB. The container can leave a symbolic link to a host file in
- * its folder, or a file that is too large for the host to parse (the
+ * at most 256 MiB. The container can leave a symbolic link to a host file
+ * in its folder, or a file that is too large for the host to parse (the
  * largest harness index is about 100 MB), so the host checks both first.
  */
 function containerFile(path: string): string | undefined {
@@ -187,8 +187,8 @@ function containerFile(path: string): string | undefined {
   if (!stat) return undefined
   if (!stat.isFile())
     throw new Error(`${path} is not a regular file; the harness stops`)
-  if (stat.size > 1024 ** 3)
-    throw new Error(`${path} is larger than 1 GiB; the harness stops`)
+  if (stat.size > 256 * 1024 ** 2)
+    throw new Error(`${path} is larger than 256 MiB; the harness stops`)
   return path
 }
 
@@ -286,8 +286,7 @@ function oracle(image: string, checkout: string, key: string) {
     argv: ["scip-python", "index", ".", "--output", shard],
     env: { NODE_OPTIONS: "--max-old-space-size=16000" },
   })
-  if (result.exitCode === 0)
-    writeFileSync(saved, JSON.stringify(result, null, 2))
+  if (succeeded(result)) writeFileSync(saved, JSON.stringify(result, null, 2))
   return { shard, run: result }
 }
 

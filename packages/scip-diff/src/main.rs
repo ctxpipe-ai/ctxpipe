@@ -163,7 +163,7 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
         // else the range as written.
         let in_characters = |range: &[i32]| -> Vec<i32> {
             let mut range = range.to_vec();
-            if characters.is_some() && (range.len() == 3 || range.len() == 4) {
+            if characters.is_some() {
                 let line = |n: i32| text.get(n as usize).map(String::as_str).unwrap_or("");
                 let end_line = if range.len() == 4 { range[2] } else { range[0] };
                 let last = range.len() - 1;
@@ -175,6 +175,20 @@ fn load(index: &Index, characters: Option<&Path>) -> Result<Loaded> {
         // Local numbers depend on the visit order. Name a local by the range
         // of its definition in the document instead.
         let mut locals: HashMap<&str, String> = HashMap::new();
+        // SCIP gives a range in 3 or 4 elements. The index can come from an
+        // untrusted indexer, and a local takes its name from the range of
+        // its definition, so a longer range stops the run.
+        if let Some(occurrence) = document
+            .occurrences
+            .iter()
+            .find(|occurrence| !matches!(occurrence.range.len(), 3 | 4))
+        {
+            anyhow::bail!(
+                "{}: a range of {} elements; SCIP gives 3 or 4",
+                document.relative_path.chars().take(200).collect::<String>(),
+                occurrence.range.len()
+            );
+        }
         for occurrence in &document.occurrences {
             if occurrence.symbol.starts_with("local ") && occurrence.symbol_roles & 1 == 1 {
                 locals
@@ -969,6 +983,19 @@ mod tests {
         // holds the same path.
         let key = loaded.occurrences.keys().next().unwrap();
         assert_eq!(Rc::strong_count(&key.0), 1000);
+    }
+
+    #[test]
+    fn a_range_of_another_length_stops_the_run() {
+        for range in [&[0, 1][..], &[0; 5][..]] {
+            let error = load(
+                &index("a.py", UTF32, vec![occurrence(range, "local 1", 1)]),
+                None,
+            )
+            .err()
+            .unwrap();
+            assert!(error.to_string().contains("SCIP gives 3 or 4"));
+        }
     }
 
     #[test]

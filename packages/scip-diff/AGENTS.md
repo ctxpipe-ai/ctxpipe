@@ -29,4 +29,5 @@ Each option is opt-in. Without an option, the output stays the same as the outpu
 ## Rules
 
 - **The defaults do not change.** The parity results of scip-tsrs depend on them. A new behavior is a new option.
+- **An index can come from an untrusted indexer.** A range that does not have 3 or 4 elements stops the run, and a source path must stay inside the source root. The memory must stay in proportion to the size of the index: do not copy a long value from the index into each occurrence key.
 - **Few dependencies.** The crate depends on `scip`, `protobuf` and `anyhow` only. A new crate version must be on crates.io for at least 7 days (`scripts/ci/check-cargo-lock-age.mjs`).
