@@ -353,9 +353,25 @@ describe("the knowledge plane check at synth", () => {
       /providerAllowlist must hold OpenRouter provider slugs.*""/s,
     ],
     [
+      "an empty allowlist",
+      { modelProvider: { ...openRouter, providerAllowlist: [] } },
+      /providerAllowlist must hold at least one OpenRouter provider/,
+    ],
+    [
       "an allowlist entry with capitals",
       { modelProvider: { ...openRouter, providerAllowlist: ["Azure"] } },
       /providerAllowlist must hold OpenRouter provider slugs.*"Azure"/s,
+    ],
+    [
+      "a base URL that is not HTTP(S), also on openrouter.ai",
+      {
+        modelProvider: {
+          ...openRouter,
+          baseUrl: "ftp://openrouter.ai/api/v1",
+          providerAllowlist: ["typesafe"],
+        },
+      },
+      /knowledge plane \(bad-url\).*modelProvider\.baseUrl/s,
     ],
     [
       "a base URL that is not a URL",

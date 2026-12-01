@@ -98,7 +98,7 @@ export function bedrockVisionModel(region: string): string {
  * undefined when they can:
  * - `unsupported-provider`: a `MODEL_PROVIDER` with no plane models
  *   (`azure`).
- * - `bad-url`: a `MODEL_PROVIDER_URL` that is not a URL.
+ * - `bad-url`: a `MODEL_PROVIDER_URL` that is not an HTTP(S) URL.
  * - `no-api-key`: `openrouter` or `openai-like` with no
  *   `MODEL_PROVIDER_API_KEY`.
  * - `no-region`: `bedrock` with no AWS region (`MODEL_BEDROCK_AWS_REGION`,
@@ -132,11 +132,13 @@ export function knowledgePlaneSettingsProblem(
       return "no-region"
   } else if (kind === "openrouter" || kind === "openai-like") {
     const url = env.MODEL_PROVIDER_URL?.trim() || OPENROUTER_DEFAULT_URL
+    let protocol: string
     try {
-      new URL(url)
+      protocol = new URL(url).protocol
     } catch {
       return "bad-url"
     }
+    if (protocol !== "https:" && protocol !== "http:") return "bad-url"
     if (!env.MODEL_PROVIDER_API_KEY?.trim()) return "no-api-key"
     // The kind `openrouter` takes any URL, for a gateway in front of
     // OpenRouter.

@@ -1,6 +1,7 @@
 import { z } from "zod"
 
 import {
+  isOpenRouterUrl,
   OPENROUTER_DEFAULT_URL,
   OPENROUTER_PROVIDER_SLUG,
 } from "../../../../../packages/aws-cdk/src/internal/knowledge-plane-settings.js"
@@ -154,12 +155,5 @@ export function isOpenRouterCall(
 ): boolean {
   if (kind === "openrouter") return true
   if (kind === "azure" || kind === "bedrock") return false
-  try {
-    return (
-      new URL(baseUrl?.trim() || DEFAULT_OPENROUTER_BASE).hostname ===
-      "openrouter.ai"
-    )
-  } catch {
-    return false
-  }
+  return isOpenRouterUrl(baseUrl?.trim() || DEFAULT_OPENROUTER_BASE)
 }

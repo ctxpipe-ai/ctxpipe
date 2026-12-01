@@ -162,15 +162,22 @@ export function validateModelProvider(props: CtxPipeModelProviderProps): void {
     )
   }
 
-  // The backend does not start with such an allowlist.
-  const allowlist = props.providerAllowlist ?? []
+  // The backend does not start with such an allowlist. An empty list is a
+  // mistake: it must not remove the filter with no error.
+  const allowlist = props.providerAllowlist
+  if (allowlist === undefined) return
+  if (allowlist.length === 0) {
+    throw new Error(
+      "modelProvider.providerAllowlist must hold at least one OpenRouter provider; omit it to allow each provider",
+    )
+  }
   const badSlug = allowlist.find((slug) => !OPENROUTER_PROVIDER_SLUG.test(slug))
   if (badSlug !== undefined) {
     throw new Error(
       `modelProvider.providerAllowlist must hold OpenRouter provider slugs, for example "google-vertex"; got ${JSON.stringify(badSlug)}`,
     )
   }
-  if (allowlist.length > 0 && !isOpenRouterUrl(props.baseUrl)) {
+  if (!isOpenRouterUrl(props.baseUrl)) {
     throw new Error(
       `modelProvider.providerAllowlist filters OpenRouter providers, so it needs a baseUrl on openrouter.ai; got ${JSON.stringify(props.baseUrl)}`,
     )
@@ -227,7 +234,7 @@ export function resolveModelProvider(
     highModel: tiers.high,
     embeddingModel,
     visionModel: props.models.vision?.trim() || undefined,
-    providerAllowlist: props.providerAllowlist?.join(",") || undefined,
+    providerAllowlist: props.providerAllowlist?.join(","),
     consumerApiKey: props.apiKey,
   }
 }
