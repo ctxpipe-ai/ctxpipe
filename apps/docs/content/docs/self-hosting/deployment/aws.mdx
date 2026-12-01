@@ -489,7 +489,7 @@ on its instance with Session Manager for checks.
 | Alarm | Fires when | What to do |
 |---|---|---|
 | Status check | The ClickHouse host fails its EC2 status checks for 2 minutes | The Auto Scaling group replaces the host, and the new host attaches the same data volume. If the alarm stays on, look at the group's activity history and the ClickHouse log group. |
-| Mutations stuck | A ClickHouse mutation has been pending for an hour or more. Each delete of the knowledge projection is a mutation, and new mutations wait behind a stuck one | Open a Session Manager shell on the host. Run `docker exec ctxpipe-clickhouse clickhouse-client` and read the rows of `system.mutations` with `is_done = 0` (`latest_fail_reason`, `parts_to_do`). Fix the cause, or stop the mutation with `KILL MUTATION`. |
+| Mutations stuck | A ClickHouse mutation is pending for an hour or more. Each delete of the knowledge projection is a mutation, and new mutations wait behind a stuck one | Open a Session Manager shell on the host. Run `docker exec ctxpipe-clickhouse clickhouse-client` and read the rows of `system.mutations` with `is_done = 0` (`latest_fail_reason`, `parts_to_do`). Fix the cause, or stop the mutation with `KILL MUTATION`. |
 
 Each minute, the host publishes the age of its oldest pending mutation as the
 metric `MutationsPendingOldestSeconds` in the namespace
