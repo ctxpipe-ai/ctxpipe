@@ -303,9 +303,11 @@ async function loadFiles(
       return { asked, error }
     }
   })
-  const unitPaths = parsed.flatMap(({ ref }) =>
-    ref?.kind === "unit" ? [ref.path] : [],
-  )
+  const unitPaths = [
+    ...new Set(
+      parsed.flatMap(({ ref }) => (ref?.kind === "unit" ? [ref.path] : [])),
+    ),
+  ]
   const units =
     unitPaths.length > 0 ? readUnits(org, workspace, input, unitPaths) : null
   // The rejection goes to each unit ref, also when no ref waits for it.
@@ -390,11 +392,8 @@ async function readUnits(
   })
   const files = new Map<string, Promise<LoadedFile | null>>()
   read.forEach((unit, index) => {
-    // The rejection goes to each ref of the path, also when no ref waits
-    // for it (the call reads the same path twice).
-    unit.catch(() => undefined)
     const path = paths[index]
-    if (path !== undefined && !files.has(path))
+    if (path !== undefined)
       files.set(
         path,
         unit.then((found) =>

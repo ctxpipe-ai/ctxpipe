@@ -108,9 +108,8 @@ export type PlaneUnit = {
  * the tip that the view takes the file from: one promise for each path, in
  * the order of `paths`. A path gives null when the file is not there or is
  * not a unit. A failed Git fetch of one tip fails only the paths of that
- * tip. `times` are the
- * times of its tree row (CTX-1710), as in the other results of the plane;
- * without a row they are null.
+ * tip. `times` are the times of its tree row (CTX-1710), as in the other
+ * results of the plane; without a row they are null.
  *
  * All the paths share one read of the documents, one read of the links and
  * one Git fetch for each tip, because each Git fetch gets the whole tree of
