@@ -1,0 +1,204 @@
+"""Mine the candidate tasks of the GitLab twin of OrgBench (CTX-1912).
+
+The candidates come from what people did after T, in (T, END]: the issues,
+epics and merge requests of the scoped projects that were created after T
+(the live pull, DIR/raw/items). The gold is in the store at T (DIR/store).
+
+- T5, decision trail: a post-T item whose text points at a pre-T record of the
+  store (an issue, an epic, a merge request or a handbook page) and names a
+  decision, with one more link hop from each record. It is kept when the
+  trail holds two source kinds (Jira, GitHub, Confluence) or two projects.
+- T8a, cross-project impact: a pre-T issue or epic that post-T merge requests
+  of two projects or more reference: the change spans the projects.
+
+Each evidence ref is a store ref (`jira:GITALY-12`, `github:gitlab-org/gitaly#45`,
+`confluence:<pageId>`) until the converters give the context paths. The
+logins stay real (a decision of the CTO for the new orgs).
+
+  python3 mine_gitlab_tasks.py --scope gitlab-scope.json --dir DIR --out candidates.json
+"""
+
+import argparse
+import collections
+import html
+import json
+import re
+from pathlib import Path
+
+import gitlab_refs
+from translate_gitlab import BOT, EPIC_KEY
+
+# The words of a text that points at an earlier decision.
+DECISION = re.compile(r"\b(discuss|decid|decision|consensus|agreed|design|approv|propos|ADR|blueprint|as per|per the)", re.I)
+# Handbook pages that templates and bots link in nearly each item: no trail goes through them.
+BOILERPLATE = re.compile(r"merge_requests|issue-triage|community-contributors|technical-writing|release-posts|^communication|feature-flag-lifecycle|workflow|code-review|personas|metrics|change-management")
+
+
+class Twin:
+    def __init__(self, scope, base):
+        self.base = Path(base)
+        self.scope = scope
+        self.T = scope["T"]
+        self.end = scope["until"]
+        self.projects = {p["path"]: p for p in scope["projects"]}
+        self.store = self.base / "store"
+        self.pages = {}
+        for path in (self.store / "confluence" / "pages").glob("*.json"):
+            page = json.loads(path.read_text())
+            source = page["ctxpipe"]["source"].split("/handbook/", 1)[1].strip("/")
+            self.pages[source] = page
+
+    def store_ref(self, key):
+        """The store ref of a GitLab key, or None when the store does not hold it."""
+        kind, path, number = key
+        if kind == "handbook":
+            page = self.pages.get(re.sub(r"\.html$", "", path.strip("/")))
+            return f"confluence:{page['id']}" if page and not BOILERPLATE.search(path) else None
+        if kind == "epic":
+            ref = f"jira:{EPIC_KEY}-{number}" if path == self.scope["epic_group"] else None
+        elif path not in self.projects:
+            return None
+        elif kind == "mr":
+            ref = f"github:{self.projects[path]['github']}#{number}"
+        else:
+            ref = f"jira:{self.projects[path]['jira']}-{number}"
+        return ref if ref and self.record_path(ref).exists() else None
+
+    def record_path(self, ref):
+        system, name = ref.split(":", 1)
+        if system == "jira":
+            return self.store / "jira" / "issues" / name.rsplit("-", 1)[0] / f"{name}.json"
+        if system == "github":
+            repo, number = name.split("#")
+            return self.store / "github" / repo / f"{number}.json"
+        return self.store / "confluence" / "pages" / f"{name}.json"
+
+    def evidence(self, ref):
+        """The text of a store record, with its source kind and URL."""
+        record = json.loads(self.record_path(ref).read_text())
+        system = ref.split(":", 1)[0]
+        if system == "jira":
+            fields = record["fields"]
+            comments = "\n\n".join(f"{c['author']['name']}: {c['body']}" for c in fields["comment"]["comments"])
+            text = f"{record['key']}: {fields['summary']}\n\n{fields['description'] or ''}\n\n{comments}"
+            return {"ref": ref, "kind": "issues", "url": f"https://jira.gitlab-twin.example/browse/{record['key']}", "text": text}
+        if system == "github":
+            issue = record["issue"]
+            notes = record["comments"] + record["review_comments"]
+            comments = "\n\n".join(f"{c['user']['login']}: {c['body']}" for c in sorted(notes, key=lambda c: c["created_at"]))
+            files = "\n".join(f["filename"] for f in record["files"])
+            text = f"{issue['title']}\n\n{issue['body'] or ''}\n\nChanged files:\n{files}\n\n{comments}"
+            return {"ref": ref, "kind": "pulls", "url": issue["html_url"], "text": text}
+        body = html.unescape(re.sub(r"<[^>]+>", "", record["body"]["storage"]["value"]))
+        return {"ref": ref, "kind": "docs", "url": record["ctxpipe"]["source"], "text": f"{record['title']}\n\n{body}"}
+
+    def links(self, ref):
+        """The store refs that a store record links (one hop), from its own text."""
+        record = json.loads(self.record_path(ref).read_text())
+        text = json.dumps(record)
+        found = []
+        for match in re.finditer(r"jira\.gitlab-twin\.example/browse/([A-Z]+-\d+)|\b((?:%s)-\d+)\b" % "|".join([EPIC_KEY] + [p["jira"] for p in self.projects.values()]), text):
+            key = match.group(1) or match.group(2)
+            found.append(f"jira:{key}")
+        for match in re.finditer(r"github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)", text):
+            found.append(f"github:{match.group(1)}#{match.group(2)}")
+        for match in re.finditer(r"pageId=(\d+)", text):
+            found.append(f"confluence:{match.group(1)}")
+        return [r for r in dict.fromkeys(found) if r != ref and self.record_path(r).exists()]
+
+
+def post_t_items(twin):
+    """Each live item of the scope created in (T, END], with its text and its project."""
+    for path in sorted((twin.base / "raw" / "items").glob("*/*/*.json")):
+        kind = path.parent.parent.name
+        item = json.loads(path.read_text())
+        if not (twin.T < item["createdAt"] <= twin.end) or BOT.search(item["author"]["username"]):
+            continue
+        home = twin.scope["epic_group"] if kind == "epics" else path.parent.name.replace("__", "/")
+        description = item.get("description")
+        discussions = item.get("discussions", {}).get("nodes", [])
+        for widget in item.get("widgets", []):
+            description = widget.get("description", description)
+            discussions = widget.get("discussions", {}).get("nodes", discussions)
+        notes = [n for d in discussions for n in d["notes"]["nodes"] if not n["system"] and not BOT.search(n["author"]["username"])]
+        text = "\n\n".join([description or ""] + [f"{n['author']['username']}: {n['body']}" for n in notes])
+        yield kind, home, item, text
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--scope", required=True)
+    parser.add_argument("--dir", required=True)
+    parser.add_argument("--out", required=True)
+    args = parser.parse_args()
+    twin = Twin(json.loads(Path(args.scope).read_text()), args.dir)
+    candidates = []
+    stats = collections.Counter()
+    impact = collections.defaultdict(set)  # pre-T issue or epic -> {(project, post-T MR url)}
+
+    def add(family, key, item, text, refs, gold):
+        candidates.append(
+            {
+                "id": f"gitlab-{family.lower()}-{key}",
+                "family": family,
+                "baseTime": item["createdAt"],
+                "events": [item["webUrl"]],
+                "titles": [item["title"]],
+                "text": text,
+                "evidence": [twin.evidence(ref) for ref in refs],
+                "gold": gold,
+            }
+        )
+
+    for kind, home, item, text in post_t_items(twin):
+        stats[f"post-T {kind}"] += 1
+        records = []
+        for _, key, *_ in gitlab_refs.refs(text, home, kind == "epics"):
+            ref = twin.store_ref(key)
+            if ref and ref not in records:
+                records.append(ref)
+            if kind == "merge_requests" and key[0] in ("issue", "epic") and ref:
+                impact[ref].add((home, item["webUrl"]))
+        if not records:
+            continue
+        stats["post-T items that link the store"] += 1
+        if not DECISION.search(text):
+            continue
+        trail = list(records)
+        for ref in records:
+            trail += [hop for hop in twin.links(ref) if hop not in trail]
+        systems = {ref.split(":")[0] for ref in trail}
+        projects = {ref.split(":")[1].rsplit("-", 1)[0].split("#")[0] for ref in trail if not ref.startswith("confluence:")}
+        if len(systems) < 2 and len(projects) < 2:
+            continue
+        stats["T5 trails"] += 1
+        stats["T5 trails with a handbook page"] += "confluence" in systems
+        stats["T5 trails across projects"] += len(projects) >= 2
+        key = f"{home.rsplit('/', 1)[-1]}-{'mr' if kind == 'merge_requests' else 'i'}{item['iid']}"
+        add("T5", key, item, text, trail[:12], {"records": trail[:12]})
+
+    for ref, changes in sorted(impact.items()):
+        projects = sorted({project for project, _ in changes})
+        if len(projects) < 2:
+            continue
+        stats["T8a groups (one pre-T issue, post-T MRs in 2+ projects)"] += 1
+        record = twin.evidence(ref)
+        candidates.append(
+            {
+                "id": f"gitlab-t8a-{ref.split(':', 1)[1]}",
+                "family": "T8a",
+                "baseTime": twin.T,
+                "events": sorted(url for _, url in changes),
+                "titles": [record["text"].split("\n", 1)[0]],
+                "text": record["text"],
+                "evidence": [record],
+                "gold": {"repos": [twin.projects[p]["github"] for p in projects], "records": [ref]},
+            }
+        )
+
+    Path(args.out).write_text(json.dumps({"T": twin.T, "end": twin.end, "candidates": candidates}, indent=1))
+    print(json.dumps(dict(sorted(stats.items())), indent=1))
+
+
+if __name__ == "__main__":
+    main()

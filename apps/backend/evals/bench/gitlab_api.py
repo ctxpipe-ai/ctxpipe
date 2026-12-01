@@ -3,12 +3,15 @@
 The GitLab twin of OrgBench (ADR-075) keeps what the vendor API returns. This
 module makes each read once: it writes the body and the paging headers of each
 response to one file under CACHE (named by the hash of the URL), so a second run
-makes no request. It sends no token: the anonymous limit of gitlab.com is 500
-requests a minute, and the reader stays below 400.
+makes no request. A token in GITLAB_TOKEN (scope `read_api`) is optional: the
+anonymous quota of gitlab.com is a few hundred requests an hour for each IP.
+The cache key does not hold the token, so a run with a token reuses the
+anonymous reads.
 """
 
 import hashlib
 import json
+import os
 import sys
 import threading
 import time
@@ -31,6 +34,9 @@ class Client:
         self.last = 0.0
         self.requests = 0
         self.lock = threading.Lock()
+        self.headers = {"User-Agent": USER_AGENT, "Content-Type": "application/json"}
+        if os.environ.get("GITLAB_TOKEN"):
+            self.headers["Authorization"] = f"Bearer {os.environ['GITLAB_TOKEN']}"
 
     def _fetch(self, url, data=None):
         key = hashlib.sha256((url + (data or "")).encode()).hexdigest()
@@ -46,7 +52,7 @@ class Client:
             request = urllib.request.Request(
                 url,
                 data=data.encode() if data else None,
-                headers={"User-Agent": USER_AGENT, "Content-Type": "application/json"},
+                headers=self.headers,
             )
             try:
                 with urllib.request.urlopen(request, timeout=90) as response:
