@@ -49,6 +49,7 @@ import {
   markShardsUploaded,
   type ZoektRepo,
 } from "../zoekt/pinManager.js"
+import { checkStagedShards } from "../zoekt/shardMetadata.js"
 import { detectLanguages, type ScipIndexerId } from "./detectLanguages.js"
 import { indexerChildEnv } from "./indexerChildEnv.js"
 import {
@@ -543,6 +544,8 @@ async function indexRepository(params: {
     // and mark at a time for each Name keeps a publish from deleting the
     // generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
+      // zoekt-index writes where a job can write: check before install.
+      await checkStagedShards(stagingDir, repo)
       const shardPaths = await installStagedShards(repo, stagingDir)
       await uploadShards(repo, params.address, shardPaths)
     })
