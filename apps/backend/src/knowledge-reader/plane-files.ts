@@ -16,19 +16,13 @@ import {
 } from "../domain/workspaces/hydrate.js"
 import { resolveRepositoryReadCredential } from "../domain/workspaces/resolve-revision.js"
 import { workspaceRevisionSchema } from "../domain/workspaces/revision.js"
-import {
-  workspaceRepositoryPath,
-  workspaceRootPath,
-} from "../domain/workspaces/root-path.js"
+import { workspaceRootPath } from "../domain/workspaces/root-path.js"
 import type { DocumentTimes } from "../domain/workspaces/source-time.js"
 import { documentId } from "../knowledge-store/knowledge-store.js"
 import { McpToolError } from "../mcp/framework/tool-errors.js"
 import type { KnowledgeHead } from "../models/knowledge-state.js"
 import { log } from "../observability/logger.js"
-import {
-  listMarkdownFilesAtGitSha,
-  readFileAtGitSha,
-} from "../services/git/clone-tree.js"
+import { listMarkdownFilesAtGitSha } from "../services/git/clone-tree.js"
 import {
   type LinkedItem,
   linkedItemsByDocument,
@@ -98,64 +92,84 @@ const scopeOf = (orgId: string, workspaceId: string, head: KnowledgeHead) => ({
   heads: [{ workspaceId, ...head }],
 })
 
+/** A unit that `readPlaneUnits` read. */
+export type PlaneUnit = {
+  unit: HydrateUnit
+  times: DocumentTimes<Date>
+  /** The tip of the read. */
+  sha: string
+  /** The linked items of the unit, in the order of a read. */
+  linked: LinkedItem[]
+}
+
 /**
- * The unit at `path` in the view of `head`, from the Workspace Git at the tip
- * that the view takes the file from, or null when the file is not there or
- * is not a unit. `times` are the times of its tree row (CTX-1710), as in
- * the other results of the plane; without a row they are null. `sha` is the
- * tip of the read.
+ * The units at `paths` in the view of `head`, each from the Workspace Git at
+ * the tip that the view takes the file from, in the order of `paths`. A path
+ * gives null when the file is not there or is not a unit. `times` are the
+ * times of its tree row (CTX-1710), as in the other results of the plane;
+ * without a row they are null.
+ *
+ * All the paths share one read of the documents, one read of the links and
+ * one Git fetch for each tip, because each Git fetch gets the whole tree of
+ * the tip (CTX-1907).
  */
-export async function readPlaneUnit(input: {
+export async function readPlaneUnits(input: {
   orgId: string
   workspaceId: string
   /** The head that the plane serves. */
   head: KnowledgeHead
-  /** The path from the Workspace root. */
-  path: string
-}): Promise<{
-  unit: HydrateUnit
-  times: DocumentTimes<Date>
-  sha: string
-  /** The linked items of the unit, in the order of a read. */
-  linked: LinkedItem[]
-} | null> {
+  /** The paths from the Workspace root. */
+  paths: readonly string[]
+}): Promise<(PlaneUnit | null)[]> {
   const { orgId, workspaceId, head } = input
   const scope = scopeOf(orgId, workspaceId, head)
   // A path that differs from another only in case reads the copy that the
   // view shows (CTX-1697).
-  const [document] = await knowledgeStore().readDocuments(scope, [
-    { workspaceId, docKey: servingIdForKnowledgePath(workspaceId, input.path) },
-  ])
-  const path =
-    document && foldPath(document.document.path) === foldPath(input.path)
-      ? document.document.path
-      : input.path
-  let sha = head.sha
-  if (head.base) {
-    const row = (await knowledgeStore().listViewFiles(scope, path)).find(
-      (file) => file.path === path,
-    )
-    if (!row) return null
-    // The tip of the branch for a row of its overlay, else the tip of the
-    // default branch (ADR-071 decision 6).
-    if (row.branch !== head.branch) sha = head.base.sha
-  }
-  // The linked items come from the plane, while Git gives the text.
-  const ref = {
+  const documents = new Map(
+    (
+      await knowledgeStore().readDocuments(
+        scope,
+        input.paths.map((path) => ({
+          workspaceId,
+          docKey: servingIdForKnowledgePath(workspaceId, path),
+        })),
+      )
+    ).map(({ document }) => [foldPath(document.path), document]),
+  )
+  const reads = await Promise.all(
+    input.paths.map(async (asked) => {
+      const document = documents.get(foldPath(asked))
+      const path = document?.path ?? asked
+      if (!head.base) return { path, document, sha: head.sha }
+      const row = (await knowledgeStore().listViewFiles(scope, path)).find(
+        (file) => file.path === path,
+      )
+      if (!row) return null
+      // The tip of the branch for a row of its overlay, else the tip of the
+      // default branch (ADR-071 decision 6).
+      return {
+        path,
+        document,
+        sha: row.branch === head.branch ? head.sha : head.base.sha,
+      }
+    }),
+  )
+  const refOf = (read: NonNullable<(typeof reads)[number]>) => ({
     workspaceId,
     docKey:
-      document?.document.docKey ?? servingIdForKnowledgePath(workspaceId, path),
-  }
-  // A failed read of the links gives a unit with no linked items, not a
-  // failed read of the unit.
+      read.document?.docKey ??
+      servingIdForKnowledgePath(workspaceId, read.path),
+  })
+  const found = reads.filter((read) => read !== null)
+  // The linked items come from the plane, while Git gives the text. A failed
+  // read of the links gives units with no linked items, not a failed read.
+  const kinds = new Map(
+    found.map((read) => [documentId(refOf(read)), read.document?.kind]),
+  )
   const linked = knowledgeStore()
-    .readFrontier(scope, [ref], "links")
+    .readFrontier(scope, found.map(refOf), "links")
     .then((relations) =>
-      orderLinkedItems(
-        linkedItemsByDocument(relations, () => document?.document.kind).get(
-          documentId(ref),
-        ) ?? [],
-      ),
+      linkedItemsByDocument(relations, (key) => kinds.get(key)),
     )
     .catch((error: unknown) => {
       log.warn({
@@ -163,56 +177,69 @@ export async function readPlaneUnit(input: {
         workspaceId,
         message: error instanceof Error ? error.message : String(error),
       })
-      return []
+      return new Map<string, LinkedItem[]>()
     })
   const repository = await workspaceRepository(orgId, workspaceId)
-  // The `CHANGED` and `FROM_SOURCE` claims of a unit come from the files
-  // under `sources/`, so the parse gets them too, as the hydrate does.
-  const [file, sourcesTree] = await gitRead(
-    "mcp.read_file.git_failed",
-    workspaceId,
-    () =>
-      Promise.all([
-        readFileAtGitSha({
-          url: repository.url,
-          sha,
-          path: workspaceRepositoryPath(repository.root, path),
-          token: repository.token,
-          treesOnly: true,
-        }),
-        listMarkdownFilesAtGitSha({
-          ...SOURCES_TREE_READ,
-          prefix: SOURCES_FOLDER_PREFIX,
-          url: repository.url,
-          sha,
-          token: repository.token,
-          root: repository.root,
-        }),
-      ]),
+  // One fetch for each tip: the unit files, and the files under `sources/`
+  // (the `CHANGED` and `FROM_SOURCE` claims of a unit come from them, so
+  // the parse gets them too, as the hydrate does).
+  const trees = new Map(
+    await Promise.all(
+      [...new Set(found.map((read) => read.sha))].map(
+        async (sha) =>
+          [
+            sha,
+            await gitRead("mcp.read_file.git_failed", workspaceId, () =>
+              listMarkdownFilesAtGitSha({
+                ...SOURCES_TREE_READ,
+                prefix: SOURCES_FOLDER_PREFIX,
+                paths: found
+                  .filter((read) => read.sha === sha)
+                  .map((read) => read.path),
+                url: repository.url,
+                sha,
+                token: repository.token,
+                root: repository.root,
+              }),
+            ),
+          ] as const,
+      ),
+    ),
   )
-  if (file.kind === "missing") return null
-  const sources = splitSourcesTree(sourcesTree)
-  const unit = hydrateKnowledgeTree({
-    workspaceId,
-    workspaceUrl: repository.url,
-    files: [
-      { path, content: Buffer.from(file.bytes).toString("utf8") },
-      ...sources.files.filter((source) => source.path !== path),
-    ],
-    sourceFiles: sources.sourceFiles,
-    anyCase: true,
-  }).units.find((parsed) => parsed.path === path)
-  if (!unit) return null
-  return {
-    unit,
-    times: {
-      createdAt: document?.document.createdAt ?? null,
-      updatedAt: document?.document.updatedAt ?? null,
-      expiresAt: document?.document.expiresAt ?? null,
-    },
-    sha,
-    linked: await linked,
-  }
+  const linkedOf = await linked
+  return reads.map((read) => {
+    if (!read) return null
+    const { path, document, sha } = read
+    const tree = trees.get(sha) ?? []
+    const file = tree.find((candidate) => candidate.path === path)
+    if (!file) return null
+    const sources = splitSourcesTree(
+      tree.filter((candidate) =>
+        candidate.path.startsWith(SOURCES_FOLDER_PREFIX),
+      ),
+    )
+    const unit = hydrateKnowledgeTree({
+      workspaceId,
+      workspaceUrl: repository.url,
+      files: [
+        { path, content: file.content },
+        ...sources.files.filter((source) => source.path !== path),
+      ],
+      sourceFiles: sources.sourceFiles,
+      anyCase: true,
+    }).units.find((parsed) => parsed.path === path)
+    if (!unit) return null
+    return {
+      unit,
+      times: {
+        createdAt: document?.createdAt ?? null,
+        updatedAt: document?.updatedAt ?? null,
+        expiresAt: document?.expiresAt ?? null,
+      },
+      sha,
+      linked: orderLinkedItems(linkedOf.get(documentId(refOf(read))) ?? []),
+    }
+  })
 }
 
 /**

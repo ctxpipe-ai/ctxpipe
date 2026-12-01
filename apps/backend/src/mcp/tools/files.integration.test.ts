@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs"
+import { type AddressInfo, createServer } from "node:http"
 import { matchesGlob } from "node:path"
 
 import { Client } from "@modelcontextprotocol/sdk/client/index.js"
@@ -674,6 +675,66 @@ describe("read_file and list_files (Postgres + ClickHouse + Git + msw codesearch
         Array.from({ length: 7 }, () => "unknown_ref"),
       )
     })
+
+    it("answers within the time of a call: a ref that is not read by then gives a retryable error, and the other refs come (CTX-1907)", async () => {
+      // A Git host that takes a fetch and never answers.
+      const host = createServer(() => undefined)
+      await new Promise<void>((resolve) => host.listen(0, "127.0.0.1", resolve))
+      const { port } = host.address() as AddressInfo
+      const [row] = await withOrgDbContext(seed.orgId, (db) =>
+        db
+          .select({ activeRevision: workspaces.activeRevision })
+          .from(workspaces)
+          .where(eq(workspaces.id, paymentsId)),
+      )
+      const revision = row?.activeRevision as WorkspaceRevision
+      const setRemote = (url: string) =>
+        withOrgDbContext(seed.orgId, (db) =>
+          db
+            .update(workspaces)
+            .set({
+              activeRevision: {
+                ...revision,
+                remote: { ...revision.remote, url },
+              },
+            })
+            .where(eq(workspaces.id, paymentsId)),
+        )
+      await setRemote(`http://127.0.0.1:${port}/workspace.git`)
+      try {
+        // The time of a call is 8 s; a client can close a silent connection
+        // after about 10 s.
+        const started = Date.now()
+        const result = await call("read_file", {
+          refs: [
+            "knowledge/runbooks/deploy.md",
+            `${handle("payments-api")}:src/limits.ts`,
+          ],
+        })
+        expect(Date.now() - started).toBeLessThan(9_500)
+        expect(result.structuredContent).toEqual({
+          files: [
+            {
+              ref: "knowledge/runbooks/deploy.md",
+              error: {
+                code: "internal",
+                message:
+                  "The read of this ref did not end in 8 s. Read it again.",
+                retryable: true,
+              },
+            },
+            expect.objectContaining({
+              ref: `${handle("payments-api")}:src/limits.ts`,
+              content: "export const LIMIT = 100\nexport const MAX = 5",
+            }),
+          ],
+        })
+      } finally {
+        await setRemote(revision.remote.url)
+        host.closeAllConnections()
+        host.close()
+      }
+    }, 20_000)
 
     it("takes path as an alias of ref, and fails a call whose refs all fail with the first error", async () => {
       const alias = await readOne({ path: "knowledge/runbooks/deploy.md" })

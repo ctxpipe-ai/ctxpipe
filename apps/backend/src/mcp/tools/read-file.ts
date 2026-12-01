@@ -3,8 +3,10 @@ import { z } from "zod"
 import { fetchCheckoutFileBytes } from "../../domain/codeIngestion/codesearchClient.js"
 import type { HydrateClaim } from "../../domain/workspaces/hydrate.js"
 import { servedKnowledgeHead } from "../../knowledge-reader/knowledge-reader.js"
-import { readPlaneUnit } from "../../knowledge-reader/plane-files.js"
-import type { KnowledgeHead } from "../../models/knowledge-state.js"
+import {
+  type PlaneUnit,
+  readPlaneUnits,
+} from "../../knowledge-reader/plane-files.js"
 import { getLogger, log } from "../../observability/logger.js"
 import {
   fitPage,
@@ -128,35 +130,19 @@ function frontMatterOf(unit: {
 type Linked = z.infer<typeof linkedSchema>
 
 /**
- * A unit of the Workspace Git at the SHA that the knowledge plane serves.
- * The text is the body without front matter, and `lineOffset` is the
- * count of its lines of front matter. The `updatedAt` of the front matter
- * comes from the plane (`readPlaneUnit`).
+ * The text of a unit of the Workspace Git at the SHA that the knowledge
+ * plane serves: the body without front matter, with `lineOffset` the count
+ * of its lines of front matter. The `updatedAt` of the front matter comes
+ * from the plane (`readPlaneUnits`).
  */
-async function readPlaneUnitFile(
-  org: CallOrg,
-  workspace: CallWorkspace,
-  head: KnowledgeHead,
-  path: string,
-): Promise<{
-  text: string
-  lineOffset: number
-  sha: string
-  frontMatter: FrontMatter
-  linked: Linked
-} | null> {
-  const read = await readPlaneUnit({
-    orgId: org.id,
-    workspaceId: workspace.id,
-    head,
-    path,
-  })
-  if (!read) return null
-  const { unit, times, sha } = read
+function unitFile(
+  ref: string,
+  branch: string,
+  { unit, times, sha, linked }: PlaneUnit,
+): LoadedFile {
   return {
-    text: unit.body,
-    lineOffset: (unit.bodyStartLine ?? 1) - 1,
-    sha,
+    ref,
+    served: { branch, sha },
     frontMatter: frontMatterOf({
       kind: unit.kind ?? null,
       title: unit.title,
@@ -166,7 +152,9 @@ async function readPlaneUnitFile(
       claims: unit.claims,
     }),
     // At most 8 linked items for each unit (ADR-051 section 12).
-    linked: linkedOutput(read.linked, 8),
+    linked: linkedOutput(linked, 8),
+    lines: splitLines(unit.body),
+    lineOffset: (unit.bodyStartLine ?? 1) - 1,
   }
 }
 
@@ -234,6 +222,13 @@ export const readFileInputShape = {
   excludeRepositories: excludeRepositoriesSchema.optional(),
 }
 
+/**
+ * The time of the reads of one `read_file` call. A client or a proxy can
+ * close a connection that sends nothing for about 10 s, so the call answers
+ * before that, with an error for each ref that it did not read (CTX-1907).
+ */
+const READ_DEADLINE_MS = 8_000
+
 /** Refs that one `read_file` call reads (ADR-051 section 12). */
 const MAX_READ_REFS = 8
 
@@ -284,58 +279,125 @@ type LoadedFile = {
 }
 
 /**
- * The text of `ref` in `workspace`: a unit from the knowledge plane, or a
- * file of a linked repository from its published checkout.
+ * The texts of `input.refs` in `workspace`, in the order of the refs: a unit
+ * from the knowledge plane, or a file of a linked repository from its
+ * published checkout. All the units share one read (`readPlaneUnits`), and
+ * the repository files are read in parallel. A ref that is not read when
+ * `deadlineMs` (from the start of the call) ends gives a retryable error,
+ * so that the call answers before a client stops to wait (CTX-1907).
  */
-async function loadFile(
+async function loadFiles(
   org: CallOrg,
   workspace: CallWorkspace,
-  { handles, linked }: Awaited<ReturnType<typeof loadWorkspaceHandles>>,
-  input: Pick<ReadFileInput, "ref" | "branch" | "excludeRepositories">,
-): Promise<LoadedFile> {
-  const ref = parseRef(input.ref, handles, linked)
-  // requireLinkedRepository checks the link too. This check comes first on
-  // purpose: its error names the repositories that the Workspace links.
-  if (ref.kind === "file" && !linked.has(ref.handle)) {
-    const names = [...linked].sort()
-    throw new McpToolError(
-      "repository_not_found",
-      `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${capList(names, "call list_workspaces with the workspace")}.` : "It links no repository."}`,
+  input: Pick<ReadFileInput, "branch" | "excludeRepositories"> & {
+    refs: readonly string[]
+  },
+  deadlineMs: number,
+): Promise<PromiseSettledResult<LoadedFile>[]> {
+  const started = Date.now()
+  const { handles, linked } = await loadWorkspaceHandles(org, workspace.id)
+  const parsed = input.refs.map((asked) => {
+    try {
+      return { asked, ref: parseRef(asked, handles, linked) }
+    } catch (error) {
+      return { asked, error }
+    }
+  })
+  const unitPaths = parsed.flatMap(({ ref }) =>
+    ref?.kind === "unit" ? [ref.path] : [],
+  )
+  const units =
+    unitPaths.length > 0 ? readUnits(org, workspace, input, unitPaths) : null
+  // The rejection goes to each unit ref, also when no ref waits for it.
+  units?.catch(() => undefined)
+  const tasks = parsed.map(async ({ asked, ref, error }) => {
+    if (!ref) throw error
+    if (ref.kind === "unit") {
+      const { files, notices } = await (units as NonNullable<typeof units>)
+      const file = files.get(ref.path)
+      if (!file) throw unknownRef(asked, notices)
+      return file
+    }
+    // requireLinkedRepository checks the link too. This check comes first on
+    // purpose: its error names the repositories that the Workspace links.
+    if (!linked.has(ref.handle)) {
+      const names = [...linked].sort()
+      throw new McpToolError(
+        "repository_not_found",
+        `Workspace "${workspace.slug}" does not link "${ref.handle}". ${names.length > 0 ? `It links: ${capList(names, "call list_workspaces with the workspace")}.` : "It links no repository."}`,
+      )
+    }
+    const repository = await requireLinkedRepository(
+      org,
+      workspace,
+      ref.handle,
+      input.excludeRepositories ?? [],
     )
-  }
-  if (ref.kind === "unit") {
-    const workspaceServed = requireServed(workspace)
-    const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
-    // The main-era knowledge that the plane does not serve (CTX-1715).
-    const notices = legacyKnowledgeNotices([workspace])
-    const unit = await readPlaneUnitFile(org, workspace, head, ref.path)
-    if (!unit) throw unknownRef(input.ref, notices)
+    const text = await readRepositoryFile(org, repository, ref.path)
+    if (text === null) throw unknownRef(asked, [])
     return {
       ref: formatRef(ref),
-      served: {
-        branch: input.branch ?? workspaceServed.branch,
-        sha: unit.sha,
-      },
-      frontMatter: unit.frontMatter,
-      linked: unit.linked,
-      lines: splitLines(unit.text),
-      lineOffset: unit.lineOffset,
+      served: { branch: repository.branch, sha: repository.sha },
+      lines: splitLines(text),
+      lineOffset: 0,
     }
+  })
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () =>
+        reject(
+          new McpToolError(
+            "internal",
+            `The read of this ref did not end in ${deadlineMs / 1_000} s. Read it again.`,
+          ),
+        ),
+      Math.max(0, started + deadlineMs - Date.now()),
+    )
+  })
+  try {
+    return await Promise.allSettled(
+      tasks.map((task) => Promise.race([task, late])),
+    )
+  } finally {
+    clearTimeout(timer)
   }
-  const repository = await requireLinkedRepository(
-    org,
-    workspace,
-    ref.handle,
-    input.excludeRepositories ?? [],
-  )
-  const text = await readRepositoryFile(org, repository, ref.path)
-  if (text === null) throw unknownRef(input.ref, [])
-  return {
-    ref: formatRef(ref),
-    served: { branch: repository.branch, sha: repository.sha },
-    lines: splitLines(text),
-    lineOffset: 0,
-  }
+}
+
+/**
+ * The units at `paths` in the view that the plane serves, by path, as
+ * files with the served branch and SHA.
+ */
+async function readUnits(
+  org: CallOrg,
+  workspace: CallWorkspace,
+  input: Pick<ReadFileInput, "branch">,
+  paths: readonly string[],
+): Promise<{ files: Map<string, LoadedFile>; notices: KnowledgeNotice[] }> {
+  const served = requireServed(workspace)
+  const head = await servedKnowledgeHead(org.id, workspace.id, input.branch)
+  // The main-era knowledge that the plane does not serve (CTX-1715).
+  const notices = legacyKnowledgeNotices([workspace])
+  const read = await readPlaneUnits({
+    orgId: org.id,
+    workspaceId: workspace.id,
+    head,
+    paths,
+  })
+  const files = new Map<string, LoadedFile>()
+  read.forEach((unit, index) => {
+    const path = paths[index]
+    if (unit && path !== undefined)
+      files.set(
+        path,
+        unitFile(
+          formatRef({ kind: "unit", path }),
+          input.branch ?? served.branch,
+          unit,
+        ),
+      )
+  })
+  return { files, notices }
 }
 
 function unknownRef(ref: string, notices: KnowledgeNotice[]): McpToolError {
@@ -462,12 +524,14 @@ export async function readFileByRef(
   // Each read has a Workspace. With no workspace, it is the only Workspace
   // of the org.
   const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
-  const handles = await loadWorkspaceHandles(org, workspace.id)
-  return pageOfFile(
-    await loadFile(org, workspace, handles, input),
-    input,
-    READ_BUDGET,
+  const [loaded] = await loadFiles(
+    org,
+    workspace,
+    { ...input, refs: [input.ref] },
+    READ_DEADLINE_MS,
   )
+  if (loaded?.status !== "fulfilled") throw loaded?.reason
+  return pageOfFile(loaded.value, input, READ_BUDGET)
 }
 
 const fileErrorSchema = z.object({
@@ -578,9 +642,11 @@ export const readFileTool = defineMcpReadTool({
         files: [await readFileByRef(org, { ...input, ref: refs[0] ?? "" })],
       }
     const workspace = await resolveCallWorkspaceOrOnly(org, input.workspace)
-    const handles = await loadWorkspaceHandles(org, workspace.id)
-    const loaded = await Promise.allSettled(
-      refs.map((ref) => loadFile(org, workspace, handles, { ...input, ref })),
+    const loaded = await loadFiles(
+      org,
+      workspace,
+      { ...input, refs },
+      READ_DEADLINE_MS,
     )
     // When each ref fails, the call fails with the error of the first one.
     const [first] = loaded
