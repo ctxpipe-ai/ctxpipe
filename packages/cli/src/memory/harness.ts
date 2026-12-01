@@ -1,8 +1,8 @@
-import { readFileSync } from "node:fs"
+import { existsSync, readFileSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { join, sep } from "node:path"
 
-import type { Client } from "../constants.js"
+import { type Client, CLIENTS } from "../constants.js"
 import { isObject } from "../mcp/json.js"
 import type { CaptureHost } from "./capture.js"
 
@@ -117,4 +117,47 @@ export function resolveCaptureHost(
     return files.vscode.some(hasCaptureHook) ? null : "vscode"
   }
   return host
+}
+
+/**
+ * The hosts that have the memory kit, in the repository and in the home
+ * directory: a host with an active capture hook, or with the memory
+ * instructions file of init (CLI 0.3 wrote no hook file for VS Code and
+ * OpenCode).
+ */
+export function installedHosts(
+  repoRoot: string,
+  homeDir: string,
+): { repo: Client[]; user: Client[] } {
+  const instructions: Partial<Record<Client, [string, string]>> = {
+    vscode: [
+      join(
+        repoRoot,
+        ".github",
+        "instructions",
+        "ctxpipe-memory.instructions.md",
+      ),
+      join(
+        homeDir,
+        ".copilot",
+        "instructions",
+        "ctxpipe-memory.instructions.md",
+      ),
+    ],
+    opencode: [
+      join(repoRoot, ".opencode", "memory-capture.md"),
+      join(homeDir, ".config", "opencode", "memory-capture.md"),
+    ],
+  }
+  const hooks = captureHookFiles(repoRoot, homeDir)
+  // The repository is often in the home directory: a home file is one that
+  // is not in the repository.
+  const inRepo = (path: string) => path.startsWith(repoRoot + sep)
+  const has = (host: Client, repo: boolean) =>
+    hooks[host].some((path) => inRepo(path) === repo && hasCaptureHook(path)) ||
+    existsSync(instructions[host]?.[repo ? 0 : 1] ?? "")
+  return {
+    repo: CLIENTS.filter((host) => has(host, true)),
+    user: CLIENTS.filter((host) => has(host, false)),
+  }
 }

@@ -6,11 +6,15 @@ import { log, note } from "@clack/prompts"
 
 import { resolveCtxpipeBaseUrl } from "../auth.js"
 import { type Client, CLIENT_LABELS, CLIENTS } from "../constants.js"
+import { operationChanges } from "../fs-operations.js"
+import { createOperationContext } from "../mcp/mcp-operations.js"
+import { commandExists } from "../system.js"
 import { captureRunner, storedCaptureScript } from "./capture-runner.js"
 import { openCandidates } from "./capture.js"
-import { captureHookFiles, hasCaptureHook } from "./harness.js"
+import { captureHookFiles, hasCaptureHook, installedHosts } from "./harness.js"
 import { resolveMemoryRoot, resolveRepoRoot } from "./paths.js"
 import { legacyRecordCounts } from "./records.js"
+import { planMemoryKit } from "./run-init.js"
 import { type UncommittedMemory, uncommittedMemory } from "./uncommitted.js"
 
 export async function runMemoryStatus(opts: {
@@ -133,6 +137,7 @@ function collectDoctorChecks(status: StatusSnapshot): DoctorCheck[] {
         : "events/ missing — re-run memory init",
     },
     captureHooksCheck(status.captureHosts, runner),
+    ...setupCheck(status.cwd, runner),
     layoutCheck(status.legacyRecords, runner),
     uncommittedCheck(status.uncommitted),
     {
@@ -163,6 +168,34 @@ function captureHooksCheck(hosts: Client[], runner: string): DoctorCheck {
         : ""
     }`,
   }
+}
+
+/**
+ * An install of an older CLI: `memory init` for the hosts and the scope
+ * that have the memory kit would change a file. Not the config file, which
+ * keeps only the keys of init.
+ */
+function setupCheck(cwd: string, runner: string): DoctorCheck[] {
+  const hosts = installedHosts(cwd, homedir())
+  const agents = CLIENTS.filter(
+    (host) => hosts.repo.includes(host) || hosts.user.includes(host),
+  )
+  if (agents.length === 0) return []
+  const scope =
+    hosts.user.length === 0 ? "repo" : hosts.repo.length === 0 ? "user" : "both"
+  const context = createOperationContext({ cwd, commandExists })
+  const changes = planMemoryKit({ agents, scope, context }).filter(
+    (op) => op.type !== "manual" && op.type !== "run" && operationChanges(op),
+  )
+  return [
+    changes.length === 0
+      ? { name: "setup", status: "ok", detail: "current" }
+      : {
+          name: "setup",
+          status: "warn",
+          detail: `older than this CLI — run \`${runner} memory init --agents ${agents.join(",")} --scope ${scope}\``,
+        },
+  ]
 }
 
 function layoutCheck(

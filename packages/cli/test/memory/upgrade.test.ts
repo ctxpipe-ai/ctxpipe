@@ -22,7 +22,7 @@ import { describe, expect, it } from "vitest"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const BIN = join(HERE, "..", "..", "bin", "ctxpipe.js")
 const LAYOUTS = join(HERE, "fixtures", "layouts")
-const AGENTS = "claude,codex,cursor,vscode,opencode"
+const AGENTS = "codex,claude,cursor,opencode,vscode"
 
 type Layout = {
   cli: string
@@ -73,6 +73,16 @@ function init(cwd: string, home: string, scope: string): void {
   ])
 }
 
+type Check = { name: string; status: string; detail: string }
+
+function doctorChecks(cwd: string, home: string): Check[] {
+  return (
+    JSON.parse(ctxpipe(cwd, home, ["memory", "doctor", "--json"])) as {
+      checks: Check[]
+    }
+  ).checks
+}
+
 /** Each file and link under `root` (not `.git`): a file as its text, a link as its target. */
 function tree(root: string): Record<string, string> {
   const out: Record<string, string> = {}
@@ -109,6 +119,16 @@ describe("memory init upgrades the layout of an older CLI", () => {
       }
       commitAll(old.cwd, `set up with ${layout.cli}`)
 
+      // Before the upgrade, doctor names the one command that does it.
+      if (layout.cli !== "ctxpipe@0.2.0") {
+        const before = doctorChecks(old.cwd, old.home)
+        expect(before.find((check) => check.name === "setup")).toEqual({
+          name: "setup",
+          status: "warn",
+          detail: `older than this CLI — run \`npx -y ctxpipe memory init --agents ${AGENTS} --scope ${layout.scope}\``,
+        })
+      }
+
       init(old.cwd, old.home, layout.scope)
       const fresh = freshRoots(`${name}-fresh`)
       init(fresh.cwd, fresh.home, layout.scope)
@@ -116,10 +136,11 @@ describe("memory init upgrades the layout of an older CLI", () => {
       expect(tree(old.root)).toEqual(tree(fresh.root))
 
       commitAll(old.cwd, "upgrade the memory kit")
-      const doctor = JSON.parse(
-        ctxpipe(old.cwd, old.home, ["memory", "doctor", "--json"]),
-      ) as { checks: Array<{ name: string; status: string; detail: string }> }
-      expect(doctor.checks.filter((check) => check.status !== "ok")).toEqual([])
+      expect(
+        doctorChecks(old.cwd, old.home).filter(
+          (check) => check.status !== "ok",
+        ),
+      ).toEqual([])
     },
   )
 })
