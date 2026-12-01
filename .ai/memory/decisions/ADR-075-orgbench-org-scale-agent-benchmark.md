@@ -1,6 +1,32 @@
 # ADR-075: OrgBench measures context engines with real agent harnesses on public org twins
 
-**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28, 2026-11-29 and 2026-12-01) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+**Status:** Accepted (the CTO, 2026-11-25; revised 2026-11-28, 2026-11-29, 2026-12-01 and 2026-12-02) | **Date:** 2026-11-25 | **Tags:** evals, benchmark, mcp, knowledge, harbor, competitors | **Ticket:** [CTX-1659](https://linear.app/ctxpipe/issue/CTX-1659) | **Plan:** [OrgBench plan](https://linear.app/ctxpipe/document/orgbench-plan-964f4e6e4395)
+
+## Revision (2026-12-02): two new org twins, Apache Flink and GitLab, on a vendor-JSON store
+
+The CTO (2026-12-01): "the dataset is one of the main problems, we need to resolve this". The Zulip twin has almost no work across repositories, no wiki and no separate tracker. Thus most of its questions have their answer in one place, and only about 10 of its questions need several sources. ctxpipe claims value where an answer joins several sources and several repositories. This revision adds two twins where real work does that ([CTX-1911](https://linear.app/ctxpipe/issue/CTX-1911), [CTX-1912](https://linear.app/ctxpipe/issue/CTX-1912)). It changes decision 2, and it adds to decisions 3 and 6. The Zulip twins stay as they are.
+
+The CTO decided these points on 2026-12-01:
+
+| Question | The CTO's answer |
+| --- | --- |
+| Which org replaces Zulip? | "Both in parallel" (Apache Flink and GitLab, built at the same time) |
+| How does Jira data reach ctxpipe? | "Convert to Linear shape": the Jira issues are written in the shape of the ctxpipe Linear mirror, which ctxpipe already ingests. The baseline agent still reads Jira-shaped data. A Jira connector is a separate product decision. |
+| What do the baseline's Jira and Confluence tools run against? | "Local mock server": a mock that serves the mirror in the Atlassian API shapes, as the GitHub twin does. |
+| People in questions | "Use real public logins": the real public GitHub, GitLab and Apache logins stay. These orgs get no pseudonyms. |
+
+- **The twins (decision 2).** The Flink twin holds the `apache/flink` family of repositories (the core, the Kubernetes operator, CDC, docker, shaded, and the active connectors), Jira FLINK, the cwiki FLINK space, and the dev@flink.apache.org list without the automatic `[jira]` notices. The GitLab twin holds about 10 projects of a few stage groups with real work across projects, their issues and epics, and the handbook design documents and ADRs that they link. Each twin has its own T, and at least six weeks of real activity after T give its tasks. The Flink T is 2026-09-15T00:00:00Z.
+- **One store of vendor JSON for each org.** The store holds what the vendor APIs return, frozen at T: Jira Server/DC REST v2, Confluence Server/DC REST, GitHub REST v3, and the Pony Mail API of the list archive. The ASF runs Jira and Confluence as Server/DC, so the Flink data is native. The GitLab twin translates its issues and epics to Jira JSON, its handbook pages to Confluence JSON, and its merge requests to GitHub pull request JSON, with each cross-reference rewritten to the form of the target system. Two kinds of readers read only the store:
+  - the mocks of the arm `tools`: the GitHub twin, an Atlassian mock (Jira and Confluence), and a list archive tool;
+  - the converters into the ctxpipe mirror shapes, which write the context repository of the CTX arm: GitHub to the GitHub mirror, Jira to the Linear mirror, Confluence to the Confluence mirror, and the mail threads to the Slack mirror.
+
+  Thus both arms read the same snapshot, and only the access changes. The raw pulls stay beside the store, and only the freeze step and the task miner read them. The README of `apps/backend/evals/bench/` holds the store layout and the JSON shapes, and a check script enforces them.
+- **The Atlassian mock (decision 3).** The arm `tools` reads Jira and Confluence through an open-source Atlassian MCP server that takes a base URL, against the Atlassian mock. Thus the baseline uses a real client of the vendor API. The GitHub side stays as in the revision of 2026-12-01. The mail has no vendor MCP server. The arm reads it through the Pony Mail API of the list archive tool, as the Zulip arm reads its chat through the Zulip API. The preamble shape is the same in each arm.
+- **Mock fidelity (decision 3).** For each mock, about 20 search queries run against the real public API (items before T) and against the mock. The report states the overlap, because the search quality of a mock decides how strong the baseline looks.
+- **Links in the converted mirror.** The converters rewrite each link between sources into the form that the ctxpipe link resolver reads (a Linear URL and identifier for a Jira key, a Confluence `pageId` URL, a Slack permalink, a GitHub URL). This is the form that a team on those tools writes. The store keeps the vendor forms.
+- **Freeze rules (decision 6).** An item created after T, and a comment, review or message after T, is not in the store. A body edited after T is rolled back from the history where the history holds the old text (the Jira changelog, the Confluence versions). Where no history holds it (GitHub, GitLab), the item is left out, as in the Zulip twin. State fields take their values at T. No git commit after T is in a checkout.
+- **Licenses.** The mirrors are private. The context repositories are private (`ctxpipe-ai/orgbench-<org>-context`). No dump is published. We ask the ASF before a publication of wiki or Jira content. No `ee/` code of GitLab is in a public artifact.
+- **Tasks (decisions 4 and 5).** The tasks are decision trails across sources and repositories, mined from real activity after T. Each task needs two kinds of source or two repositories, and each gold source holds a claim that the others do not. A task stays only when its gold-context run beats its checkout-only run by 0.2 or more. The target is 40 tasks or more for each org, split into dev, holdout and sealed.
 
 ## Revision (2026-12-01): the primary comparator is the repositories and the source tools
 
