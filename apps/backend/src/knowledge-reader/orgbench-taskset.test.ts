@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -67,6 +73,28 @@ function grade(gold: unknown, answer: string) {
 const REPOS = ["zulip", "zulip-flutter", "zulip-terminal"]
 const zulip = await loadTwin("zulip-v2")
 const flink = await loadTwin("flink-v1")
+/** A mail thread of the Flink twin in the Slack shape (made-up ids). */
+const THREAD = {
+  path: "slack/channels/flink-dev--C538F125044/threads/2025/03/1740790771.000000/thread.md",
+  key: "C538F125044/1740790771.000000",
+  root: "abc123def456ghi789jkl012mno345pq",
+  reply: "zyx987wvu654tsr321qpo098nml765kj",
+}
+// The refs map of the Flink twin (store-to-context.ts --refs), in a home
+// folder of the test: the root of the thread first, then its reply.
+const home = mkdtempSync(join(tmpdir(), "orgbench-home-"))
+mkdirSync(join(home, ".cache/ctxpipe-bench/flink"), { recursive: true })
+writeFileSync(
+  join(home, ".cache/ctxpipe-bench/flink/refs.json"),
+  JSON.stringify({
+    [`mail:dev@flink.apache.org/${THREAD.root}`]: THREAD.path,
+    [`mail:dev@flink.apache.org/${THREAD.reply}`]: THREAD.path,
+  }),
+)
+// The twin reads its refs map on first use, from the home folder.
+vi.stubEnv("HOME", home)
+flink.threadIds(THREAD.key)
+vi.unstubAllEnvs()
 
 describe("the verifier of an OrgBench task", () => {
   const files = {
@@ -247,12 +275,12 @@ describe("the citations of a Flink decision trail", () => {
       ref: "confluence/FLINK/page--65145551/flip-901-early-fire--123456789.md",
       kind: "wiki",
       url: "https://cwiki.apache.org/confluence/pages/viewpage.action?pageId=123456789",
-      text: "# FLIP-901 Early fire\n\nThe hint fires early.",
+      text: "# FLIP-901: Early fire (v2)\n\nThe hint fires early.",
     },
     mail: {
-      ref: "slack/channels/flink-dev--C538F125044/threads/2025/03/1740790771.000000/thread.md",
+      ref: THREAD.path,
       kind: "mail",
-      url: "https://lists.apache.org/thread/abc123def456ghi789jkl012mno345pq",
+      url: `https://lists.apache.org/thread/${THREAD.root}`,
       text: "*[DISCUSS] FLIP-901: Early fire*\n\nThe list agreed.",
     },
     pull: {
@@ -270,7 +298,7 @@ describe("the citations of a Flink decision trail", () => {
     claims: ["The barrier is late.", "The hint fires early."],
     reference: "The reference.",
     gold: {},
-  } as unknown as Parameters<typeof goldFile>[1])
+  })
   // The forms of each record in the answer of each arm: the vendor URL (the
   // gold answer of the build), the context path and the mirror URL (ctx),
   // and the URLs of the source twin of the arm tools.
@@ -286,12 +314,19 @@ describe("the citations of a Flink decision trail", () => {
       records.wiki.url,
       records.wiki.ref,
       "http://atlassian-snapshot/confluence/spaces/FLINK/pages/123456789/FLIP-901+Early+fire",
+      // The display URL of the title, as Confluence writes it, and with a
+      // colon that is not encoded.
+      "https://cwiki.apache.org/confluence/display/FLINK/FLIP-901%3A+Early+fire+%28v2%29",
+      "http://atlassian-snapshot/confluence/display/FLINK/FLIP-901:+Early+fire+%28v2%29",
     ],
     mail: [
       records.mail.url,
       records.mail.ref,
       "https://flink.slack.com/archives/C538F125044/p1740790771000000",
-      "http://lists-snapshot/api/thread.lua?id=abc123def456ghi789jkl012mno345pq",
+      `http://lists-snapshot/api/thread.lua?id=${THREAD.root}`,
+      // A reply of the thread is the thread too.
+      `https://lists.apache.org/thread/${THREAD.reply}`,
+      `http://lists-snapshot/api/email.lua?id=${THREAD.reply}`,
     ],
     pull: [records.pull.url, records.pull.ref],
   }
@@ -304,6 +339,21 @@ describe("the citations of a Flink decision trail", () => {
           citation: 0.25,
           needsPanel: true,
         })
+  })
+
+  it("names a mail thread by its root, and gives each message of it a key", () => {
+    expect(flink.threadUrl(THREAD.key)).toBe(records.mail.url)
+    const mail = gold.citations.find((item) => item.ref === records.mail.url)
+    expect(mail?.aliases).toEqual(
+      expect.arrayContaining([`mail:${THREAD.root}`, `mail:${THREAD.reply}`]),
+    )
+    // Two messages of one thread are one cited record.
+    expect(
+      grade(
+        gold,
+        `${records.mail.url}\nhttp://lists-snapshot/api/email.lua?id=${THREAD.reply}`,
+      ).citation,
+    ).toBe(0.25)
   })
 
   it("scores a correct answer that cites each gold record, in each form", () => {

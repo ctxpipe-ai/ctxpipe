@@ -30,7 +30,7 @@ This folder holds OrgBench, the org-scale benchmark for context engines ([ADR-07
 | `tasks/zulip-v2/`, `tasks/zulip-v1/` | The task sets of the Zulip twin (CTX-1664): one Harbor task folder for each task, and the manifest `dataset.json`. v1 is frozen. See [The Zulip task sets](#the-zulip-task-sets). |
 | `zulip-v2-excluded.json`, `zulip-v1-excluded.json` | The tasks that an ORACLE run or a review removed, with the reason of each. |
 | `mine_zulip.py` | The miner of the candidate tasks of the Zulip twin. |
-| `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. |
+| `mine_flink.py` | The miner of the decision-trail candidates of the Flink twin: a Jira issue, a dev@ thread or a pull request after T, and the pre-T records that it links (Jira, wiki, mail threads, pull requests) with one more link hop. It reads only local files. The vendor URL of each record comes from the `urls` and `refs` of the `flink-v1` twin. |
 | `taskset.ts` | The steps from the candidates to the task folders: draft, label, probe, build, and the judge of the claims rubric. |
 | `grade.py` | The verifier of a twin task. The build copies it into each task. |
 
@@ -129,10 +129,10 @@ Each step except `judge` takes `--twin NAME` (`zulip-v2` when not given). `judge
 - `leak`: a link or a record name that a task text must not hold.
 - `rulePages` (Zulip): the guideline pages, the dump of T10a.
 - `holdoutMoves` (Zulip v2): the dev tasks that the review of 2026-12-01 moved to the holdout.
-- `citations` (Flink): the citation forms of `grade.py` for the sources other than GitHub. Each form is a pattern of a cited record and the template of its key. The GitHub forms come from the owner. A twin with no `citations` uses the Zulip forms of `grade.py`.
+- `citations` (Flink): the citation forms of `grade.py` for the sources other than GitHub. Each form is a pattern of a cited record and the template of its key. The GitHub forms come from the owner. A twin with no `citations` uses the Zulip forms of `grade.py`. `grade.py` URL-decodes each group of a form. A gold wiki page also accepts its display URL (`/display/FLINK/Title`).
 - `tools` (Flink): the names of the source tools of the twin. The judge does not see them.
 - `publicLogins` (Flink): `true` keeps the real public logins and names of people (the CTO, 2026-12-01). The draft and the panel then reject only a mail address. With `false`, the task and the gold name no person.
-- `refs` (Flink): the refs map of `store-to-context.ts`, and the vendor URL of a mail thread (`threadUrl`). The context path of a thread in the Slack shape holds no id of the thread, so its vendor URL comes from its store ref.
+- `refs` (Flink): the refs map of `store-to-context.ts`, and the vendor URL of a mail thread (`threadUrl`). The context path of a thread in the Slack shape holds no id of the thread, so its vendor URL comes from its store ref. The refs map holds each message of a thread, the root first. The vendor URL of a thread is the URL of its root. A gold thread accepts the URL of each of its messages as a citation.
 
 The GitHub owner is the owner of the repositories of the plan. The folders of the context repo give the source kind of a record (`github/issues/`, `github/pulls/`, `chat/`, `linear/` for Jira, `confluence/` for the wiki, `slack/` for the mail).
 

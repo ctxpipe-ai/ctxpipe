@@ -20,7 +20,8 @@ Harbor copies only the task folder into the container. The grader of a task
 
 The citation forms of a twin other than Zulip are in gold.json
 (`citationForms`): a pattern of a cited record and the template of its key
-(`$1` is the first group). With no forms, the Zulip forms below apply.
+(`$1` is the first group, URL-decoded). With no forms, the Zulip forms below
+apply.
 
 The claims rubric needs the judge panel, which has no place in the container
 (the verifier has no network). For those graders this verifier writes the
@@ -107,10 +108,14 @@ def rule_items(text: str) -> set[str]:
 
 def citation_items(text: str, forms: list | None = None) -> set[str]:
     """The records that `text` cites, as keys: by `forms` (pattern, key
-    template), or else the issues, pull requests and chat topics of Zulip."""
+    template), or else the issues, pull requests and chat topics of Zulip.
+    A group of a form is URL-decoded (`+` is a space): a wiki title can be
+    in a URL."""
     if forms is not None:
+        from urllib.parse import unquote_plus
+
         return {
-            re.sub(r"\$(\d)", lambda group: match.group(int(group.group(1))) or "", template)
+            re.sub(r"\$(\d)", lambda group: unquote_plus(match.group(int(group.group(1))) or ""), template)
             for pattern, template in forms
             for match in re.finditer(pattern, text)
         }

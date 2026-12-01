@@ -122,11 +122,15 @@
           ],
           ["(?:pageId=|/spaces/FLINK/pages/)(\\d+)", "wiki:$1"],
           [
+            "/display/FLINK/([^\\s)\\]>?#]+?)(?=[.,;:!]*(?:[\\s)\\]>?#]|$))",
+            "wiki-title:$1"
+          ],
+          [
             "confluence/FLINK/(?:[\\w.-]+/)*[\\w.-]*--(\\d+)(?:/index)?\\.md",
             "wiki:$1"
           ],
           [
-            "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/thread\\.lua\\?id=)(\\w+)",
+            "(?:lists\\.apache\\.org|lists-snapshot)/(?:thread/|api/(?:thread|email)\\.lua\\?id=)(\\w+)",
             "mail:$1"
           ],
           [

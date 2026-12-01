@@ -52,6 +52,9 @@ from flink_pull import github_nodes, is_automatic
 
 BENCH = Path(__file__).resolve().parent
 PLAN = json.loads((BENCH.parent / "knowledge" / "fixtures" / "orgbench-flink-v1.plan.json").read_text())
+# The URL forms of the twin, which taskset.ts reads too: a context path
+# pattern and its vendor URL, and the thread URL of a mail message id.
+TASKSET = json.loads((BENCH / "arms.json").read_text())["twins"]["flink-v1"]["taskset"]
 T = PLAN["cutoff"]
 # The end of the window of the post-T events: the end of the day of the
 # last pull (2 Dec in Melbourne). The last pull ended at 2026-12-01T14:45Z,
@@ -92,7 +95,11 @@ class Context:
 
     def __init__(self, root: Path, clone: Path, refs: dict):
         self.clone = clone
-        self.urls = {path: vendor_url(ref, path) for ref, path in refs.items()}
+        # The first ref of a path is its root: store-to-context.ts writes the
+        # root of a mail thread first, then each reply.
+        self.urls = {}
+        for ref, path in refs.items():
+            self.urls.setdefault(path, vendor_url(ref, path))
         store = root / "store"
         self.jira = {ref[5:]: path for ref, path in refs.items() if ref.startswith("jira:")}
         self.pages = {ref[11:]: path for ref, path in refs.items() if ref.startswith("confluence:")}
@@ -162,14 +169,16 @@ def repo_of(ref: str) -> str | None:
 
 
 def vendor_url(ref: str, path: str) -> str:
-    """The URL at its vendor of a store ref, whose context path is `path`."""
-    kind, _, key = ref.partition(":")
-    if kind == "jira":
-        return f"https://issues.apache.org/jira/browse/{key}"
-    if kind == "confluence":
-        return f"https://cwiki.apache.org/confluence/pages/viewpage.action?pageId={key}"
-    if kind == "mail":
-        return f"https://lists.apache.org/thread/{key.split('/', 1)[1]}"
+    """The URL at its vendor of a store ref, whose context path is `path`:
+    by the URL forms of the twin (arms.json), or the GitHub URL."""
+    prefix, _, key = ref.partition(":")
+    if prefix == "mail":
+        return TASKSET["refs"]["threadUrl"].replace("$1", key.split("/", 1)[1])
+    for pattern, url in TASKSET["urls"]:
+        if re.fullmatch(pattern, path):
+            return re.sub(pattern, url.replace("$1", r"\1"), path)
+    if prefix != "github":
+        raise SystemExit(f"The twin flink-v1 has no URL form for {path}")
     repo, number = re.fullmatch(r"([\w.-]+/[\w.-]+)#(\d+)", key).groups()
     return f"https://github.com/{repo}/{'pull' if path.startswith('github/pulls/') else 'issues'}/{number}"
 
