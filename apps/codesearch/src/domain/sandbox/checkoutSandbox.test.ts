@@ -228,12 +228,14 @@ describe("runInCheckoutSandbox", () => {
     const paths = await scope("gone")
     // A wrapper that is gone before it writes a result, and leaves a process
     // of the job uid that holds stdout and stderr; `reap` is the real one.
+    // As in the real wrapper, the job does not get the grant and status
+    // pipes (fd 3 and 4).
     const gone = join(base, "gone-wrapper")
     await writeFile(
       gone,
       `#!/bin/sh
 if [ "$1" = reap ]; then exec ${CHECKOUT_SANDBOX_BINARY} "$@"; fi
-setpriv --reuid 170000 --regid 170000 --clear-groups setsid sleep 300 &
+setpriv --reuid 170000 --regid 170000 --clear-groups setsid sleep 300 3>&- 4>&- &
 exit 3
 `,
     )

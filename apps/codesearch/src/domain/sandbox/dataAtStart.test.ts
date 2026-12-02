@@ -4,7 +4,7 @@ import { join } from "node:path"
 import { afterAll, beforeAll, expect, it, vi } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
-import { cleanDataAtStart } from "./checkoutSandbox.js"
+import { startUnderVolumeLock } from "./checkoutSandbox.js"
 
 // config/paths.js reads REPO_CACHE_DIR when it loads.
 const { repoCache } = await vi.hoisted(async () => {
@@ -31,7 +31,7 @@ it("runs the start removals after each file of a job uid is root's again", async
   await chown(jobDir, 170_000, 170_000)
 
   const owners: number[] = []
-  await cleanDataAtStart(async () => {
+  await startUnderVolumeLock(async () => {
     owners.push(Number((await lstat(jobDir)).uid))
     owners.push(Number((await lstat(join(jobDir, "left"))).uid))
     await rm(jobDir, { recursive: true })
