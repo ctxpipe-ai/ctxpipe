@@ -1,5 +1,11 @@
 import { execFileSync } from "node:child_process"
-import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs"
+import {
+  appendFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  writeFileSync,
+} from "node:fs"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -450,6 +456,56 @@ describe("a draft that adds to an earlier set", () => {
       expect.objectContaining({ id: "public", filter: "event" }),
       expect.objectContaining({ id: "sealed", filter: "event" }),
     ])
+  })
+})
+
+describe("the progress file of a draft", () => {
+  it("gives a rerun only the rest of its cap, and refuses the progress of other inputs", async () => {
+    const candidates = join(dir, "candidates.json")
+    const candidate = (id: string) => ({
+      id,
+      family: "T5",
+      baseTime: "2026-09-01T00:00:00Z",
+      events: [`https://github.com/zulip/zulip/issues/${id.length}`],
+      titles: [],
+      text: "The text after T.",
+      evidence: [],
+      gold: {},
+    })
+    writeFileSync(candidates, JSON.stringify({ candidates: [candidate("c")] }))
+    const out = join(dir, "draft.json")
+    const draft = (capUsd: string) =>
+      orgbenchTasks([
+        "draft",
+        "--candidates",
+        candidates,
+        "--context",
+        context,
+        "--out",
+        out,
+        "--cap-usd",
+        capUsd,
+      ])
+    // A cap of 0 stops at the first call: the progress file keeps its inputs.
+    await expect(draft("0")).resolves.toBe(3)
+    // An earlier run spent $0.50 on a candidate, and then a crash tore the
+    // line of the next one.
+    appendFileSync(
+      `${out}.progress.jsonl`,
+      `${JSON.stringify({ id: "earlier", tasks: [], dropped: [{ id: "earlier", filter: "draft", reason: "no draft" }], spentUsd: 0.5 })}\n{"id":"torn","tas`,
+    )
+    await expect(draft("0.5")).resolves.toBe(3)
+    const resumed = JSON.parse(readFileSync(out, "utf8")) as {
+      dropped: { id: string }[]
+      spentUsd: { draft: number }
+    }
+    expect(resumed.dropped.map((item) => item.id)).toEqual(["earlier"])
+    expect(resumed.spentUsd.draft).toBe(0.5)
+    writeFileSync(
+      candidates,
+      JSON.stringify({ candidates: [candidate("c"), candidate("other")] }),
+    )
+    await expect(draft("1")).resolves.toBe(2)
   })
 })
 

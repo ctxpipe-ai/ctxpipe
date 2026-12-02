@@ -21,8 +21,19 @@ BENCH = Path(__file__).resolve().parent
 CACHE = Path.home() / ".cache" / "ctxpipe-bench" / "corpus"
 
 
+def local_bare(source, sha):
+    """The bare repo of `source` in the bench stack (`stack.sh up`), when it has `sha`, else None."""
+    bare = Path.home() / ".cache" / "ctxpipe-bench" / "stack" / "git" / f"{source.split('/')[-1]}.git"
+    found = subprocess.run(["git", "-C", str(bare), "cat-file", "-e", f"{sha}^{{commit}}"], capture_output=True)
+    return bare if bare.is_dir() and found.returncode == 0 else None
+
+
 def fetch(source, sha, private=False):
-    """The tree of one repository at one commit, fetched one time, with no .git."""
+    """The tree of one repository at one commit, fetched one time, with no .git.
+
+    The private context repo comes from the bare repo of the bench stack when
+    that repo has the commit, as stack.sh reads it; else from GitHub.
+    """
     dest = CACHE / "trees" / f"{source.replace('/', '__')}@{sha}"
     if dest.is_dir():
         return dest
@@ -31,10 +42,12 @@ def fetch(source, sha, private=False):
     tmp.mkdir(parents=True)
     # The private context repo reads through the gh login; the public
     # repositories need no credential.
-    auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] if private else []
+    bare = local_bare(source, sha) if private else None
+    auth = ["-c", "credential.helper=", "-c", "credential.helper=!gh auth git-credential"] if private and not bare else []
     git = ["git", *auth, "-C", str(tmp)]
     subprocess.run(["git", "init", "-q", str(tmp)], check=True)
-    subprocess.run([*git, "fetch", "-q", "--depth", "1", f"https://github.com/{source}.git", sha], check=True)
+    url = f"file://{bare}" if bare else f"https://github.com/{source}.git"
+    subprocess.run([*git, "fetch", "-q", "--depth", "1", url, sha], check=True)
     subprocess.run([*git, "-c", "advice.detachedHead=false", "checkout", "-q", "FETCH_HEAD"], check=True)
     shutil.rmtree(tmp / ".git")
     tmp.rename(dest)

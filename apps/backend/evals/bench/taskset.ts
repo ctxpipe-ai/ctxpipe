@@ -24,7 +24,13 @@
  */
 import { execFileSync } from "node:child_process"
 import { createHash, randomBytes } from "node:crypto"
-import { existsSync, readFileSync } from "node:fs"
+import {
+  appendFileSync,
+  existsSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs"
 import {
   mkdir,
   mkdtemp,
@@ -88,6 +94,11 @@ const twinSchema = z.object({
     rulePages: z.array(z.string()).default([]),
     /** The dev tasks that a review moved to the holdout. */
     holdoutMoves: z.array(z.string()).default([]),
+    /**
+     * The candidates of a family that the draft of this twin reads, in place
+     * of DRAFTS (Flink: T5 is its only family, and it drafts more).
+     */
+    drafts: z.record(z.string(), z.number().int().nonnegative()).default({}),
     /**
      * The citation forms of grade.py for the sources other than GitHub: a
      * pattern of a cited record and the template of its key. The GitHub
@@ -1195,10 +1206,14 @@ function corpusIndex(twin: Twin, context: string) {
 
 /**
  * The candidates of the draft, in a fixed order (the hash of the id, a
- * merged fix first: it is the accepted answer): each family up to its
- * DRAFTS, and only the chat topics with three messages or more.
+ * merged fix first: it is the accepted answer): each family up to the
+ * `drafts` of the twin, else its DRAFTS, and only the chat topics with three
+ * messages or more.
  */
-function pickCandidates(candidates: readonly Candidate[]): Candidate[] {
+function pickCandidates(
+  candidates: readonly Candidate[],
+  drafts: Twin["drafts"],
+): Candidate[] {
   const rank = (candidate: Candidate) =>
     `${candidate.gold.fixMerged === false ? 1 : 0}${hash(candidate.id)}`
   const sorted = [...candidates].sort((a, b) => rank(a).localeCompare(rank(b)))
@@ -1210,7 +1225,7 @@ function pickCandidates(candidates: readonly Candidate[]): Candidate[] {
           (family !== "chat" ||
             Number(/^messages: (\d+)$/m.exec(candidate.text)?.[1] ?? 0) >= 3),
       )
-      .slice(0, DRAFTS[family]),
+      .slice(0, drafts[family] ?? DRAFTS[family]),
   )
 }
 
@@ -1243,9 +1258,10 @@ const stops = (error: unknown, calls: ModelCalls) =>
 async function draftStep(values: Values, twin: Twin): Promise<number> {
   if (!values.candidates || !values.context)
     throw new SetupError("draft needs --candidates and --context.")
+  const candidatesText = await readFile(values.candidates, "utf8")
   const mined = z
     .object({ candidates: z.array(candidateSchema) })
-    .parse(JSON.parse(await readFile(values.candidates, "utf8")))
+    .parse(JSON.parse(candidatesText))
   const corpus = corpusIndex(twin, values.context)
   const out: StepFile = { tasks: [], dropped: [], spentUsd: {} }
   // With --base, the draft adds to an earlier set: two tasks of one event
@@ -1265,114 +1281,160 @@ async function draftStep(values: Values, twin: Twin): Promise<number> {
     })
     return false
   })
+  // The progress file: a line for each finished candidate, with the spend so
+  // far. A crash then loses only the call in flight, and a rerun skips the
+  // finished candidates and gets only the rest of the cap. The first line is
+  // a hash of the inputs (with the config of the twin): a rerun with other
+  // inputs stops. The file goes when the step ends.
+  const progress = `${values.out}.progress.jsonl`
+  const inputs = hash(
+    JSON.stringify([candidatesText, corpus.sha, [...known].sort(), twin]),
+  )
+  const text = existsSync(progress) ? readFileSync(progress, "utf8") : ""
+  // A crash in an append can leave a torn last line: the rerun drops it.
+  const kept =
+    text.slice(0, text.lastIndexOf("\n") + 1) ||
+    `${JSON.stringify({ inputs })}\n`
+  if (kept !== text) writeFileSync(progress, kept)
+  const [head = "", ...lines] = kept.split("\n")
+  if ((JSON.parse(head) as { inputs?: string }).inputs !== inputs)
+    throw new SetupError(
+      `${progress} holds the progress of other inputs. Delete it, or run the draft again with its inputs.`,
+    )
+  const done = new Set<string>()
+  let earlier = 0
+  for (const line of lines) {
+    if (!line) continue
+    const record = JSON.parse(line) as Pick<StepFile, "tasks" | "dropped"> & {
+      id: string
+      spentUsd: number
+    }
+    out.tasks.push(...record.tasks)
+    out.dropped.push(...record.dropped)
+    done.add(record.id)
+    earlier = record.spentUsd
+  }
   let stopped = false
-  await withCalls(values.capUsd, async (calls) => {
-    for (const candidate of pickCandidates(unseen)) {
-      // The miner gives the gold context of T1, T8a and T10a, so the org
-      // rule of `label` runs here first, with no model call.
-      if (["T1", "T8a", "T10a"].includes(candidate.family)) {
-        const goldContext = candidate.evidence.map((item) => item.ref)
-        if (
-          orgEvidence(twin, {
-            ...candidate,
-            family: candidate.family as Family,
-            goldContext,
-          }).length === 0
-        ) {
+  await withCalls(Math.max(0, values.capUsd - earlier), async (calls) => {
+    for (const candidate of pickCandidates(unseen, twin.drafts)) {
+      if (done.has(candidate.id)) continue
+      const before = { tasks: out.tasks.length, dropped: out.dropped.length }
+      try {
+        // The miner gives the gold context of T1, T8a and T10a, so the org
+        // rule of `label` runs here first, with no model call.
+        if (["T1", "T8a", "T10a"].includes(candidate.family)) {
+          const goldContext = candidate.evidence.map((item) => item.ref)
+          if (
+            orgEvidence(twin, {
+              ...candidate,
+              family: candidate.family as Family,
+              goldContext,
+            }).length === 0
+          ) {
+            out.dropped.push({
+              id: candidate.id,
+              filter: "org-rule",
+              reason: `the gold needs only the code of its repository: ${goldContext.join(", ") || "nothing"}`,
+            })
+            continue
+          }
+        }
+        // T3, T5 and the chat also get the nearest pre-T documents, so that
+        // the drafter can find the record that holds the answer, also one
+        // that no record links.
+        const nearby = ["chat", "T3", "T5"].includes(candidate.family)
+          ? corpus
+              .nearest(candidate.text.slice(0, 4000), 6)
+              .map(corpus.evidence)
+              .filter((item): item is Evidence => item !== undefined)
+          : []
+        const fresh = nearby.filter(
+          (item) => !candidate.evidence.some((known) => known.ref === item.ref),
+        )
+        // A trail of T5 keeps room for three near documents.
+        const offered =
+          candidate.family === "T5"
+            ? [...candidate.evidence.slice(0, 9), ...fresh.slice(0, 3)]
+            : [...candidate.evidence, ...fresh].slice(0, 8)
+        let problems: string[] = []
+        let draft: Draft | undefined
+        try {
+          for (let attempt = 0; attempt < 2; attempt++) {
+            draft = await askJson({
+              model: DRAFTER,
+              content: await draftPrompt(twin, candidate, offered, problems),
+              schema: draftSchema,
+              name: "orgbench_task",
+              env: process.env,
+            })
+            problems = draftProblems(twin, candidate, draft, offered)
+            if (problems.length === 0) break
+          }
+        } catch (error) {
+          if (stops(error, calls)) {
+            stopped = true
+            break
+          }
+          if (!(error instanceof OutOfSchemaError)) throw error
           out.dropped.push({
             id: candidate.id,
-            filter: "org-rule",
-            reason: `the gold needs only the code of its repository: ${goldContext.join(", ") || "nothing"}`,
+            filter: "draft",
+            reason: "out of the schema",
           })
           continue
         }
-      }
-      // T3, T5 and the chat also get the nearest pre-T documents, so that
-      // the drafter can find the record that holds the answer, also one
-      // that no record links.
-      const nearby = ["chat", "T3", "T5"].includes(candidate.family)
-        ? corpus
-            .nearest(candidate.text.slice(0, 4000), 6)
-            .map(corpus.evidence)
-            .filter((item): item is Evidence => item !== undefined)
-        : []
-      const fresh = nearby.filter(
-        (item) => !candidate.evidence.some((known) => known.ref === item.ref),
-      )
-      // A trail of T5 keeps room for three near documents.
-      const offered =
-        candidate.family === "T5"
-          ? [...candidate.evidence.slice(0, 9), ...fresh.slice(0, 3)]
-          : [...candidate.evidence, ...fresh].slice(0, 8)
-      let problems: string[] = []
-      let draft: Draft | undefined
-      try {
-        for (let attempt = 0; attempt < 2; attempt++) {
-          draft = await askJson({
-            model: DRAFTER,
-            content: await draftPrompt(twin, candidate, offered, problems),
-            schema: draftSchema,
-            name: "orgbench_task",
-            env: process.env,
+        if (!draft || draft.family === "none") {
+          out.dropped.push({
+            id: candidate.id,
+            filter: "draft",
+            reason: draft?.reason ?? "no draft",
           })
-          problems = draftProblems(twin, candidate, draft, offered)
-          if (problems.length === 0) break
+          continue
         }
-      } catch (error) {
-        if (stops(error, calls)) {
-          stopped = true
-          break
+        if (problems.length > 0) {
+          out.dropped.push({
+            id: candidate.id,
+            filter: "leak",
+            reason: problems.join("; "),
+          })
+          continue
         }
-        if (!(error instanceof OutOfSchemaError)) throw error
-        out.dropped.push({
-          id: candidate.id,
-          filter: "draft",
-          reason: "out of the schema",
-        })
-        continue
+        const family = draft.family
+        // The drafter picks the records of a T3, T4 or T5 answer; the gold
+        // context of the other families is the evidence that the miner found.
+        const claimed = family === "T3" || family === "T4" || family === "T5"
+        const goldContext = claimed
+          ? draft.goldContext
+          : family === "T11"
+            ? []
+            : candidate.evidence.map((item) => item.ref)
+        const task: Task = {
+          ...candidate,
+          evidence: offered,
+          family,
+          task: draft.task.trim(),
+          claims: claimed ? draft.claims : [],
+          reference: draft.reference,
+          goldContext,
+          nearby: nearby.map((item) => item.ref),
+          lexicalHook: false,
+        }
+        task.lexicalHook = lexicalHook(twin, task, corpus.nearest(task.task, 5))
+        out.tasks.push(task)
+      } finally {
+        const tasks = out.tasks.slice(before.tasks)
+        const dropped = out.dropped.slice(before.dropped)
+        if (tasks.length + dropped.length > 0)
+          appendFileSync(
+            progress,
+            `${JSON.stringify({ id: candidate.id, tasks, dropped, spentUsd: earlier + calls.spentUsd })}\n`,
+          )
       }
-      if (!draft || draft.family === "none") {
-        out.dropped.push({
-          id: candidate.id,
-          filter: "draft",
-          reason: draft?.reason ?? "no draft",
-        })
-        continue
-      }
-      if (problems.length > 0) {
-        out.dropped.push({
-          id: candidate.id,
-          filter: "leak",
-          reason: problems.join("; "),
-        })
-        continue
-      }
-      const family = draft.family
-      // The drafter picks the records of a T3, T4 or T5 answer; the gold
-      // context of the other families is the evidence that the miner found.
-      const claimed = family === "T3" || family === "T4" || family === "T5"
-      const goldContext = claimed
-        ? draft.goldContext
-        : family === "T11"
-          ? []
-          : candidate.evidence.map((item) => item.ref)
-      const task: Task = {
-        ...candidate,
-        evidence: offered,
-        family,
-        task: draft.task.trim(),
-        claims: claimed ? draft.claims : [],
-        reference: draft.reference,
-        goldContext,
-        nearby: nearby.map((item) => item.ref),
-        lexicalHook: false,
-      }
-      task.lexicalHook = lexicalHook(twin, task, corpus.nearest(task.task, 5))
-      out.tasks.push(task)
     }
-    out.spentUsd.draft = calls.spentUsd
+    out.spentUsd.draft = earlier + calls.spentUsd
   })
   await writeJson(values.out, { ...out, context: corpus.sha })
+  if (!stopped) rmSync(progress, { force: true })
   return stopped ? 3 : 0
 }
 
