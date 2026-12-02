@@ -58,7 +58,7 @@ afterAll(async () => {
  * the PATH for it.
  */
 async function checkoutWith(repoId: string, name: string, script: string) {
-  const checkoutPath = repoCheckoutPath("org_setsid", repoId, "main")
+  const checkoutPath = repoCheckoutPath("org_sandbox", repoId, "main")
   const bin = join(checkoutPath, ".bin")
   await mkdir(bin, { recursive: true })
   await writeFile(join(bin, name), `#!/bin/sh\n${script}`)
@@ -74,26 +74,22 @@ async function checkoutWith(repoId: string, name: string, script: string) {
 // job uid before it returns, so the checkout lock and the job uid never go
 // back with a live process of the job.
 it("returns only after each process of the job uid has ended, also a setsid child that closed its pipes", async () => {
-  const checkoutPath = repoCheckoutPath("org_setsid", "repo_setsid", "main")
-  const bin = join(checkoutPath, ".bin")
-  await mkdir(bin, { recursive: true })
-  await writeFile(
-    join(bin, "debian-lsp"),
-    `#!/bin/sh
-for output do :; done
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_setsid",
+    "debian-lsp",
+    `for output do :; done
 setsid sh -c 'exec sleep 300' </dev/null >/dev/null 2>&1 &
 printf index > "$output"
 `,
   )
-  await chmod(join(bin, "debian-lsp"), 0o755)
 
   await runScipIndexer({
-    orgId: "org_setsid",
+    orgId: "org_sandbox",
     repoId: "repo_setsid",
     indexerId: "debian",
     checkoutPath,
     shardPath: `${dirname(checkoutPath)}/main.debian.scip`,
-    env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` },
+    env,
   })
 
   expect(
@@ -108,36 +104,32 @@ printf index > "$output"
 // it found errors in the code but wrote the full index: the moved index
 // counts.
 it("accepts exit 100 of scip-ruby when its index came back from the job folder", async () => {
-  const checkoutPath = repoCheckoutPath("org_setsid", "repo_ruby", "main")
-  const bin = join(checkoutPath, ".bin")
-  await mkdir(bin, { recursive: true })
-  await writeFile(
-    join(bin, "scip-ruby"),
-    `#!/bin/sh
-for output do :; done
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_ruby",
+    "scip-ruby",
+    `for output do :; done
 printf index > "$output"
 exit 100
 `,
   )
-  await chmod(join(bin, "scip-ruby"), 0o755)
   const shardPath = `${dirname(checkoutPath)}/main.ruby.scip`
 
   await runScipIndexer({
-    orgId: "org_setsid",
+    orgId: "org_sandbox",
     repoId: "repo_ruby",
     indexerId: "ruby",
     checkoutPath,
     shardPath,
-    env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` },
+    env,
   })
 
   expect(await readFile(shardPath, "utf8")).toBe("index")
 })
 
-// What the job sees: its arguments hold no tenant id (the fake indexer is in
-// the checkout, so its own path does), its env turns off the network of the
-// package managers, it writes its checkout, and it cannot write beside its
-// checkout, where the shard goes.
+// What the job sees. Its arguments hold no tenant id; the fake indexer is in
+// the checkout, so its own path does. Its env turns off the network of the
+// package managers. It writes its checkout, its cache and its job folder. It
+// cannot write beside its checkout, where the shard goes.
 it("runs each indexer as a job that writes only its checkout, its cache and its job folder", async () => {
   const { checkoutPath, env } = await checkoutWith(
     "repo_sandboxjob",
@@ -145,6 +137,8 @@ it("runs each indexer as a job that writes only its checkout, its cache and its 
     `for output do :; done
 { echo "argv: $*"; env; } > "$output"
 echo checkout > written
+mkdir -p "$HOME" && echo cache > "$HOME/written" && echo "wrote cache" >> "$output"
+echo job > "$(dirname "$output")/written" && echo "wrote job folder" >> "$output"
 echo beside > ../beside 2>/dev/null && echo "wrote beside" >> "$output"
 exit 0
 `,
@@ -152,7 +146,7 @@ exit 0
   const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
 
   await runScipIndexer({
-    orgId: "org_setsid",
+    orgId: "org_sandbox",
     repoId: "repo_sandboxjob",
     indexerId: "debian",
     checkoutPath,
@@ -164,9 +158,11 @@ exit 0
   const argv = seen.split("\n")[0] ?? ""
   expect({
     jobOutput: /\.\.\/\.\.\/jobs\/[^/]+\/0-main\.debian\.scip$/.test(argv),
-    tenantIds: /org_setsid|repo_sandboxjob/.test(argv),
+    tenantIds: /org_sandbox|repo_sandboxjob/.test(argv),
     goproxy: seen.includes("GOPROXY=off"),
     cargo: seen.includes("CARGO_NET_OFFLINE=true"),
+    cacheWritten: seen.includes("wrote cache"),
+    jobFolderWritten: seen.includes("wrote job folder"),
     besideWritten: seen.includes("wrote beside"),
     checkoutWritten: await readFile(join(checkoutPath, "written"), "utf8"),
   }).toEqual({
@@ -174,6 +170,8 @@ exit 0
     tenantIds: false,
     goproxy: true,
     cargo: true,
+    cacheWritten: true,
+    jobFolderWritten: true,
     besideWritten: false,
     checkoutWritten: "checkout\n",
   })
@@ -201,7 +199,7 @@ cp ../.index "$output"
   )
 
   await runScipIndexer({
-    orgId: "org_setsid",
+    orgId: "org_sandbox",
     repoId: "repo_sandboxgo",
     indexerId: "go",
     checkoutPath,
@@ -226,7 +224,7 @@ printf index > "$output"
   )
 
   await runScipIndexer({
-    orgId: "org_setsid",
+    orgId: "org_sandbox",
     repoId: "repo_memory",
     indexerId: "debian",
     checkoutPath,
@@ -259,7 +257,7 @@ it("fails with the memory-fit error when the sandbox stops the job above its mem
   try {
     await expect(
       runScipIndexer({
-        orgId: "org_setsid",
+        orgId: "org_sandbox",
         repoId: "repo_overmemory",
         indexerId: "debian",
         checkoutPath,
