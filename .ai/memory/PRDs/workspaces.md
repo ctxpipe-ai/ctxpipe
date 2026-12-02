@@ -36,7 +36,7 @@ ctxpipe is a job engine over **Workspaces**. An organization's portable knowledg
 - Publishing is **Commit+Push** (commits Files edits, pushes the branch), **Create PR** (keeps the commits) and **Show PR** *(ticket 02)*. After the PR is merged, the conversation continues on `…/<n+1>`; a closed PR keeps its branch. Chat never pushes the default branch.
 - Sandboxes get read credentials and per-run model/git capabilities only; no GitHub write credential, App key, or provider key enters a sandbox. Tool calls follow `acceptEdits` plus a fast-model judge after hard denies.
 - Retrieval tools (knowledge, graph, codesearch) run on the backend against the active projection.
-- The public MCP has seven read-only tools (`list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, `get_related`) that call the same domain functions as chat. They run no chat turn. `ctx_advisor` is removed ([ADR-051](../decisions/ADR-051-mcp-read-surface.md)).
+- The public MCP has seven read-only tools (`list_workspaces`, `search_knowledge`, `search_code`, `find_symbol`, `read_file`, `list_files`, `follow_links`) that call the same domain functions as chat. They run no chat turn. `ctx_advisor` is removed ([ADR-051](../decisions/ADR-051-mcp-read-surface.md)).
 
 ## Sandboxes
 

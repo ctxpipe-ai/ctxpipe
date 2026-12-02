@@ -1,12 +1,12 @@
 import { describe, expect, it } from "vitest"
 import { z } from "zod"
 
-import { getRelatedInputShape } from "./get-related.js"
+import { followLinksInputShape } from "./follow-links.js"
 
-const schema = z.object(getRelatedInputShape)
+const schema = z.object(followLinksInputShape)
 const base = { workspace: "handbook", seeds: ["knowledge/a.md"] }
 
-describe("get_related arguments", () => {
+describe("follow_links arguments", () => {
   it("bounds the expansion and the page as the design says", () => {
     const rejects = (extra: Record<string, unknown>) =>
       schema.safeParse({ ...base, ...extra }).success
@@ -43,7 +43,7 @@ describe("get_related arguments", () => {
   })
 
   it("has no authority option", () => {
-    expect(Object.keys(getRelatedInputShape)).not.toContain("authority")
+    expect(Object.keys(followLinksInputShape)).not.toContain("authority")
   })
 
   it("accepts predicates to exclude from the walk and kinds to exclude from the results", () => {

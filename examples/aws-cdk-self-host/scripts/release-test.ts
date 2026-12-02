@@ -735,14 +735,14 @@ async function main(): Promise<void> {
           )
       })
 
-    await check("get_related from an answer", async () => {
+    await check("follow_links from an answer", async () => {
       const seedRef = (await search(firstQuestion, 1)).hits[0]?.ref
       if (!seedRef) throw new Error("search_knowledge gave no seed.")
       const related = await callTool<{
         partial: boolean
         partialReason?: string
         results: { ref: string }[]
-      }>(origin, apiKey, "get_related", {
+      }>(origin, apiKey, "follow_links", {
         org: orgSlug,
         workspace: workspace.slug,
         branch,
@@ -750,10 +750,10 @@ async function main(): Promise<void> {
       })
       if (related.partial !== false)
         throw new Error(
-          `get_related is partial or has no partial field: ${related.partialReason}`,
+          `follow_links is partial or has no partial field: ${related.partialReason}`,
         )
       if (related.results.length === 0)
-        throw new Error(`get_related found nothing near ${seedRef}.`)
+        throw new Error(`follow_links found nothing near ${seedRef}.`)
       facts.related = {
         seed: seedRef,
         results: related.results.map((r) => r.ref).slice(0, 5),

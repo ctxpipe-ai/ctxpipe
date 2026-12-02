@@ -246,7 +246,7 @@ const readFileOutputSchema = z.object({
     .boolean()
     .optional()
     .describe(
-      "The front matter is too large to show here, or this file's share of a read of several refs has no room for it. Read only this ref, or use get_related for the claims of this unit.",
+      "The front matter is too large to show here, or this file's share of a read of several refs has no room for it. Read only this ref, or use follow_links for the claims of this unit.",
     ),
   linked: linkedSchema
     .optional()
@@ -677,13 +677,14 @@ export const readFileTool = defineMcpReadTool({
   name: "read_file",
   title: "Read file",
   description: [
-    "Open knowledge units or linked repository files by ref: pass up to 8 refs in refs, in one call.",
-    "Each read needs workspace when the org has more than one Workspace. A unit ref is its path (knowledge/services/api.md). A repository file ref is <handle>:<path> (example/api:src/index.ts) of a repository that the Workspace links.",
-    "Use refs from search_knowledge, search_code, find_symbol, get_related, list_files, or the linked items of a result.",
-    "Line numbers are file lines. A unit gives its front matter (kind, title, state, claims) in frontMatter, not in content: a pull request is open, merged, or closed (closed without a merge). A unit also lists its linked items: open them the same way. A long file comes in pages: send nextStartLine as startLine, with that one ref, for the next page.",
-    "Do not read the repository you have open locally: pass it in excludeRepositories.",
+    "Open issues, pull requests, chat threads, docs or code files by ref. It returns the full text and, for each knowledge unit, the items that it links to.",
+    "Pass up to 8 refs in refs, in one call: refs from search_knowledge, search_code, follow_links, list_files, or the linked items of a result. A unit ref is its path; a repository file ref is <handle>:<path> of a repository that the Workspace links.",
+    "A unit gives its front matter (kind, state, claims) in frontMatter: a pull request is open, merged, or closed (closed without a merge).",
+    "A long file comes in pages. startLine and endLine apply only to a call with one ref: send nextStartLine as startLine, with that ref, for the next page.",
+    "Each read needs workspace when the org has more than one Workspace. Do not use it for the repository that you have open: pass it in excludeRepositories.",
   ].join(" "),
-  org: "required",
+  alwaysLoad: true,
+  org: "one",
   inputShape: {
     ...readFileInputShape,
     refs: z

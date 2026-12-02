@@ -420,7 +420,7 @@ function claimsByDocument(
 }
 
 /**
- * `get_related`: layer 0 judges the seeds, then up to D layers of the loop.
+ * `follow_links`: layer 0 judges the seeds, then up to D layers of the loop.
  * A result is a judged document with p(answers) of at least the `keepAt`
  * setting (a seed only with `includeSeeds`), or a step: a document on the
  * "why" path of such a result, or one with p(explore) of at least the
@@ -572,7 +572,7 @@ async function related(
     if (!(error instanceof JevError)) throw error
     throw new McpToolError(
       "judge_unavailable",
-      "The relevance judge did not answer, so get_related has no ranking. Try again later, or use search_knowledge.",
+      "The relevance judge did not answer, so follow_links has no ranking. Try again later, or use search_knowledge.",
       { cause: error },
     )
   }

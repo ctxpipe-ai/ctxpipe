@@ -215,7 +215,7 @@ describe("MCP conformance (Vitest-integrated)", () => {
     )
     try {
       expect(client.getInstructions()).toMatch(
-        /^ctxpipe is your organization's context/,
+        /^ctxpipe holds this organization's context/,
       )
       expect(client.getInstructions()).toContain("\n- acme: payments")
       const { tools } = await client.listTools()

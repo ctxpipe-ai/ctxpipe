@@ -9,16 +9,22 @@ export const INSTRUCTIONS_MAX_CHARS = 2_048
 export const INSTRUCTIONS_HEAD_CHARS = 512
 
 /**
- * Rules come first and fit in the first 512 characters, so a client that
- * cuts the instructions still gets them.
+ * The model "ask, open, follow" (ADR-051 section 12). The first three
+ * lines say what ctxpipe holds, when to use it and when not, inside the
+ * first 512 characters, so a client that cuts the instructions still gets
+ * them.
  */
 export const INSTRUCTION_RULES = [
-  "ctxpipe is your organization's context: curated knowledge and code in the organization's other repositories.",
-  "Rules:",
-  "1. ctxpipe serves the default branch; do not use it for your current repository. Use your own tools there and pass its git remote URL in excludeRepositories.",
-  "2. Call these tools in parallel where possible: send independent searches and reads in one turn.",
-  "3. Search knowledge before a design choice. Name one org in each call. Cite refs.",
-  `4. How to use ctxpipe: ${DOCS_URL}/llms.txt`,
+  "ctxpipe holds this organization's context: its issues, pull requests, chat threads, docs and decisions, and the code of its other repositories.",
+  "Use it when a task touches how or why the organization built something: a decision, an owner, an earlier attempt, the talk behind an issue, a change in another repository. Also when the task does not name ctxpipe.",
+  "Do not use it for the repository that you have open (use your own tools; pass its git remote URL in excludeRepositories) or for general coding facts.",
+  "How:",
+  "1. search_knowledge with a short question or the key terms. A question that spans sources needs several searches.",
+  "2. A hit is a preview. Open each hit that you rely on with read_file (several refs in one call).",
+  "3. Each hit and each opened item lists its linked items. Open them, or call follow_links for more.",
+  "4. search_code finds code in the other repositories.",
+  "ctxpipe serves the default branch. Send independent calls in parallel. Cite the refs that you opened.",
+  `How to use ctxpipe: ${DOCS_URL}/llms.txt`,
 ].join("\n")
 
 type InstructionOrg = { slug: string; workspaces: readonly string[] }
@@ -44,7 +50,10 @@ export function buildServerInstructions(
       workspaces: org.workspaces.filter((slug) => isValidSlug(slug)),
     }))
   if (valid.length === 0) return INSTRUCTION_RULES
-  const header = "\n\nOrgs and Workspaces (org: workspace slugs):"
+  const header =
+    valid.length > 1
+      ? "\n\nOrgs and Workspaces (org: workspace slugs). Name the org in each call:"
+      : "\n\nOrgs and Workspaces (org: workspace slugs):"
   const total = valid.reduce((sum, org) => sum + org.workspaces.length, 0)
   const more = (orgsLeft: number, workspacesLeft: number) =>
     `\n[and ${[

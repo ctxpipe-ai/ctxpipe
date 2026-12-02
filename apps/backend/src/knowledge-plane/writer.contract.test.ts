@@ -2059,7 +2059,7 @@ describe("issue mentions (CTX-1502)", () => {
           [LIBRARY, 0.9],
         ].sort(),
       )
-      // The back-links of a unit, for `get_related` from the unit.
+      // The back-links of a unit, for `follow_links` from the unit.
       expect(await mentionsOf(workspaceId, LIBRARY)).toEqual([
         {
           direction: "in",

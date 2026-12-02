@@ -3,7 +3,7 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js"
 import { registerMcpReadTools } from "./framework/tool-registry.js"
 import { registerWorkspaceFileResource } from "./resources/workspace-file.js"
 import { findSymbolTool } from "./tools/find-symbol.js"
-import { getRelatedTool } from "./tools/get-related.js"
+import { followLinksTool } from "./tools/follow-links.js"
 import { listFilesTool } from "./tools/list-files.js"
 import { listWorkspaces } from "./tools/list-workspaces.js"
 import { readFileTool } from "./tools/read-file.js"
@@ -22,7 +22,7 @@ export function registerMcpTools(server: McpServer): void {
     findSymbolTool,
     readFileTool,
     listFilesTool,
-    getRelatedTool,
+    followLinksTool,
   ])
   registerWorkspaceFileResource(server)
 }

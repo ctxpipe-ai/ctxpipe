@@ -277,7 +277,7 @@ export type SearchQuery = {
   /**
    * The neighbors of the best hits (CTX-1605): the documents that the first
    * `from` hits have a relation to, in either direction, except a
-   * `FROM_SOURCE` relation, as the walk of `get_related` with no named
+   * `FROM_SOURCE` relation, as the walk of `follow_links` with no named
    * predicate. A neighbor must pass the filters of the search and not be a
    * hit. The `places` neighbors closest to the query vector (their closest
    * chunk) take the last places of the hits. Absent, or `places` 0: no

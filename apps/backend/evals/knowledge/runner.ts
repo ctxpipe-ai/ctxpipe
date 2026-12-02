@@ -16,7 +16,7 @@ import { ORCHESTRATOR_DEFAULTS } from "../../src/knowledge-reader/orchestrator.j
 import { planeKnowledgeReader } from "../../src/knowledge-reader/plane-reader.js"
 import { resolveCallWorkspace } from "../../src/mcp/framework/call-workspace.js"
 import { McpToolError } from "../../src/mcp/framework/tool-errors.js"
-import { getRelatedInputShape } from "../../src/mcp/tools/get-related.js"
+import { followLinksInputShape } from "../../src/mcp/tools/follow-links.js"
 import {
   SEARCH_PAGE_LIMIT,
   searchKnowledgePage,
@@ -128,7 +128,7 @@ const rankedSchema = z.object({
   latencyMs: z.number(),
   /**
    * The quiet time before the call, in ms: only on the first search and the
-   * first `get_related` of each arm (check 7). Absent in a run from before
+   * first `follow_links` of each arm (check 7). Absent in a run from before
    * CTX-1518.
    */
   quietMs: z.number().optional(),
@@ -215,7 +215,7 @@ const manifestSchema = z.object({
   productBudgetMs: z.number().optional(),
   /**
    * The quiet time that the run waits before the first search and the first
-   * `get_related` of each arm, in ms (check 7). Absent in a run from before
+   * `follow_links` of each arm, in ms (check 7). Absent in a run from before
    * CTX-1518.
    */
   quietMs: z.number().optional(),
@@ -255,7 +255,7 @@ function failure(error: unknown): string {
   return error instanceof Error ? error.name : "unknown"
 }
 
-const relatedInput = z.object(getRelatedInputShape)
+const relatedInput = z.object(followLinksInputShape)
 
 /**
  * The org and the Workspace of a corpus, the SHA that the hydrate publishes
@@ -434,7 +434,7 @@ export async function runEval(input: {
 /**
  * The quiet time of check 7 (CTX-1043: a first call after a quiet time took
  * 40 s on the old stack). Before the first search and the first
- * `get_related` of each arm, `before` waits until no call of the run has
+ * `follow_links` of each arm, `before` waits until no call of the run has
  * ended for `quietMs`, and gives the quiet time. Then the Postgres pool
  * closes its idle connections (30 s, `src/db/client.ts`), and the next call
  * opens them again, as after a quiet time in production. The caches of the
@@ -461,7 +461,7 @@ function quietTimer(quietMs: number) {
   }
 }
 
-/** The search, then `get_related` from the seeds, of one question. */
+/** The search, then `follow_links` from the seeds, of one question. */
 async function ask(
   reader: ReturnType<typeof planeKnowledgeReader>,
   question: Question,
@@ -509,7 +509,7 @@ async function ask(
     quiet.after()
   }
   if (!question.seeds) return { search }
-  quietBefore = await quiet.before("plane get_related")
+  quietBefore = await quiet.before("plane follow_links")
   started = performance.now()
   let related: ArmAnswer["related"]
   try {

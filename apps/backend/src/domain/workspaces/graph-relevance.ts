@@ -1,5 +1,5 @@
 /**
- * The shared names of the `get_related` ranking (ADR-051 section 6). The
+ * The shared names of the `follow_links` ranking (ADR-051 section 6). The
  * knowledge plane ranks the results (`plane-reader.ts`, ADR-068).
  */
 

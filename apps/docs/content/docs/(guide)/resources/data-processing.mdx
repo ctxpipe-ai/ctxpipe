@@ -57,10 +57,10 @@ ctxpipe reads nothing that you did not connect.
   linked repositories, in a sandbox with a closed network. See
   [Where extraction runs](/docs/workspaces/indexing#where-extraction-runs).
 - **MCP tools.** The tools search and read your data. They do not write an
-  answer. `search_knowledge` and `get_related` send the query text to an
+  answer. `search_knowledge` and `follow_links` send the query text to an
   embedding model. Both tools also send the query, and the title, passages,
   dates, status, and source type of each document that they rank, to a ranking
-  model. `get_related` also embeds a question built from the
+  model. `follow_links` also embeds a question built from the
   seed paths. Your coding agent uses its own model.
 
 ctxpipe does not send a whole repository to a model in one request. Retrieval

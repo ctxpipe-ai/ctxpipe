@@ -473,8 +473,8 @@ test("the OrgBench smoke check is selected only by the files of the MCP tool sur
   // No other change selects it: a test of a tool, the transport, the bench
   // harness and its tiers, the plugin config, a backend service.
   for (const path of [
-    "apps/backend/src/mcp/tools/get-related.test.ts",
-    "apps/backend/src/mcp/tools/get-related.latency.ts",
+    "apps/backend/src/mcp/tools/follow-links.test.ts",
+    "apps/backend/src/mcp/tools/follow-links.latency.ts",
     "apps/backend/src/mcp/transport.ts",
     "apps/backend/evals/bench/run.py",
     "apps/backend/evals/bench/tiers.json",

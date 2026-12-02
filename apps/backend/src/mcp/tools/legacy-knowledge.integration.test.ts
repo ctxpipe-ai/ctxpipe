@@ -28,7 +28,7 @@ import {
   withNativeHydrationFixture,
 } from "../../test/native-hydration-fixture.js"
 import { TOOL_ERROR_META_KEY } from "../framework/tool-result.js"
-import { getRelatedTool } from "./get-related.js"
+import { followLinksTool } from "./follow-links.js"
 import { listFilesTool } from "./list-files.js"
 import { readFileTool } from "./read-file.js"
 import { searchKnowledgeTool } from "./search-knowledge.js"
@@ -270,8 +270,8 @@ it(
             })
 
             const related = await callTool(
-              await client(getRelatedTool),
-              "get_related",
+              await client(followLinksTool),
+              "follow_links",
               { ...args, seeds: [ref], intent: "dependencies" },
             )
             expect(toolError(related)).toEqual({

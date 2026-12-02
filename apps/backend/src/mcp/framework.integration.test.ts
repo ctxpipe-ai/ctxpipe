@@ -80,7 +80,7 @@ const describeWorkspace = defineMcpReadTool({
   name: "probe_workspace",
   title: "Probe Workspace",
   description: "Test tool: resolve one Workspace of the org.",
-  org: "required",
+  org: "one",
   alwaysLoad: true,
   inputShape: { workspace: z.string() },
   outputSchema: z.object({
@@ -102,7 +102,7 @@ const probeRepositories = defineMcpReadTool({
   name: "probe_repositories",
   title: "Probe repositories",
   description: "Test tool: list repository handles after exclusion.",
-  org: "required",
+  org: "one",
   inputShape: { excludeRepositories: z.array(z.string()) },
   outputSchema: z.object({
     repositories: z.array(z.string()),
@@ -126,7 +126,7 @@ const probePage = defineMcpReadTool({
   name: "probe_page",
   title: "Probe page",
   description: "Test tool: page a fixed list with a cursor bound to the SHA.",
-  org: "required",
+  org: "one",
   inputShape: { workspace: z.string(), cursor: z.string().optional() },
   outputSchema: z.object({
     items: z.array(z.string()),
@@ -162,7 +162,7 @@ const probeWait = defineMcpReadTool({
   name: "probe_wait",
   title: "Probe wait",
   description: "Test tool: wait for the test gate.",
-  org: "required",
+  org: "one",
   inputShape: {},
   outputSchema: z.object({ done: z.boolean() }),
   async run() {
@@ -175,7 +175,7 @@ const probeCrash = defineMcpReadTool({
   name: "probe_crash",
   title: "Probe crash",
   description: "Test tool: throw an unexpected error.",
-  org: "optional",
+  org: "all-when-omitted",
   inputShape: {},
   outputSchema: z.object({ done: z.boolean() }),
   async run() {
@@ -402,7 +402,7 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
     const instructions = client.getInstructions() ?? ""
     expect(instructions.length).toBeLessThan(INSTRUCTIONS_MAX_CHARS)
     expect(instructions.slice(0, INSTRUCTIONS_HEAD_CHARS)).toContain(
-      "ctxpipe serves the default branch; do not use it for your current repository",
+      "ctxpipe holds this organization's context",
     )
     expect(instructions).toContain(`\n- ${seed.orgSlug}: payments, platform`)
     expect(instructions).not.toContain(otherOrgs[0]?.slug)
@@ -492,11 +492,15 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       for (const org of orgs) expect(instructions).toContain(`\n- ${org.slug}:`)
       expect(instructions).not.toContain(otherOrgs[0]?.slug ?? "")
       // 50 new Workspaces + payments, platform and operations.
-      const shown = (instructions.match(/-service-team-\d+-\d+/g) ?? []).length
+      const shown = (
+        instructions.match(
+          /(?<=[:,] )(?:[a-z]+-service-team-\d+-\d+|payments|platform|operations)(?=,|\n|$)/g,
+        ) ?? []
+      ).length
       const more = Number(
         instructions.match(/\[and (\d+) more Workspaces/)?.[1] ?? 0,
       )
-      expect(shown + 3 + more).toBe(53)
+      expect(shown + more).toBe(53)
       // Each org shows Workspaces, so a large org hides no other org.
       for (const index of [0, 1, 2]) {
         expect(instructions).toContain(`-service-team-${index}-0`)
@@ -528,7 +532,8 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       "org",
       "workspace",
     ])
-    expect(probe?.inputSchema.required).toEqual(["org", "workspace"])
+    // A call can omit org when the connection has one org.
+    expect(probe?.inputSchema.required).toEqual(["workspace"])
     expect(probe?.outputSchema?.properties).toHaveProperty("served")
     expect(a.tools[1]?._meta).toBeUndefined()
     expect(
@@ -854,6 +859,23 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       workspace: "operations",
     })
     expect(result.isError).toBeFalsy()
+    // With more than one org, a call that omits org names the valid orgs.
+    const omitted = failure(
+      await call(client, "probe_workspace", { workspace: "operations" }),
+    )
+    expect(omitted).toMatchObject({ code: "org_required" })
+    expect(omitted?.message).toContain(String(otherOrgs[1]?.slug))
+    expect(omitted?.message).toContain(seed.orgSlug)
+    await client.close()
+  })
+
+  it("reads the only org of a connection when a call omits org (ADR-051 section 12)", async () => {
+    const client = await connect()
+    const result = await call(client, "probe_workspace", {
+      workspace: "payments",
+    })
+    expect(result.isError).toBeFalsy()
+    expect(result.structuredContent).toMatchObject({ org: seed.orgSlug })
     await client.close()
   })
 
@@ -922,11 +944,18 @@ describe("MCP tool framework (Postgres + MCP SDK Client)", () => {
       "find_symbol",
       "read_file",
       "list_files",
-      "get_related",
+      "follow_links",
     ])
     for (const tool of tools) {
       expect(tool.annotations).toEqual(READ_TOOL_ANNOTATIONS)
     }
+    // The three core tools load upfront; the others load on demand
+    // (ADR-051 section 12).
+    expect(
+      tools
+        .filter((tool) => tool._meta?.["anthropic/alwaysLoad"] === true)
+        .map((tool) => tool.name),
+    ).toEqual(["search_knowledge", "search_code", "read_file"])
     const { resourceTemplates } = await client.listResourceTemplates()
     expect(resourceTemplates.map((template) => template.uriTemplate)).toEqual([
       "ctxpipe://{org}/{workspace}/{+ref}",
