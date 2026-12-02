@@ -18,19 +18,19 @@ import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
  */
 
 const src = join(import.meta.dirname, "..", "..")
-let root: string
+let scratchDir: string
 let launcher: string
 const dataFolders: string[] = []
 
 beforeAll(async () => {
   // The launcher and the child scripts; only root runs them.
-  root = await mkdtemp("/var/tmp/ctxpipe-real-path-")
-  launcher = buildNoLandlockLauncher(root)
+  scratchDir = await mkdtemp("/var/tmp/ctxpipe-real-path-")
+  launcher = buildNoLandlockLauncher(scratchDir)
 })
 
 afterAll(async () => {
   for (const path of dataFolders) await removeJobTree(path)
-  await rm(root, { recursive: true, force: true })
+  await rm(scratchDir, { recursive: true, force: true })
 })
 
 /**
@@ -108,7 +108,7 @@ function listens(port: number): Promise<boolean> {
  * then runs `body`.
  */
 async function jobScript(name: string, body: string): Promise<string> {
-  const script = join(root, `${name}.ts`)
+  const script = join(scratchDir, `${name}.ts`)
   await writeFile(
     script,
     `import { prepareRepositoryScope } from "${src}/domain/repositories/scopeLayout.ts"
@@ -209,19 +209,23 @@ console.log("EXIT", exitCode)`,
       expect(result.output, result.output).toContain("EXIT 0")
     const read = async (checkout: string, file: string) =>
       Number((await readFile(join(checkout, file), "utf8")).trim())
-    const [a, b] = await Promise.all(
-      results.map(async ({ output }) => {
-        const checkout = checkoutOf(output)
-        return {
-          checkout,
-          ask: Number(/^ASK (\S+)$/m.exec(output)?.[1]),
-          start: await read(checkout, "start"),
-          end: await read(checkout, "end"),
-          uid: await read(checkout, "uid"),
-        }
-      }),
-    )
-    return { a: a as NonNullable<typeof a>, b: b as NonNullable<typeof b> }
+    const record = async ({ output }: { output: string }) => {
+      const checkout = checkoutOf(output)
+      return {
+        checkout,
+        ask: Number(/^ASK (\S+)$/m.exec(output)?.[1]),
+        start: await read(checkout, "start"),
+        end: await read(checkout, "end"),
+        uid: await read(checkout, "uid"),
+      }
+    }
+    const [one, two] = await Promise.all([
+      record(results[0]),
+      record(results[1]),
+    ])
+    // `a` is the job that started first.
+    const [a, b] = one.start <= two.start ? [one, two] : [two, one]
+    return { a, b }
   }
 
   it("run the same command at the same time without the sandbox (control)", async () => {
@@ -272,5 +276,23 @@ console.log("NEXT UID", again.stdout.trim())`,
     expect(during, result.output).toBeGreaterThanOrEqual(4)
     expect(result.output, result.output).toContain("EXIT 0 LEFT 0")
     expect(result.output).toMatch(/NEXT UID \d+/)
+  }, 120_000)
+
+  it("ends a process that the job leaves stopped", async () => {
+    const script = await jobScript(
+      "stopped",
+      `const result = await job(["sh", "-c", "id -u > uid; sleep 300 & kill -STOP $!; sleep 0.2; grep '^State:' /proc/$!/status > state"])
+const { processesOf } = await import("${src}/test/processes.ts")
+const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
+const state = (await Bun.file(checkout + "/state").text()).trim()
+console.log("STATE", state, "EXIT", result.exitCode, "LEFT", (await processesOf(uid)).length)`,
+    )
+    const result = await runChild(
+      ["bun", script, "org_stopped", "repo_stopped"],
+      childEnv(),
+    )
+    // The process was stopped when the main process of the job ended.
+    expect(result.output, result.output).toMatch(/STATE State:\s+T \(stopped\)/)
+    expect(result.output, result.output).toMatch(/EXIT 0 LEFT 0$/m)
   }, 120_000)
 })
