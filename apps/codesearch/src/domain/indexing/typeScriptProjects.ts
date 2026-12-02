@@ -67,7 +67,7 @@ async function readJson(
 }
 
 /** tsconfig files are JSONC: drop comments and trailing commas outside strings. */
-export function stripJsonComments(text: string): string {
+function stripJsonComments(text: string): string {
   let out = ""
   for (let i = 0; i < text.length; i++) {
     const char = text[i]
