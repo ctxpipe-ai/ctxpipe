@@ -1,6 +1,9 @@
 "use client"
 import { useEffect, useSyncExternalStore } from "react"
-import type { ModalOverlayProps } from "react-aria-components"
+import type {
+  ModalOverlayProps,
+  ModalRenderProps,
+} from "react-aria-components"
 import {
   composeRenderProps,
   ModalOverlay,
@@ -10,20 +13,27 @@ import {
 import { tv } from "@/lib/utils"
 
 /*
+ * A closed modal leaves the page at once. React Aria keeps a closing modal
+ * until each running animation of the overlay and the modal ends. An
+ * animation ends only on a frame, and a busy page draws few frames, so a
+ * 100 ms fade-out kept the modal for more than 1 second (CTX-1931). Thus
+ * there is no exit animation, and `entering` stops the enter animation when
+ * the modal closes while it fades in.
+ *
  * `duration-100` also sets `transition-duration`, and the initial
- * `transition-property` is `all`. A new page height or content height during
- * the exit then makes a height transition, and the next change cancels it.
- * React Aria waits for every animation of the overlay and the modal, ignores
- * the cancel, and so never removes the modal. `transition-none` stops this.
+ * `transition-property` is `all`. A new page height or content height then
+ * makes a height transition, and React Aria also waits for it. The next change
+ * cancels it, React Aria ignores the cancel, and so never removes the modal.
+ * `transition-none` stops this.
  */
+const entering = ({ isEntering, isExiting }: ModalRenderProps) =>
+  isEntering && !isExiting
+
 const overlayStyles = tv({
   base: "transition-none absolute top-0 left-0 w-full h-(--page-height) isolate z-20 bg-black/[45%] text-center backdrop-blur-sm",
   variants: {
     isEntering: {
       true: "animate-in fade-in duration-100 ease-out",
-    },
-    isExiting: {
-      true: "animate-out fade-out duration-100 ease-in",
     },
   },
 })
@@ -38,9 +48,6 @@ const modalStyles = tv({
     },
     isEntering: {
       true: "animate-in zoom-in-105 ease-out duration-100",
-    },
-    isExiting: {
-      true: "animate-out zoom-out-95 ease-in duration-100",
     },
   },
   defaultVariants: {
@@ -64,7 +71,7 @@ function addOpenModals(change: number) {
   for (const listener of openModalListeners) listener()
 }
 
-/** Counts this modal while it is on the page (also while it fades out). */
+/** Counts this modal while it is on the page. */
 function OpenModalMarker() {
   useEffect(() => {
     addOpenModals(1)
@@ -116,7 +123,12 @@ export function Modal(
     ...overlayProps
   } = props
   return (
-    <ModalOverlay {...overlayProps} className={overlayStyles}>
+    <ModalOverlay
+      {...overlayProps}
+      className={(renderProps) =>
+        overlayStyles({ isEntering: entering(renderProps) })
+      }
+    >
       <OpenModalMarker />
       <div className={frameStyles({ placement })}>
         <RACModal
@@ -126,7 +138,11 @@ export function Modal(
           className={composeRenderProps(
             className,
             (userClassName, renderProps) =>
-              modalStyles({ ...renderProps, size, className: userClassName }),
+              modalStyles({
+                isEntering: entering(renderProps),
+                size,
+                className: userClassName,
+              }),
           )}
         >
           {children}
