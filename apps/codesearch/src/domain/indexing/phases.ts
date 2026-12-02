@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto"
 import {
-  chmod,
   chown,
   mkdir,
+  readdir,
   rename,
   rm,
   stat,
@@ -15,6 +15,7 @@ import { and, eq } from "drizzle-orm"
 
 import type { CheckedPlainGitRemote } from "../../../../../shared/plain-git.js"
 import {
+  repositoryJobsDir,
   ZOEKT_INDEX_DIR,
   zoektStagingDirFromIndexDir,
 } from "../../config/paths.js"
@@ -48,6 +49,7 @@ import {
   worktreeGitDir,
 } from "../repositories/worktrees.js"
 import { runInCheckoutSandbox } from "../sandbox/checkoutSandbox.js"
+import { moveOutputsBack } from "../sandbox/jobOutputs.js"
 import { uploadScipIndex, withScipLock } from "../store/scipStore.js"
 import {
   publishArtifact,
@@ -507,16 +509,19 @@ async function indexRepository(params: {
   const { orgId, repoId } = params.address
   const scopeGid = await prepareRepositoryScope(orgId, repoId)
   // `zoekt-index` runs in the checkout sandbox (ADR-079): it reads the
-  // checkout and writes its shards to a job folder in the staging folder of
-  // the cold volume, so the install is a rename. The staging folder is
-  // root's and cannot be listed, so the job cannot replace its job folder or
-  // find another one. The metadata file is beside it, for the jobs of this
-  // repository to read only.
-  const stagingRoot = zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR)
-  await mkdir(stagingRoot, { recursive: true })
-  await chmod(stagingRoot, 0o711)
-  const jobDir = join(stagingRoot, randomUUID())
+  // checkout and writes its shards to a job folder in the jobs folder of its
+  // repository, which only the jobs of this repository can reach. The
+  // metadata file is beside it, for them to read only. The Zoekt folders stay
+  // closed to each job (decision 6).
+  const jobDir = join(repositoryJobsDir(orgId, repoId), randomUUID())
   const metaPath = `${jobDir}.meta.json`
+  // The broker copies the checked shards to a root folder on the cold
+  // volume, so the install is a rename. The repository cache can be on
+  // another volume (Docker Compose).
+  const stagingDir = join(
+    zoektStagingDirFromIndexDir(ZOEKT_INDEX_DIR),
+    randomUUID(),
+  )
   await mkdir(jobDir)
   try {
     await writeFile(metaPath, JSON.stringify(metadata), { mode: 0o640 })
@@ -564,9 +569,17 @@ async function indexRepository(params: {
     // and mark at a time for each Name keeps a publish from deleting the
     // generation of another, and marks only the shards that it uploaded.
     await zoektPublishLock.run(params.zoektName, async () => {
-      // The job wrote these files: check them before the install.
+      // The job wrote these files: check them before the install. The copy
+      // follows no symlink and reads no hard link or FIFO.
       await checkStagedShards(jobDir, repo)
-      const shardPaths = await installStagedShards(repo, jobDir)
+      await mkdir(stagingDir, { recursive: true, mode: 0o700 })
+      await moveOutputsBack(
+        (await readdir(jobDir)).map((name) => ({
+          jobPath: join(jobDir, name),
+          realPath: join(stagingDir, name),
+        })),
+      )
+      const shardPaths = await installStagedShards(repo, stagingDir)
       await uploadShards(repo, params.address, shardPaths)
     })
     // The disk grows only by index builds and fetches; each makes room after.
@@ -574,6 +587,7 @@ async function indexRepository(params: {
   } finally {
     await removeTree(jobDir)
     await rm(metaPath, { force: true })
+    await rm(stagingDir, { recursive: true, force: true })
   }
 }
 

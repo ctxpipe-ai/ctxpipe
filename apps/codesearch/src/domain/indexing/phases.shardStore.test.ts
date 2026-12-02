@@ -1,13 +1,4 @@
-import {
-  chmod,
-  mkdtemp,
-  readdir,
-  readFile,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises"
-import { tmpdir } from "node:os"
+import { mkdtemp, readdir, readFile, stat, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
 import {
@@ -36,7 +27,13 @@ const { zoektDir, repoCache } = await vi.hoisted(async () => {
   return { zoektDir, repoCache }
 })
 
+import { repositoryJobsDir } from "../../config/paths.js"
 import { removeJobTree } from "../../test/jobTrees.js"
+import { repoCheckoutPath } from "../repositories/paths.js"
+import {
+  closeZoektDirs,
+  prepareRepositoryScope,
+} from "../repositories/scopeLayout.js"
 import { zoektRepositoryName } from "../zoekt/shardPrefix.js"
 import { phaseZoekt } from "./phases.js"
 
@@ -50,14 +47,13 @@ const sha = "b".repeat(40)
 let server: Awaited<ReturnType<typeof startS3Server>>
 let root: string
 let shared: string
-let checkout: string
 
 beforeAll(async () => {
+  // As at the start of codesearch: the Zoekt folders are closed to the jobs.
+  await closeZoektDirs([zoektDir])
   server = await startS3Server()
-  // A checkout is a worktree of the shared clone, as the clone phase makes it.
-  root = await mkdtemp(join(tmpdir(), "phase-store-checkout-"))
-  // A zoekt-index job uid passes through it to the checkout.
-  await chmod(root, 0o711)
+  // The shared clone of the checkouts.
+  root = await mkdtemp(join(repoCache, "clone-"))
   const work = join(root, "work")
   await git(["init", "-q", "-b", "main", work])
   await writeFile(join(work, "a.txt"), "hello needle\n")
@@ -65,9 +61,7 @@ beforeAll(async () => {
   await git([...who, "add", "."], work)
   await git([...who, "commit", "-qm", "c"], work)
   shared = join(root, "shared.git")
-  checkout = join(root, "checkout")
   await git(["clone", "-q", "--bare", work, shared])
-  await git(["worktree", "add", "-q", "--detach", checkout, "main"], shared)
 })
 
 afterEach(() => {
@@ -78,13 +72,20 @@ afterEach(() => {
 
 afterAll(async () => {
   await server?.stop()
-  await rm(root, { recursive: true, force: true })
   await removeJobTree(zoektDir)
   await removeJobTree(repoCache)
 })
 
-function context(repoId: string) {
+/**
+ * A checkout of `repoId` is a worktree of the shared clone in the scope of the
+ * repository, as the clone phase makes it. The job folder path in the argv is
+ * then relative to it, with no data path and no id (ADR-079, decision 7).
+ */
+async function context(repoId: string) {
   const checkoutKey = `rev:${sha}`
+  await prepareRepositoryScope(ORG, repoId)
+  const checkout = repoCheckoutPath(ORG, repoId, "checkout")
+  await git(["worktree", "add", "-q", "--detach", checkout, "main"], shared)
   return {
     // A revision key writes no repository step, so no database is needed.
     db: {} as Db,
@@ -112,16 +113,18 @@ const localCopy = (zoektName: string) =>
 describe("phaseZoekt with a shard store", () => {
   it("moves the shards into cold, uploads them, and writes the local manifest copy", async () => {
     server.stubEnv("prod")
-    const ctx = context("repo_up")
+    const ctx = await context("repo_up")
 
     await phaseZoekt(ctx)
 
     const shards = await shardsOf(ctx.zoektName)
     expect(shards.length).toBeGreaterThan(0)
-    // The job folder of zoekt-index was in the staging folder of the cold
-    // volume (root's, not listable), so the install was a rename there.
+    // The job wrote to the jobs folder of its repository; the cold folder
+    // stayed closed to it (0700), and the broker staged and installed the
+    // shards. No job folder and no staging folder is left.
+    expect((await stat(zoektDir)).mode & 0o777).toBe(0o700)
     expect(await readdir(join(zoektDir, ".build"))).toEqual([])
-    expect((await stat(join(zoektDir, ".build"))).mode & 0o777).toBe(0o711)
+    expect(await readdir(repositoryJobsDir(ORG, "repo_up"))).toEqual([])
     const manifest = JSON.parse(
       await readFile(localCopy(ctx.zoektName), "utf8"),
     )
@@ -139,7 +142,7 @@ describe("phaseZoekt with a shard store", () => {
 
   it("publishes one at a time when two Zoekt phases of one Name overlap", async () => {
     server.stubEnv("prod")
-    const ctx = context("repo_twice")
+    const ctx = await context("repo_twice")
 
     await Promise.all([phaseZoekt(ctx), phaseZoekt(ctx)])
 
@@ -159,7 +162,7 @@ describe("phaseZoekt with a shard store", () => {
     server.stubEnv("prod")
     vi.stubEnv("AWS_ENDPOINT_URL_S3", "http://127.0.0.1:1")
     vi.stubEnv("AWS_MAX_ATTEMPTS", "1")
-    const ctx = context("repo_down")
+    const ctx = await context("repo_down")
 
     await phaseZoekt(ctx)
 
@@ -172,7 +175,7 @@ describe("phaseZoekt with a shard store", () => {
   it("uploads nothing with a read-only shard store, and keeps the shards without a local manifest copy", async () => {
     server.stubEnv("prod")
     vi.stubEnv("CODESEARCH_SHARD_STORE_READ_ONLY", "true")
-    const ctx = context("repo_preview")
+    const ctx = await context("repo_preview")
     const before = await server.keys()
 
     await phaseZoekt(ctx)
@@ -185,7 +188,7 @@ describe("phaseZoekt with a shard store", () => {
   })
 
   it("uploads nothing when no shard store is set", async () => {
-    const ctx = context("repo_local")
+    const ctx = await context("repo_local")
     const before = await server.keys()
 
     await phaseZoekt(ctx)
