@@ -24,6 +24,7 @@ import {
 } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
+import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
 import { processesOf } from "../../test/processes.js"
 import { holdVolumeLock } from "../../test/volumeLockHold.js"
 
@@ -508,33 +509,8 @@ print("leaving")
   })
 
   it("fails closed when the kernel has no Landlock", async () => {
-    // A helper that makes landlock_create_ruleset (444 on x86_64 and arm64)
-    // fail with ENOSYS, as on a kernel without Landlock, and then runs the
-    // wrapper.
-    const helper = join(base, "no-landlock")
-    await writeFile(
-      `${helper}.c`,
-      `#include <errno.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
-#include <stddef.h>
-#include <sys/prctl.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-  struct sock_filter f[] = {
-    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 444, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-  };
-  struct sock_fprog p = {sizeof f / sizeof f[0], f};
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p)) return 99;
-  execv(argv[1], argv + 1);
-  return 98;
-}
-`,
-    )
-    expect(spawnSync("gcc", ["-o", helper, `${helper}.c`]).status).toBe(0)
+    // As on a kernel without Landlock.
+    const helper = buildNoLandlockLauncher(base)
     const { uid: jobUid, folder } = await nextJob()
     const result = await run(
       grants(jobUid, folder),

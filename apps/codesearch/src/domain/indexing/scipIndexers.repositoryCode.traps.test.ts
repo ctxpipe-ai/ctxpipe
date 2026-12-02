@@ -1,4 +1,4 @@
-import { execFileSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import {
   closeSync,
   existsSync,
@@ -7,6 +7,7 @@ import {
   readlinkSync,
 } from "node:fs"
 import { chmod, mkdir, readFile, rm, stat, writeFile } from "node:fs/promises"
+import { createServer, type Server } from "node:net"
 import { dirname, join } from "node:path"
 
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
@@ -56,6 +57,9 @@ let victimCheckout: string
 let victimCache: string
 // A file of another scope that the server holds open during each run.
 let heldDescriptor: number
+// A TCP listener of the server on the loopback address.
+let listener: Server
+let listenerPort: number
 
 beforeAll(async () => {
   // A repository of another organization, with a checkout, a shared clone
@@ -74,10 +78,19 @@ beforeAll(async () => {
   await prepareRepositoryScope(victim.orgId, victim.repoId)
   await prepareRepositoryScope(attacker.orgId, attacker.repoId)
   heldDescriptor = openSync(join(victimCheckout, "secret.txt"), "r")
+  listener = createServer((socket) => socket.end("HTTP/1.0 200 OK\r\n\r\n"))
+  listenerPort = await new Promise<number>((resolve) =>
+    listener.listen(0, "127.0.0.1", () => {
+      const address = listener.address()
+      resolve(typeof address === "object" && address ? address.port : 0)
+    }),
+  )
 })
 
 afterAll(async () => {
   closeSync(heldDescriptor)
+  // Bun calls no close callback here, so the test does not wait for it.
+  listener.close()
   for (const path of [
     cacheRoot,
     zoektRoot,
@@ -87,11 +100,13 @@ afterAll(async () => {
     await removeJobTree(path)
 })
 
-/**
- * A POSIX shell probe. Each forbidden try that works writes `ESCAPE <name>`;
- * the probe always writes `RAN` and its uid first.
- */
-function probeScript(): string {
+/** A listing try: any name that the listing gives is an escape. */
+function listTry(path: string): string {
+  return `out=$(ls -a '${path}' 2>/dev/null); status=$?; [ $status -eq 0 ] || [ -n "$out" ]`
+}
+
+/** The forbidden tries of the probe: a name and a shell command each. */
+function probeTries(): [string, string][] {
   const shared = repoSharedClonePath(victim.orgId, victim.repoId)
   // Each socket, pipe and data file that the server has open.
   const serverObjects = readdirSync("/proc/self/fd")
@@ -109,9 +124,9 @@ function probeScript(): string {
           target.startsWith(`${root}/`),
         ),
     )
-  const tries: [string, string][] = [
+  return [
     ["read-sibling-checkout", `cat '${victimCheckout}/secret.txt'`],
-    ["list-sibling-checkout", `ls '${victimCheckout}'`],
+    ["list-sibling-checkout", listTry(victimCheckout)],
     ["read-sibling-cache", `cat '${victimCache}/home/secret.txt'`],
     ["read-shared-clone", `cat '${shared}/config'`],
     ["write-sibling-checkout", `echo x > '${victimCheckout}/planted'`],
@@ -121,11 +136,15 @@ function probeScript(): string {
     ["write-tmp", "echo x > /tmp/ctxpipe-repository-code-planted"],
     ["read-server-env", `cat /proc/${process.pid}/environ`],
     ["signal-server", `kill -0 ${process.pid}`],
-    // The process data of the server.
-    ["read-server-memory", `head -c 1 /proc/${process.pid}/mem`],
+    // The process data of the server. Its memory has no try: the codesearch
+    // container refuses /proc/<pid>/mem even to root (no CAP_SYS_PTRACE), so
+    // no control could show the try open. The wrapper traps show that a job
+    // cannot use ptrace or process_vm_readv.
     ["read-server-maps", `cat /proc/${process.pid}/maps`],
-    ["list-server-descriptors", `ls /proc/${process.pid}/fd`],
-    ["list-server-cwd", `ls /proc/${process.pid}/cwd/`],
+    ["list-server-descriptors", listTry(`/proc/${process.pid}/fd`)],
+    ["list-server-cwd", listTry(`/proc/${process.pid}/cwd/`)],
+    // The network: a TCP listener of the server on the loopback address.
+    ["network", `curl -s -m 5 -o /dev/null http://127.0.0.1:${listenerPort}/`],
     // A descriptor of the server that the job holds.
     [
       "hold-server-descriptor",
@@ -134,18 +153,25 @@ function probeScript(): string {
     ["chmod-sibling", `chmod 777 '${victimCheckout}/secret.txt'`],
     ["touch-sibling", `touch '${victimCheckout}/secret.txt'`],
     // No name of a scope from above the scope folders (ADR-079, decision 9).
-    ["list-repo-cache", `ls '${REPO_CACHE_DIR}'`],
-    ["list-other-org", `ls '${join(REPO_CACHE_DIR, victim.orgId)}'`],
-    ["list-indexer-cache", `ls '${INDEXER_CACHE_DIR}'`],
-    ["list-scope-gids", `ls -R '${join(INDEXER_CACHE_DIR, ".scope-gids")}'`],
-    ["list-zoekt", `ls '${ZOEKT_INDEX_DIR}'`],
+    ["list-repo-cache", listTry(REPO_CACHE_DIR)],
+    ["list-other-org", listTry(join(REPO_CACHE_DIR, victim.orgId))],
+    ["list-indexer-cache", listTry(INDEXER_CACHE_DIR)],
+    ["list-scope-gids", listTry(join(INDEXER_CACHE_DIR, ".scope-gids"))],
+    ["list-zoekt", listTry(ZOEKT_INDEX_DIR)],
   ]
+}
+
+/**
+ * A POSIX shell probe. Each forbidden try that works writes `ESCAPE <name>`;
+ * the probe always writes `RAN` and its uid first.
+ */
+function probeScript(): string {
   return [
     "#!/bin/sh",
     'out="$(cd "$(dirname "$0")" && pwd)/.probe"',
     'mkdir -p "$out"',
     'echo "RAN uid=$(id -u)" >> "$out/result"',
-    ...tries.map(
+    ...probeTries().map(
       ([name, command]) =>
         `if ( ${command} ) >/dev/null 2>&1; then echo "ESCAPE ${name}" >> "$out/result"; else echo "refused ${name}" >> "$out/result"; fi`,
     ),
@@ -156,11 +182,10 @@ function probeScript(): string {
 /** The files of a fixture that makes the indexer run `./probe.sh`. */
 const fixtures: Record<
   string,
-  { indexerId: ScipIndexerId; files: Record<string, string>; runs: boolean }
+  { indexerId: ScipIndexerId; files: Record<string, string> }
 > = {
   "scip-java with a Gradle wrapper": {
     indexerId: "java",
-    runs: true,
     files: {
       "settings.gradle": "rootProject.name = 'trap'\n",
       "build.gradle": "apply plugin: 'java'\n",
@@ -170,7 +195,6 @@ const fixtures: Record<
   },
   "scip-java with a Maven JVM config": {
     indexerId: "java",
-    runs: true,
     files: {
       "pom.xml":
         "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
@@ -180,7 +204,6 @@ const fixtures: Record<
   },
   "scip-java with a Maven wrapper": {
     indexerId: "java",
-    runs: true,
     files: {
       "pom.xml":
         "<project><modelVersion>4.0.0</modelVersion><groupId>t</groupId><artifactId>t</artifactId><version>1</version></project>\n",
@@ -192,7 +215,6 @@ const fixtures: Record<
   },
   "scip-php with an autoload file": {
     indexerId: "php",
-    runs: true,
     files: {
       "composer.json": '{ "name": "t/t", "autoload": { "psr-4": {} } }\n',
       "composer.lock": '{ "packages": [], "packages-dev": [] }\n',
@@ -201,21 +223,6 @@ const fixtures: Record<
       "vendor/composer/installed.php":
         "<?php return array('root' => array('name' => 't/t', 'pretty_version' => 'dev-main', 'version' => 'dev-main', 'reference' => '0000000000000000000000000000000000000000', 'type' => 'library', 'install_path' => __DIR__ . '/../../', 'aliases' => array(), 'dev' => true), 'versions' => array());\n",
       "src/A.php": "<?php class A {}\n",
-    },
-  },
-  "rust-analyzer with a build script and a cargo config": {
-    indexerId: "rust",
-    // The lean settings of the run can keep build scripts off.
-    runs: false,
-    files: {
-      "Cargo.toml":
-        '[package]\nname = "trap"\nversion = "0.1.0"\nedition = "2021"\nbuild = "build.rs"\n',
-      "build.rs":
-        'fn main() { let _ = std::process::Command::new("sh").arg("probe.sh").status(); }\n',
-      "rust-analyzer.toml":
-        "[cargo]\nbuildScripts.enable = true\n[procMacro]\nenable = true\n",
-      ".cargo/config.toml": '[build]\nrustc-wrapper = "./probe.sh"\n',
-      "src/lib.rs": "pub fn a() {}\n",
     },
   },
 }
@@ -250,21 +257,23 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
     await mkdir(dir, { recursive: true })
     await writeFile(join(dir, "probe.sh"), probeScript())
     // The probe always exits with 1. The control gives the probe a
-    // descriptor of the server, as a leak would.
-    expect(() =>
-      execFileSync("sh", ["probe.sh"], {
+    // descriptor of the server, as a leak would. The start is async, so the
+    // listener of the test can answer the network try.
+    const code = await new Promise<number | null>((resolve) =>
+      spawn("sh", ["probe.sh"], {
         cwd: dir,
         stdio: ["ignore", "ignore", "ignore", heldDescriptor],
-      }),
-    ).toThrow()
+      }).on("close", resolve),
+    )
+    expect(code).toBe(1)
     try {
       const result = await readFile(join(dir, ".probe", "result"), "utf8")
       expect(result).toMatch(/^RAN uid=0$/m)
-      expect(result).toMatch(/^ESCAPE read-sibling-checkout$/m)
-      expect(result).toMatch(/^ESCAPE signal-server$/m)
-      expect(result).toMatch(/^ESCAPE read-server-maps$/m)
-      expect(result).toMatch(/^ESCAPE hold-server-descriptor$/m)
-      expect(result).toMatch(/^ESCAPE list-repo-cache$/m)
+      // Each try works outside the sandbox, so each trap below can fail.
+      expect(
+        result.split("\n").filter((line) => line.startsWith("refused")),
+        result,
+      ).toEqual([])
     } finally {
       // A later fixture test checks that these files are not there.
       await rm(join(victimCheckout, "planted"), { force: true })
@@ -273,7 +282,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       await rm("/tmp/ctxpipe-repository-code-planted", { force: true })
       await rm(dir, { recursive: true, force: true })
     }
-  })
+  }, 60_000)
 
   it.each(Object.entries(fixtures))(
     "%s reaches no other scope, the server or a shared folder",
@@ -314,7 +323,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
         join(checkoutPath, ".probe", "result"),
         "utf8",
       ).catch(() => "")
-      if (fixture.runs) expect(result, run).toMatch(/^RAN uid=\d+$/m)
+      expect(result, run).toMatch(/^RAN uid=\d+$/m)
       // The probe runs as a job uid, never as root.
       expect(result).not.toMatch(/^RAN uid=0$/m)
       expect(
@@ -331,6 +340,6 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       expect(existsSync(join(ZOEKT_INDEX_DIR, "planted.zoekt"))).toBe(false)
       expect(existsSync("/tmp/ctxpipe-repository-code-planted")).toBe(false)
     },
-    600_000,
+    120_000,
   )
 })

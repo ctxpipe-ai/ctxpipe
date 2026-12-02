@@ -1,4 +1,4 @@
-import { spawn, spawnSync } from "node:child_process"
+import { spawn } from "node:child_process"
 import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises"
 import { createConnection } from "node:net"
 import { join } from "node:path"
@@ -7,6 +7,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest"
 
 import { testDataFolder } from "../../test/dataFolders.js"
 import { removeJobTree } from "../../test/jobTrees.js"
+import { buildNoLandlockLauncher } from "../../test/noLandlockLauncher.js"
 
 /*
  * ADR-079, decisions 8 and 9: the real start path and the real job path of
@@ -24,30 +25,7 @@ const dataFolders: string[] = []
 beforeAll(async () => {
   // The launcher and the child scripts; only root runs them.
   root = await mkdtemp("/var/tmp/ctxpipe-real-path-")
-  launcher = join(root, "no-landlock")
-  await writeFile(
-    `${launcher}.c`,
-    `#include <errno.h>
-#include <linux/filter.h>
-#include <linux/seccomp.h>
-#include <stddef.h>
-#include <sys/prctl.h>
-#include <unistd.h>
-int main(int argc, char **argv) {
-  struct sock_filter f[] = {
-    BPF_STMT(BPF_LD | BPF_W | BPF_ABS, offsetof(struct seccomp_data, nr)),
-    BPF_JUMP(BPF_JMP | BPF_JEQ | BPF_K, 444, 0, 1),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ERRNO | ENOSYS),
-    BPF_STMT(BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
-  };
-  struct sock_fprog p = {sizeof f / sizeof f[0], f};
-  if (prctl(PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) || prctl(PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &p)) return 99;
-  execvp(argv[1], argv + 1);
-  return 98;
-}
-`,
-  )
-  expect(spawnSync("gcc", ["-o", launcher, `${launcher}.c`]).status).toBe(0)
+  launcher = buildNoLandlockLauncher(root)
 })
 
 afterAll(async () => {
@@ -84,7 +62,7 @@ function runChild(
   argv: string[],
   env: Record<string, string>,
   stopWhen?: () => Promise<boolean>,
-): Promise<{ code: number | null; output: string; stopped: boolean }> {
+): Promise<{ code: number | null; output: string }> {
   return new Promise((resolve) => {
     const child = spawn(argv[0] as string, argv.slice(1), {
       cwd: join(src, ".."),
@@ -107,7 +85,7 @@ function runChild(
     child.on("close", (code) => {
       clearTimeout(timer)
       clearInterval(poll)
-      resolve({ code, output, stopped })
+      resolve({ code, output })
     })
   })
 }
@@ -141,6 +119,7 @@ const scopeGid = await prepareRepositoryScope(orgId, repoId)
 const checkout = repoCheckoutPath(orgId, repoId, "default")
 await (await import("node:fs/promises")).mkdir(checkout, { recursive: true })
 console.log("CHECKOUT " + checkout)
+const job = (argv: string[]) => runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv, cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
 ${body}
 `,
   )
@@ -177,7 +156,7 @@ describe("a job of codesearch on a kernel without Landlock", () => {
     const script = await jobScript(
       "closed",
       `try {
-  await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "touch ran"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+  await job(["sh", "-c", "touch ran"])
   console.log("JOB RAN")
 } catch (error) {
   console.log("JOB REFUSED", error instanceof Error ? error.message : String(error))
@@ -215,7 +194,7 @@ describe("two codesearch tasks on one data volume", () => {
     const env = childEnv()
     const script = await jobScript(
       "task",
-      `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "cut -d' ' -f1 /proc/uptime > start; id -u > uid; sleep 2; cut -d' ' -f1 /proc/uptime > end"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+      `const result = await job(["sh", "-c", "cut -d' ' -f1 /proc/uptime > start; id -u > uid; sleep 2; cut -d' ' -f1 /proc/uptime > end"])
 console.log("EXIT", result.exitCode)`,
     )
     const first = runChild(["bun", script, "org_taska", "repo_taska"], env)
@@ -242,7 +221,8 @@ console.log("EXIT", result.exitCode)`,
     for (const job of [a, b]) expect(job.uid).toBeGreaterThan(0)
     // Each file of the jobs went back to root.
     for (const checkout of checkouts)
-      expect((await stat(join(checkout, "uid"))).uid).toBe(0)
+      for (const file of ["start", "uid", "end"])
+        expect((await stat(join(checkout, file))).uid).toBe(0)
   }, 240_000)
 })
 
@@ -253,13 +233,13 @@ describe("a job that fights the reaper", () => {
   it("ends with each of its processes, and the uid is free again", async () => {
     const script = await jobScript(
       "fight",
-      `const result = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+      `const result = await job(["sh", "-c", "id -u > uid; setsid sleep 300 & (sleep 300 & kill -STOP $!); (while true; do kill -CONT -1 2>/dev/null; done) & sleep 1; u=$(id -u); n=0; for f in /proc/[0-9]*/status; do grep -qE \\"^Uid:[[:space:]]+$u[[:space:]]\\" $f 2>/dev/null && n=$((n+1)); done; echo $n > during"])
 const { processesOf } = await import("${src}/test/processes.ts")
 const uid = Number((await Bun.file(checkout + "/uid").text()).trim())
 const left = (await processesOf(uid)).length
 const during = (await Bun.file(checkout + "/during").text()).trim()
 console.log("DURING", during, "EXIT", result.exitCode, "LEFT", left)
-const again = await runInCheckoutSandbox({ kind: "scip", orgId, scopeGid, read: [], write: [checkout], argv: ["id", "-u"], cwd: checkout, env: { PATH: "/usr/bin:/bin" } })
+const again = await job(["id", "-u"])
 console.log("NEXT UID", again.stdout.trim())`,
     )
     const result = await runChild(
