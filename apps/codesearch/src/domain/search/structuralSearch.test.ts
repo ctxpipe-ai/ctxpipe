@@ -376,13 +376,14 @@ describe("runStructuralSearch and ast-grep run", () => {
   // `scan` with a rule on stdin replaces `run --pattern`; each search finds
   // the files that `run` finds. With a language, neither searches a file
   // whose name has no extension of that language, also when it is named. A
-  // pattern of one metavariable, which `scan` refuses, still goes to `run`.
+  // pattern of one metavariable, which `scan` refuses, still goes to `run`,
+  // over the whole checkout.
   it.each([
     { pattern: "echo $A", lang: "bash", paths: ["bin/script"] },
     { pattern: "echo $A", lang: "bash", paths: ["."] },
     { pattern: "echo $A", lang: undefined, paths: ["."] },
-    { pattern: "$A", lang: "bash", paths: ["run.sh"] },
-    { pattern: "$A", lang: undefined, paths: ["run.sh"] },
+    { pattern: "$A", lang: "bash", paths: ["."] },
+    { pattern: "$A", lang: undefined, paths: ["."] },
     { pattern: "String $F() => $E;", lang: undefined, paths: ["main.dart"] },
   ])(
     "finds the files of ast-grep run: $pattern $lang $paths",
@@ -658,7 +659,37 @@ describe("a search of one metavariable", () => {
     ).rejects.toBeInstanceOf(StructuralSearchInputError)
   })
 
-  it("keeps only the matches in the requested paths", async () => {
+  it("refuses paths: `run` searches the whole checkout, and a path filter after the file size limit can lose matches", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(join(checkoutPath, "in"), { recursive: true })
+    await expect(
+      runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "$A",
+        lang: "bash",
+        paths: [join(checkoutPath, "in")],
+        limit: 10,
+      }),
+    ).rejects.toBeInstanceOf(StructuralSearchInputError)
+  })
+
+  it("refuses a language that ast-grep does not name: it would be request text in argv", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(checkoutPath)
+    await expect(
+      runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "$A",
+        lang: "org_secret",
+        paths: [checkoutPath],
+        limit: 10,
+      }),
+    ).rejects.toBeInstanceOf(StructuralSearchInputError)
+  })
+
+  it("searches the whole checkout with a language of ast-grep", async () => {
     const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, "in"), { recursive: true })
     await writeFile(join(checkoutPath, "in", "a.sh"), "echo a\n")
@@ -670,14 +701,14 @@ describe("a search of one metavariable", () => {
         checkoutPath,
         pattern: "$A",
         lang: "bash",
-        paths: [join(checkoutPath, "in")],
+        paths: [checkoutPath],
         limit: 1000,
       })
       expect(
         new Set(
           matches.map((match) => relative(checkoutPath, String(match.file))),
         ),
-      ).toEqual(new Set(["in/a.sh"]))
+      ).toEqual(new Set(["in/a.sh", "out.sh"]))
     } finally {
       vi.unstubAllGlobals()
     }

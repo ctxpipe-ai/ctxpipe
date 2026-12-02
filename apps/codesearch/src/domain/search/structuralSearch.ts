@@ -101,7 +101,7 @@ function astGrepRule(
  * fixed name (ADR-079, decision 7), and each match gets its capture back
  * under the requested name. Undefined for each other pattern.
  */
-export function isMetavariable(pattern: string): boolean {
+function isMetavariable(pattern: string): boolean {
   return /^(\$\$\$|\$(\$\$)?[A-Z_][A-Z0-9_]*)$/.test(pattern)
 }
 
@@ -143,7 +143,10 @@ export function buildAstGrepArgv(input: {
   ]
 }
 
-/** A search of one metavariable takes no globs: they would be in argv. */
+/**
+ * A search of one metavariable with globs, paths or an unknown language:
+ * they would be in argv.
+ */
 export class StructuralSearchInputError extends Error {}
 
 async function parseMatch(
@@ -285,9 +288,25 @@ export async function runStructuralSearch(input: {
     input.checkoutPath,
     input.paths,
   )
-  if (isMetavariable(input.pattern) && input.globs?.length)
+  const paths = resolved.paths.map(
+    (path) => relative(resolved.checkoutPath, path) || ".",
+  )
+  // `run` takes the pattern and the language in argv, and no rules file. So
+  // a search of one metavariable takes no globs and no paths (the whole
+  // checkout), and only a language name of ast-grep: no request text goes
+  // into argv (ADR-079, decision 7).
+  const metavariable = isMetavariable(input.pattern)
+  if (metavariable && (input.globs?.length || paths.some((p) => p !== ".")))
     throw new StructuralSearchInputError(
-      "A pattern of one metavariable takes no globs",
+      "A pattern of one metavariable takes no globs and no paths",
+    )
+  if (
+    metavariable &&
+    input.lang !== undefined &&
+    !(AST_GREP_LANGUAGES as readonly string[]).includes(input.lang)
+  )
+    throw new StructuralSearchInputError(
+      `A pattern of one metavariable takes only one of these languages: ${AST_GREP_LANGUAGES.join(", ")}`,
     )
   const scopeGid = await prepareRepositoryScope(input.orgId, input.repoId)
   // The job cannot replace the job folder: its parent is root's.
@@ -297,20 +316,17 @@ export async function runStructuralSearch(input: {
   )
   await mkdir(jobDir)
   try {
-    const paths = resolved.paths.map(
-      (path) => relative(resolved.checkoutPath, path) || ".",
-    )
-    const scope = ruleScope(input.globs ?? [], paths)
-    const metavariable = isMetavariable(input.pattern)
-    if (metavariable) {
-      // No rules file: `run` takes the pattern in argv, and the broker keeps
-      // only the matches in the paths.
-    } else if (input.lang) {
+    if (!metavariable && input.lang) {
       await writeFile(
         join(jobDir, "rules.yml"),
-        astGrepRule(input.pattern, input.lang, scope),
+        astGrepRule(
+          input.pattern,
+          input.lang,
+          ruleScope(input.globs ?? [], paths),
+        ),
       )
-    } else {
+    } else if (!metavariable) {
+      const scope = ruleScope(input.globs ?? [], paths)
       await mkdir(join(jobDir, "check"))
       for (const language of AST_GREP_LANGUAGES)
         await writeFile(
