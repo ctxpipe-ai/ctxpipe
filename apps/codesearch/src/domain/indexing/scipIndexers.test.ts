@@ -426,42 +426,74 @@ describe("runScipIndexer", () => {
     }
   })
 
-  it("fails the Python run, and starts no indexer, when a symlink leaves the checkout", async () => {
-    const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
-    const checkoutPath = join(directory, "checkout")
-    const shardPath = join(directory, "shards", "python.scip")
-    writeFiles(directory, {
-      "outside.py": "SECRET = 1\n",
-      "checkout/app/main.py": "x = 1\n",
-      // The shard of an earlier run.
-      "shards/python.scip": "stale",
-    })
-    symlinkSync(
-      join(directory, "outside.py"),
-      join(checkoutPath, "app/link.py"),
-    )
-    symlinkSync("../main.py", join(checkoutPath, "app/inside.py"))
-    const spawn = vi.fn()
-    vi.stubGlobal("Bun", { spawn })
+  // Each indexer: the argv table has a row for each indexer but pyrefly.
+  const SCIP_INDEXER_IDS = [
+    "python",
+    ...Object.keys(SCIP_INDEXER_ARGV),
+  ] as ScipIndexerId[]
 
-    try {
-      await expect(
-        runScipIndexer({
-          orgId: "org_test",
-          repoId: "repo_test",
-          indexerId: "python",
-          checkoutPath,
-          shardPath,
-        }),
-      ).rejects.toThrow(
-        "Python code intelligence was not indexed: the repository has symlinks to paths outside it (app/link.py)",
+  // Each indexer runs as root and can follow a symlink of the repository.
+  // A file link and a folder link that leave the checkout (here into the
+  // checkout of another scope) make each indexer skip cleanly: no indexer
+  // starts, and the shard is empty. A link inside the checkout is fine.
+  it.each(SCIP_INDEXER_IDS)(
+    "skips %s, and starts no indexer, when a symlink leaves the checkout",
+    async (indexerId) => {
+      const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))
+      const checkoutPath = join(directory, "org_a", "checkout")
+      const shardPath = join(directory, "shards", `${indexerId}.scip`)
+      writeFiles(directory, {
+        "org_b/checkout/secret.py": "SECRET = 1\n",
+        "org_b/checkout/lib/util.py": "x = 1\n",
+        "org_a/checkout/app/main.py": "x = 1\n",
+        "org_a/checkout/compile_commands.json": "[]",
+        // The shard of an earlier run.
+        [`shards/${indexerId}.scip`]: "stale",
+      })
+      symlinkSync(
+        join(directory, "org_b/checkout/secret.py"),
+        join(checkoutPath, "app/link.py"),
       )
-      expect(spawn).not.toHaveBeenCalled()
-      expect(existsSync(shardPath)).toBe(false)
-    } finally {
-      await rm(directory, { recursive: true, force: true })
-    }
-  })
+      symlinkSync(
+        join(directory, "org_b/checkout/lib"),
+        join(checkoutPath, "app/lib"),
+      )
+      symlinkSync("../main.py", join(checkoutPath, "app/inside.py"))
+      const info = vi
+        .spyOn(observability.log, "info")
+        .mockImplementation(() => undefined)
+      const spawn = vi.fn()
+      vi.stubGlobal("Bun", { spawn })
+
+      try {
+        await expect(
+          runScipIndexer({
+            orgId: "org_test",
+            repoId: "repo_test",
+            indexerId,
+            checkoutPath,
+            shardPath,
+          }),
+        ).resolves.toEqual({})
+        expect(spawn).not.toHaveBeenCalled()
+        expect(decodeScipIndex(readFileSync(shardPath))).toEqual({
+          documents: [],
+          externalSymbols: [],
+        })
+        expect(info).toHaveBeenCalledWith(
+          expect.objectContaining({
+            step: "codesearch.index.scip.skipped",
+            indexerId,
+            reason: "symlink_outside_checkout",
+            error: expect.stringContaining("app/lib, app/link.py"),
+          }),
+        )
+      } finally {
+        vi.restoreAllMocks()
+        await rm(directory, { recursive: true, force: true })
+      }
+    },
+  )
 
   it("runs Python after the TypeScript run of the same checkout, not between its projects", async () => {
     const directory = await mkdtemp(join(tmpdir(), "scip-indexers-"))

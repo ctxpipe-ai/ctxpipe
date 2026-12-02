@@ -443,6 +443,11 @@ async function verifyShard(
  * Indexers with output flags write there directly. A checkout-scoped mutex
  * serializes indexers that can only write `index.scip`. TypeScript returns
  * an `issue` when only some of its projects could be indexed.
+ *
+ * Each indexer runs as root, and it can follow a symlink of the repository
+ * to the files of another scope. So a checkout with a symlink to a path
+ * outside it is skipped for each indexer, with an empty shard. Zoekt still
+ * indexes it: zoekt-index does not follow symlinks.
  */
 export async function runScipIndexer(input: {
   indexerId: ScipIndexerId
@@ -455,8 +460,26 @@ export async function runScipIndexer(input: {
 }): Promise<{ issue?: string }> {
   const shardPath = resolve(input.shardPath)
 
-  // Join the checkout queue before any await, so runs on one checkout start
-  // in the order they were requested.
+  // In the checkout queue, before any await: runs on one checkout start in
+  // the order they were requested, and the TypeScript run of the checkout
+  // does not add or remove its workspace links during the scan.
+  const outside = await withCheckoutMutex(input.checkoutPath, () =>
+    findSymlinksOutsideCheckout(input.checkoutPath),
+  )
+  if (outside.length > 0) {
+    await mkdir(dirname(shardPath), { recursive: true })
+    const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
+    skipIndexer(
+      { indexerId: input.indexerId },
+      "symlink_outside_checkout",
+      new Error(
+        `The repository has symlinks to paths outside it (${outside.slice(0, 3).join(", ")}${more})`,
+      ),
+    )
+    await writeEmptyShard(shardPath)
+    return {}
+  }
+
   if (input.indexerId === "typescript") {
     return withCheckoutMutex(input.checkoutPath, async () => {
       await mkdir(dirname(shardPath), { recursive: true })
@@ -571,10 +594,8 @@ export async function runScipIndexer(input: {
 }
 
 /**
- * Index the Python files with pyrefly (ADR-078). pyrefly follows symlinks,
- * so a checkout with a symlink to a path outside it is not indexed: the
- * Python run fails with an error that names the symlinks, and the other
- * languages continue.
+ * Index the Python files with pyrefly (ADR-078). `runScipIndexer` skips a
+ * checkout with a symlink to a path outside it.
  */
 async function runPythonIndexer(input: {
   orgId: string
@@ -587,14 +608,6 @@ async function runPythonIndexer(input: {
   await mkdir(dirname(input.shardPath), { recursive: true })
   await rm(input.shardPath, { force: true })
   try {
-    const outside = await findSymlinksOutsideCheckout(input.checkoutPath)
-    if (outside.length > 0) {
-      const names = outside.slice(0, 3).join(", ")
-      const more = outside.length > 3 ? ` and ${outside.length - 3} more` : ""
-      throw new Error(
-        `Python code intelligence was not indexed: the repository has symlinks to paths outside it (${names}${more})`,
-      )
-    }
     await runIndexerProcess({
       indexerId: "python",
       orgId: input.orgId,
@@ -911,6 +924,7 @@ type SkipReason =
   | "pubspec_unreadable"
   | "index_failed"
   | "no_module"
+  | "symlink_outside_checkout"
 
 /**
  * A clean skip: the indexer cannot index this checkout (or this root), and it
