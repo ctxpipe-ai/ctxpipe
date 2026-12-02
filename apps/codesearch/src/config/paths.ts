@@ -77,6 +77,13 @@ export function volumeLockPath(repoCacheDir: string): string {
   return join(dirname(repoCacheDir), ".codesearch-lock")
 }
 
+/**
+ * The file that tells `start.sh` that the start steps under the volume lock
+ * have ended, so that it starts zoekt-webserver. Only root can write its
+ * folder, which `start.sh` makes. Off the image, the folder is missing.
+ */
+export const START_DONE_PATH = "/run/codesearch/started"
+
 /** The file of the key of the scope names, in the repository cache. */
 export function scopeKeyPath(repoCacheDir: string): string {
   return join(repoCacheDir, ".scope-key")

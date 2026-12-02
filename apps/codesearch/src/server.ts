@@ -1,10 +1,14 @@
-import { rm } from "node:fs/promises"
+import { rm, writeFile } from "node:fs/promises"
 
 import type { Serve } from "bun"
 
 import { createApp } from "./app/app.js"
 import { parseEnv } from "./config/env.js"
-import { ZOEKT_INDEX_DIR, zoektStagingDirFromIndexDir } from "./config/paths.js"
+import {
+  START_DONE_PATH,
+  ZOEKT_INDEX_DIR,
+  zoektStagingDirFromIndexDir,
+} from "./config/paths.js"
 import { removeIndexerJobDirs } from "./domain/indexing/indexerCache.js"
 import {
   emptyZoektHotDir,
@@ -59,6 +63,11 @@ await startUnderVolumeLock(async () => {
     await flushEvlog()
     process.exit(1)
   }
+})
+// zoekt-webserver starts now (start.sh): the hot folder holds no shard of an
+// earlier writer. Off the image, no start.sh waits.
+await writeFile(START_DONE_PATH, "").catch((error: NodeJS.ErrnoException) => {
+  if (error.code !== "ENOENT") throw error
 })
 // Fails the start on a malformed CODESEARCH_SHARD_STORE or
 // CODESEARCH_SHARD_STORE_READ_ONLY.
