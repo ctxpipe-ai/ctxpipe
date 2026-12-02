@@ -3,7 +3,7 @@
   "name": "ctxpipe",
   "displayName": "ctxpipe",
   "version": "0.3.0",
-  "description": "Organization engineering context for Claude. Connects the hosted ctxpipe MCP and teaches Claude to search organization knowledge, the graph, and linked code before planning.",
+  "description": "Organization engineering context for Claude. Connects the hosted ctxpipe MCP and teaches Claude the loop ask, open, follow: when a task touches how or why the organization built something, search its issues, pull requests, chat threads, docs and decisions, open the hits, and follow their linked items.",
   "author": {
     "name": "ctxpipe",
     "url": "https://ctxpipe.ai"

@@ -30,7 +30,7 @@ export const findSymbolTool = defineMcpReadTool({
   title: "Find symbol",
   description:
     "Find the definition, references, callers or callees of a symbol in the organization's other repositories (SCIP, default branch). Use it to follow code across repositories after search_code. Do not use it for the repository that you have open: pass that repository in excludeRepositories. Open a returned ref with read_file in a Workspace that links the repository. Narrow the scope when repositories are skipped.",
-  org: "required",
+  org: "one",
   inputShape: {
     workspace: workspaceArgument
       .optional()

@@ -116,7 +116,7 @@ export const listFilesTool = defineMcpReadTool({
     "Each file has a ref for read_file. Send path to go into a folder, and cursor for the next page.",
     "Do not list the repository you have open locally: pass it in excludeRepositories.",
   ].join(" "),
-  org: "required",
+  org: "one",
   inputShape: {
     workspace: workspaceArgument
       .optional()

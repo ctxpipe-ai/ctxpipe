@@ -224,7 +224,7 @@ export const followLinksTool = defineMcpReadTool({
   title: "Follow links",
   description:
     "From an issue, a pull request, a thread or a doc, find what it links to and what links to it: the pull request that fixed an issue, the discussion behind a decision, earlier attempts, owners, dependent services. Use it when the linked items of a result do not hold the full story. Pass the refs in seeds. Add query, or set intent, to rank the items by your question. claims show what connects the top results. A claim is evidence, not a verdict: compare the times and the sources, and decide yourself which source holds.",
-  org: "required",
+  org: "one",
   inputShape: followLinksInputShape,
   outputSchema: z.object({
     workspace: z.string(),

@@ -9,14 +9,15 @@ export const INSTRUCTIONS_MAX_CHARS = 2_048
 export const INSTRUCTIONS_HEAD_CHARS = 512
 
 /**
- * The model "ask, open, follow" (ADR-051 section 12). The first two lines
- * say what ctxpipe holds and when to use it, inside the first 512
- * characters, so a client that cuts the instructions still gets them.
+ * The model "ask, open, follow" (ADR-051 section 12). The first three
+ * lines say what ctxpipe holds, when to use it and when not, inside the
+ * first 512 characters, so a client that cuts the instructions still gets
+ * them.
  */
 export const INSTRUCTION_RULES = [
   "ctxpipe holds this organization's context: its issues, pull requests, chat threads, docs and decisions, and the code of its other repositories.",
-  "Use it when a task touches how or why this organization built something: to find a decision, an owner, an earlier attempt, the discussion behind an issue, or a related change in another repository. Use it also when the task does not name ctxpipe.",
-  "Do not use it for the repository that you have open (use your own tools there, and pass its git remote URL in excludeRepositories), or for general programming facts.",
+  "Use it when a task touches how or why the organization built something: a decision, an owner, an earlier attempt, the talk behind an issue, a change in another repository. Also when the task does not name ctxpipe.",
+  "Do not use it for the repository that you have open (use your own tools; pass its git remote URL in excludeRepositories) or for general coding facts.",
   "How:",
   "1. search_knowledge with a short question or the key terms. A question that spans sources needs several searches.",
   "2. A hit is a preview. Open each hit that you rely on with read_file (several refs in one call).",

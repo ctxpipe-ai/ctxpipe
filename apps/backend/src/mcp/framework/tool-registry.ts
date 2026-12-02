@@ -32,15 +32,21 @@ export const orgArgument = z
     "Org slug from the server instructions. One org for each call. Omit it when the connection has one org.",
   )
 
-type OrgMode = "required" | "optional"
+/**
+ * How a tool gets its org (ADR-051 section 12). `one`: the named org, else
+ * the only org of the connection. `all-when-omitted`: the named org, else
+ * null (the tool reads each org of the connection); a call that names a
+ * `workspace` reads the only org, as `one` does.
+ */
+type OrgMode = "one" | "all-when-omitted"
 
 type ToolInput<Shape extends z.ZodRawShape> = z.infer<z.ZodObject<Shape>> & {
   org?: string
 }
 
 type ToolContext<Mode extends OrgMode> = {
-  /** The resolved org; null only when `org` is optional and omitted. */
-  org: Mode extends "required" ? CallOrg : CallOrg | null
+  /** The resolved org; null only in `all-when-omitted` mode. */
+  org: Mode extends "one" ? CallOrg : CallOrg | null
 }
 
 type McpReadToolDefinition<
@@ -52,10 +58,7 @@ type McpReadToolDefinition<
   title: string
   /** Under 1,000 characters, rule first. */
   description: string
-  /**
-   * `required` on every tool except `list_workspaces`: a call that omits
-   * `org` reads the only org of the connection (ADR-051 section 12).
-   */
+  /** `one` on every tool except `list_workspaces` (see `OrgMode`). */
   org: Mode
   /** Arguments other than `org`; the registry adds `org` first. */
   inputShape: Shape
@@ -151,7 +154,12 @@ export function defineMcpReadTool<
   Mode extends OrgMode,
 >(definition: McpReadToolDefinition<Shape, Output, Mode>): McpReadTool {
   const inputSchema = z.object({
-    org: orgArgument.optional(),
+    org: (definition.org === "one"
+      ? orgArgument
+      : orgArgument.describe(
+          "Org slug from the server instructions. Omit it to list each org of the connection.",
+        )
+    ).optional(),
     ...definition.inputShape,
   })
   const call = async (
@@ -174,7 +182,7 @@ export function defineMcpReadTool<
       const slug =
         typeof args.org === "string"
           ? args.org
-          : definition.org === "required"
+          : definition.org === "one" || args.workspace !== undefined
             ? await onlyToolOrgSlug()
             : undefined
       const output = await withCallOrg(slug, async (org) => {

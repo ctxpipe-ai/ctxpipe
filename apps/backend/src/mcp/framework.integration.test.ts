@@ -80,7 +80,7 @@ const describeWorkspace = defineMcpReadTool({
   name: "probe_workspace",
   title: "Probe Workspace",
   description: "Test tool: resolve one Workspace of the org.",
-  org: "required",
+  org: "one",
   alwaysLoad: true,
   inputShape: { workspace: z.string() },
   outputSchema: z.object({
@@ -102,7 +102,7 @@ const probeRepositories = defineMcpReadTool({
   name: "probe_repositories",
   title: "Probe repositories",
   description: "Test tool: list repository handles after exclusion.",
-  org: "required",
+  org: "one",
   inputShape: { excludeRepositories: z.array(z.string()) },
   outputSchema: z.object({
     repositories: z.array(z.string()),
@@ -126,7 +126,7 @@ const probePage = defineMcpReadTool({
   name: "probe_page",
   title: "Probe page",
   description: "Test tool: page a fixed list with a cursor bound to the SHA.",
-  org: "required",
+  org: "one",
   inputShape: { workspace: z.string(), cursor: z.string().optional() },
   outputSchema: z.object({
     items: z.array(z.string()),
@@ -162,7 +162,7 @@ const probeWait = defineMcpReadTool({
   name: "probe_wait",
   title: "Probe wait",
   description: "Test tool: wait for the test gate.",
-  org: "required",
+  org: "one",
   inputShape: {},
   outputSchema: z.object({ done: z.boolean() }),
   async run() {
@@ -175,7 +175,7 @@ const probeCrash = defineMcpReadTool({
   name: "probe_crash",
   title: "Probe crash",
   description: "Test tool: throw an unexpected error.",
-  org: "optional",
+  org: "all-when-omitted",
   inputShape: {},
   outputSchema: z.object({ done: z.boolean() }),
   async run() {

@@ -16,7 +16,12 @@ describe("buildServerInstructions", () => {
     expect(head).toContain(
       "ctxpipe holds this organization's context: its issues, pull requests, chat threads, docs and decisions",
     )
-    expect(head).toContain("Use it also when the task does not name ctxpipe.")
+    expect(head).toContain("Also when the task does not name ctxpipe.")
+    // The rule for the open repository is whole in the head, with its
+    // argument name.
+    expect(head).toContain(
+      "Do not use it for the repository that you have open (use your own tools; pass its git remote URL in excludeRepositories) or for general coding facts.",
+    )
     expect(text.startsWith(INSTRUCTION_RULES)).toBe(true)
     for (const step of [
       "1. search_knowledge with a short question or the key terms.",

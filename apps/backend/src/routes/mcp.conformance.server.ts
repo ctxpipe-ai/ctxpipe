@@ -47,7 +47,7 @@ const frameworkEcho = defineMcpReadTool({
   name: "conformance_read",
   title: "Conformance Read",
   description: "Return the text. The text `fail` gives a tool error.",
-  org: "optional",
+  org: "all-when-omitted",
   inputShape: { text: z.string() },
   outputSchema: z.object({ text: z.string() }),
   async run({ text }) {

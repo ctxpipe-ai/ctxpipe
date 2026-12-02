@@ -248,6 +248,11 @@ describe("list_workspaces through MCP", () => {
         workspace: "detail",
       })
       expect(result.isError).not.toBe(true)
+      // A connection with one org can leave out org also for one Workspace.
+      const unnamed = await call(client, "list_workspaces", {
+        workspace: "detail",
+      })
+      expect(unnamed.structuredContent).toEqual(result.structuredContent)
       expect(result.structuredContent).toEqual({
         org: seed.orgSlug,
         workspace: "detail",
