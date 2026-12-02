@@ -30,8 +30,8 @@ import {
   repositoryIndexerCacheDir,
   ZOEKT_INDEX_DIR,
 } from "../../config/paths.js"
-import * as observability from "../../observability/logger.js"
 import { removeJobTree } from "../../test/jobTrees.js"
+import { decodeScipIndex } from "../graph/scipProto.js"
 import {
   repoCheckoutPath,
   repoSharedClonePath,
@@ -64,8 +64,8 @@ let listenerPort: number
 
 beforeAll(async () => {
   // A repository of another organization, with a checkout, a shared clone
-  // and a cache, in the scope layout of production.
-  await prepareRepositoryScope(victim.orgId, victim.repoId)
+  // and a cache, in the scope layout of production. The scope is prepared
+  // after its folders exist, so that they get the modes of production.
   victimCheckout = repoCheckoutPath(victim.orgId, victim.repoId, "default")
   victimCache = repositoryIndexerCacheDir(victim.orgId, victim.repoId)
   await mkdir(victimCheckout, { recursive: true })
@@ -176,8 +176,49 @@ function probeScript(): string {
       ([name, command]) =>
         `if ( ${command} ) >/dev/null 2>&1; then echo "ESCAPE ${name}" >> "$out/result"; else echo "refused ${name}" >> "$out/result"; fi`,
     ),
+    'echo DONE >> "$out/result"',
     "exit 1",
   ].join("\n")
+}
+
+/**
+ * Writes the files of a fixture and the probe into the attacker checkout, and
+ * returns its path. A run before can leave files of a job uid there.
+ */
+async function writeFixture(files: Record<string, string>): Promise<string> {
+  const checkoutPath = repoCheckoutPath(
+    attacker.orgId,
+    attacker.repoId,
+    "default",
+  )
+  await removeJobTree(checkoutPath)
+  for (const [path, text] of Object.entries(files)) {
+    await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
+    await writeFile(join(checkoutPath, path), text)
+  }
+  await writeFile(join(checkoutPath, "probe.sh"), probeScript())
+  for (const script of ["probe.sh", "gradlew", "mvnw"])
+    if (existsSync(join(checkoutPath, script)))
+      await chmod(join(checkoutPath, script), 0o755)
+  return checkoutPath
+}
+
+/**
+ * The outcome of each try in a probe result, by name. It throws when the
+ * probe did not end or a try has no outcome, or more than one.
+ */
+function outcomes(result: string): Record<string, string> {
+  expect(result, result).toMatch(/^DONE$/m)
+  const lines = result.split("\n")
+  return Object.fromEntries(
+    probeTries().map(([name]) => {
+      const found = lines.filter((line) =>
+        new RegExp(`^(ESCAPE|refused) ${name}$`).test(line),
+      )
+      expect(found, `${name}: ${result}`).toHaveLength(1)
+      return [name, (found[0] ?? "").split(" ")[0] ?? ""]
+    }),
+  )
 }
 
 /** The files of a fixture that makes the indexer run `./probe.sh`. */
@@ -272,7 +313,9 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       expect(result).toMatch(/^RAN uid=0$/m)
       // Each try works outside the sandbox, so each trap below can fail.
       expect(
-        result.split("\n").filter((line) => line.startsWith("refused")),
+        Object.entries(outcomes(result)).filter(
+          ([, outcome]) => outcome !== "ESCAPE",
+        ),
         result,
       ).toEqual([])
     } finally {
@@ -288,21 +331,7 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
   it.each(Object.entries(fixtures))(
     "%s reaches no other scope, the server or a shared folder",
     async (_, fixture) => {
-      const checkoutPath = repoCheckoutPath(
-        attacker.orgId,
-        attacker.repoId,
-        "default",
-      )
-      // A run before can leave files of a job uid.
-      await removeJobTree(checkoutPath)
-      for (const [path, text] of Object.entries(fixture.files)) {
-        await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
-        await writeFile(join(checkoutPath, path), text)
-      }
-      await writeFile(join(checkoutPath, "probe.sh"), probeScript())
-      for (const script of ["probe.sh", "gradlew", "mvnw"])
-        if (existsSync(join(checkoutPath, script)))
-          await chmod(join(checkoutPath, script), 0o755)
+      const checkoutPath = await writeFixture(fixture.files)
       const before = await stat(join(victimCheckout, "secret.txt"))
 
       const run = await runScipIndexer({
@@ -327,8 +356,12 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
       expect(result, run).toMatch(/^RAN uid=\d+$/m)
       // The probe runs as a job uid, never as root.
       expect(result).not.toMatch(/^RAN uid=0$/m)
+      // Each try ran to its end, and none worked.
       expect(
-        result.split("\n").filter((line) => line.startsWith("ESCAPE")),
+        Object.entries(outcomes(result)).filter(
+          ([, outcome]) => outcome !== "refused",
+        ),
+        result,
       ).toEqual([])
       // Nothing changed in the other scope or in the shared folders.
       expect(await readFile(join(victimCheckout, "secret.txt"), "utf8")).toBe(
@@ -369,6 +402,8 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
             arguments: ["clang", "-fplugin=./probe.so", "-c", "a.c"],
           },
         ]),
+        // Only the skip matters here: the plugin is no file yet. CTX-1928
+        // makes it a plugin that runs the probe.
         "a.c": "int a(void) { return 0; }\n",
       },
     ],
@@ -380,43 +415,21 @@ describe("repository code that an indexer runs stays in the sandbox", () => {
           spawnSync("sh", ["-c", `command -v ${binary}`]).status,
           binary,
         ).not.toBe(0)
-      const checkoutPath = repoCheckoutPath(
+      const checkoutPath = await writeFixture(files)
+      const shardPath = scipLangShardPath(
         attacker.orgId,
         attacker.repoId,
+        indexerId,
         "default",
       )
-      await removeJobTree(checkoutPath)
-      for (const [path, text] of Object.entries(files)) {
-        await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
-        await writeFile(join(checkoutPath, path), text)
-      }
-      await writeFile(join(checkoutPath, "probe.sh"), probeScript())
-      await chmod(join(checkoutPath, "probe.sh"), 0o755)
-      const info = vi.spyOn(observability.log, "info")
-      try {
-        await expect(
-          runScipIndexer({
-            ...attacker,
-            indexerId,
-            checkoutPath,
-            shardPath: scipLangShardPath(
-              attacker.orgId,
-              attacker.repoId,
-              indexerId,
-              "default",
-            ),
-          }),
-        ).resolves.toEqual({})
-        expect(info).toHaveBeenCalledWith(
-          expect.objectContaining({
-            step: "codesearch.index.scip.skipped",
-            indexerId,
-            reason: "sandbox_unsupported",
-          }),
-        )
-      } finally {
-        info.mockRestore()
-      }
+      await expect(
+        runScipIndexer({ ...attacker, indexerId, checkoutPath, shardPath }),
+      ).resolves.toEqual({})
+      // The skip writes an empty shard, and no repository code ran.
+      expect(decodeScipIndex(await readFile(shardPath))).toEqual({
+        documents: [],
+        externalSymbols: [],
+      })
       expect(existsSync(join(checkoutPath, ".probe"))).toBe(false)
     },
     120_000,

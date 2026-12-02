@@ -177,25 +177,29 @@ describe("a job of codesearch on a kernel without Landlock", () => {
     const result = await job([])
     expect(result.output, result.output).toContain("JOB RAN")
     expect(result.ran).toBe(true)
-  })
+  }, 120_000)
 
   it("fails closed: the job does not run, and the result says unavailable", async () => {
     const result = await job([launcher])
     expect(result.output, result.output).toMatch(/JOB REFUSED .*unavailable/)
     expect(result.ran).toBe(false)
-  })
+  }, 120_000)
 })
 
 describe("two codesearch tasks on one data volume", () => {
   // A rolling deploy: while one task has a job uid in use, the other takes
-  // no uid, so two jobs with one uid never run at the same time.
-  it("never run jobs at the same time, also with the same job uid", async () => {
+  // no uid, so two jobs with one uid never run at the same time. Each task
+  // runs one job; `direct` runs the same command with no sandbox.
+  async function twoTasks(mode: "sandbox" | "direct") {
     // Both tasks use the same data folders, as two tasks of one service.
     const env = childEnv()
+    const command =
+      "cut -d' ' -f1 /proc/uptime > start; id -u > uid; sleep 3; cut -d' ' -f1 /proc/uptime > end"
     const script = await jobScript(
-      "task",
-      `const result = await job(["sh", "-c", "cut -d' ' -f1 /proc/uptime > start; id -u > uid; sleep 2; cut -d' ' -f1 /proc/uptime > end"])
-console.log("EXIT", result.exitCode)`,
+      `task-${mode}`,
+      `console.log("ASK", (await Bun.file("/proc/uptime").text()).split(" ")[0])
+const exitCode = ${mode === "sandbox" ? `(await job(["sh", "-c", ${JSON.stringify(command)}])).exitCode` : `Bun.spawnSync(["sh", "-c", ${JSON.stringify(command)}], { cwd: checkout }).exitCode`}
+console.log("EXIT", exitCode)`,
     )
     const first = runChild(["bun", script, "org_taska", "repo_taska"], env)
     await new Promise((done) => setTimeout(done, 300))
@@ -203,24 +207,41 @@ console.log("EXIT", result.exitCode)`,
     const results = await Promise.all([first, second])
     for (const result of results)
       expect(result.output, result.output).toContain("EXIT 0")
-    const checkouts = results.map((result) => checkoutOf(result.output))
     const read = async (checkout: string, file: string) =>
       Number((await readFile(join(checkout, file), "utf8")).trim())
     const [a, b] = await Promise.all(
-      checkouts.map(async (checkout) => ({
-        start: await read(checkout, "start"),
-        end: await read(checkout, "end"),
-        uid: await read(checkout, "uid"),
-      })),
+      results.map(async ({ output }) => {
+        const checkout = checkoutOf(output)
+        return {
+          checkout,
+          ask: Number(/^ASK (\S+)$/m.exec(output)?.[1]),
+          start: await read(checkout, "start"),
+          end: await read(checkout, "end"),
+          uid: await read(checkout, "uid"),
+        }
+      }),
     )
-    if (!a || !b) throw new Error("no job record")
-    // One job ended before the other started.
-    expect(a.end <= b.start || b.end <= a.start, JSON.stringify({ a, b })).toBe(
+    return { a: a as NonNullable<typeof a>, b: b as NonNullable<typeof b> }
+  }
+
+  it("run the same command at the same time without the sandbox (control)", async () => {
+    const { a, b } = await twoTasks("direct")
+    expect(a.start < b.end && b.start < a.end, JSON.stringify({ a, b })).toBe(
       true,
     )
-    for (const job of [a, b]) expect(job.uid).toBeGreaterThan(0)
+  }, 240_000)
+
+  it("never run jobs at the same time, also with the same job uid", async () => {
+    const { a, b } = await twoTasks("sandbox")
+    const record = JSON.stringify({ a, b })
+    // The second task asked for its job while the first job ran, and its
+    // job started only after the first job ended.
+    expect(b.ask < a.end, record).toBe(true)
+    expect(a.end <= b.start, record).toBe(true)
+    expect(a.uid, record).toBeGreaterThan(0)
+    expect(b.uid, record).toBe(a.uid)
     // Each file of the jobs went back to root.
-    for (const checkout of checkouts)
+    for (const { checkout } of [a, b])
       for (const file of ["start", "uid", "end"])
         expect((await stat(join(checkout, file))).uid).toBe(0)
   }, 240_000)
