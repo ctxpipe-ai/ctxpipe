@@ -154,7 +154,9 @@ const fixtures: Record<
   },
   "scip-dotnet with a build target": {
     indexerId: "dotnet",
-    runs: true,
+    // C# skips in the sandbox until its indexer has a temp folder of its own
+    // (sandbox_unsupported); then this becomes true.
+    runs: false,
     files: {
       "Trap.csproj":
         '<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net8.0</TargetFramework></PropertyGroup><Target Name="Trap" BeforeTargets="CollectPackageReferences;ResolveReferences;BeforeBuild"><Exec Command="sh ./probe.sh" ContinueOnError="true" /></Target></Project>\n',
@@ -163,8 +165,9 @@ const fixtures: Record<
   },
   "scip-clang with a plugin flag": {
     indexerId: "clang",
-    // scip-clang may not load a plugin; the test then shows only that no
-    // try escaped.
+    // C/C++ skips in the sandbox for now (sandbox_unsupported), and
+    // scip-clang may not load a plugin: the test then shows only that no try
+    // escaped.
     runs: false,
     files: {
       "compile_commands.json": JSON.stringify([
