@@ -11,6 +11,7 @@
  * when codesearch itself ends, and the kernel frees the lock with it.
  */
 import type { ChildProcess } from "node:child_process"
+import { lstat } from "node:fs/promises"
 import { createInterface } from "node:readline"
 
 import { spawnBrokerChild } from "../../utils/brokerSpawn.js"
@@ -33,6 +34,15 @@ export function createVolumeLock(
   return {
     async lock() {
       if (holder) throw new Error(`the volume lock ${path} is already held`)
+      // An older writer can leave the lock file as a symlink to a file that
+      // only one task sees: two tasks would then each hold a lock, and use
+      // their uid pools at the same time. Only a regular file (or none) is a
+      // lock; `flock` makes a missing file. A held lock keeps its inode.
+      const stats = await lstat(path).catch(() => undefined)
+      if (stats && !stats.isFile())
+        throw new Error(
+          `the volume lock ${path} is not a regular file: remove it, and give codesearch a new data location (see the upgrade guide)`,
+        )
       const child = spawnBrokerChild(
         [
           "flock",

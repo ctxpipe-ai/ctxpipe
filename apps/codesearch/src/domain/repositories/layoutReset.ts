@@ -328,11 +328,11 @@ export async function resetCacheForLayout(input: {
 }
 
 /**
- * Gives root write and search access to a folder that the reset empties: an
- * older writer can leave a folder of root with mode 0500, which root can read
- * but not change without DAC override. It changes the mode through a
- * descriptor opened with no symlink followed, and only for a folder of root
- * (`readFolder` and the recovery gave each other folder back to root).
+ * Takes a folder that the reset empties: root becomes its owner, with write
+ * and search access. An older writer or an operator can leave a folder that
+ * root can read but not change without DAC override (mode 0500 of root, or
+ * mode 0755 of another uid). It acts through a descriptor opened with no
+ * symlink followed.
  */
 async function openForRemoval(dir: string): Promise<void> {
   if (process.getuid?.() !== 0) return
@@ -342,7 +342,8 @@ async function openForRemoval(dir: string): Promise<void> {
   )
   try {
     const stats = await handle.stat()
-    if (stats.uid === 0 && (stats.mode & 0o700) !== 0o700)
+    if (stats.uid !== 0 || stats.gid !== 0) await handle.chown(0, 0)
+    if ((stats.mode & 0o700) !== 0o700 || stats.uid !== 0)
       await handle.chmod((stats.mode & 0o777) | 0o700)
   } finally {
     await handle.close()

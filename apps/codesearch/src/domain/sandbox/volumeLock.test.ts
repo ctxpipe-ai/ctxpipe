@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, rm } from "node:fs/promises"
+import { mkdir, mkdtemp, readFile, rm, symlink } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { join } from "node:path"
 
@@ -24,6 +24,18 @@ const failOnLost = (reason: string) => {
 }
 
 describe("the volume lock", () => {
+  it("refuses a lock path that is a symlink or a folder, and does not follow it", async () => {
+    const path = join(base, ".codesearch-lock")
+    const target = join(base, "local.lock")
+    await symlink(target, path)
+    const lock = createVolumeLock(path, noRecovery, failOnLost)
+    await expect(lock.lock()).rejects.toThrow("is not a regular file")
+    await expect(readFile(target)).rejects.toThrow()
+    await rm(path)
+    await mkdir(path)
+    await expect(lock.lock()).rejects.toThrow("is not a regular file")
+  })
+
   it("lets one task hold the data volume at a time", async () => {
     const path = join(base, ".codesearch-lock")
     const first = createVolumeLock(path, noRecovery, failOnLost)

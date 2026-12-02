@@ -100,17 +100,19 @@ function load(source: string) {
   return { exports, log }
 }
 
-const waitEvent = (minutesAgo: number, limitSeconds?: number) => ({
+const waitEvent = (minutesAgo: number) => ({
   RequestType: "Create",
-  ResourceProperties: limitSeconds
-    ? { StopWaitingAfterSeconds: String(limitSeconds) }
-    : {},
+  ResourceProperties: {},
   Data: {
     ClusterArn: cluster,
     TaskArn: taskArn,
     StartedAt: String(Date.now() - minutesAgo * 60_000),
   },
 })
+
+const noLimit = { stopWaitingAfterSeconds: 0 }
+const plain = { createOnly: false, stopOnDelete: false }
+const stopping = { createOnly: true, stopOnDelete: true }
 
 /** A failure state: the recorded stopped task, with `change` (by hand). */
 const failed = (change: Record<string, unknown>) => ({
@@ -121,10 +123,12 @@ const failed = (change: Record<string, unknown>) => ({
 describe("the task provider of the CDK", () => {
   it("reports success with a log line when the task still runs at the wait limit", async () => {
     answer = describedRunning
-    const { exports, log } = load(isCompleteSource("codesearch-old-data"))
-    await expect(
-      exports["isComplete"]?.(waitEvent(46, 45 * 60)),
-    ).resolves.toEqual({
+    const { exports, log } = load(
+      isCompleteSource("codesearch-old-data", {
+        stopWaitingAfterSeconds: 45 * 60,
+      }),
+    )
+    await expect(exports["isComplete"]?.(waitEvent(46))).resolves.toEqual({
       IsComplete: true,
       Data: { StoppedReason: "STILL_RUNNING" },
     })
@@ -138,10 +142,15 @@ describe("the task provider of the CDK", () => {
 
   it("keeps waiting before the limit, and with no limit (migrate)", async () => {
     answer = describedRunning
-    const { exports } = load(isCompleteSource("migrate"))
-    await expect(
-      exports["isComplete"]?.(waitEvent(10, 45 * 60)),
-    ).resolves.toEqual({ IsComplete: false })
+    const limited = load(
+      isCompleteSource("x", { stopWaitingAfterSeconds: 45 * 60 }),
+    ).exports
+    await expect(limited["isComplete"]?.(waitEvent(10))).resolves.toEqual({
+      IsComplete: false,
+    })
+    const { exports } = load(
+      isCompleteSource("migrate", { stopWaitingAfterSeconds: 0 }),
+    )
     await expect(exports["isComplete"]?.(waitEvent(600))).resolves.toEqual({
       IsComplete: false,
     })
@@ -162,7 +171,7 @@ describe("the task provider of the CDK", () => {
       { containers: [] },
     ]) {
       answer = failed(change)
-      const { exports } = load(isCompleteSource("x"))
+      const { exports } = load(isCompleteSource("x", noLimit))
       await expect(exports["isComplete"]?.(waitEvent(1))).rejects.toThrow(
         /The x task failed/,
       )
@@ -171,25 +180,27 @@ describe("the task provider of the CDK", () => {
 
   it("completes when each container exits with 0", async () => {
     answer = describedExit0
-    const { exports } = load(isCompleteSource("x"))
+    const { exports } = load(isCompleteSource("x", noLimit))
     await expect(exports["isComplete"]?.(waitEvent(1))).resolves.toMatchObject({
       IsComplete: true,
     })
   })
 
   it("starts no task at an update of a resource that runs at create only", async () => {
-    const { exports } = load(onEventSource("x"))
+    const { exports } = load(
+      onEventSource("x", { createOnly: true, stopOnDelete: false }),
+    )
     await expect(
       exports["onEvent"]?.({
         RequestType: "Update",
         PhysicalResourceId: "ctxpipe-x",
-        ResourceProperties: { RunAt: "create" },
+        ResourceProperties: {},
       }),
     ).resolves.toEqual({
       PhysicalResourceId: "ctxpipe-x",
       Data: { Skipped: "true" },
     })
-    const { exports: wait } = load(isCompleteSource("x"))
+    const { exports: wait } = load(isCompleteSource("x", noLimit))
     await expect(
       wait["isComplete"]?.({
         RequestType: "Update",
@@ -205,12 +216,12 @@ describe("the task provider of the CDK", () => {
     const stopCluster = stopped.task.clusterArn
     const [stopTask] = listedRunning.taskArns
     expect(stopped.task.taskArn).toBe(stopTask)
-    const { exports } = load(onEventSource("codesearch-old-data"))
+    const { exports } = load(onEventSource("codesearch-old-data", stopping))
     await expect(
       exports["onEvent"]?.({
         RequestType: "Delete",
         PhysicalResourceId: "ctxpipe-codesearch-old-data",
-        ResourceProperties: { ClusterArn: stopCluster, StopOnDelete: "true" },
+        ResourceProperties: { ClusterArn: stopCluster },
       }),
     ).resolves.toMatchObject({ Data: { Skipped: "true" } })
     expect(sent).toEqual(["ListTasks", "StopTask"])
@@ -226,7 +237,8 @@ describe("the task provider of the CDK", () => {
 
     // migrate does not ask for it: a delete stops nothing.
     sent.length = 0
-    await exports["onEvent"]?.({
+    const migrate = load(onEventSource("migrate", plain)).exports
+    await migrate["onEvent"]?.({
       RequestType: "Delete",
       PhysicalResourceId: "ctxpipe-migrate",
       ResourceProperties: { ClusterArn: cluster },
@@ -241,11 +253,11 @@ describe("the task provider of the CDK", () => {
     const stopCluster = stopped.task.clusterArn
     const firstTask = stopped.task.taskArn.replace(/\d$/, "9")
     listPages.push({ taskArns: [firstTask], nextToken: "page-2" })
-    const { exports } = load(onEventSource("codesearch-old-data"))
+    const { exports } = load(onEventSource("codesearch-old-data", stopping))
     await exports["onEvent"]?.({
       RequestType: "Delete",
       PhysicalResourceId: "ctxpipe-codesearch-old-data",
-      ResourceProperties: { ClusterArn: stopCluster, StopOnDelete: "true" },
+      ResourceProperties: { ClusterArn: stopCluster },
     })
     expect(sent).toEqual(["ListTasks", "ListTasks", "StopTask", "StopTask"])
     expect(bodies[1]).toMatchObject({ nextToken: "page-2" })
@@ -258,7 +270,7 @@ describe("the task provider of the CDK", () => {
   it("starts the task with RunTask, and gives its ARN to the wait", async () => {
     for (const ran of [ranRunning, ranExit0]) {
       answer = ran
-      const { exports } = load(onEventSource("x"))
+      const { exports } = load(onEventSource("x", plain))
       await expect(
         exports["onEvent"]?.({
           RequestType: "Create",

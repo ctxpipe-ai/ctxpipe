@@ -56,7 +56,7 @@ function jobTree(root: string) {
 }
 
 describe("removeTree, boundIndexerCache and the layout reset with only the six capabilities", () => {
-  it("remove the tree of a job uid that a failed walk left closed, and empty a closed or read-only Zoekt folder", () => {
+  it("remove the tree of a job uid that a failed walk left closed, and empty a closed or read-only Zoekt folder, also one of another uid", () => {
     const purged = join(base, "repo-cache", "a".repeat(64))
     jobTree(join(purged, "jobs", "job"))
     const cacheRoot = join(base, "indexer-cache")
@@ -75,6 +75,14 @@ describe("removeTree, boundIndexerCache and the layout reset with only the six c
     mkdirSync(hot)
     writeFileSync(join(hot, "b.zoekt"), "planted")
     chmodSync(hot, 0o500)
+    // An operator's Zoekt folder outside the data volume, of another uid:
+    // root can read it, but not change it.
+    const external = join(base, "external-zoekt")
+    mkdirSync(external)
+    writeFileSync(join(external, "c.zoekt"), "planted")
+    chownSync(join(external, "c.zoekt"), 1234, 1234)
+    chownSync(external, 1234, 1234)
+    chmodSync(external, 0o755)
 
     const module = join(import.meta.dirname, "indexerCache.ts")
     const reset = join(
@@ -98,6 +106,7 @@ const caps = /CapEff:\\s*(\\S+)/.exec(readFileSync("/proc/self/status", "utf8"))
 await removeTree(${JSON.stringify(purged)})
 const bound = await boundIndexerCache(${JSON.stringify(cacheRoot)}, 0)
 await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(data, "repo-cache"))}, zoektIndexDir: ${JSON.stringify(zoekt)}, onDataVolume: true, operatorPaths: false, token: undefined })
+await resetDataForLayout({ repoCacheDir: ${JSON.stringify(join(base, "op-cache", "repo-cache"))}, zoektIndexDir: ${JSON.stringify(external)}, onDataVolume: false, operatorPaths: true, token: "op-token" })
 console.log(JSON.stringify({ caps, bound }))`,
       ],
       { encoding: "utf8" },
@@ -116,5 +125,6 @@ console.log(JSON.stringify({ caps, bound }))`,
     // The reset took the closed folder, kept it and emptied it.
     expect(readdirSync(zoekt)).toEqual([])
     expect(readdirSync(hot)).toEqual([])
+    expect(readdirSync(external)).toEqual([])
   })
 })

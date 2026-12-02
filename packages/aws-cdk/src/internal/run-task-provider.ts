@@ -13,11 +13,12 @@ import type { Construct } from "constructs"
  * `SecurityGroupIds`. `name` names the task in the physical id and the
  * errors.
  *
- * Optional properties: `RunAt: "create"` runs the task at create only;
- * `StopWaitingAfterSeconds` ends the wait with success while the task still
- * runs (a log line says so), and the task then runs to its end alone;
- * `StopOnDelete: "true"` stops the task at a delete of the resource (a
- * rollback), with the `stopOnDelete` option of the provider.
+ * Options of the provider: `createOnly` runs the task at create only;
+ * `stopWaitingAfter` ends the wait with success while the task still runs
+ * (a log line says so), and the task then runs to its end alone;
+ * `stopOnDelete` stops the task at a delete of the resource (a rollback),
+ * and gives the handler the rights for it. Each option sets the handler
+ * source and its rights in one place.
  */
 export function runTaskProvider(
   scope: Construct,
@@ -26,7 +27,11 @@ export function runTaskProvider(
     name: string
     taskDefinition: ecs.TaskDefinition
     timeout: cdk.Duration
-    /** The cluster in which a delete may stop the task. */
+    /** Run the task at create only: an update does not run it again. */
+    createOnly?: boolean
+    /** End the wait with success after this time while the task runs. */
+    stopWaitingAfter?: cdk.Duration
+    /** The cluster in which a delete stops the task. */
     stopOnDelete?: { clusterArn: string }
   },
 ): cr.Provider {
@@ -34,7 +39,12 @@ export function runTaskProvider(
     runtime: lambda.Runtime.NODEJS_24_X,
     handler: "index.onEvent",
     timeout: cdk.Duration.seconds(900),
-    code: lambda.Code.fromInline(onEventSource(props.name)),
+    code: lambda.Code.fromInline(
+      onEventSource(props.name, {
+        createOnly: props.createOnly ?? false,
+        stopOnDelete: props.stopOnDelete !== undefined,
+      }),
+    ),
   })
 
   const isCompleteHandler = new lambda.Function(
@@ -44,7 +54,11 @@ export function runTaskProvider(
       runtime: lambda.Runtime.NODEJS_24_X,
       handler: "index.isComplete",
       timeout: cdk.Duration.seconds(900),
-      code: lambda.Code.fromInline(isCompleteSource(props.name)),
+      code: lambda.Code.fromInline(
+        isCompleteSource(props.name, {
+          stopWaitingAfterSeconds: props.stopWaitingAfter?.toSeconds() ?? 0,
+        }),
+      ),
     },
   )
 
@@ -111,7 +125,10 @@ export function runTaskProvider(
 }
 
 /** The source of the handler that starts the task (exported for tests). */
-export function onEventSource(name: string): string {
+export function onEventSource(
+  name: string,
+  options: { createOnly: boolean; stopOnDelete: boolean },
+): string {
   return `
 const {
   ECSClient,
@@ -122,7 +139,7 @@ const {
 
 exports.onEvent = async (event) => {
   const properties = event.ResourceProperties;
-  if (event.RequestType === "Delete" && properties.StopOnDelete === "true") {
+  if (event.RequestType === "Delete" && ${options.stopOnDelete}) {
     // A rollback: the task must not go on with its work.
     const ecs = new ECSClient({});
     // Each page of ListTasks: no task of the provider goes on.
@@ -151,7 +168,7 @@ exports.onEvent = async (event) => {
   }
   if (
     event.RequestType === "Delete" ||
-    (event.RequestType === "Update" && properties.RunAt === "create")
+    (event.RequestType === "Update" && ${options.createOnly})
   ) {
     return {
       PhysicalResourceId: event.PhysicalResourceId || "ctxpipe-${name}",
@@ -205,7 +222,10 @@ exports.onEvent = async (event) => {
 }
 
 /** The source of the handler that waits for the task (exported for tests). */
-export function isCompleteSource(name: string): string {
+export function isCompleteSource(
+  name: string,
+  options: { stopWaitingAfterSeconds: number },
+): string {
   return `
 const { ECSClient, DescribeTasksCommand } = require("@aws-sdk/client-ecs");
 
@@ -238,7 +258,7 @@ exports.isComplete = async (event) => {
   }
 
   if (task.lastStatus !== "STOPPED") {
-    const limit = Number(event.ResourceProperties.StopWaitingAfterSeconds || 0);
+    const limit = ${options.stopWaitingAfterSeconds};
     const waited = (Date.now() - Number(event.Data.StartedAt || Date.now())) / 1000;
     if (limit > 0 && waited >= limit) {
       console.log(

@@ -101,6 +101,13 @@ export class CodesearchOldDataConstruct extends Construct {
       name: "codesearch-old-data",
       taskDefinition: task,
       timeout: cdk.Duration.hours(1),
+      // Once: a later deploy with a new image does not run it again.
+      createOnly: true,
+      // A large old root must not fail the upgrade: nothing mounts it, so
+      // the task can end after the deploy.
+      stopWaitingAfter: cdk.Duration.minutes(45),
+      // A rollback deletes the resource: the older codesearch mounts the
+      // old root again, so the task stops.
       stopOnDelete: { clusterArn: props.networking.cluster.clusterArn },
     })
     this.run = new cdk.CustomResource(this, "Run", {
@@ -113,14 +120,6 @@ export class CodesearchOldDataConstruct extends Construct {
           props.networking.privateSubnets,
         ).subnetIds,
         SecurityGroupIds: [props.networking.appSecurityGroup.securityGroupId],
-        // Once: a later deploy with a new image does not run it again.
-        RunAt: "create",
-        // A large old root must not fail the upgrade: nothing mounts it, so
-        // the task can end after the deploy.
-        StopWaitingAfterSeconds: 45 * 60,
-        // A rollback deletes the resource: the older codesearch mounts the
-        // old root again, so the task stops.
-        StopOnDelete: "true",
       },
     })
   }
