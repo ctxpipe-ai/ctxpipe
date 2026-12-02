@@ -140,8 +140,8 @@ describe("the spawn sites of codesearch", () => {
       const text = await readFile(join(src, file), "utf8")
       const test = /\.test\.ts$/.test(file) || file.startsWith(`test${"/"}`)
       // A test helper can set the start path when it loads: no production
-      // file imports one.
-      if (!test && /from "(?:\.\.?\/)+test\//.test(text))
+      // file imports one, statically, dynamically or for its side effects.
+      if (!test && /["'](?:\.\.?\/)+test\//.test(text))
         found.push(`${file} imports`)
       if (!test && /(?<!function )\buseSandboxRunner\(/.test(text))
         found.push(`${file} sets`)
