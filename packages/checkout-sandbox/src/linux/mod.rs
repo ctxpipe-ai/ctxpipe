@@ -18,6 +18,7 @@ pub fn dispatch(args: &[String]) -> i32 {
             run::main(&args[2..])
         }
         Some("reap") if args.len() == 2 => reap::main(&args[1]),
+        Some("reap-all") if args.len() == 1 => reap::main_all(),
         Some("self-test") if args.len() == 3 && args[1] == "--uid" => self_test::main(&args[2]),
         Some("probe") => probe::main(&args[1..]),
         Some("chown-tree" | "recover" | "remove-tree") => tree::main(args),

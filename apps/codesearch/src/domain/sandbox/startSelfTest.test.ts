@@ -1,7 +1,7 @@
 import { chmod, chown, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
 import { startUnderVolumeLock } from "./checkoutSandbox.js"
 import {
@@ -10,6 +10,10 @@ import {
   runSandboxStartSelfTest as runUnlocked,
   SandboxSelfTestError,
 } from "./startSelfTest.js"
+
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // The self-test reaps the SCIP job uid. As at the start of codesearch, it runs
 // under the volume lock, so no job of another test file uses that uid then.

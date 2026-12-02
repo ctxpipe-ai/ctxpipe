@@ -9,6 +9,10 @@ import { removeIndexerJobDirs } from "../indexing/indexerCache.js"
 import { startUnderVolumeLock } from "./checkoutSandbox.js"
 import { giveToJob } from "./ownership.js"
 
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
+
 // config/paths.js reads REPO_CACHE_DIR when it loads.
 const { repoCache } = await vi.hoisted(async () => {
   const { testDataFolder } = await import("../../test/dataFolders.js")

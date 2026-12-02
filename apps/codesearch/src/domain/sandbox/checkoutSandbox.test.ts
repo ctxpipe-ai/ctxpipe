@@ -11,8 +11,9 @@ import {
 } from "node:fs/promises"
 import { join } from "node:path"
 
-import { afterAll, beforeAll, describe, expect, it } from "vitest"
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest"
 
+import { VOLUME_LOCK_PATH } from "../../config/paths.js"
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
 import {
@@ -23,6 +24,10 @@ import {
 import { createJobUidPool } from "./jobUidPool.js"
 import { CHECKOUT_SANDBOX_BINARY } from "./ownership.js"
 import { createVolumeLock } from "./volumeLock.js"
+
+// The image lane runs test files in parallel, and the data volume lock lets
+// one of them run jobs at a time: a test can wait for it.
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 })
 
 // The start path with the real wrapper of the codesearch image, as root, in
 // the codesearch image lane (ADR-079, decision 2).
@@ -39,10 +44,19 @@ afterAll(async () => {
   await removeJobTree(base)
 })
 
-function sandbox(binary = CHECKOUT_SANDBOX_BINARY) {
+/**
+ * A sandbox with its own pool. Its lock is the lock of the data volume, so no
+ * reap of another test file ends a job of this pool. After a fatal error, the
+ * pool keeps its uid and its lock, as codesearch does until it exits: a test
+ * of a fatal error gives a lock of its own, and starts no job process.
+ */
+function sandbox(
+  binary = CHECKOUT_SANDBOX_BINARY,
+  lockPath = VOLUME_LOCK_PATH,
+) {
   const pool = createJobUidPool(
     createVolumeLock(
-      join(base, ".codesearch-lock"),
+      lockPath,
       async () => {},
       (reason) => {
         throw new Error(reason)
@@ -289,9 +303,41 @@ exit 3
 `,
     )
     await chmod(broken, 0o755)
-    const { run, fatal } = sandbox(broken)
+    const { run, fatal } = sandbox(broken, join(base, "noreaper.lock"))
     await expect(run(job(paths, ["true"]))).rejects.toThrow("reaper")
     await expect(run(job(paths, ["true"]))).rejects.toThrow("reaper")
     expect(fatal).toHaveLength(2)
+  })
+
+  it("starts no wrapper for a job that waited for its uid when a fatal error came", async () => {
+    const paths = await scope("waiting")
+    const other = await scope("fatal")
+    const starts = join(base, "starts.log")
+    // A `sleep` job holds its uid for 1 s and ends with exit 0, with no job
+    // process; each other job has a wrapper that is gone with no result, and
+    // a reaper that cannot start.
+    const mixed = join(base, "mixed-wrapper")
+    await writeFile(
+      mixed,
+      `#!/bin/sh
+if [ "$1" = reap ]; then exit 126; fi
+echo "$*" >>${starts}
+case "$*" in *sleep*) sleep 1; echo "exit 0" >&4; exit 0;; esac
+exit 3
+`,
+    )
+    await chmod(mixed, 0o755)
+    const { run, fatal } = sandbox(mixed, join(base, "waiting.lock"))
+    // The one SCIP uid is in use for 1 s; the waiting job waits for it.
+    const holding = run(job(paths, ["sleep", "1"]))
+    const waiting = run(job(paths, ["echo", "waited"]))
+    await expect(
+      run(job(other, ["true"], { kind: "astgrep" })),
+    ).rejects.toThrow("reaper")
+
+    await expect(holding).resolves.toMatchObject({ exitCode: 0 })
+    await expect(waiting).rejects.toThrow("reaper")
+    expect(fatal).toHaveLength(2)
+    expect(await readFile(starts, "utf8")).not.toContain("waited")
   })
 })

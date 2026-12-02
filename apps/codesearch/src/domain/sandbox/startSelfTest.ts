@@ -11,9 +11,8 @@
  *    job could reach a service that listens there.
  */
 import { readFile } from "node:fs/promises"
-import { dirname } from "node:path"
 
-import { REPO_CACHE_DIR } from "../../config/paths.js"
+import { DATA_VOLUME_DIR } from "../../config/paths.js"
 import { runToEnd } from "./checkoutSandbox.js"
 import { JOB_UID_PARTS } from "./jobUidPool.js"
 import { CHECKOUT_SANDBOX_BINARY, JOB_IDS } from "./ownership.js"
@@ -42,7 +41,7 @@ export async function filesOwnedByJobIds(root: string): Promise<string[]> {
     "/tmp",
     "-o",
     "-path",
-    dirname(REPO_CACHE_DIR),
+    DATA_VOLUME_DIR,
     ")",
     "-prune",
     "-o",
