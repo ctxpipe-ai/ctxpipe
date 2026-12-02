@@ -1,12 +1,19 @@
-import { chmod, mkdir, readFile, writeFile } from "node:fs/promises"
+import { access, chmod, mkdir, readFile, writeFile } from "node:fs/promises"
 import { dirname, join } from "node:path"
 
-import { afterAll, beforeAll, expect, it, vi } from "vitest"
+import {
+  InMemorySpanExporter,
+  SimpleSpanProcessor,
+} from "@opentelemetry/sdk-trace-base"
+import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node"
+import { afterAll, afterEach, beforeAll, expect, it, vi } from "vitest"
 
 import { removeJobTree } from "../../test/jobTrees.js"
 import { processesOf } from "../../test/processes.js"
+import { encodeScipIndex } from "../graph/scipProto.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
 import { JOB_UID_PARTS } from "../sandbox/jobUidPool.js"
+import { CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY } from "./memoryFitError.js"
 import { runScipIndexer } from "./scipIndexers.js"
 
 // The image lane runs test files in parallel, and the data volume lock lets
@@ -24,15 +31,39 @@ const { repoCache, indexerCache } = await vi.hoisted(async () => {
   return { repoCache, indexerCache }
 })
 
+const exporter = new InMemorySpanExporter()
+const provider = new NodeTracerProvider({
+  spanProcessors: [new SimpleSpanProcessor(exporter)],
+})
+
 beforeAll(() => {
   // The real checkout sandbox: the codesearch image, as root.
   if (process.getuid?.() !== 0)
     throw new Error("Run this test in the codesearch image, as root")
+  provider.register()
 })
+afterEach(() => exporter.reset())
 afterAll(async () => {
+  await provider.shutdown()
   await removeJobTree(repoCache)
   await removeJobTree(indexerCache)
 })
+
+/**
+ * A checkout of `repoId` with the indexer script `name` in its `.bin`, and
+ * the PATH for it.
+ */
+async function checkoutWith(repoId: string, name: string, script: string) {
+  const checkoutPath = repoCheckoutPath("org_setsid", repoId, "main")
+  const bin = join(checkoutPath, ".bin")
+  await mkdir(bin, { recursive: true })
+  await writeFile(join(bin, name), `#!/bin/sh\n${script}`)
+  await chmod(join(bin, name), 0o755)
+  return {
+    checkoutPath,
+    env: { PATH: `${bin}:/usr/local/bin:/usr/bin:/bin` },
+  }
+}
 
 // A job child that calls setsid leaves the process group of the job, so a
 // signal to the group does not end it. The wrapper ends each process of the
@@ -97,4 +128,154 @@ exit 100
   })
 
   expect(await readFile(shardPath, "utf8")).toBe("index")
+})
+
+// What the job sees: its argv holds no tenant id, its env has no network
+// settings for the package managers, it writes its checkout, and it cannot
+// write beside its checkout, where the shard goes.
+it("runs each indexer as a job that writes only its checkout, its cache and its job folder", async () => {
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_sandboxjob",
+    "debian-lsp",
+    `for output do :; done
+{ echo "argv: $0 $*"; env; } > "$output"
+echo checkout > written
+echo beside > ../beside 2>/dev/null && echo "wrote beside" >> "$output"
+exit 0
+`,
+  )
+  const shardPath = `${dirname(checkoutPath)}/main.debian.scip`
+
+  await runScipIndexer({
+    orgId: "org_setsid",
+    repoId: "repo_sandboxjob",
+    indexerId: "debian",
+    checkoutPath,
+    shardPath,
+    env,
+  })
+
+  const seen = await readFile(shardPath, "utf8")
+  const argv = seen.split("\n")[0] ?? ""
+  expect({
+    jobOutput: /\.\.\/\.\.\/jobs\/[^/]+\/0-main\.debian\.scip$/.test(argv),
+    tenantIds: /org_setsid|repo_sandboxjob/.test(argv),
+    goproxy: seen.includes("GOPROXY=off"),
+    cargo: seen.includes("CARGO_NET_OFFLINE=true"),
+    besideWritten: seen.includes("wrote beside"),
+    checkoutWritten: await readFile(join(checkoutPath, "written"), "utf8"),
+  }).toEqual({
+    jobOutput: true,
+    tenantIds: false,
+    goproxy: true,
+    cargo: true,
+    besideWritten: false,
+    checkoutWritten: "checkout\n",
+  })
+})
+
+// A Go module runs from its folder, and its job can write the whole checkout.
+it("runs a Go module from its folder with the whole checkout to write", async () => {
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_sandboxgo",
+    "scip-go",
+    `while [ "$#" -gt 0 ]; do [ "$1" = --output ] && output=$2; shift; done
+pwd > ../cwd
+cp ../.index "$output"
+`,
+  )
+  await mkdir(join(checkoutPath, "svc"))
+  await writeFile(
+    join(checkoutPath, "svc", "go.mod"),
+    "module example.com/svc\n\ngo 1.22\n",
+  )
+  await writeFile(join(checkoutPath, "svc", "main.go"), "package main\n")
+  await writeFile(
+    join(checkoutPath, ".index"),
+    encodeScipIndex({ documents: [{ relativePath: "main.go" }] }),
+  )
+
+  await runScipIndexer({
+    orgId: "org_setsid",
+    repoId: "repo_sandboxgo",
+    indexerId: "go",
+    checkoutPath,
+    shardPath: `${dirname(checkoutPath)}/main.go.scip`,
+    env,
+  })
+
+  expect(await readFile(join(checkoutPath, "cwd"), "utf8")).toBe(
+    `${join(checkoutPath, "svc")}\n`,
+  )
+})
+
+// The sandbox samples the memory of the job uid; the span records the peak.
+it("records the peak memory of each indexer job on a span", async () => {
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_memory",
+    "debian-lsp",
+    `for output do :; done
+python3 -c 'import time; b = bytearray(96 * 1024 * 1024); time.sleep(1)'
+printf index > "$output"
+`,
+  )
+
+  await runScipIndexer({
+    orgId: "org_setsid",
+    repoId: "repo_memory",
+    indexerId: "debian",
+    checkoutPath,
+    shardPath: `${dirname(checkoutPath)}/main.debian.scip`,
+    env,
+  })
+
+  const span = exporter
+    .getFinishedSpans()
+    .find((s) => s.name === "scip.indexer.process")
+  expect(span?.attributes["process.exit.code"]).toBe(0)
+  expect(Number(span?.attributes["scip.process.max_rss_mb"])).toBeGreaterThan(
+    80,
+  )
+})
+
+// The sandbox stops a job above its memory limit: a share of the memory of
+// the container, which the test sets.
+it("fails with the memory-fit error when the sandbox stops the job above its memory limit", async () => {
+  const { checkoutPath, env } = await checkoutWith(
+    "repo_overmemory",
+    "scip-tsrs",
+    `python3 -c 'import time; b = bytearray(256 * 1024 * 1024); time.sleep(30)'
+`,
+  )
+  await writeFile(join(checkoutPath, "package.json"), "{}\n")
+  await writeFile(join(checkoutPath, "tsconfig.json"), "{}\n")
+  await writeFile(join(checkoutPath, "a.ts"), "export const a = 1\n")
+  const shardPath = `${dirname(checkoutPath)}/main.typescript.scip`
+  // 2160 MiB: 80% less 1024 MiB less 640 MiB for the other slot gives a
+  // limit of 64 MiB for each indexer job.
+  vi.stubEnv("CODESEARCH_INDEXER_CONCURRENCY", "2")
+  const memory = vi
+    .spyOn(process, "constrainedMemory")
+    .mockReturnValue(2160 * 1024 * 1024)
+
+  try {
+    await expect(
+      runScipIndexer({
+        orgId: "org_setsid",
+        repoId: "repo_overmemory",
+        indexerId: "typescript",
+        checkoutPath,
+        shardPath,
+        env,
+      }),
+    ).rejects.toThrow(CODEBASE_DIDNT_FIT_AVAILABLE_MEMORY)
+  } finally {
+    memory.mockRestore()
+  }
+  expect(
+    await access(shardPath).then(
+      () => true,
+      () => false,
+    ),
+  ).toBe(false)
 })

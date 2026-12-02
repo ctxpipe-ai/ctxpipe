@@ -1,23 +1,17 @@
 import { execFileSync, spawn, spawnSync } from "node:child_process"
 import { randomUUID } from "node:crypto"
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs"
-import {
-  mkdir,
-  mkdtemp,
-  realpath,
-  rm,
-  symlink,
-  writeFile,
-} from "node:fs/promises"
+import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises"
 import { tmpdir } from "node:os"
 import { dirname, join, relative } from "node:path"
 import { Readable } from "node:stream"
 
-import { describe, expect, it, vi } from "vitest"
+import { afterAll, describe, expect, it, vi } from "vitest"
 
 import { runDirect } from "../../test/directSandbox.js"
 import { withGitNetworkCommand } from "../indexing/indexerProcessSemaphore.js"
 import { repoCheckoutPath } from "../repositories/paths.js"
+import { useSandboxRunner } from "../sandbox/checkoutSandbox.js"
 import {
   buildAstGrepArgv,
   resolveStructuralSearchPaths,
@@ -27,7 +21,7 @@ import {
 
 // config/paths.js reads REPO_CACHE_DIR when it loads: the job folders of
 // these tests are in a temp root.
-await vi.hoisted(async () => {
+const { cacheRoot } = await vi.hoisted(async () => {
   const { mkdtempSync, realpathSync } = await import("node:fs")
   const { tmpdir } = await import("node:os")
   const { join } = await import("node:path")
@@ -35,11 +29,15 @@ await vi.hoisted(async () => {
     mkdtempSync(join(tmpdir(), "structural-search-cache-")),
   )
   vi.stubEnv("REPO_CACHE_DIR", join(root, "repo-cache"))
+  return { cacheRoot: root }
 })
+afterAll(() => rm(cacheRoot, { recursive: true, force: true }))
 
 // The search jobs of these tests run directly, not in the checkout sandbox,
-// which needs root in the codesearch image.
-const repo = { orgId: "org_search", repoId: "repo_search", sandbox: runDirect }
+// which needs root in the codesearch image (structuralSearch.sandbox.test.ts).
+useSandboxRunner(runDirect)
+
+const repo = { orgId: "org_search", repoId: "repo_search" }
 
 /**
  * A new checkout path of `owner` in the repository cache (not made): the
@@ -171,13 +169,9 @@ describe("runStructuralSearch", () => {
   // ADR-079, decision 7: each process can read the argv of each other
   // process, so the argv holds no pattern and no org or repository id.
   it("gives ast-grep no pattern, glob, path, org id or repository id in argv", async () => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-")),
-    )
     const trap = {
       orgId: "org_argvtrap",
       repoId: "repo_argvtrap",
-      sandbox: runDirect,
     }
     const checkoutPath = newCheckout(trap)
     await mkdir(join(checkoutPath, "src", "secretdir"), { recursive: true })
@@ -216,14 +210,10 @@ describe("runStructuralSearch", () => {
       }
     } finally {
       vi.unstubAllGlobals()
-      await rm(root, { recursive: true, force: true })
     }
   })
 
   it("searches each language where the pattern parses when no language is given, and returns the fields of a run match", async () => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-")),
-    )
     const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     await writeFile(join(checkoutPath, "main.py"), "def a(x):\n    print(x)\n")
@@ -255,7 +245,6 @@ describe("runStructuralSearch", () => {
       ])
     } finally {
       vi.unstubAllGlobals()
-      await rm(root, { recursive: true, force: true })
     }
   })
 })
@@ -304,9 +293,6 @@ describe("runStructuralSearch and ast-grep run", () => {
   ])(
     "finds the files of ast-grep run: $pattern $lang $paths",
     async ({ pattern, lang, paths }) => {
-      const root = await realpath(
-        await mkdtemp(join(tmpdir(), "structural-search-")),
-      )
       const checkoutPath = newCheckout()
       await mkdir(join(checkoutPath, "bin"), { recursive: true })
       await writeFile(
@@ -360,7 +346,6 @@ describe("runStructuralSearch and ast-grep run", () => {
         ).toEqual(runFiles.sort())
       } finally {
         vi.unstubAllGlobals()
-        await rm(root, { recursive: true, force: true })
       }
     },
   )
@@ -389,19 +374,14 @@ describe("structural search path containment", () => {
   // A committed sgconfig.yml can map "config" to a language, so ast-grep
   // would print .git/config and its clone token.
   it("refuses a requested path inside .git", async () => {
-    const root = await mkdtemp(join(tmpdir(), "structural-search-"))
     const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, ".git"), { recursive: true })
     await writeFile(join(checkoutPath, ".git", "config"), "token\n")
 
-    try {
-      for (const path of [".git/config", ".git", ".Git/config"]) {
-        await expect(
-          resolveStructuralSearchPaths(checkoutPath, [path]),
-        ).rejects.toMatchObject({ code: "ENOENT" })
-      }
-    } finally {
-      await rm(root, { recursive: true, force: true })
+    for (const path of [".git/config", ".git", ".Git/config"]) {
+      await expect(
+        resolveStructuralSearchPaths(checkoutPath, [path]),
+      ).rejects.toMatchObject({ code: "ENOENT" })
     }
   })
 
@@ -432,9 +412,6 @@ describe("structural search path containment", () => {
   })
 
   it("ignores an ast-grep config file from the checkout", async () => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-")),
-    )
     const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     await writeFile(
@@ -461,7 +438,6 @@ describe("structural search path containment", () => {
       expect(files).toEqual(["main.py"])
     } finally {
       vi.unstubAllGlobals()
-      await rm(root, { recursive: true, force: true })
     }
   })
 
@@ -513,7 +489,6 @@ describe("structural search path containment", () => {
   // file check. With a committed sgconfig.yml that maps "config" to bash,
   // the glob "*" would print .git/config and its clone token.
   it("returns no match from .git when a user glob matches every file", async () => {
-    const root = await mkdtemp(join(tmpdir(), "structural-search-"))
     const checkoutPath = newCheckout()
     await mkdir(checkoutPath)
     const git = (...args: string[]) =>
@@ -559,16 +534,12 @@ describe("structural search path containment", () => {
       expect(JSON.stringify(matches)).not.toContain("ghs_faketoken")
     } finally {
       vi.unstubAllGlobals()
-      await rm(root, { recursive: true, force: true })
     }
   })
 
   // Structural search must also remove a match in a nested .GIT directory,
   // because the "!.git" glob is case-sensitive.
   it("returns no match from .git or a nested .GIT when a user glob matches every file", async () => {
-    const root = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-")),
-    )
     const checkoutPath = newCheckout()
     await mkdir(join(checkoutPath, ".git", "hooks"), { recursive: true })
     await mkdir(join(checkoutPath, "sub", ".GIT"), { recursive: true })
@@ -601,7 +572,6 @@ describe("structural search path containment", () => {
       )
     } finally {
       vi.unstubAllGlobals()
-      await rm(root, { recursive: true, force: true })
     }
   })
 })
