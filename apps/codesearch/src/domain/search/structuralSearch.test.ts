@@ -266,10 +266,11 @@ describe("a pattern of one metavariable", () => {
         limit: 1,
       })
       expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
-      const single = (
-        matches[0]?.["metaVariables"] as { single: Record<string, unknown> }
-      ).single
-      expect(Object.keys(single)).toEqual(["PRIVATE_NAME"])
+      expect(matches).toHaveLength(1)
+      const captures = matches[0]?.["metaVariables"] as {
+        single: Record<string, unknown>
+      }
+      expect(Object.keys(captures.single)).toEqual(["PRIVATE_NAME"])
     } finally {
       vi.unstubAllGlobals()
       await rm(checkoutPath, { recursive: true, force: true })
