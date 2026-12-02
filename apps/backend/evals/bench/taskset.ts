@@ -1827,6 +1827,23 @@ function splitsOf(
       twin.holdoutMoves.includes(publicName(twin, task))
     )
       splits.set(task.id, "holdout")
+  // Two T5 trails that share two or more gold records are not independent:
+  // a holdout or sealed trail would test what its dev pair tunes. Each
+  // trail of such a pair goes to dev.
+  const trails = tasks.filter((task) => task.family === "T5")
+  for (let moved = true; moved;) {
+    moved = false
+    for (const a of trails)
+      for (const b of trails)
+        if (
+          splits.get(a.id) !== splits.get(b.id) &&
+          a.goldContext.filter((ref) => b.goldContext.includes(ref)).length >= 2
+        ) {
+          splits.set(a.id, "dev")
+          splits.set(b.id, "dev")
+          moved = true
+        }
+  }
   return splits
 }
 
@@ -1918,6 +1935,40 @@ network_mode = "public"
 build_timeout_sec = 600.0
 os = "linux"
 `
+
+/**
+ * The repositories of a task: the gold repositories of T8a, else the
+ * repository of each code file and tracker document of its gold. A T5 trail
+ * of records with no repository (Jira, wiki and mail) gets the repository of
+ * its event: a pull request or an issue gets its own, and another event
+ * gets the first repository of the plan. So the checkout of the arms holds
+ * the code that the question asks about.
+ */
+function reposOf(twin: Twin, task: Task, sources: readonly string[]) {
+  const gold = (
+    task.gold.repos ?? [
+      ...new Set(
+        sources
+          .filter((system) => system !== "chat")
+          .flatMap((system) => system.split(":")[1] ?? []),
+      ),
+    ]
+  ).map((name) => `${twin.owner}/${name}`)
+  if (gold.length > 0 || task.family !== "T5") return gold
+  const repo =
+    task.events
+      .map(
+        (url) =>
+          /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/\d+/.exec(
+            url,
+          )?.[1],
+      )
+      .find((name) => name !== undefined && name in twin.shas) ??
+    Object.keys(twin.shas)[0]
+  if (!repo)
+    throw new Error(`${task.id}: a T5 task needs a repository to check out.`)
+  return [repo]
+}
 
 /**
  * The tasks that a check after the probe found broken, with the filter and
@@ -2037,17 +2088,7 @@ async function buildStep(values: Values, twin: Twin): Promise<number> {
       ...(task.family === "T5"
         ? { unlinked_hops: unlinkedHops(twin, task) }
         : {}),
-      // The repositories of the gold evidence: the gold repositories of T8a,
-      // else the repository of each code file and tracker document.
-      repos: (
-        task.gold.repos ?? [
-          ...new Set(
-            sources
-              .filter((system) => system !== "chat")
-              .flatMap((system) => system.split(":")[1] ?? []),
-          ),
-        ]
-      ).map((name) => `${twin.owner}/${name}`),
+      repos: reposOf(twin, task, sources),
       gold_context: refs.map(corpusPath),
       gold_urls: refs.map((ref) => {
         const code = codeRef(ref)
