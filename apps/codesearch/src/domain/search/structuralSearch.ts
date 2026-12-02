@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto"
-import { mkdir, realpath, writeFile } from "node:fs/promises"
+import { mkdir, realpath, stat, writeFile } from "node:fs/promises"
 import { isAbsolute, join, relative, resolve, sep } from "node:path"
 
 import { repositoryJobsDir } from "../../config/paths.js"
@@ -14,6 +14,7 @@ import {
 import { prepareRepositoryScope } from "../repositories/scopeLayout.js"
 import {
   runInCheckoutSandbox,
+  type SandboxResult,
   type SandboxRunner,
 } from "../sandbox/checkoutSandbox.js"
 
@@ -44,53 +45,48 @@ export async function resolveStructuralSearchPaths(
   return { checkoutPath: resolvedCheckoutPath as string, paths: resolvedPaths }
 }
 
-/** The files that a search reads, as the `files` and `ignores` of its rule. */
+/** The files that a rule reads, as its `files` and `ignores`. */
 type RuleScope = { files?: string[]; ignores: string[] }
 
 /**
- * The scope of the rule of a search. The user globs go to `files` (a glob)
- * and `ignores` (a `!glob`). Without a user glob, the requested paths go to
- * `files`; with one, the broker keeps only the matches in the paths
- * (`inPaths`). The `.git` folders are always left out.
+ * The scopes of the rules of a search, for the user globs. The last glob
+ * that matches a file decides, as for `--globs`: a file is searched when
+ * that glob is positive, and with a positive glob, a file that no glob
+ * matches is not searched. So each positive glob gets a rule that ignores
+ * each glob after it: a file goes to the rule of its last matching glob, and
+ * to no other rule. The `.git` folders are always left out.
  */
-function ruleScope(
-  globs: readonly string[],
-  paths: readonly string[],
-): RuleScope {
-  const files = globs.filter((glob) => !glob.startsWith("!"))
-  const ignores = [
-    ...globs
-      .filter((glob) => glob.startsWith("!"))
-      .map((glob) => glob.slice(1)),
-    ".git/**",
-    "**/.git/**",
-  ]
-  if (files.length > 0) return { files, ignores }
-  if (paths.includes(".")) return { ignores }
-  // A path names one file or a folder; its glob characters are literal.
-  const literal = (path: string) => path.replaceAll(/[*?[\]{}\\]/g, "\\$&")
-  return {
-    files: paths.flatMap((path) => [literal(path), `${literal(path)}/**`]),
-    ignores,
-  }
+function ruleScopes(globs: readonly string[]): RuleScope[] {
+  const git = [".git/**", "**/.git/**"]
+  const unprefixed = (glob: string) =>
+    glob.startsWith("!") ? glob.slice(1) : glob
+  const positives = globs.flatMap((glob, index) =>
+    glob.startsWith("!") ? [] : [{ glob, index }],
+  )
+  if (positives.length === 0)
+    return [{ ignores: [...globs.map(unprefixed), ...git] }]
+  return positives.map(({ glob, index }) => ({
+    files: [glob],
+    ignores: [...globs.slice(index + 1).map(unprefixed), ...git],
+  }))
 }
 
 /**
- * The ast-grep rule of one language, as one line. It is JSON, which YAML
- * reads as it is, so no character of the pattern or of a glob needs quoting.
+ * The ast-grep rules of one language, one line each, with `---` between
+ * them. A rule is JSON, which YAML reads as it is, so no character of the
+ * pattern or of a glob needs quoting.
  */
-function astGrepRule(
+function astGrepRules(
   pattern: string,
   language: string,
-  scope: RuleScope,
+  scopes: readonly RuleScope[],
 ): string {
-  const rule = {
-    id: "structural-search",
-    language,
-    rule: { pattern },
-    ...scope,
-  }
-  return `${JSON.stringify(rule)}\n`
+  return scopes
+    .map(
+      (scope) =>
+        `${JSON.stringify({ id: "structural-search", language, rule: { pattern }, ...scope })}\n`,
+    )
+    .join("---\n")
 }
 
 /**
@@ -101,16 +97,23 @@ function astGrepRule(
  * fixed name (ADR-079, decision 7), and each match gets its capture back
  * under the requested name. Undefined for each other pattern.
  */
-function isMetavariable(pattern: string): boolean {
-  return /^(\$\$\$|\$(\$\$)?[A-Z_][A-Z0-9_]*)$/.test(pattern)
+function metavariable(
+  pattern: string,
+): { fixed: string; name: string | undefined } | undefined {
+  if (pattern === "$$$") return { fixed: "$$$", name: undefined }
+  const match = /^(\$(?:\$\$)?)([A-Z_][A-Z0-9_]*)$/.exec(pattern)
+  if (!match) return undefined
+  const [, prefix = "", name = ""] = match
+  // A name that starts with `_` captures nothing.
+  return { fixed: `${prefix}${name.startsWith("_") ? "_A" : "A"}`, name }
 }
 
 /**
  * The argv of ast-grep for one search, in the checkout (the cwd). Each
  * process can read the argv of each other process (ADR-079, decision 7), so
  * it holds no text of the request: the pattern, the globs and the paths are
- * in the rules file `rules`. Only a pattern of one metavariable, which holds
- * no text of a tenant, goes to `run` in argv.
+ * in the rules file `rules`. Only a pattern of one metavariable goes to
+ * `run` in argv, with a fixed name.
  */
 export function buildAstGrepArgv(input: {
   pattern: string
@@ -119,7 +122,8 @@ export function buildAstGrepArgv(input: {
 }): string[] {
   // Use an empty config. Without --config, ast-grep reads an sgconfig.yml
   // from the checkout, and codesearch uses only its own config.
-  if (!isMetavariable(input.pattern))
+  const single = metavariable(input.pattern)
+  if (!single)
     return [
       "ast-grep",
       "scan",
@@ -149,10 +153,13 @@ export function buildAstGrepArgv(input: {
  */
 export class StructuralSearchInputError extends Error {}
 
+/** The fixed capture name of a metavariable search, and the requested one. */
+type Rename = { from: string; to: string }
+
 async function parseMatch(
   line: string,
   checkoutPath: string,
-  rename: { from: string; to: string } | undefined,
+  rename: Rename | undefined,
 ): Promise<StructuralSearchMatch | undefined> {
   const value: unknown = JSON.parse(line)
   if (typeof value !== "object" || value === null || Array.isArray(value)) {
@@ -201,7 +208,12 @@ const MAX_MATCH_FILE_BYTES = 64 * 1024 * 1024
  * rules of the languages where the pattern parses go to `<job>/rules.yml`.
  * A rule of a language where the pattern does not parse fails a whole scan,
  * and another failure of a check fails the search. The search writes its
- * matches to `<job>/matches.json`, with at most MAX_MATCH_FILE_BYTES.
+ * matches to `<job>/matches.json`, with at most MAX_MATCH_FILE_BYTES. With
+ * `<job>/paths`, only the matches in the requested paths go there: each line
+ * of it is the start of the `file` field of a match (`"file":"src/` for a
+ * folder, `"file":"src/a.ts"` for a file). Thus the matches outside the
+ * paths do not fill the file. The exit code is the one of the search, or
+ * 128 + SIGXFSZ when the file is full.
  */
 const SEARCH_SCRIPT = `set -u
 job=$1
@@ -232,6 +244,12 @@ if [ -d "$job/check" ]; then
   [ -s "$job/rules.yml" ] || exit 0
 fi
 ulimit -f ${MAX_MATCH_FILE_BYTES / 512}
+if [ -s "$job/paths" ]; then
+  { "$@"; echo $? >"$job/search.code"; } | grep -F -f "$job/paths" >"$job/matches.json"
+  code=$?
+  if [ "$code" -gt 128 ]; then exit "$code"; fi
+  exit "$(cat "$job/search.code")"
+fi
 exec "$@" >"$job/matches.json"
 `
 
@@ -239,14 +257,8 @@ async function readMatches(
   path: string,
   limit: number,
   checkoutPath: string,
-  paths: readonly string[],
+  rename: Rename | undefined,
 ): Promise<StructuralSearchMatch[]> {
-  const inPaths = (file: string) =>
-    paths.includes(".") ||
-    paths.some((dir) => {
-      const inside = relative(join(checkoutPath, dir), file)
-      return inside === "" || !(inside.startsWith("..") || isAbsolute(inside))
-    })
   const text = (
     await readJobOutputFile(path, MAX_MATCH_FILE_BYTES).catch(
       (error: NodeJS.ErrnoException) => {
@@ -261,10 +273,27 @@ async function readMatches(
   for (const line of lines) {
     if (matches.length >= limit) break
     if (!line.trim()) continue
-    const match = await parseMatch(line, checkoutPath)
-    if (match && inPaths(String(match.file))) matches.push(match)
+    const match = await parseMatch(line, checkoutPath, rename)
+    if (match) matches.push(match)
   }
   return matches
+}
+
+/** The lines of `<job>/paths` for the requested paths (see SEARCH_SCRIPT). */
+async function pathFilter(
+  checkoutPath: string,
+  paths: readonly string[],
+): Promise<string> {
+  if (paths.includes(".")) return ""
+  const lines = await Promise.all(
+    paths.map(async (path) => {
+      const escaped = JSON.stringify(path).slice(1, -1)
+      return (await stat(join(checkoutPath, path))).isDirectory()
+        ? `"file":"${escaped}/`
+        : `"file":"${escaped}"`
+    }),
+  )
+  return `${lines.join("\n")}\n`
 }
 
 /**
@@ -295,13 +324,13 @@ export async function runStructuralSearch(input: {
   // a search of one metavariable takes no globs and no paths (the whole
   // checkout), and only a language name of ast-grep: no request text goes
   // into argv (ADR-079, decision 7).
-  const metavariable = isMetavariable(input.pattern)
-  if (metavariable && (input.globs?.length || paths.some((p) => p !== ".")))
+  const single = metavariable(input.pattern)
+  if (single && (input.globs?.length || paths.some((p) => p !== ".")))
     throw new StructuralSearchInputError(
       "A pattern of one metavariable takes no globs and no paths",
     )
   if (
-    metavariable &&
+    single &&
     input.lang !== undefined &&
     !(AST_GREP_LANGUAGES as readonly string[]).includes(input.lang)
   )
@@ -315,29 +344,38 @@ export async function runStructuralSearch(input: {
     randomUUID(),
   )
   await mkdir(jobDir)
+  const rename =
+    single?.name === undefined
+      ? undefined
+      : { from: single.fixed.replace(/^\$+/, ""), to: single.name }
   try {
-    if (!metavariable && input.lang) {
+    const scopes = ruleScopes(input.globs ?? [])
+    if (!single && input.lang) {
       await writeFile(
         join(jobDir, "rules.yml"),
-        astGrepRule(
-          input.pattern,
-          input.lang,
-          ruleScope(input.globs ?? [], paths),
-        ),
+        astGrepRules(input.pattern, input.lang, scopes),
       )
-    } else if (!metavariable) {
-      const scope = ruleScope(input.globs ?? [], paths)
+    } else if (!single) {
       await mkdir(join(jobDir, "check"))
       for (const language of AST_GREP_LANGUAGES)
         await writeFile(
           join(jobDir, "check", `${language}.yml`),
-          astGrepRule(input.pattern, language, scope),
+          astGrepRules(input.pattern, language, scopes),
         )
     }
+    const filter = await pathFilter(resolved.checkoutPath, paths)
+    if (filter) await writeFile(join(jobDir, "paths"), filter)
     const argv = buildAstGrepArgv({
       ...input,
       rules: join(jobDir, "rules.yml"),
     })
+    // `run` exits with 1 when it finds nothing. A search at the file size
+    // limit ends with SIGXFSZ: its matches up to the limit count.
+    const failed = ({ exitCode, stderr }: SandboxResult) =>
+      exitCode !== 0 &&
+      !(single && exitCode === 1 && stderr.trim() === "") &&
+      exitCode !== 128 + 25
+    let matches: StructuralSearchMatch[] = []
     // ast-grep reads repository files: a job (ADR-079, decision 7).
     const result = await withSandboxJob(() =>
       (input.sandbox ?? runInCheckoutSandbox)({
@@ -352,14 +390,19 @@ export async function runStructuralSearch(input: {
         }),
         cwd: resolved.checkoutPath,
         env: {},
+        // The matches are read while the job holds the volume lock.
+        collect: async (done) => {
+          if (failed(done)) return
+          matches = await readMatches(
+            join(jobDir, "matches.json"),
+            input.limit,
+            resolved.checkoutPath,
+            rename,
+          )
+        },
       }),
     )
-    // `run` exits with 1 when it finds nothing. A search at the file size
-    // limit ends with SIGXFSZ: its matches up to the limit count.
-    const noMatch =
-      metavariable && result.exitCode === 1 && result.stderr.trim() === ""
-    const fileFull = result.exitCode === 128 + 25
-    if (result.exitCode !== 0 && !noMatch && !fileFull) {
+    if (failed(result)) {
       const stderr = result.stderr.trim()
       throw new Error(
         stderr.startsWith("ast-grep failed")
@@ -367,12 +410,7 @@ export async function runStructuralSearch(input: {
           : `ast-grep failed with exit code ${result.exitCode}${stderr ? `: ${stderr}` : ""}`,
       )
     }
-    return await readMatches(
-      join(jobDir, "matches.json"),
-      input.limit,
-      resolved.checkoutPath,
-      paths,
-    )
+    return matches
   } finally {
     await removeTree(jobDir)
   }

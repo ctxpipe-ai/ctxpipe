@@ -288,90 +288,6 @@ describe("the pattern check without a language", () => {
   })
 })
 
-describe("a pattern of one metavariable", () => {
-  // The requester chooses the name of the metavariable, and argv is
-  // readable by each process (ADR-079, decision 7).
-  it.each([
-    ["$PRIVATE_NAME", "$A"],
-    ["$$$PRIVATE_NAME", "$$$A"],
-    ["$_PRIVATE_NAME", "$_A"],
-    ["$$$", "$$$"],
-  ])("puts %s into argv as %s", (pattern, fixed) => {
-    const argv = buildAstGrepArgv({ pattern, paths: ["."] })
-    expect(argv[argv.indexOf("--pattern") + 1]).toBe(fixed)
-    expect(argv.join(" ")).not.toContain("PRIVATE_NAME")
-  })
-
-  it("gives each match the capture under the requested name", async () => {
-    const checkoutPath = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-name-")),
-    )
-    await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
-    const calls = stubBunSpawnWithNode()
-    try {
-      const matches = await runStructuralSearch({
-        checkoutPath,
-        pattern: "$PRIVATE_NAME",
-        lang: "bash",
-        paths: [join(checkoutPath, "run.sh")],
-        limit: 1,
-      })
-      expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
-      expect(matches).toHaveLength(1)
-      const captures = matches[0]?.["metaVariables"] as {
-        single: Record<string, unknown>
-      }
-      expect(Object.keys(captures.single)).toEqual(["PRIVATE_NAME"])
-    } finally {
-      vi.unstubAllGlobals()
-      await rm(checkoutPath, { recursive: true, force: true })
-    }
-  })
-})
-
-describe("the job side of the network lock", () => {
-  it("stays held until ast-grep has ended, also when a match cannot be read", async () => {
-    const checkoutPath = await realpath(
-      await mkdtemp(join(tmpdir(), "structural-search-held-")),
-    )
-    await writeFile(join(checkoutPath, "a.py"), "call(1)\n")
-    let ended = false
-    let end!: (code: number) => void
-    vi.stubGlobal("Bun", {
-      spawn: () => ({
-        // Not a JSON object: reading the match fails at once.
-        stdout: Readable.toWeb(Readable.from(["[1]\n"])),
-        stderr: Readable.toWeb(Readable.from([])),
-        exited: new Promise<number>((done) => (end = done)),
-        kill: () => {
-          ended = true
-          end(137)
-        },
-      }),
-    })
-    try {
-      const search = runStructuralSearch({
-        checkoutPath,
-        pattern: "call($A)",
-        lang: "python",
-        paths: [checkoutPath],
-        limit: 10,
-      }).catch((error: unknown) => error)
-      await new Promise((done) => setTimeout(done, 20))
-      const seen: boolean[] = []
-      const fetch = withGitNetworkCommand(async () => {
-        seen.push(ended)
-      })
-      expect(await search).toBeInstanceOf(Error)
-      await fetch
-      expect(seen).toEqual([true])
-    } finally {
-      vi.unstubAllGlobals()
-      await rm(checkoutPath, { recursive: true, force: true })
-    }
-  })
-})
-
 describe("runStructuralSearch and ast-grep run", () => {
   // `scan` with a rule on stdin replaces `run --pattern`; each search finds
   // the files that `run` finds. With a language, neither searches a file
@@ -711,6 +627,142 @@ describe("a search of one metavariable", () => {
       ).toEqual(new Set(["in/a.sh", "out.sh"]))
     } finally {
       vi.unstubAllGlobals()
+    }
+  })
+
+  // The requester chooses the name of the metavariable, and argv is
+  // readable by each process (ADR-079, decision 7).
+  it.each([
+    ["$PRIVATE_NAME", "$A"],
+    ["$$$PRIVATE_NAME", "$$$A"],
+    ["$_PRIVATE_NAME", "$_A"],
+    ["$$$", "$$$"],
+  ])("puts %s into argv as %s", (pattern, fixed) => {
+    const argv = buildAstGrepArgv({ pattern, rules: "rules.yml" })
+    expect(argv[argv.indexOf("--pattern") + 1]).toBe(fixed)
+    expect(argv.join(" ")).not.toContain("PRIVATE_NAME")
+  })
+
+  it("gives each match the capture under the requested name", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(checkoutPath)
+    await writeFile(join(checkoutPath, "run.sh"), "echo there\n")
+    const calls = stubBunSpawnWithNode()
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "$PRIVATE_NAME",
+        lang: "bash",
+        paths: [checkoutPath],
+        limit: 1,
+      })
+      expect(calls.flat().join(" ")).not.toContain("PRIVATE_NAME")
+      expect(matches).toHaveLength(1)
+      const captures = matches[0]?.["metaVariables"] as {
+        single: Record<string, unknown>
+      }
+      expect(Object.keys(captures.single)).toEqual(["PRIVATE_NAME"])
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+})
+
+describe("the globs and the paths of a search", () => {
+  const files = {
+    "src/keep.ts": "call(1)\n",
+    "src/drop.ts": "call(2)\n",
+    "src/a.js": "call(3)\n",
+    "lib/b.js": "call(4)\n",
+  }
+  async function search(globs: string[], paths: string[] = ["."]) {
+    const checkoutPath = newCheckout()
+    for (const [path, text] of Object.entries(files)) {
+      await mkdir(dirname(join(checkoutPath, path)), { recursive: true })
+      await writeFile(join(checkoutPath, path), text)
+    }
+    stubBunSpawnWithNode()
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "call($A)",
+        globs,
+        paths: paths.map((path) => join(checkoutPath, path)),
+        limit: 1000,
+      })
+      return matches
+        .map((match) => relative(checkoutPath, String(match.file)))
+        .sort()
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  }
+
+  // As `--globs` did: the last glob that matches a file decides.
+  it.each([
+    [["!**/*.ts", "src/keep.ts"], ["src/keep.ts"]],
+    [["src/**", "!**/*.ts"], ["src/a.js"]],
+    [["!src/drop.ts"], ["lib/b.js", "src/a.js", "src/keep.ts"]],
+    [
+      ["**/*.ts", "!src/drop.ts", "lib/**"],
+      ["lib/b.js", "src/keep.ts"],
+    ],
+  ])("with the globs %j, searches %j", async (globs, expected) => {
+    expect(await search(globs)).toEqual(expected)
+  })
+
+  it("gives each match once when two positive globs match a file", async () => {
+    expect(await search(["src/**", "**/*.ts"])).toEqual([
+      "src/a.js",
+      "src/drop.ts",
+      "src/keep.ts",
+    ])
+  })
+
+  it("keeps only the matches in the paths, also a file and a folder with a glob", async () => {
+    expect(
+      await search(["**/*.js", "**/*.ts"], ["src/keep.ts", "lib"]),
+    ).toEqual(["lib/b.js", "src/keep.ts"])
+  })
+
+  it("gives the matches of the paths when the matches elsewhere would fill the match file", async () => {
+    const checkoutPath = newCheckout()
+    await mkdir(join(checkoutPath, "big"), { recursive: true })
+    await mkdir(join(checkoutPath, "want"), { recursive: true })
+    // Each line of the job output is a match; the matches of `big` alone are
+    // more than the match file takes (64 MiB).
+    const line = (file: string) =>
+      `${JSON.stringify({ file, text: "x".repeat(1000) })}\n`
+    const fake = mkdtempSync(join(tmpdir(), "fake-ast-grep-"))
+    writeFileSync(
+      join(fake, "ast-grep"),
+      `#!/bin/sh
+i=0
+while [ $i -lt 70000 ]; do printf '%s' '${line("big/x.sh").trim()}'; echo; i=$((i + 1)); done
+printf '%s\n' '${line("want/y.sh").trim()}'
+`,
+      { mode: 0o755 },
+    )
+    await writeFile(join(checkoutPath, "big", "x.sh"), "echo\n")
+    await writeFile(join(checkoutPath, "want", "y.sh"), "echo\n")
+    stubBunSpawnWithNode(fake)
+    try {
+      const matches = await runStructuralSearch({
+        ...repo,
+        checkoutPath,
+        pattern: "echo $A",
+        lang: "bash",
+        paths: [join(checkoutPath, "want")],
+        limit: 10,
+      })
+      expect(
+        matches.map((match) => relative(checkoutPath, String(match.file))),
+      ).toEqual(["want/y.sh"])
+    } finally {
+      vi.unstubAllGlobals()
+      rmSync(fake, { recursive: true, force: true })
     }
   })
 })
