@@ -57,8 +57,10 @@ export const LeavesAtOnceOnClose = meta.story({
   play: async ({ canvasElement }) => {
     const body = within(canvasElement.ownerDocument.body)
     const dialog = await body.findByRole("dialog", { name: "Page grows" })
-    // Close at once, while the enter animation can still run. No waitFor:
-    // the modal must be gone in the render of the close, not after frames.
+    // Close at once, while the enter animation can still run. This play does
+    // not use waitFor, as an exception to the "Play timing" rule of the
+    // Storybook skill: a waitFor waits out an exit and hides the bug. The
+    // modal must be gone in the render of the close, not after frames.
     await userEvent.click(within(dialog).getByRole("button", { name: "Close" }))
     await expect(
       body.queryByRole("dialog", { name: "Page grows" }),

@@ -1,9 +1,6 @@
 "use client"
 import { useEffect, useSyncExternalStore } from "react"
-import type {
-  ModalOverlayProps,
-  ModalRenderProps,
-} from "react-aria-components"
+import type { ModalOverlayProps, ModalRenderProps } from "react-aria-components"
 import {
   composeRenderProps,
   ModalOverlay,
@@ -17,8 +14,8 @@ import { tv } from "@/lib/utils"
  * until each running animation of the overlay and the modal ends. An
  * animation ends only on a frame, and a busy page draws few frames, so a
  * 100 ms fade-out kept the modal for more than 1 second (CTX-1931). Thus
- * there is no exit animation, and `entering` stops the enter animation when
- * the modal closes while it fades in.
+ * there is no exit animation, and `playsEnterAnimation` stops the enter
+ * animation when the modal closes while it fades in.
  *
  * `duration-100` also sets `transition-duration`, and the initial
  * `transition-property` is `all`. A new page height or content height then
@@ -26,7 +23,7 @@ import { tv } from "@/lib/utils"
  * cancels it, React Aria ignores the cancel, and so never removes the modal.
  * `transition-none` stops this.
  */
-const entering = ({ isEntering, isExiting }: ModalRenderProps) =>
+const playsEnterAnimation = ({ isEntering, isExiting }: ModalRenderProps) =>
   isEntering && !isExiting
 
 const overlayStyles = tv({
@@ -126,7 +123,7 @@ export function Modal(
     <ModalOverlay
       {...overlayProps}
       className={(renderProps) =>
-        overlayStyles({ isEntering: entering(renderProps) })
+        overlayStyles({ isEntering: playsEnterAnimation(renderProps) })
       }
     >
       <OpenModalMarker />
@@ -139,7 +136,7 @@ export function Modal(
             className,
             (userClassName, renderProps) =>
               modalStyles({
-                isEntering: entering(renderProps),
+                isEntering: playsEnterAnimation(renderProps),
                 size,
                 className: userClassName,
               }),
